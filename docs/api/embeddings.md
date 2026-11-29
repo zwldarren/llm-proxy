@@ -42,8 +42,8 @@ print(len(emb.data[0].embedding))
 `model` (required), `input` (string, list of strings, or token-id forms),
 `encoding_format` (`float` default, or `base64`), `dimensions`, `user`.
 
-- Upstream, only `model`, `input`, `dimensions`, and `encoding_format` are forwarded
-  (the `user` field is parsed but not forwarded by the default builder).
+- Upstream, only `model`, `input`, `dimensions`, and `encoding_format` are forwarded.
+  The `user` field is accepted but not forwarded.
 - Gemini sends multi-item input as a single `batchEmbedContents` call, falling back to
   per-item `embedContent` calls only on HTTP 400/401/403/404/405.
 
@@ -57,7 +57,7 @@ through as returned. No streaming variant.
 
 `openai`, the `openai-compatible` family (including DeepSeek, Kimi, MiniMax,
 Moonshot, Qwen, xAI, vLLM, SGLang, Chutes, Mistral, NanoGPT, OpenRouter), `gemini`,
-and `ollama` — see the [capability matrix](endpoints.md#capability-matrix).
+and `ollama`. See the [capability matrix](endpoints.md#capability-matrix).
 
 ## Related
 

@@ -1,191 +1,114 @@
 # Security Hardening
 
-LLM Proxy sits between your applications and paid upstream APIs, holds provider
-credentials, and serves an admin console. Review this page before exposing it to the
-internet.
+LLM Proxy sits between your applications and paid upstream APIs, stores provider credentials, and serves an admin console. Review these settings before exposing it to the internet.
 
-## Credential model in one table
+## Credential model
 
 | Credential | Storage | Notes |
 | --- | --- | --- |
-| API keys (`sk-…`) | SHA-256 digest | Plaintext shown once; used on `/v1/*` and `/servers/*` only. Resolved by indexed lookup — a key is 256 random bits, so a slow hash adds nothing |
-| Console sessions | HS256 JWT, 24 h, no refresh, in an `HttpOnly` `/api` cookie | `/api/*` only; invalidated by password/role/deactivation changes; unsafe cookie calls require the `X-CSRF-Token` double-submit header |
-| Playground session keys | `HttpOnly` `/v1` cookie, 24 h | Browser-only transport for the console; explicit `Authorization`/`x-api-key` headers still win |
-| User passwords | Argon2id (19 MiB), policy 8–72 chars with mixed classes | Forced change for admin-created accounts; a legacy bcrypt hash is rehashed on the next successful sign-in |
-| Provider API keys | Fernet-encrypted at rest (`enc:` prefix) | Reveal is admin-only and audited; rotating `ENCRYPTION_KEY` breaks them |
-| JWT / encryption secrets | Auto-generated, stored in the database | Keep the database; a backup contains both |
+| API keys (`sk-…`) | SHA-256 digest | Plaintext shown once; used on `/v1/*` and `/servers/*` only. Keys are 256 random bits, so indexed SHA-256 lookup is sufficient |
+| Console sessions | HS256 JWT, 24 h, no refresh, in an `HttpOnly` `/api` cookie | `/api/*` only; invalidated by password, role, or deactivation changes. Unsafe cookie requests require the `X-CSRF-Token` double-submit header |
+| Playground session keys | `HttpOnly` `/v1` cookie, 24 h | Browser-only transport for the console; explicit `Authorization` or `x-api-key` headers take precedence |
+| User passwords | Argon2id (19 MiB), 8–72 chars with mixed character classes | Forced change for admin-created accounts; legacy bcrypt hashes are rehashed on next sign-in |
+| Provider API keys | Fernet-encrypted at rest (`enc:` prefix) | Reveal is admin-only and audited; rotating `ENCRYPTION_KEY` makes stored keys unreadable |
+| JWT / encryption secrets | Auto-generated, stored in the database | Protect database backups because they contain both secrets |
 
 ## Edge and transport
 
 | Item | Default | Recommendation |
 | --- | --- | --- |
-| TLS | Terminates at your reverse proxy | Always HTTPS in production; see [Reverse Proxy & TLS](../deployment/reverse-proxy.md) |
+| TLS | Terminates at your reverse proxy | Always use HTTPS in production; see [Reverse Proxy & TLS](../deployment/reverse-proxy.md) |
 | HSTS | **on**, `max-age=31536000; includeSubDomains` | Keep on; disable only for local HTTP development |
-| Security headers | `nosniff`, `DENY`, `Referrer-Policy`, `Permissions-Policy`, CSP `default-src 'self'` (script/style allow `unsafe-inline`) | Emitted by the app; no edge duplication needed |
-| `TRUSTED_PROXIES` | RFC1918 + loopback + link-local | Replace with your actual proxy networks — it **replaces**, not extends. Spoofed `X-Forwarded-For` from untrusted peers is ignored by design |
-| Request body limit | 64 MiB, enforced while streaming (chunked measured, not rejected) | Keep in sync with the reverse proxy's own limit |
+| Security headers | `nosniff`, `DENY`, `Referrer-Policy`, `Permissions-Policy`, CSP `default-src 'self'` (script/style allow `unsafe-inline`) | Sent by the app; no need to duplicate at the edge |
+| `TRUSTED_PROXIES` | RFC1918 + loopback + link-local | Set to your actual proxy networks. This **replaces** the default list. Spoofed `X-Forwarded-For` headers from untrusted peers are ignored |
+| Request body limit | 64 MiB, enforced while streaming (chunked bodies are measured as they arrive) | Keep in sync with your reverse proxy's limit |
 | CORS | Disabled (empty origin list) | Add only origins that need browser access |
 
 ## Abuse protection
 
 | Item | Default | Notes |
 | --- | --- | --- |
-| Rate limiting | Enabled (in-memory) | `rate_limit_disabled` is the master throttle switch: rate-limit buckets, per-key requests/minute, both failure lockouts, and the auth failure delay. It does **not** lift budget caps or the request size limit. The UI warns loudly when enabled |
-| Shared rate limits | Off until `REDIS_RATE_LIMIT_ENABLED=true` | Required for multi-worker/multi-replica deployments: the memory backend keeps one window **per process**, so N workers enforce N times the configured limit. `GET /api/health` → `services.rate_limiting.backend` says which store is live |
-| Redis fail mode | `redis_rate_limit_fail_closed=true` | Requests blocked when Redis errors — safer for public deployments |
-| Login lockout | **Off by default.** When enabled: 5 failures / 15 min, keyed by username | Off because a hard per-account lockout lets anyone who knows the username lock the account out. The per-IP `auth.login` limit and the auth failure delay apply regardless |
-| API-key IP lockout | **Off by default.** When enabled: 10 failures / 5 min, keyed by **client IP** | Off because the lockout is keyed by IP: one client with bad credentials locks out everyone sharing that address (NAT, corporate egress — and in development, every request is `127.0.0.1`). Turn it on for instances reachable from untrusted networks. Applies to `/v1/*` and `/servers/*`; the auth failure delay applies regardless |
-| Model allowlist rejection | 403, not counted as an auth failure | The key is already authenticated, so requesting a disallowed model neither feeds the IP lockout nor pays the failure delay |
-| WebSocket quotas | Budget checked before each billable turn | `/v1/responses` re-runs the key gate before every `response.create`; `/v1/realtime` checks before forwarding each `response.create` and again after a completed turn. Enforcement is best-effort: spend is cached for 15 s and usage rows are written asynchronously, so a burst or an in-flight turn can overshoot the cap |
-| Auth failure delay | 100 ms ±10% jitter | Slows brute force; keep enabled on public instances |
-| Console auth buckets | `auth.login` 5/min, `auth.setup` 5/min (the highest-traffic buckets) | Tunable per bucket; the full list lives in [Server Settings → Rate Limits](../admin/settings.md#rate-limits) |
+| Rate limiting | Enabled (in-memory) | `rate_limit_disabled` is the master throttle switch covering rate-limit buckets, per-key RPM, both failure lockouts, and the auth failure delay. It does **not** disable budget caps or request size limits. The UI warns when disabled |
+| Shared rate limits | Off until `REDIS_RATE_LIMIT_ENABLED=true` | Required for multi-worker or multi-replica deployments. The memory backend keeps one window **per process**, so N workers allow N times the configured limit. Check `GET /api/health` → `services.rate_limiting.backend` to verify which store is active |
+| Redis fail mode | `redis_rate_limit_fail_closed=true` | Blocks requests when Redis errors; safer for public deployments |
+| Login lockout | **Off by default.** When enabled: 5 failures / 15 min per username | Off by default so an attacker who knows a username cannot lock out the account. Per-IP `auth.login` limits and the auth failure delay still apply |
+| API-key IP lockout | **Off by default.** When enabled: 10 failures / 5 min per **client IP** | Off by default because one bad client can lock out everyone behind a shared NAT or corporate egress (and in local dev, all traffic is `127.0.0.1`). Enable for instances exposed to untrusted networks. Applies to `/v1/*` and `/servers/*`; the auth failure delay still applies |
+| Model allowlist rejection | 403, not counted as an auth failure | The key is already authenticated, so requesting a disallowed model does not trigger IP lockout or failure delay |
+| WebSocket quotas | Budget checked before each billable turn | `/v1/responses` re-checks the key before every `response.create`; `/v1/realtime` checks before forwarding `response.create` and after each completed turn. Enforcement is best-effort because spend is cached for 15 s and usage is written asynchronously, so bursts or in-flight turns can overshoot the cap |
+| Auth failure delay | 100 ms ±10% jitter | Slows brute-force attempts; keep enabled on public instances |
+| Console auth buckets | `auth.login` 5/min, `auth.setup` 5/min | Tunable per bucket; see [Server Settings → Rate Limits](../admin/settings.md#rate-limits) |
 
 ## Keys, roles, and tenants
 
-- Least privilege: `viewer` accounts cannot reach provider/model/team/MCP/settings
-  APIs at all. Reserve `admin` for operators.
-- Key hygiene: set expiry, `rate_limit_rpm`, model allowlists, and budgets on every
-  production key. Remember that an explicitly empty allowlist denies everything.
-- Account budgets cap the total across a member's keys and can only be reset by an
-  admin.
-- Isolation guarantees: viewers see only their own logs/usage; API keys are
-  owner-scoped even for admins; stored Responses are namespaced per key so tenants
-  cannot read or delete each other's.
-- Personal tracing: a non-admin's `base_url` must be a public host; internal
-  collectors must be listed in `HTTP_ALLOWED_HOSTS`. Admins keep the permissive
-  self-hosted check. Demoting an admin to viewer clears their personal tracing
-  configuration; they can re-add a public collector afterwards.
+- `viewer` accounts cannot access provider, model, team, MCP, or settings APIs. Reserve `admin` for operators.
+- Set expiry dates, `rate_limit_rpm`, model allowlists, and budgets on every production key. An explicitly empty allowlist denies all models.
+- Account budgets cap total spend across all of a user's keys and can only be reset by an admin.
+- Viewers see only their own logs and usage. API keys are owner-scoped even for admins, and stored Responses are namespaced per key so tenants cannot read or delete each other's records.
+- For personal tracing, a non-admin's `base_url` must be a public host; internal collectors must be listed in `HTTP_ALLOWED_HOSTS`. Admins keep the permissive self-hosted check. Demoting an admin to viewer clears their personal tracing configuration, after which they can re-add a public collector.
 
-## Outbound media downloads
+## Outbound media downloads {#outbound-media-downloads}
 
-A client-supplied image URL reaches the network in two places: a chat message's
-`image_url` on a provider that fetches it (Ollama downloads it into base64), and a
-Decisions request's `input_image` when it is bridged onto a System One upstream
-(none of them fetch a remote image, so the proxy does). Both use the same
-SSRF-validated fetch:
+A client-supplied image URL is fetched by the proxy in two cases: a chat message's `image_url` when routed to a provider that expects inline bytes (such as Ollama), and a Responses request's `input_image` when bridged to a provider that does not fetch remote images. Both use the same SSRF-validated fetch:
 
-- Loopback, RFC1918, link-local, CGNAT, multicast, the cloud metadata hosts, and
-  URLs carrying credentials are refused outright.
-- A hostname is resolved and every returned address is checked, so a public name
-  pointing at a private IP is refused too.
-- Redirects are followed (at most five), and **each hop is validated like the
-  first. An http→https upgrade or a CDN's signing hop still works, a redirect to
-  `127.0.0.1` or to a name that resolves there does not.
-- The body is read as a stream and capped at `HTTP_MAX_DOWNLOAD_BYTES` (20 MiB by
-  default), so a URL pointing at a multi-gigabyte file costs one rejected request
-  instead of the worker's memory. 20 MiB is the per-image ceiling of the largest
-  mainstream vision APIs, so the cap never cuts an image an upstream would take.
-- Downloads for one request are also bounded as a group: at most four run at once,
-  and the inlined payloads may total `HTTP_MAX_REQUEST_DOWNLOAD_BYTES` (64 MiB by
-  default, the same figure the proxy accepts in a request body). A request naming
-  many URLs therefore cannot make the proxy hold hundreds of megabytes; peak
-  memory is the total plus the in-flight downloads.
-- On the bridged Decisions path, a refused or failed download is a `400` naming
-  the URL: the request would otherwise be answered about evidence the model never
-  saw. Chat media takes the other rule from ADR-0046: the part is dropped and the
-  request goes through.
+- Loopback, RFC1918, link-local, CGNAT, multicast, cloud metadata hosts, and URLs with embedded credentials are refused.
+- Hostnames are resolved and every returned address is checked, so a public domain pointing to a private IP is refused.
+- Up to five redirects are followed, and **each hop is validated like the first**. An `http` to `https` upgrade or CDN signing redirect works, while a redirect to `127.0.0.1` or a private host is blocked.
+- The response body is streamed and capped at `HTTP_MAX_DOWNLOAD_BYTES` (20 MiB by default), matching the per-image ceiling of mainstream vision APIs.
+- Downloads for a single request are bounded as a group: at most four run concurrently, and total inlined payloads are capped at `HTTP_MAX_REQUEST_DOWNLOAD_BYTES` (64 MiB by default, matching the request body limit).
+- On bridged Responses requests, a refused or failed download returns `400` naming the URL. On chat requests, the failed image part is dropped and the request proceeds.
 
-The false positives this can produce are internal image hosts and hosts whose DNS
-resolves into a private range (split-horizon DNS). List those hosts in
-`HTTP_ALLOWED_HOSTS` to exempt them from the ban; the scheme and credential rules
-still apply.
+If you use internal image hosts or split-horizon DNS resolving to private ranges, list those hosts in `HTTP_ALLOWED_HOSTS` to exempt them. Scheme and credential restrictions still apply.
 
-## Outbound requests
+## Outbound requests {#outbound-requests}
 
-Every URL the proxy itself fetches (provider `base_url`, a personal tracing
-collector, an MCP remote server, a web-search endpoint, a client's media URL) is
-SSRF-checked when it is configured. Requests made through the proxy's shared
-outbound session are checked again **when the connection is made**: the default
-backend's DNS resolver refuses an answer in a banned network, so a hostname that
-points at a public address when the settings row is saved and a private one later
-(DNS rebinding) cannot be reached. Redirect targets are resolved and checked in both
-backends. Literal addresses and `localhost` are only checked up front;
-`HTTP_ALLOWED_HOSTS` exempts a host in both places. Forcing
-`HTTP_CLIENT_BACKEND=httpx2` keeps the up-front and redirect checks but not the
-connect-time resolver, and the MCP server client, the smart-routing judge/flywheel
-clients and the Langfuse and OTLP/LangSmith exporters keep their own HTTP clients, so
-they are covered by the configured-URL check only. See ADR-0047.
+Every URL the proxy fetches (provider `base_url`, personal tracing collector, remote MCP server, web-search endpoint, or client media URL) is SSRF-checked when configured. Requests made through the proxy's shared outbound HTTP client are checked again **at connect time** when using the default backend: its DNS resolver rejects private-network answers, preventing DNS rebinding. Redirect targets are resolved and checked in both backends. Literal IP addresses and `localhost` are checked at configuration time, and `HTTP_ALLOWED_HOSTS` exempts a host in both places. Setting `HTTP_CLIENT_BACKEND=httpx2` keeps configuration-time and redirect checks without the connect-time resolver. Remote MCP servers, smart-routing clients, and Langfuse/OTLP/LangSmith exporters use configuration-time URL checks only.
 
-What the proxy reads back is bounded too:
+Response sizes are also bounded:
 
-- A buffered provider response is read until `HTTP_MAX_RESPONSE_BYTES` (64 MiB by
-  default) and then refused with a `502`, so a broken or hostile endpoint cannot
-  exhaust a worker's memory by answering with a huge body.
-- One line of a streamed response is capped at 8 MiB. An endpoint that never sends
-  a newline would otherwise grow the SSE read buffer without limit.
-- An MCP tool call, prompt or resource is capped at 8 MiB across its content
-  blocks (`MCP_MAX_RESULT_BYTES`); a cut payload is marked so the model can tell a
-  truncated answer from a complete one.
+- Buffered upstream responses are capped at `HTTP_MAX_RESPONSE_BYTES` (64 MiB by default); larger responses fail with `502`.
+- Each line of a streamed SSE response is capped at 8 MiB.
+- An MCP tool call, prompt, or resource result is capped at 8 MiB across its content blocks (`MCP_MAX_RESULT_BYTES`); truncated payloads are marked so the model can tell.
 
 ## MCP
 
-MCP servers run commands and reach the network, so the policy is deny-by-default:
+MCP servers can run local commands and access the network, so the policy is deny-by-default:
 
-- Allowlist the exact **commands** and **environment variables** each server needs.
-  Shell metacharacters in arguments are rejected outright.
-- SSRF protection resolves hostnames and rejects blocked IPs (loopback, RFC1918,
-  link-local, cloud metadata, CGNAT) when a server is created or updated. The MCP
-  SDK owns its HTTP client, so this check runs at configuration time rather than at
-  connect time. See [Outbound requests](#outbound-requests).
-- Keep `require_key_mcp_permissions=true` so every MCP server is explicitly granted per
-  API key.
-- Session slots are bounded per configured MCP server per worker (1000 sessions,
-  10 min idle) so a key holder cannot exhaust an endpoint with an `initialize` loop.
-- Remote (`streamableHttp`) servers cannot be given custom auth headers;
-  prefer stdio, or a network path you control.
-- Every MCP call is logged with masked arguments in Logs → MCP Calls.
+- Allowlist the exact commands and environment variables each server needs. Shell metacharacters in arguments are rejected.
+- SSRF protection resolves hostnames and rejects blocked IPs (loopback, RFC1918, link-local, cloud metadata, CGNAT) when a server is created or updated. This check runs at configuration time rather than at connect time. See [Outbound requests](#outbound-requests).
+- Keep `require_key_mcp_permissions=true` so each MCP server must be explicitly granted per API key.
+- Session slots are capped per configured MCP server per worker (1000 sessions, 10 min idle) to prevent `initialize` loops from exhausting an endpoint.
+- Remote (`streamableHttp`) servers cannot be given custom auth headers; prefer stdio or a controlled network path.
+- Every MCP call is logged with masked arguments in **Logs → MCP Calls**.
 
 See [MCP Servers](../admin/mcp.md#security-policy).
 
 ## Logging and privacy
 
-- Bodies are off by default (`log_input_output`): every row still records status,
-  tokens, cost, routing and audit metadata, but every content payload is stored as
-  `{"_bodies_disabled": true}`: request/response bodies, upstream error bodies and
-  messages, and MCP/web-search arguments and results. The row's free-text error reason
-  and stack trace are kept (they are classification, not payload; rejection rows depend on
-  them); the upstream error payload lives in `log_metadata.error_details` and is scrubbed.
-  Turn it on deliberately, and back off afterwards when you need payload-level
-  debugging. It is a master switch: `x-log-full: true` cannot re-enable bodies
-  for a single request.
-- Masking is on by default; add your own field names under **Sensitive keys**.
-  Masked values keep their first 3 and last 4 characters (≤ 8 chars → `***`). The built-in
-  set covers credentials in `Authorization`, `x-api-key`, and `Cookie`/`Set-Cookie`
-  headers, plus bodies and MCP/tool arguments.
-- Sampling reduces body capture (once bodies are enabled) without losing metadata;
-  sampled-out bodies are stored as `{"_sampled_out": true}` (distinct from the
-  disabled marker) and `x-log-full: true` forces full capture for a single request when
-  debugging.
-- Retention defaults to 30 days for logs, audit and usage records alike. Shorten it
-  for sensitive workloads.
-- Audit chain: verify integrity from Logs → Audit Logs → **Verify Integrity** on a
-  schedule, and store the result. A failing chain means the audit history was altered.
-- No export endpoint exists: treat database access as access to all logs, and
-  restrict it accordingly.
+- Request and response bodies are off by default (`log_input_output`). Every row still records status, tokens, cost, routing, and audit metadata, while content payloads are stored as `{"_bodies_disabled": true}` (including request/response bodies, upstream error bodies, and MCP/web-search arguments and results). Error classification and stack traces are kept. Turn body logging on only when needed for debugging, then turn it back off. It is a master switch: `x-log-full: true` cannot override it for a single request.
+- Masking is on by default; add custom field names under **Sensitive keys**. Masked values keep their first 3 and last 4 characters (values of 8 characters or fewer become `***`). The built-in set covers `Authorization`, `x-api-key`, `Cookie`/`Set-Cookie` headers, request/response bodies, and MCP/tool arguments.
+- Sampling reduces body capture (when body logging is enabled) without losing metadata. Sampled-out bodies are stored as `{"_sampled_out": true}`, and `x-log-full: true` forces full capture for a single request.
+- Retention defaults to 30 days for logs, audit logs, and usage records. Shorten it for sensitive workloads.
+- Verify the audit chain regularly from **Logs → Audit Logs → Verify Integrity** and record the result. A failing chain indicates the audit history was altered.
+- There is no bulk export endpoint; treat database access as access to all logs and restrict it accordingly.
 
 ## Secrets and rotation
 
 | Action | Consequence | Procedure |
 | --- | --- | --- |
-| Rotate an API key | None beyond the key | Create replacement, switch clients, delete old |
-| Reset a user password | Sessions revoked, forced change at next sign-in | Admin: Team → Reset password |
-| Rotate provider API keys | None | Edit the provider (reveal is audited) |
+| Rotate an API key | Affects only that key | Create replacement, switch clients, delete old key |
+| Reset a user password | Revokes sessions; forces change at next sign-in | Admin: **Team → Reset password** |
+| Rotate provider API keys | No downtime | Edit the provider (reveal is audited) |
 
-Rotating `JWT_SECRET` or `ENCRYPTION_KEY` reaches beyond the console —
-`ENCRYPTION_KEY` in particular makes stored provider keys undecryptable until they
-are re-entered. Both are auto-generated on first run, and the escrow/migration SQL
-for reading them back out of the database lives in
-[Upgrades & Backups → Secrets: what rotation breaks](../deployment/upgrades.md#secrets-what-rotation-breaks).
+Rotating `JWT_SECRET` invalidates all active console sessions. Rotating `ENCRYPTION_KEY` makes stored provider keys undecryptable until they are re-entered. Both are auto-generated on first run; see [Upgrades & Backups → Secrets: what rotation breaks](../deployment/upgrades.md#secrets-what-rotation-breaks) for backup and migration details.
 
 ## Air-gapped or privacy-strict deployments
 
-- Set `UPDATE_CHECK__ENABLED=false` to stop the version check calling GitHub.
-- Tracing is per user and opt-in; leaving it disabled keeps request content inside
-  your infrastructure.
-- Web search and MCP are disabled/deny-by-default until explicitly configured.
+- Set `UPDATE_CHECK__ENABLED=false` to disable GitHub version checks.
+- Tracing is per-user and opt-in; leaving it disabled keeps request content inside your infrastructure.
+- Web search and MCP are disabled or deny-by-default until explicitly configured.
 
 ## Related
 
-- [Server Settings](../admin/settings.md#security-rate-limiting): every threshold above
+- [Server Settings](../admin/settings.md#security-rate-limiting): security and rate-limit thresholds
 - [Logs, Usage & Tracing](../admin/observability.md): audit verification
 - [Upgrades & Backups](../deployment/upgrades.md#secrets-what-rotation-breaks): secret persistence

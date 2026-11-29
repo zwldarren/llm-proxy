@@ -4,7 +4,7 @@ layout: home
 titleTemplate: false
 hero:
   name: LLM Proxy
-  tagline: A self-hosted LLM gateway with OpenAI, Anthropic, and Cohere-compatible endpoints, built-in provider adapters, routing, budgets, and an admin console.
+  tagline: A self-hosted LLM gateway with OpenAI, Anthropic, and Cohere-compatible endpoints, routing, budgets, and an admin console.
   actions:
     - text: Get started
       link: /getting-started/installation
@@ -16,9 +16,9 @@ features:
   - title: One base URL
     details: Keep your OpenAI or Anthropic SDK and change the base URL. The proxy translates the request to the upstream format and translates the response back.
   - title: Automatic retry and fallback
-    details: Provider mappings are ranked by priority. Failures retry on the same provider, then move down the chain, and a circuit breaker skips providers that keep failing.
-  - title: In-process virtual models
-    details: The auto, fast, and best models classify each request with local features, then pick a configured model by complexity, cost, and capability.
+    details: Model mappings are ranked by priority. Failures retry on the same provider, then move down the chain, and a circuit breaker skips providers that keep failing.
+  - title: Local virtual models
+    details: The auto, fast, and best models classify each request locally without calling an LLM, then pick a configured model by complexity, cost, and capability.
   - title: Budgets and usage analytics
     details: Prices cover input, output, cached, audio, and image tokens. Usage analytics show where the money goes, and USD budgets stop requests before the invoice arrives.
   - title: Console-managed configuration
@@ -39,17 +39,16 @@ configuration changes do not require a restart.
 ## How it works
 
 ```text
-Client                     LLM Proxy                                  Upstream
-OpenAI / Anthropic /  ──▶  parse to InternalRequest                   provider API
-Cohere rerank wires        route: mapping, allowlists, budgets,   ──▶  (built-in
-                           retries, fallback, circuit breaker           adapters)
+Client                     LLM Proxy                                Upstream
+OpenAI / Anthropic /  ──▶  authenticate, check allowlists & budgets
+Cohere rerank              route: mapping, retries, fallback,   ──▶ provider API
+                           circuit breaker
                       ◀──  translate back to the client's protocol
 ```
 
-A protocol serializer parses and renders the client wire format. A provider serializer
-renders the same internal model for the upstream. A request can enter as OpenAI Chat
-Completions and leave as Anthropic Messages, or be forwarded verbatim when both sides use
-the same protocol. [Core Concepts](getting-started/concepts.md) explains the terms.
+A request can enter as OpenAI Chat Completions and leave as Anthropic Messages, or be
+forwarded unchanged when both sides use the same protocol.
+[Core Concepts](getting-started/concepts.md) explains the terms.
 
 ## Protocol translation
 
@@ -67,34 +66,33 @@ The full route list, auth column, and provider capability matrix are in the
 
 ## Smart routing and resilience
 
-- Virtual models: send `auto`, `fast`, or `best`. The built-in classifier uses
-  structural, Unicode, and n-gram features (it does not call an LLM) and picks a model by
-  complexity, cost, and capability. An optional routing judge handles ambiguous first
-  turns.
-- Cost-aware selection uses the `ECONOMY`, `BALANCED`, and `PREMIUM` tiers, with
-  bandit-style exploration that learns from real outcomes.
-- Fallback and circuit breakers: attempts are tracked per provider. Failures retry, and a
-  breaker stops requests to a provider that keeps failing.
+- Send `auto`, `fast`, or `best` to let the proxy pick a configured model locally
+  (without calling an LLM) based on complexity, cost, and capability. An optional
+  routing judge handles ambiguous first turns.
+- Cost-aware selection uses the `ECONOMY`, `BALANCED`, and `PREMIUM` tiers and adapts
+  based on real request outcomes.
+- Failed requests retry on the same provider, then fall back to the next provider in the
+  chain. A circuit breaker skips providers that keep failing.
 - Keepalive heartbeats keep slow non-streaming requests alive behind CDNs. Requests
   abandoned by the client are cancelled and logged as 499.
 
 ## MCP and web search
 
-- MCP servers: attach stdio or HTTP servers once, and every MCP client can reach them at
+- Attach stdio or HTTP MCP servers once, and every MCP client can reach them at
   `/servers/<name>/mcp` with the same API keys, budgets, rate limits, and logs as model
   traffic. Per-key allowlists and a deny-by-default policy limit process execution and
   outbound requests.
-- Web search: `web_search` calls from any client are answered through your SearXNG or
-  Ollama backend and injected back in the client's format, including Anthropic.
+- `web_search` calls from any client are answered through your SearXNG or Ollama backend
+  and returned in the client's format, including Anthropic.
 
 ## Cost control and billing
 
-- Prices can be set per model for input, output, cached input, audio, and image tokens,
-  with one-click sync from [models.dev](https://models.dev).
-- Budgets can be daily, weekly, or monthly USD windows per API key, plus an account budget
+- Set prices per model for input, output, cached input, audio, and image tokens, or sync
+  them with one click from [models.dev](https://models.dev).
+- Configure daily, weekly, or monthly USD budgets per API key, plus an account budget
   that covers all keys owned by a member.
-- Token counting uses tiktoken and tracks cache hits. The dashboard estimates savings from
-  cached reads.
+- Token usage tracks input, output, and cache hits, and the dashboard estimates savings
+  from cached reads.
 
 ## Observability
 

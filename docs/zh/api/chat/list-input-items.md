@@ -66,17 +66,16 @@ for item in items.data:
 - `reasoning.encrypted_content`
 - `message.output_text.logprobs`
 
-存储的条目按存储时的样子返回。除非通过 `include` 显式请求，否则
-`reasoning.encrypted_content` 会从已存储的推理条目中剔除——规范规定只有指定该取值时
-才返回加密推理内容，而代理构造的输入可能带有客户端从未收到过的数据块。未知取值 →
-**400** `invalid_include`。`after` 指定的 id 不是该响应的输入条目 → **400**
+存储的条目按存储时的内容返回。除非通过 `include` 显式请求，否则
+`reasoning.encrypted_content` 会从已存储的推理条目中剔除。未知的 `include` 取值返回
+**400** `invalid_include`；`after` 指定的 ID 不是该响应的输入条目时返回 **400**
 `invalid_cursor`。
 
 ## 分页
 
-在 `has_more` 为 true 时，把上一页最后一条的 id 作为 `after` 传进去，即可取下一页。
+在 `has_more` 为 true 时，把上一页最后一条的 ID 作为 `after` 传入即可获取下一页。
 
 ## 相关内容
 
-- [创建响应](/zh/api/chat/create-response) — 存储方式
+- [创建响应](/zh/api/chat/create-response)：存储方式
 - [检索响应](/zh/api/chat/retrieve-response)

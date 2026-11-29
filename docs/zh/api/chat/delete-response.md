@@ -34,5 +34,5 @@ print(result.deleted)
 
 ## 相关内容
 
-- [创建响应](/zh/api/chat/create-response) — 存储方式（Redis，24 小时 TTL）
+- [创建响应](/zh/api/chat/create-response)：存储方式（Redis，24 小时 TTL）
 - [检索响应](/zh/api/chat/retrieve-response) · [取消响应](/zh/api/chat/cancel-response)

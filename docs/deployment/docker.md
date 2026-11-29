@@ -1,7 +1,6 @@
 # Docker Compose
 
-The shipped `docker-compose.yaml` is the fastest production-ish deployment: the proxy
-plus PostgreSQL and Redis, with persistent volumes and health-gated startup.
+The shipped `docker-compose.yaml` starts the proxy with PostgreSQL, Redis, persistent volumes, and health-gated startup.
 
 ## Layout
 
@@ -14,47 +13,31 @@ services:
 
 ## Before you start
 
-Nothing. `docker compose up -d` works as-is: `POSTGRES_PASSWORD` defaults to
-`llmproxy` and the compose file treats `.env` as optional. Copy the template only
-when you want to change something:
+`docker compose up -d` works out of the box. `POSTGRES_PASSWORD` defaults to `llmproxy`, and `.env` is optional. Copy the template when you want to override defaults:
 
 ```bash
 cp .env.example .env
 ```
 
-`.env.example` documents every supported variable; uncomment the ones you need.
+`.env.example` lists every supported variable; uncomment the ones you need.
 
 ::: warning Set a real password before the first start
-Postgres applies `POSTGRES_PASSWORD` when the `postgres_data` volume is first
-initialized. The default `llmproxy` is fine for a local trial, but for anything
-reachable beyond localhost set your own value in `.env` **before** the first
-`docker compose up` — afterwards the only way to change it is recreating the
-volume.
+Postgres applies `POSTGRES_PASSWORD` only when the `postgres_data` volume is first initialized. The default `llmproxy` is fine for local testing, but for anything reachable beyond localhost, set your own value in `.env` **before** the first `docker compose up`. Changing it later requires recreating the volume.
 :::
 
 ## Key details
 
-- Database URL is wired for you: `postgresql+asyncpg://llmproxy:<POSTGRES_PASSWORD>@db:5432/llmproxy`.
-- `POSTGRES_PASSWORD` defaults to `llmproxy`: compose interpolates it into the
-  proxy's `DATABASE_URL` and the database's bootstrap. Override it in `.env`.
-- `.env` is optional (`env_file` with `required: false`): without it, the
-  service starts on the built-in defaults.
-- Startup order is enforced with healthchecks: the proxy starts only after
-  `pg_isready` succeeds and `redis-cli ping` answers.
-- Redis is enabled (`REDIS_ENABLED=true`, `REDIS_URL=redis://redis:6379`) with
-  shared rate limiting and the config cache already on
-  (`REDIS_RATE_LIMIT_ENABLED=true`, `REDIS_CACHE_ENABLED=true`) — the
-  prerequisite for the auto-selected multi-worker default. See
-  [PostgreSQL & Redis](databases.md).
-- Redis eviction is `allkeys-lru` with AOF persistence: safe for the
-  reconstructible data the proxy stores there.
+- The database URL is preconfigured as `postgresql+asyncpg://llmproxy:<POSTGRES_PASSWORD>@db:5432/llmproxy`.
+- `POSTGRES_PASSWORD` defaults to `llmproxy` and is interpolated into both `DATABASE_URL` and Postgres initialization. Override it in `.env`.
+- `.env` is optional (`required: false`). Without it, the stack starts with built-in defaults.
+- Startup order is gated by healthchecks: the proxy starts only after `pg_isready` succeeds and `redis-cli ping` responds.
+- Redis is enabled (`REDIS_ENABLED=true`, `REDIS_URL=redis://redis:6379`) with shared rate limiting and config caching turned on (`REDIS_RATE_LIMIT_ENABLED=true`, `REDIS_CACHE_ENABLED=true`). This satisfies the requirements for multi-worker mode. See [PostgreSQL & Redis](databases.md).
+- Redis runs with `allkeys-lru` eviction and AOF persistence. Everything the proxy stores in Redis can be reconstructed if evicted.
 
 ## Environment
 
-Compose reads `.env` for interpolation **and** passes the same file to the container
-via `env_file` (when it exists). So `.env` is the single place for `POSTGRES_*`,
-`JWT_SECRET`, `ENCRYPTION_KEY`, `TRUSTED_PROXIES`, pool tuning, and the `REDIS_*`
-switches.
+Compose reads `.env` for variable interpolation and passes the same file to the container via `env_file` when present. Put `POSTGRES_*`, `JWT_SECRET`, `ENCRYPTION_KEY`, `TRUSTED_PROXIES`, pool settings, and `REDIS_*` flags in `.env`.
+
 Full list: [Environment Variables](../reference/environment.md).
 
 ## Image tags
@@ -63,29 +46,21 @@ Published to GHCR by CI:
 
 | Tag | Meaning |
 | --- | --- |
-| `stable` | Newest tagged release — what compose pins. Recommended for production |
+| `stable` | Newest tagged release. Pinned by default in compose; recommended for production |
 | `latest` | Newest build from `main` |
-| `0.5.3` (pep440) | Exact release, best for pinning |
+| `0.5.3` (pep440) | Exact release, best for version pinning |
 | `main` | Branch build |
 | `pr-<n>` | Pull-request builds (build-only, not pushed) |
 
-Images are signed with cosign on release builds (verify by digest if your registry
-policy requires it).
+Release images are signed with cosign. Verify by digest if your registry policy requires it.
 
 ## Ports and exposure
 
-Only `llm-proxy` publishes a port (`8080`). `db` and `redis` stay on the internal
-network. If you expose the proxy to the internet, put a reverse proxy with TLS in
-front of it — see [Reverse Proxy & TLS](reverse-proxy.md).
+Only `llm-proxy` publishes a port (`8080`). `db` and `redis` stay on the internal network. Put a reverse proxy with TLS in front of `llm-proxy` before exposing it to the internet. See [Reverse Proxy & TLS](reverse-proxy.md).
 
 ## Healthchecks and restarts
 
-`db` and `redis` have healthchecks; the `llm-proxy` service does **not** define one
-in the shipped compose file, even though the app exposes
-[health endpoints](../deployment/troubleshooting.md#health-endpoints). The compose
-file also sets **no `restart:` policy on any service** — after a host reboot the
-stack stays down until something starts it. Add a healthcheck and
-`restart: unless-stopped` yourself:
+`db` and `redis` define healthchecks, while `llm-proxy` does not in the shipped compose file (even though the app exposes [health endpoints](../deployment/troubleshooting.md#health-endpoints)). None of the services set a `restart:` policy, so the stack stays down after a host reboot. Add both yourself:
 
 ```yaml
 healthcheck:
@@ -103,8 +78,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Schema migrations run automatically at startup; see [Upgrades & Backups](upgrades.md)
-for what to check first.
+Database migrations run automatically at startup. See [Upgrades & Backups](upgrades.md) for pre-upgrade checks.
 
 ## Where data lives
 
@@ -113,5 +87,4 @@ for what to check first.
 | Providers, models, keys, users, logs, usage, secrets | PostgreSQL volume `postgres_data` (mount point `/var/lib/postgresql`) |
 | Routing/session state, response store, AOF | Redis volume `redis_data` |
 
-The proxy container itself is stateless — it has no volume, so `docker compose down`
-loses nothing as long as the named volumes stay.
+The proxy container itself is stateless and mounts no volumes. Running `docker compose down` keeps all data intact as long as the named volumes remain.

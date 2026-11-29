@@ -8,7 +8,7 @@ aside: false
 List the models this API key may call.
 
 ::: endpoint GET /v1/models
-API key authentication only — `/v1/*` routes always require an API key, even when a
+API key authentication only. `/v1/*` routes always require an API key, even when a
 valid admin JWT is present.
 :::
 

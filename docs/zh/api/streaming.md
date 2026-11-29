@@ -41,8 +41,8 @@ data: [DONE]
 - 分片里的 `model` 是**客户端请求的**模型（如 `auto`），不是上游模型。
 - 上游提供了用量时，代理会补一个只含用量的分片（移到流的末尾，在
   `data: [DONE]` 之前）；上游没提供就不出现该分片。
-- `stream_options` 不是面向客户端的开关：在转换/流式请求中，代理自己在上游强制
-  设置 `include_usage: true`，面向客户端的流则由解析后的分片重新序列化生成。
+- 客户端无需传 `stream_options`：代理会自动向上游请求用量，并在上游提供时附带
+  末尾的用量分片。
 
 ```python
 stream = client.chat.completions.create(model="auto", messages=[...], stream=True)
@@ -100,9 +100,8 @@ prompt 计数要到 `message_delta` 才到，所以
 
 ## 原生透传流
 
-请求走原生层时（Anthropic 或 Responses 客户端对接兼容的提供商），上游的流几乎不加
-干预地转发。如果上游结束但没有 `[DONE]` 哨兵，代理会补一个。Anthropic 的流例外，
-它们以关闭连接作为结束。
+当 Anthropic 或 Responses 请求发往兼容的上游提供商时，流会直接透传。如果上游结束时
+没有发送 `[DONE]` 哨兵，代理会补发一个。Anthropic 流例外，以关闭连接作为结束。
 
 ## WebSocket 传输
 

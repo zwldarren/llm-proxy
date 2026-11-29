@@ -45,7 +45,7 @@ curl http://localhost:8080/v1/chat/completions \
 
 `/v1/responses` and `/v1/realtime` accept the key via `Authorization`, `x-api-key`, or
 an `api_key` query parameter (Realtime additionally supports the
-`openai-insecure-api-key.<key>` subprotocol). Prefer headers — query strings may be
+`openai-insecure-api-key.<key>` subprotocol). Prefer headers; query strings may be
 captured by reverse-proxy access logs.
 
 ## Console JWT
@@ -67,8 +67,8 @@ readable `llm_proxy_csrf` cookie (double-submit CSRF). `GET /api/auth/session` r
 the cookie's current identity without failing on a stale cookie: a token whose
 session was rotated away or revoked answers `authenticated: false` with no username
 rather than naming the account it used to belong to. Signing out clears all three
-cookies and revokes **its own** server-side session — a browser whose session another
-sign-in already rotated away cancels nothing, so the newer session stays live.
+cookies and revokes **its own** server-side session. If another sign-in has already
+rotated that session away, signing out does not affect the newer session.
 
 Scripted clients may continue to send the returned `access_token` as
 `Authorization: Bearer <jwt>`; an explicit `Authorization` or `x-api-key` header always

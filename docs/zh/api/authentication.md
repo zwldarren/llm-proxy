@@ -44,7 +44,7 @@ curl http://localhost:8080/v1/chat/completions \
 
 `/v1/responses` 和 `/v1/realtime` 可以通过 `Authorization`、`x-api-key` 或
 `api_key` 查询参数传递密钥（Realtime 还支持
-`openai-insecure-api-key.<key>` 子协议）。优先用请求头——查询字符串可能被反向代理的
+`openai-insecure-api-key.<key>` 子协议）。优先用请求头，查询字符串可能被反向代理的
 访问日志记录下来。
 
 ## 控制台 JWT
@@ -65,8 +65,8 @@ HS256，有效期 24 小时，没有刷新端点。修改密码、修改角色�
 `llm_proxy_csrf` Cookie 一致（双重提交 CSRF 校验）。`GET /api/auth/session` 会
 报告该 Cookie 当前对应的身份，但不会因 Cookie 过期而失败：如果令牌所属的会话已被
 轮换或撤销，接口返回 `authenticated: false` 且不带用户名，而不是报出它过去所属的
-账号。退出登录会清除这三个 Cookie，并撤销**自己**在服务端的会话——如果某个浏览器
-的会话已被另一次登录轮换掉，它什么也取消不了，较新的会话继续有效。
+账号。退出登录会清除这三个 Cookie，并撤销**自己**在服务端的会话。如果该浏览器的会话已被
+另一次登录轮换掉，退出登录不会影响较新的会话。
 
 脚本客户端仍可以把返回的 `access_token` 作为 `Authorization: Bearer <jwt>` 发送；
 显式的 `Authorization` 或 `x-api-key` 请求头总是优先于 Cookie。在 `/v1/*` 上，只有
@@ -113,9 +113,9 @@ Cookie。
 
 - `GET /api/health`、`/api/health/ready`、`/api/health/live`
 - `POST /api/auth/setup`、`GET /api/auth/setup-status`、`POST /api/auth/login`
-- `GET /api/auth/capabilities` — 登录页在当前环境下可以提供的功能
+- `GET /api/auth/capabilities`：登录页在当前环境下可以提供的功能
   （只有配置了邮件投递（SMTP 或 Resend）和公开 base URL 时 `password_reset` 才为 true）
-- `POST /api/auth/password/forgot`、`POST /api/auth/password/reset` — 重置请求
+- `POST /api/auth/password/forgot`、`POST /api/auth/password/reset`：重置请求
   始终返回 `202 {"requested": true}`，绝不透露账号是否存在；确认步骤的凭据就是
   重置链接本身
 - `GET /api/auth/session`（凭据可选：没有有效 Cookie 时返回
@@ -148,5 +148,5 @@ API 密钥。
 
 ## 相关
 
-- [API 密钥](/zh/admin/api-keys) — 创建带预算和白名单的密钥
-- [错误与速率限制](/zh/api/errors) — 具体的响应体
+- [API 密钥](/zh/admin/api-keys)：创建带预算和白名单的密钥
+- [错误与速率限制](/zh/api/errors)：具体的响应体

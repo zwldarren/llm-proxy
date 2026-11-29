@@ -55,7 +55,7 @@ Content-Type: audio/mpeg
 
 `openai`, the `openai-compatible` family (except `qwen`/`qwen-intl`, which have no
 upstream speech endpoint), `gemini` (native TTS), and `ollama` (v0.40.8+,
-native `/v1/audio/speech`) — see the
+native `/v1/audio/speech`). See the
 [capability matrix](../endpoints.md#capability-matrix).
 
 Ollama serves speech as WAV or raw PCM only. Other requested

@@ -81,11 +81,10 @@ What the proxy does with a continuation:
 ::: warning Mixed-provider reasoning payloads
 `encrypted_content` is overloaded: it carries an Anthropic thinking signature
 when the proxy bridged one for round-trip, and a native OpenAI
-encrypted-reasoning blob otherwise. A blob the proxy parsed straight from an
-OpenAI upstream is marked, so it is never replayed to Anthropic as a signature,
-but a blob that reached your client and came back carries no origin marker —
-replaying that history to Anthropic can be rejected. Keep provider-specific
-reasoning within one provider where possible.
+encrypted-reasoning blob otherwise. A blob parsed directly from an OpenAI
+upstream is never replayed to Anthropic as a signature, but a blob that reached
+your client and came back has no origin marker and may be rejected if replayed
+to Anthropic. Keep provider-specific reasoning within one provider where possible.
 :::
 
 ## Web search
@@ -112,8 +111,8 @@ web-aware through your own search provider.
   enables it; the proxy replaces the tool with a plain function named `web_search`
   taking a single `query` string, and executes the model's call against your search provider.
 - The proxy re-calls the provider with the results until the model stops searching, and
-  returns the **final answer** to the client — intermediate tool chatter is not exposed
-  on non-streaming paths; usage across the re-calls is summed.
+  returns the **final answer** to the client. Intermediate tool calls are not exposed on
+  non-streaming paths, and usage across the re-calls is summed.
 - `max_uses` on the tool definition is enforced per request.
 - Requests taking the native-passthrough tier disable interception for that request.
 
@@ -134,9 +133,9 @@ The interceptor also reads further per-tool options; only some reach the search 
   "encoded_content": <base64 snippet>, "encoded_index": <base64 sha256>, "page_age"?}`.
   Note: this is base64 encoding, **not** Anthropic's encryption.
 - Search failures do **not** fail the HTTP request: the model receives a
-  `web_search_tool_result_error` with a code —
+  `web_search_tool_result_error` with one of these codes:
   `too_many_requests` (429/timeout), `invalid_input` (400), `query_too_long`,
-  `unavailable` (5xx), `invalid_api_key` (401 from the search provider),
+  `unavailable` (5xx), `invalid_api_key` (401 from the search provider), or
   `max_uses_exceeded`.
   The same code and the search provider's message are reported on the client-visible
   `web_search_call.action` (`error_code` / `error_message`, item `status`
@@ -153,6 +152,6 @@ the other bodies. The `provider` column holds the search provider's wire name
 
 ## MCP is separate
 
-MCP servers are not injected into model requests — they are re-exposed as MCP endpoints
-at `/servers/<name>/mcp` for MCP clients, with the same API keys, budgets, and logs.
+MCP servers are not injected into model requests. They are exposed as MCP endpoints
+at `/servers/<name>/mcp` for MCP clients, using the same API keys, budgets, and logs.
 See [MCP Servers](../admin/mcp.md).

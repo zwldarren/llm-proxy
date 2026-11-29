@@ -9,7 +9,7 @@ Generate an image from a text prompt.
 
 ::: endpoint POST /v1/images/generations
 JSON body. Unrecognized fields are forwarded to the provider as extension
-parameters rather than rejected — see [Vendor extension fields](#vendor-extension-fields).
+parameters. See [Vendor extension fields](#vendor-extension-fields).
 :::
 
 ```bash [Request]
@@ -83,25 +83,25 @@ produced, delivered as `b64_json` or `url` depending on the request.
 
 ## Vendor extension fields
 
-Fields outside the OpenAI Images schema are passed through to the provider's own
-request body instead of being rejected, so upstream-specific options stay
-reachable without `extra_body` (which the OpenAI SDK offers for chat, not images).
+Fields outside the OpenAI Images schema are passed through to the provider's
+request body, so upstream-specific options stay reachable without `extra_body`
+(which the OpenAI SDK offers for chat, not images).
 
 `qwen` / `qwen-intl` (DashScope) accept:
 
 - `image`: a public image URL, a base64 data URL, or an array of either. Supplying
-  it turns the call into image-to-image; omitting it is text-to-image.
+  it runs image-to-image; omitting it runs text-to-image.
 - `negative_prompt`, `seed`, `prompt_extend`, `prompt_extend_mode`, `enable_thinking`,
-  `watermark` — forwarded into DashScope's `parameters` block.
+  `watermark`: forwarded into DashScope's `parameters` block.
 - On `/v1/images/edits`: `color_palette`, `bbox_list`, `enable_sequential`,
   `thinking_mode`.
 
 `qwen`/`qwen-intl` per-model caps (violations return **400** `invalid_request_error`):
 `n` is 1–6 for `qwen-image-*` and 1–4 for `wan*` (1–12 with `enable_sequential`).
 
-Strictness is configurable: with `server_params.unknown_fields_policy: error` the
-proxy rejects unknown fields instead of forwarding them (per-provider
-`EXEMPT_EXTRA_KEYS` still keeps documented upstream fields working).
+With `server_params.unknown_fields_policy: error`, the proxy rejects unknown fields
+instead of forwarding them, while keeping documented upstream fields for each
+provider working.
 
 ## Response
 
@@ -109,8 +109,8 @@ proxy rejects unknown fields instead of forwarding them (per-provider
 `usage` (`input_tokens`, `output_tokens`,
 `input_tokens_details.{text_tokens,image_tokens}`).
 
-- There is no `model` field in image responses, and the proxy does not convert
-  between `url` and `b64_json` — you get whatever the provider produced.
+- Image responses have no `model` field, and the proxy does not convert between
+  `url` and `b64_json`. You receive whatever the provider produced.
 - `stream: true` emits SSE events `image_generation.partial_image` (with `b64_json`,
   `partial_image_index`) and `image_generation.completed`, then `[DONE]`.
 - There is no async/background image mode.
@@ -118,7 +118,7 @@ proxy rejects unknown fields instead of forwarding them (per-provider
 ## Provider support
 
 `openai`, the `openai-compatible` family, `gemini`, and `qwen` providers can serve
-image requests — see the [capability matrix](../endpoints.md#capability-matrix) and
+image requests. See the [capability matrix](../endpoints.md#capability-matrix) and
 [Vendor extension fields](#vendor-extension-fields).
 
 ## Related

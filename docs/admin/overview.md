@@ -1,8 +1,8 @@
 # Admin Console Overview
 
-The admin console is a Vue 3 single-page app served by the proxy. Open
-`http://localhost:8080` (or your proxy's URL) in a browser. This page summarizes each
-screen; every configuration screen has its own documentation page.
+The admin console is served directly by the proxy. Open `http://localhost:8080`
+(or your proxy's URL) in a browser. This page summarizes each screen; every
+configuration screen has its own documentation page.
 
 ![Settings screen](../screenshots/settings.png)
 
@@ -10,21 +10,20 @@ screen; every configuration screen has its own documentation page.
 
 | Situation | What you see |
 | --- | --- |
-| No account exists yet | **Create Admin Account** (`/setup`) — the username is yours to choose; the account is created with the `admin` role |
+| No account exists yet | **Create Admin Account** (`/setup`). Choose any username; the account is created with the `admin` role |
 | Normal sign-in | **Sign in to LLM Proxy** (`/login`) |
-| Admin created your account, or reset your password | **Set a New Password** (`/force-change-password`) — every other screen is blocked until you change it |
+| Admin created your account, or reset your password | **Set a New Password** (`/force-change-password`). Other screens stay blocked until you change it |
 
 Passwords must be 8–72 characters with at least one uppercase letter, one lowercase
-letter, one digit, and one special character. Failed logins are throttled per IP;
-account lockout is available but **off by default** (see
+letter, one digit, and one special character. Failed logins are throttled per IP.
+Account lockout is available and **off by default** (see
 [Server Settings](settings.md#security-rate-limiting)).
 
 ::: info Two different credentials
-Your console login (JWT session) works only on `/api/*` endpoints and is held in an
-`HttpOnly` cookie. When the Chat and Images playgrounds call `/v1/*`, they use a
-short-lived *session API key* delivered in a second `HttpOnly` cookie; neither
-credential is readable by page JavaScript. Real client traffic uses the API keys you
-create in **API Keys**. See [API Keys](api-keys.md).
+Your console login works only on `/api/*` endpoints. When the Chat and Images
+playgrounds call `/v1/*`, they use a short-lived session API key managed
+automatically by the browser. Client traffic uses the API keys you create in
+**API Keys**. See [API Keys](api-keys.md).
 :::
 
 ## What each role can do
@@ -55,10 +54,10 @@ create in **API Keys**. See [API Keys](api-keys.md).
 | **Chat** (`/chat`) | Playground: test any model with streaming, tools, vision, and reasoning |
 | **Images** (`/images`) | Playground: image generation and edits |
 | **Instance sign-in** (`/config/console-auth`) | Instance-wide sign-in policy: public URL, email delivery (SMTP or Resend), OIDC providers, forced admin 2FA |
-| **Settings** (`/config/settings`) | Logging, web search, and all server-wide policy sections — admin only |
-| **Account** (`/account`) | Your identity: username, email, role, budget and current session |
+| **Settings** (`/config/settings`) | Logging, web search, and all server-wide policy sections (admin only) |
+| **Account** (`/account`) | Your identity: username, email, role, budget, and current session |
 | **Preferences** (`/account/preferences`) | Theme and language (stored in this browser) and your own tracing backends |
-| **Sign-in & security** (`/account/security`) | Your passkeys, password, two-factor, linked providers and current session |
+| **Sign-in & security** (`/account/security`) | Your passkeys, password, two-factor authentication, linked providers, and current session |
 | **About** (Settings → General) | Version and update check |
 
 ![Chat playground](../screenshots/chat.png)
@@ -68,16 +67,16 @@ create in **API Keys**. See [API Keys](api-keys.md).
 | Tab | Contents |
 | --- | --- |
 | **Proxy Logs** | One row per request: timestamp, key/user, model, provider, status, TTFT, duration, tokens, cost |
-| **Audit Logs** | Admin operations and security events, with **Verify Integrity** (hash-chain check) — admin only |
+| **Audit Logs** | Admin operations and security events, with **Verify Integrity** (hash-chain check, admin only) |
 | **MCP Calls** | MCP server, operation, resource, status, duration |
 | **Web Search** | Query, provider, result count, status, duration |
 
 ## Configuration changes are hot-reloaded
 
 Everything you change on the Providers, Models, API Keys, MCP, Team, and Settings
-screens is written to the database and applied immediately. No restart is needed. The
-only settings that require a restart are the
-[environment variables](../reference/environment.md) read at startup.
+screens is saved and applied immediately. No restart is needed. The only settings
+that require a restart are the [environment variables](../reference/environment.md)
+read at startup.
 
 ::: warning Destructive actions
 Deleting an API key, provider, MCP server, model, or team member is permanent.

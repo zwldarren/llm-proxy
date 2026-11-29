@@ -6,11 +6,11 @@ aside: false
 # Retrieve response
 
 Fetch a stored response created with `store: true` (the default). Storage is
-Redis-backed, keyed per API key, and expires after **24 hours** — expired or unknown
-ids return **404**.
+Redis-backed, keyed per API key, and expires after **24 hours**. Expired or unknown
+IDs return **404**.
 
 ::: endpoint GET /v1/responses/{response_id}
-Requires API-key authentication — a console JWT is not enough. Returns **503
+Requires API-key authentication; a console JWT is not accepted. Returns **503
 `redis_not_available`** when Redis is not enabled.
 :::
 
@@ -55,7 +55,8 @@ print(resp.status)
 
 ## Notes
 
-- The internal `input` is stripped from the stored representation.
+- The original `input` is omitted from the returned response object; use
+  [List input items](list-input-items.md) to inspect it.
 - Background responses are overwritten with the final result on completion: poll this
   endpoint until `status` leaves `queued` / `in_progress`.
 - `store: false` responses (and streamed responses without an API key) are never

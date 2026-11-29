@@ -53,7 +53,7 @@ Content-Type: audio/mpeg
 ## 提供商支持
 
 `openai`、`openai-compatible` 家族（`qwen`/`qwen-intl` 除外，它们没有上游语音端点）、
-`gemini`（原生 TTS）以及 `ollama`（v0.40.8+，原生 `/v1/audio/speech`）——见
+`gemini`（原生 TTS）以及 `ollama`（v0.40.8+，原生 `/v1/audio/speech`），见
 [能力矩阵](/zh/api/endpoints#capability-matrix)。
 
 Ollama 只提供 WAV 或裸 PCM。请求其他 `response_format` 时会按 WAV 返回（上游的 content

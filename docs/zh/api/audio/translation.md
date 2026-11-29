@@ -8,8 +8,7 @@ aside: false
 把上传的音频文件翻译成英文。使用 multipart 表单数据。
 
 ::: endpoint POST /v1/audio/translations
-`multipart/form-data`。**不支持流式**——即使请求里带了 `stream` 字段，处理流程也始终
-按非流式执行。
+`multipart/form-data`。**不支持流式。** 即使请求里带了 `stream` 字段，也始终按非流式执行。
 :::
 
 ```bash [请求]
@@ -48,7 +47,7 @@ print(text.text)
 
 ## 提供商支持
 
-`openai` 和 `openai-compatible` 家族（`qwen`/`qwen-intl` 除外，它们直接拒收该路由）——见
+`openai` 和 `openai-compatible` 家族（`qwen`/`qwen-intl` 除外，它们直接拒收该路由），见
 [能力矩阵](/zh/api/endpoints#capability-matrix)。
 
 ## 相关

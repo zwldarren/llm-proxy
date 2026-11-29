@@ -5,11 +5,11 @@ aside: false
 
 # 编辑图像
 
-用文字提示编辑（或向外扩展）已有图像——可以走 JSON 请求体引用已上传的文件，也可以走
+用文字提示编辑或向外扩展已有图像。可以用 JSON 请求体引用已上传的文件，也可以用
 multipart 直接上传图片文件。
 
 ::: endpoint POST /v1/images/edits
-JSON 或 multipart。无法识别的字段不会报错，而是作为扩展参数转发给提供商——见
+JSON 或 multipart。未在 schema 中定义的字段会作为扩展参数转发给提供商，见
 [厂商扩展字段](/zh/api/images/create#vendor-extension-fields)。
 :::
 
@@ -71,7 +71,7 @@ print(img.data[0].url)
 
 ## 提供商支持
 
-`openai`、`openai-compatible` 家族、`gemini` 和 `qwen` 类型的提供商——见
+`openai`、`openai-compatible` 家族、`gemini` 和 `qwen` 类型的提供商，见
 [能力矩阵](/zh/api/endpoints#capability-matrix)。
 
 ## 相关

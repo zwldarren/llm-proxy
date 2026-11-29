@@ -55,7 +55,7 @@ environment variables, either in your shell or once in the `env` block of
 (and `ANTHROPIC_API_KEY`, which is sent as `x-api-key`) on every `/v1/*` route.
 
 - `ANTHROPIC_MODEL` is the main model. `ANTHROPIC_DEFAULT_HAIKU_MODEL` covers
-  background work (titles, summaries) — point it at something cheap.
+  background work (titles, summaries); point it at something cheap.
 - To keep using the `/model` picker, set `ANTHROPIC_DEFAULT_SONNET_MODEL`,
   `ANTHROPIC_DEFAULT_OPUS_MODEL`, and `ANTHROPIC_DEFAULT_HAIKU_MODEL` to proxy
   model names, or add `"CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1"` so
@@ -74,7 +74,7 @@ claude
 Claude Code resolves its built-in aliases (`sonnet`, `opus`, `haiku`) to real
 Anthropic model IDs unless you override them. Instead of configuring every
 machine, create model records in the proxy whose **Name** matches those IDs
-(e.g. `claude-sonnet-4-5`) and map each to an upstream provider model — then a
+(e.g. `claude-sonnet-4-5`) and map each to an upstream provider model, so a
 stock Claude Code installation works unchanged. See
 [Models & Pricing](../admin/models.md).
 :::
@@ -90,7 +90,7 @@ blocks.
 
 Codex talks to the Responses API, which the proxy serves at `/v1/responses`.
 Define a custom provider in `~/.codex/config.toml` (provider settings are
-user-level only — project-local `.codex/config.toml` files can't set them):
+user-level only; project-local `.codex/config.toml` files cannot set them):
 
 ```toml
 # ~/.codex/config.toml
@@ -119,8 +119,8 @@ codex
 
 ## OpenCode
 
-OpenCode reads providers from `opencode.json` — project-local or global at
-`~/.config/opencode/opencode.json`. Any OpenAI-compatible endpoint plugs in
+OpenCode reads providers from `opencode.json` (project-local or global at
+`~/.config/opencode/opencode.json`). Any OpenAI-compatible endpoint plugs in
 through `@ai-sdk/openai-compatible`:
 
 ```json
@@ -149,8 +149,8 @@ through `@ai-sdk/openai-compatible`:
 - `small_model` covers title generation and other side jobs; without it OpenCode
   falls back to a model hosted by the OpenCode team.
 - Set `options.apiKey` from `opencode auth login` → **Other** instead of writing it
-  into the file, if you prefer credentials in the auth store — use `llm-proxy` as
-  the provider ID.
+  into the file if you prefer credentials in the auth store (use `llm-proxy` as
+  the provider ID).
 
 ## Pi
 
@@ -231,7 +231,7 @@ hermes model
 # → Model:    your-model-name
 ```
 
-Or write it directly — secrets belong in `~/.hermes/.env`:
+Or write it directly. Secrets belong in `~/.hermes/.env`:
 
 ```dotenv
 # ~/.hermes/.env

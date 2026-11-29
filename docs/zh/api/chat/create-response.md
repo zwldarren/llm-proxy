@@ -67,20 +67,20 @@ print(resp.output_text)
 `function_call_output`、`reasoning`、`item_reference`、`custom_tool_call(_output)`、
 `web_search_call`、`image_generation_call`、`local_shell_call(_output)`、
 `tool_search_call` / `tool_search_output`、`agent_message`、`additional_tools`
-（携带工具的条目——Codex 就是这样发送工具的，其中的 `tools` 会合并进实际生效的
-工具集）、压缩条目，另有兜底类型，保证无法识别的条目永远不会校验失败。
+（Codex 等客户端通过它携带工具，其中的 `tools` 会合并进实际生效的工具集）以及压缩
+条目。无法识别的条目会被接受，不会导致校验失败。
 
 内容片段：`input_text`、`input_image`（`image_url`、`detail`）、`input_file`
 （`file_url` / `file_data` / `file_id`、`filename`）、`input_video`、`input_audio`
 （`audio_data` / `audio_url`、`format`）、`encrypted_content`。
 
-`input_file.file_url` 在 Responses 协议中仍以 URL 形式保留。当请求被路由到协议里没有
-URL 文件输入的提供商时，URL 会放进该提供商原生的 URL 字段（Anthropic 的
+`input_file.file_url` 在 Responses 上游中仍以 URL 形式保留。当请求路由到不直接支持
+文件 URL 的提供商时，URL 会映射到该提供商原生的 URL 字段（Anthropic 的
 `document` / `image` URL source、Gemini 的 `file_data.file_uri`、OpenRouter 的
-`file.file_data`、智谱 / Z.AI 的 `file.file_url`、Mistral 的 `document_url`）；
-如果协议没有 URL 文件输入但接受内联字节，则下载该 URL 并内联（Gemini，以及
-OpenAI / 通用 `openai-compatible` 的 Chat Completions `file` 片段）；两者都不支持时
-降级为文本占位符。详见
+`file.file_data`、智谱 / Z.AI 的 `file.file_url`、Mistral 的 `document_url`）。
+如果上游不支持 URL 文件输入但接受内联字节，则下载该 URL 并内联（Gemini，以及
+OpenAI / 通用 `openai-compatible` 的 Chat Completions `file` 片段）。两者都不支持
+时降级为文本占位符。详见
 [FAQ](/zh/reference/faq#how-are-files-and-media-mapped-when-i-route-to-another-provider)。
 
 关键参数：
@@ -88,7 +88,7 @@ OpenAI / 通用 `openai-compatible` 的 Chat Completions `file` 片段）；两�
 | 参数 | 说明 |
 | --- | --- |
 | `instructions` | 系统级指令 |
-| `store` | **默认为 true**——响应会被持久化，以便之后检索 |
+| `store` | **默认为 true**。响应会被持久化，以便之后检索 |
 | `background` | 强制 `store=true, stream=false`；需要 Redis（见下文） |
 | `previous_response_id` | 续接上一个响应；先从本地存储解析，解析不到再向上游查询 |
 | `truncation` | `auto` / `disabled` |
@@ -100,18 +100,18 @@ OpenAI / 通用 `openai-compatible` 的 Chat Completions `file` 片段）；两�
 | `tool_choice` | `auto` / `required` / `none`、`{type:"function",name}`、`{type:"allowed_tools",…}` |
 | `metadata` | 最多 16 对（键 ≤ 64 字符，值 ≤ 512 字符） |
 | `service_tier`、`safety_identifier`、`prompt_cache_key`、`max_tool_calls` | 在支持时转发 |
-| `stream_options` | 只转发 `include_obfuscation`——Responses API 会拒绝 `include_usage` |
+| `stream_options` | 只转发 `include_obfuscation`；Responses API 会拒绝 `include_usage` |
 
 `conversation` 和 `prompt` 只会转发给原生 Responses 提供商，其他提供商会直接丢弃。
 未知的 `include` 取值会被接受并转发。
 
 当客户端请求 `include: ["reasoning.encrypted_content"]`，**或**响应是无状态的
-（`store: false`）时，推理条目会带上 `encrypted_content`。按目前 OpenAI 的推理文档，
-无状态模式默认返回加密的推理内容，`include` 则作为旧的显式请求方式保留。
+（`store: false`）时，推理条目会带上 `encrypted_content`。无状态模式默认返回加密的
+推理内容，`include` 作为显式请求方式继续支持。
 
-来自 Anthropic 的推理条目还会把校验载荷（`thinking.signature` /
-`redacted_thinking.data`）放进 `encrypted_content`，无论 `include` 或 `store` 怎么
-设置——Responses 协议里没有别的字段能承载它，丢掉就会导致下一轮的扩展思考出问题。
+来自 Anthropic 的推理条目无论 `include` 或 `store` 如何设置，都会把校验载荷
+（`thinking.signature` / `redacted_thinking.data`）放进 `encrypted_content`，因为
+Responses 格式没有其他字段承载它，省略会导致下一轮扩展思考失败。
 
 ::: tip 零数据保留（ZDR）
 ZDR 组织在上游是无状态的，但请求省略 `store` 时代理看不出这一点，会按已存储处理，
@@ -132,8 +132,7 @@ ZDR 组织在上游是无状态的，但请求省略 `store` 时代理看不出�
 - 状态推导：finish reason 为 `length`/`content_filter` → `incomplete`；出错 →
   `failed`，并带一个 `error` 对象。
 - 输出条目：`message`（含 `output_text` 和 annotations）、`function_call`、
-  `custom_tool_call`、`web_search_call`、推理条目，以及内部没有对应物的上游条目
-  （按原位置重新插入）。
+  `custom_tool_call`、`web_search_call`、推理条目，以及其他上游条目（按原位置保留）。
 - 输出为空时仍会返回一个 message 条目，其 `output_text` 为空。
 
 无法解析的 `previous_response_id` 会以 **400** `previous_response_not_found` 失败，
@@ -205,5 +204,5 @@ curl https://your-proxy/v1/responses/input_tokens \
 
 ## 相关内容
 
-- [流式](/zh/api/streaming#openai-responses-api) — 事件参考
+- [流式](/zh/api/streaming#openai-responses-api)：事件参考
 - [错误与速率限制](/zh/api/errors)

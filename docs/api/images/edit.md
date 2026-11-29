@@ -5,13 +5,12 @@ aside: false
 
 # Edit image
 
-Edit (or extend) an existing image with a text prompt — JSON body referencing
-uploaded files, or multipart with raw image files.
+Edit or extend an existing image with a text prompt, using a JSON body referencing
+uploaded files or a multipart form with raw image files.
 
 ::: endpoint POST /v1/images/edits
 JSON or multipart. Unrecognized fields are forwarded to the provider as extension
-parameters rather than rejected — see
-[Vendor extension fields](create.md#vendor-extension-fields).
+parameters. See [Vendor extension fields](create.md#vendor-extension-fields).
 :::
 
 ```bash [Request — multipart]
@@ -75,7 +74,7 @@ with optional `usage`. Streamed edits emit `image_edit.partial_image` /
 
 ## Provider support
 
-`openai`, the `openai-compatible` family, `gemini`, and `qwen` providers — see the
+`openai`, the `openai-compatible` family, `gemini`, and `qwen` providers. See the
 [capability matrix](../endpoints.md#capability-matrix).
 
 ## Related

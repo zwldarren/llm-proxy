@@ -5,8 +5,8 @@ aside: false
 
 # Token 计数
 
-统计一个 Messages 请求会消耗多少 Token——选中的适配器支持时转发给上游原生的
-`count_tokens`，否则用 o200k_base 分词器在本地估算。
+统计一个 Messages 请求会消耗多少 Token。选中的提供商支持时转发给上游原生的
+`count_tokens` 端点；否则用 `o200k_base` 分词器在本地估算。
 
 ::: endpoint POST /v1/messages/count_tokens
 :::
@@ -40,10 +40,10 @@ print(result.input_tokens)
 
 ## 行为
 
-- 选中的适配器支持时（原生 Anthropic 提供商），代理会把请求转发给上游原生的
-  `count_tokens`。转发的请求体会过滤为 `model`、`messages`、`system`、`tools`、
+- 选中的提供商支持时（原生 Anthropic 提供商），代理会把请求转发给上游原生的
+  `count_tokens` 端点。转发的请求体会过滤为 `model`、`messages`、`system`、`tools`、
   `tool_choice`、`thinking`、`cache_control`、`output_config`。
-- 否则用 o200k_base 分词器在本地估算（系统文本、消息和工具 schema 都计入）。
+- 否则用 `o200k_base` 分词器在本地估算（系统文本、消息和工具 schema 都计入）。
 - 鉴权失败和未知模型按原样返回（401/404）；其他上游失败则回退到本地估算，并记录
   一条警告。
 

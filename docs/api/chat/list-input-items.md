@@ -68,10 +68,9 @@ for item in items.data:
 - `message.output_text.logprobs`
 
 Stored items are returned as stored. `reasoning.encrypted_content` is stripped
-from stored reasoning items unless it is requested via `include` — the spec gates
-encrypted reasoning behind that value, and proxy-materialized input may carry a
-blob the client never received. Unknown values → **400** `invalid_include`. An
-`after` id that is not an input item of the response → **400** `invalid_cursor`.
+from stored reasoning items unless requested via `include`. Unknown `include` values
+return **400** `invalid_include`. An `after` ID that does not match an input item of
+the response returns **400** `invalid_cursor`.
 
 ## Pagination
 

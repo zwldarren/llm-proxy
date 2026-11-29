@@ -129,23 +129,21 @@ qwen 模型的音频请求会被拒绝，返回 `400` `invalid_request_error` �
 | `/api/catalog/models` | 展示用目录（任何已登录用户） |
 | `/api/system/info` | 版本与更新检查（管理员） |
 
-## 静态前端
+## 静态前端 {#static-frontend}
 
-当 `frontend/dist` 存在时，`/assets/*` 提供编译后的资源，其他任何不属于
-`/api/*`、`/v1/*`、`/servers/*` 的 GET 路径都回退到 `index.html`（SPA 路由）。
-没有构建产物时，这些路径返回 404，只有 API 可用。
+当管理界面静态资源存在时，`/assets/*` 提供静态文件，其他不属于 `/api/*`、`/v1/*` 或
+`/servers/*` 的 GET 路径都会回退到 `index.html`。没有静态资源时，这些路径返回 404，
+仅提供 API 服务。
 
 ## 不可用的端点
 
-- 运行时的 OpenAPI / Swagger / ReDoc：未注册（`docs_url=None`、
-  `redoc_url=None`、`openapi_url=None`），因此 `/docs`、`/redoc`、`/openapi.json`
-  永远不会挂载。对这些路径发 GET 会走
-  [静态前端](#static-frontend) 一节的 SPA 回退：`frontend/dist` 存在时返回
-  `index.html`（200），否则 404。生成的 `/v1` 契约以
-  [OpenAPI 规范](/zh/api/openapi) 的形式发布在本套文档里。
+- 运行时的 OpenAPI / Swagger / ReDoc：`/docs`、`/redoc` 和 `/openapi.json` 未挂载。
+  对这些路径发 GET 会走[静态前端](#static-frontend)的回退规则（有前端资源时返回 200
+  和 `index.html`，否则返回 404）。`/v1` 接口契约发布在
+  [OpenAPI 规范](/zh/api/openapi) 页面。
 - 日志导出端点：改为分页查询 `GET /api/logs`。
 
 ## 相关
 
-- [认证](/zh/api/authentication) — 请求头与凭据
-- [错误与速率限制](/zh/api/errors) — 各类失败响应
+- [认证](/zh/api/authentication)：请求头与凭据
+- [错误与速率限制](/zh/api/errors)：各类失败响应

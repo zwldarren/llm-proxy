@@ -43,7 +43,7 @@ print(len(emb.data[0].embedding))
 （默认 `float`，或 `base64`）、`dimensions`、`user`。
 
 - 发往上游的只有 `model`、`input`、`dimensions` 和 `encoding_format`（`user` 会被
-  解析，但默认的请求构造器不转发它）。
+  接受，但不会转发给上游）。
 - Gemini 把多项输入合成一次 `batchEmbedContents` 调用，只有在 HTTP 400/401/403/404/405
   时才退回到逐项 `embedContent`。
 
@@ -56,7 +56,7 @@ print(len(emb.data[0].embedding))
 ## 提供商支持
 
 `openai`、`openai-compatible` 家族（包括 DeepSeek、Kimi、MiniMax、Moonshot、Qwen、
-xAI、vLLM、SGLang、Chutes、Mistral、NanoGPT、OpenRouter）、`gemini` 和 `ollama`——见
+xAI、vLLM、SGLang、Chutes、Mistral、NanoGPT、OpenRouter）、`gemini` 和 `ollama`，见
 [能力矩阵](/zh/api/endpoints#capability-matrix)。
 
 ## 相关

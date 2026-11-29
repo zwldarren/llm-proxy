@@ -7,7 +7,7 @@ aside: false
 
 把成千上万条聊天请求打包成一个异步任务，价格大约是同步调用的五折。代理对外提供
 OpenAI 的批量接口（`/v1/files` + `/v1/batches`），每个作业再转发给上游自己的批量
-端点——折扣来自上游，不是代理补贴。
+端点。折扣来自上游，不是代理补贴。
 
 ::: endpoint POST /v1/batches
 :::
@@ -199,8 +199,7 @@ for line in client.files.content(batch.output_file_id).text.splitlines():
 
 虚拟模型（`auto`、`fast`、`best`）会被拒绝：路由是逐请求选模型的，而批量只提交一次。
 
-创建时会按 API 密钥的模型白名单校验批量用的模型。白名单中间件读的是请求体里的 `model`
-字段，而批量的模型在上传文件里，所以要等文件解析完再校验。
+创建时会按 API 密钥的模型白名单校验上传文件中指定的模型。
 
 ## 每行怎么发到上游
 
@@ -209,8 +208,8 @@ for line in client.files.content(batch.output_file_id).text.splitlines():
 
 - OpenAI、OpenRouter 收到的客户端 `body` 只改 `model`，因为这两家的批量条目本身就是
   chat-completions 格式。
-- Gemini 收到的是翻译过的 `GenerateContentRequest`，走的是同步请求同一个序列化器；
-  返回的 `GenerateContentResponse` 再翻回 OpenAI 的 chat completion。
+- Gemini 收到的是翻译后的 `GenerateContentRequest`，返回的 `GenerateContentResponse`
+  再翻回 OpenAI 的 chat completion。
 
 ::: warning 批量模式不做什么
 - OpenAI / OpenRouter 路径**不会**应用模型级 `parameter_overrides`，body 就是客户端给的。
@@ -221,19 +220,19 @@ for line in client.files.content(batch.output_file_id).text.splitlines():
 
 只有 `GET /v1/batches/{id}` 会去访问上游。它第一次看到终态时，会把上游结果下载下来存成
 代理自己的文件，因此 `output_file_id`、`error_file_id` 都是可以到
-`/v1/files/{id}/content` 取的 id。没人读状态的作业不会被拉取——代理没有后台轮询进程。
+`/v1/files/{id}/content` 取的 id。代理没有后台轮询进程，没人读状态的作业不会被拉取。
 
 每个作业只拉取一次；即使批次结束时一条结果都没有（两个文件 id 会一直是 `null`），
 再次轮询也不会重新下载。若下载本身失败，下一次轮询会重试。
 
-`GET /v1/batches` 返回每个作业**最后一次观察到的**状态，不会去上游刷新，列表始终只是
-一次数据库查询。需要最新状态就轮询对应的 id。
+`GET /v1/batches` 返回每个作业**最后一次观察到的**状态，不会去上游刷新。需要最新状态就
+轮询对应的 id。
 
 ## 花费与预算
 
 把结果物化的那次轮询同时也会计费。上游报告了用量的每一行，都会用与同步请求相同的费用
 计算、按批次的**创建时刻**（即提交工作的时刻，峰谷定价就是按它算）定价，最后整批只写
-**一条** `usage_records` 记录：
+**一条**用量记录：
 
 - `request_id` 是批次 id，时间戳是 `created_at`，模型和提供商取批次自身的，token 数是
   各行之和；
@@ -243,8 +242,8 @@ for line in client.files.content(batch.output_file_id).text.splitlines():
 
 两点需要注意：
 
-- 计费发生在批次**结束之后**。花费在结果物化时才落下，所以一个批次可能刚好超出预算——
-  下一个请求才是第一个看到新总额的请求。
+- 计费发生在批次**结束之后**。花费在结果物化时才落下，所以一个批次可能刚好超出预算，
+  下一个请求才会看到新总额。
 - 批量不报缓存节省：结果行只报有多少 token 命中缓存，不报省了多少钱。如果整批的结果行
   都没有报用量，则一条记录也不写，不会把未知花费记成已知的 `$0`。
 
@@ -279,13 +278,11 @@ Gemini 的取消是异步的：Google 仍报告 pending 或 running 期间，代
 仍被运行中批次当作输入的请求文件不能删：代理会返回 `400 file_in_use`，以免作业的
 `input_file_id` 指着不存在的文件。等批次进入终态后再删。
 
-不为每一行写 `request_logs`：一批就是一次客户端调用，把结果展开成请求行会破坏它存在的
-折扣前提。
+批量作业不逐行记录请求日志。
 
-批量文件会被自动清理。`batch_retention_days`（日志设置，默认 30，`0` = 永久保留）驱动
-一个扫除任务：先删除超过窗口的作业记录，再删除已经没有任何作业引用的文件，所以仍被保留
-作业引用的文件（输入文件、输出文件或错误文件）不会被抽走。扫除一天跑几次，按批删除，并在
-SQLite 上回收空间。
+批量文件会被自动清理。`batch_retention_days`（日志设置，默认 30，`0` = 永久保留）控制
+清理周期：先删除超过窗口的作业记录，再删除没有任何作业引用的文件，仍被保留作业引用的
+文件（输入文件、输出文件或错误文件）不会被删除。
 
 这里管的只是代理自己的副本。上游存下的东西（尤其是 OpenAI 的上传文件和结果文件）代理
 既不记录也不删除，请用上游自己的工具清理。客户端提交的 `metadata` 同样只在代理侧：
@@ -298,7 +295,7 @@ SQLite 上回收空间。
 - OpenRouter：整个作业内联提交（`POST /batches`，`requests: [{custom_id, body}]`），
   结果随状态一起返回。OpenRouter 在提交 30 天后删除请求与结果，记得在那之前取走。
 - Gemini：请求内联发送，组装后的 payload 必须小于 20 MB（代理会测量，超了返回
-  `413` `batch_too_large`）。批量走 `generate_content` 方言；提供商若配置了
+  `413` `batch_too_large`）。批量走 `generate_content` 接口；提供商若配置了
   `api_variant: "interactions"`，批量会被拒绝并提示这个设置。
 
 ### 端点覆盖

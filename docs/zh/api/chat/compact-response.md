@@ -62,14 +62,14 @@ curl http://localhost:8080/v1/responses/compact \
 | 参数 | 说明 |
 | --- | --- |
 | `model` | 必填；模型 ID |
-| `input` | 必填；字符串或条目列表——要压缩的新指令 |
+| `input` | 必填；要压缩的字符串或条目列表 |
 | `previous_response_id` | 可选；把已存储响应的 `input` + `output` 一起纳入打包 |
-| `instructions`、`tools`、`parallel_tool_calls`、`reasoning`、`service_tier`、`text`、`prompt_cache_key`、`prompt_cache_options`、`prompt_cache_retention` | 为兼容 Codex 客户端而接受，但会被忽略——压缩在本地完成 |
+| `instructions`、`tools`、`parallel_tool_calls`、`reasoning`、`service_tier`、`text`、`prompt_cache_key`、`prompt_cache_options`、`prompt_cache_retention` | 为兼容 Codex 客户端而接受；本地压缩时忽略 |
 
 错误：
 
-- 400 `previous_response_not_found` — 设置了 `previous_response_id`，但存储里没有。
-- 503 `redis_not_available` — 使用了 `previous_response_id` 但没有 Redis。
+- 400 `previous_response_not_found`：设置了 `previous_response_id`，但存储里没有。
+- 503 `redis_not_available`：使用了 `previous_response_id` 但没有 Redis。
 
 ## 工作原理
 

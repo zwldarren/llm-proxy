@@ -10,7 +10,7 @@
 | Docker Compose | Docker Engine 24+ 与 Compose v2 |
 | 从源码运行 | Python **3.15+**、[uv](https://docs.astral.sh/uv/)、[bun](https://bun.sh)（构建管理界面用，开发服务器也依赖它） |
 
-## 方式 A — Docker Compose（推荐）
+## 方式 A：Docker Compose（推荐）
 
 ```bash
 git clone https://github.com/zwldarren/llm-proxy.git
@@ -35,7 +35,7 @@ docker compose up -d
 镜像里已经带了构建好的管理界面和智能路由，也打包了 `bun`/`bunx` 与 `uv`/`uvx`，
 因此 stdio MCP 服务器可以在容器内运行 `bunx` 或 `uvx` 命令（不包含 `npx`）。
 
-## 方式 B — 从源码运行
+## 方式 B：从源码运行
 
 ```bash
 git clone https://github.com/zwldarren/llm-proxy.git
@@ -63,7 +63,7 @@ uv run llm-proxy --help
 | `--log-file` | — | 同时把日志写入该文件 |
 | `--config` | — | SQLite 数据库文件路径（设置 `LLM_PROXY_DB_PATH`；存在 `DATABASE_URL` 时忽略） |
 | `--workers` | 自动 | Uvicorn 工作进程数。自动 = 按 CPU 预算（cgroup 感知），PostgreSQL 上最多 16，SQLite 始终为 1；可用 `UVICORN_WORKERS` 改默认值。与 `--reload` 同时使用时会忽略并给出警告 |
-| `--reload` | 关闭 | 开发用自动重载，监听包目录 |
+| `--reload` | 关闭 | 开发用自动重载，代码改动时重启 |
 | `--build-frontend` | 关闭 | 启动前构建 `frontend/dist`（需要 bun） |
 
 ::: warning 多进程下状态要靠 Redis 共享
@@ -92,8 +92,8 @@ uv run llm-proxy-dev [--host H] [--port N]    # 默认：localhost / 9911
 
 ## 下一步
 
-1. [首次设置](/zh/getting-started/first-setup) — 创建管理员账户。
-2. [提供商](/zh/admin/providers) — 添加第一个上游。
-3. [接入客户端](/zh/getting-started/connect-a-client) — 把 SDK 指向代理。
-4. [接入 AI 编程代理](/zh/getting-started/connect-an-agent) — Claude Code、Codex、
+1. [首次设置](/zh/getting-started/first-setup)：创建管理员账户。
+2. [提供商](/zh/admin/providers)：添加第一个上游。
+3. [接入客户端](/zh/getting-started/connect-a-client)：把 SDK 指向代理。
+4. [接入 AI 编程代理](/zh/getting-started/connect-an-agent)：Claude Code、Codex、
    OpenCode、Pi、OMP、Hermes。

@@ -8,7 +8,7 @@ aside: false
 根据文字提示生成图像。
 
 ::: endpoint POST /v1/images/generations
-JSON 请求体。无法识别的字段不会报错，而是作为扩展参数转发给提供商——见
+JSON 请求体。未在 schema 中定义的字段会作为扩展参数转发给提供商，见
 [厂商扩展字段](#vendor-extension-fields)。
 :::
 
@@ -80,24 +80,23 @@ GPT Image 2.6（`gpt-image-2.6-flare`、`gpt-image-2.6-sunburst`）在
 
 ## 厂商扩展字段 {#vendor-extension-fields}
 
-OpenAI Images schema 之外的字段不会被拒，而是直接进入提供商自己的请求体，因此不借助
-`extra_body` 也能用上特定上游的选项（OpenAI SDK 只在 chat 上提供 `extra_body`，图像
-接口没有）。
+OpenAI Images schema 之外的字段会直接进入提供商的请求体，不借助 `extra_body` 也能使用
+特定上游的选项（OpenAI SDK 只在 chat 上提供 `extra_body`，图像接口没有）。
 
 `qwen` / `qwen-intl`（DashScope）接受：
 
 - `image`：公网图片 URL、base64 data URL，或二者的数组。带上它就是图生图，不带就是
   文生图。
 - `negative_prompt`、`seed`、`prompt_extend`、`prompt_extend_mode`、`enable_thinking`、
-  `watermark`——放进 DashScope 的 `parameters` 块。
+  `watermark`：放进 DashScope 的 `parameters` 块。
 - 在 `/v1/images/edits` 上：`color_palette`、`bbox_list`、`enable_sequential`、
   `thinking_mode`。
 
 `qwen`/`qwen-intl` 按模型规定上限（超出返回 **400** `invalid_request_error`）：
 `qwen-image-*` 的 `n` 为 1–6，`wan*` 为 1–4（带 `enable_sequential` 时为 1–12）。
 
-严格程度可以配置：设 `server_params.unknown_fields_policy: error` 后，代理改为拒收未知
-字段而不再转发（提供商级别的 `EXEMPT_EXTRA_KEYS` 仍会让已文档化的上游字段继续可用）。
+设置 `server_params.unknown_fields_policy: error` 后，代理会拒收未知字段，但各提供商
+已文档化的上游字段仍可正常使用。
 
 ## 响应
 
@@ -105,15 +104,15 @@ OpenAI Images schema 之外的字段不会被拒，而是直接进入提供商�
 `usage`（`input_tokens`、`output_tokens`、
 `input_tokens_details.{text_tokens,image_tokens}`）。
 
-- 图像响应里没有 `model` 字段，代理也不会在 `url` 和 `b64_json` 之间做转换：提供商
-  返回什么就是什么。
+- 图像响应里没有 `model` 字段，代理也不会在 `url` 和 `b64_json` 之间转换，提供商返回
+  什么就是什么。
 - `stream: true` 会发出 SSE 事件 `image_generation.partial_image`（含 `b64_json`、
   `partial_image_index`）和 `image_generation.completed`，最后是 `[DONE]`。
-- 没有异步／后台上传模式。
+- 没有异步或后台图像模式。
 
 ## 提供商支持
 
-`openai`、`openai-compatible` 家族、`gemini` 和 `qwen` 类型的提供商都能承接图像请求——见
+`openai`、`openai-compatible` 家族、`gemini` 和 `qwen` 类型的提供商都能承接图像请求，见
 [能力矩阵](/zh/api/endpoints#capability-matrix)和[厂商扩展字段](#vendor-extension-fields)。
 
 ## 相关

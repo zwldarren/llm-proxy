@@ -64,9 +64,9 @@ body is returned verbatim instead.
 | Parameter | Notes |
 | --- | --- |
 | `model` | Required; model ID |
-| `input` | Required; text or item list — the new instruction to compact |
+| `input` | Required; text or item list to compact |
 | `previous_response_id` | Optional; includes the stored response's `input` + `output` in the pack |
-| `instructions`, `tools`, `parallel_tool_calls`, `reasoning`, `service_tier`, `text`, `prompt_cache_key`, `prompt_cache_options`, `prompt_cache_retention` | Accepted for Codex client parity; ignored — compaction is performed locally |
+| `instructions`, `tools`, `parallel_tool_calls`, `reasoning`, `service_tier`, `text`, `prompt_cache_key`, `prompt_cache_options`, `prompt_cache_retention` | Accepted for Codex client compatibility; ignored when compaction runs locally |
 
 Errors:
 

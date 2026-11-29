@@ -61,10 +61,10 @@ print(message.content[0].text)
 | `model` | 必填；任意已配置的名称或虚拟模型 |
 | `max_tokens` | 省略时默认为 16384；允许传 `0`（用于预热缓存） |
 | `messages` | `user` / `assistant`；`tool` 和 `function` 角色会降级为 `tool_result` 的 user 轮次；`developer` 消息会合并进 `system` |
-| `system` | 字符串，或块列表。使用块列表时，非文本块会被丢弃，除非某个文本块带 `cache_control`/`citations`——此时列表原样转发 |
+| `system` | 字符串，或块列表。使用块列表时，非文本块会被丢弃；如果某个文本块带有 `cache_control`/`citations`，则原样转发整个列表 |
 | `stop_sequences` | 原样转发 |
 | `temperature`、`top_p`、`top_k` | 原样转发 |
-| `tools`、`tool_choice` | `tool_choice.type`：`auto` / `any` / `tool` / `none`；`disable_parallel_tool_use` 可以放在顶层、`tool_choice` 内部，或通过 OpenAI 的 `parallel_tool_calls: false` 表达——最终一律输出在 API 定义的位置，即 `tool_choice` 内部 |
+| `tools`、`tool_choice` | `tool_choice.type`：`auto` / `any` / `tool` / `none`；`disable_parallel_tool_use` 可以放在顶层、`tool_choice` 内部，或通过 OpenAI 的 `parallel_tool_calls: false` 表达，最终一律输出在 `tool_choice` 内部 |
 | `thinking` | `{"type":"enabled","budget_tokens":N}`、`{"type":"adaptive"}` 或 effort 形式。代理侧不做预算范围校验直接转发，由上游按模型规则返回错误 |
 | `cache_control` | 支持顶层和每个内容块（`{"type":"ephemeral","ttl":…}`）；可用于 text、image、audio、file/document、tool_use、server_tool_use、tool_result 等块类型 |
 | `metadata` | 转发；`user_id` 也会从 OpenAI 风格的 metadata 或 `user` 填充 |
@@ -73,11 +73,11 @@ print(message.content[0].text)
 | `betas` | 合并进 `anthropic-beta` 请求头上下文，并从请求体中移除 |
 | `workspace_id`、`user_profile_id` | 在官方 API 中属于请求头信息：提升为 `anthropic-workspace-id` / `anthropic-user-profile-id` 并从请求体中移除（Messages API 会把它们当作未知顶层字段而拒绝） |
 
-未知顶层字段会被**接受**（绝不会返回 422），并转发给上游，除非它们是已知的跨协议
+未知顶层字段会被**接受**（不会返回 422），并转发给上游，除非它们是已知的跨协议
 附加项（`reasoning`、`previous_response_id`、`truncation`、`include`、`background`、
-`max_tool_calls`、`parallel_tool_calls` 等），这些会被剔除。走
-[原生透传层级](/zh/getting-started/concepts#protocol-in-protocol-out) 的请求会
-原样转发，包括客户端指纹请求头。
+`max_tool_calls`、`parallel_tool_calls` 等），这些会被剔除。路由到原生 Anthropic
+上游时，请求会原样转发，包括客户端指纹请求头（见
+[协议进、协议出](/zh/getting-started/concepts#protocol-in-protocol-out)）。
 
 Claude 相关细节：
 

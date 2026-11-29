@@ -5,8 +5,8 @@ aside: false
 
 # Create response
 
-The OpenAI Responses API — including stored responses, background mode, and a
-WebSocket transport.
+The OpenAI Responses API, with stored responses, background mode, and WebSocket
+transport.
 
 ::: endpoint POST /v1/responses
 Aliases `/responses` and `/v1/v1/responses` are served too.
@@ -68,22 +68,20 @@ Input items: `message` (roles user/system/developer/assistant), `function_call`,
 `function_call_output`, `reasoning`, `item_reference`, `custom_tool_call(_output)`,
 `web_search_call`, `image_generation_call`, `local_shell_call(_output)`,
 `tool_search_call` / `tool_search_output`, `agent_message`, `additional_tools`
-(a tool-carrying item — Codex sends tools this way; its `tools` merge into the
-effective tool set), compaction items — plus a catch-all so
-unrecognized items never fail validation.
+(used by clients such as Codex; its `tools` merge into the effective tool set), and
+compaction items. Unrecognized items are accepted without failing validation.
 
 Content parts: `input_text`, `input_image` (`image_url`, `detail`), `input_file`
 (`file_url` / `file_data` / `file_id`, `filename`), `input_video`, `input_audio`
 (`audio_data` / `audio_url`, `format`), `encrypted_content`.
 
-`input_file.file_url` is kept as a URL on the Responses wire. When the request is
-routed to a provider whose wire has no URL file input, the URL is carried in that
-provider's native URL field where one exists (an Anthropic `document` / `image` URL
+`input_file.file_url` is kept as a URL for Responses upstreams. When routed to a
+provider that does not accept file URLs directly, the URL is mapped to that
+provider's native URL field where one exists (Anthropic `document` / `image` URL
 source, Gemini `file_data.file_uri`, OpenRouter `file.file_data`, Zhipu / Z.AI
-`file.file_url`, Mistral `document_url`); where the wire has no URL file input but
-accepts inline bytes, the URL is downloaded and inlined (Gemini, and OpenAI / the
-generic `openai-compatible` Chat Completions `file` part); otherwise it degrades to a
-text placeholder;
+`file.file_url`, Mistral `document_url`). If the upstream accepts inline bytes
+instead, the URL is downloaded and inlined (Gemini, and OpenAI / `openai-compatible`
+Chat Completions `file` parts). Otherwise it degrades to a text placeholder;
 see [FAQ](../../reference/faq.md#how-are-files-and-media-mapped-when-i-route-to-another-provider).
 
 Key parameters:
@@ -91,7 +89,7 @@ Key parameters:
 | Parameter | Notes |
 | --- | --- |
 | `instructions` | System-level instructions |
-| `store` | **Defaults to true** — responses are persisted for retrieval |
+| `store` | **Defaults to true**. Responses are persisted for retrieval |
 | `background` | Forces `store=true, stream=false`; requires Redis (see below) |
 | `previous_response_id` | Continuation; resolved from the local store, else against the upstream |
 | `truncation` | `auto` / `disabled` |
@@ -103,20 +101,20 @@ Key parameters:
 | `tool_choice` | `auto` / `required` / `none`, `{type:"function",name}`, `{type:"allowed_tools",…}` |
 | `metadata` | Up to 16 pairs (≤ 64-char keys, ≤ 512-char values) |
 | `service_tier`, `safety_identifier`, `prompt_cache_key`, `max_tool_calls` | Forwarded where supported |
-| `stream_options` | Only `include_obfuscation` is forwarded — the Responses API rejects `include_usage` |
+| `stream_options` | Only `include_obfuscation` is forwarded; `include_usage` is rejected by the Responses API |
 
 `conversation` and `prompt` are forwarded only to native Responses providers; on other
 providers they are dropped. Unknown `include` values are accepted and forwarded.
 
 Reasoning items carry `encrypted_content` when the client requests
 `include: ["reasoning.encrypted_content"]` **or** when the response is stateless
-(`store: false`) — the current OpenAI reasoning docs return encrypted reasoning by
-default in stateless mode, with `include` kept as the legacy explicit request.
+(`store: false`). Stateless mode returns encrypted reasoning by default; `include`
+remains supported as an explicit opt-in.
 
 Anthropic-origin reasoning items also carry their verification payload
 (`thinking.signature` / `redacted_thinking.data`) in `encrypted_content`
-regardless of `include` or `store` — the Responses wire has no other field for it,
-and dropping it would break the next turn's extended thinking.
+regardless of `include` or `store`, because the Responses format has no other field
+for it and omitting it breaks extended thinking on the next turn.
 
 ::: tip Zero Data Retention (ZDR)
 ZDR organizations are stateless upstream, but when `store` is omitted the proxy
@@ -138,8 +136,8 @@ The response object carries the full spec surface: `id`, `status` (`queued`,
 - Status derivation: finish reason `length`/`content_filter` → `incomplete`;
   an error → `failed` with an `error` object.
 - Output items: `message` (with `output_text` and annotations), `function_call`,
-  `custom_tool_call`, `web_search_call`, reasoning items, and any upstream items with
-  no internal equivalent (re-inserted at their original position).
+  `custom_tool_call`, `web_search_call`, reasoning items, and any other upstream items
+  (preserved at their original position).
 - An empty output still returns a message item with an empty `output_text`.
 
 Unresolvable `previous_response_id` fails with **400** `previous_response_not_found`

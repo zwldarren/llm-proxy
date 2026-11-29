@@ -23,28 +23,27 @@ Your app
 
 Clients use one of two chat protocols, OpenAI (`/v1/chat/completions`,
 `/v1/responses`, plus embeddings, images, and audio) or Anthropic (`/v1/messages`), or
-the Cohere-compatible `/v1/rerank` endpoint. Internally every request becomes one
-normalized model. The provider serializer renders it in the form the target upstream
-expects, and the response is translated back.
+the Cohere-compatible `/v1/rerank` endpoint. The proxy translates each request into the
+format the target upstream expects and translates the response back to the client's
+protocol.
 
 When a provider speaks the same protocol as the client, for example an Anthropic client
 calling an Anthropic upstream, the proxy can forward the request unchanged. This is
-native passthrough. It preserves fields the proxy would otherwise normalize. Chat
-Completions never uses this path.
+native passthrough, which preserves provider-specific fields. Chat Completions does not
+use this path.
 
 ## Provider
 
 A provider is an upstream API endpoint and its credentials: type (OpenAI, Anthropic,
 Gemini, Ollama, vLLM, SGLang, OpenRouter, and others), base URL, API key, optional custom
 headers, and timeout. Providers are configured on the
-[Providers](../admin/providers.md) page. The priority that affects selection is stored on
-each model's provider mappings, not on the provider.
+[Providers](../admin/providers.md) page.
 
 ## Model mapping
 
-A model mapping gives a client-facing model name a provider and an upstream model id,
-along with capability flags (tools, vision, reasoning), context size, and pricing.
-Routing, allowlists, and budgets work on this unit. The name is yours to choose:
+A model mapping gives a client-facing model name a provider and an upstream model ID,
+along with capability flags (tools, vision, reasoning), context size, priority, and
+pricing. Routing, allowlists, and budgets work on this unit. The name is yours to choose:
 `gpt-5.6-luna` can point to any upstream.
 
 A request for a name that has no mapping fails with `404 model_not_found`.
@@ -59,16 +58,15 @@ When [smart routing](../api/routing.md) is enabled, three more names are availab
 | `auto` | Balanced (the default bias) |
 | `best` | Highest quality, with cost secondary |
 
-The classifier runs in-process and picks a mapped model. The result is subject to the
-same allowlists, budgets, and fallback rules. If the optional
+The classifier runs locally and picks a mapped model. The result is subject to the same
+allowlists, budgets, and fallback rules. If the optional
 [routing judge](../api/routing.md#routing-judge) is enabled, an ambiguous first turn can
 be settled by a short System One call instead.
 
 ## Priority, retries, fallback
 
-Provider selection follows the priority on each model-to-provider mapping. Mappings in a
-higher priority group are tried first; the provider record's own `priority` field is not
-used. Within a group, the
+Provider selection follows the priority configured on each model-to-provider mapping.
+Mappings in a higher priority group are tried first. Within a group, the
 [provider selection strategy](../admin/settings.md#provider-selection) orders
 candidates.
 
@@ -94,18 +92,16 @@ allowlist and the user allowlist.
 
 ## What happens to one request
 
-1. Authenticate: check the API key (SHA-256 digest), the lockout and rate-limit buckets, and
-   the budget.
+1. Authenticate: verify the API key, then check lockout, rate limits, and budget.
 2. Authorize: check the model allowlist against the requested model, after virtual-model
    resolution.
-3. Resolve: use a concrete model name, or ask the classifier for `auto`, `fast`, or
-   `best`.
-4. Build: render the request for the target provider. Web search tools may be intercepted
-   here, and unknown or unsupported fields follow the
+3. Resolve: use a concrete model name, or pick a model for `auto`, `fast`, or `best`.
+4. Build: translate the request for the target provider. Web search tools may be
+   intercepted here, and unknown or unsupported fields follow the
    [request policy](../admin/settings.md#request-policy).
-5. Call: retries, fallback, circuit-breaker checks, keepalive heartbeats, and streaming
-   translation.
-6. Record: write the log row, usage record, metrics, and optional tracing export. The
+5. Call: run retries, fallback, circuit-breaker checks, keepalive heartbeats, and
+   streaming translation.
+6. Record: write the request log, usage record, metrics, and optional tracing export. The
    response is translated back into the client protocol, with the requested model name
    restored.
 

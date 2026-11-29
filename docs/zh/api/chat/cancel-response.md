@@ -46,5 +46,5 @@ print(resp.status)
 
 ## 相关内容
 
-- [创建响应](/zh/api/chat/create-response) — 后台模式
+- [创建响应](/zh/api/chat/create-response)：后台模式
 - [检索响应](/zh/api/chat/retrieve-response)

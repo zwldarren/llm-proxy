@@ -23,7 +23,7 @@ The proxy answers in the protocol the client spoke.
 }
 ```
 
-`code` and `param` are omitted when unset — the example shows the richest shape.
+`code` and `param` are omitted when unset; the example above shows all possible fields.
 
 ### Anthropic
 
@@ -47,14 +47,13 @@ authentication_failed`, `permission_error → permission_denied`, `not_found_err
 not_found`, `rate_limit_error → too_many_requests`, `api_error`/`provider_error` →
 `server_error`.
 
-Admin API (`/api/*`) rejections from the JWT middleware (missing/invalid token,
-revoked token, disabled account) and request-validation failures use FastAPI's
-`{"detail": …}` shape. Exceptions raised inside admin routers go through the app-wide
-handlers and use the same protocol envelope as everything else.
+Admin API (`/api/*`) authentication rejections (missing/invalid token, revoked token,
+disabled account) and request-validation failures return `{"detail": …}`. Other errors
+from admin endpoints use the standard protocol error envelope.
 
-`error_id` is the request id — search it in **Logs** to see the full request.
-Unhandled 5xx messages are sanitized to `Internal server error`; details stay in the
-server logs.
+`error_id` is the request id; search it in **Logs** to inspect the full request.
+Unhandled 5xx messages are sanitized to `Internal server error`, while details stay in
+the server logs.
 
 ## Status codes
 
@@ -77,7 +76,7 @@ server logs.
 
 | Header | When |
 | --- | --- |
-| `X-Request-Id` | Always (main middleware stack) — the id shown in the Logs screen and in `error_id` |
+| `X-Request-Id` | Always present; matches the id shown in **Logs** and in `error_id` |
 | `Retry-After` | On rate-limit, `/v1/*` lockout, and forwarded upstream 429s (the `/servers/*` MCP lockout 429 and budget rejections do not set it) |
 | Upstream `x-ratelimit-*` / `anthropic-ratelimit-*` / `retry-after` | Forwarded on streaming responses |
 
@@ -135,9 +134,9 @@ exhausted:
 - Retries within a provider for `408/429/500/502/503/504` and network/timeout errors
   (`max_retries`, default 3).
 - Fallback across providers up to `max_fallback_attempts` (default 10). Any error
-  is eligible for fallback while another provider remains — the upstream status
-  code / error type is never trusted to block it, because providers misreport
-  errors (a context-window overflow is often a plain `400`).
+  is eligible for fallback while another provider remains, regardless of upstream
+  status code or error type (providers frequently misreport errors, such as returning
+  a plain `400` for a context-window overflow).
 
 If everything fails, the last upstream error (or the routing constraint error) is
 what the client receives. The log entry records all attempts

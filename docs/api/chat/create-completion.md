@@ -63,10 +63,9 @@ print(resp.choices[0].message.content)
 
 ## Request fields
 
-Top-level fields are accepted generously — unknown ones are never rejected, and most
-are forwarded upstream (Responses-only keys such as `previous_response_id`,
-`background`, `truncation`, `include`, `conversation`, `max_tool_calls`, `text` are
-stripped for Chat Completions upstreams).
+Unknown top-level fields are accepted and forwarded upstream, except Responses-only
+keys (`previous_response_id`, `background`, `truncation`, `include`, `conversation`,
+`max_tool_calls`, `text`), which are stripped for Chat Completions upstreams.
 
 Supported: `temperature`, `top_p`, `max_tokens`, `max_completion_tokens`, `n`,
 `stream`, `stream_options`, `stop`, `presence_penalty`, `frequency_penalty`,
@@ -81,15 +80,15 @@ Notable translations:
 | Input | Behavior |
 | --- | --- |
 | `max_completion_tokens` alone | Mirrored to `max_tokens`; if both are set, `max_tokens` wins |
-| `response_format: {"type":"json_schema", …}` | Preserved and re-emitted on the Chat Completions wire |
-| `tool_choice: {"type":"allowed_tools", …}` | Responses-style only: collapses to its mode (`auto`/`required`) and filters the tool list. Chat Completions requests never build that form — the dict is forwarded upstream as a nested body |
-| `parallel_tool_calls: false` | Forwarded and disables parallel tool use internally |
+| `response_format: {"type":"json_schema", …}` | Preserved in the upstream Chat Completions request |
+| `tool_choice: {"type":"allowed_tools", …}` | Responses-style only: collapses to its mode (`auto`/`required`) and filters the tool list. On Chat Completions requests, the object is forwarded upstream as-is |
+| `parallel_tool_calls: false` | Forwarded upstream and disables parallel tool use |
 | Unknown tool types | Accepted by validation, dropped from the upstream tool list |
 
-A caveat specific to OpenAI's own upstream (the provider type speaks the Responses
-dialect): `seed`, `n`, `logit_bias`, penalties, `prediction`, `modalities`, `audio`,
-and `prompt_cache_retention` are intentionally dropped, and `response_format:
-json_schema` is remapped to `text.format`.
+When routing to an OpenAI upstream (which uses the Responses API), `seed`, `n`,
+`logit_bias`, penalties, `prediction`, `modalities`, `audio`, and
+`prompt_cache_retention` are dropped, and `response_format: json_schema` is mapped to
+`text.format`.
 
 ### Messages
 
@@ -106,8 +105,8 @@ json_schema` is remapped to `text.format`.
 - On input, reasoning is read from `reasoning_content` or the
   OpenRouter/NanoGPT `reasoning` spelling (`reasoning_content` wins when both
   are present). Redacted reasoning is read from `reasoning_is_redacted` +
-  `encrypted_content`, which carries the real opaque payload — `reasoning_content`
-  is only the `[redacted]` display placeholder.
+  `encrypted_content`, which carries the opaque payload. `reasoning_content` only
+  holds the `[redacted]` display placeholder.
 - An interleaved assistant turn (`thinking → tool_call → thinking`) cannot be
   expressed by the single `reasoning_content` field. The proxy then emits a
   `reasoning_segments` array of `{type, text?, signature?, encrypted_content?,
@@ -125,8 +124,8 @@ json_schema` is remapped to `text.format`.
 - Each choice: `index`, `message`, `finish_reason` (`stop`, `length`, `tool_calls`,
   `content_filter`, `context_length`).
 - Message: `content` (text joined; `null` when empty or when only a refusal is
-  present), `tool_calls` with JSON-string `arguments`, plus `reasoning_content` — the
-  proxy emits **`reasoning_content`, never `reasoning`** — `reasoning_signature`,
+  present), `tool_calls` with JSON-string `arguments`, `reasoning_content` (always
+  `reasoning_content`, never `reasoning`), `reasoning_signature`,
   `encrypted_content` (opaque payload for redacted reasoning or a bridged
   provider signature), `reasoning_segments` (only for an interleaved turn; see
   above), `refusal`, `audio`, and `annotations` when applicable. Generated images
@@ -145,18 +144,17 @@ are forwarded on responses, alongside the proxy's own `X-Request-Id`.
 ## Streaming
 
 `stream: true` returns `chat.completion.chunk` frames, then a usage-only chunk, then
-`data: [DONE]`. The usage chunk is emitted whenever the upstream reported usage —
-converted upstream requests always ask for `include_usage: true`, regardless of the
-client's `stream_options`. Mid-stream failures emit an error frame followed by
-`[DONE]`. See [Streaming](../streaming.md).
+`data: [DONE]`. The usage chunk is emitted whenever the upstream reports usage. When a
+request is translated for another upstream format, the proxy requests
+`include_usage: true` automatically regardless of `stream_options`. Mid-stream
+failures emit an error frame followed by `[DONE]`. See [Streaming](../streaming.md).
 
 ## Validation errors
 
 Two shapes exist, mirroring upstream behavior:
 
-- Bodies validated by the endpoint model (chat, embeddings, speech) return FastAPI's
-  default **422** `{"detail": [...]}`.
-- Hand-parsed bodies (multipart audio, images) return **400** with an OpenAI-shaped
+- JSON endpoints (chat, embeddings, speech) return **422** `{"detail": [...]}`.
+- Multipart endpoints (audio, images) return **400** with an OpenAI-shaped
   `{"error": {…}}` body.
 
 ## Related

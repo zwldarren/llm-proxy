@@ -34,7 +34,7 @@
 
 ## Claude Code {#claude-code}
 
-Claude Code 说 Anthropic Messages API。端点与密钥通过环境变量设置，可以写在 shell
+Claude Code 使用 Anthropic Messages API。端点与密钥通过环境变量设置，可以写在 shell
 里，也可以一次性写进 `~/.claude/settings.json` 的 `env` 块：
 
 ```json
@@ -70,7 +70,7 @@ claude
 ::: tip 让 Claude 的默认模型 ID 继续可用
 除非你覆盖，Claude Code 会把内置别名（`sonnet`、`opus`、`haiku`）解析成真实的
 Anthropic 模型 ID。与其逐台机器配置，不如在代理里创建 **名称** 与这些 ID 相同的
-模型记录（例如 `claude-sonnet-4-5`），各自映射到一个上游提供商模型——这样原版
+模型记录（例如 `claude-sonnet-4-5`），各自映射到一个上游提供商模型，这样原版
 Claude Code 不用任何改动就能用。见
 [模型与定价](/zh/admin/models)。
 :::
@@ -84,7 +84,7 @@ MCP 工具搜索默认关闭；只有当你的上游会转发 `tool_reference` �
 ## OpenAI Codex {#openai-codex}
 
 Codex 使用 Responses API，代理在 `/v1/responses` 提供该接口。在
-`~/.codex/config.toml` 里定义一个自定义提供商（提供商设置只在用户级生效——项目内的
+`~/.codex/config.toml` 里定义一个自定义提供商（提供商设置只在用户级生效，项目内的
 `.codex/config.toml` 无法设置它们）：
 
 ```toml
@@ -112,7 +112,7 @@ codex
 
 ## OpenCode {#opencode}
 
-OpenCode 从 `opencode.json` 读取提供商——可以放在项目内，也可以放在全局的
+OpenCode 从 `opencode.json` 读取提供商，可以放在项目内，也可以放在全局的
 `~/.config/opencode/opencode.json`。任何 OpenAI 兼容端点都能通过
 `@ai-sdk/openai-compatible` 接入：
 
@@ -142,7 +142,7 @@ OpenCode 从 `opencode.json` 读取提供商——可以放在项目内，也可
 - `small_model` 负责生成标题等杂项任务；不设置的话，OpenCode 会回退到 OpenCode
   团队托管的模型。
 - 如果你更希望把凭据放在鉴权存储里，可以用 `opencode auth login` → **Other** 设置
-  `options.apiKey`，而不是写进文件——提供商 ID 填 `llm-proxy`。
+  `options.apiKey`，而不是写进文件，提供商 ID 填 `llm-proxy`。
 
 ## Pi {#pi}
 
@@ -221,7 +221,7 @@ hermes model
 # → Model:    your-model-name
 ```
 
-也可以直接写配置——密钥放在 `~/.hermes/.env`：
+也可以直接写配置，密钥放在 `~/.hermes/.env`：
 
 ```dotenv
 # ~/.hermes/.env

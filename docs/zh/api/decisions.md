@@ -92,10 +92,10 @@ curl http://localhost:8080/v1/decisions \
 
 `input`（必填）是所有问题共读的证据：可以是纯字符串，也可以是按顺序排列的对话条目列表。
 
-对话条目要么是一条**消息**——`role` 取 `user`、`developer`、`system` 或 `assistant`，
-`content` 为字符串或片段列表；要么是一个**工具条目**：`function_call`、
+对话条目要么是一条**消息**（`role` 取 `user`、`developer`、`system` 或 `assistant`，
+`content` 为字符串或片段列表），要么是一个**工具条目**（`function_call`、
 `function_call_output`、`custom_tool_call` 或 `custom_tool_call_output`，带自己的
-`call_id` 以及该类型要求的字段。消息的片段必须与角色匹配：用户消息用 `input_text`、
+`call_id` 以及该类型要求的字段）。消息的片段必须与角色匹配：用户消息用 `input_text`、
 `input_image` 和 `input_json`，开发者或系统消息只能用 `input_text`，助手消息用
 `output_text`/`refusal`。
 
@@ -103,15 +103,14 @@ curl http://localhost:8080/v1/decisions \
 访问的 HTTP(S) URL**；file id 会被拒绝。一个请求最多允许 128 个图像片段，问题指令里带的
 也算在内。
 
-`model`（必填）选择决策模型。把这个模型指向类型支持评估的提供商——Decisions 端点本身用
+`model`（必填）选择决策模型。把这个模型指向支持评估的提供商：Decisions 端点本身用
 `openai`；代理桥接到 System One 的 `typesafe`、`openrouter`、`ollama` 以及
 `opencode-*` 网关线路则用各自的类型。
 
 `questions`（必填）是 1–400 个问题的有序列表，答案按同样顺序返回。每个问题都有 `type`
-和 `instructions`，还可以带 `name`——给出时必须是字符串（显式 `null` 会被拒绝），答案会
-回显它。名称必须唯一，且不能以 `__unnamed_question_` 开头：代理在转换成 System One
-上游请求时用这个前缀给未命名问题编号，客户端用同名会和它冲突。未命名问题的答案里
-`"name": null`，也就是该端点自身给出的形态。
+和 `instructions`，还可以带 `name`（给出时必须是字符串，显式 `null` 会被拒绝），答案会
+回显它。名称必须唯一，且不能以 `__unnamed_question_` 开头，因为代理在转换成 System One
+上游请求时保留这个前缀给未命名问题编号。未命名问题的答案里 `"name": null`。
 
 `instructions` 是字符串，也可以是 `input_text`/`input_image`/`input_json` 片段列表，这样
 一个问题可以在文字旁边带自己的图像。
@@ -119,7 +118,7 @@ curl http://localhost:8080/v1/decisions \
 | `type` | 形态 | 额外字段 |
 | --- | --- | --- |
 | `predicate` | 是／否问题，返回条件成立的概率 | — |
-| `choice` | 选出一个选项，返回该选项和完整分布 | `choices`：2–255 个 `{value, description?}`。`value` 是**字符串或布尔值**——`true` 和 `"true"` 是两个不同的选项 |
+| `choice` | 选出一个选项，返回该选项和完整分布 | `choices`：2–255 个 `{value, description?}`。`value` 是**字符串或布尔值**（`true` 和 `"true"` 是两个不同的选项） |
 | `score` | 按评分标准打分，返回概率加权后的数值 | `levels`：2–26 个有序的 `{label, description?}`，从低到高 |
 
 另有三个可选的请求字段遵循上游自己的约定：`safety_identifier`、`prompt_cache_key`（最多
@@ -164,7 +163,7 @@ System One 和 Decisions 回答的是同样三种基本问题。代理让两个�
 
 ## 响应
 
-`answers` 按问题顺序给出每个问题的一个带类型答案。每个答案都有 `type`——`predicate`、
+`answers` 按问题顺序给出每个问题的一个带类型答案。每个答案都有 `type`：`predicate`、
 `choice`、`score`，或 `refusal`（宿主拒绝回答该问题，且不披露分数）。
 
 - `predicate` → `probability`，0 到 1
@@ -190,25 +189,22 @@ System One 和 Decisions 回答的是同样三种基本问题。代理让两个�
 | 提供商类型 | 上游端点 | 说明 |
 | --- | --- | --- |
 | `openai` | `POST /v1/decisions` | 原生。内联 data URL 和托管 HTTP(S) 图像 URL 都能到达。 |
-| `typesafe` | `POST /v1/systemone` | 桥接。图像以 `assets` 形式传输——一张替换进文本的占位符映射——请求同时带上 TypeSafe 的 `TypeSafe-Danger-Zone-Images` 选择加入请求头。只支持 PNG 和 JPEG。 |
+| `typesafe` | `POST /v1/systemone` | 桥接。图像以 `assets` 形式传输（替换进文本的占位符映射），请求同时带上 TypeSafe 的 `TypeSafe-Danger-Zone-Images` 请求头。只支持 PNG 和 JPEG。 |
 | `openrouter` | `POST /v1/systemone` | 桥接。图像以 `state` 里的 `image_url` 片段传输。OpenRouter 在第二条仍处于 alpha 的路由（`/api/alpha/decisions`）上提供同一信封；这里仍走稳定路由。 |
 | `ollama` | `POST /v1/systemone` | 桥接。内联图像变成本地 `images` 字段（裸 base64，与 Ollama 的文档一致）。 |
-| `opencode-zen`、`opencode-go` | `POST /v1/systemone` | 桥接。该网关没有为这个信封文档化图像通道，因此桥接请求里的图像会被丢弃。 |
+| `opencode-zen`、`opencode-go` | `POST /v1/systemone` | 桥接。这两条线路不支持图像，桥接请求里的图像会被丢弃。 |
 | `gemini` | `POST /decisions` | 桥接到 Gemini 的 Decisions 路由：该路由用自己 `input`／内容块的写法，承载与 System One 相同的问题词汇。内联图像变成带类型的内容块（`{"type": "image", "data": …、"mime_type": …}`）；问题自带的图像会并入共用证据，因为 Gemini 的问题指令只接受文本。`predicate` 以 `noul` 送达，评分档位的描述会并入其标签，也就是 Gemini 回显的图例。 |
 
-**托管**的图像 URL 会在桥接请求离开代理之前被下载并内联：没有任何 System One 上游会去
-抓取它。代理会跟随重定向（最多 5 跳，每一跳都按第一跳的方式校验），所以返回 `302` 的
-普通图床也能用。下载失败——被 SSRF 防护拦截、超过大小上限、无法访问或内容为空——会以
-`400` 指出该 URL，而不是对模型根本没看到的证据作答。上限是 20 MiB
-（`HTTP_MAX_DOWNLOAD_BYTES`），达到或超过所有主流视觉 API 的单图上限；一个请求内联的
-图像总计可达 64 MiB（`HTTP_MAX_REQUEST_DOWNLOAD_BYTES`），所以点名很多 URL 也不会让代理
-占住几百 MB。私有或内部图床必须列在 `HTTP_ALLOWED_HOSTS` 中；见
-[安全加固](/zh/guides/security#outbound-media-downloads)。
+**托管**的图像 URL 会在桥接请求离开代理之前被下载并内联，因为 System One 上游不会去抓取
+远程 URL。代理会跟随重定向（最多 5 跳，每一跳都按第一跳的方式校验），返回 `302` 的普通
+图床也能用。下载失败（被 SSRF 防护拦截、超过大小上限、无法访问或内容为空）会返回 `400`
+并指出该 URL。单图上限是 20 MiB（`HTTP_MAX_DOWNLOAD_BYTES`），单次请求内联图像总计上限
+为 64 MiB（`HTTP_MAX_REQUEST_DOWNLOAD_BYTES`）。私有或内部图床必须列在
+`HTTP_ALLOWED_HOSTS` 中，见[安全加固](/zh/guides/security#outbound-media-downloads)。
 
-TypeSafe 和 Ollama 的两个端点共用一条上游路由，所以覆盖
-`endpoint_base_urls.systemone` 会同时移动两者。OpenRouter 为同一信封另有一条路由，它的
-`/v1/decisions` 由自己的 `endpoint_base_urls.decisions` 键解析——部署就是这样选择 alpha
-路由而不移动 `/v1/systemone` 的：
+TypeSafe 和 Ollama 的两个端点共用一条上游路由，覆盖 `endpoint_base_urls.systemone` 会
+同时移动两者。OpenRouter 为同一信封另有一条路由，它的 `/v1/decisions` 由自己的
+`endpoint_base_urls.decisions` 键解析，可以通过它选择 alpha 路由而不影响 `/v1/systemone`：
 
 ```yaml
 endpoint_base_urls:
@@ -226,12 +222,12 @@ endpoint_base_urls:
 - `score` 各档位的 `description` 移入问题文本（作为带编号的评分标准），因为 System One
   的 `criteria` 数组放的是答案图例回显的档位字符串。客户端发来的标签原样返回。
 - 对话条目按请求顺序摊平成一个文本 `state`：消息的片段按阅读顺序展开，工具调用或输出
-  变成它自己的 JSON——因为 System One 只评估一个 state，没有字段放角色、调用或输出。
-- 图像走目标上游自己的通道：`typesafe` 用 `assets`（只支持 PNG 和 JPEG，且请求会带上
+  变成 JSON，因为 System One 只评估一个 state，没有字段放角色、调用或输出。
+- 图像按目标上游的格式传递：`typesafe` 用 `assets`（只支持 PNG 和 JPEG，且请求会带上
   TypeSafe 的危险区请求头），`openrouter` 用 `state` 片段，`ollama` 用共用的 `images`
-  数组，`gemini` 用带类型的内容块——它的问题指令只接受文本，因此问题自带的图像会并入
-  每个问题都要评估的共用证据。没有文档化图像通道的上游——`opencode-*` 线路——只收到
-  文本。`safety_identifier` 和缓存相关字段在 System One 中没有对应物，会被丢弃。
+  数组，`gemini` 用带类型的内容块（问题指令只接受文本，问题自带的图像会并入共用证据）。
+  `opencode-*` 线路只收到文本。`safety_identifier` 和缓存相关字段在 System One 中没有
+  对应物，会被丢弃。
 
 **System One → Decisions**
 

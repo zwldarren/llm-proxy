@@ -66,7 +66,7 @@ uv run llm-proxy --help
 | `--log-file` | — | Also write logs to this file |
 | `--config` | — | Path to a SQLite database file (sets `LLM_PROXY_DB_PATH`; ignored when `DATABASE_URL` is set) |
 | `--workers` | auto | Uvicorn worker processes. Auto = CPU budget (cgroup-aware) capped at 16 on PostgreSQL, always 1 on SQLite; `UVICORN_WORKERS` changes the default. Ignored with a warning when combined with `--reload` |
-| `--reload` | off | Dev auto-reload, watches the package directory |
+| `--reload` | off | Dev auto-reload on code changes |
 | `--build-frontend` | off | Build `frontend/dist` before starting (requires bun) |
 
 ::: warning Multi-worker state is shared through Redis

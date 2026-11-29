@@ -1,15 +1,14 @@
 # Monitoring & Alerting
 
-The proxy exposes health and traffic data through its API. You can build dashboards and
-alerts from those endpoints.
+LLM Proxy exposes health and traffic data through its API so you can build dashboards and alerts on top of them.
 
 ## Health
 
 | Endpoint | Use |
 | --- | --- |
-| `GET /api/health` | Full snapshot: database and Redis status, always HTTP 200 |
-| `GET /api/health/ready` | **503** when not ready — use for load balancer/orchestrator readiness |
-| `GET /api/health/live` | Always 200 — use for liveness probes |
+| `GET /api/health` | Full snapshot of database and Redis status; always returns HTTP 200 |
+| `GET /api/health/ready` | Returns **503** when not ready; use for load balancer and orchestrator readiness probes |
+| `GET /api/health/live` | Always returns 200; use for liveness probes |
 
 ```bash
 curl -s http://localhost:8080/api/health/ready | jq .
@@ -22,34 +21,30 @@ curl -s http://localhost:8080/api/health/ready | jq .
 | Requests, cost, tokens, success rate | `GET /api/logs/usage-stats` or the **Usage** dashboard |
 | Average response time, average TTFT, tokens/second, cache savings | Same response (`summary`) |
 | Provider/model breakdown, daily series | `by_provider`, `by_model`, `daily_usage` |
-| Error rate by status | `GET /api/logs?status_code=…` / `status_code_from`/`status_code_to` |
+| Error rate by status | `GET /api/logs?status_code=…` or `status_code_from`/`status_code_to` |
 | Retries and fallbacks | Log metadata: `retry_count`, `fallback_count`, `fallback_providers` |
 | Circuit breaker state | `GET /api/config/circuit-breaker` (admin), with reset endpoints |
-| Latest log timestamp + total count (lightweight, built for polling) | `GET /api/logs/stats` |
+| Latest log timestamp and total count (lightweight, for polling) | `GET /api/logs/stats` |
 | Client disconnects | Logs with status **499** |
 
-Usage buckets are UTC days and hours, whatever the server's zone: a `start_date`
-without an offset names a UTC day, and `daily_usage` keys are UTC days. Send a full
-ISO timestamp with an offset to select a local day.
+Usage buckets are always UTC days and hours regardless of server timezone: a `start_date` without an offset selects a UTC day, and `daily_usage` keys are UTC dates. Pass a full ISO timestamp with an offset to query a local day.
 
 ::: note Averages, not percentiles
-Latency and throughput reporting is average-based; there are no p50/p95/p99
-endpoints. For percentiles, export request logs
-(`GET /api/logs`, cursor pagination, up to 200 per page) into your own store.
+Latency and throughput are reported as averages; there are no p50/p95/p99 endpoints. To compute percentiles, export request logs (`GET /api/logs`, cursor pagination, up to 200 per page) into your own store.
 :::
 
 ## What to alert on
 
 | Condition | Why |
 | --- | --- |
-| `/api/health/ready` != 200 | Database down, or Redis enabled but unhealthy |
-| Status 5xx trending up | Provider failures, timeouts, configuration errors (502 = upstream/parse, 504 = timeout) |
-| `fallback_count > 0` repeatedly | A preferred provider is sick |
-| Circuit breaker trips | Provider outage; the proxy is already avoiding it |
-| 499s trending up | Clients/CDNs giving up — check keepalive settings and CDN timeouts |
-| 429 `budget_exceeded` | A client hit its cap (intended or a runaway loop) |
-| 429 `too_many_auth_failures` | Wrong key deployed, or someone probing |
-| Audit chain verification fails | Tampering or corruption — investigate immediately |
+| `/api/health/ready` != 200 | Database is down, or Redis is enabled and unhealthy |
+| Status 5xx trending up | Provider failures, timeouts, or configuration errors (502 = upstream/parse error, 504 = timeout) |
+| `fallback_count > 0` repeatedly | A preferred provider is degraded |
+| Circuit breaker trips | Provider outage; the proxy is already routing around it |
+| 499s trending up | Clients or CDNs are timing out; check keepalive settings and CDN timeouts |
+| 429 `budget_exceeded` | A client hit its cap (expected limit or runaway loop) |
+| 429 `too_many_auth_failures` | Bad key deployed, or probing traffic |
+| Audit chain verification fails | Tampering or corruption; investigate immediately |
 
 ```bash
 # 5xx in the last hour
@@ -65,27 +60,17 @@ curl -s "http://localhost:8080/api/logs/audit/verify-integrity" \
 
 | System | Integration |
 | --- | --- |
-| **Langfuse** | Per-user tracing (Account → Preferences → Tracing). One observation per request, carrying that type's own content: messages in / assistant message out for chat, texts in / response shape for `/v1/embeddings` (an `embedding` observation), query+documents in / ranking out for rerank, prompt in / image URLs out for images, script or audio file in / text or media summary out for audio, plus usage and cost details and user/session ids |
-| **OpenTelemetry (OTLP)** | Per-user tracing to any OTLP collector over HTTP/protobuf or gRPC. One `CLIENT` span per request with the GenAI semconv attributes, the projected input/output, and the proxy's facts under `llm_proxy.*` — see [Logs, Usage & Tracing](../admin/observability.md#tracing) |
-| **LangSmith** | Per-user tracing to LangSmith's OTLP/HTTP gateway. Same span, plus `gen_ai.system`, flattened message attributes and `langsmith.*` run correlation |
-| **Log aggregation** | The proxy does not push logs anywhere (Redis log shipping is not implemented). Pull from `GET /api/logs`, or scrape the application log output |
+| **Langfuse** | Per-user tracing (Account → Preferences → Tracing). One observation per request with type-specific input/output (chat messages, embeddings, rerank queries/rankings, image prompts/URLs, audio inputs/outputs), plus usage, cost, and user/session IDs |
+| **OpenTelemetry (OTLP)** | Per-user tracing to any OTLP collector over HTTP/protobuf or gRPC. One `CLIENT` span per request with GenAI semantic convention attributes, input/output payloads, and `llm_proxy.*` metadata. See [Logs, Usage & Tracing](../admin/observability.md#tracing) |
+| **LangSmith** | Per-user tracing to LangSmith's OTLP/HTTP gateway. Same span structure, plus `gen_ai.system`, flattened message attributes, and `langsmith.*` run correlation |
+| **Log aggregation** | The proxy does not push logs to external sinks (Redis log shipping is not implemented). Pull from `GET /api/logs` or collect application stdout |
 | **Application logs** | `LOG_LEVEL` (startup), `--log-file`, container stdout |
 
-Trace correlation: send `x-langfuse-trace-id` (or `x-trace-id`) on a request and it
-becomes the trace id in Langfuse; responses carry a trace id header, and both headers
-are CORS-exposed for browser clients.
+To correlate traces, send `x-langfuse-trace-id` (or `x-trace-id`) on a request so Langfuse uses it as the trace ID. Responses return a trace ID header, and both headers are CORS-exposed for browser clients.
 
 ## Operational hygiene
 
-- Retention: logs default to 30 days, audit inherits that, and usage records share the
-  same window. Adjust in [Settings → Log Management](../admin/settings.md#log-management),
-  or delete manually with `DELETE /api/logs/cleanup?older_than_days=N` (admin-only;
-  without the parameter it applies the configured retention window). Batch files and job
-  rows have their own window (**Batch Retention Period**, default 30 days) and are never
-  touched by the manual log cleanup.
-- Sampling: keep `sampling_rate` at 1.0 while investigating; lower it to cut
-  storage without losing metadata.
-- Backups: usage and logs live in the database: see
-  [Upgrades & Backups](../deployment/upgrades.md#backups).
-- Queue drops: if you see dropped-record warnings, increase
-  `LOG_WRITE_QUEUE_SIZE` / `USAGE_WRITE_QUEUE_SIZE` (restart required).
+- Logs default to 30 days of retention; audit logs and usage records share the same window. Adjust this in [Settings → Log Management](../admin/settings.md#log-management), or clean up manually with `DELETE /api/logs/cleanup?older_than_days=N` (admin-only; omitting the parameter applies the configured retention window). Batch files and job rows use their own **Batch Retention Period** (default 30 days) and are not affected by manual log cleanup.
+- Keep `sampling_rate` at `1.0` while investigating issues; lower it to reduce storage without losing metadata.
+- Usage and logs are stored in the database; see [Upgrades & Backups](../deployment/upgrades.md#backups).
+- If you see dropped-record warnings in application logs, increase `LOG_WRITE_QUEUE_SIZE` or `USAGE_WRITE_QUEUE_SIZE` and restart.

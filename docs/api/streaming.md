@@ -45,9 +45,8 @@ data: [DONE]
 - A final usage-only chunk is emitted when the upstream supplied usage (relocated to
   the end of the stream, before `data: [DONE]`); if the upstream sent none, no usage
   chunk appears.
-- `stream_options` is not a client option: on converted/streaming requests the
-  proxy forces `include_usage: true` upstream itself and the client-facing stream is
-  re-serialized from the parsed chunks.
+- `stream_options` is not required from the client: the proxy requests usage from the
+  upstream automatically and includes the final usage chunk when available.
 
 ```python
 stream = client.chat.completions.create(model="auto", messages=[...], stream=True)
@@ -105,10 +104,9 @@ Usage arrives in `response.completed.response.usage`: `input_tokens`, `output_to
 
 ## Native passthrough streams
 
-When the request takes the verbatim tier (Anthropic or Responses client on a compatible
-provider), the upstream stream is forwarded with minimal mediation. If the upstream
-ends without a `[DONE]` sentinel, the proxy appends one. Anthropic streams are the exception,
-which end by closing the connection.
+When an Anthropic or Responses request goes to a matching upstream provider, the stream
+is passed through directly. If the upstream ends without a `[DONE]` sentinel, the proxy
+appends one. Anthropic streams are the exception and end by closing the connection.
 
 ## WebSocket transports
 

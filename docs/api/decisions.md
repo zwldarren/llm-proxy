@@ -94,11 +94,11 @@ curl http://localhost:8080/v1/decisions \
 `input` (required) is the shared evidence every question reads: a plain string,
 or an ordered list of conversation items.
 
-A conversation item is either a **message** — a `role` of `user`, `developer`,
-`system` or `assistant`, plus `content` as a string or a list of parts — or a
-**tool item**: `function_call`, `function_call_output`, `custom_tool_call` or
-`custom_tool_call_output`, carrying its `call_id` and the fields its type
-requires. A message's parts must match its role: `input_text`, `input_image` and
+A conversation item is either a **message** (with `role` set to `user`,
+`developer`, `system` or `assistant`, and `content` as a string or list of parts)
+or a **tool item** (`function_call`, `function_call_output`, `custom_tool_call`
+or `custom_tool_call_output`, carrying `call_id` and the fields its type
+requires). A message's parts must match its role: `input_text`, `input_image` and
 `input_json` for a user message, `input_text` only for a developer or system
 message, and `output_text`/`refusal` for an assistant message.
 
@@ -108,18 +108,17 @@ is rejected. At most 128 image parts are allowed in one request, counting the
 ones a question's instructions carry.
 
 `model` (required) selects the decision model. Point the model at a provider
-whose type supports evaluation — `openai` for the Decisions endpoint itself, or
+whose type supports evaluation: `openai` for the Decisions endpoint itself, or
 `typesafe`, `openrouter`, `ollama` and the `opencode-*` gateway lanes for the
 System One models the proxy bridges onto it.
 
 `questions` (required) is the ordered list of 1–400 questions; answers come back
 in the same order. Every question has a `type` and `instructions`, and may carry
-a `name` — a string when given (explicit `null` is rejected) — that the answer
-echoes. Names must be unique, and a name starting with
-`__unnamed_question_` is rejected: the proxy uses that prefix to key unnamed
-questions when translating for a System One upstream, so a client name under
-it would collide with one. An unnamed question answers with `"name": null`,
-the shape the endpoint itself emits.
+a `name` (a string when given; explicit `null` is rejected) that the answer
+echoes. Names must be unique, and a name starting with `__unnamed_question_` is
+rejected because the proxy reserves that prefix for unnamed questions when
+translating for a System One upstream. An unnamed question answers with
+`"name": null`.
 
 `instructions` is a string, or a list of `input_text`/`input_image`/`input_json`
 parts so one question can carry its own image next to its text.
@@ -127,7 +126,7 @@ parts so one question can carry its own image next to its text.
 | `type` | Shape | Extra fields |
 | --- | --- | --- |
 | `predicate` | Yes/no question; returns the probability the condition is true | — |
-| `choice` | Picks one option; returns the option and the full distribution | `choices`: 2–255 `{value, description?}`. `value` is a **string or a boolean** — `true` and `"true"` are distinct options |
+| `choice` | Picks one option; returns the option and the full distribution | `choices`: 2–255 `{value, description?}`. `value` is a **string or a boolean** (`true` and `"true"` are distinct options) |
 | `score` | Rates along a rubric; returns a probability-weighted value | `levels`: 2–26 ordered `{label, description?}`, lowest first |
 
 Three optional request fields follow the upstream's own contract:
@@ -157,9 +156,8 @@ endpoints available on every evaluation model and translates at the provider:
 | Answers | ordered array, echoing `name` | map keyed by question id |
 
 So a request to `/v1/decisions` naming a Jev model is converted to a System One
-request, sent to `/v1/systemone`, and its answers converted back — and a request
-to `/v1/systemone` naming a `gpt-6-luna` model takes the reverse path. The
-conversion is as lossless as the two envelopes allow; see
+request, sent to `/v1/systemone`, and its answers converted back. A request to
+`/v1/systemone` naming a `gpt-6-luna` model takes the reverse path. See
 [Cross-endpoint losses](#cross-endpoint-losses) for what each direction cannot
 carry.
 
@@ -182,7 +180,7 @@ and lets the upstream that does not support the request answer for itself:
 ## Response
 
 `answers` carries one typed answer per question, in question order. Every answer
-has a `type` — `predicate`, `choice`, `score`, or `refusal` (the host declined
+has a `type`: `predicate`, `choice`, `score`, or `refusal` (the host declined
 one question without disclosing a score).
 
 - `predicate` → `probability`, 0 to 1
@@ -213,23 +211,20 @@ same flag gates [`/v1/systemone`](systemone.md) and the
 | Provider type | Upstream endpoint | Notes |
 | --- | --- | --- |
 | `openai` | `POST /v1/decisions` | Native. Inline data URLs and hosted HTTP(S) image URLs both reach it. |
-| `typesafe` | `POST /v1/systemone` | Bridged. Images travel as `assets` — a placeholder map substituted into the text — and the request carries TypeSafe's `TypeSafe-Danger-Zone-Images` opt-in header. PNG and JPEG only. |
+| `typesafe` | `POST /v1/systemone` | Bridged. Images travel as `assets` (a placeholder map substituted into the text), and the request carries TypeSafe's `TypeSafe-Danger-Zone-Images` opt-in header. PNG and JPEG only. |
 | `openrouter` | `POST /v1/systemone` | Bridged. Images travel as `image_url` parts inside `state`. OpenRouter serves the same envelope on a second, still-alpha route (`/api/alpha/decisions`); this stays on the stable one. |
 | `ollama` | `POST /v1/systemone` | Bridged. Inline images become the local `images` field (raw base64, as Ollama documents). |
-| `opencode-zen`, `opencode-go` | `POST /v1/systemone` | Bridged. The gateway documents no image channel for this envelope, so a bridged request's images are dropped. |
+| `opencode-zen`, `opencode-go` | `POST /v1/systemone` | Bridged. Images are not supported on these lanes, so images in bridged requests are dropped. |
 | `gemini` | `POST /decisions` | Bridged onto Gemini's Decisions route, which takes the System One question vocabulary in its own `input`/content-block spelling. Inline images become typed content blocks (`{"type": "image", "data": …, "mime_type": …}`); a question's own image joins the shared evidence, because Gemini documents text-only question instructions. `predicate` arrives as `noul` and a score level's description is folded into its label, which is the legend Gemini echoes back. |
 
 A **hosted** image URL is downloaded by the proxy and inlined before a bridged
-request leaves it: no System One upstream fetches one. Redirects are followed (at
-most five hops, each validated like the first), so an ordinary image host that
-answers `302` still works. A download that fails — blocked by the SSRF guard,
-over the size cap, unreachable, or empty — is a `400` naming the URL rather than a
-question answered about evidence the model never saw. The cap is 20 MiB
-(`HTTP_MAX_DOWNLOAD_BYTES`), which is at or above every mainstream vision API's
-per-image limit, and a request's inlined images may total 64 MiB
-(`HTTP_MAX_REQUEST_DOWNLOAD_BYTES`), so naming many URLs cannot make the proxy hold
-hundreds of megabytes. A private or internal image host has to be listed in
-`HTTP_ALLOWED_HOSTS`; see
+request leaves it, because no System One upstream fetches remote URLs. Redirects
+are followed (at most five hops, each validated like the first), so an ordinary
+image host that answers `302` still works. If a download fails (blocked by the
+SSRF guard, over the size cap, unreachable, or empty), the proxy returns `400`
+naming the URL. The per-image cap is 20 MiB (`HTTP_MAX_DOWNLOAD_BYTES`), and a
+request's inlined images may total 64 MiB (`HTTP_MAX_REQUEST_DOWNLOAD_BYTES`). A
+private or internal image host must be listed in `HTTP_ALLOWED_HOSTS`; see
 [Security Hardening](../guides/security.md#outbound-media-downloads).
 
 Typesafe and Ollama serve one route for both endpoints, so an
@@ -255,17 +250,16 @@ Both directions are lossless except where one envelope has no field for a fact:
   rubric) because System One's `criteria` array holds the level strings the
   answer legend echoes. The labels the client sent come back unchanged.
 - Conversation items are flattened into one text `state` in request order: a
-  message's parts as they read, a tool call or output as its own JSON — because
-  System One evaluates one state and has no field for a role, a call or an
+  message's parts as they read, and a tool call or output as its own JSON,
+  because System One evaluates one state and has no field for a role, call, or
   output.
-- Images go through the target upstream's own channel: `assets` for `typesafe`
-  (PNG and JPEG only, and the request opts into TypeSafe's danger-zone header),
-  `state` parts for `openrouter`, the shared `images` array for `ollama`, and
-  typed content blocks for `gemini` — which takes question instructions as text
-  only, so an image a question carried joins the shared evidence every question
-  is asked about. An upstream that documents no channel — the `opencode-*` lanes
-  — receives the text alone. `safety_identifier` and the prompt-cache fields have
-  no System One counterpart and are dropped.
+- Images use the target upstream's format: `assets` for `typesafe` (PNG and JPEG
+  only, with TypeSafe's danger-zone header), `state` parts for `openrouter`, the
+  shared `images` array for `ollama`, and typed content blocks for `gemini`
+  (where a question's own image joins the shared evidence because Gemini takes
+  text-only question instructions). The `opencode-*` lanes receive the text
+  alone. `safety_identifier` and the prompt-cache fields have no System One
+  counterpart and are dropped.
 
 **System One → Decisions**
 

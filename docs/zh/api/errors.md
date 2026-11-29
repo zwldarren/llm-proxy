@@ -23,7 +23,7 @@ aside: false
 }
 ```
 
-`code` 和 `param` 没有值时会省略——示例展示的是字段最全的形态。
+`code` 和 `param` 没有值时会省略，上例展示了字段最全的形态。
 
 ### Anthropic
 
@@ -46,11 +46,10 @@ authentication_failed`、`permission_error → permission_denied`、`not_found_e
 not_found`、`rate_limit_error → too_many_requests`、`api_error`/`provider_error` →
 `server_error`。
 
-管理 API（`/api/*`）里由 JWT 中间件拒绝的请求（令牌缺失或无效、令牌被撤销、账号被
-停用）以及请求校验失败，使用 FastAPI 的 `{"detail": …}` 结构。管理路由内部抛出的
-异常会交给全局异常处理器，输出与其他地方相同的协议信封。
+管理 API（`/api/*`）的鉴权拒绝（令牌缺失或无效、令牌被撤销、账号被停用）以及请求
+校验失败返回 `{"detail": …}` 结构。管理端点的其他错误使用标准的协议错误信封。
 
-`error_id` 就是请求 id——在**日志**里搜索它即可看到完整请求。未处理的 5xx 消息会被
+`error_id` 就是请求 id，在**日志**里搜索它即可查看完整请求。未处理的 5xx 消息会被
 清洗为 `Internal server error`，详情只留在服务器日志中。
 
 ## 状态码
@@ -74,11 +73,11 @@ not_found`、`rate_limit_error → too_many_requests`、`api_error`/`provider_er
 
 | 响应头 | 出现时机 |
 | --- | --- |
-| `X-Request-Id` | 始终（主中间件链）——日志页面和 `error_id` 里显示的就是这个 id |
+| `X-Request-Id` | 始终返回；与日志页面和 `error_id` 中的 id 一致 |
 | `Retry-After` | 速率限制、`/v1/*` 锁定，以及转发的上游 429（`/servers/*` 的 MCP 锁定 429 和预算拒绝不设置） |
 | 上游的 `x-ratelimit-*` / `anthropic-ratelimit-*` / `retry-after` | 在流式响应上转发 |
 
-代理不会自行生成 `X-RateLimit-*` 响应头。注意入站的 `x-request-id` 会用作用于
+代理不会自行生成 `X-RateLimit-*` 响应头。注意入站的 `x-request-id` 会用作
 追踪/路由 id，而响应头里始终是服务器生成的 id。
 
 ## 速率限制
@@ -125,8 +124,8 @@ not_found`、`rate_limit_error → too_many_requests`、`api_error`/`provider_er
 - 在同一提供商内对 `408/429/500/502/503/504` 以及网络/超时错误重试
   （`max_retries`，默认 3）。
 - 跨提供商回退，最多 `max_fallback_attempts` 次（默认 10）。只要还有其他提供商，任何
-  错误都可以触发回退——从不依据上游状态码或错误类型来阻止回退，因为提供商经常误报
-  （上下文窗口溢出常常就是个普通的 `400`）。
+  错误都可以触发回退，不依据上游状态码或错误类型阻止回退（提供商经常误报错误，例如
+  把上下文窗口溢出返回为普通 `400`）。
 
 如果全都失败，客户端收到的是最后一个上游错误（或路由约束错误）。日志条目会记录所有
 尝试（`fallback_count`、`retry_count`）。

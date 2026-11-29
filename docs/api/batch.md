@@ -205,22 +205,19 @@ inline batch APIs cannot express them:
 A virtual model (`auto`, `fast`, `best`) is refused: the router picks a model per
 request, and a batch is submitted once.
 
-The calling key's model allowlist is enforced on the batch's model at creation.
-The allowlist middleware reads the `model` field of the request body, which a
-batch does not carry — its model lives inside the uploaded file — so the check
-runs once the file is parsed.
+The calling key's model allowlist is checked against the batch's model at creation,
+once the uploaded file is parsed.
 
 ## How each line reaches the upstream
 
 The proxy resolves the batch's model the same way it resolves a synchronous
-request — the highest-priority enabled provider configured for that model, mapped
-to that provider's upstream model name — and then:
+request: the highest-priority enabled provider configured for that model, mapped
+to that provider's upstream model name. Then:
 
 - OpenAI and OpenRouter receive the client's `body` unchanged except for `model`,
-  because both speak the chat-completions wire their batch entries use.
-- Gemini receives a translated `GenerateContentRequest` built through the same
-  serializer a synchronous request uses, and each response is translated back
-  into an OpenAI chat completion.
+  because both speak the chat-completions wire format their batch entries use.
+- Gemini receives a translated `GenerateContentRequest`, and each response is
+  translated back into an OpenAI chat completion.
 
 ::: warning What batch mode does not do
 - Model-level `parameter_overrides` are **not** applied on the OpenAI/OpenRouter
@@ -233,15 +230,15 @@ to that provider's upstream model name — and then:
 `GET /v1/batches/{id}` is the only call that talks to the upstream. When it
 observes a terminal status for the first time, the proxy downloads the upstream's
 results and stores them as its own files, so `output_file_id` and `error_file_id`
-are ids you can fetch from `/v1/files/{id}/content`. A job whose status nobody
-reads is never fetched — there is no background poller.
+are ids you can fetch from `/v1/files/{id}/content`. There is no background
+poller, so a job whose status nobody reads is never fetched.
 
 That pull happens once per job, including for a batch that finished with no
 results at all (both file ids then stay `null`), so polling a finished batch does
 not re-download anything. If the download itself fails, the next poll retries it.
 
 `GET /v1/batches` reports each job's **last observed** state and does not poll
-upstreams, so listing stays one database query. Poll the ids you care about.
+upstreams. Poll the ids you care about.
 
 ## Spend and budgets
 
@@ -249,7 +246,7 @@ The poll that materializes a batch's results also bills it. Every line the
 upstream reported usage for is priced through the same cost calculation a
 synchronous request uses, at the batch's **creation** instant (the instant the
 work was submitted, which is what peak/off-peak windows use), and the batch
-writes **one** `usage_records` row:
+writes **one** usage record:
 
 - `request_id` is the batch id, the timestamp is `created_at`, the model and
   provider are the batch's, and the token counts are the sum over its lines;
@@ -262,10 +259,10 @@ Two consequences worth knowing:
 
 - A billable batch is charged **after** it finishes. The spend lands when the
   results are materialized, so a budget can be exceeded by the batch that
-  crosses it — the next request is the first one that sees the new total.
+  crosses it; the next request is the first one that sees the new total.
 - Cache savings are not reported for a batch: a line reports how many tokens
   came from cache, not what they saved. A batch whose lines reported no usage at
-  all writes no row, so nothing is recorded as a known `$0`.
+  all writes no record, so nothing is recorded as a known `$0`.
 
 ## Cancelling
 
@@ -295,29 +292,26 @@ pending or running, the proxy answers `status: "cancelling"` and sets
 
 ## Files and storage
 
-Every file — the requests you upload and the results the proxy materializes — is
-stored in the proxy's database and scoped to the API key that created it. The
-same key must be used to read or delete it; another key gets a `404`.
+Every file (uploaded requests and materialized results) is stored in the proxy's
+database and scoped to the API key that created it. The same key must be used to
+read or delete it; another key gets a `404`.
 
 An input file that a running batch reads cannot be deleted: the proxy answers
 `400 file_in_use`, so a job's `input_file_id` never dangles. Delete it once the
 batch is terminal.
 
-There is no per-line `request_logs` row: a batch is one client call, and expanding
-its results into request rows would undo the discount it exists for.
+Per-line request logs are not recorded for batch jobs.
 
 Batch files are pruned automatically. `batch_retention_days` (logging settings,
-default 30, `0` = keep forever) drives a sweep that deletes job rows older than the
-window and then the files no remaining job names, so a file a retained job still
-references — its input, its output file or its error file — is never deleted out
-from under it. The sweep runs a few times a day, in bounded batches, and reclaims
-freed space on SQLite.
+default 30, `0` = keep forever) controls cleanup: jobs older than the window are
+deleted first, followed by files no remaining job references. Files still
+referenced by a retained job (input, output, or error) are kept.
 
-Only the proxy's own copies are managed here. Whatever an upstream stores —
-OpenAI's uploaded input and result files, in particular — is neither tracked nor
-deleted by the proxy; clean those up with the provider's own tooling. The
-client's `metadata` is likewise proxy-side only: it is stored and returned on the
-batch object, not forwarded upstream.
+Only the proxy's own copies are managed here. Files stored upstream (such as
+OpenAI's uploaded input and result files) are neither tracked nor deleted by the
+proxy; clean those up with the provider's own tooling. The client's `metadata`
+is likewise proxy-side only: it is stored and returned on the batch object, not
+forwarded upstream.
 
 ## Provider-specific notes
 
@@ -330,7 +324,7 @@ batch object, not forwarded upstream.
   fetch and store the output before then.
 - Gemini: requests are sent inline, so the assembled payload must stay under
   20 MB (the proxy measures it and answers `413` with `batch_too_large` if not).
-  Batch uses the `generate_content` dialect; a provider configured with
+  Batch uses the `generate_content` API; a provider configured with
   `api_variant: "interactions"` refuses batch with a `400` naming the setting.
 
 ### Endpoint overrides

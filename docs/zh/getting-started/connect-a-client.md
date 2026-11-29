@@ -73,8 +73,8 @@ print(msg.content[0].text)
 
 ## 我应该发哪个模型名？
 
-- 已配置的模型名 — 直接路由到对应提供商，失败时重试并回退。
-- 虚拟模型 — `auto`、`fast`、`best` — 需要先开启智能路由，并至少有一个模型标记为
+- 已配置的模型名：直接路由到对应提供商，失败时重试并回退。
+- 虚拟模型（`auto`、`fast`、`best`）：需要先开启智能路由，并至少有一个模型标记为
   `auto_eligible`；代理会分析请求并挑一个真实模型。没开智能路由时这些名字会返回
   `500 configuration_error`，见本页顶部的提示。
 
@@ -93,7 +93,7 @@ curl $LLM_PROXY_URL/v1/models -H "Authorization: Bearer $LLM_PROXY_KEY"
 | 编程代理（Claude Code、Codex、OpenCode、Pi、OMP、Hermes） | [接入 AI 编程代理](/zh/getting-started/connect-an-agent) |
 | 流式细节与心跳 | [流式响应](/zh/api/streaming) |
 | 工具调用、推理、网络搜索 | [工具、推理与网络搜索](/zh/api/tools) |
-| Embeddings、图像、音频 | [API 参考](/zh/api/)) |
+| Embeddings、图像、音频 | [API 参考](/zh/api/) |
 | 错误结构与限制 | [错误与速率限制](/zh/api/errors) |
 | 全部端点 | [端点索引](/zh/api/endpoints) |
 | 成本控制与预算 | [成本控制](/zh/guides/cost-control) |

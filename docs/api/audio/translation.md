@@ -8,7 +8,7 @@ aside: false
 Translate an uploaded audio file into English. Multipart form data.
 
 ::: endpoint POST /v1/audio/translations
-`multipart/form-data`. **Streaming is not supported** — the pipeline always runs
+`multipart/form-data`. **Streaming is not supported.** Requests always run
 non-streaming even if a `stream` field is sent.
 :::
 
@@ -50,7 +50,7 @@ fields.
 ## Provider support
 
 `openai` and the `openai-compatible` family (except `qwen`/`qwen-intl`, which
-reject the route) — see the [capability matrix](../endpoints.md#capability-matrix).
+reject the route). See the [capability matrix](../endpoints.md#capability-matrix).
 
 ## Related
 

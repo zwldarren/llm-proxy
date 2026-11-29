@@ -136,18 +136,16 @@ All under `/api`, all requiring a JWT unless noted. Groups:
 
 ## Static frontend
 
-When `frontend/dist` exists, `/assets/*` serves compiled assets and any other GET path
-that is not `/api/*`, `/v1/*`, or `/servers/*` falls back to `index.html` (SPA
-routing). Without the build, those paths 404 and only the API is served.
+When the admin UI is bundled, `/assets/*` serves static assets and any other GET path
+that is not `/api/*`, `/v1/*`, or `/servers/*` falls back to `index.html`. When the UI
+is not bundled, those paths return 404 and only the API is served.
 
 ## Not available
 
-- OpenAPI / Swagger / ReDoc at runtime: not registered (`docs_url=None`,
-  `redoc_url=None`, `openapi_url=None`), so `/docs`, `/redoc`, and `/openapi.json` are
-  never mounted. A GET to those paths therefore follows the SPA fallback from the
-  [Static frontend](#static-frontend) section: `index.html` (200) when `frontend/dist`
-  exists, 404 without it. The generated `/v1` contract is published as
-  [OpenAPI Specification](openapi.md) inside this documentation instead.
+- Runtime OpenAPI / Swagger / ReDoc: `/docs`, `/redoc`, and `/openapi.json` are not
+  mounted. A GET to those paths follows the [Static frontend](#static-frontend) fallback
+  (`index.html` with 200 when the UI is bundled, 404 otherwise). The `/v1` contract is
+  published on the [OpenAPI Specification](openapi.md) page instead.
 - Log export endpoints: query `GET /api/logs` with pagination instead.
 
 ## Related

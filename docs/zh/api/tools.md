@@ -73,10 +73,9 @@ aside: false
 
 ::: warning 混合提供商的推理负载
 `encrypted_content` 一字段多用：代理为回传而桥接 Anthropic 思考签名时，装的是签名；
-其他情况下则是 OpenAI 自身的加密推理数据。代理直接从 OpenAI 上游解析出来的加密数据会
-带标记，因此绝不会被当作签名回放给 Anthropic；但已经送到你客户端再回来的数据没有来源
-标记——把这段历史回放给 Anthropic 可能被拒绝。尽量让特定提供商的推理留在同一个提供商
-内部。
+其他情况下则是 OpenAI 自身的加密推理数据。代理直接从 OpenAI 上游解析出来的加密数据
+不会被当作签名回放给 Anthropic，但已经送到客户端再传回的数据没有来源标记，回放给
+Anthropic 时可能被拒绝。尽量让特定提供商的推理留在同一个提供商内部。
 :::
 
 ## 网络搜索 {#web-search}
@@ -122,7 +121,7 @@ aside: false
   "encoded_content": <base64 片段>, "encoded_index": <base64 sha256>, "page_age"?}`。
   注意这是 base64 编码，**不是** Anthropic 的加密。
 - 搜索失败**不会**让 HTTP 请求失败：模型会收到带错误码的
-  `web_search_tool_result_error`——
+  `web_search_tool_result_error`，错误码包括：
   `too_many_requests`（429/超时）、`invalid_input`（400）、`query_too_long`、
   `unavailable`（5xx）、`invalid_api_key`（搜索提供商返回 401）、
   `max_uses_exceeded`。
@@ -140,5 +139,5 @@ aside: false
 
 ## MCP 是另一回事
 
-MCP 服务器不会被注入模型请求——它们以 `/servers/<name>/mcp` 的形式重新暴露给 MCP
+MCP 服务器不会被注入模型请求。它们以 `/servers/<name>/mcp` 的形式暴露给 MCP
 客户端，沿用同一套 API 密钥、预算和日志。参见 [MCP 服务器](/zh/admin/mcp)。

@@ -8,8 +8,7 @@ aside: false
 列出这个 API 密钥可以调用的模型。
 
 ::: endpoint GET /v1/models
-只接受 API 密钥鉴权——`/v1/*` 路由始终需要 API 密钥，即使请求携带了有效的管理员
-JWT。
+只接受 API 密钥鉴权。`/v1/*` 路由始终需要 API 密钥，即使请求携带了有效的管理员 JWT。
 :::
 
 ```bash [请求]
@@ -44,5 +43,5 @@ for model in client.models.list():
 
 ## 相关
 
-- [虚拟模型与路由](/zh/api/routing) — `auto` / `fast` / `best` 三个虚拟模型
-- [端点索引](/zh/api/endpoints) — 所有路由，包括 `GET /v1/protocols`
+- [虚拟模型与路由](/zh/api/routing)：`auto` / `fast` / `best` 三个虚拟模型
+- [端点索引](/zh/api/endpoints)：所有路由，包括 `GET /v1/protocols`
