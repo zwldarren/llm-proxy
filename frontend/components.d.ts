@@ -178,6 +178,7 @@ declare module 'vue' {
     ProviderDialog: typeof import('./src/components/config/ProviderDialog.vue')['default']
     ProviderListItem: typeof import('./src/components/providers/ProviderListItem.vue')['default']
     ProviderModelSelector: typeof import('./src/components/common/ProviderModelSelector.vue')['default']
+    ProviderOAuthBadge: typeof import('./src/components/providers/ProviderOAuthBadge.vue')['default']
     ProviderSelectionSection: typeof import('./src/components/settings/sections/ProviderSelectionSection.vue')['default']
     QrCode: typeof import('./src/components/common/QrCode.vue')['default']
     RangeCalendar: typeof import('./src/components/ui/range-calendar/RangeCalendar.vue')['default']
