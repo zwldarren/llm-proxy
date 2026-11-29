@@ -28,6 +28,10 @@ curl -s http://localhost:8080/api/health/ready | jq .
 | Latest log timestamp + total count (lightweight, built for polling) | `GET /api/logs/stats` |
 | Client disconnects | Logs with status **499** |
 
+Usage buckets are UTC days and hours, whatever the server's zone: a `start_date`
+without an offset names a UTC day, and `daily_usage` keys are UTC days. Send a full
+ISO timestamp with an offset to select a local day.
+
 ::: note Averages, not percentiles
 Latency and throughput reporting is average-based; there are no p50/p95/p99
 endpoints. For percentiles, export request logs

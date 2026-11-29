@@ -1,7 +1,7 @@
 """Shared base class for usage statistics query building."""
 
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Date, and_, func, select
@@ -210,15 +210,35 @@ class BaseUsageRepository(BaseRepository):
             data[item[key_name]] = item
         return data
 
-    @staticmethod
-    def _bucket_timezone() -> tzinfo | None:
-        """The timezone the SQL bucketing renders in.
+    def _day_bucket_expr(self) -> Any:
+        """The UTC day bucket (``YYYY-MM-DD``) of a usage row.
 
-        SQLite has no timezone support and buckets via `'localtime'`, while
-        PostgreSQL buckets the UTC timestamps. Gap filling has to use the same
-        zone, otherwise the filled keys never line up with the aggregated ones.
+        The API parses ``start_date``/``end_date`` as UTC days, so the bucket
+        keys are UTC days on both backends. SQLite's ``'localtime'`` modifier
+        would follow the server's zone instead and shift the first and last key
+        of a range by its UTC offset.
         """
-        return None if is_sqlite() else UTC
+        if is_sqlite():
+            # `unixepoch` renders the epoch in UTC; adding `'localtime'` would
+            # bucket by the server's wall clock.
+            return func.date(self.model.timestamp, "unixepoch")
+        # `timezone('UTC', …)` pins the wall clock, so the bucket does not
+        # depend on the connection's TimeZone setting.
+        return func.date_trunc(
+            "day", func.timezone("UTC", func.to_timestamp(self.model.timestamp))
+        ).cast(Date)
+
+    def _hour_bucket_expr(self) -> Any:
+        """The UTC hour bucket (``YYYY-MM-DD HH:00``) of a usage row."""
+        if is_sqlite():
+            return func.strftime("%Y-%m-%d %H:00", self.model.timestamp, "unixepoch")
+        return func.to_char(
+            func.date_trunc(
+                "hour",
+                func.timezone("UTC", func.to_timestamp(self.model.timestamp)),
+            ),
+            "YYYY-MM-DD HH24:00",
+        )
 
     @staticmethod
     def _fill_gaps(
@@ -229,11 +249,15 @@ class BaseUsageRepository(BaseRepository):
         end_ts: float,
         step: timedelta,
         key_format: str,
-        tz: tzinfo | None,
     ) -> None:
-        """Zero-fill every empty `step` between start_ts and end_ts."""
-        current = datetime.fromtimestamp(start_ts, tz=tz).replace(minute=0, second=0, microsecond=0)
-        last = datetime.fromtimestamp(end_ts, tz=tz).replace(minute=0, second=0, microsecond=0)
+        """Zero-fill every empty `step` between start_ts and end_ts.
+
+        The keys are rendered in UTC to line up with the bucket expressions.
+        """
+        current = datetime.fromtimestamp(start_ts, tz=UTC).replace(
+            minute=0, second=0, microsecond=0
+        )
+        last = datetime.fromtimestamp(end_ts, tz=UTC).replace(minute=0, second=0, microsecond=0)
         if (last - current) / step >= BaseUsageRepository._MAX_FILL_BUCKETS:
             return
 
@@ -509,10 +533,7 @@ class BaseUsageRepository(BaseRepository):
             model=model,
         )
 
-        if is_sqlite():
-            date_func = func.date(self.model.timestamp, "unixepoch", "localtime")
-        else:
-            date_func = func.to_timestamp(self.model.timestamp).cast(Date)
+        date_func = self._day_bucket_expr()
 
         data_by_date = await self._aggregate_by_bucket(date_func, "date", filters, log_type)
 
@@ -543,7 +564,6 @@ class BaseUsageRepository(BaseRepository):
                 end_ts=end_ts,
                 step=timedelta(days=1),
                 key_format="%Y-%m-%d",
-                tz=self._bucket_timezone(),
             )
 
         # Every day carries a breakdown, including aggregated days that had no
@@ -583,15 +603,7 @@ class BaseUsageRepository(BaseRepository):
             model=model,
         )
 
-        if is_sqlite():
-            hour_func = func.strftime(
-                "%Y-%m-%d %H:00", self.model.timestamp, "unixepoch", "localtime"
-            )
-        else:
-            hour_func = func.to_char(
-                func.date_trunc("hour", func.to_timestamp(self.model.timestamp)),
-                "YYYY-MM-DD HH24:00",
-            )
+        hour_func = self._hour_bucket_expr()
 
         data_by_bucket = await self._aggregate_by_bucket(hour_func, "bucket", filters, log_type)
 
@@ -624,7 +636,6 @@ class BaseUsageRepository(BaseRepository):
                 end_ts=end_ts,
                 step=timedelta(hours=1),
                 key_format="%Y-%m-%d %H:00",
-                tz=self._bucket_timezone(),
             )
 
         # Every bucket carries a breakdown, including aggregated buckets that

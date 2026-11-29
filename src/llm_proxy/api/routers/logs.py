@@ -434,6 +434,9 @@ async def get_usage_stats(
     Usage data is sourced from the usage_records table, which persists
     independently from request logs. This ensures usage stats remain
     available even when logs are deleted or logging is disabled.
+
+    Daily and hourly buckets are UTC: a date-only `start_date`/`end_date` names a
+    UTC day, and the `daily_usage` keys are UTC days whatever the server's zone.
     """
     user_filter = await _get_user_filter(request, session)
     start_ts = _parse_iso_datetime_to_ts(start_date)

@@ -6,14 +6,19 @@ real declarative ORM models (with and without a ``ttft_ms`` column) so the
 SQLAlchemy expressions it builds are valid.
 """
 
-from datetime import datetime
+import os
+import time
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from sqlalchemy import Float, Integer, String
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import DeclarativeBase, mapped_column
 
+from llm_proxy.database.repositories import base_usage
 from llm_proxy.database.repositories.base_usage import BaseUsageRepository
 
 
@@ -63,6 +68,29 @@ class _UsageLogNoTtft(_TestBase):
 def _make_model(*, with_ttft: bool = False) -> type:
     """Return the pre-built declarative ORM model (with or without ttft_ms)."""
     return _UsageLogWithTtft if with_ttft else _UsageLogNoTtft
+
+
+@pytest.fixture
+def west_of_utc():
+    """Run the test process in UTC-8.
+
+    Usage buckets are UTC days and hours, so the server's zone must not shift
+    the keys of a range. Before the fix, SQLite bucketed via `'localtime'` and
+    a UTC-day range came back offset by this zone.
+    """
+    if not hasattr(time, "tzset"):
+        pytest.skip("time.tzset is POSIX-only")
+    original = os.environ.get("TZ")
+    os.environ["TZ"] = "America/Los_Angeles"
+    time.tzset()
+    try:
+        yield
+    finally:
+        if original is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = original
+        time.tzset()
 
 
 class TestDeleteInBatches:
@@ -438,6 +466,22 @@ class TestGetDailyUsage:
         assert missing["requests"] == 0
         assert missing["by_model"] == []
 
+    async def test_utc_days_ignore_the_server_timezone(self, west_of_utc):
+        session = MagicMock(spec=AsyncSession)
+        date_result = MagicMock()
+        date_result.all.return_value = []
+        model_result = MagicMock()
+        model_result.all.return_value = []
+        session.execute = AsyncMock(side_effect=[date_result, model_result])
+        repo = BaseUsageRepository(session, _make_model(with_ttft=False))
+
+        daily = await repo.get_daily_usage(
+            start_ts=1704067200.0,  # 2024-01-01T00:00Z
+            end_ts=1704153600.0,  # 2024-01-02T00:00Z
+        )
+
+        assert [entry["date"] for entry in daily] == ["2024-01-01", "2024-01-02"]
+
 
 class TestBuildTimeFiltersModel:
     """The optional model filter emits a model equality predicate."""
@@ -456,6 +500,37 @@ class TestBuildTimeFiltersModel:
             start_ts=1.0, end_ts=2.0, log_type="endpoint", model="gpt-4o"
         )
         assert len(filters) == 4
+
+
+class TestBucketExpressions:
+    """The bucket keys are rendered in UTC on both backends."""
+
+    def setup_method(self):
+        self.repo = BaseUsageRepository(MagicMock(spec=AsyncSession), _make_model())
+
+    @staticmethod
+    def _sql(expr, dialect) -> str:
+        return str(expr.compile(dialect=dialect, compile_kwargs={"literal_binds": True}))
+
+    def test_sqlite_buckets_skip_localtime(self, monkeypatch):
+        monkeypatch.setattr(base_usage, "is_sqlite", lambda: True)
+
+        day = self._sql(self.repo._day_bucket_expr(), sqlite.dialect())
+        hour = self._sql(self.repo._hour_bucket_expr(), sqlite.dialect())
+
+        assert "'unixepoch'" in day
+        assert "'unixepoch'" in hour
+        assert "localtime" not in day
+        assert "localtime" not in hour
+
+    def test_postgres_buckets_pin_utc(self, monkeypatch):
+        monkeypatch.setattr(base_usage, "is_sqlite", lambda: False)
+
+        day = self._sql(self.repo._day_bucket_expr(), postgresql.dialect())
+        hour = self._sql(self.repo._hour_bucket_expr(), postgresql.dialect())
+
+        assert "timezone('UTC'" in day
+        assert "timezone('UTC'" in hour
 
 
 class TestGetHourlyUsage:
@@ -547,10 +622,10 @@ class TestGetHourlyUsage:
         assert models == {"claude-3": 2, "gpt-4o": 10}
 
     async def test_fills_missing_hours_in_range(self):
-        # Local time on purpose: the SQLite bucket expression uses 'localtime',
-        # so the zero-fill keys must be generated in local time too.
-        start = datetime(2024, 1, 1, 20, 30).timestamp()
-        end = datetime(2024, 1, 1, 22, 15).timestamp()
+        # Buckets are UTC, so the zero-fill keys are UTC hours even when the
+        # process runs in another timezone.
+        start = datetime(2024, 1, 1, 20, 30, tzinfo=UTC).timestamp()
+        end = datetime(2024, 1, 1, 22, 15, tzinfo=UTC).timestamp()
         repo = self._repo_with_rows(
             [
                 _row(
@@ -579,6 +654,20 @@ class TestGetHourlyUsage:
         assert by_key["2024-01-01 20:00"]["by_model"] == []
         assert by_key["2024-01-01 21:00"]["requests"] == 5
         assert by_key["2024-01-01 22:00"]["output_tokens"] == 0
+
+    async def test_utc_hours_ignore_the_server_timezone(self, west_of_utc):
+        repo = self._repo_with_rows([])
+
+        buckets = await repo.get_hourly_usage(
+            start_ts=datetime(2024, 1, 1, 20, 0, tzinfo=UTC).timestamp(),
+            end_ts=datetime(2024, 1, 1, 22, 0, tzinfo=UTC).timestamp(),
+        )
+
+        assert [b["bucket"] for b in buckets] == [
+            "2024-01-01 20:00",
+            "2024-01-01 21:00",
+            "2024-01-01 22:00",
+        ]
 
     async def test_model_filter_accepted(self):
         repo = self._repo_with_rows([])
