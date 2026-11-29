@@ -1,34 +1,55 @@
-# LLM Proxy
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/public/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/public/logo.svg">
+    <img src="docs/public/logo.svg" alt="LLM Proxy logo" width="88">
+  </picture>
 
-A self-hosted gateway for LLM APIs. Clients send OpenAI, Anthropic, or Cohere-compatible requests; the proxy forwards each one to a configured provider and translates the response back.
+  <h1>LLM Proxy</h1>
 
-[![CI](https://github.com/zwldarren/llm-proxy/actions/workflows/ci.yml/badge.svg)](https://github.com/zwldarren/llm-proxy/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/zwldarren/llm-proxy?display_name=tag&sort=semver&color=333)](https://github.com/zwldarren/llm-proxy/releases)
-[![Python 3.15+](https://img.shields.io/badge/python-3.15+-333.svg)](https://python.org)
-[![Docker](https://img.shields.io/badge/docker-ghcr.io-333.svg)](https://github.com/zwldarren/llm-proxy/pkgs/container/llm-proxy)
-[![Docs](https://img.shields.io/badge/docs-zwldarren.github.io-333.svg)](https://zwldarren.github.io/llm-proxy/)
-[![License](https://img.shields.io/badge/license-MIT-333.svg)](LICENSE)
+  <p><strong>A self-hosted gateway for multi-provider LLM applications.</strong></p>
 
-![Usage dashboard](docs/screenshots/usage.png)
+  <p>
+    Keep your existing OpenAI, Anthropic, or Cohere-compatible clients.<br>
+    Add protocol translation, failover, cost controls, observability, and MCP through one gateway.
+  </p>
 
-LLM Proxy sits between your application and the model providers you pay for. Point an OpenAI or Anthropic SDK at the proxy, or a Cohere SDK at the rerank endpoint, and the proxy sends the request to whichever upstream serves the requested model. Supported providers include OpenAI, Anthropic, Gemini, OpenRouter, Ollama, vLLM, SGLang, and any OpenAI-compatible endpoint. Fallback, per-key budgets, request logs, and the admin console are built in. Configuration lives in the database and is applied without a restart.
+  <p>
+    <a href="https://zwldarren.github.io/llm-proxy/">Documentation</a> ·
+    <a href="#quick-start">Quick Start</a> ·
+    <a href="https://github.com/zwldarren/llm-proxy/issues">Report Issue</a> ·
+    <a href="CONTRIBUTING.md">Contribute</a>
+  </p>
 
-## Contents
+  <p>
+    <a href="https://zwldarren.github.io/llm-proxy/">English</a> ·
+    <a href="https://zwldarren.github.io/llm-proxy/zh/">简体中文</a>
+  </p>
 
-- [How it works](#how-it-works)
-- [Why LLM Proxy](#why-llm-proxy)
-- [Performance](#performance)
-- [What it supports](#what-it-supports)
-- [Quick start](#quick-start)
-- [Use it from code](#use-it-from-code)
-- [Configuration](#configuration)
-- [Operations](#operations)
-- [Documentation](#documentation)
-- [More screenshots](#more-screenshots)
-- [Development](#development)
-- [Contributing](#contributing)
-- [Security](#security)
-- [License](#license)
+  <p>
+    <a href="https://github.com/zwldarren/llm-proxy/actions/workflows/ci.yml"><img src="https://github.com/zwldarren/llm-proxy/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+    <a href="https://github.com/zwldarren/llm-proxy/releases"><img src="https://img.shields.io/github/v/release/zwldarren/llm-proxy?display_name=tag&amp;sort=semver&amp;color=333" alt="Release"></a>
+    <a href="https://python.org"><img src="https://img.shields.io/badge/python-3.15+-333.svg" alt="Python 3.15+"></a>
+    <a href="https://github.com/zwldarren/llm-proxy/pkgs/container/llm-proxy"><img src="https://img.shields.io/badge/docker-ghcr.io-333.svg" alt="Docker"></a>
+    <a href="https://zwldarren.github.io/llm-proxy/"><img src="https://img.shields.io/badge/docs-zwldarren.github.io-333.svg" alt="Documentation"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-333.svg" alt="MIT license"></a>
+  </p>
+</div>
+
+![LLM Proxy usage dashboard showing request volume, cost, tokens, latency, providers, and models](docs/screenshots/usage.png)
+
+## Why LLM Proxy
+
+| Capability | What is built in |
+| --- | --- |
+| Client compatibility | OpenAI, Anthropic, and Cohere-compatible APIs. Keep your SDK and change the base URL. |
+| Routing and resilience | Named model mappings, `auto` / `fast` / `best` virtual models, retries, fallback, and circuit breaking. |
+| Cost and access control | Usage accounting, input/output/cached/audio/image pricing, API key and user budgets, and rate limits. |
+| Observability | Request logs, usage dashboards, and configurable tracing. |
+| MCP and tools | Hosted MCP servers with the same keys, budgets, and logs as model traffic, plus SearXNG or Ollama web search. |
+| Live administration | Database-backed providers, models, pricing, keys, MCP servers, tracing, and policy without a restart. |
+
+LLM Proxy runs in your infrastructure. Credentials, request logs, and provider configuration stay under your control.
 
 ## How it works
 
@@ -41,16 +62,6 @@ Cohere rerank wire         route: mapping, allowlists, budgets,   ──▶  (bu
 ```
 
 The proxy parses each client request into an internal request model. A protocol serializer handles the client side, and a provider serializer builds the upstream body. A request can arrive as OpenAI Chat Completions and leave as Anthropic Messages, or be forwarded unchanged when both sides use the same protocol.
-
-## Why LLM Proxy
-
-- Clients keep their existing SDK and change only the base URL. Model names are defined in the proxy, so one name can point to any upstream model.
-- Failed requests retry on the same provider and then fall back to the next mapping. A circuit breaker skips providers that keep failing.
-- Virtual models `auto`, `fast`, and `best` classify each request in-process, without an external model.
-- Pricing covers input, output, cached, audio, and image tokens. API keys and user accounts can carry USD budgets.
-- Providers, models, pricing, keys, MCP servers, tracing, and policy are edited in the console and reloaded on change.
-
-If you want an in-process library rather than a gateway, or a managed service where you never run infrastructure, this project is not the right fit.
 
 ## Performance
 
@@ -85,25 +96,21 @@ The proxy also hosts MCP servers at `/servers/<name>/mcp` with the same keys, bu
 
 ### Prerequisites
 
-| Path | Needs |
+| Installation path | Requirements |
 | --- | --- |
 | Docker Compose (recommended) | Docker Engine 24+ with Compose v2 |
-| From source | Python **3.15+**, [uv](https://docs.astral.sh/uv/), [bun](https://bun.sh) (to build the admin UI) |
+| From source | Python **3.15+**, [uv](https://docs.astral.sh/uv/), and [bun](https://bun.sh) to build the admin UI |
 
 ### Docker Compose
 
 ```bash
 git clone https://github.com/zwldarren/llm-proxy.git
 cd llm-proxy
-docker compose up -d
-```
-
-This starts the proxy with PostgreSQL 18 and Redis 8. The database password defaults to `llmproxy`. Set your own in `.env` before the first start if the stack is reachable by anyone else; Postgres applies the password when it initializes the volume.
-
-```bash
 echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" > .env
 docker compose up -d
 ```
+
+This starts the proxy with PostgreSQL 18 and Redis 8. You can replace the generated password with your own `POSTGRES_PASSWORD` in `.env`; Postgres applies it when it initializes the volume. Without `.env`, the development default is `llmproxy`.
 
 Confirm the proxy is ready before opening the console:
 
@@ -119,19 +126,17 @@ uv sync
 uv run llm-proxy --build-frontend
 ```
 
-The server listens on `http://localhost:8080` (change it with `--host`/`--port`). SQLite is used by default; set `DATABASE_URL` for PostgreSQL. All CLI flags are listed in the [installation guide](https://zwldarren.github.io/llm-proxy/getting-started/installation.html#server-options).
+The server listens on `http://localhost:8080`; change it with `--host` and `--port`. SQLite is used by default. Set `DATABASE_URL` for PostgreSQL. All CLI flags are listed in the [installation guide](https://zwldarren.github.io/llm-proxy/getting-started/installation.html#server-options).
 
 ### First run
 
-Open **http://localhost:8080**. The setup screen creates the first admin account. After that, add a provider, check the model mappings and pricing, and create an API key. Clients authenticate with that key; console logins do not work on `/v1/*`.
+Open **http://localhost:8080** and create the first admin account. Then add a provider, check its model mappings and pricing, and create an API key under **Access → API Keys**. Clients authenticate with that key; console logins do not work on `/v1/*`.
 
-- [First setup](https://zwldarren.github.io/llm-proxy/getting-started/first-setup.html)
-- [Providers](https://zwldarren.github.io/llm-proxy/admin/providers.html)
-- [Models & pricing](https://zwldarren.github.io/llm-proxy/admin/models.html)
+[First setup](https://zwldarren.github.io/llm-proxy/getting-started/first-setup.html) · [Providers](https://zwldarren.github.io/llm-proxy/admin/providers.html) · [Models & pricing](https://zwldarren.github.io/llm-proxy/admin/models.html)
 
 ## Use it from code
 
-Create a key under **Access → API Keys**, then point any SDK at the proxy:
+Point an existing SDK at the proxy and authenticate with your proxy API key:
 
 ```bash
 curl http://localhost:8080/v1/chat/completions \
@@ -141,34 +146,41 @@ curl http://localhost:8080/v1/chat/completions \
 ```
 
 ```python
-# OpenAI SDK; only base_url changes
+# OpenAI SDK
 from openai import OpenAI
 
 client = OpenAI(base_url="http://localhost:8080/v1", api_key="sk-your-proxy-key")
-client.chat.completions.create(model="gpt-5.6-luna", messages=[...])
+response = client.chat.completions.create(
+    model="auto",
+    messages=[{"role": "user", "content": "Hello!"}],
+)
+print(response.choices[0].message.content)
 ```
 
 ```python
-# Anthropic SDK; same key, same gateway
+# Anthropic SDK
 from anthropic import Anthropic
 
 client = Anthropic(base_url="http://localhost:8080", api_key="sk-your-proxy-key")
-client.messages.create(model="deepseek-v4-flash", max_tokens=1024, messages=[...])
+message = client.messages.create(
+    model="auto",
+    max_tokens=1024,
+    messages=[{"role": "user", "content": "Hello!"}],
+)
+print(message.content)
 ```
 
-`model="auto"` (or `fast` / `best`) enables smart routing. A concrete model name goes straight to its configured provider, with fallback.
+`model="auto"` (or `fast` / `best`) enables smart routing. A concrete model name goes to its configured provider, with fallback.
 
 Claude Code, OpenAI Codex, OpenCode, Pi, OMP, and Hermes Agent work through the proxy with a base URL and an API key. Copy-paste configs are in [Connect an AI Agent](https://zwldarren.github.io/llm-proxy/getting-started/connect-an-agent.html).
 
 ## Configuration
 
-Configuration has two channels.
-
 The admin console stores providers, models, pricing, logging, rate limits, CORS, web search, smart routing, resilience, tracing, MCP security, and console sign-in policy in the database. Changes apply immediately.
 
 Environment variables are read once at startup. They cover database and Redis connections, the HTTP client pool, worker count, `LOG_LEVEL`, `TRUSTED_PROXIES`, batch-writer tuning, and optional `JWT_SECRET` / `ENCRYPTION_KEY` overrides. When unset, both secrets are generated and stored in the database on first run.
 
-The complete variable list is in the [environment reference](https://zwldarren.github.io/llm-proxy/reference/environment.html). `.env.example` lists the same keys with defaults.
+See the [environment reference](https://zwldarren.github.io/llm-proxy/reference/environment.html) for the complete variable list. [`.env.example`](.env.example) lists the same keys with defaults.
 
 ## Operations
 
@@ -182,16 +194,16 @@ See [Reverse proxy & TLS](https://zwldarren.github.io/llm-proxy/deployment/rever
 
 ## Documentation
 
-**Full documentation:** <https://zwldarren.github.io/llm-proxy/>. Available in English and Simplified Chinese (switch languages in the site header). The console itself ships in English and 中文.
+The [documentation site](https://zwldarren.github.io/llm-proxy/) is available in [English](https://zwldarren.github.io/llm-proxy/) and [Simplified Chinese](https://zwldarren.github.io/llm-proxy/zh/). The admin console also ships in English and 中文.
 
-| Section | What is inside |
+| Section | Contents |
 | --- | --- |
-| [Getting started](https://zwldarren.github.io/llm-proxy/getting-started/installation.html) | Install, first-run setup, connect a client or coding agent, core concepts |
-| [Deployment](https://zwldarren.github.io/llm-proxy/deployment/docker.html) | Docker Compose, PostgreSQL & Redis, reverse proxy, upgrades, troubleshooting |
-| [Admin console](https://zwldarren.github.io/llm-proxy/admin/overview.html) | Providers, models & pricing, API keys, users, MCP, every server setting |
-| [API reference](https://zwldarren.github.io/llm-proxy/api/) | Auth, endpoints, streaming, tools & web search, OpenAPI, errors |
-| [Guides](https://zwldarren.github.io/llm-proxy/guides/cost-control.html) | Cost control, monitoring & alerting, security hardening, performance benchmarks |
-| [Reference](https://zwldarren.github.io/llm-proxy/reference/environment.html) | Environment variables, FAQ |
+| [Getting started](https://zwldarren.github.io/llm-proxy/getting-started/installation.html) | Installation, first-run setup, client and coding-agent connections, core concepts |
+| [Deployment](https://zwldarren.github.io/llm-proxy/deployment/docker.html) | Docker Compose, PostgreSQL and Redis, reverse proxy, upgrades, troubleshooting |
+| [Admin console](https://zwldarren.github.io/llm-proxy/admin/overview.html) | Providers, models and pricing, API keys, users, MCP, server settings |
+| [API reference](https://zwldarren.github.io/llm-proxy/api/) | Authentication, endpoints, streaming, tools and web search, OpenAPI, errors |
+| [Guides](https://zwldarren.github.io/llm-proxy/guides/cost-control.html) | Cost control, monitoring and alerting, security hardening, performance benchmarks |
+| [Reference](https://zwldarren.github.io/llm-proxy/reference/environment.html) | Environment variables and FAQ |
 
 Release history: [CHANGELOG.md](CHANGELOG.md).
 
@@ -226,7 +238,7 @@ bun run docs:build
 
 The repo ships a `.pre-commit-config.yaml` that runs the same ruff and ty checks before each commit (`pre-commit install`). Architecture notes and ADRs live in [`docs/adr/`](docs/adr/); the public site excludes them.
 
-Stack: Python 3.15, FastAPI, SQLAlchemy + Alembic, Redis (optional), httpx2. Vue 3, Vite, TypeScript, Tailwind CSS v4, shadcn-vue, Pinia, vue-i18n.
+Stack: Python 3.15, FastAPI, SQLAlchemy + Alembic, Redis (optional), httpx2, Vue 3, Vite, TypeScript, Tailwind CSS v4, shadcn-vue, Pinia, and vue-i18n.
 
 ## Contributing
 
