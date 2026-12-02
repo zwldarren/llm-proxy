@@ -422,6 +422,14 @@ const displayedRows = computed(() => {
 const visibleActionable = computed(() => displayedRows.value.filter(isActionable));
 
 const emptyStateMessage = computed(() => {
+  // With no mapped models there is nothing to compare, and "All pricing is up
+  // to date" would claim the catalog was checked when it never had rows.
+  if (rows.value.length === 0) {
+    return {
+      title: t("models.sync.noModelsTitle"),
+      description: t("models.sync.noModelsDescription"),
+    };
+  }
   if (actionableCount.value === 0 && activeFilter.value === "changes") {
     return {
       title: t("models.pricingSync.upToDate"),

@@ -1027,6 +1027,7 @@ watch(
             :loading="isLoadingModels"
             :error="modelsError"
             :label="modelsPlaceholderLabel"
+            :to="authStore.isAdmin ? '/models' : undefined"
             @retry="refreshModels"
           />
 

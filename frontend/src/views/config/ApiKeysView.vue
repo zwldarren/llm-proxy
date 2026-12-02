@@ -507,7 +507,7 @@ onMounted(() => {
           :description="t('apiKeys.description')"
           :icon="KeyRound"
         >
-          <template #actions>
+          <template v-if="apiKeys.length > 0 || isLoading" #actions>
             <Button size="sm" @click="openCreateDialog" class="btn-action">
               <Plus class="w-4 h-4" />
               {{ t("apiKeys.create") }}

@@ -221,10 +221,10 @@ export default {
     description: "通过实时对话测试模型",
     selectModel: "选择模型",
     startChatting: "选择一个模型并开始聊天！",
-    // Model-selector fallback. Both states stay clickable: the model list loads
-    // once per session, so a failed load must be retryable in place.
+    // Model-selector fallback. A failed load stays clickable so it is retryable
+    // in place; an empty catalog links to model configuration.
     retryModels: "模型列表不可用，点击重试",
-    noModelsAvailable: "暂无可用模型，点击重试",
+    noModelsAvailable: "暂无已配置的模型",
     modelsLoadFailed: "无法加载模型列表",
     // API test console reframe — operational copy, not consumer chat
     apiConsoleTitle: "API 测试控制台",
@@ -419,10 +419,10 @@ export default {
     description: "根据文本提示生成图像",
     selectModel: "选择模型",
     startGenerating: "选择一个模型并开始创建！",
-    // Model-selector fallback. Both states stay clickable: the model list loads
-    // once per session, so a failed load must be retryable in place.
+    // Model-selector fallback. A failed load stays clickable so it is retryable
+    // in place; an empty catalog links to model configuration.
     retryModels: "模型列表不可用，点击重试",
-    noModelsAvailable: "暂无可用模型，点击重试",
+    noModelsAvailable: "暂无已配置的模型",
     noImageModels: "未配置图像模型",
     modelsLoadFailed: "无法加载模型列表",
     enterPrompt: "描述你想创建的图像...",
@@ -714,11 +714,16 @@ export default {
     atLeastOneProvider: "至少需要配置一个提供商。",
     providerNameRequired: "所有提供商项都必须选择提供商。",
     noProvidersConfigured: "此模型尚未配置提供商。",
+    noProvidersTitle: "尚未连接提供商",
+    noProvidersHint: "模型需要路由到上游。请先连接提供商，再将此模型映射过去。",
+    configureProvider: "配置提供商",
     priorityHelp:
       "数字越大优先级越高。优先级相同的提供商将按全局“提供商选择策略”进行调用（设置 → 高级）。",
     weightHelp:
       "权重用于在同优先级的提供商之间分配流量：权重 2 被选中的次数是权重 1 的两倍，权重 0 表示只作为最后兜底（默认值 1 不改变分配结果）。",
-    addProvider: "添加提供商",
+    addProvider: "添加映射",
+    removeMapping: "移除提供商映射",
+    removeMappingNamed: "移除 {name} 提供商映射",
     selectProviderModel: "选择模型...",
     searchModels: "搜索模型...",
     loadingModels: "加载模型中...",
@@ -914,6 +919,8 @@ export default {
     },
     sync: {
       trigger: "从 models.dev 同步",
+      noModelsTitle: "暂无可同步的模型",
+      noModelsDescription: "请先添加模型并映射到提供商。目录只能比较已配置的模型。",
       title: "从 models.dev 同步",
       subtitle: "从 models.dev 目录拉取价格与能力数据，审阅将要发生的变化，然后一次写入。",
       refetch: "重新拉取",

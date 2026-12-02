@@ -2,6 +2,7 @@
 import { Box, Check, Edit, Plus, RefreshCw, Settings, Trash2, X } from "@lucide/vue";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRouter } from "vue-router";
 import { toast } from "vue-sonner";
 import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
 import BrandMark from "@/components/common/BrandMark.vue";
@@ -80,6 +81,7 @@ import type { ModelRead } from "@/types/schemas";
 defineOptions({ name: "ModelsAdminView" });
 
 const { t } = useI18n();
+const router = useRouter();
 const { handleSaveError, handleDeleteError } = useErrorHandler();
 const modelStore = useModelStore();
 const providerStore = useProviderStore();
@@ -96,6 +98,11 @@ const viewMode = useViewMode(STORAGE_KEYS.MODELS_VIEW_MODE);
 
 const models = computed(() => modelStore.models);
 const providers = computed(() => providerStore.providers);
+// The provider list starts empty while its first fetch is in flight; the
+// "no providers" callout must not flash for an instance that has them. A
+// finished (even failed) load counts as ready, so a fetch failure is not a
+// silently dead Add mapping button.
+const providersReady = computed(() => providerStore.ready || !providerStore.loading);
 const isLoading = computed(() => modelStore.loading && !modelStore.ready);
 
 const {
@@ -231,6 +238,17 @@ const openCreateDialog = () => {
   showCreateDialog.value = true;
 };
 
+/**
+ * Leave the create sheet for the provider page. The sheet has nothing valid to
+ * save yet (every model needs a provider mapping), so the unsaved-edit guard
+ * does not apply: jumping here is the fix for the empty mapping selector.
+ */
+const goToProviders = () => {
+  formSnapshot.value = null;
+  showCreateDialog.value = false;
+  void router.push({ name: "providers" });
+};
+
 const openEditDialog = (model: ModelRead) => {
   isEditing.value = true;
   editingModelName.value = model.name;
@@ -296,11 +314,24 @@ const confirmDelete = async () => {
     <template #header>
       <header class="config-header-bar px-4 sm:px-6 py-4">
         <PageHeader :title="t('models.title')" :description="t('models.description')" :icon="Box">
-          <template #actions>
-            <Button variant="outline" size="sm" @click="showSyncDialog = true">
-              <RefreshCw class="w-4 h-4" />
-              {{ t("models.sync.trigger") }}
-            </Button>
+          <!-- An empty model list shows its only Add action in the empty state;
+               the header keeps the working-set actions once rows exist. -->
+          <template v-if="models.length > 0 || isLoading" #actions>
+            <span
+              :title="models.length === 0 ? t('models.sync.noModelsTitle') : undefined"
+              :class="models.length === 0 ? 'cursor-not-allowed' : ''"
+            >
+              <Button
+                variant="outline"
+                size="sm"
+                :disabled="models.length === 0 && !isLoading"
+                :class="{ 'pointer-events-none': models.length === 0 && !isLoading }"
+                @click="showSyncDialog = true"
+              >
+                <RefreshCw class="w-4 h-4" />
+                {{ t("models.sync.trigger") }}
+              </Button>
+            </span>
             <Button size="sm" @click="openCreateDialog" class="btn-action">
               <Plus class="w-4 h-4" />
               {{ t("models.addModel") }}
@@ -617,6 +648,25 @@ const confirmDelete = async () => {
               </div>
 
               <div class="space-y-3">
+                <!-- A model without an upstream cannot route. The mapping row's
+                     provider selector used to appear empty with no explanation. -->
+                <div
+                  v-if="providersReady && providers.length === 0"
+                  class="flex flex-col gap-3 rounded-lg border border-border/60 bg-muted/20 p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div class="min-w-0">
+                    <p class="text-sm font-medium text-foreground">
+                      {{ t("models.noProvidersTitle") }}
+                    </p>
+                    <p class="mt-0.5 text-xs leading-normal text-muted-foreground">
+                      {{ t("models.noProvidersHint") }}
+                    </p>
+                  </div>
+                  <Button variant="outline" size="sm" class="shrink-0" @click="goToProviders">
+                    {{ t("models.configureProvider") }}
+                  </Button>
+                </div>
+
                 <div class="flex items-center justify-between">
                   <Label class="text-sm font-medium"
                     >{{ t("models.providers") }} <span class="text-destructive">*</span></Label
@@ -625,6 +675,7 @@ const confirmDelete = async () => {
                     type="button"
                     variant="outline"
                     size="sm"
+                    :disabled="providers.length === 0"
                     @click="addProvider"
                     class="h-7 text-[11px]"
                   >
@@ -636,12 +687,19 @@ const confirmDelete = async () => {
                 <div class="border-t border-border/60">
                   <div
                     v-if="newModel.providers.length > 0"
-                    class="hidden sm:grid grid-cols-[1.5fr_2fr_72px_72px_88px] gap-3 py-2 border-b border-border/60 text-[11px] uppercase tracking-wider text-muted-foreground font-medium"
+                    class="hidden gap-3 py-2 border-b border-border/60 text-[11px] uppercase tracking-wider text-muted-foreground font-medium sm:grid"
+                    :class="
+                      newModel.providers.length > 1
+                        ? 'sm:grid-cols-[1.5fr_2fr_72px_72px_88px]'
+                        : 'sm:grid-cols-[1.5fr_2fr_72px_88px]'
+                    "
                   >
                     <div>{{ t("models.provider") }}</div>
                     <div>{{ t("models.providerModelName") }}</div>
                     <div class="text-center">{{ t("models.priority") }}</div>
-                    <div class="text-center">{{ t("models.weight") }}</div>
+                    <div v-if="newModel.providers.length > 1" class="text-center">
+                      {{ t("models.weight") }}
+                    </div>
                     <div class="text-right">{{ t("common.actions") }}</div>
                   </div>
 
@@ -649,7 +707,12 @@ const confirmDelete = async () => {
                     <div
                       v-for="(p, index) in newModel.providers"
                       :key="index"
-                      class="grid grid-cols-1 sm:grid-cols-[1.5fr_2fr_72px_72px_88px] gap-3 py-3 items-center hover:bg-muted/10 transition-colors"
+                      class="grid grid-cols-1 gap-3 py-3 items-center hover:bg-muted/10 transition-colors"
+                      :class="
+                        newModel.providers.length > 1
+                          ? 'sm:grid-cols-[1.5fr_2fr_72px_72px_88px]'
+                          : 'sm:grid-cols-[1.5fr_2fr_72px_88px]'
+                      "
                     >
                       <div class="space-y-1 sm:space-y-0">
                         <span
@@ -703,11 +766,12 @@ const confirmDelete = async () => {
                           v-model.number="p.priority"
                           class="h-8 text-xs text-center"
                           :placeholder="t('placeholders.priority')"
+                          :aria-label="`${t('models.priority')} ${index + 1}`"
                           min="0"
                         />
                       </div>
 
-                      <div class="space-y-1 sm:space-y-0">
+                      <div v-if="newModel.providers.length > 1" class="space-y-1 sm:space-y-0">
                         <span
                           class="text-[11px] text-muted-foreground uppercase font-medium sm:hidden block"
                         >
@@ -746,9 +810,14 @@ const confirmDelete = async () => {
                           variant="ghost"
                           size="icon"
                           class="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
+                          :aria-label="
+                            p.provider_name
+                              ? t('models.removeMappingNamed', { name: p.provider_name })
+                              : t('models.removeMapping')
+                          "
                           @click="removeProvider(index)"
                         >
-                          <X class="w-4 h-4" />
+                          <X class="w-4 h-4" aria-hidden="true" />
                         </Button>
                       </div>
                     </div>
@@ -765,7 +834,7 @@ const confirmDelete = async () => {
                   <p class="text-[11px] text-muted-foreground">
                     {{ t("models.priorityHelp") }}
                   </p>
-                  <p class="text-[11px] text-muted-foreground">
+                  <p v-if="newModel.providers.length > 1" class="text-[11px] text-muted-foreground">
                     {{ t("models.weightHelp") }}
                   </p>
                 </div>

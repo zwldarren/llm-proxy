@@ -223,10 +223,10 @@ export default {
     description: "Test models with live conversations",
     selectModel: "Select Model",
     startChatting: "Select a model and start chatting!",
-    // Model picker fallback states. Both stay clickable: the list is loaded
-    // once per session, so a failed call must remain retryable in place.
+    // Model picker fallback states. A failed load stays clickable so it is
+    // retryable in place; an empty catalog links to model configuration.
     retryModels: "Models unavailable — retry",
-    noModelsAvailable: "No models available — retry",
+    noModelsAvailable: "No models configured",
     modelsLoadFailed: "Could not load the model list",
     // API test console reframe — operational copy, not consumer chat
     apiConsoleTitle: "API Test Console",
@@ -431,10 +431,10 @@ export default {
     description: "Generate images from text prompts",
     selectModel: "Select Model",
     startGenerating: "Select a model and start creating!",
-    // Model picker fallback states. Both stay clickable: the list is loaded
-    // once per session, so a failed call must remain retryable in place.
+    // Model picker fallback states. A failed load stays clickable so it is
+    // retryable in place; an empty catalog links to model configuration.
     retryModels: "Models unavailable — retry",
-    noModelsAvailable: "No models available — retry",
+    noModelsAvailable: "No models configured",
     noImageModels: "No image model configured",
     modelsLoadFailed: "Could not load the model list",
     enterPrompt: "Describe the image you want to create...",
@@ -736,11 +736,17 @@ export default {
     atLeastOneProvider: "At least one provider is required.",
     providerNameRequired: "Provider name is required for all entries.",
     noProvidersConfigured: "No providers configured for this model.",
+    noProvidersTitle: "No providers yet",
+    noProvidersHint:
+      "A model needs an upstream to route to. Connect a provider first, then map this model to it.",
+    configureProvider: "Configure a provider",
     priorityHelp:
       "Higher priority number means higher selection priority. Providers with the same priority are picked according to the provider strategy (see Settings → Advanced).",
     weightHelp:
       "Weight splits traffic between providers of the same priority: a weight of 2 receives twice the requests of a weight of 1, and 0 keeps a provider as a last-resort fallback. 1 (the default) leaves the split unchanged.",
-    addProvider: "Add Provider",
+    addProvider: "Add mapping",
+    removeMapping: "Remove provider mapping",
+    removeMappingNamed: "Remove {name} provider mapping",
     selectProviderModel: "Select model...",
     searchModels: "Search models...",
     loadingModels: "Loading models...",
@@ -947,6 +953,9 @@ export default {
     },
     sync: {
       trigger: "Sync from models.dev",
+      noModelsTitle: "No models to sync yet",
+      noModelsDescription:
+        "Add a model and map it to a provider first. The catalog can only compare models you have configured.",
       title: "Sync from models.dev",
       subtitle:
         "Fetch pricing and capabilities from the models.dev catalog, review what would change, then write it in one action.",

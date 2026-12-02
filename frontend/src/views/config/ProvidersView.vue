@@ -143,7 +143,9 @@ onMounted(() => {
           :description="t('providers.description')"
           :icon="Server"
         >
-          <template #actions>
+          <!-- The empty state owns the one Add action on a fresh instance; a
+               second identical button in the header splits the first step. -->
+          <template v-if="providers.length > 0 || isLoading" #actions>
             <Button size="sm" @click="openCreateDialog" class="btn-action">
               <Plus class="w-4 h-4" />
               {{ t("providers.addProvider") }}

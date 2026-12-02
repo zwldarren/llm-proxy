@@ -296,6 +296,14 @@ const displayedRows = computed(() => {
 const visibleActionable = computed(() => displayedRows.value.filter(isActionable));
 
 const emptyStateMessage = computed(() => {
+  // No mapped models means no rows to compare; "up to date" would be a claim
+  // about a catalog that was never read.
+  if (rows.value.length === 0) {
+    return {
+      title: t("models.sync.noModelsTitle"),
+      description: t("models.sync.noModelsDescription"),
+    };
+  }
   if (changedCount.value === 0 && activeFilter.value === "changes") {
     return {
       title: t("models.capabilitySync.upToDate"),
