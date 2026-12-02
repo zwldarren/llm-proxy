@@ -98,6 +98,8 @@ export default {
     actions: "Actions",
     copy: "Copy",
     copied: "Copied",
+    manage: "Manage",
+
     copyFailed: "Failed to copy",
     saved: "Saved",
     filter: "Filter",
@@ -215,6 +217,34 @@ export default {
     emptyStateDescription:
       "Usage statistics will appear here once your proxy starts processing requests. Configure a provider and make your first API call to see data.",
     emptyStateAction: "Configure Providers",
+    // First-run checklist shown until the proxy has answered its first request.
+    setup: {
+      title: "Your first request",
+      description:
+        "Four steps from an empty install to a request the proxy answered. The dashboard replaces this checklist once the first request lands.",
+      done: "Done",
+      providerTitle: "Connect a provider",
+      providerDescription:
+        "Add the upstream API the proxy should call, with its base URL and credentials.",
+      providerCount: "{count} configured",
+      providerAction: "Add provider",
+      modelTitle: "Map a model",
+      modelDescription: "Give clients a model name and point it at a provider model.",
+      modelCount: "{count} mapped",
+      modelAction: "Map model",
+      apiKeyTitle: "Create an API key",
+      apiKeyDescription:
+        "Clients authenticate with a proxy key. Console sessions can also call the API.",
+      apiKeyCount: "{count} active",
+      apiKeyAction: "Create key",
+      requestTitle: "Send a test request",
+      requestDescription:
+        "Run this from a terminal. The response appears on this page with its protocol, latency, tokens and cost.",
+      requestLocked: "Complete the steps above first",
+      copyRequest: "Copy request",
+      checkAgain: "Check again",
+      viewDashboard: "View dashboard anyway",
+    },
   },
 
   // Chat

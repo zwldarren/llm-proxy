@@ -17,11 +17,41 @@ vi.mock("vue-i18n", () => ({
 vi.mock("vue-router", () => ({
   useRouter: () => ({ push: vi.fn() }),
   useRoute: () => ({ query: {} }),
+  RouterLink: defineComponent({
+    name: "RouterLink",
+    props: ["to"],
+    template: "<a><slot /></a>",
+  }),
+}));
+
+// The setup checklist reads these three lists; keep the dashboard tests off the
+// network and let the first-run test drive the one fact it needs (log count).
+vi.mock("@/services/api/config", () => ({
+  configApi: {
+    getProviders: vi.fn(() => Promise.resolve([])),
+    getModels: vi.fn(() => Promise.resolve([])),
+  },
+}));
+
+vi.mock("@/services/api/apiKeys", () => ({
+  apiKeysApi: { getApiKeys: vi.fn(() => Promise.resolve([])) },
+}));
+
+vi.mock("@/stores/auth", () => ({
+  useAuthStore: () => ({ isAdmin: true }),
+}));
+
+// `@/utils/error` pulls the real i18n instance in at module scope; the checklist
+// only needs a message, not the formatter.
+vi.mock("@/utils/error", () => ({
+  getErrorMessage: (error: unknown) => String(error),
 }));
 
 vi.mock("@/services/api/logs", () => ({
   logsApi: {
     getHourlyUsage: vi.fn(() => Promise.resolve({ buckets: [] })),
+    // Default: the instance has answered requests, so the dashboard renders.
+    getLogStats: vi.fn(() => Promise.resolve({ latest_timestamp: 1, total: 1 })),
     getUsageStats: vi.fn(() =>
       Promise.resolve({
         summary: {
@@ -79,15 +109,23 @@ vi.mock("@/components/usage", () => ({
 vi.mock("@lucide/vue", () => {
   const Stub = () => null;
   return {
+    ArrowRight: Stub,
     BarChart3: Stub,
+    Boxes: Stub,
     CalendarIcon: Stub,
     Check: Stub,
     ChevronDown: Stub,
     ChevronUp: Stub,
+    Copy: Stub,
     Cpu: Stub,
+    KeyRound: Stub,
     Layers: Stub,
     Loader2: Stub,
+    RefreshCw: Stub,
+    Send: Stub,
+    Server: Stub,
     Settings: Stub,
+    Terminal: Stub,
   };
 });
 
@@ -127,6 +165,15 @@ describe("HomeView", () => {
     expect(wrapper.find("[data-test='trends']").exists()).toBe(true);
     expect(wrapper.find("[data-test='by-provider']").exists()).toBe(true);
     expect(wrapper.find("[data-test='by-model']").exists()).toBe(true);
+  });
+
+  it("shows the first-request checklist until an endpoint request exists", async () => {
+    vi.mocked(logsApi.getLogStats).mockResolvedValueOnce({ latest_timestamp: null, total: 0 });
+    const wrapper = mount(HomeView, { global: { stubs: { AppLayout: AppLayoutStub } } });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("home.setup.title");
+    expect(wrapper.find("[data-test='strip']").exists()).toBe(false);
   });
 
   it("does not let an older range response repaint the newer range", async () => {

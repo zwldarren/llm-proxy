@@ -97,6 +97,8 @@ export default {
     actions: "操作",
     copy: "复制",
     copied: "已复制",
+    manage: "管理",
+
     copyFailed: "复制失败",
     saved: "已保存",
     filter: "筛选",
@@ -213,6 +215,30 @@ export default {
     emptyStateDescription:
       "代理开始处理请求后，使用统计将在此显示。请配置提供商并发出您的第一个 API 调用以查看数据。",
     emptyStateAction: "配置提供商",
+    // First-run checklist shown until the proxy has answered its first request.
+    setup: {
+      title: "发起第一个请求",
+      description: "从空实例到代理成功应答需要四步。第一个请求到达后，此清单会由仪表盘取代。",
+      done: "已完成",
+      providerTitle: "连接提供商",
+      providerDescription: "添加代理需要调用的上游 API，填写基础 URL 与凭据。",
+      providerCount: "已配置 {count} 个",
+      providerAction: "添加提供商",
+      modelTitle: "映射模型",
+      modelDescription: "为客户端提供一个模型名称，并指向提供商侧的模型。",
+      modelCount: "已映射 {count} 个",
+      modelAction: "映射模型",
+      apiKeyTitle: "创建 API 密钥",
+      apiKeyDescription: "客户端使用代理密钥认证。控制台会话也可以调用 API。",
+      apiKeyCount: "{count} 个可用",
+      apiKeyAction: "创建密钥",
+      requestTitle: "发送测试请求",
+      requestDescription: "在终端中运行以下命令。响应会连同协议、延迟、Token 与费用显示在本页。",
+      requestLocked: "请先完成上面的步骤",
+      copyRequest: "复制请求",
+      checkAgain: "重新检查",
+      viewDashboard: "仍然查看仪表盘",
+    },
   },
 
   // Chat

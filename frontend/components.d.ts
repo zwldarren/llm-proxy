@@ -90,6 +90,7 @@ declare module 'vue' {
     EmptyState: typeof import('./src/components/common/EmptyState.vue')['default']
     EmptyTableRow: typeof import('./src/components/common/EmptyTableRow.vue')['default']
     FilterBar: typeof import('./src/components/common/FilterBar.vue')['default']
+    FirstRequestChecklist: typeof import('./src/components/usage/FirstRequestChecklist.vue')['default']
     ImagesSettings: typeof import('./src/components/images/ImagesSettings.vue')['default']
     Input: typeof import('./src/components/ui/input/Input.vue')['default']
     InputGroup: typeof import('./src/components/ui/input-group/InputGroup.vue')['default']

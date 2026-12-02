@@ -24,7 +24,10 @@ import {
   UsageMetricStrip,
   TokenBreakdownChart,
 } from "@/components/usage";
+import FirstRequestChecklist from "@/components/usage/FirstRequestChecklist.vue";
+import { useFirstRequestSetup } from "@/composables/useFirstRequestSetup";
 import { useRequestSequence } from "@/composables/useRequestSequence";
+import { useAuthStore } from "@/stores/auth";
 import { HEADER_CHIP_CLASS } from "@/lib/controlMetric";
 import { logsApi } from "@/services/api/logs";
 import { modelIcon } from "@/utils/icons";
@@ -33,6 +36,26 @@ import type { DateRange } from "reka-ui";
 
 const { t } = useI18n();
 const router = useRouter();
+const authStore = useAuthStore();
+
+// First-run checklist. It replaces the dashboard only while the proxy has never
+// answered an endpoint request; once it has, the dashboard's own "no requests
+// in this range" state distinguishes an idle range from an unconfigured
+// instance.
+const {
+  providers: setupProviders,
+  models: setupModels,
+  apiKeys: setupApiKeys,
+  sampleModel,
+  loading: setupLoading,
+  error: setupError,
+  needsSetup,
+  refresh: refreshSetup,
+} = useFirstRequestSetup();
+const setupDismissed = ref(false);
+const showSetupChecklist = computed(
+  () => authStore.isAdmin && !setupDismissed.value && needsSetup.value
+);
 
 // Date range state
 type PresetType = "24h" | "7d" | "30d" | "90d" | "custom";
@@ -277,6 +300,8 @@ function applyCustomRange() {
 
 onMounted(() => {
   fetchUsageStats();
+  // Only admins can complete the setup steps (providers, models, keys).
+  if (authStore.isAdmin) void refreshSetup();
 });
 </script>
 
@@ -289,7 +314,7 @@ onMounted(() => {
           :description="t('home.usageOverview')"
           :icon="BarChart3"
         >
-          <template #actions>
+          <template v-if="!showSetupChecklist" #actions>
             <!-- Model filter — the shared header chip, the same surface as the
                  Chat and Images model pickers. Side by side with the date-range
                  trigger below it must not read as a different kind of control. -->
@@ -443,10 +468,23 @@ onMounted(() => {
     </template>
 
     <div class="config-content">
+      <!-- First run: the four steps that lead to a request the proxy answered. -->
+      <FirstRequestChecklist
+        v-if="showSetupChecklist"
+        :providers="setupProviders"
+        :models="setupModels"
+        :api-keys="setupApiKeys"
+        :sample-model="sampleModel"
+        :loading="setupLoading"
+        :error="setupError"
+        @refresh="refreshSetup"
+        @dismiss="setupDismissed = true"
+      />
+
       <!-- Loading (initial load only — refreshes keep the panel on screen so
            values crossfade in place instead of the dashboard snapping away).
            The skeleton mirrors the dashboard geometry to avoid a layout jump. -->
-      <div v-if="isLoadingUsage && !usageStats" class="h-full overflow-y-auto animate-fade-in">
+      <div v-else-if="isLoadingUsage && !usageStats" class="h-full overflow-y-auto animate-fade-in">
         <DashboardSkeleton />
       </div>
 
