@@ -119,6 +119,11 @@ class LogListItem(BaseModel):
 
     event_type: str | None = None
     action_category: str | None = None
+    # The backend's curated audit classification. The list renders the same
+    # action label as the detail panel, so both need the raw resource type
+    # instead of re-deriving it from the endpoint path.
+    resource_type: str | None = None
+    outcome: str | None = None
 
     # Lightweight metadata for list display (e.g., request_type, streaming)
     log_metadata: dict[str, Any] | None = None

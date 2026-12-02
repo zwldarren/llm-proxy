@@ -715,6 +715,8 @@ class LogRepository(BaseUsageRepository):
         "fallback_count",
         "event_type",
         "action_category",
+        "resource_type",
+        "outcome",
     )
 
     async def _build_cursor_log_projection(self) -> list[Any]:

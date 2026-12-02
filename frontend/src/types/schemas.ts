@@ -962,6 +962,9 @@ export interface LogListItem {
   client_ip?: string | null;
   event_type?: string | null;
   action_category?: string | null;
+  /** Backend-classified audit resource; the list renders the same action as the detail. */
+  resource_type?: string | null;
+  outcome?: string | null;
   ttft_ms?: number | null;
 }
 

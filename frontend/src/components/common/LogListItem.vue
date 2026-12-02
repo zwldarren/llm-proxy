@@ -5,7 +5,6 @@ import {
   Coins,
   CornerDownRight,
   DatabaseZap,
-  Globe,
   KeyRound,
   Plug,
   RotateCcw,
@@ -27,7 +26,6 @@ import {
   formatDate,
   formatDuration,
   formatTokens,
-  getActionFromEndpoint,
   getActor,
   getStatusType,
   formatApiKeyName,
@@ -35,7 +33,8 @@ import {
 } from "@/utils/format";
 import { sanitizeHighlightText } from "@/utils/sanitize";
 import { providerIcon } from "@/utils/icons";
-import { asString } from "@/utils/logFormat";
+import { asString, shortEndpoint } from "@/utils/logFormat";
+import { auditActionLabel } from "@/utils/auditAction";
 import {
   cachedTokens,
   completionTokens,
@@ -124,22 +123,33 @@ const getResolvedModel = (log: LogItem): string | null =>
 const getJwtUsername = (log: LogItem): string | null => log.user_identity || null;
 
 // Audit semantic labels (backend-derived, with client-side fallback)
-const { formatEventType, formatActionCategory } = useAuditLabels();
+const { formatEventType, formatActionCategory, formatResourceType, formatOutcome, outcomeStatus } =
+  useAuditLabels();
 
-// Backend-aware action label for audit rows. Prefers the backend's curated
-// action_category and falls back to endpoint-derived labels.
-const auditActionLabel = (log: LogItem): string => {
-  const cat = log.action_category;
-  if (cat) {
-    const verb = formatActionCategory(cat);
-    const parts = log.endpoint.split("/").filter(Boolean);
-    const resource = parts.at(-1) || parts.at(-2) || "unknown";
-    const formattedResource =
-      resource.charAt(0).toUpperCase() + resource.slice(1).replace(/-/g, " ");
-    return `${verb} ${formattedResource}`;
+// Backend-aware action label for audit rows; the composition is shared with
+// the table and the detail panel so all three name an event the same way.
+const auditActionLabelText = (log: LogItem): string =>
+  auditActionLabel(log, { translate: t, formatActionCategory, formatResourceType });
+
+/**
+ * Result of an audit operation, as the mobile card's first-line badge.
+ * Prefers the backend `outcome`; legacy rows fall back to the status code.
+ */
+const auditOutcome = computed(() => {
+  if (props.log.outcome) {
+    return { status: outcomeStatus(props.log.outcome), label: formatOutcome(props.log.outcome) };
   }
-  return getActionFromEndpoint(log.method, log.endpoint);
-};
+  const status = getStatusType(props.log.status_code);
+  const label =
+    status === "success"
+      ? t("logs.audit.outcome_success")
+      : status === "warning"
+        ? t("logs.audit.outcome_failure")
+        : status === "error"
+          ? t("logs.audit.outcome_error")
+          : "";
+  return { status, label };
+});
 
 const primaryContent = computed(() => {
   switch (props.tab) {
@@ -158,7 +168,7 @@ const primaryContent = computed(() => {
     case "audit":
       return {
         label: t("logs.action"),
-        value: auditActionLabel(props.log),
+        value: auditActionLabelText(props.log),
         badge: false,
         subValue: props.log.event_type ? formatEventType(props.log.event_type) : null,
       };
@@ -251,20 +261,15 @@ const secondaryMetrics: ComputedRef<MetricItem[]> = computed(() => {
         label: t("logs.actor"),
         value: getActor(props.log),
       });
-      if (props.log.client_ip) {
-        metrics.push({
-          icon: Globe,
-          label: t("logs.ipAddress"),
-          value: props.log.client_ip,
-          mono: true,
-        });
-      }
+      // The IP moved to the detail panel: on a phone the row has room for the
+      // outcome or the address, and the outcome is what incident triage reads.
       metrics.push({
         icon: Zap,
         label: t("logs.resource"),
-        value: props.log.endpoint,
+        value: shortEndpoint(props.log.endpoint),
         mono: true,
         truncate: true,
+        title: props.log.endpoint,
       });
       break;
     case "mcp":
@@ -333,7 +338,20 @@ const totalRetryCount = computed(() => {
         <time class="text-code-xs text-muted-foreground whitespace-nowrap shrink-0">
           {{ formatDate(log.timestamp) }}
         </time>
+        <!-- On a phone the audit row's first line is the whole verdict: the
+             method alone said nothing about whether the operation succeeded. -->
         <StatusBadge
+          v-if="tab === 'audit' && log.status_code != null && auditOutcome.status !== 'unknown'"
+          variant="status"
+          :status="auditOutcome.status"
+          :mono="true"
+          class="shrink-0"
+        >
+          {{ log.method }} · {{ log.status_code }}
+          <span v-if="auditOutcome.label"> {{ auditOutcome.label }}</span>
+        </StatusBadge>
+        <StatusBadge
+          v-else
           :variant="tab === 'audit' ? 'http' : 'status'"
           :status="getStatusType(log.status_code)"
           :http-method="tab === 'audit' ? log.method : undefined"

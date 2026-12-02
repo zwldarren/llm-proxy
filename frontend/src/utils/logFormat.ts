@@ -115,6 +115,20 @@ export function firstLinePreview(text: string, max = 140): string {
 }
 
 /**
+ * Trailing path segments of an endpoint, for rows too narrow to show the full
+ * path. Truncating with CSS cuts the tail — the part that names the resource —
+ * and leaves every audit row reading `/api/confi…`.
+ *
+ * `/api/config/providers` → `config/providers`
+ */
+export function shortEndpoint(endpoint: string, segments = 2): string {
+  const path = endpoint.split("?")[0] ?? endpoint;
+  const parts = path.split("/").filter(Boolean);
+  if (parts.length === 0) return endpoint;
+  return parts.slice(-segments).join("/");
+}
+
+/**
  * Max body/output size (≈256 KB) before the views stop inline-rendering:
  * beyond this, JSON tree viewers build too many DOM nodes and text blocks
  * lay out too slowly, so content is sliced / rendered as text instead.

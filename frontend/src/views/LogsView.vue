@@ -74,11 +74,11 @@ import {
   formatDate,
   formatDuration,
   formatTokens,
-  getActionFromEndpoint,
   getActor,
   getStatusType,
   formatApiKeyName,
 } from "@/utils/format";
+import { auditActionLabel } from "@/utils/auditAction";
 import { sanitizeHighlightText } from "@/utils/sanitize";
 import { providerIcon } from "@/utils/icons";
 import { asString } from "@/utils/logFormat";
@@ -838,25 +838,12 @@ const getWebSearchStatus = (log: LogListItemType): string =>
   (log.log_metadata?.web_search_status as string | undefined) || "unknown";
 
 // Audit semantic labels for the audit list/table.
-const { formatEventType, formatActionCategory } = useAuditLabels();
+const { formatEventType, formatActionCategory, formatResourceType } = useAuditLabels();
 
-// Backend-aware action label for audit list rows. Prefers the backend's
-// curated action_category (verb) and falls back to endpoint-derived labels
-// for legacy logs without classification.
-const auditListAction = (log: LogListItemType): string => {
-  const cat = log.action_category;
-  if (cat) {
-    const verb = formatActionCategory(cat);
-    // resource_type is not part of the list payload, so derive the object
-    // from the endpoint path.
-    const parts = log.endpoint.split("/").filter(Boolean);
-    const resource = parts.at(-1) || parts.at(-2) || "unknown";
-    const formattedResource =
-      resource.charAt(0).toUpperCase() + resource.slice(1).replace(/-/g, " ");
-    return `${verb} ${formattedResource}`;
-  }
-  return getActionFromEndpoint(log.method, log.endpoint);
-};
+// Audit action label for the list/table. Composed by the shared helper so a row
+// and its detail panel cannot name the same event differently.
+const auditListAction = (log: LogListItemType): string =>
+  auditActionLabel(log, { translate: t, formatActionCategory, formatResourceType });
 </script>
 
 <template>
@@ -1051,6 +1038,7 @@ const auditListAction = (log: LogListItemType): string => {
           v-else-if="logs.length === 0 && !isFetching"
           :text="hasAnyActiveFilter ? t('common.noMatchingResults') : t('logs.noLogs')"
           :icon="hasAnyActiveFilter ? Filter : TAB_META[activeTab].icon"
+          :aria-label="hasAnyActiveFilter ? t('common.noMatchingResults') : t('logs.noLogs')"
           class="flex-1 animate-in fade-in duration-300"
           role="status"
           aria-live="polite"

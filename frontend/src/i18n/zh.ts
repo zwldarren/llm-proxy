@@ -2129,6 +2129,11 @@ export default {
       actionCategory_update: "更新",
       actionCategory_delete: "删除",
       actionCategory_execute: "执行",
+      // Method verbs for legacy audit rows without a backend classification.
+      verbView: "查看",
+      verbCreate: "创建",
+      verbUpdate: "更新",
+      verbDelete: "删除",
       // Resource type enum labels
       resourceType_model: "模型",
       resourceType_api_key: "API 密钥",

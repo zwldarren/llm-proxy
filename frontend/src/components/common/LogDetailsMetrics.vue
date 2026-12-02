@@ -20,15 +20,10 @@ import { useAuditLabels } from "@/composables/useAuditLabels";
 import { Badge } from "@/components/ui/badge";
 import BrandMark from "@/components/common/BrandMark.vue";
 import type { LogRead } from "@/types/schemas";
-import {
-  formatCost,
-  formatDuration,
-  formatTokens,
-  getActionFromEndpoint,
-  getActor,
-} from "@/utils/format";
+import { formatCost, formatDuration, formatTokens, getActor } from "@/utils/format";
 import { providerIcon } from "@/utils/icons";
 import { asString } from "@/utils/logFormat";
+import { auditActionLabel as buildAuditActionLabel } from "@/utils/auditAction";
 import {
   cachedTokens,
   completionTokens,
@@ -55,16 +50,14 @@ const { formatEventType, formatActionCategory, formatResourceType, formatOutcome
 
 // Prefer the backend's curated action classification (action_category +
 // resource_type) and fall back to endpoint-derived labels for legacy logs.
-const auditActionLabel = computed(() => {
-  const cat = props.log.action_category;
-  const res = props.log.resource_type;
-  if (cat) {
-    const verb = formatActionCategory(cat);
-    const object = res ? formatResourceType(res) : null;
-    return object ? `${verb} ${object}` : verb;
-  }
-  return getActionFromEndpoint(props.log.method, props.log.endpoint);
-});
+// The composition lives in utils/auditAction so the list and detail agree.
+const auditActionLabel = computed(() =>
+  buildAuditActionLabel(props.log, {
+    translate: t,
+    formatActionCategory,
+    formatResourceType,
+  })
+);
 
 // Provider model name (actual model sent to provider API)
 const providerModelName = computed(() => {

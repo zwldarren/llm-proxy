@@ -2120,6 +2120,11 @@ export default {
       actionCategory_update: "Update",
       actionCategory_delete: "Delete",
       actionCategory_execute: "Execute",
+      // Method verbs for legacy audit rows without a backend classification.
+      verbView: "View",
+      verbCreate: "Create",
+      verbUpdate: "Update",
+      verbDelete: "Delete",
       // Resource type enum labels
       resourceType_model: "Model",
       resourceType_api_key: "API Key",
