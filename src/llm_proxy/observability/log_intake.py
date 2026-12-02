@@ -640,6 +640,10 @@ def _record_audit_action(
             resource_id=resource_id,
             outcome=outcome,
             log_metadata=metadata,
+            # Headers are metadata, not content: the row keeps them (masked)
+            # even when body logging is off, so a rejected or failed sign-in
+            # still says which client/proxy produced it.
+            request_headers=mask_headers(request.headers),
         )
         _dispatch_request_row(request, log_data)
     except Exception:
@@ -776,10 +780,11 @@ def record_rejection(
     """Record a request rejected before processing (rate limit, budget, model ACL).
 
     These short-circuit in middleware, so no endpoint row would otherwise exist.
-    The row records the status and reason only — never the request body, because
-    this is the path a client can trigger cheaply and it must not become a write
-    amplifier. Rows are deduplicated per (API key, status) within the window;
-    collapsed attempts are reported in metadata. Idempotent, never raises.
+    The row records the status, the reason and the masked request headers — never
+    the request body, because this is the path a client can trigger cheaply and
+    it must not become a write amplifier. Rows are deduplicated per (API key,
+    status) within the window; collapsed attempts are reported in metadata.
+    Idempotent, never raises.
     """
     if _already_logged(request):
         return
@@ -813,6 +818,10 @@ def record_rejection(
             resource_id=resource_id or identity.api_key_name,
             outcome=determine_outcome(status_code),
             log_metadata=metadata,
+            # The request body is deliberately never stored here (this is the
+            # cheap-to-trigger path), but headers are diagnostic metadata and
+            # the operator needs them to tell which client hit the limit.
+            request_headers=mask_headers(request.headers),
         )
         written = _dispatch_request_row(request, log_data)
     except Exception:

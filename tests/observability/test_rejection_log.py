@@ -97,6 +97,9 @@ def test_writes_a_bodyless_endpoint_row():
     # No prompt/response content is persisted for rejections.
     assert data.request_body == {}
     assert data.response_body == {}
+    # Headers are metadata: the row keeps them (masked) even without a body,
+    # which is what tells the operator which client hit the limit.
+    assert data.request_headers["user-agent"] == "pytest"
     assert data.log_metadata["rejected"] is True
     assert data.log_metadata["error_type"] == "rate_limit_error"
     assert facts_for(request).audit_log_written is True
