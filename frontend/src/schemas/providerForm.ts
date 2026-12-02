@@ -1,15 +1,32 @@
 import { z } from "zod";
 
-const urlRefine = (v: string | null | undefined) => !v || /^https?:\/\/.*/.test(v);
-const urlError = "Must be a valid URL starting with http:// or https://";
+/** i18n lookup, passed in so validation copy follows the active locale. */
+type Translate = (key: string) => string;
 
-export const providerFormSchema = z.object({
-  name: z.string().min(1, "Name is required").max(255),
-  type: z.string().min(1, "Type is required"),
-  api_key: z.string().optional().default(""),
-  base_url: z.string().optional().default("").refine(urlRefine, urlError),
-  icon_url: z.string().optional().nullable().refine(urlRefine, urlError),
-  native_web_search: z.boolean().optional().default(false),
-});
+const isHttpUrl = (value: string | null | undefined) => !value || /^https?:\/\/.+/.test(value);
 
-export type ProviderFormValues = z.infer<typeof providerFormSchema>;
+/**
+ * Schema for the provider sheet.
+ *
+ * Built from a translate function rather than module scope: the messages are
+ * user-facing (they render inline under the field), so they must follow the
+ * active locale like the rest of the form.
+ */
+export function createProviderFormSchema(t: Translate) {
+  const urlError = t("providers.urlInvalid");
+  return z.object({
+    name: z
+      .string()
+      .trim()
+      .min(1, t("errors.validation.nameRequired"))
+      .max(255, t("providers.nameTooLong")),
+    type: z.string().min(1, t("providers.typeRequired")),
+    api_key: z.string().optional().default(""),
+    base_url: z.string().optional().default("").refine(isHttpUrl, urlError),
+    icon_url: z.string().optional().nullable().refine(isHttpUrl, urlError),
+    native_web_search: z.boolean().optional().default(false),
+  });
+}
+
+export type ProviderFormSchema = ReturnType<typeof createProviderFormSchema>;
+export type ProviderFormValues = z.infer<ProviderFormSchema>;

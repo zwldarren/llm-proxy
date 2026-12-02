@@ -99,6 +99,7 @@ export default {
     copy: "Copy",
     copied: "Copied",
     manage: "Manage",
+    behaviorDetails: "Behavior details",
 
     copyFailed: "Failed to copy",
     saved: "Saved",
@@ -253,6 +254,9 @@ export default {
     description: "Test models with live conversations",
     selectModel: "Select Model",
     startChatting: "Select a model and start chatting!",
+    generationGroup: "Request",
+    playbackGroup: "Playback",
+    requestToolsGroup: "Tools & context",
     // Model picker fallback states. A failed load stays clickable so it is
     // retryable in place; an empty catalog links to model configuration.
     retryModels: "Models unavailable — retry",
@@ -461,6 +465,9 @@ export default {
     description: "Generate images from text prompts",
     selectModel: "Select Model",
     startGenerating: "Select a model and start creating!",
+    canvasGroup: "Canvas",
+    outputGroup: "Output",
+    moderationGroup: "Moderation",
     // Model picker fallback states. A failed load stays clickable so it is
     // retryable in place; an empty catalog links to model configuration.
     retryModels: "Models unavailable — retry",
@@ -551,6 +558,9 @@ export default {
     editProviderDescription: "Change the connection, credentials and model list.",
     name: "Name",
     type: "Type",
+    nameTooLong: "Name must be 255 characters or fewer.",
+    typeRequired: "Choose a provider type.",
+    urlInvalid: "Enter a full URL starting with http:// or https://.",
     apiKey: "API Key",
     apiKeyUnknown: "Not set",
     endpointEmbeddings: "Embeddings",
@@ -1111,7 +1121,9 @@ export default {
       "How long the proxy keeps the batch files it stores (uploaded request files and materialized results) and the job rows that name them. Upstream copies are not affected. Set to 0 to keep them indefinitely.",
     logInputOutput: "Log Input/Output",
     logInputOutputDescription:
-      "Off by default. Enable or disable logging of request and response bodies. When disabled, log rows are still written but every content payload is replaced by a marker: request/response bodies, upstream error bodies and messages, and MCP/web-search arguments and results. Headers are kept as masked metadata, as are endpoint, routing and audit metadata; usage/cost accounting is unaffected. This switch wins over x-log-full: true, so bodies cannot be re-enabled for a single request.",
+      "Store request and response bodies on log rows. Off by default. Usage and cost accounting are unaffected.",
+    logInputOutputDescriptionDetails:
+      "When disabled, log rows are still written but every content payload is replaced by a marker: request/response bodies, upstream error bodies and messages, and MCP/web-search arguments and results. Headers are kept as masked metadata, as are endpoint, routing and audit metadata. This switch wins over x-log-full: true, so bodies cannot be re-enabled for a single request.",
     logRawStream: "Log Raw Stream",
     logRawStreamDescription:
       "Store the raw SSE text of streaming responses. Off by default: the response is reassembled into the same JSON a non-streaming call would return, which is smaller and readable without SSE parsing. Turn on to inspect the exact wire frames.",
@@ -1856,6 +1868,7 @@ export default {
     deleteFailed: "Failed to delete",
     validation: {
       nameRequired: "Name is required",
+      invalidValue: "This value is not valid.",
     },
     somethingWrong: "Something went wrong",
     unknown: "Unknown error",

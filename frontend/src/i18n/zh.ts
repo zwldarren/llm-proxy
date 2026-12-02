@@ -98,6 +98,7 @@ export default {
     copy: "复制",
     copied: "已复制",
     manage: "管理",
+    behaviorDetails: "行为细节",
 
     copyFailed: "复制失败",
     saved: "已保存",
@@ -247,6 +248,9 @@ export default {
     description: "通过实时对话测试模型",
     selectModel: "选择模型",
     startChatting: "选择一个模型并开始聊天！",
+    generationGroup: "请求参数",
+    playbackGroup: "播放",
+    requestToolsGroup: "工具与上下文",
     // Model-selector fallback. A failed load stays clickable so it is retryable
     // in place; an empty catalog links to model configuration.
     retryModels: "模型列表不可用，点击重试",
@@ -445,6 +449,9 @@ export default {
     description: "根据文本提示生成图像",
     selectModel: "选择模型",
     startGenerating: "选择一个模型并开始创建！",
+    canvasGroup: "画布",
+    outputGroup: "输出",
+    moderationGroup: "审核",
     // Model-selector fallback. A failed load stays clickable so it is retryable
     // in place; an empty catalog links to model configuration.
     retryModels: "模型列表不可用，点击重试",
@@ -533,6 +540,9 @@ export default {
     editProviderDescription: "修改连接方式、凭据和模型列表。",
     name: "名称",
     type: "类型",
+    nameTooLong: "名称不能超过 255 个字符。",
+    typeRequired: "请选择提供商类型。",
+    urlInvalid: "请输入以 http:// 或 https:// 开头的完整 URL。",
     apiKey: "API 密钥",
     apiKeyUnknown: "未设置",
     endpointEmbeddings: "向量嵌入",
@@ -1065,8 +1075,9 @@ export default {
     batchRetentionDaysDescription:
       "代理保存的批量文件（上传的请求文件与生成的结果文件）以及引用它们的作业记录保留多少天。不影响上游自己的副本。设置为 0 表示永久保留。",
     logInputOutput: "记录输入/输出",
-    logInputOutputDescription:
-      "默认关闭。启用或禁用请求与响应正文记录。禁用后日志行仍会写入，但所有内容都会被替换为标记：请求/响应正文、上游错误正文与消息，以及 MCP/网络搜索的参数与结果。请求头作为已脱敏的元数据保留，端点、路由与审计元数据同样保留；用量与费用统计不受影响。该开关优先级最高，x-log-full: true 也无法为单个请求重新开启正文记录。",
+    logInputOutputDescription: "在日志行中记录请求与响应正文。默认关闭，不影响用量与费用统计。",
+    logInputOutputDescriptionDetails:
+      "禁用后日志行仍会写入，但所有内容都会被替换为标记：请求/响应正文、上游错误正文与消息，以及 MCP/网络搜索的参数与结果。请求头作为已脱敏的元数据保留，端点、路由与审计元数据同样保留。该开关优先级最高，x-log-full: true 也无法为单个请求重新开启正文记录。",
     logRawStream: "记录原始流",
     logRawStreamDescription:
       "存储流式响应的原始 SSE 文本。默认关闭：响应会被重组为与非流式调用完全相同的 JSON，体积更小且无需 SSE 解析即可阅读。需要检查原始线格式帧时再开启。",
@@ -1768,6 +1779,7 @@ export default {
     deleteFailed: "删除失败",
     validation: {
       nameRequired: "名称不能为空",
+      invalidValue: "此值无效。",
     },
     somethingWrong: "出错了",
     unknown: "未知错误",

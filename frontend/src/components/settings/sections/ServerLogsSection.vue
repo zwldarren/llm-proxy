@@ -47,6 +47,18 @@ const { t } = useI18n();
         :description="t('settings.logInputOutputDescription')"
         :loading="pending"
       >
+        <template #details>
+          <details class="group">
+            <summary
+              class="inline-flex cursor-pointer list-none items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden"
+            >
+              {{ t("common.behaviorDetails") }}
+            </summary>
+            <p class="mt-1 max-w-[60ch] text-[11px] leading-normal text-muted-foreground">
+              {{ t("settings.logInputOutputDescriptionDetails") }}
+            </p>
+          </details>
+        </template>
         <template #action>
           <Switch v-model="state.log_input_output" :aria-label="t('settings.logInputOutput')" />
         </template>

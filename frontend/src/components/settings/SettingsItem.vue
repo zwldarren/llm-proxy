@@ -87,12 +87,26 @@ withDefaults(defineProps<Props>(), {
       </div>
     </div>
 
+    <!-- Optional disclosure under the row copy: the one-line description says
+         what the switch does; the full behavior belongs one click away instead
+         of pushing the control off a phone screen. -->
+    <div
+      v-if="$slots.details"
+      class="min-w-0"
+      :class="variant === 'nested' ? 'col-start-1 row-start-3' : 'col-start-2 row-start-3'"
+    >
+      <slot name="details" />
+    </div>
+
     <div
       class="flex min-w-0 max-w-full flex-wrap items-center gap-2 justify-end self-start sm:self-center"
       :class="[
         variant === 'nested'
-          ? 'col-start-1 row-start-3 sm:col-start-2 sm:row-start-1 sm:row-span-2'
-          : 'col-start-1 col-span-2 row-start-3 sm:col-start-3 sm:col-span-1 sm:row-start-1 sm:row-span-2',
+          ? 'col-start-1 sm:col-start-2 sm:row-start-1 sm:row-span-2'
+          : 'col-start-1 col-span-2 sm:col-start-3 sm:col-span-1 sm:row-start-1 sm:row-span-2',
+        // The details disclosure takes row 3; without it the control keeps the
+        // row so no empty track is left behind.
+        $slots.details ? 'row-start-4' : 'row-start-3',
         loading ? 'opacity-70 pointer-events-none' : '',
       ]"
     >

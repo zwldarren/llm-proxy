@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ExternalLink, KeyRound, Plus, RefreshCw, Server, Trash2, Unlink } from "@lucide/vue";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useForm } from "vee-validate";
+import { useForm, type InvalidSubmissionContext } from "vee-validate";
 import { toast } from "vue-sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,7 +29,9 @@ import {
   defaultOAuthRedirectUri,
 } from "@/constants/providers";
 import { configApi } from "@/services/api/config";
-import { providerFormSchema, type ProviderFormValues } from "@/schemas/providerForm";
+import { HttpError } from "@/services/http";
+import { createProviderFormSchema, type ProviderFormValues } from "@/schemas/providerForm";
+import { zodTypedSchema } from "@/schemas/typedSchema";
 import { getErrorMessage } from "@/utils/error";
 import { formatDate } from "@/utils/format";
 import { isMessageForProvider, isSuccessMessage, parseOAuthPopupMessage } from "@/utils/oauthPopup";
@@ -251,27 +253,14 @@ async function disconnectOAuth() {
   }
 }
 
-/**
- * Form-level validator that wraps the Zod v4 schema.
- * Uses safeParse to avoid the Zod v3 _def.defaultValue() incompatibility
- * that @vee-validate/zod encounters with Zod v4.
- */
-function validateProviderForm(values: Record<string, unknown>): true | Record<string, string> {
-  const result = providerFormSchema.safeParse(values);
-  if (result.success) return true;
-  const errors: Record<string, string> = {};
-  for (const issue of result.error.issues) {
-    const path = issue.path.join(".");
-    if (path && !errors[path]) {
-      errors[path] = issue.message;
-    }
-  }
-  return errors;
-}
+// The schema is rebuilt when the locale changes, and the adapter keeps
+// vee-validate from mistaking it for an empty object schema.
+const providerFormSchema = computed(() => createProviderFormSchema(t));
+const validationSchema = computed(() => zodTypedSchema(providerFormSchema.value));
 
-const { defineField, handleSubmit, resetForm, errors, setFieldValue } = useForm<ProviderFormValues>(
-  {
-    validationSchema: validateProviderForm,
+const { defineField, handleSubmit, resetForm, errors, setFieldError, setFieldValue } =
+  useForm<ProviderFormValues>({
+    validationSchema,
     initialValues: {
       name: "",
       type: "openai",
@@ -279,8 +268,61 @@ const { defineField, handleSubmit, resetForm, errors, setFieldValue } = useForm<
       base_url: "",
       icon_url: null,
     },
+  });
+
+/** Element ids of the fields the server can reject, for focus-on-error. */
+const FIELD_INPUT_IDS: Partial<Record<keyof ProviderFormValues, string>> = {
+  name: "name",
+  type: "type",
+  api_key: "apikey",
+  base_url: "baseurl",
+  icon_url: "iconurl",
+};
+
+function focusField(field: keyof ProviderFormValues) {
+  const id = FIELD_INPUT_IDS[field];
+  if (!id) return;
+  void nextTick(() => document.getElementById(id)?.focus());
+}
+
+/**
+ * Client-side validation failed: mark the first invalid field touched so its
+ * inline message renders, then move focus to it instead of leaving the
+ * operator at the Save button with no idea what to fix.
+ */
+function onInvalidSubmit({ errors: invalid }: InvalidSubmissionContext<ProviderFormValues>) {
+  const first = (["name", "type", "base_url", "icon_url"] as const).find((field) => invalid[field]);
+  if (first) focusField(first);
+}
+
+/**
+ * Map a 422 body's Pydantic field errors back onto the inputs. The API returns
+ * `{detail: [{loc: ["body", "name"], msg}]}`; showing that raw body made a
+ * fixable field error look like a server fault.
+ */
+function applyServerFieldErrors(e: unknown): boolean {
+  if (!(e instanceof HttpError) || e.status !== 422) return false;
+  const detail = (e.data as { detail?: unknown })?.detail;
+  if (!Array.isArray(detail)) return false;
+
+  let mapped = false;
+  for (const issue of detail as Array<{ loc?: unknown; msg?: unknown }>) {
+    if (!Array.isArray(issue.loc)) continue;
+    const field = issue.loc
+      .filter((part): part is string => typeof part === "string" && part !== "body")
+      .join(".") as keyof ProviderFormValues;
+    if (!(field in FIELD_INPUT_IDS)) continue;
+    const message =
+      typeof issue.msg === "string"
+        ? // Pydantic prefixes custom validators with "Value error, ".
+          issue.msg.replace(/^Value error,\s*/, "")
+        : t("errors.validation.invalidValue");
+    setFieldError(field, message);
+    if (!mapped) focusField(field);
+    mapped = true;
   }
-);
+  return mapped;
+}
 
 const [name, nameAttrs] = defineField("name");
 const [type] = defineField("type");
@@ -535,7 +577,9 @@ const onSubmit = handleSubmit(async (values) => {
   isLoading.value = true;
   try {
     const providerData: ProviderCreate = {
-      name: values.name,
+      // The schema trims for validation; send the trimmed value so the row and
+      // the form agree (the backend also strips, but not every field does).
+      name: values.name.trim(),
       type: values.type,
       api_key: values.api_key || "",
       base_url: values.base_url || "",
@@ -601,12 +645,14 @@ const onSubmit = handleSubmit(async (values) => {
       }
     }
   } catch (e: unknown) {
-    const errorMessage = e instanceof Error ? e.message : t("errors.unknown");
-    toast.error(t("common.error"), { description: errorMessage });
+    // A field-level rejection belongs under its input, with the entered values
+    // left in place. Only errors the form cannot place become a toast.
+    if (applyServerFieldErrors(e)) return;
+    toast.error(t("common.error"), { description: getErrorMessage(e) });
   } finally {
     isLoading.value = false;
   }
-});
+}, onInvalidSubmit);
 </script>
 
 <template>

@@ -112,10 +112,13 @@ watch(
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <!-- URL -->
           <div class="md:col-span-2 space-y-1.5">
-            <Label class="text-xs font-semibold text-muted-foreground">{{
-              t("settings.searxng.url")
-            }}</Label>
+            <Label
+              for="websearch-searxng-url"
+              class="text-xs font-semibold text-muted-foreground"
+              >{{ t("settings.searxng.url") }}</Label
+            >
             <Input
+              id="websearch-searxng-url"
               v-model="state.searxng.url"
               :placeholder="t('settings.searxng.urlPlaceholder')"
               class="font-mono text-sm w-full bg-background"
@@ -124,10 +127,13 @@ watch(
 
           <!-- API Key -->
           <div class="md:col-span-2 space-y-1.5">
-            <Label class="text-xs font-semibold text-muted-foreground">{{
-              t("settings.searxng.apiKey")
-            }}</Label>
+            <Label
+              for="websearch-searxng-api-key"
+              class="text-xs font-semibold text-muted-foreground"
+              >{{ t("settings.searxng.apiKey") }}</Label
+            >
             <Input
+              id="websearch-searxng-api-key"
               v-model="state.searxng.api_key"
               type="password"
               :placeholder="t('settings.searxng.apiKeyPlaceholder')"
@@ -137,10 +143,13 @@ watch(
 
           <!-- Username -->
           <div class="space-y-1.5">
-            <Label class="text-xs font-semibold text-muted-foreground">{{
-              t("settings.searxng.basicAuthUsername")
-            }}</Label>
+            <Label
+              for="websearch-searxng-username"
+              class="text-xs font-semibold text-muted-foreground"
+              >{{ t("settings.searxng.basicAuthUsername") }}</Label
+            >
             <Input
+              id="websearch-searxng-username"
               v-model="state.searxng.basic_auth_username"
               :placeholder="t('settings.searxng.basicAuthUsernamePlaceholder')"
               class="font-mono text-sm w-full bg-background"
@@ -149,10 +158,13 @@ watch(
 
           <!-- Password -->
           <div class="space-y-1.5">
-            <Label class="text-xs font-semibold text-muted-foreground">{{
-              t("settings.searxng.basicAuthPassword")
-            }}</Label>
+            <Label
+              for="websearch-searxng-password"
+              class="text-xs font-semibold text-muted-foreground"
+              >{{ t("settings.searxng.basicAuthPassword") }}</Label
+            >
             <Input
+              id="websearch-searxng-password"
               v-model="state.searxng.basic_auth_password"
               type="password"
               :placeholder="t('settings.searxng.basicAuthPasswordPlaceholder')"
@@ -162,10 +174,14 @@ watch(
 
           <!-- Timeout -->
           <div class="space-y-1.5">
-            <Label class="text-xs font-semibold text-muted-foreground">
+            <Label
+              for="websearch-searxng-timeout"
+              class="text-xs font-semibold text-muted-foreground"
+            >
               {{ t("settings.searxng.timeout") }}
             </Label>
             <NumberInput
+              id="websearch-searxng-timeout"
               v-model.number="state.searxng.timeout"
               :aria-label="t('settings.searxng.timeout')"
               class="font-mono text-sm w-full bg-background"
@@ -174,10 +190,13 @@ watch(
 
           <!-- Max Results -->
           <div class="space-y-1.5">
-            <Label class="text-xs font-semibold text-muted-foreground">{{
-              t("settings.searxng.maxResults")
-            }}</Label>
+            <Label
+              for="websearch-searxng-max-results"
+              class="text-xs font-semibold text-muted-foreground"
+              >{{ t("settings.searxng.maxResults") }}</Label
+            >
             <NumberInput
+              id="websearch-searxng-max-results"
               v-model.number="state.searxng.max_results"
               min="1"
               max="10"
@@ -195,10 +214,13 @@ watch(
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <!-- API Key -->
           <div class="md:col-span-2 space-y-1.5">
-            <Label class="text-xs font-semibold text-muted-foreground">{{
-              t("settings.ollama.apiKey")
-            }}</Label>
+            <Label
+              for="websearch-ollama-api-key"
+              class="text-xs font-semibold text-muted-foreground"
+              >{{ t("settings.ollama.apiKey") }}</Label
+            >
             <Input
+              id="websearch-ollama-api-key"
               v-model="state.ollama.api_key"
               type="password"
               :placeholder="t('settings.ollama.apiKeyPlaceholder')"
@@ -208,10 +230,13 @@ watch(
 
           <!-- Base URL -->
           <div class="md:col-span-2 space-y-1.5">
-            <Label class="text-xs font-semibold text-muted-foreground">{{
-              t("settings.ollama.baseUrl")
-            }}</Label>
+            <Label
+              for="websearch-ollama-base-url"
+              class="text-xs font-semibold text-muted-foreground"
+              >{{ t("settings.ollama.baseUrl") }}</Label
+            >
             <Input
+              id="websearch-ollama-base-url"
               v-model="state.ollama.base_url"
               :placeholder="t('settings.ollama.baseUrlPlaceholder')"
               class="font-mono text-sm w-full bg-background"
@@ -221,10 +246,14 @@ watch(
 
           <!-- Timeout -->
           <div class="space-y-1.5">
-            <Label class="text-xs font-semibold text-muted-foreground">
+            <Label
+              for="websearch-ollama-timeout"
+              class="text-xs font-semibold text-muted-foreground"
+            >
               {{ t("settings.ollama.timeout") }}
             </Label>
             <NumberInput
+              id="websearch-ollama-timeout"
               v-model.number="state.ollama.timeout"
               :aria-label="t('settings.ollama.timeout')"
               class="font-mono text-sm w-full bg-background"
@@ -233,10 +262,13 @@ watch(
 
           <!-- Max Results -->
           <div class="space-y-1.5">
-            <Label class="text-xs font-semibold text-muted-foreground">{{
-              t("settings.ollama.maxResults")
-            }}</Label>
+            <Label
+              for="websearch-ollama-max-results"
+              class="text-xs font-semibold text-muted-foreground"
+              >{{ t("settings.ollama.maxResults") }}</Label
+            >
             <NumberInput
+              id="websearch-ollama-max-results"
               v-model.number="state.ollama.max_results"
               min="1"
               max="10"

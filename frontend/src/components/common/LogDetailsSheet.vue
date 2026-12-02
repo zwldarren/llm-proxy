@@ -6,6 +6,7 @@ import { useI18n } from "vue-i18n";
 import LogDetailsIO from "@/components/common/LogDetailsIO.vue";
 import LogDetailsMetrics from "@/components/common/LogDetailsMetrics.vue";
 import { Badge } from "@/components/ui/badge";
+import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetHeader } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { LogRead } from "@/types/schemas";
@@ -74,30 +75,35 @@ const handleOpenAutoFocus = (event: Event) => {
             </div>
 
             <div class="flex flex-col min-w-0">
-              <h2
-                ref="titleRef"
-                tabindex="-1"
+              <!-- The visible heading and timestamp are the sheet's real
+                   title/description; plain elements left the dialog unnamed. -->
+              <DialogTitle
+                as-child
                 class="text-sm sm:text-base font-semibold text-foreground flex flex-wrap items-center gap-x-2 gap-y-1 outline-none"
               >
-                <span>{{ t("logs.viewDetails") }}</span>
-                <span
-                  class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider bg-muted/70 px-2 py-0.5 rounded-full border border-border/40"
-                >
-                  {{
-                    isAuditLog
-                      ? t("nav.auditLogs")
-                      : isMcpLog
-                        ? t("nav.mcpLogs")
-                        : isWebSearchLog
-                          ? t("nav.webSearchLogs")
-                          : t("nav.proxyLogs")
-                  }}
-                </span>
-              </h2>
-              <div class="flex items-center gap-2 text-xs text-muted-foreground mt-1">
-                <Clock class="size-3.5 shrink-0" />
-                <span class="font-mono truncate">{{ formatDate(log?.timestamp) }}</span>
-              </div>
+                <h2 ref="titleRef" tabindex="-1">
+                  <span>{{ t("logs.viewDetails") }}</span>
+                  <span
+                    class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider bg-muted/70 px-2 py-0.5 rounded-full border border-border/40"
+                  >
+                    {{
+                      isAuditLog
+                        ? t("nav.auditLogs")
+                        : isMcpLog
+                          ? t("nav.mcpLogs")
+                          : isWebSearchLog
+                            ? t("nav.webSearchLogs")
+                            : t("nav.proxyLogs")
+                    }}
+                  </span>
+                </h2>
+              </DialogTitle>
+              <DialogDescription as-child class="text-xs mt-1">
+                <div class="flex items-center gap-2 text-xs text-muted-foreground mt-1">
+                  <Clock class="size-3.5 shrink-0" />
+                  <span class="font-mono truncate">{{ formatDate(log?.timestamp) }}</span>
+                </div>
+              </DialogDescription>
             </div>
           </div>
 

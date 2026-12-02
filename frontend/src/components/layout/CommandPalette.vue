@@ -251,12 +251,19 @@ whenever(keys["meta_k"], toggleCommandPalette);
 <template>
   <Dialog v-model:open="open">
     <DialogContent size="xl" layout="flush" variant="palette" @keydown="onKeydown">
-      <DialogTitle id="command-palette-title" class="sr-only">{{
-        t("nav.commandPalette")
-      }}</DialogTitle>
-      <DialogDescription id="command-palette-description" class="sr-only">{{
+      <!-- The dialog's own title/description must keep the ids Reka generates:
+           an explicit id here overrides them, leaving DialogContent's
+           aria-labelledby pointing at an element that does not exist. The
+           combobox and listbox need their own named label, so that lives on a
+           separate element with a stable id. -->
+      <DialogTitle class="sr-only">{{ t("nav.commandPalette") }}</DialogTitle>
+      <DialogDescription class="sr-only">{{
         t("nav.commandPaletteDescription")
       }}</DialogDescription>
+      <span id="command-palette-title" class="sr-only">{{ t("nav.commandPalette") }}</span>
+      <span id="command-palette-description" class="sr-only">{{
+        t("nav.commandPaletteDescription")
+      }}</span>
 
       <!-- Search field. The right gutter is reserved for the shell's close
            control (DialogSurface pins it at top-4 right-4), so the field never

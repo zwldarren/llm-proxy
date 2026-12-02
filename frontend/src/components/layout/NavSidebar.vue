@@ -304,7 +304,7 @@ const handleVersionBadgeClick = () => {
             to="/config/settings#about"
             :title="t('about.title')"
             @click="handleVersionBadgeClick"
-            class="flex min-w-0 max-w-36 shrink items-center gap-1 overflow-hidden rounded-md border border-sidebar-border/60 px-1.5 py-0.5 font-mono text-[10px] leading-none text-sidebar-foreground/70 transition-colors duration-200 hover:border-sidebar-border hover:text-sidebar-foreground animate-in fade-in duration-200"
+            class="flex min-w-0 max-w-36 shrink items-center gap-1 overflow-hidden rounded-md border border-sidebar-border/60 px-1.5 py-0.5 font-mono text-[11px] leading-none text-sidebar-foreground/70 transition-colors duration-200 hover:border-sidebar-border hover:text-sidebar-foreground animate-in fade-in duration-200"
           >
             <span class="truncate" :title="`v${systemStore.info.version}`">
               v{{ systemStore.info.version }}
