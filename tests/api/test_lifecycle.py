@@ -10,6 +10,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi import FastAPI
 
 from llm_proxy.api import lifecycle
+from llm_proxy.config.types import ProxyConfig
+from llm_proxy.config.types.auth import ProxyAuthConfig
+from llm_proxy.config.types.logging_config import LoggingConfig
+from llm_proxy.config.types.server import ServerParams
+from llm_proxy.services import runtime_services
 
 
 def _settings_mock() -> MagicMock:
@@ -101,6 +106,37 @@ class TestStartupBackgroundServices:
         sweeper_cls.assert_called_once_with(30, None)
         sweeper_cls.return_value.start.assert_called_once()
         assert app.state.batch_retention_sweeper is sweeper_cls.return_value
+
+    async def test_registers_the_retention_sweep_listener_with_a_manager(self):
+        """A settings change must sweep without waiting for the next 24h tick."""
+        app = FastAPI()
+        manager = MagicMock()
+        runtime_services(app).install_config_manager(manager)
+        logging_config = LoggingConfig(retention_days=45)
+        with (
+            patch.object(lifecycle, "start_background_log_writer", MagicMock()),
+            patch.object(lifecycle, "start_background_usage_writer", MagicMock()),
+            patch.object(
+                lifecycle, "resolve_logging_config", MagicMock(return_value=logging_config)
+            ),
+            patch("llm_proxy.batch.retention.BatchRetentionSweeper"),
+        ):
+            await lifecycle.startup_background_services(app)
+
+        manager.add_reload_listener.assert_called_once()
+
+    async def test_skips_the_listener_without_a_manager(self):
+        """Embedded/test callers have no reload channel to listen on."""
+        app = FastAPI()
+        with (
+            patch.object(lifecycle, "start_background_log_writer", MagicMock()),
+            patch.object(lifecycle, "start_background_usage_writer", MagicMock()),
+            patch.object(lifecycle, "resolve_logging_config", MagicMock(return_value=MagicMock())),
+            patch("llm_proxy.batch.retention.BatchRetentionSweeper"),
+        ):
+            await lifecycle.startup_background_services(app)
+
+        assert runtime_services(app).config_manager_or_none() is None
 
 
 class TestShutdownServices:
@@ -480,3 +516,81 @@ class TestDerivedCacheListeners:
         invalidate_keys.assert_called_once()
         clear_roles.assert_called_once()
         reset_policy.assert_called_once()
+
+
+def _proxy_config(**logging_fields) -> ProxyConfig:
+    return ProxyConfig(
+        server_params=ServerParams(
+            auth=ProxyAuthConfig(jwt_secret="test-secret"),
+            logging=LoggingConfig(**logging_fields),
+        )
+    )
+
+
+class TestRetentionSweepListener:
+    """A retention change sweeps at once; unrelated saves do not."""
+
+    async def test_a_changed_window_requests_every_sweep(self):
+        app = FastAPI()
+        sweeper = MagicMock()
+        runtime_services(app).install_batch_retention_sweeper(sweeper)
+        listener = lifecycle._retention_sweep_listener(app, LoggingConfig())
+
+        with (
+            patch.object(lifecycle, "request_log_retention_sweep") as log_sweep,
+            patch.object(lifecycle, "request_usage_retention_sweep") as usage_sweep,
+        ):
+            await listener(_proxy_config(retention_days=7))
+
+        log_sweep.assert_called_once_with()
+        usage_sweep.assert_called_once_with()
+        sweeper.request_sweep.assert_called_once_with()
+
+    async def test_the_same_window_again_is_a_no_op(self):
+        app = FastAPI()
+        sweeper = MagicMock()
+        runtime_services(app).install_batch_retention_sweeper(sweeper)
+        listener = lifecycle._retention_sweep_listener(app, LoggingConfig())
+        await listener(_proxy_config(retention_days=7))
+        sweeper.reset_mock()
+
+        with (
+            patch.object(lifecycle, "request_log_retention_sweep") as log_sweep,
+            patch.object(lifecycle, "request_usage_retention_sweep") as usage_sweep,
+        ):
+            await listener(_proxy_config(retention_days=7))
+
+        log_sweep.assert_not_called()
+        usage_sweep.assert_not_called()
+        assert sweeper.request_sweep.call_count == 0
+
+    async def test_audit_and_batch_windows_trigger_a_sweep(self):
+        app = FastAPI()
+        runtime_services(app).install_batch_retention_sweeper(MagicMock())
+        listener = lifecycle._retention_sweep_listener(app, LoggingConfig())
+
+        with (
+            patch.object(lifecycle, "request_log_retention_sweep") as log_sweep,
+            patch.object(lifecycle, "request_usage_retention_sweep"),
+        ):
+            await listener(_proxy_config(audit_retention_days=7))
+            await listener(_proxy_config(audit_retention_days=7, batch_retention_days=1))
+
+        assert log_sweep.call_count == 2
+
+    async def test_an_unrelated_settings_save_does_not_sweep(self):
+        app = FastAPI()
+        sweeper = MagicMock()
+        runtime_services(app).install_batch_retention_sweeper(sweeper)
+        listener = lifecycle._retention_sweep_listener(app, LoggingConfig())
+
+        with (
+            patch.object(lifecycle, "request_log_retention_sweep") as log_sweep,
+            patch.object(lifecycle, "request_usage_retention_sweep") as usage_sweep,
+        ):
+            # e.g. a mask switch change: the windows are unchanged.
+            await listener(_proxy_config(mask_sensitive_data=False))
+
+        log_sweep.assert_not_called()
+        usage_sweep.assert_not_called()
+        sweeper.request_sweep.assert_not_called()

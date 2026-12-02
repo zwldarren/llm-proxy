@@ -81,6 +81,9 @@ class _BackgroundBatchWriter[T](ABC):
         maxsize = max(1, batch.queue_size)
         self._queue: asyncio.Queue[T] = asyncio.Queue(maxsize=maxsize)
         self._stop_event = asyncio.Event()
+        # Set by ``request_retention_sweep`` when the retention window changes,
+        # so the cleanup loop prunes now instead of waiting for its next tick.
+        self._sweep_event = asyncio.Event()
         self._writer_task: asyncio.Task[None] | None = None
         self._cleanup_task: asyncio.Task[None] | None = None
 
@@ -128,6 +131,42 @@ class _BackgroundBatchWriter[T](ABC):
                 self._logger.warning(f"Background writer task ended unexpectedly: {e}")
         self._writer_task = None
         self._cleanup_task = None
+
+    def request_retention_sweep(self) -> None:
+        """Ask the cleanup loop to sweep now instead of at its next tick.
+
+        Called from the config reload listener when the operator shortens a
+        retention window: the loops re-read the window on every sweep, but
+        their next tick is up to a day away, so a shortened window would
+        otherwise look like it did nothing. The flag is sticky, so a request
+        made while a sweep is running (or before ``start``) is honored on the
+        next iteration.
+        """
+        self._sweep_event.set()
+
+    async def _wait_for_next_sweep(self, interval: float) -> bool:
+        """Wait for the sweep interval, an explicit sweep request, or stop.
+
+        Returns ``False`` when the writer is stopping (the caller's loop must
+        end), ``True`` when the next sweep should run now. Both events are
+        awaited together: ``stop`` cancels the cleanup task anyway, but a
+        stop that arrives between ticks must not make the loop wait out a
+        whole (up to 24-hour) interval first.
+        """
+        if self._stop_event.is_set():
+            return False
+        waiters = {
+            asyncio.create_task(self._stop_event.wait()),
+            asyncio.create_task(self._sweep_event.wait()),
+        }
+        try:
+            await asyncio.wait(waiters, timeout=interval, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for waiter in waiters:
+                waiter.cancel()
+            await asyncio.gather(*waiters, return_exceptions=True)
+        self._sweep_event.clear()
+        return not self._stop_event.is_set()
 
     def enqueue(self, data: T) -> None:
         if self._circuit_open:
@@ -406,36 +445,48 @@ class _BackgroundLogWriter(_BackgroundBatchWriter["RequestLogCreate"]):
     async def _cleanup_loop(self) -> None:
         await asyncio.sleep(1)
         while not self._stop_event.is_set():
-            deleted_any = False
-            config = self._effective_config()
-            for log_type in (
-                LogType.AUDIT,
-                LogType.ENDPOINT,
-                LogType.MCP,
-                LogType.WEB_SEARCH,
-                LogType.JUDGE,
-            ):
-                retention_days = config.get_retention_days(log_type)
-                if retention_days <= 0:
-                    continue
-                cutoff = time.time() - (retention_days * 24 * 60 * 60)
-                try:
-                    async with get_async_session_context() as session:
-                        repo = LogRepository(session)
-                        deleted = await repo.delete_old_logs(
-                            older_than_ts=cutoff, log_type=log_type.value
-                        )
-                        deleted_any = deleted_any or bool(deleted)
-                except Exception as e:
-                    self._logger.error("Failed to cleanup old logs", extra={"error": str(e)})
-
-            if deleted_any:
-                await self._reclaim_free_space()
-
+            # One guard around the whole iteration, not just the delete: config
+            # resolution sits outside the per-type try, and an exception there
+            # used to end the task silently, freezing retention for the rest of
+            # the process lifetime.
             try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=24 * 60 * 60)
-            except TimeoutError:
+                await self._sweep_expired()
+            except Exception as e:  # noqa: BLE001 - a failed sweep retries next tick
+                self._logger.error("Failed to cleanup old logs", extra={"error": str(e)})
+            if not await self._wait_for_next_sweep(24 * 60 * 60):
+                return
+
+    async def _sweep_expired(self) -> None:
+        """Delete rows past the live window, one log type at a time.
+
+        One type's failure does not stop the others; the outer loop reports it
+        and retries on the next tick.
+        """
+        deleted_any = False
+        config = self._effective_config()
+        for log_type in (
+            LogType.AUDIT,
+            LogType.ENDPOINT,
+            LogType.MCP,
+            LogType.WEB_SEARCH,
+            LogType.JUDGE,
+        ):
+            retention_days = config.get_retention_days(log_type)
+            if retention_days <= 0:
                 continue
+            cutoff = time.time() - (retention_days * 24 * 60 * 60)
+            try:
+                async with get_async_session_context() as session:
+                    repo = LogRepository(session)
+                    deleted = await repo.delete_old_logs(
+                        older_than_ts=cutoff, log_type=log_type.value
+                    )
+                    deleted_any = deleted_any or bool(deleted)
+            except Exception as e:
+                self._logger.error("Failed to cleanup old logs", extra={"error": str(e)})
+
+        if deleted_any:
+            await self._reclaim_free_space()
 
 
 class _BackgroundAuditLogWriter(_BackgroundLogWriter):
@@ -522,6 +573,16 @@ async def stop_background_log_writer() -> None:
     if _background_writer is not None:
         await _background_writer.stop()
         _background_writer = None
+
+
+def request_log_retention_sweep() -> None:
+    """Wake the log writer's retention sweep (used by the reload listener).
+
+    A no-op before the writers start (tests, embedded callers) and after they
+    stop, so a settings change outside the server lifespan stays harmless.
+    """
+    if _background_writer is not None:
+        _background_writer.request_retention_sweep()
 
 
 @dataclass(frozen=True)
@@ -944,10 +1005,8 @@ class _BackgroundUsageWriter(_BackgroundBatchWriter["UsageRecordCreate"]):
             except Exception as e:
                 self._logger.error("Failed to cleanup old usage", extra={"error": str(e)})
 
-            try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=24 * 60 * 60)
-            except TimeoutError:
-                continue
+            if not await self._wait_for_next_sweep(24 * 60 * 60):
+                return
 
 
 _background_usage_writer: _BackgroundUsageWriter | None = None
@@ -980,6 +1039,12 @@ async def stop_background_usage_writer() -> None:
         return
     await _background_usage_writer.stop()
     _background_usage_writer = None
+
+
+def request_usage_retention_sweep() -> None:
+    """Wake the usage writer's retention sweep (used by the reload listener)."""
+    if _background_usage_writer is not None:
+        _background_usage_writer.request_retention_sweep()
 
 
 class UsageService:

@@ -33,7 +33,7 @@ from llm_proxy.config.manager import resolve_logging_config
 from llm_proxy.core.exceptions import AuthenticationFailedError, NotFoundError, ValidationError
 from llm_proxy.core.request_facts import get_request_identity
 from llm_proxy.core.utils import safe_float, safe_int
-from llm_proxy.database.connection import get_session_factory
+from llm_proxy.database.connection import get_session_factory, reclaim_sqlite_space
 from llm_proxy.database.repositories import (
     LogRepository,
     UsageRepository,
@@ -732,22 +732,50 @@ async def delete_old_logs(
     request: Request,
     *,
     session: AsyncSession = get_async_session_dep,
-    older_than_days: int | None = Query(None, description="Delete logs older than N days"),
+    older_than_days: int | None = Query(
+        None, ge=0, description="Delete logs and usage records older than N days"
+    ),
+    delete_all: bool = Query(
+        False,
+        description=(
+            "Delete every request log and usage record, including today's, ignoring the age filter"
+        ),
+    ),
 ) -> dict[str, int]:
-    """Delete logs older than the retention window. Admin-only.
+    """Delete request logs and usage records outside the retention window. Admin-only.
+
+    Both tables share one window (ADR-0016), so the manual answer to the daily
+    sweep prunes them together: deleting only ``request_logs`` left the usage
+    dashboard and ``usage_records`` holding history the operator had just asked
+    to drop. ``usage_records`` is what budgets sum, so a purge also resets the
+    spend those windows report.
+
+    ``delete_all`` is the escape hatch for history written before a settings
+    change (e.g. bodies logged before the switch was turned off): the age filter
+    cannot reach today's rows, and retention cannot reach anything inside the
+    window.
 
     Restricted to admins so that members cannot destroy their own usage and
     request evidence (e.g. to dispute billing or cover abuse).
     """
     logging_config = resolve_logging_config(runtime_services(request).config_manager_or_none())
-    retention_days = (
-        older_than_days if older_than_days is not None else logging_config.retention_days
-    )
+    if delete_all:
+        # No row can carry a timestamp past ``now``, so this cutoff matches
+        # everything while reusing the retention sweep's ``timestamp <`` query.
+        cutoff = time.time() + 1.0
+    else:
+        retention_days = (
+            older_than_days if older_than_days is not None else logging_config.retention_days
+        )
+        if retention_days <= 0:
+            return {"deleted": 0, "usage_deleted": 0}
+        cutoff = datetime.now(tz=UTC).timestamp() - (retention_days * 24 * 60 * 60)
 
-    if retention_days <= 0:
-        return {"deleted": 0}
-
-    cutoff = datetime.now(tz=UTC).timestamp() - (retention_days * 24 * 60 * 60)
     service = RequestLogService(logging_config)
     deleted = await service.delete_old_logs(older_than_ts=cutoff, user_id=None)
-    return {"deleted": deleted}
+    usage_deleted = await UsageRepository(session).delete_old_usage(older_than_ts=cutoff)
+    if deleted or usage_deleted:
+        # A manual cleanup is the one place an operator watches the database
+        # size shrink; SQLite needs the explicit reclaim (PostgreSQL does not).
+        await reclaim_sqlite_space(session)
+    return {"deleted": deleted, "usage_deleted": usage_deleted}

@@ -24,6 +24,7 @@ import McpSecuritySection from "@/components/settings/sections/McpSecuritySectio
 import AboutSection from "@/components/settings/sections/AboutSection.vue";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import {
   DropdownMenu,
@@ -45,7 +46,7 @@ import {
 
 import { useSettingAutoSave } from "@/composables/useSettingAutoSave";
 import { useSettingsStore } from "@/stores/settings";
-import { logsApi } from "@/services/api/logs";
+import { logsApi, type CleanupResult } from "@/services/api/logs";
 import { scrollToAnchor } from "@/utils/scroll";
 import {
   configApi,
@@ -475,23 +476,34 @@ async function confirmMcpResetDefaults() {
 
 const showCleanupDialog = ref(false);
 const cleanupDays = ref<number | null>(null);
+const purgeAllLogs = ref(false);
 const isCleaningLogs = ref(false);
-const deletedLogsCount = ref<number | null>(null);
+const cleanupResult = ref<CleanupResult | null>(null);
 
 const openCleanupDialog = () => {
   cleanupDays.value = null;
-  deletedLogsCount.value = null;
+  purgeAllLogs.value = false;
+  cleanupResult.value = null;
   showCleanupDialog.value = true;
 };
 
+const canConfirmCleanup = computed(
+  () => purgeAllLogs.value || (cleanupDays.value !== null && cleanupDays.value >= 1)
+);
+
 const confirmCleanupLogs = async () => {
-  if (cleanupDays.value === null || cleanupDays.value < 1) return;
+  if (!canConfirmCleanup.value) return;
   isCleaningLogs.value = true;
   try {
-    const response = await logsApi.deleteOldLogs(cleanupDays.value);
-    deletedLogsCount.value = response.deleted;
+    const response = purgeAllLogs.value
+      ? await logsApi.deleteAllLogs()
+      : await logsApi.deleteOldLogs(cleanupDays.value ?? 0);
+    cleanupResult.value = response;
     toast.success(t("settings.logsCleaned"), {
-      description: t("settings.logsCleanedCount", { count: response.deleted }),
+      description: t("settings.logsCleanedCount", {
+        logs: response.deleted,
+        usage: response.usage_deleted,
+      }),
     });
     showCleanupDialog.value = false;
   } catch (e) {
@@ -840,12 +852,32 @@ onUnmounted(() => {
         <AlertDialogHeader>
           <AlertDialogTitle>{{ t("settings.cleanupLogsTitle") }}</AlertDialogTitle>
           <AlertDialogDescription>
-            {{ t("settings.cleanupLogsDescription") }}
+            {{
+              purgeAllLogs
+                ? t("settings.deleteAllLogsWarning")
+                : t("settings.cleanupLogsDescription")
+            }}
           </AlertDialogDescription>
         </AlertDialogHeader>
 
         <div class="flex flex-col gap-4 py-4">
-          <div class="flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-4">
+            <div class="flex flex-col gap-1">
+              <Label for="cleanup-all" class="text-sm font-medium">
+                {{ t("settings.deleteAllLogs") }}
+              </Label>
+              <p class="text-xs text-muted-foreground">
+                {{ t("settings.deleteAllLogsDescription") }}
+              </p>
+            </div>
+            <Switch
+              id="cleanup-all"
+              v-model="purgeAllLogs"
+              :aria-label="t('settings.deleteAllLogs')"
+            />
+          </div>
+
+          <div v-if="!purgeAllLogs" class="flex flex-col gap-2">
             <Label for="cleanup-days" class="text-sm font-medium">
               {{ t("settings.deleteLogsOlderThan") }}
             </Label>
@@ -857,10 +889,16 @@ onUnmounted(() => {
               placeholder="30"
               class="w-40"
             />
-            <p v-if="deletedLogsCount !== null" class="text-sm text-status-success">
-              {{ t("settings.logsCleanedCount", { count: deletedLogsCount }) }}
-            </p>
           </div>
+
+          <p v-if="cleanupResult !== null" class="text-sm text-status-success">
+            {{
+              t("settings.logsCleanedCount", {
+                logs: cleanupResult.deleted,
+                usage: cleanupResult.usage_deleted,
+              })
+            }}
+          </p>
         </div>
 
         <AlertDialogFooter>
@@ -868,7 +906,7 @@ onUnmounted(() => {
           <Button
             variant="destructive"
             :loading="isCleaningLogs"
-            :disabled="isCleaningLogs || !cleanupDays || cleanupDays < 1"
+            :disabled="isCleaningLogs || !canConfirmCleanup"
             @click="confirmCleanupLogs"
           >
             <Trash2 data-icon="inline-start" />

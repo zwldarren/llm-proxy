@@ -8,10 +8,12 @@ from llm_proxy.config.manager import (
     resolve_logging_config,
 )
 from llm_proxy.config.settings import get_settings
-from llm_proxy.config.types import ProxyConfig
+from llm_proxy.config.types import LoggingConfig, ProxyConfig
 from llm_proxy.http.client import ProviderHTTPClientManager
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.observability.service import (
+    request_log_retention_sweep,
+    request_usage_retention_sweep,
     start_background_log_writer,
     start_background_usage_writer,
     stop_background_log_writer,
@@ -360,6 +362,46 @@ async def startup_background_services(app: FastAPI) -> None:
     sweeper = BatchRetentionSweeper(logging_config.batch_retention_days, config_manager)
     services.install_batch_retention_sweeper(sweeper)
     sweeper.start()
+
+    if config_manager is not None:
+        # The writers re-read the window on every sweep, but their next tick is
+        # up to a day away. Prune on the settings change itself, so shortening
+        # retention visibly takes effect instead of looking like it did nothing.
+        config_manager.add_reload_listener(_retention_sweep_listener(app, logging_config))
+
+
+def _retention_sweep_listener(
+    app: FastAPI, initial: LoggingConfig
+) -> Callable[[ProxyConfig], Awaitable[None]]:
+    """Build the reload listener that sweeps when a retention window changes.
+
+    The windows are compared against the last seen values, so an unrelated
+    settings save (auth, models, tracing…) does not run three delete passes it
+    has no reason to run. The writers keep their own window check as well: a
+    sweep with nothing to prune is one indexed count per log type.
+    """
+
+    def _windows(logging_config: LoggingConfig) -> tuple[int, int, int]:
+        return (
+            logging_config.retention_days,
+            logging_config.get_retention_days("audit"),
+            logging_config.batch_retention_days,
+        )
+
+    last_seen = _windows(initial)
+
+    async def _listener(config: ProxyConfig) -> None:
+        nonlocal last_seen
+        current = _windows(config.server_params.logging)
+        if current == last_seen:
+            return
+        last_seen = current
+        request_log_retention_sweep()
+        request_usage_retention_sweep()
+        if sweeper := runtime_services(app).batch_retention_sweeper():
+            sweeper.request_sweep()
+
+    return _listener
 
 
 async def _sync_circuit_breaker_config(app: FastAPI, config: ProxyConfig) -> None:

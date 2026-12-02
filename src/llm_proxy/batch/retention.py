@@ -50,6 +50,9 @@ class BatchRetentionSweeper:
         self._retention_days = retention_days
         self._config_manager = config_manager
         self._stop_event = asyncio.Event()
+        # Set by ``request_sweep`` when the window changes, so a shortened
+        # window prunes now rather than at the next six-hourly tick.
+        self._sweep_event = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
 
     def effective_retention_days(self) -> int:
@@ -87,6 +90,14 @@ class BatchRetentionSweeper:
         except Exception as exc:  # noqa: BLE001 - housekeeping, never fatal
             logger.warning(f"Batch retention: failed to reclaim freed space: {exc}")
 
+    def request_sweep(self) -> None:
+        """Run the next sweep immediately (a retention window change).
+
+        The flag is sticky, so a request made while a sweep is running is
+        honored by the following iteration.
+        """
+        self._sweep_event.set()
+
     async def _loop(self) -> None:
         await asyncio.sleep(1)
         while not self._stop_event.is_set():
@@ -94,10 +105,9 @@ class BatchRetentionSweeper:
                 await self.sweep()
             except Exception as exc:  # noqa: BLE001 - a failed sweep retries next tick
                 logger.error(f"Batch retention sweep failed: {exc}")
-            try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=SWEEP_INTERVAL_SECONDS)
-            except TimeoutError:
-                continue
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self._sweep_event.wait(), timeout=SWEEP_INTERVAL_SECONDS)
+            self._sweep_event.clear()
 
     def start(self) -> None:
         if self._task is not None:

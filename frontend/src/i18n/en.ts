@@ -1097,15 +1097,21 @@ export default {
     sensitiveKeysPlaceholder: "e.g. x-api-token, session_id",
     inheritPlaceholder: "Inherit",
     cleanOldLogs: "Manual Cleanup",
-    cleanOldLogsDescription: "Delete logs older than a specified number of days.",
+    cleanOldLogsDescription:
+      "Delete request logs and usage records older than a specified number of days, or erase all history.",
     cleanupLogs: "Cleanup Logs",
     cleanupLogsTitle: "Delete Old Logs",
     cleanupLogsDescription:
-      "This will permanently delete logs older than the specified number of days.",
+      "This permanently deletes request logs and usage records older than the specified number of days.",
+    deleteAllLogs: "Delete all history",
+    deleteAllLogsDescription:
+      "Ignore the age threshold and delete every request log and usage record, including today's. Budget spend history is erased too.",
+    deleteAllLogsWarning:
+      "This permanently deletes every request log and usage record, including today's.",
     deleteLogsOlderThan: "Delete logs older than",
     confirmCleanup: "Delete Logs",
     logsCleaned: "Logs cleaned successfully",
-    logsCleanedCount: "{count} log(s) deleted",
+    logsCleanedCount: "{logs} log row(s) and {usage} usage record(s) deleted",
     logsCleanupFailed: "Failed to cleanup logs",
     // Pricing sync
     pricingDescription:

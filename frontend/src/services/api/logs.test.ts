@@ -4,7 +4,7 @@ vi.mock("../http", () => {
   return {
     http: {
       get: vi.fn(() => Promise.resolve({ items: [], total: 0, page: 1, page_size: 50 })),
-      delete: vi.fn(() => Promise.resolve({ deleted: 0 })),
+      delete: vi.fn(() => Promise.resolve({ deleted: 0, usage_deleted: 0 })),
     },
   };
 });
@@ -134,5 +134,14 @@ describe("logsApi", () => {
     const parsed = parseUrl(url);
     expect(parsed.pathname).toBe("/api/logs/cleanup");
     expect(parsed.searchParams.get("older_than_days")).toBe("30");
+  });
+
+  it("deleteAllLogs asks for every row, including today's", async () => {
+    await logsApi.deleteAllLogs();
+
+    const parsed = parseUrl(getLastCallUrl(http.delete as Mock));
+    expect(parsed.pathname).toBe("/api/logs/cleanup");
+    expect(parsed.searchParams.get("delete_all")).toBe("true");
+    expect(parsed.searchParams.has("older_than_days")).toBe(false);
   });
 });

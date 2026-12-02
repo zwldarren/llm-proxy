@@ -12,6 +12,13 @@ import { http } from "../http";
 const BASE_URL = "/api/logs";
 
 /**
+ * Rows removed by the cleanup endpoint. Request logs and usage records share
+ * one retention window, so the endpoint prunes them together and reports each
+ * count; `usage_deleted` is also the spend history a purge resets.
+ */
+export type CleanupResult = { deleted: number; usage_deleted: number };
+
+/**
  * Log types a spend aggregate spans. Keep in sync with the backend's canonical
  * `BILLABLE_SPEND_LOG_TYPES` (database/repositories/usage_repository.py): the
  * dashboard's totals must deduct the same spend budgets do. `endpoint` is the
@@ -87,7 +94,11 @@ export const logsApi = {
   },
 
   deleteOldLogs: (days: number) =>
-    http.delete<{ deleted: number }>(`${BASE_URL}/cleanup?older_than_days=${days}`),
+    http.delete<CleanupResult>(`${BASE_URL}/cleanup?older_than_days=${days}`),
+
+  // Delete every row, including today's: the escape hatch for history written
+  // before a settings change (retention cannot reach anything inside its window).
+  deleteAllLogs: () => http.delete<CleanupResult>(`${BASE_URL}/cleanup?delete_all=true`),
 
   getUsageStats: (filter: UsageStatsFilter = {}) => {
     const params = new URLSearchParams();

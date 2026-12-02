@@ -59,9 +59,11 @@ Configured in [Settings → Log Management](settings.md#log-management):
   and MCP/tool arguments (`***` for values ≤ 8 chars; first 3 and last 4 chars for
   longer values). Add custom field names via **Extra Sensitive Keys**. Admin audit
   payloads are always masked.
-- **Log Retention Period** (default 30 days; `0` = forever): daily cleanup deletes
-  expired logs and usage records. Audit retention and **Batch Retention Period**
-  (default 30 days) can be configured separately.
+- **Log Retention Period** (default 30 days; `0` = forever): deletes expired logs and
+  usage records. The sweep runs at startup and daily, and changing the window sweeps
+  immediately. Manual **Cleanup Logs** prunes the same two tables by age, and **Delete
+  all history** wipes them regardless of age. Audit retention and **Batch Retention
+  Period** (default 30 days) can be configured separately.
 
 ### Rejected requests
 
