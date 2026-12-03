@@ -8,6 +8,12 @@ import type {
   KeepaliveConfig,
   LoggingConfig,
   McpSecurityPolicyConfig,
+  ModelBatchDeleteRequest,
+  ModelBatchDeleteResponse,
+  ModelBatchImportRequest,
+  ModelBatchImportResponse,
+  ModelBatchUpdateRequest,
+  ModelBatchUpdateResponse,
   ModelCreate,
   ModelRead,
   ModelUpdate,
@@ -85,6 +91,12 @@ export const configApi = {
     http.put<ModelRead>(`${BASE_URL}/models/${encodeURIComponent(name)}`, data),
   deleteModel: (name: string) =>
     http.delete<{ message: string }>(`${BASE_URL}/models/${encodeURIComponent(name)}`),
+  batchImportModels: (data: ModelBatchImportRequest) =>
+    http.post<ModelBatchImportResponse>(`${BASE_URL}/models/batch-import`, data),
+  batchUpdateModels: (data: ModelBatchUpdateRequest) =>
+    http.post<ModelBatchUpdateResponse>(`${BASE_URL}/models/batch-update`, data),
+  batchDeleteModels: (data: ModelBatchDeleteRequest) =>
+    http.post<ModelBatchDeleteResponse>(`${BASE_URL}/models/batch-delete`, data),
 
   // Logging Config
   getLoggingConfig: () => http.get<LoggingConfig>(`${BASE_URL}/server/logging`),

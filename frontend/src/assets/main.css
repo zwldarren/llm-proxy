@@ -1013,7 +1013,7 @@
   }
 
   .table-sticky-actions thead > tr > :last-child,
-  .table-sticky-actions tbody > tr > :last-child {
+  .table-sticky-actions tbody > tr:not([data-group-header]) > :last-child {
     @apply sticky right-0;
     box-shadow: -1px 0 0 hsl(var(--border));
   }
@@ -1023,11 +1023,11 @@
     z-index: 20;
   }
 
-  .table-sticky-actions tbody > tr > :last-child {
+  .table-sticky-actions tbody > tr:not([data-group-header]) > :last-child {
     @apply bg-background;
   }
 
-  .table-sticky-actions tbody > tr:hover > :last-child {
+  .table-sticky-actions tbody > tr:not([data-group-header]):hover > :last-child {
     @apply bg-muted/50;
   }
 

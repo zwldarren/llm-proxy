@@ -922,3 +922,157 @@ class OpenAIModelList(BaseModel):
     object: str = "list"
 
     data: list[OpenAIModel]
+
+
+class ModelBatchFailure(BaseModel):
+    """Per-model error reported by a batch model operation."""
+
+    name: str
+    reason: str
+
+
+class ModelBatchImportItem(BaseModel):
+    """One model entry to import from an upstream provider."""
+
+    name: str = Field(..., min_length=1, max_length=100, description="Proxy-facing model name")
+    provider_model_name: str = Field(
+        ..., min_length=1, description="Upstream model identifier sent to the provider"
+    )
+    priority: int | None = Field(
+        None, ge=0, description="Priority override for this imported provider mapping"
+    )
+    weight: float | None = Field(
+        None, ge=0, description="Weight override for this imported provider mapping"
+    )
+    description: str | None = None
+    context_length: int | None = Field(None, ge=0)
+    input_cost_per_1m: float | None = Field(None, ge=0)
+    output_cost_per_1m: float | None = Field(None, ge=0)
+    cached_read_cost_per_1m: float | None = Field(None, ge=0)
+    supports_images: bool | None = None
+    supports_image_generation: bool | None = None
+    supports_embedding: bool | None = None
+    supports_tts: bool | None = None
+    supports_stt: bool | None = None
+    reasoning: bool | None = None
+    tool_call: bool | None = None
+    structured_output: bool | None = None
+
+    @field_validator("name", "provider_model_name", mode="before")
+    @classmethod
+    def strip_names(cls, v: object) -> object:
+        return v.strip() if isinstance(v, str) else v
+
+
+class ModelBatchImportRequest(BaseModel):
+    """Bulk import request for adding multiple models from one upstream provider."""
+
+    provider_name: str = Field(..., min_length=1, description="Configured provider name")
+    conflict_strategy: Literal["skip", "attach_provider"] = Field(
+        default="skip",
+        description=(
+            "Behavior when a model with the same name already exists: "
+            "'skip' leaves it unchanged; 'attach_provider' adds this provider "
+            "mapping if the model does not already route to this provider."
+        ),
+    )
+    default_priority: int = Field(default=0, ge=0)
+    default_weight: float = Field(default=1.0, ge=0)
+    models: list[ModelBatchImportItem] = Field(..., min_length=1, max_length=1000)
+
+
+class ModelBatchImportResponse(BaseModel):
+    """Summary returned after a bulk model import."""
+
+    created_count: int = 0
+    attached_count: int = 0
+    skipped_count: int = 0
+    failed_count: int = 0
+    created: list[str] = Field(default_factory=list)
+    attached: list[str] = Field(default_factory=list)
+    skipped: list[str] = Field(default_factory=list)
+    failed: list[ModelBatchFailure] = Field(default_factory=list)
+
+
+class ModelBatchProviderOperation(BaseModel):
+    """Provider mapping mutation applied across a batch of models."""
+
+    action: Literal["add", "remove", "update_priority"]
+    provider_name: str = Field(..., min_length=1)
+    provider_model_name_template: str | None = Field(
+        None,
+        description=(
+            "Template for provider_model_name when action='add'; '{name}' expands "
+            "to the proxy model name (defaults to '{name}')."
+        ),
+    )
+    priority: int | None = Field(None, ge=0)
+    weight: float | None = Field(None, ge=0)
+
+
+class ModelBatchUpdateRequest(BaseModel):
+    """Partial update applied to multiple models in one transaction.
+
+    Only fields explicitly passed in the JSON payload (``model_fields_set``)
+    are modified; omitted fields stay untouched.
+    """
+
+    names: list[str] = Field(..., min_length=1, max_length=1000)
+    provider_operation: ModelBatchProviderOperation | None = None
+    # Policy & routing
+    timeout: float | None = Field(None, ge=0)
+    max_retries: int | None = Field(None, ge=0)
+    auto_eligible: bool | None = None
+    quality_tier: str | None = None
+    routing_assignments: list[str] | None = None
+    # Metadata
+    status: ModelStatus | None = None
+    family: str | None = None
+    # Proxy-bound capabilities
+    supports_images: bool | None = None
+    supports_image_generation: bool | None = None
+    supports_tts: bool | None = None
+    supports_stt: bool | None = None
+    supports_embedding: bool | None = None
+    supports_rerank: bool | None = None
+    supports_realtime: bool | None = None
+    supports_systemone: bool | None = None
+    # Informational capabilities
+    attachment: bool | None = None
+    reasoning: bool | None = None
+    tool_call: bool | None = None
+    structured_output: bool | None = None
+    temperature: bool | None = None
+    experimental: bool | None = None
+    open_weights: bool | None = None
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def normalize_status(cls, v: object) -> str | None:
+        return normalize_model_status(v)
+
+
+class ModelBatchUpdateResponse(BaseModel):
+    """Summary returned after a bulk model update."""
+
+    updated_count: int = 0
+    skipped_count: int = 0
+    failed_count: int = 0
+    updated: list[str] = Field(default_factory=list)
+    skipped: list[str] = Field(default_factory=list)
+    failed: list[ModelBatchFailure] = Field(default_factory=list)
+
+
+class ModelBatchDeleteRequest(BaseModel):
+    """Request body for deleting multiple models in one transaction."""
+
+    names: list[str] = Field(..., min_length=1, max_length=1000)
+
+
+class ModelBatchDeleteResponse(BaseModel):
+    """Summary returned after a bulk model delete."""
+
+    deleted_count: int = 0
+    not_found_count: int = 0
+    deleted: list[str] = Field(default_factory=list)
+    not_found: list[str] = Field(default_factory=list)

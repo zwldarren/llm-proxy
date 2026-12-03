@@ -17,6 +17,13 @@ from llm_proxy.api.routers.config.helpers import (
     get_config_repository,
 )
 from llm_proxy.api.schemas.models import (
+    ModelBatchDeleteRequest,
+    ModelBatchDeleteResponse,
+    ModelBatchFailure,
+    ModelBatchImportRequest,
+    ModelBatchImportResponse,
+    ModelBatchUpdateRequest,
+    ModelBatchUpdateResponse,
     ModelCreate,
     ModelProviderMapping,
     ModelRead,
@@ -26,6 +33,7 @@ from llm_proxy.api.schemas.models import (
 from llm_proxy.core.exceptions import ConflictError, NotFoundError, ValidationError
 from llm_proxy.core.request_facts import get_request_identity
 from llm_proxy.database import UserRepository
+from llm_proxy.database.tables import ModelProviderRecord
 from llm_proxy.observability.logger import get_logger
 
 logger = get_logger(__name__)
@@ -188,6 +196,39 @@ def _build_providers_list(
     ]
 
 
+_BATCH_NON_NULLABLE_BOOL_FIELDS: frozenset[str] = frozenset(
+    {
+        "auto_eligible",
+        "supports_images",
+        "supports_image_generation",
+        "supports_tts",
+        "supports_stt",
+        "supports_embedding",
+        "supports_rerank",
+        "supports_realtime",
+        "supports_systemone",
+        "attachment",
+        "reasoning",
+        "tool_call",
+        "structured_output",
+        "temperature",
+        "experimental",
+        "open_weights",
+    }
+)
+
+_BATCH_NULLABLE_SCALAR_FIELDS: frozenset[str] = frozenset(
+    {
+        "timeout",
+        "max_retries",
+        "quality_tier",
+        "routing_assignments",
+        "status",
+        "family",
+    }
+)
+
+
 @router.get("", response_model=list[ModelRead])
 async def list_models(
     request: Request,
@@ -197,6 +238,284 @@ async def list_models(
     repo = get_config_repository(session)
     models = await repo.get_all_models()
     return [model_record_to_read(m) for m in models]
+
+
+@router.post("/batch-import", response_model=ModelBatchImportResponse)
+async def batch_import_models(
+    body: ModelBatchImportRequest,
+    request: Request,
+    session: AsyncSession = get_async_session_dep,
+) -> ModelBatchImportResponse:
+    """Import multiple models from a single upstream provider in one transaction."""
+    repo = get_config_repository(session)
+    provider = await repo.get_provider(body.provider_name, decrypt=False)
+    if not provider:
+        raise NotFoundError(message=f"Provider '{body.provider_name}' not found")
+
+    existing_models = {m.name: m for m in await repo.get_all_models()}
+
+    created: list[str] = []
+    attached: list[str] = []
+    skipped: list[str] = []
+    failed: list[ModelBatchFailure] = []
+    seen_names: set[str] = set()
+
+    for item in body.models:
+        if item.name in seen_names:
+            skipped.append(item.name)
+            continue
+        seen_names.add(item.name)
+
+        priority = item.priority if item.priority is not None else body.default_priority
+        weight = item.weight if item.weight is not None else body.default_weight
+
+        existing = existing_models.get(item.name)
+        if existing is not None:
+            if body.conflict_strategy == "skip":
+                skipped.append(item.name)
+                continue
+
+            already_mapped = any(
+                m.provider_id == provider.id for m in (existing.provider_mappings or [])
+            )
+            if already_mapped:
+                skipped.append(item.name)
+                continue
+
+            mapping = ModelProviderRecord(
+                model_id=existing.id,
+                provider_id=provider.id,
+                priority=priority,
+                weight=weight,
+                provider_model_name=item.provider_model_name,
+                input_cost_per_1m=item.input_cost_per_1m,
+                output_cost_per_1m=item.output_cost_per_1m,
+                cached_read_cost_per_1m=item.cached_read_cost_per_1m,
+            )
+            session.add(mapping)
+            attached.append(item.name)
+            continue
+
+        provider_mapping: dict[str, Any] = {
+            "provider_name": body.provider_name,
+            "provider_model_name": item.provider_model_name,
+            "priority": priority,
+            "weight": weight,
+            "input_cost_per_1m": item.input_cost_per_1m,
+            "output_cost_per_1m": item.output_cost_per_1m,
+            "cached_read_cost_per_1m": item.cached_read_cost_per_1m,
+        }
+        model_kwargs: dict[str, Any] = {}
+        if item.description is not None:
+            model_kwargs["description"] = item.description
+        if item.context_length is not None:
+            model_kwargs["context_length"] = item.context_length
+        for bool_field in (
+            "supports_images",
+            "supports_image_generation",
+            "supports_embedding",
+            "supports_tts",
+            "supports_stt",
+            "reasoning",
+            "tool_call",
+            "structured_output",
+        ):
+            val = getattr(item, bool_field)
+            if val is not None:
+                model_kwargs[bool_field] = val
+
+        try:
+            created_model = await repo.create_model(
+                name=item.name,
+                providers=[provider_mapping],
+                **model_kwargs,
+            )
+            if not created_model:
+                failed.append(
+                    ModelBatchFailure(name=item.name, reason="Failed to create model mapping")
+                )
+                continue
+            existing_models[item.name] = created_model
+            created.append(item.name)
+        except Exception as exc:
+            logger.warning(f"Batch import failed for model '{item.name}': {exc}")
+            failed.append(ModelBatchFailure(name=item.name, reason=str(exc)))
+
+    if created or attached:
+        await session.flush()
+        await commit_and_reload(session, request)
+
+    return ModelBatchImportResponse(
+        created_count=len(created),
+        attached_count=len(attached),
+        skipped_count=len(skipped),
+        failed_count=len(failed),
+        created=created,
+        attached=attached,
+        skipped=skipped,
+        failed=failed,
+    )
+
+
+@router.post("/batch-update", response_model=ModelBatchUpdateResponse)
+async def batch_update_models(
+    body: ModelBatchUpdateRequest,
+    request: Request,
+    session: AsyncSession = get_async_session_dep,
+) -> ModelBatchUpdateResponse:
+    """Apply partial field updates and/or a provider mapping mutation to multiple models."""
+    repo = get_config_repository(session)
+
+    raw_updates = body.model_dump(exclude_unset=True)
+    raw_updates.pop("names", None)
+    raw_updates.pop("provider_operation", None)
+
+    scalar_updates: dict[str, Any] = {}
+    for field, value in raw_updates.items():
+        if field in _BATCH_NON_NULLABLE_BOOL_FIELDS:
+            if value is not None:
+                scalar_updates[field] = value
+        elif field in _BATCH_NULLABLE_SCALAR_FIELDS:
+            if field == "family" and isinstance(value, str):
+                scalar_updates[field] = value.strip() or None
+            else:
+                scalar_updates[field] = value
+
+    provider_op = body.provider_operation
+    if not scalar_updates and provider_op is None:
+        raise ValidationError(
+            message="At least one update field or provider operation must be specified"
+        )
+
+    target_provider = None
+    if provider_op is not None:
+        if provider_op.action == "update_priority" and (
+            provider_op.priority is None and provider_op.weight is None
+        ):
+            raise ValidationError(
+                message="priority or weight is required for update_priority action"
+            )
+        if provider_op.action == "add":
+            target_provider = await repo.get_provider(provider_op.provider_name, decrypt=False)
+            if not target_provider:
+                raise NotFoundError(message=f"Provider '{provider_op.provider_name}' not found")
+
+    updated: list[str] = []
+    skipped: list[str] = []
+    failed: list[ModelBatchFailure] = []
+    seen_names: set[str] = set()
+
+    for name in body.names:
+        if name in seen_names:
+            continue
+        seen_names.add(name)
+
+        model = await repo.get_model_with_provider(name)
+        if not model:
+            failed.append(ModelBatchFailure(name=name, reason="Model not found"))
+            continue
+
+        mutated = False
+        if provider_op is not None:
+            mappings = list(model.provider_mappings or [])
+            matching = [
+                m for m in mappings if m.provider and m.provider.name == provider_op.provider_name
+            ]
+            if provider_op.action == "add":
+                assert target_provider is not None
+                if not matching:
+                    template = (provider_op.provider_model_name_template or "{name}").strip()
+                    upstream_name = (
+                        template.replace("{name}", model.name) if template else model.name
+                    )
+                    new_mapping = ModelProviderRecord(
+                        model_id=model.id,
+                        provider_id=target_provider.id,
+                        priority=provider_op.priority if provider_op.priority is not None else 0,
+                        weight=provider_op.weight if provider_op.weight is not None else 1.0,
+                        provider_model_name=upstream_name,
+                    )
+                    session.add(new_mapping)
+                    mutated = True
+            elif provider_op.action == "remove":
+                if matching:
+                    if len(matching) >= len(mappings):
+                        failed.append(
+                            ModelBatchFailure(
+                                name=name,
+                                reason="Cannot remove the only remaining provider mapping",
+                            )
+                        )
+                        continue
+                    for mapping in matching:
+                        model.provider_mappings.remove(mapping)
+                        await session.delete(mapping)
+                    mutated = True
+            elif provider_op.action == "update_priority":
+                if matching:
+                    for mapping in matching:
+                        if provider_op.priority is not None:
+                            mapping.priority = provider_op.priority
+                        if provider_op.weight is not None:
+                            mapping.weight = provider_op.weight
+                    mutated = True
+
+        for field, value in scalar_updates.items():
+            setattr(model, field, value)
+            mutated = True
+
+        if mutated:
+            updated.append(name)
+        else:
+            skipped.append(name)
+
+    if updated:
+        await session.flush()
+        await commit_and_reload(session, request)
+
+    return ModelBatchUpdateResponse(
+        updated_count=len(updated),
+        skipped_count=len(skipped),
+        failed_count=len(failed),
+        updated=updated,
+        skipped=skipped,
+        failed=failed,
+    )
+
+
+@router.post("/batch-delete", response_model=ModelBatchDeleteResponse)
+async def batch_delete_models(
+    body: ModelBatchDeleteRequest,
+    request: Request,
+    session: AsyncSession = get_async_session_dep,
+) -> ModelBatchDeleteResponse:
+    """Delete multiple models in one transaction."""
+    repo = get_config_repository(session)
+
+    deleted: list[str] = []
+    not_found: list[str] = []
+    seen_names: set[str] = set()
+
+    for name in body.names:
+        if name in seen_names:
+            continue
+        seen_names.add(name)
+
+        if await repo.delete_model(name):
+            deleted.append(name)
+        else:
+            not_found.append(name)
+
+    if deleted:
+        await session.flush()
+        await commit_and_reload(session, request)
+
+    return ModelBatchDeleteResponse(
+        deleted_count=len(deleted),
+        not_found_count=len(not_found),
+        deleted=deleted,
+        not_found=not_found,
+    )
 
 
 @router.get("/{name:path}", response_model=ModelRead)

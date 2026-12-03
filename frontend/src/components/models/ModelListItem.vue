@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Check, Edit, Trash2 } from "@lucide/vue";
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import CapabilityIcons from "@/components/plaza/CapabilityIcons.vue";
 import { CAPABILITY_ORDER } from "@/components/plaza/capabilities";
@@ -9,6 +9,7 @@ import ModelIcon from "@/components/models/ModelIcon.vue";
 import ModelProviderList from "@/components/models/ModelProviderList.vue";
 import ModelStatusChip from "@/components/models/ModelStatusChip.vue";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import ModelPricingCell from "@/components/models/ModelPricingCell.vue";
 import { formatContextLength } from "@/utils/format";
@@ -18,19 +19,31 @@ import type { ModelRead } from "@/types/schemas";
 interface Props {
   model: ModelRead;
   isLoading?: boolean;
+  selectable?: boolean;
+  selected?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   isLoading: false,
+  selectable: false,
+  selected: false,
 });
 
 const emit = defineEmits<{
   edit: [];
   delete: [];
   filterProvider: [provider: string];
+  toggleSelect: [shiftKey: boolean];
 }>();
 
 const { t } = useI18n();
+const pendingShift = ref(false);
+
+function handleCheckboxChange() {
+  const shift = pendingShift.value;
+  pendingShift.value = false;
+  emit("toggleSelect", shift);
+}
 
 const providers = computed(() => props.model.providers ?? []);
 const hasRoutingInfo = computed(() => Boolean(props.model.auto_eligible));
@@ -44,8 +57,23 @@ const capabilities = computed(() =>
 </script>
 
 <template>
-  <article class="group border-b border-border transition-colors duration-150 hover:bg-muted/50">
+  <article
+    class="group border-b border-border transition-colors duration-150"
+    :class="selected ? 'bg-primary/[0.06] hover:bg-primary/[0.09]' : 'hover:bg-muted/50'"
+  >
     <div class="flex items-center gap-3 px-4 py-2.5 sm:px-6">
+      <div
+        v-if="selectable"
+        class="flex shrink-0 items-center"
+        @pointerdown="pendingShift = $event.shiftKey"
+        @click.stop
+      >
+        <Checkbox
+          :model-value="selected"
+          :aria-label="t('models.batch.selectModel', { name: model.name })"
+          @update:model-value="handleCheckboxChange"
+        />
+      </div>
       <ModelIcon
         :name="model.name"
         :provider="model.providers?.[0]?.provider_name"

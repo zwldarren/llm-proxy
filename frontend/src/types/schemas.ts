@@ -326,6 +326,109 @@ export type ModelCapability =
   | "open_weights"
   | "experimental";
 
+export interface ModelBatchFailure {
+  name: string;
+  reason: string;
+}
+
+export type ModelBatchImportConflictStrategy = "skip" | "attach_provider";
+
+export interface ModelBatchImportItem {
+  name: string;
+  provider_model_name: string;
+  priority?: number | null;
+  weight?: number | null;
+  description?: string | null;
+  context_length?: number | null;
+  input_cost_per_1m?: number | null;
+  output_cost_per_1m?: number | null;
+  cached_read_cost_per_1m?: number | null;
+  supports_images?: boolean | null;
+  supports_image_generation?: boolean | null;
+  supports_embedding?: boolean | null;
+  supports_tts?: boolean | null;
+  supports_stt?: boolean | null;
+  reasoning?: boolean | null;
+  tool_call?: boolean | null;
+  structured_output?: boolean | null;
+}
+
+export interface ModelBatchImportRequest {
+  provider_name: string;
+  conflict_strategy?: ModelBatchImportConflictStrategy;
+  default_priority?: number;
+  default_weight?: number;
+  models: ModelBatchImportItem[];
+}
+
+export interface ModelBatchImportResponse {
+  created_count: number;
+  attached_count: number;
+  skipped_count: number;
+  failed_count: number;
+  created: string[];
+  attached: string[];
+  skipped: string[];
+  failed: ModelBatchFailure[];
+}
+
+export type ModelBatchProviderAction = "add" | "remove" | "update_priority";
+
+export interface ModelBatchProviderOperation {
+  action: ModelBatchProviderAction;
+  provider_name: string;
+  provider_model_name_template?: string | null;
+  priority?: number | null;
+  weight?: number | null;
+}
+
+export interface ModelBatchUpdateRequest {
+  names: string[];
+  provider_operation?: ModelBatchProviderOperation | null;
+  timeout?: number | null;
+  max_retries?: number | null;
+  auto_eligible?: boolean | null;
+  quality_tier?: string | null;
+  routing_assignments?: string[] | null;
+  status?: ModelStatus | null;
+  family?: string | null;
+  supports_images?: boolean | null;
+  supports_image_generation?: boolean | null;
+  supports_tts?: boolean | null;
+  supports_stt?: boolean | null;
+  supports_embedding?: boolean | null;
+  supports_rerank?: boolean | null;
+  supports_realtime?: boolean | null;
+  supports_systemone?: boolean | null;
+  attachment?: boolean | null;
+  reasoning?: boolean | null;
+  tool_call?: boolean | null;
+  structured_output?: boolean | null;
+  temperature?: boolean | null;
+  experimental?: boolean | null;
+  open_weights?: boolean | null;
+}
+
+export interface ModelBatchUpdateResponse {
+  updated_count: number;
+  skipped_count: number;
+  failed_count: number;
+  updated: string[];
+  skipped: string[];
+  failed: ModelBatchFailure[];
+}
+
+export interface ModelBatchDeleteRequest {
+  names: string[];
+}
+
+export interface ModelBatchDeleteResponse {
+  deleted_count: number;
+  not_found_count: number;
+  deleted: string[];
+  not_found: string[];
+}
+
 /** Display-oriented model entry for the public model catalog (model plaza). */
 export interface ModelCatalogEntry {
   name: string;
