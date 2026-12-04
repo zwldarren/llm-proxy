@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.6.2](https://github.com/zwldarren/llm-proxy/compare/v0.6.1...v0.6.2) (2026-12-04)
+
+
+### Features
+
+* **models:** added batch import, edit and delete for models ([792f4ff](https://github.com/zwldarren/llm-proxy/commit/792f4ff9b0c979aa53213f81d6387c975b152a5c))
+* **providers:** added the openai-chatgpt OAuth provider end to end ([1d35ecf](https://github.com/zwldarren/llm-proxy/commit/1d35ecfb17c643a6e92e4fe0ae5c7841dd805823))
+* **ui:** rebuild the console as Flight-Plate Telemetry ([e9a2767](https://github.com/zwldarren/llm-proxy/commit/e9a276753c10b13594549292ea6b7a4721d3ffc1))
+* **usage:** walk a fresh install to its first request ([2644603](https://github.com/zwldarren/llm-proxy/commit/26446031a0193ab46d34e33a232b25e713ba7dd1))
+
+
+### Bug Fixes
+
+* **logs:** name audit events from the backend's classification ([c6bd097](https://github.com/zwldarren/llm-proxy/commit/c6bd097605adb5440a65340eeeb193caf4db14d9))
+* **models:** read a stored status outside the vocabulary as unset ([2a10605](https://github.com/zwldarren/llm-proxy/commit/2a106051ac3c7a7ea287c1363a0e58a1aa2ea533))
+* **observability:** keep masked headers on rejected and audit rows ([db2a8fd](https://github.com/zwldarren/llm-proxy/commit/db2a8fddc3d892530c4d35088b39525150c391e9))
+* **observability:** prune usage in manual cleanup and sweep on window change ([e5c37d2](https://github.com/zwldarren/llm-proxy/commit/e5c37d28d8e0add2d6a365f9f062c56fef796bc6))
+* **providers:** harden the openai-chatgpt OAuth flow ([bc11459](https://github.com/zwldarren/llm-proxy/commit/bc11459ba4fb0cef89b32d48fc0c3d0bae22a786))
+* **ui:** label form fields, name dialogs, group the long panels ([d3ab7d1](https://github.com/zwldarren/llm-proxy/commit/d3ab7d1e6acde0050253048647ef89b7e45b9b7d))
+* **ui:** stop offering actions that need models or providers ([2943a7b](https://github.com/zwldarren/llm-proxy/commit/2943a7bc88f1b8db5d2c22448337ccfe85317539))
+* **usage:** bucket daily and hourly usage in UTC ([a8cb9cc](https://github.com/zwldarren/llm-proxy/commit/a8cb9cc594b3a09caa5cd5c46499aa034fdb0080))
+
+
+### Performance Improvements
+
+* **database:** give background writers their own connection pool ([562e410](https://github.com/zwldarren/llm-proxy/commit/562e410a40886d2e6ac62d7ab969ad3a7e946a34))
+* **processing:** reuse per-request lookups on the saturation path ([4217a6f](https://github.com/zwldarren/llm-proxy/commit/4217a6f53e1e4f2668be4fe7e1c92f2fe4614848))
+
+
+### Documentation
+
+* publish the gateway benchmark and link it from the README ([e35161b](https://github.com/zwldarren/llm-proxy/commit/e35161b961e8f27f5d646490d8297434194b6407))
+* rewrite the README around a logo header and capability table ([efba9f7](https://github.com/zwldarren/llm-proxy/commit/efba9f7aecc7bcd90256bc4bcf765d4b8c73075f))
+* tighten the site prose and correct stale details ([32ce3f4](https://github.com/zwldarren/llm-proxy/commit/32ce3f4cd2fa60ca2dba3f95f9e89d5725274f4e))
+
 ## [0.6.1](https://github.com/zwldarren/llm-proxy/compare/v0.6.0...v0.6.1) (2026-11-23)
 
 
