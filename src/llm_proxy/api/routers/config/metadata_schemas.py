@@ -1,6 +1,8 @@
 """Pydantic schemas for model metadata/capability sync from models.dev API."""
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from llm_proxy.api.schemas.models import ModelStatus, normalize_model_status
 
 
 class ModelMetadataOption(BaseModel):
@@ -20,7 +22,7 @@ class ModelMetadataOption(BaseModel):
     structured_output: bool | None = Field(None, description="Supports structured output")
     temperature: bool | None = Field(None, description="Supports temperature control")
     open_weights: bool | None = Field(None, description="Open weights model")
-    status: str | None = Field(None, description="models.dev status: 'beta' | 'deprecated'")
+    status: ModelStatus | None = Field(None, description="models.dev status: 'beta' | 'deprecated'")
     family: str | None = Field(None, description="Model family (e.g. 'claude-sonnet')")
     knowledge: str | None = Field(None, description="Knowledge cutoff date")
     release_date: str | None = Field(None, description="Release date")
@@ -80,7 +82,7 @@ class MetadataUpdateItem(BaseModel):
     structured_output: bool | None = Field(None, description="Supports structured output")
     temperature: bool | None = Field(None, description="Supports temperature control")
     open_weights: bool | None = Field(None, description="Open weights model")
-    status: str | None = Field(None, description="models.dev status: 'beta' | 'deprecated'")
+    status: ModelStatus | None = Field(None, description="models.dev status: 'beta' | 'deprecated'")
     family: str | None = Field(None, description="Model family")
     knowledge: str | None = Field(None, description="Knowledge cutoff date")
     release_date: str | None = Field(None, description="Release date")
@@ -88,6 +90,12 @@ class MetadataUpdateItem(BaseModel):
     max_output_tokens: int | None = Field(
         None, ge=0, description="Maximum output tokens in a single response"
     )
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def normalize_status(cls, v: object) -> str | None:
+        """Reject a status outside the vocabulary rather than store it."""
+        return normalize_model_status(v)
 
 
 class ApplyMetadataRequest(BaseModel):

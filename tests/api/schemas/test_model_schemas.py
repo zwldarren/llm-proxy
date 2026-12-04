@@ -8,6 +8,7 @@ from llm_proxy.api.schemas.models import (
     ModelProviderMapping,
     ModelRead,
     ModelUpdate,
+    read_model_status,
 )
 
 
@@ -25,6 +26,22 @@ def test_model_update_normalizes_status() -> None:
 def test_model_create_rejects_unknown_status() -> None:
     with pytest.raises(ValidationError, match="status must be 'beta' or 'deprecated'"):
         ModelCreate(name="m", providers=[], status="bogus")
+
+
+def test_read_model_status_degrades_to_none_for_an_unknown_stored_value() -> None:
+    """A legacy out-of-vocabulary row must read as unset, not raise.
+
+    Stored 'active' (written before the vocabulary was enforced) used to turn
+    every model-listing endpoint into a 400.
+    """
+    assert read_model_status("legacy", "active") is None
+    assert read_model_status("legacy", "alpha") is None
+
+
+def test_read_model_status_still_narrows_known_values() -> None:
+    assert read_model_status("m", " Deprecated ") == "deprecated"
+    assert read_model_status("m", None) is None
+    assert read_model_status("m", "") is None
 
 
 def test_model_read_derives_capabilities() -> None:

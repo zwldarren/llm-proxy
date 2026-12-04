@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
 import pytest
+from pydantic import ValidationError
 
 from llm_proxy.api.routers.config import metadata
 from llm_proxy.api.routers.config.metadata import (
@@ -64,6 +65,17 @@ class TestEntryToOption:
         entry = _catalog_entry()
         del entry["modalities"]
         assert _entry_to_option("openai", entry).supports_images is None
+
+    def test_status_outside_the_vocabulary_is_none(self):
+        """models.dev publishes words the proxy does not model ('alpha')."""
+        assert _entry_to_option("google-vertex", _catalog_entry(status="alpha")).status is None
+        assert _entry_to_option("google-vertex", _catalog_entry(status="preview")).status is None
+
+    def test_status_is_normalized_to_the_vocabulary(self):
+        assert _entry_to_option("openai", _catalog_entry(status=" BETA ")).status == "beta"
+        assert _entry_to_option("openai", _catalog_entry(status="deprecated")).status == (
+            "deprecated"
+        )
 
     def test_non_bool_fields_without_data_are_none(self):
         entry = _catalog_entry(attachment="yes", limit={"context": "oops"})
@@ -279,6 +291,17 @@ class TestSyncModelMetadataEndpoint:
         )
 
         assert response.nodata_count == 1
+
+
+class TestMetadataUpdateItemStatus:
+    """The explicit-apply payload enforces the same vocabulary as every writer."""
+
+    def test_rejects_a_status_outside_the_vocabulary(self):
+        with pytest.raises(ValidationError, match="status must be 'beta' or 'deprecated'"):
+            MetadataUpdateItem(model_name="gpt-4o", status="alpha")
+
+    def test_normalizes_a_known_status(self):
+        assert MetadataUpdateItem(model_name="gpt-4o", status=" Beta ").status == "beta"
 
 
 class TestApplyModelMetadataEndpoint:

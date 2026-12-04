@@ -18,8 +18,11 @@ from llm_proxy.config.types.model import (
     normalize_pricing_time_windows,
     normalize_service_tier_pricing,
 )
+from llm_proxy.observability.logger import get_logger
 
 from .common import ValidatorMixin
+
+logger = get_logger(__name__)
 
 
 class PricingTier(BaseModel):
@@ -240,6 +243,27 @@ def normalize_model_status(v: object) -> ModelStatus | None:
     if value not in ("beta", "deprecated"):
         raise ValueError("status must be 'beta' or 'deprecated'")
     return value
+
+
+def read_model_status(model_name: str, v: object) -> ModelStatus | None:
+    """Read a stored model status without letting one bad row break a listing.
+
+    Every write path validates the value, but rows written before that
+    validation existed — or by an out-of-band client — can still carry a
+    vocabulary word models.dev has since dropped, such as ``'active'`` or
+    ``'alpha'``. A read path must serve whatever a row holds, so an unknown
+    value degrades to ``None`` and names the model it came from instead of
+    turning the whole listing into a 400.
+    """
+    try:
+        return normalize_model_status(v)
+    except ValueError:
+        logger.warning(
+            "Unknown model status; treating it as unset (expected 'beta' or 'deprecated')",
+            model_name=model_name,
+            status=str(v),
+        )
+        return None
 
 
 def derive_model_capabilities(model: Any) -> list[str]:

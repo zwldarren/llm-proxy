@@ -23,6 +23,11 @@ from llm_proxy.api.routers.config.metadata_schemas import (
     SyncMetadataResponse,
     SyncMetadataResult,
 )
+from llm_proxy.api.schemas.models import (
+    ModelStatus,
+    normalize_model_status,
+    read_model_status,
+)
 from llm_proxy.core.models_dev import build_model_index, fetch_models_dev_data
 from llm_proxy.database.tables import ModelRecord
 
@@ -61,6 +66,24 @@ def _coerce_str(value: Any) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _coerce_status(value: Any) -> ModelStatus | None:
+    """Keep only a status the proxy vocabulary accepts; anything else is 'no data'.
+
+    models.dev publishes lifecycle words beyond the two the proxy models —
+    ``"alpha"`` is already in its catalog — and the preview offers every
+    candidate value for an explicit apply. A word outside the vocabulary must
+    read as ``None`` here (no signal, never a diff) instead of travelling to
+    ``/models/metadata/apply`` and failing the whole request, or worse, being
+    stored by a producer that skips the schema validator.
+    """
+    if not isinstance(value, str):
+        return None
+    try:
+        return normalize_model_status(value)
+    except ValueError:
+        return None
+
+
 def _coerce_bool(value: Any) -> bool | None:
     """Pass through only genuine boolean fields; anything else is 'no data'."""
     return value if isinstance(value, bool) else None
@@ -90,7 +113,7 @@ def _entry_to_option(provider_key: str, entry: dict[str, Any]) -> ModelMetadataO
         structured_output=_coerce_bool(entry.get("structured_output")),
         temperature=_coerce_bool(entry.get("temperature")),
         open_weights=_coerce_bool(entry.get("open_weights")),
-        status=_coerce_str(entry.get("status")),
+        status=_coerce_status(entry.get("status")),
         family=_coerce_str(entry.get("family")),
         knowledge=_coerce_str(entry.get("knowledge")),
         release_date=_coerce_str(entry.get("release_date")),
@@ -122,7 +145,7 @@ def _stored_option(model: ModelRecord) -> ModelMetadataOption:
         structured_output=model.structured_output,
         temperature=model.temperature,
         open_weights=model.open_weights,
-        status=model.status,
+        status=read_model_status(model.name, model.status),
         family=model.family,
         knowledge=model.knowledge,
         release_date=model.release_date,

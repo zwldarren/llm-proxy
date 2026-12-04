@@ -201,3 +201,37 @@ async def test_catalog_filters_by_user_allowlist(tmp_path, monkeypatch):
         resp = await client.get("/api/catalog/models")
     assert resp.status_code == 200, resp.text
     assert {m["name"] for m in resp.json()} == {"gpt-4o", "gpt-4o-mini"}
+
+
+@pytest.mark.asyncio
+async def test_catalog_survives_an_unknown_stored_status(tmp_path, monkeypatch):
+    """One legacy row outside the vocabulary must not fail the whole catalog.
+
+    A status written before the vocabulary was enforced ('active') degrades to
+    no status on read; the rest of the catalog keeps its own status.
+    """
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path}/catalog_status.db")
+
+    from llm_proxy.database.connection import get_async_session_context, init_db
+    from llm_proxy.database.tables import ModelRecord
+
+    await init_db()
+
+    async with get_async_session_context() as session:
+        session.add_all(
+            [
+                ModelRecord(name="legacy-active", status="active"),
+                ModelRecord(name="retired", status="deprecated"),
+                ModelRecord(name="preview", status="beta"),
+            ]
+        )
+        await session.commit()
+
+    app = _build_test_app()
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.get("/api/catalog/models")
+
+    assert resp.status_code == 200, resp.text
+    statuses = {m["name"]: m["status"] for m in resp.json()}
+    assert statuses == {"legacy-active": None, "retired": "deprecated", "preview": "beta"}

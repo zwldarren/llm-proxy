@@ -13,7 +13,7 @@ from llm_proxy.api.routers.config.helpers import get_config_repository
 from llm_proxy.api.schemas.models import (
     ModelCatalogEntry,
     derive_model_capabilities,
-    normalize_model_status,
+    read_model_status,
 )
 from llm_proxy.core.request_facts import get_request_identity
 from llm_proxy.database import UserRepository
@@ -69,7 +69,7 @@ async def list_model_catalog(
                 context_length=model.context_length,
                 max_output_tokens=model.max_output_tokens,
                 capabilities=derive_model_capabilities(model),
-                status=normalize_model_status(model.status),
+                status=read_model_status(model.name, model.status),
                 family=model.family,
                 knowledge=model.knowledge,
                 release_date=model.release_date,

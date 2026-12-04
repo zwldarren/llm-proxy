@@ -28,7 +28,7 @@ from llm_proxy.api.schemas.models import (
     ModelProviderMapping,
     ModelRead,
     ModelUpdate,
-    normalize_model_status,
+    read_model_status,
 )
 from llm_proxy.core.exceptions import ConflictError, NotFoundError, ValidationError
 from llm_proxy.core.request_facts import get_request_identity
@@ -153,7 +153,7 @@ def model_record_to_read(model) -> ModelRead:
         temperature=model.temperature,
         experimental=model.experimental,
         open_weights=model.open_weights,
-        status=normalize_model_status(model.status),
+        status=read_model_status(model.name, model.status),
         family=model.family,
         knowledge=model.knowledge,
         release_date=model.release_date,
