@@ -90,7 +90,7 @@ const statusLabel = computed(() => {
   >
     <aside
       v-if="open"
-      class="fixed right-0 top-0 bottom-0 w-80 z-40 lg:relative lg:z-auto shrink-0 border-l border-border/50 bg-card overflow-hidden will-change-transform"
+      class="fixed right-0 top-0 bottom-0 w-80 z-40 lg:relative lg:z-auto shrink-0 border-l border-border/60 bg-card overflow-hidden will-change-transform"
       :aria-label="t('playground.inspector')"
     >
       <div class="h-full flex flex-col">
@@ -98,10 +98,10 @@ const statusLabel = computed(() => {
         <div class="p-4 border-b border-border/50 lg:pt-4 pt-[calc(env(safe-area-inset-top)+1rem)]">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0">
-              <div class="icon-container p-1.5">
+              <div class="icon-container icon-container-sm shrink-0">
                 <Activity class="w-4 h-4 text-primary" />
               </div>
-              <h2 class="font-semibold text-sm font-mono truncate">
+              <h2 class="font-semibold text-sm truncate">
                 {{
                   runNumber !== undefined
                     ? t("playground.runNumber", { n: String(runNumber).padStart(2, "0") })
@@ -112,7 +112,13 @@ const statusLabel = computed(() => {
                 statusLabel
               }}</StatusBadge>
             </div>
-            <Button variant="ghost" size="icon" class="h-10 w-10 shrink-0" @click="close">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              class="shrink-0"
+              :aria-label="t('common.close')"
+              @click="close"
+            >
               <X class="w-4 h-4" />
             </Button>
           </div>

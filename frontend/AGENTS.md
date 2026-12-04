@@ -101,7 +101,9 @@ Individual hobbyists and developers building AI applications. Technical users wh
 
 ### Aesthetic Direction
 
-**Visual Tone**: Monochrome Editorial Theme - minimalist, black-first (light) / deep cool-neutral dark (dark), with subtle atmospheric gradients and fine grid patterns. Clean typography using Space Grotesk (display), Manrope (body), IBM Plex Mono (code), Noto Sans SC (CJK fallback).
+**Visual Tone**: Flight-Plate Telemetry - an aeronautical telemetry console rendered as an admin surface. Dark-first deep indigo-slate night chart with a crisp chart-ivory light mirror; translucent sticky console bars, 1px specular top edges on elevated dark panels, and one quiet cobalt/magenta horizon wash instead of grid-line backgrounds. Clean typography using Space Grotesk (display), Manrope (body), IBM Plex Mono (every number and code value), Noto Sans SC (CJK fallback).
+
+`DESIGN.md` at the repo root is the source of truth for the visual system; this file carries the tactical layer only. Token values live in `src/assets/main.css` - read them there rather than from a list here, which is how this section previously ended up describing a palette the code had already replaced.
 
 **Anti-References**:
 
@@ -127,23 +129,15 @@ Individual hobbyists and developers building AI applications. Technical users wh
 
 ### Color Palette
 
-**Brand Direction**: Monochrome Editorial - black/white with cool-neutral grays
+**Brand Direction**: Flight-Plate Telemetry - indigo-slate neutrals, cobalt for interaction, magenta reserved for fallback corridors.
 
-**Light Mode**:
+Dark mode is the primary experience (`--background` is the night chart, `--sidebar` a deeper rail); light mode is a crisp chart-ivory translation. The neutral ramp carries a 222/220 degree undertone - never a true gray (`0 0%`) mid-surface and never a warm (`hue 30-100`) neutral.
 
-- **Primary**: `hsl(220 8% 5%)` - Near black, main text and CTAs
-- **Background**: `hsl(220 3% 98.5%)` - Crisp off-white
-- **Muted**: `hsl(220 4% 94%)` - Subtle backgrounds, borders
-- **Action colors** (subtle tinting): violet, blue, amber, rose - all low saturation
-
-**Dark Mode**:
-
-- **Primary**: `hsl(0 0% 98%)` - Crisp white
-- **Background**: `hsl(220 12% 4%)` - Deep cool-neutral dark
-- **Muted**: `hsl(220 9% 15%)` - Subtle backgrounds, borders
-- **Action colors** (subtle tinting): violet, blue, amber, rose - low saturation
-
-**HTTP Methods**: GET (blue), POST (violet), PUT/PATCH (amber), DELETE (rose) - all subtle
+- **Interaction**: `--primary` (cobalt) is fills, borders, rings and icons. Small cobalt **text** reads `--primary-ink`, because `--primary` alone does not clear AA as 14px copy. Selection is one recipe - `border-primary/45 bg-primary/15` with the label in `--foreground` (`SELECTED_CLASS` in `src/lib/controlMetric.ts`).
+- **Corridor**: `--corridor-magenta` marks fallback corridors and route handoffs only. It must not encode a status, a chart slot or an HTTP method.
+- **Action tints** (low saturation, differentiation only): `--action-violet`, `--action-blue`, `--action-amber`, `--action-teal`. There is no rose: it was retired.
+- **Status tints**: `--status-success/-warning/-error/-unknown`, always a `/15` tint with the token as text and a `/25-30` border, and always carrying a text label - color is redundant.
+- **HTTP Methods**: `--http-get`, `--http-post`, `--http-put`, `--http-delete` - each method reads its own token, not the action tints.
 
 ### Accessibility
 

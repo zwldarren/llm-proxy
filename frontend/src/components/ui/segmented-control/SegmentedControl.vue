@@ -8,7 +8,7 @@ const props = withDefaults(
   defineProps<{
     class?: HTMLAttributes["class"];
     variant?: SegmentedControlVariants["variant"];
-    size?: "sm" | "md" | "icon";
+    size?: "sm" | "md" | "icon" | "toolbar";
     fill?: boolean;
     /**
      * `toggle` is a mutually-exclusive choice (radiogroup semantics, roving

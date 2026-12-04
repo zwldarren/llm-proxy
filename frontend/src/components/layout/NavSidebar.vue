@@ -71,6 +71,13 @@ const systemStore = useSystemStore();
 const { openCommandPalette } = useCommandPalette();
 const navigationEl = ref<HTMLElement | null>(null);
 
+const shortVersion = computed(() => {
+  const raw = systemStore.info?.version;
+  if (!raw) return "";
+  const match = raw.match(/^\d+\.\d+\.\d+/);
+  return match ? `v${match[0]}` : `v${raw}`;
+});
+
 const userInitials = computed(() => {
   if (!authStore.username) return "U";
   return authStore.username.slice(0, 2).toUpperCase();
@@ -253,7 +260,7 @@ const handleVersionBadgeClick = () => {
       <button
         v-if="!isMobile"
         type="button"
-        class="absolute top-5 right-0 z-50 hidden size-6 translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-sidebar-border bg-background text-sidebar-foreground shadow-xs transition-colors duration-200 after:absolute after:-inset-2.5 after:content-[''] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring md:flex"
+        class="absolute top-5 right-0 z-50 hidden size-6 translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-sidebar-border bg-background text-sidebar-foreground shadow-xs transition-colors duration-200 after:absolute after:-inset-2.5 after:content-[''] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-hidden focus-visible:ring-[3px] focus-visible:ring-sidebar-ring md:flex"
         :aria-label="toggleLabel"
         :title="toggleLabel"
         @click="toggleSidebar"
@@ -271,7 +278,7 @@ const handleVersionBadgeClick = () => {
         <div class="flex items-center gap-2 min-w-0">
           <RouterLink
             to="/"
-            class="touch-target flex shrink-0 items-center gap-2 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+            class="touch-target flex shrink-0 items-center gap-2 rounded-md focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-sidebar-ring"
             :aria-label="t('home.title')"
             :title="isCollapsed ? t('home.title') : undefined"
             @click="closeMobileSidebar"
@@ -302,13 +309,11 @@ const handleVersionBadgeClick = () => {
           <RouterLink
             v-if="!isCollapsed && systemStore.info"
             to="/config/settings#about"
-            :title="t('about.title')"
+            :title="`${t('about.title')} · v${systemStore.info.version}`"
             @click="handleVersionBadgeClick"
-            class="flex min-w-0 max-w-36 shrink items-center gap-1 overflow-hidden rounded-md border border-sidebar-border/60 px-1.5 py-0.5 font-mono text-[11px] leading-none text-sidebar-foreground/70 transition-colors duration-200 hover:border-sidebar-border hover:text-sidebar-foreground animate-in fade-in duration-200"
+            class="flex shrink-0 items-center gap-1 rounded-md border border-sidebar-border/60 px-1.5 py-0.5 font-mono text-[11px] leading-none text-sidebar-foreground/70 transition-colors duration-200 hover:border-sidebar-border hover:text-sidebar-foreground animate-in fade-in duration-200"
           >
-            <span class="truncate" :title="`v${systemStore.info.version}`">
-              v{{ systemStore.info.version }}
-            </span>
+            <span>{{ shortVersion }}</span>
             <template v-if="systemStore.updateAvailable">
               <span role="status" class="flex items-center gap-1">
                 <span
@@ -391,7 +396,10 @@ const handleVersionBadgeClick = () => {
                       @click="closeMobileSidebar"
                       @mouseenter="prefetchRoute(item.href!)"
                     >
-                      <component :is="item.icon" />
+                      <component
+                        :is="item.icon"
+                        :class="isCurrent(item.href!) ? 'text-primary' : ''"
+                      />
                       <span>{{ t(item.name) }}</span>
                     </RouterLink>
                   </SidebarMenuButton>
@@ -527,7 +535,7 @@ const handleVersionBadgeClick = () => {
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 @click="handleLogout"
-                class="cursor-pointer text-destructive focus:bg-destructive/10 focus:text-destructive transition-colors duration-150"
+                class="cursor-pointer text-destructive-ink focus:bg-destructive/10 focus:text-destructive-ink transition-colors duration-150"
               >
                 <LogOut class="size-4" />
                 <span>{{ t("auth.logout") }}</span>

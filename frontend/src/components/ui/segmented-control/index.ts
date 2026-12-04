@@ -25,7 +25,7 @@ export const segmentedControlVariants = cva(
 );
 
 export const segmentedControlItemVariants = cva(
-  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border text-xs transition-all duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border text-xs transition-all duration-200 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
   {
     variants: {
       size: {
@@ -36,6 +36,9 @@ export const segmentedControlItemVariants = cva(
         // the search field beside it. `md` stays 30px: its tab strips live in
         // page headers, where the metric is 36px.
         icon: "touch-target touch-target-square size-8 p-0 max-md:size-11",
+        // Same 40px frame as `icon` for a text switch in a toolbar band. A
+        // 30px `md` item reads as a smaller control next to the 40px search.
+        toolbar: "touch-target h-8 px-3 text-xs max-md:min-h-11 max-md:px-4",
       },
       variant: {
         raised: "",
@@ -60,24 +63,26 @@ export const segmentedControlItemVariants = cva(
         class: "shrink-0",
       },
       {
+        // Cobalt tint, not the old accent step: selection has one grammar
+        // across the console (see SELECTED_CLASS in lib/controlMetric.ts).
         variant: "raised",
         active: true,
-        class: "border-border/70 bg-accent text-foreground shadow-xs",
+        class: "border-primary/45 bg-primary/15 text-foreground",
       },
       {
         variant: "raised",
         active: false,
-        class: "border-transparent text-muted-foreground hover:bg-accent/40 hover:text-foreground",
+        class: "border-transparent text-muted-foreground hover:bg-primary/8 hover:text-foreground",
       },
       {
         variant: "quiet",
         active: true,
-        class: "border-transparent bg-muted text-foreground",
+        class: "border-transparent bg-primary/15 text-foreground",
       },
       {
         variant: "quiet",
         active: false,
-        class: "border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+        class: "border-transparent text-muted-foreground hover:bg-primary/8 hover:text-foreground",
       },
     ],
     defaultVariants: {

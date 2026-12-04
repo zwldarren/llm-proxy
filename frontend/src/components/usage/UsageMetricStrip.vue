@@ -10,6 +10,7 @@ import {
   formatNumberWithSuffix,
   formatPercentage,
 } from "@/utils/format";
+import FlightCard from "@/components/common/FlightCard.vue";
 import ValueSwap from "@/components/common/ValueSwap.vue";
 import type { UsageByProvider, UsageSummary } from "@/types/schemas";
 
@@ -68,7 +69,7 @@ const cacheHitRate = computed(() => {
 });
 
 // Success tier → semantic status tokens. Color is never the sole signal:
-// the percentage, the tier label, and the pulse dot carry the same tier.
+// the percentage, the tier label and the meter carry the same tier.
 // A range with no requests has no success rate to judge, so it gets a neutral
 // tier instead of inheriting the "0% ⇒ critical" reading.
 type SuccessTier = "success" | "warning" | "error" | "noTraffic";
@@ -99,8 +100,6 @@ const tierStyles: Record<
     text: string;
     meter: string;
     badge: string;
-    dot: string;
-    ping: string;
     label: string;
   }
 > = {
@@ -108,32 +107,24 @@ const tierStyles: Record<
     text: "text-status-success",
     meter: "bg-status-success",
     badge: "bg-status-success/15 text-status-success border-status-success/30",
-    dot: "bg-status-success",
-    ping: "bg-status-success/75",
     label: "home.statusOptimal",
   },
   warning: {
     text: "text-status-warning",
     meter: "bg-status-warning",
     badge: "bg-status-warning/15 text-status-warning border-status-warning/30",
-    dot: "bg-status-warning",
-    ping: "bg-status-warning/75",
     label: "home.statusDegraded",
   },
   error: {
     text: "text-status-error",
     meter: "bg-status-error",
     badge: "bg-status-error/15 text-status-error border-status-error/30",
-    dot: "bg-status-error",
-    ping: "bg-status-error/75",
     label: "home.statusCritical",
   },
   noTraffic: {
     text: "text-status-unknown",
     meter: "bg-status-unknown",
     badge: "bg-status-unknown/15 text-status-unknown border-status-unknown/30",
-    dot: "bg-status-unknown",
-    ping: "bg-status-unknown/75",
     label: "home.statusNoTraffic",
   },
 };
@@ -142,205 +133,257 @@ const tier = computed(() => tierStyles[successTier.value]);
 </script>
 
 <template>
-  <section class="@container flex flex-col">
-    <!-- Primary metric strip: 6 flush cells, hairline-separated. No cards.
-         The page gutter lives on the cells, not the strip: padding the strip
-         and the cells would inset the first metric 16px past every section
-         title below it. `px-1 sm:px-2` + cell `px-3 sm:px-4` = the page's
-         16/24px gutter, so the strip shares a left edge with the bands under it. -->
-    <div
-      class="grid grid-cols-1 @[20rem]:grid-cols-2 @[28rem]:grid-cols-3 @[64rem]:grid-cols-6 divide-x divide-y @[64rem]:divide-y-0 divide-border/60 border-b border-border/60 px-1 sm:px-2"
-    >
+  <section class="@container flex flex-col gap-3 px-4 sm:px-6 pt-5">
+    <!-- Tier 1: Primary Flight-Plate Bento KPI Cards -->
+    <div class="grid grid-cols-1 @[24rem]:grid-cols-2 @[54rem]:grid-cols-4 gap-3.5">
       <!-- Requests -->
-      <div class="px-3 sm:px-4 py-3">
-        <div class="flex items-center gap-1.5 text-[11px] text-muted-foreground font-medium">
-          <Package class="w-3.5 h-3.5 text-action-blue" />
-          {{ t("home.totalRequests") }}
+      <div class="flight-card p-4 transition-colors hover:border-border">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-muted-foreground">
+            {{ t("home.totalRequests") }}
+          </span>
+          <span
+            class="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary"
+            aria-hidden="true"
+          >
+            <Package class="size-3.5" />
+          </span>
         </div>
-        <div class="text-metric text-foreground mt-1">
+        <div class="text-metric-hero text-foreground mt-2.5">
           <ValueSwap :value="formatNumberWithSuffix(summary.total_requests)" />
         </div>
-        <div class="text-[11px] text-muted-foreground mt-1">
+        <div class="text-xs text-muted-foreground mt-2.5 font-mono tabular-nums">
           {{ t("home.avgAbbr") }}:
-          {{ formatNumberWithSuffix(Math.round(avgTokensPerRequest)) }} tok/req
+          <span class="text-foreground/85">{{
+            hasTraffic ? formatNumberWithSuffix(Math.round(avgTokensPerRequest)) : ABSENT_METRIC
+          }}</span>
+          <template v-if="hasTraffic">
+            <span class="ml-0.5">{{ t("home.tokensPerRequestSuffix") }}</span>
+          </template>
         </div>
       </div>
 
       <!-- Cost -->
-      <div class="px-3 sm:px-4 py-3">
-        <div class="flex items-center gap-1.5 text-[11px] text-muted-foreground font-medium">
-          <DollarSign class="w-3.5 h-3.5 text-action-amber" />
-          {{ t("home.totalCost") }}
+      <div class="flight-card p-4 transition-colors hover:border-border">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-muted-foreground">
+            {{ t("home.totalCost") }}
+          </span>
+          <span
+            class="flex size-7 shrink-0 items-center justify-center rounded-lg bg-action-amber/12 text-action-amber"
+            aria-hidden="true"
+          >
+            <DollarSign class="size-3.5" />
+          </span>
         </div>
-        <div class="text-metric text-foreground mt-1">
+        <div class="text-metric-hero text-foreground mt-2.5">
           <ValueSwap :value="formatCostWithPrecision(summary.total_cost, 2)" />
         </div>
-        <div class="text-[11px] text-muted-foreground mt-1">
-          {{ t("home.avgAbbr") }}: {{ avgCostPerRequest }}/req
+        <div class="text-xs text-muted-foreground mt-2.5 font-mono tabular-nums">
+          {{ t("home.avgAbbr") }}:
+          <span class="text-foreground/85">{{
+            hasTraffic ? avgCostPerRequest : ABSENT_METRIC
+          }}</span>
+          <template v-if="hasTraffic">{{ t("home.perRequestSuffix") }}</template>
         </div>
       </div>
 
       <!-- Tokens -->
-      <div class="px-3 sm:px-4 py-3">
-        <div class="flex items-center gap-1.5 text-[11px] text-muted-foreground font-medium">
-          <Activity class="w-3.5 h-3.5 text-action-rose" />
-          {{ t("home.totalTokens") }}
+      <div class="flight-card p-4 transition-colors hover:border-border">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-muted-foreground">
+            {{ t("home.totalTokens") }}
+          </span>
+          <span
+            class="flex size-7 shrink-0 items-center justify-center rounded-lg bg-action-teal/12 text-action-teal"
+            aria-hidden="true"
+          >
+            <Activity class="size-3.5" />
+          </span>
         </div>
-        <div class="text-metric text-foreground mt-1">
+        <div class="text-metric-hero text-foreground mt-2.5">
           <ValueSwap :value="formatNumberWithSuffix(totalTokens)" />
         </div>
-        <div class="text-[11px] text-muted-foreground mt-1 truncate">
-          {{ t("home.inAbbr") }}: {{ formatNumberWithSuffix(summary.total_input_tokens) }} ·
-          {{ t("home.outAbbr") }}: {{ formatNumberWithSuffix(summary.total_output_tokens) }}
+        <div class="text-xs text-muted-foreground mt-2.5 font-mono tabular-nums truncate">
+          {{ t("home.inAbbr") }}:
+          <span class="text-foreground/85">{{
+            formatNumberWithSuffix(summary.total_input_tokens)
+          }}</span>
+          · {{ t("home.outAbbr") }}:
+          <span class="text-foreground/85">{{
+            formatNumberWithSuffix(summary.total_output_tokens)
+          }}</span>
         </div>
       </div>
 
-      <!-- Success (value + tier chip + status-tinted meter + pulse). With
-           traffic, the whole cell links to the matching slice of the proxy log.
-           The rate counts 2xx rows only, so a dip can come from client errors as
-           well as server errors; the filter stays off the status column because
-           pinning it to 5xx would land a 4xx-only dip on an empty page. With no
-           traffic, it stays a plain cell: an empty range has nothing to inspect. -->
+      <!-- Success Rate (clickable card into Proxy Logs — filtered to errors when degraded/critical) -->
       <component
         :is="hasTraffic ? RouterLink : 'div'"
-        :to="hasTraffic ? { path: '/logs', query: { tab: 'proxy' } } : undefined"
-        class="px-3 sm:px-4 py-3 block"
+        :to="
+          hasTraffic
+            ? hasErrors
+              ? {
+                  path: '/logs',
+                  query: { tab: 'proxy', status_code_from: '400', status_code_to: '599' },
+                }
+              : { path: '/logs', query: { tab: 'proxy' } }
+            : undefined
+        "
+        class="flight-card block p-4 transition-colors"
         :class="
           hasTraffic
-            ? 'transition-colors hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60'
+            ? 'hover:border-border hover:bg-card focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50'
             : ''
         "
         :aria-label="hasTraffic ? successActionAriaLabel : undefined"
         :title="hasTraffic ? successActionLabel : undefined"
       >
-        <div class="flex items-center gap-1.5 text-[11px] text-muted-foreground font-medium">
-          <CheckCircle2
-            class="w-3.5 h-3.5"
-            :class="hasTraffic ? 'text-status-success' : 'text-status-unknown'"
-          />
-          {{ t("home.successRate") }}
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 text-xs text-muted-foreground font-medium">
+            <CheckCircle2
+              class="size-3.5"
+              :class="hasTraffic ? tier.text : 'text-status-unknown'"
+            />
+            {{ t("home.successRate") }}
+          </div>
+          <span
+            class="text-[11px] px-2 py-0.5 rounded-full border font-medium leading-tight"
+            :class="tier.badge"
+          >
+            {{ t(tier.label) }}
+          </span>
         </div>
-        <div class="flex flex-wrap items-center gap-1.5 mt-1">
-          <span class="text-metric" :class="tier.text">
+        <div class="mt-2.5 flex items-baseline justify-between gap-2">
+          <span class="text-metric-hero" :class="tier.text">
             <ValueSwap
               :value="hasTraffic ? formatPercentage(summary.success_rate) : ABSENT_METRIC"
             />
           </span>
-          <span class="text-[11px] px-1.5 py-0.5 rounded-full border" :class="tier.badge">
-            {{ t(tier.label) }}
+          <span v-if="hasTraffic" class="text-xs text-muted-foreground font-medium">
+            {{ successActionLabel }} →
           </span>
         </div>
-        <div class="relative h-1 w-full bg-muted rounded-full overflow-hidden mt-1.5">
+        <div
+          aria-hidden="true"
+          class="relative h-1.5 w-full bg-muted rounded-full overflow-hidden mt-3"
+        >
           <div
             class="h-full w-full origin-left rounded-full transition-transform duration-500"
             :class="tier.meter"
             :style="{ transform: `scaleX(${hasTraffic ? summary.success_rate / 100 : 0})` }"
           />
         </div>
-        <div v-if="hasTraffic" class="flex items-center gap-1 mt-1">
-          <span class="relative flex h-2 w-2" aria-hidden="true">
-            <span
-              class="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75"
-              :class="tier.ping"
-            />
-            <span class="relative inline-flex rounded-full h-2 w-2" :class="tier.dot" />
-          </span>
-          <span class="text-[11px] text-muted-foreground">{{ successActionLabel }} →</span>
-        </div>
-        <div v-else class="mt-1 text-[11px] text-muted-foreground">
+        <div v-if="!hasTraffic" class="mt-2 text-xs text-muted-foreground">
           {{ t("home.noTrafficInRange") }}
         </div>
       </component>
+    </div>
 
+    <!-- Tier 2: Compact Secondary Instrument Rail -->
+    <FlightCard
+      as="div"
+      variant="rail"
+      class="grid grid-cols-1 @[26rem]:grid-cols-2 @[64rem]:grid-cols-4 divide-y @[26rem]:divide-y-0 @[26rem]:divide-x divide-border/55"
+    >
       <!-- Latency -->
-      <div class="px-3 sm:px-4 py-3">
-        <div class="flex items-center gap-1.5 text-[11px] text-muted-foreground font-medium">
-          <Clock class="w-3.5 h-3.5 text-action-blue" />
+      <div class="px-4 py-3">
+        <div class="flex items-center gap-1.5 text-xs text-muted-foreground font-medium">
+          <Clock class="size-3.5 text-action-blue" />
           {{ t("logs.latency") }}
         </div>
-        <div class="text-metric text-foreground mt-1">
-          <ValueSwap :value="formatDuration(summary.avg_response_time_ms)" />
-        </div>
-        <div class="text-[11px] text-muted-foreground mt-1">
-          TTFT: {{ formatDuration(summary.avg_ttft_ms) }}
+        <div class="flex items-baseline justify-between gap-2 mt-1.5">
+          <span class="font-mono text-base font-semibold text-foreground tabular-nums">
+            <ValueSwap :value="formatDuration(summary.avg_response_time_ms)" />
+          </span>
+          <span class="text-xs font-mono text-muted-foreground tabular-nums">
+            TTFT {{ formatDuration(summary.avg_ttft_ms) }}
+          </span>
         </div>
       </div>
 
       <!-- Throughput (tps) -->
-      <div class="px-3 sm:px-4 py-3">
-        <div class="flex items-center gap-1.5 text-[11px] text-muted-foreground font-medium">
-          <Cpu class="w-3.5 h-3.5 text-action-amber" />
+      <div class="px-4 py-3">
+        <div class="flex items-center gap-1.5 text-xs text-muted-foreground font-medium">
+          <Cpu class="size-3.5 text-action-amber" />
           {{ t("home.avgThroughput") }}
         </div>
-        <div class="text-metric text-foreground mt-1">
-          <ValueSwap :value="summary.avg_tokens_per_second.toFixed(1)" />
-          <span class="text-xs font-normal text-muted-foreground">tps</span>
-        </div>
-        <div class="text-[11px] text-muted-foreground mt-1">{{ t("home.throughputCaption") }}</div>
-      </div>
-    </div>
-
-    <!-- Secondary strip: 2 bar-metrics, flush. No nested boxes. -->
-    <div
-      class="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-border/60 border-b border-border/60 px-1 sm:px-2"
-    >
-      <!-- Token distribution -->
-      <div class="px-3 sm:px-4 py-3">
-        <div class="flex items-center gap-1.5 text-[11px] text-muted-foreground font-medium">
-          <Activity class="w-3.5 h-3.5 text-action-rose" />
-          {{ t("home.tokenDistribution") }}
-        </div>
-        <div class="flex items-center justify-between text-xs mt-1.5">
-          <span class="text-muted-foreground" :title="t('home.splitRatioHint')">{{
-            t("home.splitRatio")
+        <div class="flex items-baseline justify-between gap-2 mt-1.5">
+          <span class="font-mono text-base font-semibold text-foreground tabular-nums">
+            <ValueSwap :value="summary.avg_tokens_per_second.toFixed(1)" />
+            <span class="text-xs font-normal text-muted-foreground ml-0.5">{{
+              t("home.tokensPerSecondSuffix")
+            }}</span>
+          </span>
+          <span class="text-xs text-muted-foreground truncate">{{
+            t("home.throughputCaption")
           }}</span>
-          <span class="font-mono text-[11px] text-muted-foreground">
+        </div>
+      </div>
+
+      <!-- Token distribution -->
+      <div class="px-4 py-3">
+        <div class="flex items-center justify-between gap-2 text-xs">
+          <span
+            class="flex items-center gap-1.5 text-muted-foreground font-medium"
+            :title="t('home.splitRatioHint')"
+          >
+            <Activity class="size-3.5 text-action-teal" />
+            {{ t("home.tokenDistribution") }}
+          </span>
+          <span class="font-mono text-xs text-muted-foreground tabular-nums">
             <span class="text-foreground font-semibold">{{ inputPercentage.toFixed(0) }}%</span>
             {{ t("home.inAbbr") }} /
             <span class="text-foreground font-semibold">{{ outputPercentage.toFixed(0) }}%</span>
             {{ t("home.outAbbr") }}
           </span>
         </div>
-        <div class="h-2 w-full rounded-full bg-muted overflow-hidden flex mt-1.5">
+        <div
+          aria-hidden="true"
+          class="h-1.5 w-full rounded-full bg-muted overflow-hidden flex mt-2.5"
+        >
           <div
-            class="h-full bg-action-blue transition-all duration-500"
+            class="h-full bg-primary transition-all duration-500"
             :style="{ width: `${inputPercentage}%` }"
           />
           <div
-            class="h-full bg-action-rose transition-all duration-500"
+            class="h-full bg-action-teal transition-all duration-500"
             :style="{ width: `${outputPercentage}%` }"
           />
         </div>
       </div>
 
       <!-- Cache efficiency -->
-      <div class="px-3 sm:px-4 py-3">
-        <div class="flex items-center gap-1.5 text-[11px] text-muted-foreground font-medium">
-          <Zap class="w-3.5 h-3.5 text-status-success" />
-          {{ t("home.cacheEfficiency") }}
-        </div>
-        <div class="flex items-center justify-between text-xs mt-1.5">
-          <span class="text-muted-foreground">{{ t("home.hitRate") }}</span>
-          <span class="font-mono text-[11px] text-status-success font-bold"
+      <div class="px-4 py-3">
+        <div class="flex items-center justify-between gap-2 text-xs">
+          <span class="flex items-center gap-1.5 text-muted-foreground font-medium">
+            <Zap class="size-3.5 text-status-success" />
+            {{ t("home.cacheEfficiency") }}
+          </span>
+          <span class="font-mono text-xs text-status-success font-semibold tabular-nums"
             >{{ cacheHitRate.toFixed(1) }}%</span
           >
         </div>
-        <div class="h-2 w-full rounded-full bg-muted overflow-hidden flex mt-1.5">
+        <div
+          aria-hidden="true"
+          class="h-1.5 w-full rounded-full bg-muted overflow-hidden flex mt-2"
+        >
           <div
             class="h-full bg-status-success transition-all duration-500"
             :style="{ width: `${cacheHitRate}%` }"
           />
         </div>
-        <div class="flex items-center justify-between text-[11px] text-muted-foreground mt-1.5">
+        <div
+          class="flex items-center justify-between text-xs text-muted-foreground mt-1.5 font-mono tabular-nums"
+        >
           <span>{{ t("home.cacheHits") }}: {{ formatNumberWithSuffix(totalCacheHitTokens) }}</span>
           <span
             >{{ t("home.estimatedSavings") }}:
-            <span class="font-mono font-semibold text-status-success">{{
+            <span class="font-semibold text-status-success">{{
               formatCostWithPrecision(summary.cache_savings_usd)
             }}</span></span
           >
         </div>
       </div>
-    </div>
+    </FlightCard>
   </section>
 </template>

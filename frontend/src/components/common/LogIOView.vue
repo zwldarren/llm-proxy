@@ -5,6 +5,7 @@ import JsonViewer from "@/components/common/JsonViewer.vue";
 import LogCollapsibleRow from "@/components/common/LogCollapsibleRow.vue";
 import LogRequestView from "@/components/common/LogRequestView.vue";
 import LogResponseView from "@/components/common/LogResponseView.vue";
+import StatusBadge from "@/components/common/StatusBadge.vue";
 import { Badge } from "@/components/ui/badge";
 import type { LogRead } from "@/types/schemas";
 import { bodySentinel, bodySentinelMessage, hasPayload, isRecord } from "@/utils/logFormat";
@@ -115,19 +116,21 @@ const formatMcpOperation = (op: string | undefined): string => {
 
             <!-- Request Body View -->
             <div class="space-y-2">
-              <h4 class="text-xs uppercase font-bold text-muted-foreground flex items-center gap-2">
+              <h4
+                class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-2"
+              >
                 <Code class="size-3.5" />
                 {{ t("logs.requestBody") }}
               </h4>
               <div
                 v-if="hasRequestBody"
-                class="border border-border/40 rounded-lg overflow-hidden bg-muted/10 p-3"
+                class="border border-border/50 rounded-lg overflow-hidden bg-background/45 p-3"
               >
                 <JsonViewer :data="log.request_body" maxHeight="max-h-[500px]" :deep="3" flat />
               </div>
               <div
                 v-else
-                class="text-xs text-muted-foreground italic bg-muted/5 border border-border/40 p-4 rounded-lg text-center"
+                class="text-xs italic text-muted-foreground bg-muted/10 border border-dashed border-border/50 p-4 rounded-lg text-center"
               >
                 {{ t("logs.noRequestBody") }}
               </div>
@@ -164,19 +167,21 @@ const formatMcpOperation = (op: string | undefined): string => {
 
             <!-- Response Body View -->
             <div class="space-y-2">
-              <h4 class="text-xs uppercase font-bold text-muted-foreground flex items-center gap-2">
+              <h4
+                class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-2"
+              >
                 <Brackets class="size-3.5" />
                 {{ t("logs.responseBody") }}
               </h4>
               <div
                 v-if="hasResponseBody"
-                class="border border-border/40 rounded-lg overflow-hidden bg-muted/10 p-3"
+                class="border border-border/50 rounded-lg overflow-hidden bg-background/45 p-3"
               >
                 <JsonViewer :data="log.response_body" maxHeight="max-h-[500px]" :deep="3" flat />
               </div>
               <div
                 v-else
-                class="text-xs text-muted-foreground italic bg-muted/5 border border-border/40 p-4 rounded-lg text-center"
+                class="text-xs italic text-muted-foreground bg-muted/10 border border-dashed border-border/50 p-4 rounded-lg text-center"
               >
                 {{ t("logs.noResponseBody") }}
               </div>
@@ -190,46 +195,56 @@ const formatMcpOperation = (op: string | undefined): string => {
     <template v-else-if="isMcpLog && mcpMetadata">
       <div class="space-y-4">
         <div class="flex items-center gap-2 pb-2 border-b border-border/60">
-          <div
-            class="p-2.5 bg-muted/20 border border-border/40 rounded-lg shrink-0 group-hover:border-foreground/30 transition-colors"
-          >
-            <Server class="size-5 text-foreground/80" />
+          <div class="icon-container icon-container-sm shrink-0 text-primary">
+            <Server class="size-4" />
           </div>
-          <h3 class="font-semibold text-lg flex items-center gap-2">
+          <h3 class="font-semibold text-base flex items-center gap-2">
             <span>{{ t("logs.mcpServer") }}</span>
           </h3>
-          <Badge variant="secondary" class="font-mono text-xs">MCP</Badge>
+          <Badge variant="secondary" class="font-medium">MCP</Badge>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div class="bg-muted/10 border border-border/40 rounded-xl p-4 flex flex-col gap-1.5">
-            <span class="text-[11px] text-muted-foreground uppercase font-bold tracking-wider">{{
-              t("logs.server")
-            }}</span>
+          <div
+            class="bg-background/45 border border-border/50 rounded-lg p-4 flex flex-col gap-1.5"
+          >
+            <span
+              class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
+              >{{ t("logs.server") }}</span
+            >
             <span class="text-sm font-semibold font-mono text-foreground/90 truncate">{{
               mcpMetadata.server || "-"
             }}</span>
           </div>
-          <div class="bg-muted/10 border border-border/40 rounded-xl p-4 flex flex-col gap-1.5">
-            <span class="text-[11px] text-muted-foreground uppercase font-bold tracking-wider">{{
-              t("logs.operation")
-            }}</span>
+          <div
+            class="bg-background/45 border border-border/50 rounded-lg p-4 flex flex-col gap-1.5"
+          >
+            <span
+              class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
+              >{{ t("logs.operation") }}</span
+            >
             <span class="text-sm font-semibold text-foreground/90">{{
               formatMcpOperation(mcpMetadata.operation) || "-"
             }}</span>
           </div>
-          <div class="bg-muted/10 border border-border/40 rounded-xl p-4 flex flex-col gap-1.5">
-            <span class="text-[11px] text-muted-foreground uppercase font-bold tracking-wider">{{
-              t("logs.resourceType")
-            }}</span>
+          <div
+            class="bg-background/45 border border-border/50 rounded-lg p-4 flex flex-col gap-1.5"
+          >
+            <span
+              class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
+              >{{ t("logs.resourceType") }}</span
+            >
             <span class="text-sm font-semibold font-mono text-foreground/90 truncate">{{
               mcpMetadata.resourceType || "-"
             }}</span>
           </div>
-          <div class="bg-muted/10 border border-border/40 rounded-xl p-4 flex flex-col gap-1.5">
-            <span class="text-[11px] text-muted-foreground uppercase font-bold tracking-wider">{{
-              t("logs.resourceName")
-            }}</span>
+          <div
+            class="bg-background/45 border border-border/50 rounded-lg p-4 flex flex-col gap-1.5"
+          >
+            <span
+              class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
+              >{{ t("logs.resourceName") }}</span
+            >
             <span class="text-sm font-semibold font-mono text-foreground/90 truncate">{{
               mcpMetadata.resourceName || "-"
             }}</span>
@@ -246,7 +261,7 @@ const formatMcpOperation = (op: string | undefined): string => {
           />
           <p
             v-else-if="mcpMetadata.argumentsSentinel"
-            class="text-xs text-muted-foreground italic bg-muted/5 border border-border/40 p-3 rounded-lg text-center"
+            class="text-xs italic text-muted-foreground bg-muted/10 border border-dashed border-border/50 p-4 rounded-lg text-center"
           >
             {{ bodySentinelMessage(mcpMetadata.argumentsSentinel, t) }}
           </p>
@@ -260,7 +275,7 @@ const formatMcpOperation = (op: string | undefined): string => {
           />
           <p
             v-else-if="mcpMetadata.resultSentinel"
-            class="text-xs text-muted-foreground italic bg-muted/5 border border-border/40 p-3 rounded-lg text-center"
+            class="text-xs italic text-muted-foreground bg-muted/10 border border-dashed border-border/50 p-4 rounded-lg text-center"
           >
             {{ bodySentinelMessage(mcpMetadata.resultSentinel, t) }}
           </p>
@@ -272,41 +287,50 @@ const formatMcpOperation = (op: string | undefined): string => {
     <template v-else-if="isWebSearchLog && webSearchMetadata">
       <div class="space-y-4">
         <div class="flex items-center gap-2 pb-2 border-b border-border/60">
-          <div
-            class="p-2.5 bg-muted/20 border border-border/40 rounded-lg shrink-0 group-hover:border-foreground/30 transition-colors"
-          >
-            <Globe class="size-5 text-foreground/80" />
+          <div class="icon-container icon-container-sm shrink-0 text-primary">
+            <Globe class="size-4" />
           </div>
-          <h3 class="font-semibold text-lg flex items-center gap-2">
+          <h3 class="font-semibold text-base flex items-center gap-2">
             <span>{{ t("logs.searchQuery") }}</span>
           </h3>
-          <Badge variant="secondary" class="font-mono text-xs">{{ t("logs.webSearch") }}</Badge>
+          <Badge variant="secondary" class="font-medium">{{ t("logs.webSearch") }}</Badge>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div class="bg-muted/10 border border-border/40 rounded-xl p-4 flex flex-col gap-1.5">
-            <span class="text-[11px] text-muted-foreground uppercase font-bold tracking-wider">{{
-              t("logs.status")
-            }}</span>
-            <Badge
-              :variant="webSearchMetadata.status === 'success' ? 'default' : 'destructive'"
-              class="self-start font-mono text-xs shadow-xs"
+          <div
+            class="bg-background/45 border border-border/50 rounded-lg p-4 flex flex-col gap-1.5"
+          >
+            <span
+              class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
+              >{{ t("logs.status") }}</span
             >
-              {{ webSearchMetadata.status || "-" }}
-            </Badge>
+            <StatusBadge
+              v-if="webSearchMetadata.status"
+              :status="webSearchMetadata.status === 'success' ? 'success' : 'error'"
+              class="self-start"
+            >
+              {{ webSearchMetadata.status === "success" ? t("common.success") : t("common.error") }}
+            </StatusBadge>
+            <span v-else class="self-start text-xs text-muted-foreground">—</span>
           </div>
-          <div class="bg-muted/10 border border-border/40 rounded-xl p-4 flex flex-col gap-1.5">
-            <span class="text-[11px] text-muted-foreground uppercase font-bold tracking-wider">{{
-              t("logs.provider")
-            }}</span>
+          <div
+            class="bg-background/45 border border-border/50 rounded-lg p-4 flex flex-col gap-1.5"
+          >
+            <span
+              class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
+              >{{ t("logs.provider") }}</span
+            >
             <span class="text-sm font-semibold font-mono text-foreground/90 capitalize">{{
               webSearchMetadata.provider || "-"
             }}</span>
           </div>
-          <div class="bg-muted/10 border border-border/40 rounded-xl p-4 flex flex-col gap-1.5">
-            <span class="text-[11px] text-muted-foreground uppercase font-bold tracking-wider">{{
-              t("logs.resultCount")
-            }}</span>
+          <div
+            class="bg-background/45 border border-border/50 rounded-lg p-4 flex flex-col gap-1.5"
+          >
+            <span
+              class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
+              >{{ t("logs.resultCount") }}</span
+            >
             <span class="text-sm font-semibold font-mono text-foreground/90">{{
               webSearchMetadata.resultCount ?? 0
             }}</span>
@@ -315,12 +339,12 @@ const formatMcpOperation = (op: string | undefined): string => {
 
         <div
           v-if="webSearchMetadata.query"
-          class="bg-muted/5 border border-border/40 rounded-xl p-4"
+          class="bg-background/45 border border-border/50 rounded-lg p-4"
         >
-          <span class="text-[11px] text-muted-foreground uppercase font-bold tracking-wider">{{
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{{
             t("logs.query")
           }}</span>
-          <p class="font-mono text-sm font-semibold mt-1 text-foreground/90">
+          <p class="text-sm font-semibold mt-1 text-foreground/90">
             {{ webSearchMetadata.query }}
           </p>
         </div>
@@ -328,11 +352,11 @@ const formatMcpOperation = (op: string | undefined): string => {
         <!-- Usage Info -->
         <div
           v-if="webSearchMetadata.maxUses !== undefined"
-          class="flex items-center gap-2 text-xs text-muted-foreground bg-muted/5 border border-border/30 px-3 py-2 rounded-lg self-start inline-flex"
+          class="flex items-center gap-2 text-xs text-muted-foreground bg-muted/10 border border-border/50 px-3 py-2 rounded-lg self-start inline-flex"
         >
           <Clock class="size-3.5" />
-          <span>{{ t("logs.webSearchProvider") }} usage:</span>
-          <span class="font-mono font-bold"
+          <span>{{ t("logs.webSearchUsage") }}:</span>
+          <span class="font-mono font-semibold"
             >{{ webSearchMetadata.currentUse ?? 0 }} / {{ webSearchMetadata.maxUses }}</span
           >
         </div>

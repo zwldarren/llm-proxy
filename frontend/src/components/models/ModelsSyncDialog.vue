@@ -204,7 +204,7 @@ async function applyAll() {
            pending diff count, so the tab doubles as the "is there anything
            here" signal the old overview step used to carry. -->
       <div
-        class="flex items-center gap-1 border-b border-border px-4"
+        class="flex items-center gap-1 px-4 py-2"
         role="tablist"
         :aria-label="t('models.sync.title')"
       >
@@ -217,11 +217,11 @@ async function applyAll() {
           :aria-selected="activeSection === section.key"
           :aria-controls="`models-sync-panel-${section.key}`"
           :tabindex="activeSection === section.key ? 0 : -1"
-          class="-mb-px flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm transition-colors"
+          class="flex items-center gap-2 rounded-md border px-3 py-2 text-xs transition-colors touch-target max-sm:min-h-11 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
           :class="
             activeSection === section.key
-              ? 'border-primary font-medium text-foreground'
-              : 'border-transparent text-muted-foreground hover:text-foreground'
+              ? 'border-primary/45 bg-primary/15 font-semibold text-foreground'
+              : 'border-transparent text-muted-foreground hover:border-primary/25 hover:bg-primary/8 hover:text-foreground'
           "
           @click="activeSection = section.key"
           @keydown="onTabKeydown($event, index)"
@@ -236,7 +236,7 @@ async function applyAll() {
             />
             <span
               v-else-if="section.state.status === 'ready'"
-              class="rounded-full px-1.5 py-px text-[11px] font-semibold tabular-nums"
+              class="rounded-full px-1.5 py-px text-[11px] font-semibold font-mono tabular-nums"
               :class="
                 section.state.changedCount > 0
                   ? 'bg-muted text-foreground'
@@ -307,7 +307,7 @@ async function applyAll() {
             <Button variant="outline" :disabled="applying" @click="confirming = false">
               {{ t("common.back") }}
             </Button>
-            <Button class="btn-action" :disabled="applying" @click="applyAll">
+            <Button :disabled="applying" @click="applyAll">
               <RefreshCw v-if="applying" class="h-4 w-4 animate-spin" aria-hidden="true" />
               {{
                 applying
@@ -344,7 +344,7 @@ async function applyAll() {
           </div>
           <div class="flex items-center gap-2">
             <Button variant="outline" @click="close">{{ t("common.cancel") }}</Button>
-            <Button class="btn-action" :disabled="totalApplicable === 0" @click="confirming = true">
+            <Button :disabled="totalApplicable === 0" @click="confirming = true">
               {{ t("models.sync.apply", { count: totalApplicable }, totalApplicable) }}
               <ArrowRight class="h-4 w-4" aria-hidden="true" />
             </Button>

@@ -57,3 +57,31 @@ export const HEADER_ICON_BUTTON_CLASS =
  * button look like a primary action.
  */
 export const HEADER_ACTIVE_CLASS = "bg-muted text-foreground";
+
+/**
+ * The one selected-state recipe.
+ *
+ * Cobalt owns interactive affordance, so every control that reports "this one
+ * is selected" wears the same signal: a cobalt tint, a cobalt border, and the
+ * label left in foreground ink. The label stays in ink because `--primary`
+ * itself only reaches 3.80:1 on the dark surface — as small text it needs
+ * `--primary-ink`, and a tinted chip that recolours its text would put that
+ * text on an even lighter ground.
+ *
+ * There is one exception in the system: the Logs tab strip marks its active
+ * view with a 2px cobalt underline, because a tab strip arrives already
+ * understood and does not need a filled chip to say so.
+ *
+ * Use this instead of reaching for `bg-accent`, `bg-muted` or `text-primary`
+ * when a control's job is to report selection. The tonal step (`bg-accent` +
+ * `shadow-xs`) is for *containers* that lift off the page, not for selection.
+ */
+export const SELECTED_CLASS =
+  "border-primary/45 bg-primary/15 text-foreground hover:border-primary/60 hover:bg-primary/20";
+
+/**
+ * The quiet sibling of {@link SELECTED_CLASS} for controls that sit inside an
+ * already-tonal track (segmented controls, tab strips): the same cobalt tint
+ * without a second competing border, because the track draws the edge.
+ */
+export const SELECTED_QUIET_CLASS = "bg-primary/15 text-foreground hover:bg-primary/20";

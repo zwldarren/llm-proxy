@@ -32,29 +32,30 @@ const isEmpty = computed(
   <div v-if="showCapabilities" class="flex items-center gap-1.5 flex-wrap">
     <button
       v-if="toolsCount > 0"
-      class="inline-flex items-center gap-1 rounded-full border border-border/60 bg-background/55 px-2 py-0 text-[11px] font-mono transition-colors hover:bg-accent max-sm:min-h-11 max-sm:px-3"
+      class="inline-flex touch-target items-center gap-1 rounded-full border border-border/60 bg-background/55 px-2 py-0 text-[11px] font-medium transition-colors hover:border-border/80 hover:bg-muted/10 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 max-sm:min-h-11 max-sm:px-3 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
       :disabled="isLoading"
       @click.stop="emit('open', 'tools')"
     >
-      {{ toolsCount }} {{ t("mcpServers.tools") }}
+      <span class="font-mono tabular-nums">{{ toolsCount }}</span> {{ t("mcpServers.tools") }}
     </button>
     <button
       v-if="promptsCount > 0"
-      class="inline-flex items-center gap-1 rounded-full border border-border/60 bg-background/55 px-2 py-0 text-[11px] font-mono transition-colors hover:bg-accent max-sm:min-h-11 max-sm:px-3"
+      class="inline-flex touch-target items-center gap-1 rounded-full border border-border/60 bg-background/55 px-2 py-0 text-[11px] font-medium transition-colors hover:border-border/80 hover:bg-muted/10 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 max-sm:min-h-11 max-sm:px-3 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
       :disabled="isLoading"
       @click.stop="emit('open', 'prompts')"
     >
-      {{ promptsCount }} {{ t("mcpServers.prompts") }}
+      <span class="font-mono tabular-nums">{{ promptsCount }}</span> {{ t("mcpServers.prompts") }}
     </button>
     <button
       v-if="resourcesCount > 0"
-      class="inline-flex items-center gap-1 rounded-full border border-border/60 bg-background/55 px-2 py-0 text-[11px] font-mono transition-colors hover:bg-accent max-sm:min-h-11 max-sm:px-3"
+      class="inline-flex touch-target items-center gap-1 rounded-full border border-border/60 bg-background/55 px-2 py-0 text-[11px] font-medium transition-colors hover:border-border/80 hover:bg-muted/10 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 max-sm:min-h-11 max-sm:px-3 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
       :disabled="isLoading"
       @click.stop="emit('open', 'resources')"
     >
-      {{ resourcesCount }} {{ t("mcpServers.resources") }}
+      <span class="font-mono tabular-nums">{{ resourcesCount }}</span>
+      {{ t("mcpServers.resources") }}
     </button>
-    <span v-if="capabilitiesFailed" class="text-[11px] text-destructive/70 italic">{{
+    <span v-if="capabilitiesFailed" class="text-[11px] text-status-error italic">{{
       t("mcpServers.capabilitiesFailed")
     }}</span>
     <span v-else-if="isEmpty" class="text-[11px] text-muted-foreground italic">—</span>

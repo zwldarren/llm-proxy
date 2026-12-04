@@ -501,14 +501,14 @@ onMounted(() => {
 <template>
   <AppLayout layoutMode="full">
     <template #header>
-      <header class="config-header-bar px-4 sm:px-6 py-4">
+      <header class="config-header-bar py-4">
         <PageHeader
           :title="authStore.isAdmin ? t('apiKeys.title') : t('apiKeys.myTitle')"
           :description="t('apiKeys.description')"
           :icon="KeyRound"
         >
           <template v-if="apiKeys.length > 0 || isLoading" #actions>
-            <Button size="sm" @click="openCreateDialog" class="btn-action">
+            <Button size="sm" @click="openCreateDialog">
               <Plus class="w-4 h-4" />
               {{ t("apiKeys.create") }}
             </Button>
@@ -518,7 +518,7 @@ onMounted(() => {
     </template>
 
     <!-- Toolbar band (flush) -->
-    <div v-if="apiKeys.length > 0 || isLoading" class="config-toolbar px-4 sm:px-6 py-3">
+    <div v-if="apiKeys.length > 0 || isLoading" class="config-toolbar py-3">
       <FilterBar
         v-model:search-query="searchQuery"
         :search-placeholder="t('common.searchPlaceholder')"
@@ -570,7 +570,7 @@ onMounted(() => {
               />
               <TableHead>{{ t("apiKeys.status") }}</TableHead>
               <TableHead>{{ t("apiKeys.models") }}</TableHead>
-              <TableHead class="hidden @min-[768px]:table-cell">{{
+              <TableHead class="hidden @min-[1200px]:table-cell">{{
                 t("apiKeys.mcpServers")
               }}</TableHead>
               <TableHead>{{ t("apiKeys.expires") }}</TableHead>
@@ -599,7 +599,7 @@ onMounted(() => {
               <TableCellName>
                 <button
                   type="button"
-                  class="hover:underline underline-offset-4 cursor-pointer text-left"
+                  class="hover:underline underline-offset-4 cursor-pointer text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                   :title="t('apiKeys.viewUsage')"
                   @click="openUsageSheet(key)"
                 >
@@ -663,7 +663,7 @@ onMounted(() => {
                   </template>
                 </div>
               </TableCell>
-              <TableCell class="hidden @min-[768px]:table-cell">
+              <TableCell class="hidden @min-[1200px]:table-cell">
                 <div class="flex flex-wrap gap-1.5">
                   <Badge
                     v-if="key.allowed_mcp_servers === null"
@@ -737,7 +737,7 @@ onMounted(() => {
                   <Button
                     variant="ghost"
                     size="icon"
-                    class="h-9 w-9 text-destructive hover:text-destructive hover:bg-destructive/10"
+                    class="h-9 w-9 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                     :disabled="isSaving"
                     :aria-label="t('common.deleteNamed', { name: key.name })"
                     @click="openDeleteDialog(key.name)"
@@ -1079,7 +1079,7 @@ onMounted(() => {
           <DialogDescription>{{ t("apiKeys.createdDescription") }}</DialogDescription>
         </DialogHeader>
         <div class="py-4">
-          <div class="code-container p-4">
+          <div class="overflow-x-auto rounded-xl border border-code-border bg-code-bg p-4">
             <div class="break-all font-mono text-sm select-all">{{ createdKey?.key }}</div>
           </div>
           <!-- The button label flips to "Copied"; this is what a screen reader

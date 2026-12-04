@@ -24,7 +24,7 @@ const JsonViewerLoadError = defineComponent({
   setup() {
     const { t } = useI18n();
     return () =>
-      h("div", { class: "flex items-center gap-2 py-4 text-destructive text-xs" }, [
+      h("div", { class: "flex items-center gap-2 py-4 text-status-error text-xs" }, [
         h(AlertTriangle, { class: "w-4 h-4 shrink-0" }),
         h("span", t("logs.jsonViewerFailed")),
       ]);
@@ -186,7 +186,7 @@ const copyLabel = computed(() => {
               v-if="copied && !copyError"
               class="w-4 h-4 text-status-success motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-50"
             />
-            <AlertTriangle v-else-if="copyError" class="w-4 h-4 text-destructive" />
+            <AlertTriangle v-else-if="copyError" class="w-4 h-4 text-status-error" />
             <Copy v-else class="w-4 h-4 text-muted-foreground" />
           </Button>
         </TooltipTrigger>
@@ -200,7 +200,7 @@ const copyLabel = computed(() => {
       :class="
         flat
           ? maxHeight || 'max-h-96'
-          : `${maxHeight || 'max-h-96'} bg-muted/50 rounded-lg border border-border`
+          : `${maxHeight || 'max-h-96'} rounded-xl border border-code-border bg-code-bg`
       "
     >
       <!-- Floating copy button (when no label) -->
@@ -221,7 +221,7 @@ const copyLabel = computed(() => {
                 v-if="copied && !copyError"
                 class="w-4 h-4 text-status-success motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-50"
               />
-              <AlertTriangle v-else-if="copyError" class="w-4 h-4 text-destructive" />
+              <AlertTriangle v-else-if="copyError" class="w-4 h-4 text-status-error" />
               <Copy v-else class="w-4 h-4 text-muted-foreground" />
             </Button>
           </TooltipTrigger>

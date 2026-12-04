@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ChevronDown, ChevronUp } from "@lucide/vue";
-import type { HTMLAttributes } from "vue";
+import { computed, type HTMLAttributes } from "vue";
 import { useI18n } from "vue-i18n";
 import { InputGroup, InputGroupInput, InputGroupAddon } from "@/components/ui/input-group";
 import { cn } from "@/lib/utils";
@@ -69,6 +69,9 @@ function onInput(value: string | number | null) {
   const n = Number(value);
   emit("update:modelValue", Number.isNaN(n) ? null : n);
 }
+
+const atMin = computed(() => props.min !== undefined && base() <= props.min);
+const atMax = computed(() => props.max !== undefined && base() >= props.max);
 </script>
 
 <template>
@@ -81,26 +84,35 @@ function onInput(value: string | number | null) {
       :max="props.max"
       :placeholder="props.placeholder"
       :model-value="props.modelValue"
+      class="font-mono tabular-nums"
       @update:model-value="onInput"
     />
+    <!-- The column stretches to the group's 38px inner height and the two
+         buttons share it (`flex-1`), instead of being two fixed 20px squares
+         plus a gap: 44px of content in a 40px row overflowed the group's
+         `overflow-hidden` and pushed the whole field to 46px, so the number
+         fields on this page stood 6px taller than the select triggers beside
+         them. -->
     <div
-      class="flex flex-col items-center justify-center border-l border-border/40 self-stretch px-0.5 gap-0.5 [@media(pointer:coarse)]:hidden"
+      class="flex flex-col items-center justify-center border-l border-border/40 self-stretch px-1 [@media(pointer:coarse)]:hidden"
     >
       <button
         type="button"
-        class="inline-flex items-center justify-center h-3.5 w-3.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+        class="inline-flex min-h-0 flex-1 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-40"
         :aria-label="t('common.increment')"
+        :disabled="atMax"
         @click="increment"
       >
-        <ChevronUp class="size-3" />
+        <ChevronUp class="size-3.5" />
       </button>
       <button
         type="button"
-        class="inline-flex items-center justify-center h-3.5 w-3.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+        class="inline-flex min-h-0 flex-1 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-40"
         :aria-label="t('common.decrement')"
+        :disabled="atMin"
         @click="decrement"
       >
-        <ChevronDown class="size-3" />
+        <ChevronDown class="size-3.5" />
       </button>
     </div>
     <InputGroupAddon v-if="props.suffix" align="inline-end" class="pl-1.5">

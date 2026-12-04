@@ -1,15 +1,26 @@
 <script setup lang="ts">
-import { onActivated, onMounted, ref } from "vue";
+import { Search } from "@lucide/vue";
+import { computed, onActivated, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRoute } from "vue-router";
+import { Button } from "@/components/ui/button";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { useCommandPalette } from "@/composables/useCommandPalette";
 import MobileSidebarTrigger from "./MobileSidebarTrigger.vue";
 import NavSidebar from "./NavSidebar.vue";
 import { useAuthStore } from "@/stores/auth";
 import { useSystemStore } from "@/stores/system";
 
 const { t } = useI18n();
+const route = useRoute();
 const authStore = useAuthStore();
 const systemStore = useSystemStore();
+const { openCommandPalette } = useCommandPalette();
+
+const mobileTitle = computed(() => {
+  const key = route.meta?.titleKey;
+  return typeof key === "string" ? t(key) : t("home.title");
+});
 
 interface Props {
   layoutMode?: "default" | "full";
@@ -79,7 +90,7 @@ onActivated(triggerReveal);
          focused (fixed overlay, so position in the flex layout is irrelevant). -->
     <a
       href="#main-content"
-      class="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-100 focus:px-4 focus:py-2 focus:bg-primary focus:text-primary-foreground focus:rounded-lg focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-ring"
+      class="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-100 focus:px-4 focus:py-2 focus:bg-primary focus:text-primary-foreground focus:rounded-lg focus:shadow-lg focus:outline-none focus:ring-[3px] focus:ring-ring/50"
     >
       {{ t("a11y.skipToContent") }}
     </a>
@@ -91,12 +102,24 @@ onActivated(triggerReveal);
       tabindex="-1"
       class="bg-muted/5 relative flex flex-1 flex-col overflow-hidden"
     >
-      <!-- Mobile header -->
+      <!-- Mobile header: compact translucent bar with active route title + Command Palette trigger -->
       <div
-        class="md:hidden flex-none border-b border-border bg-background z-10 h-16 flex items-center px-4 gap-3"
+        class="md:hidden flex-none border-b border-border/70 bg-background/85 backdrop-blur-md z-10 h-14 flex items-center justify-between px-3 gap-2"
       >
-        <MobileSidebarTrigger />
-        <p class="text-lg font-semibold truncate">{{ $t("home.title") }}</p>
+        <div class="flex items-center gap-2 min-w-0">
+          <MobileSidebarTrigger />
+          <p class="brand-heading text-base font-semibold truncate">{{ mobileTitle }}</p>
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          class="size-11 shrink-0 rounded-lg text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+          :aria-label="t('nav.commandPalette')"
+          @click="openCommandPalette"
+        >
+          <Search class="size-4" aria-hidden="true" />
+        </Button>
       </div>
 
       <!-- Standard layout with scroll and padding. The inner wrapper carries the

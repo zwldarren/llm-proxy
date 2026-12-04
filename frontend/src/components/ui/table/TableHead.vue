@@ -18,7 +18,7 @@ const props = withDefaults(
     data-slot="table-head"
     :class="
       cn(
-        'h-8 px-3 py-1.5 text-left align-middle font-semibold text-xs',
+        'h-8 px-2.5 py-1.5 text-left align-middle font-semibold text-xs',
         'text-muted-foreground uppercase tracking-wider',
         'bg-muted/30',
         'border-b border-border',

@@ -637,7 +637,7 @@ function formatDate(value: string): string {
             v-if="passwordError"
             id="security-password-error"
             role="alert"
-            class="text-xs text-destructive"
+            class="text-xs text-status-error"
           >
             {{ passwordError }}
           </p>
@@ -901,7 +901,7 @@ function formatDate(value: string): string {
             <Button
               variant="ghost"
               size="sm"
-              class="gap-1 text-destructive hover:text-destructive"
+              class="gap-1 text-destructive-ink hover:text-destructive-ink"
               :disabled="pendingAction"
               @click="
                 unlinkIdentityTarget = identity;

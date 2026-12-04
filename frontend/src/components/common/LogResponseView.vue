@@ -297,7 +297,7 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
       <div class="flex items-center gap-2.5">
         <Badge
           variant="outline"
-          class="font-mono text-[11px] uppercase font-bold py-0.5 rounded-full border-border/80"
+          class="text-[11px] font-medium py-0.5 rounded-full border-border/80"
           :class="
             isResponseStream
               ? 'bg-action-blue/10 border-action-blue/20 text-action-blue'
@@ -315,7 +315,7 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
       <div v-if="statsTags.length > 0" class="space-y-2">
         <div class="flex items-center gap-1.5">
           <Gauge class="size-3.5 text-muted-foreground/70" />
-          <span class="text-xs text-muted-foreground font-bold uppercase tracking-wider">
+          <span class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
             {{ t("logs.responseMeta") }}
           </span>
         </div>
@@ -333,7 +333,7 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
       <!-- Stream parsing loading state -->
       <div
         v-if="isResponseStream && !shouldParseStream"
-        class="flex items-center gap-2 p-4 rounded-lg border border-border/40 bg-muted/5 text-sm text-muted-foreground"
+        class="flex items-center gap-2 p-4 rounded-lg border border-border/50 bg-muted/10 text-sm text-muted-foreground"
       >
         <Loader2 class="w-4 h-4 animate-spin shrink-0" />
         <span>{{ t("logs.parsingStream") }}</span>
@@ -343,7 +343,7 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
            out / truncated / not reassembled) -->
       <div
         v-else-if="responseSentinel"
-        class="text-xs text-muted-foreground italic bg-muted/5 border border-border/40 p-4 rounded-lg text-center"
+        class="text-xs text-muted-foreground italic bg-muted/10 border border-dashed border-border/50 p-4 rounded-lg text-center"
       >
         {{ sentinelMessage }}
       </div>
@@ -360,7 +360,9 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
         v-else-if="parsedResponse.protocol === 'embedding' && parsedResponse.embeddings"
         class="space-y-3"
       >
-        <h4 class="text-xs uppercase font-bold text-muted-foreground flex items-center gap-2">
+        <h4
+          class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-2"
+        >
           <Database class="size-3.5" />
           {{ t("logs.embeddings") }}
           <span class="text-muted-foreground font-mono normal-case tracking-normal">
@@ -371,7 +373,7 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
           <div
             v-for="emb in parsedResponse.embeddings"
             :key="emb.index"
-            class="bg-muted/10 border border-border/40 rounded-lg p-3 space-y-1.5"
+            class="bg-background/45 border border-border/50 rounded-lg p-3 space-y-1.5"
           >
             <div class="flex items-center justify-between">
               <span class="text-[11px] font-mono text-muted-foreground uppercase tracking-wider">
@@ -398,7 +400,9 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
         "
         class="space-y-3"
       >
-        <h4 class="text-xs uppercase font-bold text-muted-foreground flex items-center gap-2">
+        <h4
+          class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-2"
+        >
           <Scale class="size-3.5" />
           {{ t("logs.systemOneAnswers") }}
           <span class="text-muted-foreground font-mono normal-case tracking-normal">
@@ -467,10 +471,10 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
       <!-- Audio raw bytes (speech / text-format transcription/translation) -->
       <div
         v-else-if="parsedResponse.protocol === 'audio-raw'"
-        class="flex items-center gap-3 p-4 rounded-lg border border-border/40 bg-muted/5 text-sm"
+        class="flex items-center gap-3 p-4 rounded-lg border border-border/50 bg-muted/10 text-sm"
       >
-        <div class="p-2.5 rounded-lg bg-muted/20 border border-border/40 shrink-0">
-          <Terminal class="size-5 text-foreground/80" />
+        <div class="icon-container icon-container-sm shrink-0 text-primary">
+          <Terminal class="size-4" />
         </div>
         <div class="flex flex-col gap-0.5">
           <span class="text-xs font-semibold text-foreground/90">{{ t("logs.audioOutput") }}</span>
@@ -483,11 +487,13 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
 
       <!-- Audio text (transcription / translation json family) -->
       <div v-else-if="parsedResponse.protocol === 'audio-text'" class="space-y-2">
-        <h4 class="text-xs uppercase font-bold text-muted-foreground flex items-center gap-2">
+        <h4
+          class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-2"
+        >
           <Terminal class="size-3.5" />
           {{ t("logs.transcription") }}
         </h4>
-        <div class="code-container p-4 max-h-125 shadow-xs">
+        <div class="overflow-x-auto rounded-xl border border-code-border bg-code-bg p-4 max-h-125">
           <LogTextBlock
             :text="parsedResponse.audioText || parsedResponse.content"
             class="text-xs font-mono text-foreground/90 scrollbar-thin"
@@ -498,7 +504,7 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
       <!-- Ordered output timeline (chat / responses / anthropic / streams) -->
       <div v-else-if="parsedResponse.hasData && parsedResponse.items.length > 0" class="space-y-2">
         <div class="flex items-center gap-2">
-          <h4 class="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+          <h4 class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
             {{ t("logs.outputItems") }}
           </h4>
           <span class="text-[11px] font-mono text-muted-foreground tabular-nums">
@@ -507,20 +513,20 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
           <LogExpandControls @expand="setAllTextItems(true)" @collapse="setAllTextItems(false)" />
         </div>
 
-        <div class="divide-y divide-border/30 border-y border-border/40">
+        <div class="divide-y divide-border/30 border-y border-border/50">
           <template v-for="(item, i) in parsedResponse.items" :key="i">
             <!-- Reasoning block -->
             <LogCollapsibleRow
               v-if="item.kind === 'reasoning'"
               :open="isItemExpanded(i)"
               card-class="bg-transparent"
-              button-class="w-full flex items-center gap-2 px-3 py-2.5 text-left hover:bg-muted/20 transition-colors cursor-pointer"
+              button-class="w-full flex items-center gap-2 px-3 py-2.5 text-left hover:bg-muted/20 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
               chevron-class="text-muted-foreground/60"
               content-class="px-3 pb-3 pt-0.5 border-t border-border/25"
               @toggle="toggleItem(i)"
             >
               <template #header>
-                <span class="text-[11px] font-bold text-action-violet uppercase tracking-wider">
+                <span class="text-[11px] font-semibold text-action-violet uppercase tracking-wider">
                   {{ t("logs.thinkingContent") }}
                 </span>
                 <span
@@ -534,7 +540,7 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
                   {{ formatCharCount(item.text.length) }}
                 </span>
               </template>
-              <div v-if="item.redacted" class="text-[11px] font-mono text-action-violet/70 italic">
+              <div v-if="item.redacted" class="text-xs italic text-action-violet/70">
                 {{ t("logs.redactedContent") }}
               </div>
               <LogTextBlock
@@ -549,12 +555,14 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
               v-else-if="item.kind === 'text'"
               :open="isItemExpanded(i)"
               card-class="bg-transparent"
-              button-class="w-full flex items-center gap-2 px-3 py-2.5 text-left hover:bg-muted/20 transition-colors cursor-pointer"
+              button-class="w-full flex items-center gap-2 px-3 py-2.5 text-left hover:bg-muted/20 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
               content-class="px-3 pb-3 pt-0.5 border-t border-border/25"
               @toggle="toggleItem(i)"
             >
               <template #header>
-                <span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                <span
+                  class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider"
+                >
                   {{ t("logs.textContent") }}
                 </span>
                 <span
@@ -587,7 +595,7 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
             <div v-else-if="item.kind === 'tool_result'" class="p-3">
               <div class="flex items-center gap-2 mb-1.5 min-w-0">
                 <span
-                  class="text-[11px] font-bold text-action-blue uppercase tracking-wider shrink-0"
+                  class="text-[11px] font-semibold text-action-blue uppercase tracking-wider shrink-0"
                 >
                   {{ t("logs.toolResult") }}
                 </span>
@@ -619,10 +627,12 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
       <!-- Fallback: parsed data without ordered items (defensive) -->
       <div v-else-if="parsedResponse.hasData" class="space-y-4">
         <div v-if="parsedResponse.reasoning" class="space-y-2">
-          <h4 class="text-xs uppercase font-bold text-action-violet flex items-center gap-2">
+          <h4
+            class="text-[11px] font-semibold uppercase tracking-wider text-action-violet flex items-center gap-2"
+          >
             {{ t("logs.thinkingContent") }}
           </h4>
-          <div class="code-container p-4 max-h-75 shadow-xs">
+          <div class="overflow-x-auto rounded-xl border border-code-border bg-code-bg p-4 max-h-75">
             <LogTextBlock
               :text="parsedResponse.reasoning"
               class="text-xs font-mono text-foreground/90 scrollbar-thin"
@@ -636,7 +646,9 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
         />
 
         <div v-if="toolCallsWithResults.length > 0" class="space-y-2.5">
-          <h4 class="text-xs uppercase font-bold text-action-amber flex items-center gap-2">
+          <h4
+            class="text-[11px] font-semibold uppercase tracking-wider text-action-amber flex items-center gap-2"
+          >
             {{ t("chat.toolCalls") }}
             <span class="text-muted-foreground font-mono normal-case tracking-normal">
               ({{ toolCallsWithResults.length }})
@@ -654,11 +666,15 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
         </div>
 
         <div v-if="parsedResponse.content" class="space-y-2">
-          <h4 class="text-xs uppercase font-bold text-muted-foreground flex items-center gap-2">
+          <h4
+            class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-2"
+          >
             <Code class="size-3.5" />
             {{ t("logs.reconstructedContent") }}
           </h4>
-          <div class="code-container p-4 max-h-125 shadow-xs">
+          <div
+            class="overflow-x-auto rounded-xl border border-code-border bg-code-bg p-4 max-h-125"
+          >
             <LogTextBlock
               :text="parsedResponse.content"
               class="text-xs font-mono text-foreground/90 scrollbar-thin"
@@ -669,12 +685,14 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
 
       <!-- Fallback: unparseable / empty response body -->
       <div v-else class="space-y-2">
-        <h4 class="text-xs uppercase font-bold text-muted-foreground flex items-center gap-2">
+        <h4
+          class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-2"
+        >
           <Brackets class="size-3.5" />
           {{ t("logs.responseBody") }}
         </h4>
         <div
-          class="text-xs text-muted-foreground italic bg-muted/5 border border-border/40 p-4 rounded-lg text-center"
+          class="text-xs text-muted-foreground italic bg-muted/10 border border-dashed border-border/50 p-4 rounded-lg text-center"
         >
           {{ t("logs.unparseableResponse") }}
         </div>

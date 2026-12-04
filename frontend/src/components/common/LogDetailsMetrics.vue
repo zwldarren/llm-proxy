@@ -146,10 +146,10 @@ const statusColorClass = computed(() => {
 </script>
 
 <template>
-  <!-- Editorial spec-sheet: a single framed panel with hairline-divided cells.
-       Replaces the former identical-card grid to read as a calm technical readout. -->
-  <div class="rounded-lg border border-border/60 overflow-hidden bg-card">
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-px bg-border/40">
+  <!-- Editorial spec-sheet: one inset instrument panel with hairline-divided
+       cells, deliberately flush inside the sheet instead of a card-in-card. -->
+  <div class="rounded-lg border border-border/50 overflow-hidden bg-border/40">
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-px">
       <!-- 1. PROXY LOG METRICS -->
       <template v-if="!isAuditLog && !isToolLog">
         <!-- Cell: Model & Provider -->
@@ -192,9 +192,12 @@ const statusColorClass = computed(() => {
               <span :class="['text-metric', statusColorClass]">
                 {{ log.status_code || "—" }}
               </span>
-              <Badge variant="outline" class="font-mono text-[11px] uppercase font-bold py-0">
+              <!-- Same chip the log list paints for a method: a neutral outline
+                   Badge here made POST look like a different kind of token
+                   from one screen to the next. -->
+              <StatusBadge v-if="log.method" variant="http" :http-method="log.method">
                 {{ log.method }}
-              </Badge>
+              </StatusBadge>
             </div>
             <span
               class="text-[11px] text-muted-foreground truncate font-mono mt-0.5"
@@ -285,9 +288,9 @@ const statusColorClass = computed(() => {
               {{ auditActionLabel }}
             </span>
             <div class="flex items-center gap-1.5 flex-wrap">
-              <Badge variant="outline" class="font-mono text-[11px] uppercase font-bold py-0">
+              <StatusBadge v-if="log.method" variant="http" :http-method="log.method">
                 {{ log.method }}
-              </Badge>
+              </StatusBadge>
               <Badge v-if="log.event_type" variant="secondary" class="text-[11px] font-medium py-0">
                 {{ formatEventType(log.event_type) }}
               </Badge>
@@ -300,7 +303,7 @@ const statusColorClass = computed(() => {
           <template #icon><User class="size-3 text-muted-foreground/50" /></template>
           <div class="flex flex-col gap-1 mt-1 min-w-0">
             <span
-              class="text-xs sm:text-sm font-bold text-foreground truncate"
+              class="text-xs sm:text-sm font-semibold text-foreground truncate"
               :title="getActor(log)"
             >
               {{ getActor(log) }}
@@ -375,7 +378,7 @@ const statusColorClass = computed(() => {
         <MetricCell :label="t('logs.mcpOperation')">
           <template #icon><Wrench class="size-3 text-muted-foreground/50" /></template>
           <div class="flex flex-col gap-1.5 mt-1 min-w-0">
-            <span class="text-xs sm:text-sm font-bold text-foreground truncate">
+            <span class="text-xs sm:text-sm font-semibold text-foreground truncate">
               {{ formatMcpOperation(mcpMetadata.operation) }}
             </span>
             <span
@@ -443,7 +446,7 @@ const statusColorClass = computed(() => {
                 :icon="providerIcon({ type: log.provider || 'searxng' })"
                 :label="log.provider || 'searxng'"
               />
-              <span class="text-xs sm:text-sm font-bold text-foreground capitalize truncate">{{
+              <span class="text-xs sm:text-sm font-semibold text-foreground capitalize truncate">{{
                 log.provider || "searxng"
               }}</span>
             </div>
@@ -457,18 +460,17 @@ const statusColorClass = computed(() => {
         <MetricCell :label="t('logs.webSearchStatus')">
           <template #icon><Activity class="size-3 text-muted-foreground/50" /></template>
           <div class="flex flex-col gap-1.5 mt-1 min-w-0">
-            <span
-              :class="[
-                'inline-flex items-center self-start font-mono text-xs sm:text-sm font-bold uppercase py-0.5 px-2 sm:px-2.5 rounded-md border',
-                webSearchMetadata.status === 'success'
-                  ? 'bg-status-success/15 border-status-success/30 text-status-success'
-                  : 'bg-status-error/15 border-status-error/30 text-status-error',
-              ]"
+            <StatusBadge
+              v-if="webSearchMetadata.status"
+              :status="webSearchMetadata.status === 'success' ? 'success' : 'error'"
+              class="self-start"
             >
-              {{ webSearchMetadata.status || "unknown" }}
-            </span>
-            <span class="text-[11px] text-muted-foreground font-mono">
-              {{ t("logs.httpCode") }}: {{ log.status_code || "—" }}
+              {{ webSearchMetadata.status === "success" ? t("common.success") : t("common.error") }}
+            </StatusBadge>
+            <span v-else class="self-start text-xs text-muted-foreground">—</span>
+            <span class="text-[11px] text-muted-foreground">
+              {{ t("logs.httpCode") }}:
+              <span class="font-mono">{{ log.status_code || "—" }}</span>
             </span>
           </div>
         </MetricCell>

@@ -2,7 +2,16 @@ import { mount } from "@vue/test-utils";
 import { nextTick, ref } from "vue";
 import type * as VueI18n from "vue-i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import ChatMessage from "./ChatMessage.vue";
+
+function mountMessage(message: { role: string; content: string }) {
+  return mount({
+    components: { ChatMessage, TooltipProvider },
+    setup: () => ({ message }),
+    template: `<TooltipProvider><ChatMessage :message="message" /></TooltipProvider>`,
+  });
+}
 
 vi.mock("vue-i18n", async (importOriginal) => {
   const actual = await importOriginal<typeof VueI18n>();
@@ -35,13 +44,9 @@ afterEach(() => {
 
 describe("ChatMessage", () => {
   it("rejects unsafe fence info and escapes fenced code", () => {
-    const wrapper = mount(ChatMessage, {
-      props: {
-        message: {
-          role: "assistant",
-          content: '```js" onmouseover="alert(1)\n<img src=x onerror="alert(1)">\n```',
-        },
-      },
+    const wrapper = mountMessage({
+      role: "assistant",
+      content: '```js" onmouseover="alert(1)\n<img src=x onerror="alert(1)">\n```',
     });
 
     expect(wrapper.get("code").classes()).toContain("language-code");
@@ -56,13 +61,13 @@ describe("ChatMessage", () => {
       configurable: true,
     });
     vi.useFakeTimers();
-    const wrapper = mount(ChatMessage, {
-      props: {
-        message: { role: "assistant", content: "```ts\nconst value = 1;\n```" },
-      },
+    const wrapper = mountMessage({
+      role: "assistant",
+      content: "```ts\nconst value = 1;\n```",
     });
 
-    const setupState: unknown = Reflect.get(wrapper.vm.$, "setupState");
+    const messageWrapper = wrapper.findComponent(ChatMessage);
+    const setupState: unknown = Reflect.get(messageWrapper.vm.$, "setupState");
     if (
       typeof setupState !== "object" ||
       setupState === null ||
@@ -72,7 +77,7 @@ describe("ChatMessage", () => {
       throw new Error("ChatMessage setup does not expose handleCodeCopy");
     }
 
-    const button = wrapper.get(".code-copy-btn");
+    const button = messageWrapper.get(".code-copy-btn");
     const codeBlock = document.createElement("div");
     codeBlock.className = "code-block-wrapper";
     const code = document.createElement("code");

@@ -45,6 +45,9 @@ const { t } = useI18n();
 
 const isActive = (sortKey?: string) => Boolean(sortKey) && props.activeField === sortKey;
 
+/** Right-aligned columns carry their sort arrow before the label. */
+const rightAligned = (cellClass: string) => cellClass.includes("justify-end");
+
 function ariaLabel(col: ModelListColumn): string {
   const base = t("common.sortByColumn", { column: col.label });
   if (!isActive(col.sortKey)) return base;
@@ -55,7 +58,9 @@ function ariaLabel(col: ModelListColumn): string {
 </script>
 
 <template>
-  <div class="config-listhead flex h-9 items-center gap-3 px-4 sm:px-6">
+  <div
+    class="config-listhead flex h-9 items-center gap-3 bg-muted/35 px-4 shadow-[inset_0_1px_0_hsl(var(--foreground)/0.05)] sm:px-6"
+  >
     <slot name="lead" />
     <div v-for="col in columns" :key="col.sortKey ?? col.label" :class="col.cellClass">
       <button
@@ -66,23 +71,33 @@ function ariaLabel(col: ModelListColumn): string {
         :aria-label="ariaLabel(col)"
         :class="[
           '-ml-1.5 flex h-full items-center gap-1 rounded-sm px-1.5 text-xs font-semibold uppercase tracking-wider transition-colors duration-150',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60',
+          'focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50',
           isActive(col.sortKey) ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
         ]"
         @click="emit('sort', col.sortKey!)"
       >
         <span>{{ col.label }}</span>
+        <!-- The arrow sits on the side the label is aligned to: a right-aligned
+             column used to put the arrow after the text, so its label stopped
+             ~20px short of the values beneath it. -->
         <ChevronUp
           v-if="isActive(col.sortKey) && activeDir === 'asc'"
           class="size-3.5 shrink-0"
+          :class="rightAligned(col.cellClass) ? 'order-first' : ''"
           aria-hidden="true"
         />
         <ChevronDown
           v-else-if="isActive(col.sortKey) && activeDir === 'desc'"
           class="size-3.5 shrink-0"
+          :class="rightAligned(col.cellClass) ? 'order-first' : ''"
           aria-hidden="true"
         />
-        <ArrowUpDown v-else class="size-3 shrink-0 text-muted-foreground/40" aria-hidden="true" />
+        <ArrowUpDown
+          v-else
+          class="size-3 shrink-0 text-muted-foreground/40"
+          :class="rightAligned(col.cellClass) ? 'order-first' : ''"
+          aria-hidden="true"
+        />
       </button>
       <span
         v-else

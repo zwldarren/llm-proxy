@@ -438,8 +438,12 @@ defineExpose({ fetchPreview, buildUpdates, summary });
 
       <!-- Review table -->
       <div class="min-h-0 flex-1 overflow-auto">
-        <Table v-if="displayedRows.length > 0" class="w-max min-w-full">
-          <TableHeader class="sticky top-0 z-10">
+        <Table
+          v-if="displayedRows.length > 0"
+          class="w-max min-w-full"
+          container-class="border-0 bg-transparent rounded-none"
+        >
+          <TableHeader class="config-thead bg-card">
             <TableRow class="hover:border-l-transparent hover:bg-transparent">
               <TableHead class="w-10">
                 <Checkbox
@@ -461,6 +465,7 @@ defineExpose({ fetchPreview, buildUpdates, summary });
           <TableBody>
             <TableRow
               v-for="row in displayedRows"
+              class="data-[state=selected]:bg-primary/[0.06]"
               :key="row.modelName"
               :data-state="row.selected ? 'selected' : undefined"
             >
@@ -474,7 +479,9 @@ defineExpose({ fetchPreview, buildUpdates, summary });
               <TableCell>
                 <div class="flex items-center gap-2">
                   <div class="min-w-0">
-                    <div class="truncate font-medium">{{ row.modelName }}</div>
+                    <div class="truncate font-mono text-[13px] font-medium">
+                      {{ row.modelName }}
+                    </div>
                     <div v-if="row.status === 'nodata'" class="text-xs text-muted-foreground">
                       {{ t("models.capabilitySync.nodataHint") }}
                     </div>

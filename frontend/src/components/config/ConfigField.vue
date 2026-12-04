@@ -71,7 +71,7 @@ const describedBy = computed(() => {
       :aria-describedby="describedBy"
       @input="emit('input')"
     />
-    <p v-if="error" :id="`${id}-error`" class="text-xs text-destructive">{{ error }}</p>
+    <p v-if="error" :id="`${id}-error`" class="text-xs text-status-error">{{ error }}</p>
     <p v-else-if="help" :id="`${id}-help`" class="text-xs text-muted-foreground">{{ help }}</p>
   </div>
 </template>

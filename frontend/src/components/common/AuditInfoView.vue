@@ -40,10 +40,7 @@ const truncate = (value: string | null | undefined, head = 10, tail = 8): string
 <template>
   <div class="space-y-6">
     <div class="flex items-center gap-2.5 pb-2.5 border-b border-border/60">
-      <div
-        class="p-2 rounded-lg min-h-8 min-w-8 bg-muted/60 border border-border/40 text-muted-foreground flex items-center justify-center"
-        aria-hidden="true"
-      >
+      <div class="icon-container icon-container-sm shrink-0 text-primary" aria-hidden="true">
         <Shield class="size-4" />
       </div>
       <h3 class="font-semibold text-base text-foreground">{{ t("logs.audit.infoTitle") }}</h3>

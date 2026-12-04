@@ -55,9 +55,9 @@ export function mcpStatusConfig(status: McpServerStatus | undefined, t: TFn): Mc
     case "error":
       return {
         label: t("mcpServers.statusError"),
-        color: "text-destructive",
-        bg: "bg-destructive",
-        ring: "ring-destructive/20",
+        color: "text-status-error",
+        bg: "bg-status-error",
+        ring: "ring-status-error/20",
         pulse: false,
       };
     default:
@@ -82,7 +82,7 @@ export function mcpTypeConfig(server: McpServerRead, t: TFn): McpTypeConfig {
         icon: Terminal,
         label: t("mcpServers.stdio"),
         bg: "bg-primary/10",
-        text: "text-primary",
+        text: "text-primary-ink",
         border: "border-primary/25",
         iconColor: "text-primary",
       };

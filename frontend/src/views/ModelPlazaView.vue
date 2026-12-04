@@ -15,6 +15,7 @@ import { CAPABILITY_META, CAPABILITY_ORDER } from "@/components/plaza/capabiliti
 import PlazaModelListItem from "@/components/plaza/PlazaModelListItem.vue";
 import PlazaModelTableRow from "@/components/plaza/PlazaModelTableRow.vue";
 import { ModelListHead } from "@/components/models";
+import { FILTER_CHIP_BASE, filterChipClass } from "@/components/models/chipStyles";
 import type { ModelListColumn } from "@/components/models/ModelListHead.vue";
 import { Button } from "@/components/ui/button";
 import { HEADER_ICON_BUTTON_CLASS } from "@/lib/controlMetric";
@@ -145,7 +146,7 @@ const listColumns = computed<ModelListColumn[]>(() => [
 <template>
   <AppLayout layoutMode="full">
     <template #header>
-      <header class="config-header-bar px-4 sm:px-6 py-4">
+      <header class="config-header-bar py-4">
         <PageHeader :title="t('plaza.title')" :description="t('plaza.description')" :icon="Boxes">
           <template #actions>
             <Tooltip>
@@ -169,7 +170,7 @@ const listColumns = computed<ModelListColumn[]>(() => [
     </template>
 
     <!-- Toolbar band (flush): search + sort -->
-    <div v-if="models.length > 0 || isLoading" class="config-toolbar px-4 sm:px-6 py-3">
+    <div v-if="models.length > 0 || isLoading" class="config-toolbar py-3">
       <FilterBar
         v-model:search-query="searchQuery"
         :search-placeholder="t('plaza.searchPlaceholder')"
@@ -184,33 +185,33 @@ const listColumns = computed<ModelListColumn[]>(() => [
     <!-- Tier + capability quick-filter chips (flush sub-row) -->
     <div
       v-if="models.length > 0 && (availableTiers.length > 0 || availableCapabilities.length > 0)"
-      class="flex-none bg-background border-b border-border/60 px-4 sm:px-6 py-2.5"
+      class="config-toolbar py-2.5"
     >
       <div class="flex flex-wrap items-center gap-2 overflow-x-auto scrollbar-none">
         <template v-if="availableTiers.length > 0">
-          <span class="mr-1 text-[11px] text-muted-foreground shrink-0">
-            {{ t("plaza.tierFilterLabel") }}:
+          <span
+            class="mr-1 text-[11px] font-medium uppercase tracking-[0.05em] text-muted-foreground shrink-0"
+          >
+            {{ t("plaza.tierFilterLabel") }}
           </span>
-          <Button
-            :variant="tierFilter === 'all' ? 'default' : 'outline'"
-            size="sm"
-            class="h-7 rounded-full px-2.5 text-[11px]"
+          <button
+            type="button"
+            :class="[FILTER_CHIP_BASE, filterChipClass(tierFilter === 'all')]"
             :aria-pressed="tierFilter === 'all'"
             @click="tierFilter = 'all'"
           >
             {{ t("plaza.filterAll") }}
-          </Button>
-          <Button
+          </button>
+          <button
             v-for="tier in availableTiers"
             :key="tier"
-            :variant="tierFilter === tier ? 'default' : 'outline'"
-            size="sm"
-            class="h-7 rounded-full px-2.5 text-[11px]"
+            type="button"
+            :class="[FILTER_CHIP_BASE, filterChipClass(tierFilter === tier)]"
             :aria-pressed="tierFilter === tier"
             @click="tierFilter = tier"
           >
             {{ tier }}
-          </Button>
+          </button>
         </template>
         <template v-if="availableCapabilities.length > 0">
           <span
@@ -218,21 +219,27 @@ const listColumns = computed<ModelListColumn[]>(() => [
             class="mx-1 h-4 w-px bg-border/60"
             aria-hidden="true"
           />
-          <span class="mr-1 text-[11px] text-muted-foreground shrink-0">
-            {{ t("plaza.capabilityFilterLabel") }}:
+          <span
+            class="mr-1 text-[11px] font-medium uppercase tracking-[0.05em] text-muted-foreground shrink-0"
+          >
+            {{ t("plaza.capabilityFilterLabel") }}
           </span>
-          <Button
+          <button
             v-for="cap in availableCapabilities"
             :key="cap"
-            :variant="capabilityFilters.includes(cap) ? 'default' : 'outline'"
-            size="sm"
-            class="h-7 rounded-full px-2.5 text-[11px]"
+            type="button"
+            :class="[FILTER_CHIP_BASE, filterChipClass(capabilityFilters.includes(cap))]"
             :aria-pressed="capabilityFilters.includes(cap)"
             @click="toggleCapability(cap)"
           >
-            <component :is="CAPABILITY_META[cap].icon" class="size-3 mr-1" />
+            <component
+              :is="CAPABILITY_META[cap].icon"
+              class="size-3"
+              :class="CAPABILITY_META[cap].iconClass"
+              aria-hidden="true"
+            />
             {{ t(CAPABILITY_META[cap].labelKey) }}
-          </Button>
+          </button>
         </template>
         <Button
           v-if="hasActiveChipFilters"
@@ -247,7 +254,9 @@ const listColumns = computed<ModelListColumn[]>(() => [
       </div>
     </div>
 
-    <!-- Content area -->
+    <!-- Content area. Flush, like `config/ModelsView`: the catalog is a
+         console, so it is one surface under the toolbar rather than a plate
+         inset from it. -->
     <div class="config-content">
       <div v-if="isLoading && models.length === 0" class="h-full overflow-hidden animate-fade-in">
         <ListSkeleton v-if="viewMode === 'list'" :rows="9" />
@@ -307,7 +316,9 @@ const listColumns = computed<ModelListColumn[]>(() => [
         </Table>
 
         <!-- List view: same column grammar as the table — a pinned sortable
-             header (ModelListHead) over fixed-width tier/context columns -->
+             header (ModelListHead) over fixed-width tier/context columns.
+             Flush, like the table above it: a console is one surface, so list
+             mode does not grow a card the table mode does not have. -->
         <div v-else class="config-scroll">
           <EmptyFilterResults v-if="sortedModels.length === 0" @clear="clearFilters" />
           <template v-else>

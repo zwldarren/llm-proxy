@@ -64,7 +64,7 @@ const delimiterRegExp = /[,\n;]+/;
     :delimiter="delimiterRegExp"
     :class="
       cn(
-        'w-full bg-background/50 border-input shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-sm transition-[color,box-shadow,border-color,background-color] p-1.5 min-h-[40px]',
+        'w-full border-input/80 bg-background/75 dark:bg-input/40 shadow-[inset_0_1px_0_hsl(var(--background)/0.9)] backdrop-blur-sm transition-[color,box-shadow,border-color,background-color] p-1.5 min-h-[40px]',
         props.class
       )
     "

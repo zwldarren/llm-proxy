@@ -134,13 +134,13 @@ const searchQuery = computed(() => {
     :class="
       bare
         ? undefined
-        : 'rounded-lg border border-border/50 bg-muted/10 overflow-hidden transition-colors'
+        : 'rounded-lg border border-border/50 bg-background/45 overflow-hidden transition-colors'
     "
   >
     <!-- Header row -->
     <button
       type="button"
-      class="w-full flex items-center gap-2 px-3 py-2.5 text-left hover:bg-muted/20 transition-colors cursor-pointer"
+      class="w-full flex items-center gap-2 px-3 py-2.5 text-left hover:bg-muted/20 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
       :aria-expanded="expanded"
       @click="toggle"
     >
@@ -149,7 +149,7 @@ const searchQuery = computed(() => {
         :class="{ 'rotate-180': expanded }"
       />
       <component :is="kindMeta.icon" class="size-3.5 text-action-amber shrink-0" />
-      <span class="text-xs font-bold font-mono text-action-amber truncate">
+      <span class="text-xs font-semibold font-mono text-action-amber truncate">
         {{ call.name || t("logs.unknownTool") }}
       </span>
       <span
@@ -185,7 +185,7 @@ const searchQuery = computed(() => {
       <!-- Arguments -->
       <div v-if="hasArguments" class="space-y-1.5">
         <div class="flex items-center justify-between">
-          <span class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+          <span class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
             {{ t("logs.toolArguments") }}
           </span>
           <span v-if="isOversized" class="text-[11px] font-mono text-status-warning">
@@ -210,7 +210,7 @@ const searchQuery = computed(() => {
       <div v-if="hasResult && result" class="space-y-1.5 pt-2 border-t border-border/25">
         <div class="flex items-center justify-between">
           <span
-            class="text-[11px] font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5"
+            class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5"
           >
             <ArrowRight class="size-3" />
             {{ t("logs.toolResult") }}

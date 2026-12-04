@@ -692,8 +692,12 @@ const hasRows = computed(() => displayedRows.value.length > 0);
 
       <!-- Review table -->
       <div class="min-h-0 flex-1 overflow-auto">
-        <Table v-if="hasRows" class="w-max min-w-full">
-          <TableHeader class="sticky top-0 z-10">
+        <Table
+          v-if="hasRows"
+          class="w-max min-w-full"
+          container-class="border-0 bg-transparent rounded-none"
+        >
+          <TableHeader class="config-thead bg-card">
             <TableRow class="hover:border-l-transparent hover:bg-transparent">
               <TableHead class="w-10">
                 <Checkbox
@@ -715,6 +719,7 @@ const hasRows = computed(() => displayedRows.value.length > 0);
           <TableBody>
             <TableRow
               v-for="row in displayedRows"
+              class="data-[state=selected]:bg-primary/[0.06]"
               :key="row.key"
               :data-state="row.selected ? 'selected' : undefined"
             >
@@ -728,8 +733,10 @@ const hasRows = computed(() => displayedRows.value.length > 0);
               <TableCell>
                 <div class="flex items-center gap-2">
                   <div class="min-w-0">
-                    <div class="truncate font-medium">{{ row.result.model_name }}</div>
-                    <div class="truncate text-xs text-muted-foreground">
+                    <div class="truncate font-mono text-[13px] font-medium">
+                      {{ row.result.model_name }}
+                    </div>
+                    <div class="truncate font-mono text-[11px] text-muted-foreground">
                       {{ row.result.provider }} · {{ row.result.provider_model_name }}
                     </div>
                   </div>

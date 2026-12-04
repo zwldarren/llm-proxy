@@ -38,11 +38,7 @@ defineOptions({ inheritAttrs: false });
 </script>
 
 <template>
-  <section
-    :id="id"
-    v-bind="$attrs"
-    class="rounded-xl border border-border/60 bg-card p-5 scroll-mt-6"
-  >
+  <section :id="id" v-bind="$attrs" class="flight-card rounded-xl p-5 scroll-mt-6">
     <div class="flex items-start justify-between gap-4">
       <div class="min-w-0">
         <div class="flex flex-wrap items-center gap-2">
@@ -51,10 +47,15 @@ defineOptions({ inheritAttrs: false });
         </div>
         <p v-if="description" class="mt-1 text-xs text-muted-foreground">{{ description }}</p>
       </div>
+      <!-- A watermark, not a control: DESIGN.md puts the topic icon at the
+           trailing edge of a personal-settings panel (instance settings use the
+           tinted `.icon-container` tile at the inline start instead). At 20px
+           and full muted-foreground it read as a 20px icon button parked in the
+           corner; at 16px, half strength, it recedes behind the heading. -->
       <component
         :is="icon"
         v-if="icon"
-        class="size-5 shrink-0 text-muted-foreground"
+        class="mt-0.5 size-4 shrink-0 text-muted-foreground/45"
         aria-hidden="true"
       />
     </div>

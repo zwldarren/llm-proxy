@@ -1,50 +1,52 @@
 ---
 name: LLM Proxy
-description: Monochrome editorial admin console for a self-hostable multi-provider LLM gateway.
+description: Flight-Plate Telemetry admin console for a self-hostable multi-provider LLM gateway.
 colors:
-  # Dark-first system. Values below are the dark-mode (primary) hex;
+  # Dark-first Flight-Plate system. Values below are the dark-mode (primary) hex;
   # canonical HSL tokens + light-mode equivalents are documented in §Colors.
-  surface: "#090A0B"          # --background    hsl(220 12% 4%)
-  ink: "#F5F5F5"              # --foreground    hsl(0 0% 96%)
-  card: "#151619"             # --card / --popover  hsl(220 10% 9%)
-  sidebar: "#0F1114"          # --sidebar       hsl(220 14% 7%)
-  sidebar-accent: "#22252B"  # --sidebar-accent  hsl(220 12% 15%) — active nav step
-  sidebar-ink: "#EBEBEB"      # --sidebar-foreground  hsl(0 0% 92%)
-  sidebar-accent-ink: "#F0F0F0"  # --sidebar-accent-foreground  hsl(0 0% 94%)
-  sidebar-border: "#2D3139"  # --sidebar-border  hsl(220 12% 20%)
-  secondary: "#1E2024"        # --secondary     hsl(220 10% 13%)
-  muted: "#23252A"            # --muted         hsl(220 9% 15%)
-  muted-ink: "#999CA3"        # --muted-foreground  hsl(220 5% 62%)
-  accent: "#292C32"           # --accent        hsl(220 10% 18%)
-  border: "#32363E"           # --border / --input  hsl(220 10% 22%)
-  ring: "#FAFAFA"             # --ring          hsl(0 0% 98%)
-  primary: "#FAFAFA"          # --primary (inverted ink for CTAs)  hsl(0 0% 98%)
-  primary-ink: "#111317"      # --primary-foreground  hsl(220 15% 8%)
-  destructive: "#C44D45"      # --destructive   hsl(4 52% 52%)
-  action-blue: "#8BA3BB"      # GET             hsl(210 26% 64%)
-  action-violet: "#C8C0D8"    # POST            hsl(260 24% 80%)
-  action-amber: "#B69E7C"     # PUT / PATCH     hsl(35 28% 60%)
-  action-rose: "#BD8992"      # DELETE          hsl(350 28% 64%)
-  action-teal: "#85B7B7"      # embedding       hsl(180 26% 62%)
-  status-success: "#67C194"   # --status-success hsl(150 42% 58%)
-  status-warning: "#C19767"   # --status-warning hsl(32 42% 58%)
-  status-error: "#DD9792"     # --status-error   hsl(4 52% 72%)
-  status-unknown: "#8F9299"   # --status-unknown hsl(220 5% 58%)
-  json-string: "#79D8A0"      # --json-string   hsl(145 55% 66%)
-  json-number: "#78ADE2"      # --json-number   hsl(210 65% 68%)
-  json-boolean: "#EA8696"     # --json-boolean  hsl(350 70% 72%)
-  json-null: "#848FA4"        # --json-null     hsl(220 15% 58%)
-  json-key: "#BCC3D2"         # --json-key      hsl(220 20% 78%)
-  json-keyword: "#B497ED"     # --json-keyword  hsl(260 70% 76%)
-  json-function: "#70C2EB"    # --json-function hsl(200 75% 68%)
-  code-bg: "#121416"          # --code-bg       hsl(220 10% 8%)
-  code-header-bg: "#1A1C20"   # --code-header-bg hsl(220 10% 11.5%)
-  code-border: "#292C32"      # --code-border   hsl(220 10% 18%)
+  surface: "#0F1624"          # --background    hsl(222 41% 10%)
+  ink: "#EDF2F7"              # --foreground    hsl(214 32% 95%)
+  card: "#162033"             # --card / --popover  hsl(222 36% 13.5%)
+  sidebar: "#0B111E"          # --sidebar       hsl(223 47% 8%)
+  sidebar-accent: "#1B2740"   # --sidebar-accent  hsl(221 38% 17%) — active nav step
+  sidebar-ink: "#D8E0EB"      # --sidebar-foreground  hsl(215 26% 88%)
+  sidebar-accent-ink: "#F0F4FA"  # --sidebar-accent-foreground  hsl(214 38% 96%)
+  sidebar-border: "#202B40"   # --sidebar-border  hsl(222 30% 18%)
+  secondary: "#1D283D"        # --secondary     hsl(222 32% 17%)
+  muted: "#1E293E"            # --muted         hsl(222 30% 17%)
+  muted-ink: "#96A5BC"        # --muted-foreground  hsl(216 20% 66%)
+  accent: "#23324D"           # --accent        hsl(221 34% 21%)
+  border: "#2A374E"           # --border / --input  hsl(222 28% 23%)
+  ring: "#3B82F6"             # --ring          hsl(217 91% 60%)
+  primary: "#256BEF"          # --primary (Aviation Cobalt for CTAs & active controls)  hsl(219 86% 54%)
+  primary-foreground: "#FFFFFF"  # --primary-foreground  hsl(0 0% 100%)
+  primary-ink: "#79ADF6"      # --primary-ink (small-text cobalt, AA on every surface) hsl(215 88% 72%)
+  destructive-ink: "#F28F88"  # --destructive-ink (small-text destructive) hsl(4 80% 74%)
+  corridor-magenta: "#EC65A8" # --corridor-magenta (exclusive to fallback corridors & handoffs) hsl(330 78% 66%)
+  destructive: "#DC3428"      # --destructive   hsl(4 72% 51%)
+  action-blue: "#65A4EC"      # GET             hsl(212 78% 66%)
+  action-violet: "#B198EB"    # POST            hsl(258 68% 76%)
+  action-amber: "#E6AC56"     # PUT / PATCH     hsl(36 74% 62%)
+  action-teal: "#56CAD2"      # embedding / tokens  hsl(184 58% 58%)
+  status-success: "#44CF95"   # --status-success hsl(156 58% 54%)
+  status-warning: "#EDAA45"   # --status-warning hsl(36 82% 60%)
+  status-error: "#F28F88"     # --status-error   hsl(4 80% 74%)
+  status-unknown: "#8F9BAE"   # --status-unknown hsl(216 16% 62%)
+  json-string: "#73DEAB"      # --json-string   hsl(152 62% 66%)
+  json-number: "#75B4F0"      # --json-number   hsl(212 80% 70%)
+  json-boolean: "#F07EB7"     # --json-boolean  hsl(330 80% 72%)
+  json-null: "#8B9AB2"        # --json-null     hsl(216 20% 62%)
+  json-key: "#C2CEE0"         # --json-key      hsl(215 30% 82%)
+  json-keyword: "#BAA0F2"     # --json-keyword  hsl(258 76% 78%)
+  json-function: "#6CC6EF"    # --json-function hsl(198 82% 68%)
+  code-bg: "#0C121F"          # --code-bg       hsl(223 44% 8.5%)
+  code-header-bg: "#131C2B"   # --code-header-bg hsl(222 38% 12%)
+  code-border: "#243043"      # --code-border   hsl(222 30% 20%)
   overlay: "#000000"          # --overlay      hsl(0 0% 0%) — modal/sheet scrim
-  error-light: "#CD7670"      # --error-light   hsl(4 48% 62%)
-  error-dark: "#DD9792"       # --error-dark    hsl(4 52% 72%)
-  success-light: "#4CA97A"    # --success-light hsl(150 38% 48%)
-  success-dark: "#67C194"     # --success-dark  hsl(150 42% 58%)
+  error-light: "#E66F67"      # --error-light   hsl(4 72% 66%)
+  error-dark: "#F28B82"       # --error-dark    hsl(4 80% 74%)
+  success-light: "#38BC85"    # --success-light hsl(156 54% 48%)
+  success-dark: "#44CF95"     # --success-dark  hsl(156 58% 54%)
 typography:
   display:
     fontFamily: "Space Grotesk, Space Grotesk Fallback, Noto Sans SC, Manrope, sans-serif"
@@ -82,12 +84,13 @@ typography:
     fontWeight: 500
     lineHeight: 1.25
     letterSpacing: "0.02em"
-  eyebrow:
-    fontFamily: "Manrope, Noto Sans SC, sans-serif"
-    fontSize: "11px"
-    fontWeight: 600
-    lineHeight: 1.25
-    letterSpacing: "0.05em"
+  metric-hero:
+    fontFamily: "IBM Plex Mono, JetBrains Mono, ui-monospace, monospace"
+    fontSize: "1.75rem"
+    fontWeight: 700
+    lineHeight: 1.05
+    letterSpacing: "-0.02em"
+    fontVariantNumeric: "tabular-nums slashed-zero"
   mono:
     fontFamily: "IBM Plex Mono, IBM Plex Mono Fallback, JetBrains Mono, ui-monospace, monospace"
     fontSize: "0.875rem"
@@ -127,7 +130,7 @@ spacing:
 components:
   button-primary:
     backgroundColor: "{colors.primary}"
-    textColor: "{colors.primary-ink}"
+    textColor: "{colors.primary-foreground}"
     typography: "{typography.label}"
     rounded: "{rounded.md}"
     padding: "0 16px"
@@ -234,70 +237,69 @@ components:
 
 ## Overview
 
-**Creative North Star: "The Operator's Console"**
+**Creative North Star: "Flight-Plate Telemetry"**
 
-LLM Proxy's admin UI is an infrastructure instrument panel — a dark, monochrome console an operator reads mid-incident and trusts on the first glance. It pairs the discipline of editorial typography (Space Grotesk display, Manrope body, IBM Plex Mono for every number and code value) with the restraint of a telemetry surface: tonal layering, hairline borders, and ambient glow in place of ornament. The operator is technical, time-pressed, and often a stranger deploying the proxy for the first time, so the system earns trust through precision, not decoration.
+LLM Proxy's admin UI is a multi-provider routing switchboard modeled after an aeronautical flight-plate telemetry console — a deep night-chart indigo-slate surface an operator reads mid-incident and trusts on the first glance. It pairs editorial typography (Space Grotesk display, Manrope body, IBM Plex Mono for every number and code value) with committed color discipline: Aviation Cobalt (`--primary`) owns interactive controls and active selection, while Aviation Magenta (`--corridor-magenta`) is strictly reserved for fallback corridors and route handoffs. Translucent sticky bars (`backdrop-blur-md`), 1px specular top edges on elevated dark overlays, and a quiet cobalt/magenta horizon wash replace flat wireframe monochrome and grid-line backgrounds.
 
-The palette is monochrome editorial — deep cool-neutral voids in dark mode, crisp near-white in light mode — with a deliberately low-chroma hue tinting system reserved for semantic differentiation only: HTTP methods, status, and action types. Saturation is deliberately low; color never decorates, it disambiguates. The atmosphere is built from two fixed layers behind every screen: a trio of soft radial foreground-glints and a faint 42px grid masked toward the viewport center — present enough to read as a designed surface, quiet enough never to compete with data.
-
-This system explicitly rejects the generic 2026 AI-tool aesthetic (cream/sand warm-neutral bodies, gradient-text headlines, identical icon-card grids, big-number hero-metric templates), loud SaaS gradients, playful/consumer affordances, and circa-2008 enterprise chrome. It is **dark-first**: dark mode is the primary experience and the canonical reference for every token below; light mode is a complete, first-class translation, not an afterthought.
+Dark mode is the primary night-chart experience (`#0F1624` work surface, `#0B111E` navigation rail); light mode is a crisp chart-ivory translation (`#F7F8FA` surface, `#EDEFF5` rail) with identical semantic discipline. This system rejects generic cream/sand AI templates, loud SaaS gradients, two-axis grid-line backgrounds, playful consumer affordances, and flat equal-weight KPI grids.
 
 **Key Characteristics:**
-- Dark-first monochrome with cool-neutral (220°) undertones; light mode is a crisp mirror.
-- Editorial type pairing: geometric Space Grotesk display + humanist Manrope body + IBM Plex Mono for data.
-- Flat-by-default surfaces; depth via tonal background steps + 1px hairline borders, with ambient shadow only on the vestibule mark and transient toasts.
-- Low-saturation semantic tints (violet/blue/amber/rose/teal + status + syntax) — always paired with text or icon, never color-only.
-- Motion is exponential ease-out (`cubic-bezier(0.16, 1, 0.3, 1)`), 150–500ms, GPU-only, and globally neutralized under `prefers-reduced-motion`.
-- Tabular-numeric monospace for every metric, token count, cost, and timestamp.
-- Four structural grammars, chosen by task: the flush management console, the configuration form in a centered reading column, stacked hairline panels for personal settings, and the containerless vestibule (auth).
-- The 11px tracked uppercase label is a **label rail** — an in-panel micro-heading — never a page-section kicker.
+- Dark-first night-chart indigo-slate (`hsl(222 41% 10%)`) with crisp chart-ivory light mode (`hsl(220 20% 97.5%)`).
+- Committed action/route accents: Aviation Cobalt (`--primary`) strictly for interactive CTAs and active states; Aviation Magenta (`--corridor-magenta`) strictly for fallback corridors and route handoffs.
+- Editorial type pairing: Space Grotesk display + Manrope body + IBM Plex Mono (`tabular-nums slashed-zero` for metrics and data).
+- Tactile surface hierarchy: translucent sticky console headers (`bg-background/85 backdrop-blur-md`), 1px top specular sheen (`inset 0 1px 0`) on elevated dark overlays/panels, and proportional inline row fills on usage breakdowns.
+- Two-tier Usage dashboard hierarchy: 4 hero KPIs (`28px` mono) above a compact 4-column secondary telemetry strip and horizontal route-corridor summary.
+- High-contrast AA error ink (`--status-error`: `#F28F88` dark / `#A92C23` light) across all inline validation messages and destructive alerts.
+- Quiet horizon-wash atmosphere on `body::before` and `.login-bg::before` — zero two-axis grid-line backgrounds.
 
 ## Colors
 
-A two-theme monochrome system with a cool-neutral (hue 220°) undertone. Dark mode is canonical (first value); light mode is the crisp mirror (second value). All tokens are HSL in source (`hsl(H S% L%)`); hex is the sRGB rendering. **The HSL token is the source of truth; edit the token, not the hex.**
+A two-theme Flight-Plate Telemetry system built on a night-chart indigo-slate (hue 222°) surface. Dark mode is canonical (first value); light mode is a crisp chart-ivory translation (second value). All tokens are HSL in source (`hsl(H S% L%)`); hex is the sRGB rendering. **The HSL token is the source of truth; edit the token, not the hex.**
 
-### Primary
-- **Console White / Near-Black Ink** (`--primary`): the inverted ink used for primary CTAs and active state. Dark `hsl(0 0% 98%)` `#FAFAFA` / Light `hsl(220 8% 5%)` `#0C0C0E`. In dark mode the CTA is a white-on-black button; in light mode it flips to black-on-white. The inversion is the point — the primary action is the highest-contrast object on the screen.
-- **Primary Foreground** (`--primary-foreground`): text on the primary surface. Dark `hsl(220 15% 8%)` `#111317` / Light `hsl(0 0% 98.5%)` `#FBFBFB`.
-- **Vestibule Glow**: on the auth screens `--primary` becomes a light source. The 48px auth mark's `135deg` gradient runs `primary/0.16 → primary/0.06 → action-blue/0.12`, and the 620px radial behind it is `primary/0.12 → action-blue/0.06 → transparent`. Primary is the only token permitted to glow that large, and only on this one surface.
+### Primary & Corridor Accents
+- **Aviation Cobalt** (`--primary`): the committed interactive accent for primary CTAs, active tabs, switches, and selected controls. Dark `hsl(219 86% 54%)` `#256BEF` / Light `hsl(221 83% 50%)` `#1659E9`. Primary owns interactive affordance; never use it as a decorative section background.
+- **Cobalt Ink** (`--primary-ink`): cobalt as **small text**, which `--primary` cannot be — it reaches only 3.80:1 on the dark page, 3.52:1 on a card and 3.21:1 on `--sidebar-accent`, all below AA for 14px copy. Dark `hsl(215 88% 72%)` `#79ADF6` (7.85 / 7.28 / 8.15 / 6.64 on background / card / sidebar / sidebar-accent) / Light `hsl(220 90% 40%)` `#0A47C2`. Fills, borders, rings and icons stay on `--primary`; only text takes the ink.
+- **Destructive Ink** (`--destructive-ink`): the same split for destructive text — the sidebar logout row and inline errors. Dark `hsl(4 80% 74%)` `#F28F88` (8.10:1 on the rail, against 4.08:1 for `--destructive`) / Light `hsl(4 66% 44%)` `#BA3026`.
+- **Primary Foreground** (`--primary-foreground`): pure white ink on `--primary` (`hsl(0 0% 100%)` `#FFFFFF`).
+- **Aviation Magenta** (`--corridor-magenta`): strictly reserved for fallback corridors, route handoffs, and fallback triage controls. Dark `hsl(330 78% 66%)` `#EC65A8` / Light `hsl(330 76% 38%)` `#AB1761`. It is never a chart category, a generic feature tint, or the DELETE method color.
+- **Vestibule Glow**: on the auth screens `--primary` becomes a quiet horizon light source (`primary/0.12 → corridor-magenta/0.06 → transparent`).
 
 ### Neutral
-- **Deep Cool-Neutral Void** (`--background`): the page surface. Dark `hsl(220 12% 4%)` `#090A0B` / Light `hsl(220 3% 98.5%)` `#FBFBFB`. The main content sits on a faint `--muted/5` tint above this to separate the page from the chrome.
-- **Crisp White / Near-Black** (`--foreground`): body text and icon ink. Dark `hsl(0 0% 96%)` `#F5F5F5` / Light `hsl(220 8% 5%)` `#0C0C0E`.
-- **Raised Slate** (`--card`, `--popover`): cards, popovers, dialogs. Dark `hsl(220 10% 9%)` `#151619` / Light `hsl(0 0% 100%)` `#FFFFFF`. One step lighter than the void in dark mode; pure white in light mode.
-- **Deeper Slate** (`--sidebar`): the navigation rail. Dark `hsl(220 14% 7%)` `#0F1114` / Light `hsl(220 5% 97.5%)` `#F8F9F9`. Slightly cooler and darker than the card to read as a recessed column. Its own ink pair lives with it — `--sidebar-foreground` Dark `hsl(0 0% 92%)` `#EBEBEB` / Light `hsl(220 6% 12%)` `#1D1E20`, and `--sidebar-accent-foreground` Dark `hsl(0 0% 94%)` / Light `hsl(220 6% 18%)` — so the rail never borrows the page's text color.
-- **Muted Slate** (`--muted`): secondary fills, table hover, filter bars. Dark `hsl(220 9% 15%)` `#23252A` / Light `hsl(220 4% 94%)` `#EFEFF0`.
-- **Soft Slate** (`--muted-foreground`): secondary text, captions, metadata. Dark `hsl(220 5% 62%)` `#999CA3` / Light `hsl(220 4% 38%)` `#5D6065`. Tuned for WCAG AA against both surfaces — never lighten this "for elegance."
-- **Hairline Slate** (`--border`, `--input`): every 1px divider and input stroke. Dark `hsl(220 10% 22%)` `#32363E` / Light `hsl(220 4% 88%)` `#DFE0E2`.
-- **Active Step** (`--sidebar-accent`): the filled tonal step that marks the current nav item. Dark `hsl(220 12% 15%)` `#22252B` / Light `hsl(220 4% 93%)`. State is a step on this ramp, never a stripe or a color.
-- **Rail Hairline** (`--sidebar-border`): the navigation rail's 1px edge, the collapsed-rail outline, and the version chip's edge. Dark `hsl(220 12% 20%)` `#2D3139` / Light `hsl(220 4% 89%)` `#E2E3E4`.
-- **Scrim Black** (`--overlay`): the modal, sheet, and image-lightbox scrim, `hsl(0 0% 0%)` at dialog-managed opacity. It is the only true black in the system and it never appears as a surface.
+- **Night-Chart Void / Chart Ivory** (`--background`): the page surface. Dark `hsl(222 41% 10%)` `#0F1524` / Light `hsl(220 20% 97.5%)` `#F7F8FA`.
+- **Crisp Ink** (`--foreground`): body text and icon ink. Dark `hsl(214 32% 95%)` `#EEF2F6` / Light `hsl(222 45% 11%)` `#0F1729`.
+- **Raised Flight Plate** (`--card`, `--popover`): cards, popovers, dialogs. Dark `hsl(222 36% 13.5%)` `#161D2F` / Light `hsl(0 0% 100%)` `#FFFFFF`.
+- **Navigation Rail** (`--sidebar`): the recessed left rail. Dark `hsl(223 47% 8%)` `#0B101E` / Light `hsl(222 30% 94.5%)` `#EDEFF5`. Carries its own ink pair (`--sidebar-foreground`, `--sidebar-accent-foreground`) and active tonal step (`--sidebar-accent` Dark `#1B2740` / Light `#DFE6F5`).
+- **Muted Slate** (`--muted`): secondary fills, table hover, segmented-control tracks. Dark `hsl(222 30% 17%)` `#1E2638` / Light `hsl(220 22% 93%)` `#E9ECF1`.
+- **Soft Slate** (`--muted-foreground`): secondary text, captions, metadata. Dark `hsl(216 20% 66%)` `#97A5BA` / Light `hsl(220 18% 39%)` `#525D75`. Tuned for WCAG AA against both surfaces.
+- **Hairline Slate** (`--border`, `--input`): every 1px divider and input stroke. Dark `hsl(222 28% 23%)` `#2A344B` / Light `hsl(220 20% 85%)` `#D1D6E0`.
+- **Scrim Black** (`--overlay`): modal and sheet scrim, `hsl(0 0% 0%)` at dialog-managed opacity.
 
 ### Action & HTTP Method Tints (Tertiary — semantic only)
-Muted but perceptible hues used to disambiguate HTTP methods, action types, and categorical data (usage bars, chart series). Chroma is tuned so each hue reads as its color while staying clearly muted — never decoration, never large-surface fills.
-- **Muted Azure** (`--action-blue` / `--http-get`, GET): Dark `hsl(210 26% 64%)` `#8BA3BB` / Light `hsl(210 22% 35%)` `#46596D`.
-- **Pale Iris** (`--action-violet` / `--http-post`, POST): Dark `hsl(260 24% 80%)` `#C8C0D8` / Light `hsl(260 22% 9%)` `#15121C`.
-- **Muted Amber** (`--action-amber` / `--http-put`, PUT/PATCH): Dark `hsl(35 28% 60%)` `#B69E7C` / Light `hsl(35 24% 36%)` `#725F46`, shared by both tokens. The lighter pair they used to carry (`action-amber` at 38%, `http-put` at 48%) read 4.31:1 and 3.12:1 as badge text on their own tint — PUT/PATCH labels were the one method pair that failed AA. The half-step that kept `--http-put` lighter than `--action-amber` bought that unreadability, so both tokens now resolve to `hsl(35 24% 36%)` in light mode and the method is distinguished by its label alone.
-- **Muted Coral** (`--action-rose` / `--http-delete`, DELETE): Dark `hsl(350 28% 64%)` `#BD8992` / Light `hsl(350 26% 44%)` `#8D535D` — at 45% the DELETE label measured exactly 4.50:1 on its own `/15` tint, so it sat on the AA line rather than over it.
-- **Muted Teal** (`--action-teal`, embedding): the fifth capability tint in the model plaza — vision→azure, image generation→iris, TTS→amber, STT→coral, embedding→teal. Dark `hsl(180 26% 62%)` `#85B7B7` / Light `hsl(180 24% 30%)` `#3A5F5F`. The informational models.dev attributes (`reasoning`, `tool_call`, `realtime`, `rerank`, `systemone`) reuse those same five tints rather than minting a hue per capability — a sixth color would turn a semantic key into a palette.
+Muted but perceptible hues used to disambiguate HTTP methods, action types, and navigation controls. They are never section backgrounds, primary button fills or chart series. The categorical chart palette is separate and cycles its own ten slots.
+
+**The plaza groups capabilities by hue; it does not identify them by hue.** Sixteen model capabilities share four tints (`--action-violet`, `--action-blue`, `--action-amber`, `--action-teal`), so a hue recurs: STT sits with vision and realtime on blue, and `structured_output` sits with embedding, rerank, tool-call and open-weights on teal. That is the design, not a collision to fix by minting a fifth hue: every capability badge carries its own icon and its own label, and tint is the redundant third signal. A fifth hue would have to come out of the 60–305° band the categorical chart palette already owns, or out of the magenta corridor reserved for fallback.
+- **Muted Azure** (`--action-blue` / `--http-get`, GET): Dark `hsl(212 78% 66%)` `#65A4EC` / Light `hsl(214 68% 40%)` `#215DAB`.
+- **Pale Iris** (`--action-violet` / `--http-post`, POST): Dark `hsl(258 68% 76%)` `#B198EB` / Light `hsl(258 55% 44%)` `#5832AE`.
+- **Muted Amber** (`--action-amber` / `--http-put`, PUT/PATCH): Dark `hsl(36 74% 62%)` `#E6AC56` / Light `hsl(34 65% 30.5%)` `#80551B`. Both tokens resolve to the same value per theme so a method label is distinguished by its text, not by a second amber.
+- **Destructive Red** (`--http-delete`, DELETE): Dark `hsl(4 72% 66%)` `#E7726A` / Light `hsl(4 66% 40%)` `#A92C23`. DELETE shares the error family; corridor magenta is reserved for fallback and must not encode an HTTP method.
+- **Muted Teal** (`--action-teal`, embedding): Dark `hsl(184 58% 58%)` `#56CAD2` / Light `hsl(184 62% 26%)` `#19666B`. It is one of the semantic capability tints in the model plaza.
 
 ### Status Tints (Tertiary — semantic only)
 Desaturated but recognizable; always rendered as a tinted badge (`bg/15 text border/30`) with a text label. The badge is a static label, so it carries no live region: a table of hundreds of rows must not mint hundreds of `role="status"` announcers. Live feedback belongs to the one `role="status"` region that reports the result count. Success and error pair across themes via light/dark aliases — `--status-success` resolves to `--success-light` in light mode and `--success-dark` in dark mode; `--status-error` resolves to `--error-light` / `--error-dark`. Surface code consumes the resolved `--status-*` token only: the light/dark halves exist to define it, never as a second encoding alongside it.
-- **Sage Mint** (`--status-success`): Dark `hsl(150 42% 58%)` `#67C194` / Light `hsl(150 42% 30%)` `#2C6D4D`.
-- **Muted Gold** (`--status-warning`): Dark `hsl(32 42% 58%)` `#C19767` / Light `hsl(32 42% 34%)` `#7B5932`.
-  (Light-mode status lightness is set by the AA requirement against the badge's own `/15` tint, not against the page alone — see §Colors.)
-- **Salmon Rose** (`--status-error`): Dark `hsl(4 52% 72%)` `#DD9792` / Light `hsl(4 45% 45%)` `#A6463F`.
-- **Neutral Slate** (`--status-unknown`): Dark `hsl(220 5% 58%)` `#8F9299` / Light `hsl(220 3% 40%)` `#636569`.
-- **Desaturated Rose** (`--destructive`): destructive actions and the logout hover. Dark `hsl(4 52% 52%)` `#C44D45` / Light `hsl(4 48% 46%)` `#AE453D`.
+- **Sage Mint** (`--status-success`): Dark `hsl(156 58% 54%)` `#46CE97` / Light `hsl(156 60% 25.75%)` `#1A694A`.
+- **Muted Gold** (`--status-warning`): Dark `hsl(36 82% 60%)` `#EDAA45` / Light `hsl(32 70% 30.5%)` `#845117`.
+- **Salmon Rose** (`--status-error`): Dark `hsl(4 80% 74%)` `#F28F88` / Light `hsl(4 66% 40%)` `#A92C23`.
+- **Neutral Slate** (`--status-unknown`): Dark `hsl(216 16% 62%)` `#8F9BAE` / Light `hsl(220 14% 38.5%)` `#545E70`.
+- **Destructive Red** (`--destructive`): destructive actions and the logout hover. Dark `hsl(4 72% 51%)` `#DC3428` / Light `hsl(4 66% 44%)` `#BA3026`.
 
 ### Syntax & Code Palette (code surfaces only)
 
 A separate low-chroma family for code and payload surfaces — JSON viewers, highlighted snippets, and chat code blocks. It differentiates structure for scanning, never decoration, and never leaks into badges or chart series.
-- **JSON syntax tokens** (`--json-string`, `--json-number`, `--json-boolean`, `--json-null`, `--json-key`, `--json-keyword`, `--json-function`): the highlighting palette behind `JsonViewer` and the client-side highlighter (`.text-json-*`). Strings and numbers split green/azure (`--json-string` Dark `hsl(145 55% 66%)` `#79D8A0` / Light `hsl(145 60% 34%)` `#238B4E`), booleans and keywords carry violet-rose warmth (`--json-keyword` Dark `hsl(260 70% 76%)` `#B497ED` / Light `hsl(260 60% 45%)` `#5C2EB8`), keys stay near-neutral (`--json-key` Dark `hsl(220 20% 78%)` `#BCC3D2` / Light `hsl(220 20% 25%)` `#333C4D`), and comments fall back to `--muted-foreground` italic.
+- **JSON syntax tokens** (`--json-string`, `--json-number`, `--json-boolean`, `--json-null`, `--json-key`, `--json-keyword`, `--json-function`): the highlighting palette behind `JsonViewer` and the client-side highlighter (`.text-json-*`). Strings and numbers split green/azure (`--json-string` Dark `hsl(152 62% 66%)` `#73DEAC` / Light `hsl(152 60% 32%)` `#218355`; `--json-number` Dark `hsl(212 80% 70%)` `#75AEF0` / Light `hsl(214 75% 42%)` `#1B60BB`), booleans and keywords carry violet-rose warmth (`--json-keyword` Dark `hsl(258 76% 78%)` `#B69CF2` / Light `hsl(258 62% 46%)` `#582DBE`), keys stay near-neutral (`--json-key` Dark `hsl(215 30% 82%)` `#C3CFDF` / Light `hsl(222 32% 24%)` `#2A3551`), and comments fall back to `--muted-foreground` italic.
 - **Code block tokens** (`--code-bg`, `--code-header-bg`, `--code-border`): the progressive-gray surfaces behind code blocks (chat messages, request/response payloads) — a `rounded-xl` wrapper with a header bar one step lighter than the body. Dark `hsl(220 10% 8%)` `#121416` / header `hsl(220 10% 11.5%)` `#1A1C20` / border `hsl(220 10% 18%)` `#292C32`; Light `hsl(220 6% 96%)` `#F4F5F5` / header `hsl(220 6% 92.5%)` `#EBEBED` / border `hsl(220 8% 86%)` `#D8DADE`.
 
 ### Named Rules
-**The Monochrome-First Rule.** Black, white, and the cool-neutral slate ramp carry 90%+ of any screen. The action/status tints are permitted only on badges, icon containers, metric values, and hover glows — never as section backgrounds, never as button colors (except `destructive`), never as large fills. If a screen reads as "colorful," it has failed this rule.
+**The Monochrome-First Rule.** Black, white, and the cool-neutral slate ramp carry most of any screen. Action/status tints stay on badges, icon containers, metric values, hover glows and chart series; never section backgrounds and never primary button fills. The Usage chart plus its model-filter dots is the one sanctioned concentration of categorical color, and magenta stays out of that scale.
 
 **The Tint, Not the Hue Rule.** Status and HTTP colors render at low alpha (`/15` background, `/25–30` border) with the full token as text. The badge is a labeled chip, not a swatch. Color is redundant information; the text label is the primary signal, and the chip is static — never a live region.
 
@@ -332,6 +334,8 @@ The scale is a 1.25 (Major Third) modular scale on a 16px base, expressed in fix
 - **Mono** (IBM Plex Mono, 400, 0.875rem): code and JSON payloads (`.text-code`; `.text-code-xs` at 0.75rem for dense rows and table cells). No `tabular-nums` — these values are read, not compared down a column.
 - **Data** (IBM Plex Mono, 500, 0.875rem, `tabular-nums`): the technical value a label rail names — an id, a cost, a latency (`.text-data`; `.text-data-xs` is the 0.75rem compact form in telemetry chips and log rows). The 500 weight is what separates a *value* from a *payload*: `.text-code` is something you copy, `.text-data` is something you compare.
 - **Metric** (IBM Plex Mono, 700, 1.5rem, `tabular-nums slashed-zero`, line-height 1): large stats (`.text-metric`).
+- **Metric Hero** (IBM Plex Mono, 700, 1.75rem, `tabular-nums slashed-zero`, line-height 1.05): the primary Usage KPI tier (`.text-metric-hero`); it reads once above the compact secondary telemetry rail and never repeats inside every panel.
+- **Tracking tightens with size**, and only here: `.text-metric` is `-0.015em` at 24px and `.text-metric-hero` is `-0.02em` at 28px. A larger size takes the tighter value, so the two tiers read as one family. Do not apply hero tracking to `text-metric`, or invent a third value between them.
 
 ### Dark-Mode Readability Adjustments
 Dark mode adds 0.05 to body line-height for light-on-dark readability: `.dark body` → 1.55.
@@ -350,12 +354,13 @@ Dark mode adds 0.05 to body line-height for light-on-dark readability: `.dark bo
 A fixed left-rail / fluid-`main` app shell built for scan-first density, not marketing space.
 
 - **App shell:** `flex h-screen overflow-hidden`. Fixed `NavSidebar` (desktop `hidden md:flex`, mobile `Sheet` drawer) + `main` on a faint `bg-muted/5` page tint with responsive padding `px-4 sm:px-6 pt-4 pb-5 sm:pb-6`. A `full` layout mode (no padding, child-managed) drives the console pages.
+- **Mobile header:** below `md` the app renders a 56px translucent bar (`h-14`, `bg-background/85 backdrop-blur-md`, `border-b border-border/70`) holding the sidebar trigger, the current route's title in `.brand-heading`, and the command-palette button (44px, `icon-sm`). It replaces the sidebar rather than duplicating it, so the title is the only place a phone user sees where they are. It is the same surface treatment as `config-header-bar`, one step tighter because a phone row is 56px, not 64.
 - **Sidebar:** `16rem` expanded / `3rem` icon-collapsed (`--sidebar-width` → `--sidebar-width-icon`), `bg-sidebar` on a `border-r border-sidebar-border` rail. The rail slides on `transform`; collapsed labels appear as immediate tooltips. The 64px brand header carries the mark/name lockup and the version chip; the footer carries the account menu.
-- **Page header:** one per page, the consistent anchor — `flex` row with an `.icon-container` at its `.icon-container-sm` page-header size (tinted tile, top sheen), a `.brand-heading` title (`text-xl sm:text-2xl`, `#page-title`), a `text-muted-foreground text-xs max-w-2xl` description, and an `actions` slot (`animate-in fade-in duration-300`, optionally in a `rounded-xl border-border/55 bg-card/76` toolbar).
+- **Page header:** one per page, the consistent anchor — `flex` row with an `.icon-container` at its `.icon-container-sm` page-header size (tinted tile, top sheen), a `.brand-heading` title (`text-xl sm:text-2xl`, `#page-title`), a `text-muted-foreground text-xs max-w-2xl` description, and an `actions` slot (`animate-in fade-in duration-300`, optionally in a `.flight-card` toolbar).
 - **Control metrics (signature):** two heights, one per row type. A page-header action row is **36px** (`h-9`; icon buttons `icon-sm`), a toolbar band is **40px** (`h-10`). Every control in a row takes its row's metric, whether it is a picker, a popover trigger or a plain button — the shared strings live in `frontend/src/lib/controlMetric.ts`. A row that mixes 32/36/40px controls reads as an accident: the Usage header had a 36px model picker beside a 40px date button, the Logs header a 40px refresh beside a 36px filter toggle, and the console toolbars a 44px search field beside a 38px view switch. Below `sm` and on a coarse pointer both metrics lift to 44px (the `max-sm` rules on the primitives plus the `pointer: coarse` floor in `main.css`), so density is a fine-pointer property only.
 - **Grids:** Tailwind grid utilities, composed per surface — `grid-cols-1 lg:grid-cols-2` (gap 4/6), `md:grid-cols-3` (gap 4), `grid-cols-2 lg:grid-cols-4` (gap 4).
-- **Spacing rhythm:** Tailwind scale — 8 / 12 / 16 / 20 / 24 / 32 / 40 / 48 / 64px. Page sections are `space-y-4 md:space-y-6`.
-- **Console layout (signature — management pages):** the "card wrapping card" anti-pattern is explicitly rejected. Providers, Models, API Keys, MCP Servers, and Team use a flush console: `config-header-bar` (sticky `bg-background` + `border-b/60`) + `config-toolbar` (flush `bg-background` + `border-b/60`) + `config-content` (scrollable) with a pinned `config-thead` (`bg-background`, header cells `bg-muted/50 border-b-2 border-border/70`). One seamless surface separated only by hairlines; table rows sit on the faint page tint.
+- **Spacing rhythm:** one 4px grid, two tiers of step. **Page and section rhythm** uses the coarse scale — 8 / 12 / 16 / 20 / 24 / 32 / 40 / 48 / 64px — and page sections are `space-y-4 md:space-y-6`. **Component internals** may take a half-step (6 / 10 / 14 / 28 / 30px: `gap-1.5`, `p-2.5`, `gap-3.5`, `size-7`, `ml-7.5`) where the coarse jump is too wide for the object being composed: a 28px icon tile sits between 24 and 32, a chip row needs 6px between label and value. A half-step is a composition decision inside a component; using one for the gap between two page sections is a defect.
+- **Console layout (signature — management pages):** the "card wrapping card" anti-pattern is explicitly rejected. Providers, Models, API Keys, MCP Servers, Team and the read-only catalog use a flush console: `config-header-bar` (sticky `bg-background/85 backdrop-blur-md` + `border-b/70`) + `config-toolbar` (flush `bg-background/80 backdrop-blur-md` + `border-b/70`) + `config-content` (scrollable) with a pinned `config-thead` (`bg-background`, header cells `bg-muted/50 border-b-2 border-border/70`). One seamless surface separated only by hairlines; table rows sit on the faint page tint. **The gutter belongs to the classes** — `px-4 sm:px-6` lives in `.config-header-bar` and `.config-toolbar`, not in the eighteen call sites that used to repeat it — while vertical padding stays per page (`py-4` for a header with a description, `pt-4` for the Logs header that stacks a tab strip, `h-14` for the playground's compact rows). The thead treatment is likewise one rule: no page paints its own top sheen on `config-thead`.
 - **Configuration-form layout (signature — Settings and instance policy):** the standard full-width `config-header-bar` stays on the shared `px-4 sm:px-6` gutter, but the body is one centered reading column of stacked cards — `max-w-4xl` for Settings, `max-w-3xl` for `/config/console-auth`. Settings puts a two-segment General / Advanced `SegmentedControl` in the header beside a compact section-jump dropdown; the trigger names the section currently in view, not the menu, so the scrollspy drives the label (`Request Policy`, `Circuit Breaker`) and `Sections` survives only as the button's `title` and as the stem of its accessible name (`Sections: Request Policy`). General is a flat option list; Advanced groups its sections under Routing & models / Resilience & delivery / Access & limits. The page is instance-wide and admin-only: theme, language and per-user tracing are personal settings and live in the account workspace instead. There is no second left rail and no full-width navigation band above the content; the section menu is available from the persistent header without competing with the first section.
 - **Log Management grouping:** the settings panel divides its decisions into **Capture** (body/raw capture and masking), **Retention** (retention and manual cleanup), and **Audit** (body and audit sampling, size and retention). Each group exposes at most four primary controls; grouping changes reading order only, never the auto-save contract.
 - **Model list-row column grammar (signature — Models page, both roles):** list and table modes are one column grammar. List rows carry fixed-width data columns (`.model-col-ctx` 80px, `.model-col-price` 96px, `.model-col-tier` 80px, `.model-col-actions` 76px) under a pinned `ModelListHead` (sticky, `bg-muted/50` + the 2px bottom rule, same gutter/gap/widths as the rows) whose cells repeat the table's sort controls — so list mode sorts and scans exactly like the table. The name cell is indented by the icon footprint (`pl-11`); model names are mono `text-[13px]` in every mode (they are API identifiers, the Mono-Data Rule). Collapse is by tier: the full grammar shows at `lg`; `sm–lg` keeps IN/OUT only (CACHED lives in either's pricing popover); below `sm` columns hide and each row's meta line carries context inline.
@@ -365,7 +370,7 @@ A fixed left-rail / fluid-`main` app shell built for scan-first density, not mar
 - **Instance sign-in (admin form):** `/config/console-auth` is instance-wide login policy, not personal security. It uses the single-form variant: the standard full-width `config-header-bar` stays on the shared console gutter, with one centered `max-w-3xl` form column, stacked panels and a sticky save bar. No section index; the security tab links admins here instead of merging the two scopes.
 - **Measure:** long-form body capped at 65ch (`max-w-[65ch]`), prose at 70ch (`max-w-[70ch]`).
 - **Responsive:** mobile-first; `sm:640 md:768 lg:1024 xl:1280 2xl:1536`. Container queries (`@sm/@md/@lg`) exist for component-level responsiveness.
-- **Atmosphere layers:** two fixed `body::before`/`::after` layers behind every screen — a trio of soft radial foreground-glints (opacity 0.05–0.12) and a 42px grid masked toward viewport center (opacity 0.45–0.6), dimmer in dark mode. They never sit above content (`z-index: -2/-1`, `pointer-events: none`).
+- **Atmosphere layer:** one quiet fixed `body::before` horizon wash (soft cobalt top-left and magenta bottom-right radial glints, `z-index: -2`, `pointer-events: none`) with zero two-axis grid-line backgrounds. Browser surfaces (`::selection`, `caret-color`, custom scrollbars) are themed from the Flight-Plate palette.
 
 ### Named Rules
 **The One-Console Rule.** Management pages are one seamless surface — sticky header, flush toolbar, scrollable body — separated only by `border-b/60` hairlines. Never wrap a console table in an outer Card; never compete with the table's own thead.
@@ -379,12 +384,14 @@ A fixed left-rail / fluid-`main` app shell built for scan-first density, not mar
 Flat-by-default. Depth is conveyed by **tonal background steps** (`--card` over `--background`, the `--muted/5` page tint, `--muted/50` table hover) and **1px hairline borders**, not by structural drop shadows. Shadows, when they appear, are ambient and state-driven, never decorative.
 
 ### Shadow Vocabulary
-- **Rest card shadow** (`shadow-xs`): the lift on primary buttons, the active segmented-control segment, and the sidebar collapse handle. Panels do **not** carry it — their 1px `border-border/60` does the elevation work. (The legacy `.brand-panel` utility carries `shadow-sm` at a few playground call sites; it is not part of this recipe.)
-- **Transient overlay shadow** (`shadow-lg`): toasts only. A toast is a detached floating layer with no tonal step beneath it, so it is the one bordered surface allowed a wide, soft shadow.
+- **Rest card sheen** (`shadow-card`): the panel surface, `.flight-card` — a 1px `border-border/65`, `bg-card/85`, and a lit top edge `inset 0 1px 0 foreground/0.06` that only the dark theme supplies, because on a white card there is no light to catch. Callers reach it through `common/FlightCard.vue` (`card` / `rail` / `bare`), never by re-spelling the class string. No wide drop shadow.
+- **Overlay sheen** (`shadow-overlay`): every detached surface — popover, select, dropdown menu, tooltip, dialog, sheet and alert dialog — carries one shadow: a soft ambient drop plus the same lit edge. It replaced a `[data-slot=…]` list in `@layer components`, which lost to the `shadow-md` those same primitives carried, so the sheen was silently dead wherever it mattered.
+- **Button lift** (`shadow-xs`): primary buttons, the sidebar collapse handle.
+- **Toast shadow** (`shadow-lg`): toasts only, the single surface allowed a wide, soft shadow with no tonal step beneath it.
 - **Hover glow** (`0 0 20px -6px hsl(<color> / 0.35–0.4)`): `.hover-glow-primary/-blue/-amber/-success` — a constrained ambient halo on interactive elements in the matching semantic color.
-- **Inset top highlight** (`inset 0 1px 0 hsl(var(--foreground) / 0.06)` on cards; `inset 0 1px 0 hsl(var(--background) / 0.9)` on inputs): the single-pixel top sheen that reads as a lit edge on raised surfaces.
+- **Input highlight** (`inset 0 1px 0 hsl(var(--background) / 0.9)`): the same lit edge inside a field, where the ground is the input's own fill rather than `--card`.
 - **Auth-mark shadow** (`0 18px 36px -20px hsl(var(--primary) / 0.55)` + inset): the floating vestibule mark — the single place where a shadow is ambient rather than state-driven, because the mark floats on the atmosphere instead of on a surface.
-- **Auth-field focus** (`border-color` → `hsl(var(--primary) / 0.65)`, then `0 0 0 1px primary/0.55` and `0 0 0 2px primary/0.12`): the vestibule field's focus signal — the border itself sharpens into a crisp line with a faint glow, in place of the console's 3px `ring-ring/50`. A sign-in screen is allowed exactly one loud object (the white CTA); the field is not it.
+- **Auth-field focus** (`border-color` → `hsl(var(--primary) / 0.65)`, then `0 0 0 1px primary/0.55` and `0 0 0 2px primary/0.12`): the vestibule field's focus signal — the border itself sharpens into a crisp line with a faint glow, in place of the console's 3px `ring-ring/50`. A sign-in screen is allowed exactly one loud object (the cobalt CTA); the field is not it.
 - **Anchor flash** (`0 0 0 2px hsl(var(--primary) / 0.32)`): the 900ms `anchor-target-flash` ring that marks a section reached by a deep link, holding as a static 2px ring under reduced motion.
 
 ### Named Rules
@@ -408,7 +415,7 @@ Rounded, restrained, and tiered by component class. Corners never get loud.
 ### Named Rules
 **The Radius Cap Rule.** Cards and panels cap at `rounded-xl` (16px). Save full-pill for tags and status chips; nav items use the control radius `rounded-md` (10px). No 24/28/32/40px card radii, no pill buttons.
 
-**The No-Stripe Rule.** A colored >1px stripe never marks state anywhere in the system — active nav items are a filled `--sidebar-accent` step plus `font-medium`, and the only >1px rules are the neutral 2px console header bottom rules. Never use a colored `border-left/right` accent stripe on cards, list items, or alerts.
+**The No-Stripe Rule.** A colored >1px stripe never marks state anywhere in the system — active nav items are a filled `--sidebar-accent` step plus `font-medium`, and the only >1px rules are the neutral 2px console header bottom rules. The Logs tab strip's 2px cobalt underline is the single functional exception, because it marks the active log view. Never use a colored `border-left/right` accent stripe on cards, list items, or alerts.
 
 ## Components
 
@@ -417,38 +424,42 @@ For each component, the character line first, then shape, color, states, and dis
 ### Buttons
 Tactile and confident, but quiet — the primary CTA is the highest-contrast object on screen, everything else recedes.
 - **Shape:** `rounded-md` (10px), `h-10 px-4 py-2` default; `text-sm font-semibold tracking-[0.01em]`; `transition-[color,background-color,border-color,box-shadow] 200ms`.
-- **Primary:** `bg-primary text-primary-foreground shadow-xs hover:bg-primary/90` — white-on-black (dark) / black-on-white (light).
+- **Primary:** `bg-primary text-primary-foreground shadow-xs hover:bg-primary/90` — cobalt with white ink in dark mode, and cobalt with white ink in light mode. Never invert to foreground ink.
 - **Destructive:** `bg-destructive text-white shadow-xs hover:bg-destructive/90`; focus ring is `ring-destructive/20` (`/40` dark).
 - **Outline:** `border border-border/80 bg-background/80 shadow-xs backdrop-blur-sm hover:border-primary/35 hover:bg-accent/70` — the one place `backdrop-blur` appears on a button, a deliberate constrained set. Dark mode uses `bg-input/30 border-input`.
 - **Secondary:** `bg-secondary/85 text-secondary-foreground hover:bg-secondary`.
 - **Ghost:** `hover:bg-accent/70 hover:text-accent-foreground` — no border, no fill at rest.
-- **Link:** `text-primary underline-offset-4 hover:underline`.
+- **Link:** `text-primary-ink underline-offset-4 hover:underline` — the ink token, because a link *is* small cobalt text.
 - **Focus (all):** `focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]` — a 3px ring, the strongest focus signal in the system. `aria-invalid` switches the ring to `ring-destructive/20` (`/40` dark) and the border to `destructive`.
 - **Sizes:** default `h-10`; `sm` `h-9`; `lg` `h-11`; `icon` `size-10`; `icon-sm` `size-9`; `icon-lg` `size-11`. Default, `sm`, `icon` and `icon-sm` lift to a 44px floor on phones (`max-sm:h-11` / `max-sm:size-11`); on a coarse primary pointer the shared control-slot floor enforces 44px across all sizes. Icons scale to `size-4` by default.
-- **Auth CTA:** primary, `h-11 w-full gap-2` (with `.btn-press`) — 44px tall, full column width. The vestibule shows exactly one white button: the passkey button when the account has one, otherwise the password submit; whichever loses becomes `outline`.
+- **The page CTA:** a page offers exactly one Add action, and it is the same object whether it renders in the page header or in the empty state — `default` variant, `sm` size. `sm` is not a demotion here: the page-header action row is a 36px metric, and an empty state's CTA must not be 4px taller than the same button in the header, or the page's primary action changes weight when the collection stops being empty. While the collection is empty the empty state owns the CTA and the header hides its copy, so the first step is never split across two identical buttons. Header actions that merely compete for the row stay `outline`. There is no `.btn-action` helper: it restated the base's transition utilities.
+- **Auth CTA:** primary, `h-11 w-full gap-2` (with `.btn-press`) — 44px tall, full column width. The vestibule shows exactly one primary button: the passkey button when the account has one, otherwise the password submit; whichever loses becomes `outline`.
 - **Press:** `.btn-press:active { transform: scale(0.98) }` (100ms), neutralized under reduced motion.
 
 ### Header Chip and Header Icon Button
 One surface for the controls a page header carries, so a picker and a popover trigger read as the same object.
 - **Chip:** `h-9 cursor-pointer gap-2.5 whitespace-nowrap rounded-md border border-border/60 bg-transparent px-2.5 text-sm font-normal text-foreground shadow-none backdrop-blur-none transition-colors hover:border-border/80 hover:bg-muted/10`, focus `ring-1 ring-foreground`; the hover is restated under `dark:` because the primitives beneath carry their own `dark:hover:bg-*` at higher specificity. Used by the model picker (mono `text-[11px]` for the id), the Usage date range, the Chat/Images protocol endpoint, and the model-picker fallback while the catalog loads or is missing. A **read-only** chip keeps the surface without the hover (`hover:border-border/60 hover:bg-transparent`) and carries no chevron — a disabled trigger that shows one promises a menu it cannot open.
 - **Icon button:** `h-9 w-9 rounded-lg text-muted-foreground hover:bg-muted/50 hover:text-foreground` (`size="icon-sm"`). Refresh, settings, pause. A destructive icon (`hover:text-destructive hover:bg-destructive/10`) is the one variant.
-- **On-state:** `bg-muted text-foreground` — the tonal step, never inverted ink. A switched-on toggle that fills itself with `--foreground` out-shouts the primary CTA beside it.
+- **On-state:** `bg-muted text-foreground` — the tonal step, never inverted ink. A switched-on toggle that fills itself with `--foreground` out-shouts the primary CTA beside it. This is deliberately *not* the selected-state recipe: a settings or refresh toggle reports "this panel is open", where a selected segment reports "this one is the chosen value out of these". Cobalt tint is for the second.
 - **Selected and read-only are different signals:** the on-state says "this panel is open", the chip border says "this opens something". Neither is a color accent.
 - **Source:** `frontend/src/lib/controlMetric.ts` (`HEADER_CHIP_CLASS`, `HEADER_ICON_BUTTON_CLASS`, `HEADER_ACTIVE_CLASS`); metrics are stated under §Layout → Control metrics.
 
 ### Status Badge (signature)
 A labeled chip, not a swatch. Color is redundant; the text label is the signal, and the chip is static so it carries no live region.
 - **Shape:** `rounded-full border px-2 py-0.5 text-xs font-medium`, `Badge variant="outline"`, slot `truncate`. No `role="status"` on the chip; a table of hundreds of rows must not mint hundreds of announcers. The single result-count region owns live feedback.
-- **State:** rendered as `bg-<token>/15 text-<token> border-<token>/25–30`. Two families: `status` (success/warning/error/unknown) and `http` (GET→blue, POST→violet, PUT/PATCH→amber, DELETE→rose).
+- **State:** rendered as `bg-<token>/15 text-<token> border-<token>/25–30`. Two families: `status` (success/warning/error/unknown) and `http` (`GET`→`--http-get`, `POST`→`--http-post`, `PUT`/`PATCH`→`--http-put`, `DELETE`→`--http-delete`). HTTP methods read their own tokens, not the action tints: `--action-rose` was retired, and DELETE belongs to the error family rather than to a rose that no longer exists.
 - **Base badge variants** (non-status): `default` (primary), `secondary`, `destructive`, `warning` (`amber-500/15 text-amber-600 dark:text-amber-400`), `outline` (text-only, hover bg-accent).
 - **Voice:** chips carrying a **technical token** — HTTP method, status code, duration — set their slot in mono (`font-mono tabular-nums`); chips carrying a **word** — "Admin", "Viewer", "Success" — keep the sans voice. A word label in mono reads as a code value and is a defect.
 
 ### Cards / Containers
-Flat raised slates, hairline-edged, tonally stepped above the void. There is no generic `Card` component; `PanelSection` owns the stacked personal-settings panel, while console cards repeat the same recipe as a class string. It is stated once, here.
-- **Recipe:** `rounded-xl border border-border/60 bg-card p-5` — `p-5 sm:p-6` when the panel is a page body, `px-4 py-3` for a compact row group.
+Flat raised slates, hairline-edged, tonally stepped above the void. `.flight-card` is the recipe's single definition; `common/FlightCard.vue` is how callers reach it.
+- **Recipe:** `.flight-card` (`rounded-xl border border-border/65 bg-card/85 shadow-card`), with `p-5 sm:p-6` when the panel is a page body, `px-4 py-3` for a compact row group.
+- **Variants:** `FlightCard` takes `card` (the panel above), `rail` (a lighter `bg-card/55` ground for the strip of secondary instruments under the KPI band) and `bare` (no surface, for a panel that hides itself). It also takes `as`, because panels are sections and inline surfaces are divs. Geometry stays with the caller — `p-4`, `overflow-hidden`, `divide-y` merge onto the root.
+- **Why a component and not only a class:** the two telemetry rails re-spelled `rounded-xl border border-border/60 bg-card/55` by hand and both omitted `flight-card`, so they lost the dark lit edge and sat flatter than the cards above them. A variant cannot drift that way.
+- **Panel header:** `common/PanelHeader.vue` owns the band — tinted icon, title, trailing controls over `border-b border-border/55`. It reserves 56px (`height="band"`) so a row of panels shares one canvas baseline even when only some carry controls; `height="inline"` lets a header match its neighbour. Trailing controls are a slot because a segmented control, a legend and a monospace subtotal are all legitimate second columns.
 - **Corner:** `rounded-xl` (16px).
-- **Background:** `bg-card` (`--card`), one step lighter than `--background`.
-- **Shadow:** none at rest. The 1px `border-border/60` does the elevation work; the `.brand-panel` utility's `shadow-sm` is a separate utility, not this recipe. Hover never adds a shadow.
+- **Background:** `bg-card/85` over `--background`; in dark mode the 1px inset top sheen supplies the lit edge.
+- **Shadow:** none at rest. The hairline border and tonal step carry depth; hover tightens the border only.
 - **Hover:** the border tightens (`hover:border-border/80`). Never a shadow lift.
 
 ### Inputs / Fields
@@ -456,6 +467,7 @@ A lit-edge control with the strongest focus signal in the system.
 - **Style:** `h-10 rounded-md border border-input/80 bg-background/75 px-3.5 py-2 text-base md:text-sm`, `shadow-[inset_0_1px_0_hsl(var(--background)/0.9)]` (the inset top highlight), `backdrop-blur-sm`, `transition-[color,box-shadow,border-color,background-color]`. Dark mode lifts the fill to `dark:bg-input/40` so the field reads as a recess in the slate rather than a hole in it; phones grow it to `h-11`, and the shared touch-target floor keeps it at 44px on tablets.
 - **Focus:** `focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]` — a 3px primary ring, the strongest focus signal in the system.
 - **Invalid:** `aria-invalid:border-destructive` + `ring-destructive/20`.
+- **Known AA gap (unresolved):** WCAG 1.4.11 asks a field's boundary to reach 3:1 against what surrounds it. `--input` measures **1.44:1** dark (against `--background`; 1.34:1 against `--card`) and **1.38:1** light (1.46:1 against `--card`), and the `bg-input/30–40` fill is too faint to identify the field on its own. The 3px `ring-ring/50` focus ring does clear the bar (5.49:1) once a field is focused, so the gap is on the *resting* stroke. Closing it means either lifting `--input` to roughly `hsl(220 20% 60%)` light / `hsl(222 28% 45%)` dark — which visibly changes every field in the product — or giving fields a fill that reaches 3:1 by itself. Both are open design decisions; this paragraph records the measurement so the gap is a decision rather than an unnoticed failure. `--border` is a separate token and its 1.4:1 is not a defect: a divider separates content, it does not outline a control.
 - **Placeholder:** `text-muted-foreground` (tuned for AA contrast, not lightened).
 - **Auth input (login/setup):** the standard `Input` at `h-11` — same fill, same inset sheen — or `h-12 text-center font-mono text-lg tracking-[0.35em]` for the MFA code field. `.auth-input` in `main.css` changes only the **state** signals, and it is declared **outside `@layer components` on purpose**: `Input.vue` sets the same properties as utilities, and a utility layer outranks every earlier layer no matter how specific the selector is, so an in-layer version never reached the screen. What it owns: focus (`border-color` → `primary/0.65`, plus a 1px `primary/0.55` line and a 2px `primary/0.12` glow, with the `inset 0 1px 0 background/0.9` sheen restated so it survives), hover (`primary/0.28`, guarded with `:not(:disabled):not(:focus-visible):not([aria-invalid="true"])`), and invalid-while-focused (`destructive` border with the same glow shape). Every property the block overrides is restated inside it — hand one back to the utilities and the red error border silently disappears on all six auth screens. Never patch it with `!important`.
 
@@ -469,16 +481,16 @@ A typed 24-hour clock, so a schedule reads the same on every machine.
 - **Source:** `frontend/src/components/ui/time-input/TimeInput.vue`, parsing in `frontend/src/utils/clock.ts`.
 
 ### Auth Screen — "The Vestibule" (signature surface)
-One centered column, no card, one white action. Every screen before the console opens renders through `AuthShell`: login, first-run setup, force-change-password, invite acceptance, OAuth completion, email verification, forgot-password, and reset-password.
+One centered column, no card, one primary action. Every screen before the console opens renders through `AuthShell`: login, first-run setup, force-change-password, invite acceptance, OAuth completion, email verification, forgot-password, and reset-password.
 - **Shell:** `min-h-dvh` column, `px-4 py-8 sm:py-10`; block `max-w-sm` centered; the `.auth-enter` entrance (500ms `cubic-bezier(0.16, 1, 0.3, 1)`, a 14px rise plus fade, from an already-visible default).
-- **Atmosphere:** `.login-bg` — a 34px `primary/0.09` grid masked from `50% 20%` (35%) out to 90%, held at `0.45` opacity in dark mode and `0.32` in light (the identical stroke reads heavier once it is drawn in near-black), plus a 620px radial `primary/0.12 → action-blue/0.06 → transparent` at `top: 18%` with `blur(8px)`. Both sit behind the form and take no pointer events. Note this is a **different, tighter** grid than the 42px page atmosphere.
+- **Atmosphere:** `.login-bg` — one horizon wash: a cobalt radial at `50% 14%` plus a quieter magenta radial at `76% 86%`, with a blurred ambient glow behind the mark. No two-axis grid. The wash sits behind the form and takes no pointer events.
 - **Header — identity lockup:** the 48px `.auth-mark` (`rounded-xl`, `ring-1 ring-primary/25`, a 28px logo) sits **beside** the product name (`brand-heading text-sm text-foreground`, `gap-3`), so mark and name read as one lockup. The screen title follows as `.brand-heading mt-6 text-xl sm:text-2xl`, then an optional `mt-2 max-w-sm text-sm text-muted-foreground` description. The product name is never a stacked line above the title: a small label in that position is an eyebrow, and the system does not use one.
-- **Fields:** `.auth-input h-11` inside `flex flex-col gap-4` groups (`gap-1.5` within a group); labels `text-sm font-medium text-foreground/90`. The field keeps the console's fill and sheen; only its state signals are the vestibule's own — hover lifts the border to `primary/0.28`, focus sharpens it to `primary/0.65` with a faint glow instead of taking the 3px ring, so the white CTA stays the loudest object on the screen. A password field carries its recovery entry inline, right-aligned in the label row (`text-xs text-muted-foreground`, `hover:text-foreground hover:underline`), a trailing `w-11` reveal button (`Eye`/`EyeOff`, `aria-pressed`, `aria-label` naming the action), and a `text-xs text-muted-foreground` Caps Lock note while the hardware key is down.
-- **Credential order:** the passkey action leads — **primary** `h-11 w-full gap-2` with a `Fingerprint` `size-4` glyph on a browser that has proven a passkey, **outline** otherwise — then the hairline divider, then the **whole** password path (identifier, password, submit). The divider opens one branch and never splits the identifier off above it. The password submit is the **outline** twin when the passkey button is primary and **primary** otherwise; OIDC providers follow as `variant="outline" h-11 w-full gap-2` rows. The credential the operator is most likely to hold sits highest, and the white button follows it — never two whites on one screen.
+- **Fields:** `.auth-input h-11` inside `flex flex-col gap-4` groups (`gap-1.5` within a group); labels `text-sm font-medium text-foreground/90`. The field keeps the console's fill and sheen; only its state signals are the vestibule's own — hover lifts the border to `primary/0.28`, focus sharpens it to `primary/0.65` with a faint glow instead of taking the 3px ring, so the cobalt CTA stays the loudest object on the screen. A password field carries its recovery entry inline, right-aligned in the label row (`text-xs text-muted-foreground`, `hover:text-foreground hover:underline`), a trailing `w-11` reveal button (`Eye`/`EyeOff`, `aria-pressed`, `aria-label` naming the action), and a `text-xs text-muted-foreground` Caps Lock note while the hardware key is down.
+- **Credential order:** the passkey action leads — **primary** `h-11 w-full gap-2` with a `Fingerprint` `size-4` glyph on a browser that has proven a passkey, **outline** otherwise — then the hairline divider, then the **whole** password path (identifier, password, submit). The divider opens one branch and never splits the identifier off above it. The password submit is the **outline** twin when the passkey button is primary and **primary** otherwise; OIDC providers follow as `variant="outline" h-11 w-full gap-2` rows. The credential the operator is most likely to hold sits highest, and exactly one cobalt CTA follows it — never two primary buttons on one screen.
 - **Dividers:** `h-px flex-1 bg-border` on either side of a `text-xs text-muted-foreground` label — a hairline with a word in it, never a bordered band.
 - **Utility row:** theme and language sit in a footer under the form (`mt-10`), held apart by space and a single `h-4 w-px` hairline — no rule across the column, no card. Both use the compact variant of their selector: `ThemeSelector compact` is icon-only (`Sun`/`Moon`/`Monitor`, 30px segments, `title` plus an `sr-only` label, active item on a `bg-muted` step) and `LanguageSelector compact` drops its border and height (`h-9`, borderless trigger). Both grow to 44px under `md`. The labelled forms stay in Account → Preferences.
 - **MFA challenge:** one `h-12` code field (`required` is semantic only — the form is `novalidate`), plus text-link actions at `h-8 px-0 text-xs text-muted-foreground` — the only `link` buttons in the vestibule. "Use a different account" and "go back" both return to the same column, never to a new screen.
-- **Errors and empty fields:** the server's verdict is a destructive `Alert` above the form (`mb-4`, `CircleAlert` glyph, `animate-in fade-in slide-in-from-top-2 duration-300`), and the session-ended notice takes the same shape with `Info`. A field the operator left empty is not an alert: it gets `aria-invalid`, focus, and a `text-xs text-destructive` hint beneath it, id-referenced from `aria-describedby`. Every auth form is `novalidate`, so the browser's own bubbles never mix with these. Editing a field retires both — a stale verdict never sits under corrected text.
+- **Errors and empty fields:** the server's verdict is a destructive `Alert` above the form (`mb-4`, `CircleAlert` glyph, `animate-in fade-in slide-in-from-top-2 duration-300`), and the session-ended notice takes the same shape with `Info`. A field the operator left empty is not an alert: it gets `aria-invalid`, focus, and a `text-xs text-status-error` hint beneath it, id-referenced from `aria-describedby`. Every auth form is `novalidate`, so the browser's own bubbles never mix with these. Editing a field retires both — a stale verdict never sits under corrected text.
 - **Loading copy:** a submit in flight names its action — "Signing in…", "Verifying…", "Waiting for passkey…" — never a generic "Loading…".
 - **Motion:** the block entrance is the screen's only authored moment; the error alert is the one nested arrival. Everything else is a spinner, and the global `prefers-reduced-motion` rule neutralizes both.
 
@@ -501,16 +513,18 @@ Read top-to-bottom, not scanned: one centered `max-w-4xl` column under the Accou
 The log-details metric grid is the densest thing in the product, and its cell is reused verbatim instead of re-declared per view.
 - **Cell:** `bg-card p-3 sm:p-4 flex flex-col gap-1.5 sm:gap-2 min-w-0`. The parent grid owns the hairline dividers; cells never draw their own.
 - **Label rail:** `text-[11px] font-semibold uppercase tracking-wider text-muted-foreground`, with a trailing icon slot.
-- **Value:** `.text-data` inline; `.text-metric` when the cell is the hero of its row. Semantic color (`.metric-blue`, `.metric-amber`, `.metric-success`, `.metric-rose`) is earned only when the value *is* a category, never to decorate a plain count.
+- **Value:** `.text-data` inline; `.text-metric` when the cell is the hero of its row. The value takes a semantic color (`text-status-success`, `text-action-blue`, …) only when the value *is* a category, never to decorate a plain count. There is no `.metric-*` family: it was five classes that restated `.text-metric` plus one ink, and by the end nothing referenced them.
 
 ### Segmented Control
 Mutually-exclusive views chosen in place: page tabs, list/table switches, chart metrics, theme and scope pickers. One `SegmentedControl` / `SegmentedControlItem` pair owns the grammar.
 - **Track:** `raised` is the default — `flex items-center gap-0 bg-muted/60 p-[3px] rounded-lg border border-border/55`, 36px tall with `md` segments. `quiet` drops the track for the icon-only theme switcher; `fill` stretches every segment to the available width.
 - **Size:** `md` is the default 30px segment with `text-xs`; `sm` is the compact 11px form used by chart and log toggles; `icon` is a 32px square (`size-8`) for glyph-only controls. The 32px is chosen for the row it lives in, not for the glyph: 32 + 6px of track padding + 2px of border lands the switch on the 40px toolbar-band metric, so an icon view toggle sits on the baseline of the search field beside it. `md` stays 30px because its tab strips live in page headers, where the metric is 36px. Every size clears 44px on a coarse primary pointer through the shared `.touch-target` floor.
-- **Segment:** `rounded-md border transition-all duration-200`, `px-3 py-1.5 text-xs` at `md` (`max-md:min-h-11 max-md:px-4` for phones); `caps` opts into uppercase tracking for compact mode toggles. Both states carry a border — active `bg-accent text-foreground border-border/70 shadow-xs font-semibold`, inactive `border-transparent text-muted-foreground hover:bg-accent/40 hover:text-foreground` — so the label never shifts by a pixel when the selection moves. The `quiet` variant is trackless: active `bg-muted text-foreground`, inactive `text-muted-foreground hover:bg-muted/60 hover:text-foreground`.
-- **State:** `aria-pressed` for toggles, `aria-current="page"` for route tabs. The active segment is a raised slate: deeper track, tonal step, hairline edge, drop shadow. It must read as lifted, not as a hole; `bg-background` on the pill is a defect because on this page `--background` *is* the page, which renders the selected segment identical to the surface behind the track.
-- **No 3:1 fill, on purpose:** on the `#090A0B` page no fill in this palette reaches 3:1 against a track (`--accent` tops out around 1.3:1, and 3:1 would need a `rgb(~98)` gray). The state therefore leans on three small cues together — the tonal step, the 1px edge, the drop shadow — plus the label moving from `text-muted-foreground` (6.7:1) to `text-foreground` (~17:1), which is what actually carries it. Do not "fix" the missing 3:1 by lightening the pill to a mid-gray: that promotes a header tab to primary-CTA weight.
+- **Segment:** `rounded-md border transition-all duration-200`, `px-3 py-1.5 text-xs` at `md` (`max-md:min-h-11 max-md:px-4` for phones); `caps` opts into uppercase tracking for compact mode toggles. Both states carry a border — active `border-primary/45 bg-primary/15 text-foreground font-semibold`, inactive `border-transparent text-muted-foreground hover:bg-primary/8 hover:text-foreground` — so the label never shifts by a pixel when the selection moves. The `quiet` variant is trackless: active `bg-primary/15 text-foreground`, inactive `text-muted-foreground hover:bg-primary/8 hover:text-foreground`.
+- **State:** `aria-pressed` for toggles, `aria-current="page"` for route tabs. The selected segment wears the system selected-state recipe (see **The One-Selection Rule**), not a tonal step: a cobalt tint and a cobalt edge over the track. `bg-background` on the pill is a defect — on this page `--background` *is* the page, so the selected segment would render identical to the surface behind the track.
+- **The tint carries it:** `bg-primary/15` over the `raised` track clears the 3:1 non-text floor against its own track, so the state reads without a drop shadow. The label also moves from `text-muted-foreground` to `text-foreground`.
 - **Rule:** callers use the primitive and its variants; a local button group or page-specific track class is a defect.
+
+**The One-Selection Rule.** Cobalt owns interaction, so every control that reports "this one is selected" wears one recipe: `border-primary/45 bg-primary/15`, label in `text-foreground` (`SELECTED_CLASS` in `frontend/src/lib/controlMetric.ts`). Segmented controls, tabs, quick-filter chips, provider-strategy cards, current-page pagination, selected reasoning keys and batch-edit capability rows all read from it. A control inside an already-tonal track drops the border and keeps the tint (`SELECTED_QUIET_CLASS`). The tonal `bg-accent`/`bg-muted` step is for containers lifting off the page, never for reporting selection. The Logs tab strip's 2px cobalt underline is the one sanctioned exception, because a tab strip arrives already understood.
 
 ### Role-Switched Routes
 One route may render different views by role when both roles work on the same data: `/models` renders the management UI for admins and the read-only catalog for viewers. Rules for this pattern:
@@ -543,12 +557,19 @@ The tile that carries a model or provider logo in lists, pickers, log rows and t
 ### Range Slider (signature control)
 Used by Smart Routing mode-weight sliders. `appearance-none` + `.range-thumb`; track `0.5rem rounded-full bg-muted`, thumb `1rem rounded-full border-2 bg-background bg-primary` with a `primary/40` shadow; hover `scale(1.12)`, active `scale(0.96)`, focus `0 0 0 2px background, 0 0 0 4px ring`. Reduced-motion removes the thumb transform.
 
+### Tooltip
+The label for a control that has no room to say what it is. One line, always a short noun phrase, never a paragraph and never the only place a needed instruction lives.
+- **Surface:** `bg-popover text-popover-foreground`, `border border-border/80`, `rounded-md`, `px-3 py-1.5 text-xs`, `shadow-overlay`. No arrow, no caret, no pointer triangle.
+- **Behaviour:** appears on hover and on keyboard focus of its trigger; never on click, never persistent. The trigger keeps its own accessible name — a tooltip repeats it, it does not replace it.
+- **Size:** a tooltip is not a target. A trigger smaller than 24px does not earn `tabindex` just to reveal one: an indicator that only restates its own `aria-label` stays out of the tab order, and a control that acts grows to the 24px floor instead.
+- **Source:** `frontend/src/components/ui/tooltip/`.
+
 ### Toasts (vue-sonner)
 Top-right, themed via the same tokens; sit on `--background`, hairline `--border`, `shadow-lg`, with the semantic status icons for success/info/warning/error. No celebratory motion.
 
 ### Dialog / Sheet
 One overlay shell, two families: centered dialogs and edge sheets share the portal, scrim, close control, header and footer grammar.
-- **Dialog:** `bg-card`, `border-border/60`, `rounded-xl`, scrim `--overlay`, no shadow. Sizes `sm` (28rem), `md` (32rem, default), `lg` (42rem), `xl` (36rem) and `screen` (96vw × 86vh, capped at 1500px). Layout is `padded` (default) or `flush`; the `palette` and `media` variants cover the command palette and image lightbox without per-call positioning classes.
+- **Dialog:** `bg-card`, `border-border/60`, `rounded-xl`, scrim `--overlay`, `shadow-overlay`. The alert dialog is the same shell, so it no longer renders `bg-background` with a `shadow-lg` that this document had already ruled out. Sizes `sm` (28rem), `md` (32rem, default), `lg` (42rem), `xl` (36rem) and `screen` (96vw × 86vh, capped at 1500px). Layout is `padded` (default) or `flush`; the `palette` and `media` variants cover the command palette and image lightbox without per-call positioning classes.
 - **Sheet:** side sheets fill the viewport height with `bg-card` and a hairline edge; top and bottom sheets size to content. Horizontal sizes are `sm` 440px, `md` 480px, `lg` 520–600px, `xl` 640–760px and `2xl` 550–1000px. The `sidebar` variant supplies the mobile nav's width and tone; `none` lets any other drawer supply its own width.
 - **Header:** Dialogs support `plain`, `band` (padded tonal strip with icon tile and reserved close-button space), `divided` (inline title with a bottom rule) or `sr-only`; Sheets use `band` or `sr-only`. Pass `icon`, `title` and `description`; the header owns the type scale. The shared close control is 44px on a coarse primary pointer.
 - **Palette:** the command palette is the `palette` variant with `layout="flush"`, and its search row keeps the top-right corner clear for the shared close control (`pr-12`, `pr-16` on a coarse pointer where that control is 44px) instead of parking a keycap under it. The keys it listens for (↑↓, Esc, ↵) are taught in the footer band, so the corner belongs to the button alone.
@@ -559,13 +580,13 @@ One overlay shell, two families: centered dialogs and edge sheets share the port
 ### Step-Up Dialog
 A reauthentication gate that interrupts without leaving the current page — the one dialog the console opens on its own.
 - **Shell:** the standard `Dialog` (`bg-card`, hairline border, `rounded-xl`, scrim `--overlay`), so it reads as a panel lifted off the console rather than a new screen.
-- **Body:** `flex flex-col gap-3`, one `Label` + `Input` group at `gap-1.5`, error text `text-xs text-destructive` directly under the field, `DialogFooter` with `gap-2`.
+- **Body:** `flex flex-col gap-3`, one `Label` + `Input` group at `gap-1.5`, error text `text-xs text-status-error` directly under the field, `DialogFooter` with `gap-2`.
 - **Actions:** the passkey path is the outline button (`gap-2`, `Fingerprint` `h-4 w-4`); the password path is the primary submit. Both disable together while either is in flight, with a `Loader2` spinner in the primary.
 - **Rule:** a step-up never navigates. Closing it cancels the pending action and leaves the operator exactly where they were.
 
 ### Recovery Surface (render crash)
-`AppErrorState`, mounted by `App.vue`'s error boundary when a descendant throws during render, in a lifecycle hook or in an event handler. The console chrome goes down with the failing tree, so this is a full-height centered `max-w-md` column with one white action — the same "one screen, one action" rule as the vestibule.
-- **Header:** 48px `rounded-xl` tile on `bg-destructive/10` with `ring-1 ring-destructive/25` and a `CircleAlert size-6 text-destructive`; then `.brand-heading` title (`errors.somethingWrong`), one `text-sm text-muted-foreground` sentence saying the screen failed to render, and the raw `error.message` in `font-mono text-xs text-foreground/70` — the single detail an operator can quote in a bug report.
+`AppErrorState`, mounted by `App.vue`'s error boundary when a descendant throws during render, in a lifecycle hook or in an event handler. The console chrome goes down with the failing tree, so this is a full-height centered `max-w-md` column with one primary action — the same "one screen, one action" rule as the vestibule.
+- **Header:** 48px `rounded-xl` tile on `bg-status-error/10` with `ring-1 ring-status-error/25` and a `CircleAlert size-6 text-status-error`; then `.brand-heading` title (`errors.somethingWrong`), one `text-sm text-muted-foreground` sentence saying the screen failed to render, and the raw `error.message` in `font-mono text-xs text-foreground/70` — the single detail an operator can quote in a bug report.
 - **Details:** a `<details>` on `bg-muted/30` with `border-border/60`; the summary row (`text-xs`) carries a ghost `Copy` button, and the `pre` (`max-h-48`, `text-[11px]` mono) opens with `<ComponentName · hook>` before 12 stack frames.
 - **Actions:** primary `Back to dashboard` (`router.replace("/")`, clearing the boundary) and outline `Reload`. The raw message stays visible; the stack stays behind the disclosure so the screen still reads as an explanation rather than a crash dump.
 - **Rule:** the boundary clears itself whenever the route changes. A redirect (401 → `/login`, forced password change) must never be hidden behind a crash screen belonging to the route the operator already left.
@@ -589,7 +610,7 @@ Concrete visual guardrails grounded in the implemented system.
 - **Do** hit WCAG AA on both themes: tune `--muted-foreground` for readability, never lighten muted text "for elegance," and bump dark-mode body line-height to 1.55–1.6.
 - **Do** keep touch targets ≥44px (`min-h-11 min-w-11`) on nav, mobile controls, and every touch-first viewport through the shared control-slot floor — tablets must clear 44px, and a mouse-driven desktop must keep its density even when the machine also has a touchscreen.
 - **Do** render JSON and code with the syntax palette on code surfaces only — subtle chroma that reads as structure, never a rainbow theme.
-- **Do** build every pre-console screen through `AuthShell` and leave it containerless: one centered `max-w-sm` column, a 48px `auth-mark` locked up with the product name, 44px glass fields, and exactly one white CTA — the passkey button when the account has one, the password submit otherwise.
+- **Do** build every pre-console screen through `AuthShell` and leave it containerless: one centered `max-w-sm` column, a 48px `auth-mark` locked up with the product name, 44px glass fields, and exactly one cobalt CTA — the passkey button when the account has one, the password submit otherwise.
 - **Do** pick the structural grammar by task — flush console for management tables, full-width configuration headers with centered form columns for Settings and instance policy, stacked hairline panels in a centered column for personal settings, containerless for auth — and never mix two on one screen.
 - **Do** use the label rail *inside* a panel to name the value beneath it, and let a page heading stand without one.
 - **Do** type every clock through `TimeInput`, never a native `type="time"`: the native field follows the browser locale and renders 12-hour AM/PM on an en-US machine, while the format the operator reads beside timestamps is 24-hour `HH:MM`. The field commits a normalized clock and reverts on blur rather than passing an unreadable time to the form.
@@ -598,13 +619,13 @@ Concrete visual guardrails grounded in the implemented system.
 - **Don't** make it playful/consumer — no cute illustrations, mascots, gamification, or celebratory confetti. This is infrastructure. *(PRODUCT.md anti-reference.)*
 - **Don't** ship boring/outdated admin panels — no dense gray-on-gray tables, no circa-2008 enterprise chrome, no cluttered "everything on one screen" dashboards. *(PRODUCT.md anti-reference.)*
 - **Don't** use loud color accents — no saturated SaaS gradients, no neon, no rainbow status badges. Color is a subtle low-saturation tinting system for semantic differentiation, never decoration. *(PRODUCT.md anti-reference.)*
-- **Don't** ship the generic 2026 AI-tool aesthetic — no cream/sand warm-neutral body backgrounds, no gradient-text headlines, no identical icon+heading+text card grids, no big-number hero-metric template. This is monochrome editorial, not warm SaaS. *(PRODUCT.md anti-reference.)*
+- **Don't** ship the generic 2026 AI-tool aesthetic — no cream/sand warm-neutral body backgrounds, no gradient-text headlines, no identical icon+heading+text card grids. Usage's four KPI tier is a compact single telemetry band, not the generic oversized hero-metric marketing template. *(PRODUCT.md anti-reference.)*
 - **Don't** pair a 1px border with a 16px+ blur drop shadow on the same element (the ghost-card pattern). Pick a tonal step or `shadow-xs`, never a wide decorative shadow. The auth mark and toasts are the only ambient-shadow exceptions.
 - **Don't** over-round — cards and panels cap at `rounded-xl` (16px); save full-pill for tags and status chips; nav items use `rounded-md` (10px). No 24/28/32/40px card radii.
 - **Don't** use `border-left`/`border-right` greater than 1px as a colored accent stripe on cards, list items, or alerts. State is a tonal step, never a stripe.
-- **Don't** use glassmorphism decoratively. `backdrop-blur` is limited to controls and transient overlays — `outline` buttons, inputs/input groups, floating tooltips, and full-screen media lightboxes — never a default card or page treatment. (`auth-mark` carries a gradient and a shadow, not a blur.)
+- **Don't** use glassmorphism decoratively. `backdrop-blur` has exactly three sanctioned homes: **sticky console bars** (`config-header-bar` / `config-toolbar` at `backdrop-blur-md`, and the mobile header), where the blur is what lets content scroll under a bar that still reads as the page surface; **controls and transient overlays** (`outline` buttons, inputs and input groups, floating tooltips); and **full-screen media lightboxes**. It is never a card treatment, never a decorative panel, and never a second stacked blur. (`auth-mark` carries a gradient and a shadow, not a blur.)
 - **Don't** use `background-clip: text` with a gradient. Display emphasis comes from weight and size, in a single solid color.
-- **Don't** put a tiny uppercase tracked eyebrow above a page or a page section. The label rail belongs inside a panel, above the value it names; a kicker above a heading is the pattern this system does not use.
+- **Don't** put a tiny uppercase tracked eyebrow above a page or a page section. The label rail belongs inside a panel, above the *value* it names; a kicker above a heading is the pattern this system does not use. It is also not a form label: a label sitting directly above an input is a **Label** (`text-xs font-medium`), and setting eight of them as eyebrows turns a filter panel into eight micro-headings competing with the values beneath them.
 - **Don't** set a metric or number in Manrope, or introduce a fourth type family. Space Grotesk + Manrope + IBM Plex Mono is the whole system.
 - **Don't** introduce true-gray (`0 0%`) mid-surfaces or warm-neutral (`hue 30–100`) tokens. Surface, border, and mid-tone neutrals carry the 220° undertone; only extreme ink tokens may sit at `0 0%` where hue is imperceptible.
 - **Don't** reuse the JSON/code syntax tokens outside code surfaces — no rainbow syntax themes, no syntax-colored badges or chart series.

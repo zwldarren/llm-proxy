@@ -4,6 +4,7 @@ import { computed, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
 import BrandMark from "@/components/common/BrandMark.vue";
+import { FILTER_CHIP_BASE, filterChipClass } from "@/components/models/chipStyles";
 import {
   BOUND_CAPABILITIES,
   CAPABILITY_META,
@@ -445,10 +446,7 @@ function requestOpen(value: boolean) {
               </SegmentedControl>
             </div>
 
-            <div
-              v-if="providerAction !== 'unchanged'"
-              class="space-y-4 rounded-xl border border-border/60 bg-muted/15 p-4"
-            >
+            <div v-if="providerAction !== 'unchanged'" class="flight-card space-y-4 p-4">
               <div class="grid gap-2">
                 <Label for="batch-provider-select">{{ t("models.provider") }}</Label>
                 <Select v-model="targetProviderName">
@@ -581,8 +579,12 @@ function requestOpen(value: boolean) {
                 <div
                   v-for="cap in BOUND_CAPABILITIES"
                   :key="cap"
-                  class="flex items-center justify-between gap-2 rounded-lg border border-border/60 px-3 py-2"
-                  :class="capabilityStates[cap] !== 'unchanged' ? 'bg-muted/30 border-border' : ''"
+                  class="flex items-center justify-between gap-2 rounded-lg border border-border/55 px-3 py-2 transition-colors"
+                  :class="
+                    capabilityStates[cap] !== 'unchanged'
+                      ? 'border-primary/45 bg-primary/15'
+                      : 'bg-muted/10'
+                  "
                 >
                   <span class="flex min-w-0 items-center gap-2 text-xs font-medium">
                     <component
@@ -629,8 +631,12 @@ function requestOpen(value: boolean) {
                 <div
                   v-for="cap in INFO_CAPABILITIES"
                   :key="cap"
-                  class="flex items-center justify-between gap-2 rounded-lg border border-border/60 px-3 py-2"
-                  :class="capabilityStates[cap] !== 'unchanged' ? 'bg-muted/30 border-border' : ''"
+                  class="flex items-center justify-between gap-2 rounded-lg border border-border/55 px-3 py-2 transition-colors"
+                  :class="
+                    capabilityStates[cap] !== 'unchanged'
+                      ? 'border-primary/45 bg-primary/15'
+                      : 'bg-muted/10'
+                  "
                 >
                   <span class="flex min-w-0 items-center gap-2 text-xs font-medium">
                     <component
@@ -728,17 +734,20 @@ function requestOpen(value: boolean) {
                   </SelectContent>
                 </Select>
                 <div v-if="routingAssignmentsMode === 'set'" class="flex items-center gap-1.5">
-                  <Button
+                  <button
                     v-for="mode in ROUTING_MODES"
                     :key="mode"
                     type="button"
-                    size="sm"
-                    :variant="selectedRoutingModes.includes(mode) ? 'default' : 'outline'"
-                    class="h-8 rounded-full px-3 font-mono text-xs"
+                    :class="[
+                      FILTER_CHIP_BASE,
+                      filterChipClass(selectedRoutingModes.includes(mode)),
+                      'font-mono',
+                    ]"
+                    :aria-pressed="selectedRoutingModes.includes(mode)"
                     @click="toggleRoutingMode(mode)"
                   >
                     {{ mode }}
-                  </Button>
+                  </button>
                 </div>
               </div>
             </div>
@@ -835,7 +844,7 @@ function requestOpen(value: boolean) {
             <Button variant="outline" :disabled="isSaving" @click="requestOpen(false)">
               {{ t("common.cancel") }}
             </Button>
-            <Button class="btn-action" :disabled="!canSubmit" @click="applyBatchEdit">
+            <Button :disabled="!canSubmit" @click="applyBatchEdit">
               <Loader2 v-if="isSaving" class="size-4 animate-spin" />
               {{
                 isSaving

@@ -19,13 +19,13 @@ defineProps<{
 </script>
 
 <template>
-  <div class="bg-muted/10 border border-border/40 rounded-lg p-3 space-y-2.5">
+  <div class="bg-background/45 border border-border/50 rounded-lg p-3 space-y-2.5">
     <div class="flex items-center gap-2 min-w-0">
       <span class="text-[11px] font-mono text-muted-foreground truncate">{{ id }}</span>
       <Badge
         v-if="type"
         variant="outline"
-        class="font-mono text-[10px] uppercase font-bold py-0 rounded-full border-action-violet/30 bg-action-violet/5 text-action-violet shrink-0"
+        class="font-mono text-[10px] uppercase font-semibold py-0 rounded-full border-action-violet/30 bg-action-violet/10 text-action-violet shrink-0"
       >
         {{ type }}
       </Badge>

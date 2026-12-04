@@ -26,7 +26,7 @@ const { fullProxyUrl, copied, copyProxyUrl, commandDisplay, capabilitiesFetched 
   <Tooltip v-if="fullProxyUrl">
     <TooltipTrigger as-child>
       <button
-        class="flex items-center gap-1.5 min-w-0 max-w-full text-muted-foreground hover:text-foreground transition-colors"
+        class="flex min-h-6 items-center gap-1.5 min-w-0 max-w-full -mx-1 rounded-sm px-1 text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         :disabled="isLoading"
         @click.stop="copyProxyUrl"
       >
@@ -49,7 +49,7 @@ const { fullProxyUrl, copied, copyProxyUrl, commandDisplay, capabilitiesFetched 
   >
     {{ commandDisplay }}
   </span>
-  <span v-else-if="capabilitiesFailed" class="text-xs text-destructive/70 italic">
+  <span v-else-if="capabilitiesFailed" class="text-xs text-status-error italic">
     {{ t("mcpServers.capabilitiesFailed") }}
   </span>
   <span

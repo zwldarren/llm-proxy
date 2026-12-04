@@ -42,7 +42,7 @@ withDefaults(defineProps<Props>(), {
       </div>
       <div
         class="flex items-center gap-2 flex-wrap animate-in fade-in duration-300"
-        :class="{ 'rounded-xl border border-border/55 bg-card/76 px-2 py-1': actionBorder }"
+        :class="{ 'flight-card px-2 py-1': actionBorder }"
       >
         <slot name="actions" />
       </div>

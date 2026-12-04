@@ -107,7 +107,9 @@ function isNavigable(img: ResolvedImage): boolean {
 <template>
   <div v-if="resolved.length > 0" class="space-y-3">
     <div class="flex items-center justify-between pb-1">
-      <h4 class="text-xs uppercase font-bold text-muted-foreground flex items-center gap-2 pl-1">
+      <h4
+        class="text-xs uppercase font-semibold text-muted-foreground flex items-center gap-2 pl-1"
+      >
         <Maximize2 class="size-3.5" />
         {{ t("logs.generatedImages") }}
         <span class="text-muted-foreground font-mono normal-case tracking-normal">
@@ -120,7 +122,7 @@ function isNavigable(img: ResolvedImage): boolean {
       <div
         v-for="(img, index) in resolved"
         :key="index"
-        class="group relative rounded-lg border border-border/50 bg-muted/10 overflow-hidden flex flex-col"
+        class="group relative rounded-lg border border-border/50 bg-background/45 overflow-hidden flex flex-col"
       >
         <!-- Image canvas -->
         <button
@@ -151,7 +153,7 @@ function isNavigable(img: ResolvedImage): boolean {
         </button>
 
         <!-- Metadata + actions bar -->
-        <div class="p-2.5 space-y-2 border-t border-border/40">
+        <div class="p-2.5 space-y-2 border-t border-border/50">
           <div class="flex items-center justify-between gap-2">
             <span class="text-[11px] font-mono text-muted-foreground uppercase tracking-wider">
               #{{ index + 1 }}
@@ -194,7 +196,7 @@ function isNavigable(img: ResolvedImage): boolean {
             class="text-[11px] text-muted-foreground/90 leading-relaxed"
           >
             <span class="text-muted-foreground font-medium">{{ t("logs.revisedPrompt") }}:</span>
-            <span class="font-mono">{{ img.revisedPrompt }}</span>
+            <span class="text-foreground/80">{{ img.revisedPrompt }}</span>
           </div>
 
           <!-- Source badge + size -->

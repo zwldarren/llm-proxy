@@ -115,4 +115,37 @@ describe("UsageByModel", () => {
     await clickSort("logs.model");
     expect(wrapper.text()).toContain("model-0");
   });
+
+  it("merges a model served through several providers into one row", () => {
+    // The API groups usage by (model, provider): the same model arriving
+    // through an aggregator and its first-party API is two rows, and the panel
+    // claims to group by model.
+    const wrapper = mount(UsageByModel, {
+      props: {
+        byModel: [
+          { ...fixture[0], model: "claude-sonnet-4-5", provider: "Anthropic", requests: 10 },
+          { ...fixture[0], model: "claude-sonnet-4-5", provider: "OpenRouter", requests: 4 },
+          { ...fixture[0], model: "gpt-5-mini", provider: "OpenAI", requests: 3 },
+        ],
+      },
+      global: {
+        stubs: {
+          ScrollArea: ScrollAreaStub,
+          Separator: SeparatorStub,
+          TooltipProvider: TooltipProviderStub,
+          Tooltip: TooltipStub,
+          TooltipTrigger: TooltipTriggerStub,
+          TooltipContent: TooltipContentStub,
+          Button: ButtonStub,
+        },
+      },
+    });
+
+    const rows = wrapper.findAll("[role=button]");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].text()).toContain("claude-sonnet-4-5");
+    expect(rows[0].text()).toContain("14");
+    expect(rows[0].text()).toContain("Anthropic, OpenRouter");
+    expect(rows[1].text()).toContain("gpt-5-mini");
+  });
 });

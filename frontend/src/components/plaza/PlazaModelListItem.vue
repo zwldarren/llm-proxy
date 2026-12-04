@@ -4,15 +4,15 @@ import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { CAPABILITY_META } from "@/components/plaza/capabilities";
 import CapabilityIcons from "@/components/plaza/CapabilityIcons.vue";
+import PlazaProviderList from "@/components/plaza/PlazaProviderList.vue";
 import { usePlazaModelRow } from "@/components/plaza/usePlazaModelRow";
 import ModelIcon from "@/components/models/ModelIcon.vue";
 import ModelStatusChip from "@/components/models/ModelStatusChip.vue";
-import { Badge } from "@/components/ui/badge";
+import ModelTierChip from "@/components/models/ModelTierChip.vue";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ModelCatalogEntry } from "@/types/schemas";
 import { formatContextLength, formatTokens } from "@/utils/format";
-import { modelTierLabel } from "@/utils/modelTier";
 
 interface Props {
   model: ModelCatalogEntry;
@@ -25,9 +25,7 @@ const { t, locale } = useI18n();
 const isOpen = ref(false);
 const exactContext = computed(() => formatTokens(props.model.context_length, locale.value));
 
-const { capabilities, safeHomepageUrl, copied, copyName, tierBadgeVariant } = usePlazaModelRow(
-  () => props.model
-);
+const { capabilities, safeHomepageUrl, copied, copyName } = usePlazaModelRow(() => props.model);
 </script>
 
 <template>
@@ -40,7 +38,7 @@ const { capabilities, safeHomepageUrl, copied, copyName, tierBadgeVariant } = us
          on mobile they collapse back into the meta line. -->
     <button
       type="button"
-      class="flex w-full items-center gap-3 px-4 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60 sm:px-6"
+      class="flex w-full items-center gap-3 px-4 py-2.5 text-left focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50 sm:px-6"
       :aria-expanded="isOpen"
       :aria-label="isOpen ? t('plaza.collapseDetails') : t('plaza.expandDetails')"
       @click="isOpen = !isOpen"
@@ -63,20 +61,16 @@ const { capabilities, safeHomepageUrl, copied, copyName, tierBadgeVariant } = us
           </Tooltip>
           <ModelStatusChip v-if="model.status" :status="model.status" />
           <!-- Tier is a column ≥sm; on mobile it stays on the identifier line -->
-          <Badge
-            v-if="model.quality_tier"
-            :variant="tierBadgeVariant(model.quality_tier)"
-            class="shrink-0 px-1.5 py-0 text-[11px] font-medium uppercase sm:hidden"
-          >
-            {{ modelTierLabel(t, model.quality_tier) }}
-          </Badge>
+          <span v-if="model.quality_tier" class="shrink-0 sm:hidden">
+            <ModelTierChip :tier="model.quality_tier" />
+          </span>
           <CapabilityIcons :capabilities="capabilities" />
         </span>
         <!-- Meta line: providers · context (mobile) · description (≥sm) -->
         <span
           class="mt-0.5 flex min-w-0 items-center gap-x-1.5 font-mono text-[11px] text-muted-foreground"
         >
-          <span class="truncate">{{ model.provider_names.join(" · ") }}</span>
+          <PlazaProviderList :names="model.provider_names" :max="2" nowrap />
           <template v-if="model.context_length != null">
             <span class="text-border sm:hidden" aria-hidden="true">·</span>
             <span class="shrink-0 tabular-nums sm:hidden">
@@ -97,14 +91,8 @@ const { capabilities, safeHomepageUrl, copied, copyName, tierBadgeVariant } = us
 
       <!-- Tier column -->
       <span class="model-col-tier hidden justify-end sm:flex">
-        <Badge
-          v-if="model.quality_tier"
-          :variant="tierBadgeVariant(model.quality_tier)"
-          class="px-1.5 py-0 text-[11px] font-medium uppercase"
-        >
-          {{ modelTierLabel(t, model.quality_tier) }}
-        </Badge>
-        <span v-else class="text-xs text-muted-foreground">–</span>
+        <ModelTierChip :tier="model.quality_tier" />
+        <span v-if="!model.quality_tier" class="text-xs text-muted-foreground">–</span>
       </span>
 
       <!-- Context column -->
@@ -124,7 +112,7 @@ const { capabilities, safeHomepageUrl, copied, copyName, tierBadgeVariant } = us
 
     <!-- Expanded details -->
     <Transition name="plaza-expand">
-      <div v-if="isOpen" class="px-4 sm:px-6 pb-4">
+      <div v-if="isOpen" class="border-t border-border/50 bg-muted/10 px-4 py-4 sm:px-6">
         <div class="sm:pl-11 space-y-3">
           <p
             :class="[
@@ -146,12 +134,10 @@ const { capabilities, safeHomepageUrl, copied, copyName, tierBadgeVariant } = us
                   <span
                     v-for="cap in capabilities"
                     :key="cap"
-                    class="inline-flex items-center gap-1 text-muted-foreground"
+                    class="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium"
+                    :class="CAPABILITY_META[cap].badgeClass"
                   >
-                    <component
-                      :is="CAPABILITY_META[cap].icon"
-                      :class="['size-3.5', CAPABILITY_META[cap].iconClass]"
-                    />
+                    <component :is="CAPABILITY_META[cap].icon" class="size-3" aria-hidden="true" />
                     {{ t(CAPABILITY_META[cap].labelKey) }}
                   </span>
                 </template>
@@ -205,15 +191,11 @@ const { capabilities, safeHomepageUrl, copied, copyName, tierBadgeVariant } = us
               <dt class="shrink-0 text-[11px] text-muted-foreground w-20">
                 {{ t("plaza.providers") }}
               </dt>
-              <dd class="flex flex-wrap items-center gap-1.5">
-                <Badge
-                  v-for="p in model.provider_names"
-                  :key="p"
-                  variant="outline"
-                  class="border-border/60 bg-background/55 px-1.5 py-0 font-mono text-[11px]"
-                >
-                  {{ p }}
-                </Badge>
+              <dd class="flex min-w-0 flex-wrap items-center gap-1.5">
+                <PlazaProviderList
+                  :names="model.provider_names"
+                  :max="model.provider_names.length"
+                />
               </dd>
             </div>
           </dl>

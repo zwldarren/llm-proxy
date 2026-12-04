@@ -967,18 +967,16 @@ watch(
 <template>
   <AppLayout layoutMode="full">
     <template #header>
-      <header
-        class="config-header-bar flex items-center justify-between px-4 sm:px-6 h-14 z-20 shrink-0"
-      >
+      <header class="config-header-bar flex items-center justify-between h-14 z-20 shrink-0">
         <h1 class="sr-only">{{ t("nav.chat") }}</h1>
-        <div class="flex min-w-0 items-center gap-2">
+        <div class="flex min-w-0 flex-1 items-center gap-2">
           <!-- Model Selector -->
           <Select v-if="models.length > 0" v-model="selectedModel">
             <SelectTrigger
               :aria-label="t('chat.selectModel')"
               :class="[
                 HEADER_CHIP_CLASS,
-                'flex min-w-0 items-center font-mono text-[11px] max-w-[36vw] sm:max-w-none',
+                'flex min-w-0 flex-1 items-center font-mono text-[11px] sm:flex-none sm:max-w-none',
               ]"
             >
               <div class="flex items-center gap-2 min-w-0">
@@ -988,16 +986,13 @@ watch(
                   :icon="modelIconFor(selectedModel)"
                   :label="selectedModel"
                 />
-                <span
-                  class="min-w-0 max-w-[30vw] truncate font-medium sm:max-w-[200px]"
-                  v-if="selectedModel"
-                >
+                <span class="min-w-0 truncate font-medium sm:max-w-[200px]" v-if="selectedModel">
                   {{ selectedModel }}
                 </span>
                 <span v-else class="text-muted-foreground">{{ t("chat.selectModel") }}</span>
               </div>
             </SelectTrigger>
-            <SelectContent class="min-w-64 rounded-md border border-border/80 shadow-md">
+            <SelectContent class="min-w-64">
               <SelectItem
                 v-for="modelOption in models"
                 :key="modelOption.id"
@@ -1039,7 +1034,7 @@ watch(
             <SelectTrigger
               :class="[
                 HEADER_CHIP_CLASS,
-                'flex items-center text-[11px] max-w-[30vw] sm:max-w-none',
+                'flex shrink-0 items-center text-[11px] max-w-[30vw] sm:max-w-none',
               ]"
               :aria-label="t('chat.protocolEndpoint')"
             >
@@ -1052,7 +1047,7 @@ watch(
                 </span>
               </div>
             </SelectTrigger>
-            <SelectContent class="rounded-md border border-border/80 shadow-md min-w-60">
+            <SelectContent class="min-w-60">
               <SelectItem
                 v-for="endpointOption in CHAT_ENDPOINTS"
                 :key="endpointOption.path"
@@ -1088,13 +1083,13 @@ watch(
                 <span
                   v-if="hasActiveSettings && !showSettings"
                   class="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ring-2 ring-background"
-                  :class="ignoredSettings.length > 0 ? 'bg-action-amber' : 'bg-primary'"
+                  :class="ignoredSettings.length > 0 ? 'bg-status-warning' : 'bg-primary'"
                 />
               </Button>
             </TooltipTrigger>
             <TooltipContent side="bottom">
               <p>{{ t("chat.advancedSettings") }}</p>
-              <p v-if="ignoredSettings.length > 0" class="text-action-amber text-[11px] mt-0.5">
+              <p v-if="ignoredSettings.length > 0" class="text-status-warning text-[11px] mt-0.5">
                 {{ t("chat.endpointSwitchIgnored", { count: ignoredSettings.length }) }}
               </p>
             </TooltipContent>
@@ -1155,6 +1150,8 @@ watch(
               v-if="messages.length === 0"
               :has-model="!!selectedModel"
               :endpoint="selectedEndpoint"
+              :model="selectedModel"
+              :model-icon="modelIconFor(selectedModel)"
               @prompt="setQuickPrompt"
             />
 
@@ -1178,9 +1175,9 @@ watch(
             <!-- Pending Tool Calls Form -->
             <div
               v-if="pendingToolCalls.length > 0 && !isLoading && !isToolCallFormCancelled"
-              class="brand-panel p-4 rounded-xl border border-action-amber/30 bg-action-amber/5 space-y-4 max-w-3xl w-full mx-auto animate-in fade-in slide-in-from-bottom-2 duration-300"
+              class="flight-card p-4 border-status-warning/30 bg-status-warning/5 space-y-4 max-w-3xl w-full mx-auto animate-in fade-in slide-in-from-bottom-2 duration-300"
             >
-              <div class="flex items-center gap-2 text-action-amber">
+              <div class="flex items-center gap-2 text-status-warning">
                 <Wrench class="w-5 h-5" />
                 <h2 class="font-semibold text-sm">{{ t("chat.requiredToolOutputs") }}</h2>
               </div>
@@ -1195,7 +1192,7 @@ watch(
                       {{ tc.function.name }}()
                     </span>
                     <span class="text-[11px] font-mono text-muted-foreground">
-                      ID: {{ tc.id }}
+                      {{ t("logs.requestId") }}: {{ tc.id }}
                     </span>
                   </div>
                   <div
@@ -1245,7 +1242,7 @@ watch(
                 type="button"
                 v-if="!isAutoScroll && messages.length > 0"
                 @click="scrollToBottom(true)"
-                class="absolute -top-12 right-0 z-50 bg-background/90 backdrop-blur-sm border border-border text-muted-foreground p-1.5 rounded-full shadow-sm hover:bg-muted hover:text-foreground transition-all focus-visible:outline-none"
+                class="absolute -top-12 right-0 z-50 bg-background/90 backdrop-blur-sm border border-border text-muted-foreground p-1.5 rounded-full shadow-sm hover:bg-muted hover:text-foreground transition-all focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                 :aria-label="t('chat.scrollToBottom')"
               >
                 <ChevronDown class="w-4.5 h-4.5" />
@@ -1255,7 +1252,7 @@ watch(
             <!-- Speech Settings Bar -->
             <div
               v-if="selectedEndpoint === '/v1/audio/speech'"
-              class="flex items-center gap-4 mb-2.5 p-2 px-3 rounded-lg border border-border/40 bg-card/80 animate-in fade-in slide-in-from-bottom-1 duration-200"
+              class="flex items-center gap-4 mb-2.5 p-2 px-3 rounded-lg border border-border/50 bg-muted/15 animate-in fade-in slide-in-from-bottom-1 duration-200"
             >
               <div class="flex items-center gap-2 text-xs">
                 <span class="text-muted-foreground font-medium">{{ t("chat.speechVoice") }}:</span>
@@ -1291,7 +1288,7 @@ watch(
               @dragover.prevent="isDragging = true"
               @dragleave.prevent="isDragging = false"
               @drop.prevent="handleDrop"
-              class="relative flex flex-col brand-panel transition-all duration-200 p-3 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary"
+              class="relative flex flex-col flight-card transition-all duration-200 p-3 focus-within:border-primary/50 focus-within:ring-1 focus-within:ring-primary/40"
               :class="{ 'border-primary bg-muted/10 ring-1 ring-primary': isDragging }"
             >
               <!-- Attached Files Preview Grid -->
@@ -1302,7 +1299,7 @@ watch(
                 <div
                   v-for="file in attachedFiles"
                   :key="file.id"
-                  class="relative flex items-center gap-2 p-1.5 pr-2.5 rounded-md border border-border bg-background text-foreground text-xs font-medium animate-in fade-in zoom-in-95 duration-150 group/item"
+                  class="relative flex items-center gap-2 p-1.5 pr-2.5 rounded-md border border-border/60 bg-muted/20 text-foreground text-xs font-medium animate-in fade-in zoom-in-95 duration-150 group/item"
                 >
                   <img
                     v-if="file.type.startsWith('image/')"
@@ -1331,7 +1328,7 @@ watch(
                   <button
                     type="button"
                     @click="removeAttachedFile(file.id)"
-                    class="p-0.5 rounded-full hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer relative after:absolute after:-inset-3.5 after:content-['']"
+                    class="p-0.5 rounded-full hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer relative after:absolute after:-inset-3.5 after:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                   >
                     <X class="w-3.5 h-3.5" />
                   </button>
@@ -1371,7 +1368,7 @@ watch(
                         type="button"
                         @click="triggerFileInput"
                         :disabled="selectedEndpoint === '/v1/audio/speech'"
-                        class="touch-target touch-target-square h-8.5 w-8.5 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-all duration-150 shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                        class="touch-target touch-target-square h-8.5 w-8.5 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-all duration-150 shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-40 disabled:cursor-not-allowed"
                         :aria-label="
                           selectedEndpoint === '/v1/audio/speech'
                             ? t('chat.attachmentsNotSupportedForSpeech')
@@ -1394,7 +1391,7 @@ watch(
                       <button
                         type="button"
                         @click="webSearch.enabled = !webSearch.enabled"
-                        class="touch-target touch-target-square h-8.5 w-8.5 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-all duration-150 shrink-0 cursor-pointer"
+                        class="touch-target touch-target-square h-8.5 w-8.5 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-all duration-150 shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                         :class="{
                           'text-foreground bg-muted/40 ring-1 ring-border': webSearch.enabled,
                         }"
@@ -1419,7 +1416,7 @@ watch(
                   <span
                     class="hidden md:inline text-[11px] text-muted-foreground font-mono select-none uppercase tracking-wider"
                   >
-                    ↵ send / ⇧↵ new line
+                    {{ t("chat.composerHint") }}
                   </span>
 
                   <!-- While a stream is in flight the send button becomes a
@@ -1427,9 +1424,10 @@ watch(
                   <Button
                     v-if="isLoading"
                     type="button"
+                    variant="outline"
                     size="icon"
                     @click="handleStopGeneration"
-                    class="h-11 w-11 shrink-0 flex items-center justify-center transition-[transform,colors] duration-200 active:scale-95 rounded-md bg-foreground text-background hover:bg-foreground/90"
+                    class="h-11 w-11 shrink-0 flex items-center justify-center rounded-md border-destructive/30 bg-destructive/10 text-destructive transition-[transform,colors] duration-200 hover:bg-destructive/15 hover:text-destructive dark:border-destructive/35 dark:bg-destructive/12 dark:hover:bg-destructive/18 dark:hover:text-destructive active:scale-95"
                     :aria-label="t('chat.stopGeneration')"
                   >
                     <Square class="w-3.5 h-3.5 fill-current" />
@@ -1439,14 +1437,7 @@ watch(
                     type="submit"
                     size="icon"
                     :disabled="!canSend"
-                    class="h-11 w-11 shrink-0 flex items-center justify-center transition-[transform,colors] duration-200 active:scale-95 rounded-md"
-                    :class="
-                      isSubmitting
-                        ? 'bg-muted text-foreground'
-                        : canSend
-                          ? 'bg-foreground text-background hover:bg-foreground/90'
-                          : 'bg-muted/30 text-muted-foreground cursor-not-allowed border border-border/20'
-                    "
+                    class="h-11 w-11 shrink-0 flex items-center justify-center rounded-md bg-primary text-primary-foreground transition-[transform,colors] duration-200 hover:bg-primary/90 active:scale-95 disabled:bg-muted/40 disabled:text-muted-foreground"
                     :aria-label="isSubmitting ? t('chat.sending') : t('chat.sendMessage')"
                   >
                     <Loader2 v-if="isSubmitting" class="w-4 h-4 animate-spin" />

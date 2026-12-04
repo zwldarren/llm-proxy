@@ -137,7 +137,7 @@ onMounted(() => {
 <template>
   <AppLayout layoutMode="full">
     <template #header>
-      <header class="config-header-bar px-4 sm:px-6 py-4">
+      <header class="config-header-bar py-4">
         <PageHeader
           :title="t('providers.title')"
           :description="t('providers.description')"
@@ -146,7 +146,7 @@ onMounted(() => {
           <!-- The empty state owns the one Add action on a fresh instance; a
                second identical button in the header splits the first step. -->
           <template v-if="providers.length > 0 || isLoading" #actions>
-            <Button size="sm" @click="openCreateDialog" class="btn-action">
+            <Button size="sm" @click="openCreateDialog">
               <Plus class="w-4 h-4" />
               {{ t("providers.addProvider") }}
             </Button>
@@ -156,7 +156,7 @@ onMounted(() => {
     </template>
 
     <!-- Toolbar band (flush) -->
-    <div v-if="providers.length > 0 || isLoading" class="config-toolbar px-4 sm:px-6 py-3">
+    <div v-if="providers.length > 0 || isLoading" class="config-toolbar py-3">
       <FilterBar
         :search-placeholder="t('common.searchPlaceholder')"
         :type-filter-options="providerTypes"
@@ -266,7 +266,7 @@ onMounted(() => {
                   <Button
                     variant="ghost"
                     size="icon"
-                    class="h-9 w-9 text-destructive hover:text-destructive hover:bg-destructive/10"
+                    class="h-9 w-9 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                     :disabled="isLoading"
                     :aria-label="t('common.deleteNamed', { name: provider.name })"
                     @click="openDeleteDialog(provider.name)"

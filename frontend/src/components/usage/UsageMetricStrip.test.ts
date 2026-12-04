@@ -138,10 +138,11 @@ describe("UsageMetricStrip", () => {
     expect(text).toContain("$0.420"); // formatCostWithPrecision(0.42) default precision 3
   });
 
-  it("renders no Card / no rounded-xl nested boxes", () => {
-    const html = mountStrip().html();
-    // primary strip is a grid of cells separated by divide-x, not bordered boxes
-    expect(html).not.toContain("rounded-xl border");
+  it("renders four primary Bento KPI cards above the compact secondary rail", () => {
+    const wrapper = mountStrip();
+    const primaryCards = wrapper.findAll(":scope > div:first-child > *");
+    expect(primaryCards.length).toBe(4);
+    expect(wrapper.find(":scope > div:nth-child(2)").classes()).toContain("divide-border/55");
   });
 
   it("computes cache hit rate excluding non-cache-reporting providers", () => {

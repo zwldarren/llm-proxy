@@ -6,7 +6,8 @@ import type { ModelCapability } from "@/types/schemas";
 
 /**
  * Icon-only capability indicators with tooltips.
- * Replaces text badges where scanning density matters (tables, list rows).
+ * Each capability carries its semantic action tint in a small bordered tile so
+ * the icon set reads as a classified rail rather than a row of loose glyphs.
  */
 defineProps<{ capabilities: ModelCapability[] }>();
 
@@ -19,15 +20,11 @@ const { t } = useI18n();
       <TooltipTrigger as-child>
         <span
           role="img"
-          class="inline-flex items-center justify-center"
-          tabindex="0"
+          class="inline-flex size-5 items-center justify-center rounded-[5px] border"
+          :class="CAPABILITY_META[cap].badgeClass"
           :aria-label="t(CAPABILITY_META[cap].labelKey)"
         >
-          <component
-            :is="CAPABILITY_META[cap].icon"
-            :class="['size-3.5', CAPABILITY_META[cap].iconClass]"
-            aria-hidden="true"
-          />
+          <component :is="CAPABILITY_META[cap].icon" class="size-3" aria-hidden="true" />
         </span>
       </TooltipTrigger>
       <TooltipContent>{{ t(CAPABILITY_META[cap].labelKey) }}</TooltipContent>

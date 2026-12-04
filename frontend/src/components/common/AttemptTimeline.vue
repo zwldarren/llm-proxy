@@ -16,9 +16,38 @@ const props = defineProps<{
   showMoreText: string;
   statusCode?: number | null;
   displayLimit?: number;
+  /**
+   * Corridor identity for the timeline chrome: provider handoffs are magenta,
+   * same-provider retries stay amber. The outcome line still uses the status
+   * colors — the tone only names which kind of detour this was.
+   */
+  tone?: "fallback" | "retry";
 }>();
 
 const { t } = useI18n();
+
+const isFallback = computed(() => props.tone === "fallback");
+const toneClasses = computed(() =>
+  isFallback.value
+    ? {
+        frame: "border-corridor-magenta/25 bg-corridor-magenta/5",
+        header: "bg-corridor-magenta/10 border-corridor-magenta/20",
+        icon: "text-corridor-magenta",
+        rail: "border-corridor-magenta/35",
+        dot: "border-corridor-magenta/60 bg-background ring-corridor-magenta/20",
+        attempt: "border-corridor-magenta/15 hover:border-corridor-magenta/35",
+        more: "hover:text-corridor-magenta hover:border-corridor-magenta/40",
+      }
+    : {
+        frame: "border-action-amber/25 bg-action-amber/5",
+        header: "bg-action-amber/10 border-action-amber/20",
+        icon: "text-action-amber",
+        rail: "border-action-amber/35",
+        dot: "border-action-amber/60 bg-background ring-action-amber/20",
+        attempt: "border-action-amber/15 hover:border-action-amber/35",
+        more: "hover:text-action-amber hover:border-action-amber/40",
+      }
+);
 
 const DISPLAY_LIMIT = props.displayLimit ?? 20;
 const showAll = ref(false);
@@ -59,17 +88,17 @@ const visibleWithErrors = computed(() =>
 </script>
 
 <template>
-  <div
-    v-if="attempts.length > 0"
-    class="rounded-md border bg-muted/10 border-border/40 overflow-hidden"
-  >
+  <div v-if="attempts.length > 0" :class="['rounded-lg border overflow-hidden', toneClasses.frame]">
     <div
-      class="flex items-center gap-2 px-3 sm:px-4 py-2.5 sm:py-3 bg-muted/20 border-b border-border/40"
+      :class="['flex items-center gap-2 px-3 sm:px-4 py-2.5 sm:py-3 border-b', toneClasses.header]"
     >
       <component
         :is="icon"
-        class="w-3.5 h-3.5 sm:w-4 sm:h-4 text-muted-foreground shrink-0"
-        :class="{ 'animate-spin-slow': iconAnimated }"
+        :class="[
+          'w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0',
+          toneClasses.icon,
+          { 'animate-spin-slow': iconAnimated },
+        ]"
       />
       <h3 class="text-xs sm:text-sm font-semibold text-foreground">
         {{ title }}
@@ -86,15 +115,21 @@ const visibleWithErrors = computed(() =>
       </p>
 
       <!-- Vertical Timeline -->
-      <div class="relative pl-6 border-l-2 border-border/40 space-y-4 ml-2.5">
+      <div :class="['relative pl-6 border-l-2 space-y-4 ml-2.5', toneClasses.rail]">
         <div
           v-for="({ attempt, errorText }, index) in visibleWithErrors"
           :key="index"
-          class="relative p-3 rounded-lg bg-background/50 border border-border/20 hover:border-border/40 transition-colors"
+          :class="[
+            'relative p-3 rounded-lg bg-background/50 border transition-colors',
+            toneClasses.attempt,
+          ]"
         >
           <!-- Timeline dot node -->
           <div
-            class="absolute -left-[25px] top-4 w-2.5 h-2.5 rounded-full border-2 border-border/40 bg-background ring-1 ring-border/20"
+            :class="[
+              'absolute -left-[25px] top-4 w-2.5 h-2.5 rounded-full border-2 ring-1',
+              toneClasses.dot,
+            ]"
             aria-hidden="true"
           />
           <div class="flex items-start justify-between gap-2">
@@ -121,7 +156,7 @@ const visibleWithErrors = computed(() =>
           </div>
           <div
             v-if="errorText"
-            class="text-xs text-muted-foreground mt-1 bg-destructive/5 dark:bg-destructive/10 border border-destructive/10 p-2 rounded break-all"
+            class="text-xs text-muted-foreground mt-1 bg-status-error/5 dark:bg-status-error/10 border border-status-error/15 p-2 rounded break-all"
           >
             {{ errorText }}
           </div>
@@ -131,7 +166,10 @@ const visibleWithErrors = computed(() =>
         <button
           v-if="hasMore && !showAll"
           @click="showAll = true"
-          class="w-full text-xs font-semibold text-muted-foreground hover:text-foreground py-2 rounded-lg border border-dashed border-border/30 hover:border-border/60 transition-colors cursor-pointer"
+          :class="[
+            'w-full text-xs font-semibold text-muted-foreground py-2 rounded-lg border border-dashed border-border/30 transition-colors cursor-pointer',
+            toneClasses.more,
+          ]"
         >
           {{ t(showMoreText, { count: attempts.length - DISPLAY_LIMIT }) }}
         </button>

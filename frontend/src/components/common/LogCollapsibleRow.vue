@@ -26,7 +26,7 @@ withDefaults(
     chevronPosition?: "start" | "end";
   }>(),
   {
-    cardClass: "border-y border-border/40 transition-colors",
+    cardClass: "border-y border-border/50 transition-colors",
     chevronClass: "size-3.5 shrink-0 text-muted-foreground/60",
     contentClass: "",
     chevronPosition: "start",
@@ -39,7 +39,7 @@ const emit = defineEmits<{ (e: "toggle"): void }>();
 <template>
   <Collapsible :open="open" @update:open="emit('toggle')" :class="cardClass">
     <CollapsibleTrigger
-      class="w-full flex items-center text-left cursor-pointer transition-colors"
+      class="w-full flex items-center text-left cursor-pointer transition-colors rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
       :class="chevronPosition === 'start' ? 'gap-2' : 'gap-2 justify-between'"
     >
       <template v-if="chevronPosition === 'start'">

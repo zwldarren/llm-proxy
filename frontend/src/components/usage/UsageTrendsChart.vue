@@ -1,22 +1,26 @@
 <script setup lang="ts">
-import { Filter, TrendingUp, X } from "@lucide/vue";
+import { BarChart2, Filter, TrendingUp, X } from "@lucide/vue";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { Bar } from "vue-chartjs";
+import { Bar, Line } from "vue-chartjs";
 import type { TooltipItem } from "chart.js";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import ChartDataTable, { type ChartDataTableRow } from "./ChartDataTable.vue";
-import { baseBarChartOptions, useChartTheme } from "@/composables/useChartTheme";
+import {
+  baseAreaChartOptions,
+  baseBarChartOptions,
+  useChartTheme,
+} from "@/composables/useChartTheme";
 import {
   formatChartDate,
   formatCostWithPrecision,
   formatFullDate,
   formatNumberWithSuffix,
 } from "@/utils/format";
-import { createCategoricalColorScale } from "@/utils/colorPalette";
+import { createCategoricalColorScale, withAlpha } from "@/utils/colorPalette";
 import type { HourlyUsageBucket } from "@/types/schemas";
 import { registerBarChart } from "@/lib/charts";
 
@@ -48,6 +52,8 @@ interface Props {
   /** Hour buckets for short ranges; empty or absent falls back to dailyUsage. */
   hourlyBuckets?: HourlyUsageBucket[];
   granularity?: "hour" | "day";
+  /** Drop the chart's own card chrome when it is embedded in another surface. */
+  bare?: boolean;
 }
 
 const props = defineProps<Props>();
@@ -55,8 +61,9 @@ const { t } = useI18n();
 
 const { isDark, themeColors } = useChartTheme();
 
-// Chart type state (Requests, Cost, Tokens)
+// Chart type state (Requests, Cost, Tokens) & visual mode (Area vs Bar)
 const chartType = ref<"requests" | "cost" | "tokens">("requests");
+const chartStyle = ref<"area" | "bar">("area");
 
 /** One x-axis bucket — daily or hourly — with its per-model rows. */
 interface UsageSeries {
@@ -288,13 +295,16 @@ const truncateModelName = (name: string, maxLength = 20): string => {
   return `${name.slice(0, head)}…${name.slice(name.length - tail)}`;
 };
 
-// Prepare chart data based on chart type
+// Prepare chart data based on chart type (Bar mode)
 const chartData = computed(() => {
   const labels = series.value.map((bucket) => axisLabel(bucket.key));
   const datasets: Array<{
     label: string;
     data: number[];
     backgroundColor: string;
+    borderRadius: number;
+    barPercentage: number;
+    categoryPercentage: number;
   }> = [];
 
   displayModels.value.forEach((modelName, _index) => {
@@ -316,6 +326,9 @@ const chartData = computed(() => {
       label: truncateModelName(modelName),
       data,
       backgroundColor: colorScale.value(modelName, isDark.value),
+      borderRadius: 2,
+      barPercentage: 0.72,
+      categoryPercentage: 0.82,
     });
   });
 
@@ -325,14 +338,33 @@ const chartData = computed(() => {
   };
 });
 
-// Chart options
+// Smooth stacked Area chart data (Line mode)
+const areaChartData = computed(() => ({
+  labels: chartData.value.labels,
+  datasets: displayModels.value.map((modelName, idx) => {
+    const stroke = colorScale.value(modelName, isDark.value);
+    return {
+      label: truncateModelName(modelName),
+      data: chartData.value.datasets[idx]?.data ?? [],
+      borderColor: stroke,
+      backgroundColor: withAlpha(stroke, isDark.value ? 0.24 : 0.18),
+      borderWidth: 2,
+      fill: true,
+      tension: 0.36,
+      pointRadius: 0,
+      pointHoverRadius: 4,
+      pointHoverBackgroundColor: stroke,
+      pointHoverBorderColor: themeColors.value.tooltipBg,
+      pointHoverBorderWidth: 2,
+    };
+  }),
+}));
+
+// Chart options (Bar mode)
 const chartOptions = computed(() =>
   baseBarChartOptions(themeColors.value, {
     interactionMode: "nearest",
     xMaxTicksLimit: isHourly.value ? 8 : 7,
-    // Integer ticks for count series (requests/tokens) so a small total never
-    // renders a 0–1 decimal axis that reads as broken. Cost keeps default
-    // precision for cents.
     yPrecision: chartType.value === "cost" ? undefined : 0,
     yTickLabel: (value) =>
       chartType.value === "cost" ? `$${value}` : formatNumberWithSuffix(value),
@@ -342,8 +374,6 @@ const chartOptions = computed(() =>
         if (!first) return "";
         const bucket = series.value[first.dataIndex];
         if (!bucket) return "";
-        // Bucket range + bucket total, the same pair the breakdown chart's
-        // tooltip shows and the same total the a11y table reports.
         return `${bucketTitle(bucket.key)}    ${formatMetric(bucketTotal(first.dataIndex))}`;
       },
       label: (context: TooltipItem<"bar">) => {
@@ -353,7 +383,36 @@ const chartOptions = computed(() =>
             ? formatCostWithPrecision(value)
             : formatNumberWithSuffix(value);
 
-        const label = context.dataset?.label ?? "Unknown";
+        const label = context.dataset?.label ?? t("common.unknown");
+        return ` ${label}: ${formattedValue}`;
+      },
+    },
+  })
+);
+
+// Chart options (Area mode)
+const areaChartOptions = computed(() =>
+  baseAreaChartOptions(themeColors.value, {
+    xMaxTicksLimit: isHourly.value ? 8 : 7,
+    yPrecision: chartType.value === "cost" ? undefined : 0,
+    yTickLabel: (value) =>
+      chartType.value === "cost" ? `$${value}` : formatNumberWithSuffix(value),
+    tooltip: {
+      title: (items: TooltipItem<"line">[]) => {
+        const first = items[0];
+        if (!first) return "";
+        const bucket = series.value[first.dataIndex];
+        if (!bucket) return "";
+        return `${bucketTitle(bucket.key)}    ${formatMetric(bucketTotal(first.dataIndex))}`;
+      },
+      label: (context: TooltipItem<"line">) => {
+        const value = context.raw as number;
+        const formattedValue =
+          chartType.value === "cost"
+            ? formatCostWithPrecision(value)
+            : formatNumberWithSuffix(value);
+
+        const label = context.dataset?.label ?? t("common.unknown");
         return ` ${label}: ${formattedValue}`;
       },
     },
@@ -362,145 +421,136 @@ const chartOptions = computed(() =>
 </script>
 
 <template>
-  <section class="flex flex-col">
-    <!-- Section header row (toolbar-style, hairline beneath) -->
-    <div
-      class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 sm:px-6 py-3 border-b border-border/60"
-    >
-      <h2
-        class="flex items-center gap-1.5 text-sm md:text-base font-semibold text-foreground min-w-0"
+  <FlightCard :variant="props.bare ? 'bare' : 'card'" class="flex flex-col overflow-hidden">
+    <PanelHeader :icon="TrendingUp" icon-class="text-action-amber" :title="t('home.usageTrends')">
+      <SegmentedControl :aria-label="t('home.usageTrends')" size="sm">
+        <SegmentedControlItem
+          v-for="opt in ['requests', 'cost', 'tokens'] as const"
+          :key="opt"
+          :active="chartType === opt"
+          @click="chartType = opt"
+        >
+          {{ chartTypeLabel(opt) }}
+        </SegmentedControlItem>
+      </SegmentedControl>
+
+      <!-- Area / Bar visual switcher -->
+      <Button
+        variant="outline"
+        size="sm"
+        class="h-8 px-2 text-xs bg-background/70"
+        :title="chartStyle === 'area' ? t('home.chartModeBar') : t('home.chartModeArea')"
+        :aria-label="chartStyle === 'area' ? t('home.chartModeBar') : t('home.chartModeArea')"
+        @click="chartStyle = chartStyle === 'area' ? 'bar' : 'area'"
       >
-        <TrendingUp class="w-4 h-4 text-action-amber" />
-        {{ t("home.usageTrends") }}
-      </h2>
+        <BarChart2 v-if="chartStyle === 'area'" class="size-3.5 text-muted-foreground" />
+        <TrendingUp v-else class="size-3.5 text-muted-foreground" />
+      </Button>
 
-      <div class="flex min-w-0 flex-wrap items-center gap-2">
-        <SegmentedControl :aria-label="t('home.usageTrends')" size="sm">
-          <SegmentedControlItem
-            v-for="opt in ['requests', 'cost', 'tokens'] as const"
-            :key="opt"
-            :active="chartType === opt"
-            @click="chartType = opt"
-          >
-            {{ chartTypeLabel(opt) }}
-          </SegmentedControlItem>
-        </SegmentedControl>
-
-        <!-- Model filter (unchanged behavior) -->
-        <Popover v-if="allModels.length > 0">
-          <PopoverTrigger as-child>
-            <Button variant="outline" size="sm" class="h-8 gap-1.5 text-xs bg-background">
-              <Filter class="w-3.5 h-3.5 text-muted-foreground" />
-              <span v-if="selectedModels.size === 0 && showTopN">{{
-                t("home.topNForMetric", { n: showTopN, metric: chartTypeLabel(chartType) })
-              }}</span>
-              <span v-else-if="selectedModels.size > 0"
-                >{{ selectedModels.size }} {{ t("models.title") }}</span
-              >
-              <span v-else>{{ t("common.filterAll") }}</span>
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent class="w-80 p-0" align="end">
-            <div class="p-3 border-b border-border/50">
-              <div class="flex items-center justify-between gap-2 mb-2">
-                <span class="text-sm font-medium">{{ t("logs.model") }}</span>
-                <span class="flex items-center gap-2">
-                  <span class="text-xs text-muted-foreground">
-                    {{ t("home.maxModels", { n: MAX_DISPLAY_MODELS }) }}
-                  </span>
-                  <Button
-                    v-if="selectedModels.size > 0"
-                    variant="ghost"
-                    size="sm"
-                    class="h-6 text-xs"
-                    @click="clearFilters"
-                  >
-                    <X class="w-3.5 h-3.5 mr-1" />
-                    {{ t("common.clearFilters") }}
-                  </Button>
+      <!-- Model filter (unchanged behavior) -->
+      <Popover v-if="allModels.length > 0">
+        <PopoverTrigger as-child>
+          <Button variant="outline" size="sm" class="h-8 gap-1.5 text-xs bg-background">
+            <Filter class="w-3.5 h-3.5 text-muted-foreground" />
+            <span v-if="selectedModels.size === 0 && showTopN">{{
+              t("home.topNForMetric", { n: showTopN, metric: chartTypeLabel(chartType) })
+            }}</span>
+            <span v-else-if="selectedModels.size > 0"
+              >{{ selectedModels.size }} {{ t("models.title") }}</span
+            >
+            <span v-else>{{ t("common.filterAll") }}</span>
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent class="w-80 p-0" align="end">
+          <div class="p-3 border-b border-border/50">
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <span class="text-sm font-medium">{{ t("logs.model") }}</span>
+              <span class="flex items-center gap-2">
+                <span class="text-xs text-muted-foreground">
+                  {{ t("home.maxModels", { n: MAX_DISPLAY_MODELS }) }}
                 </span>
-              </div>
-              <div class="flex gap-1 flex-wrap">
-                <Badge
-                  variant="outline"
-                  class="cursor-pointer text-xs min-h-8 px-3 flex items-center"
-                  :class="
-                    showTopN === 5 && selectedModels.size === 0
-                      ? 'bg-primary text-primary-foreground border-primary'
-                      : ''
-                  "
-                  @click="selectTopN(5)"
-                  >{{ t("home.topNForMetric", { n: 5, metric: chartTypeLabel(chartType) }) }}</Badge
+                <Button
+                  v-if="selectedModels.size > 0"
+                  variant="ghost"
+                  size="sm"
+                  class="h-6 text-xs"
+                  @click="clearFilters"
                 >
-                <Badge
-                  variant="outline"
-                  class="cursor-pointer text-xs min-h-8 px-3 flex items-center"
-                  :class="
-                    showTopN === 10 && selectedModels.size === 0
-                      ? 'bg-primary text-primary-foreground border-primary'
-                      : ''
-                  "
-                  @click="selectTopN(10)"
-                  >{{
-                    t("home.topNForMetric", { n: 10, metric: chartTypeLabel(chartType) })
-                  }}</Badge
-                >
-              </div>
+                  <X class="w-3.5 h-3.5 mr-1" />
+                  {{ t("common.clearFilters") }}
+                </Button>
+              </span>
             </div>
-            <div class="max-h-60 overflow-y-auto p-2 space-y-1">
-              <button
-                v-for="model in allModels"
-                :key="model"
-                class="w-full flex items-center justify-between px-3 py-2 rounded text-sm transition-colors min-h-9"
-                :class="
-                  !selectedModels.has(model) && selectionAtCap
-                    ? 'opacity-40 cursor-not-allowed'
-                    : 'hover:bg-muted'
-                "
+            <SegmentedControl
+              class="w-full"
+              fill
+              size="sm"
+              :aria-label="t('home.maxModels', { n: MAX_DISPLAY_MODELS })"
+            >
+              <SegmentedControlItem
+                :active="showTopN === 5 && selectedModels.size === 0"
+                @click="selectTopN(5)"
+              >
+                {{ t("home.topNForMetric", { n: 5, metric: chartTypeLabel(chartType) }) }}
+              </SegmentedControlItem>
+              <SegmentedControlItem
+                :active="showTopN === 10 && selectedModels.size === 0"
+                @click="selectTopN(10)"
+              >
+                {{ t("home.topNForMetric", { n: 10, metric: chartTypeLabel(chartType) }) }}
+              </SegmentedControlItem>
+            </SegmentedControl>
+          </div>
+          <div class="max-h-60 overflow-y-auto p-2 space-y-1">
+            <label
+              v-for="model in allModels"
+              :key="model"
+              class="w-full flex touch-target items-center justify-between px-3 py-2 rounded text-sm transition-colors min-h-9 max-sm:min-h-11 cursor-pointer"
+              :class="
+                !selectedModels.has(model) && selectionAtCap
+                  ? 'opacity-40 cursor-not-allowed'
+                  : 'hover:bg-muted'
+              "
+            >
+              <span class="flex items-center gap-2 truncate mr-2 text-left" :title="model">
+                <span
+                  class="w-2.5 h-2.5 rounded-full shrink-0 ring-1 ring-inset ring-muted-foreground/20 dark:ring-muted-foreground/30"
+                  aria-hidden="true"
+                  :style="{
+                    backgroundColor: colorScale(model, isDark),
+                  }"
+                />
+                {{ model }}
+              </span>
+              <Checkbox
+                :model-value="selectedModels.has(model)"
                 :disabled="!selectedModels.has(model) && selectionAtCap"
-                :aria-pressed="selectedModels.has(model)"
-                @click="toggleModel(model)"
-              >
-                <span class="flex items-center gap-2 truncate mr-2 text-left" :title="model">
-                  <span
-                    class="w-2.5 h-2.5 rounded-full shrink-0 ring-1 ring-inset ring-muted-foreground/20 dark:ring-muted-foreground/30"
-                    aria-hidden="true"
-                    :style="{
-                      backgroundColor: colorScale(model, isDark),
-                    }"
-                  />
-                  {{ model }}
-                </span>
-                <div
-                  class="w-4 h-4 rounded border flex items-center justify-center shrink-0"
-                  :class="
-                    selectedModels.has(model)
-                      ? 'bg-primary border-primary'
-                      : 'border-muted-foreground/30'
-                  "
-                >
-                  <svg
-                    v-if="selectedModels.has(model)"
-                    class="w-3 h-3 text-primary-foreground"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                    stroke-width="3"
-                  >
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
-                </div>
-              </button>
-            </div>
-          </PopoverContent>
-        </Popover>
-      </div>
-    </div>
+                :aria-label="model"
+                @update:model-value="toggleModel(model)"
+              />
+            </label>
+          </div>
+        </PopoverContent>
+      </Popover>
+    </PanelHeader>
 
-    <!-- Chart panel (flush, no Card) -->
-    <div class="px-4 sm:px-6 pb-4 pt-3">
+    <!-- Chart canvas -->
+    <div class="px-4 sm:px-5 pb-4 pt-3">
       <div v-if="hasData" class="relative w-full h-72 md:h-85">
-        <Bar role="img" :data="chartData" :options="chartOptions" :aria-label="chartAriaLabel" />
+        <Line
+          v-if="chartStyle === 'area'"
+          role="img"
+          :data="areaChartData"
+          :options="areaChartOptions"
+          :aria-label="chartAriaLabel"
+        />
+        <Bar
+          v-else
+          role="img"
+          :data="chartData"
+          :options="chartOptions"
+          :aria-label="chartAriaLabel"
+        />
         <!-- The canvas becomes one image with a name; the table is what carries
              the numbers. -->
         <ChartDataTable
@@ -514,5 +564,5 @@ const chartOptions = computed(() =>
         {{ t("home.usageTrendsEmpty") }}
       </div>
     </div>
-  </section>
+  </FlightCard>
 </template>

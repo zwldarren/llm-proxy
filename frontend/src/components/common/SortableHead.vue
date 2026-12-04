@@ -63,7 +63,7 @@ function onClick() {
           'flex w-full h-full items-center gap-1 px-3 py-1.5',
           'text-xs font-semibold uppercase tracking-wider',
           'transition-colors duration-150 hover:bg-muted/70',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60',
+          'focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50',
           justifyClass,
           isActive ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
         )
@@ -71,17 +71,28 @@ function onClick() {
       @click="onClick"
     >
       <span>{{ label }}</span>
+      <!-- The arrow sits on the side the label is aligned to. A right-aligned
+           column used to render `LABEL ↕`, so the arrow held the last 16px of
+           the column and the label stopped ~20px short of the value beneath it;
+           the CONTEXT header and its numbers never lined up. -->
       <ChevronUp
         v-if="isActive && activeDir === 'asc'"
         class="size-3.5 shrink-0"
+        :class="align === 'right' ? 'order-first' : ''"
         aria-hidden="true"
       />
       <ChevronDown
         v-else-if="isActive && activeDir === 'desc'"
         class="size-3.5 shrink-0"
+        :class="align === 'right' ? 'order-first' : ''"
         aria-hidden="true"
       />
-      <ArrowUpDown v-else class="size-3 text-muted-foreground/40 shrink-0" aria-hidden="true" />
+      <ArrowUpDown
+        v-else
+        class="size-3 text-muted-foreground/40 shrink-0"
+        :class="align === 'right' ? 'order-first' : ''"
+        aria-hidden="true"
+      />
     </button>
   </TableHead>
 </template>

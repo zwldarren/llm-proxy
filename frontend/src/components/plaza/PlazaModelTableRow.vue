@@ -2,16 +2,15 @@
 import { Check, Copy, ExternalLink } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import CapabilityIcons from "@/components/plaza/CapabilityIcons.vue";
+import PlazaProviderList from "@/components/plaza/PlazaProviderList.vue";
 import { usePlazaModelRow } from "@/components/plaza/usePlazaModelRow";
 import ModelContextCell from "@/components/models/ModelContextCell.vue";
 import ModelIcon from "@/components/models/ModelIcon.vue";
 import ModelStatusChip from "@/components/models/ModelStatusChip.vue";
-import { Badge } from "@/components/ui/badge";
+import ModelTierChip from "@/components/models/ModelTierChip.vue";
 import { Button } from "@/components/ui/button";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ABSENT_METRIC } from "@/utils/format";
-import { modelTierLabel } from "@/utils/modelTier";
 import type { ModelCatalogEntry } from "@/types/schemas";
 
 /**
@@ -23,9 +22,7 @@ const props = defineProps<{ model: ModelCatalogEntry }>();
 
 const { t } = useI18n();
 
-const { capabilities, safeHomepageUrl, copied, copyName, tierBadgeVariant } = usePlazaModelRow(
-  () => props.model
-);
+const { capabilities, safeHomepageUrl, copied, copyName } = usePlazaModelRow(() => props.model);
 </script>
 
 <template>
@@ -53,25 +50,19 @@ const { capabilities, safeHomepageUrl, copied, copyName, tierBadgeVariant } = us
     </TableCell>
     <!-- Tier -->
     <TableCell>
-      <Badge
-        v-if="model.quality_tier"
-        :variant="tierBadgeVariant(model.quality_tier)"
-        class="text-[11px] uppercase font-medium px-1.5 py-0"
-      >
-        {{ modelTierLabel(t, model.quality_tier) }}
-      </Badge>
-      <span v-else class="text-xs text-muted-foreground">–</span>
+      <ModelTierChip :tier="model.quality_tier" />
+      <span v-if="!model.quality_tier" class="text-xs text-muted-foreground">–</span>
     </TableCell>
     <!-- Total context length -->
     <TableCell class="text-right">
       <ModelContextCell :context-length="model.context_length" />
     </TableCell>
-    <!-- Providers -->
+    <!-- Providers: brand marks + mono names; the count collapses past three -->
     <TableCell>
       <Tooltip>
         <TooltipTrigger as-child>
-          <span class="block max-w-56 truncate font-mono text-xs text-muted-foreground">
-            {{ model.provider_names.join(" · ") || ABSENT_METRIC }}
+          <span class="block max-w-64">
+            <PlazaProviderList :names="model.provider_names" nowrap />
           </span>
         </TooltipTrigger>
         <TooltipContent>{{ model.provider_names.join(", ") }}</TooltipContent>

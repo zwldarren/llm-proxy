@@ -223,7 +223,7 @@ function rateAriaLabel(index: number, field: RateField): string {
     <div class="flex items-start justify-between gap-3">
       <div class="min-w-0">
         <p class="text-sm font-medium">{{ t("models.pricingWindows") }}</p>
-        <p class="text-[11px] text-muted-foreground leading-relaxed max-w-lg">
+        <p class="text-[11px] text-muted-foreground leading-relaxed max-w-[70ch]">
           {{ t("models.pricingWindowsHelp") }}
         </p>
       </div>
@@ -251,7 +251,7 @@ function rateAriaLabel(index: number, field: RateField): string {
       <fieldset
         v-for="(band, bandIndex) in bands"
         :key="bandIndex"
-        class="min-w-0 rounded-lg border bg-muted/10"
+        class="flight-card min-w-0 overflow-hidden"
         :class="
           overlap.flaggedBands.has(bandIndex) ? 'border-status-warning/60' : 'border-border/70'
         "
@@ -279,10 +279,10 @@ function rateAriaLabel(index: number, field: RateField): string {
               v-for="(label, day) in dayLabels"
               :key="day"
               type="button"
-              class="rounded px-1.5 py-0.5 text-[11px] transition-colors disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+              class="rounded px-1.5 py-0.5 text-[11px] transition-colors disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
               :class="
                 band.days.includes(day)
-                  ? 'bg-foreground text-background'
+                  ? 'bg-primary/15 text-foreground font-semibold'
                   : 'text-muted-foreground hover:bg-muted'
               "
               :disabled="disabled"
@@ -298,7 +298,7 @@ function rateAriaLabel(index: number, field: RateField): string {
           }}</span>
           <button
             type="button"
-            class="ml-auto rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+            class="ml-auto rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             :disabled="disabled"
             :aria-label="t('models.removePricingWindow')"
             @click="removeBand(bandIndex)"
@@ -338,7 +338,7 @@ function rateAriaLabel(index: number, field: RateField): string {
             />
             <button
               type="button"
-              class="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+              class="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
               :disabled="disabled"
               :aria-label="t('models.removePricingWindowRange')"
               @click="removeRange(bandIndex, rangeIndex)"
@@ -348,7 +348,7 @@ function rateAriaLabel(index: number, field: RateField): string {
           </div>
           <button
             type="button"
-            class="inline-flex items-center gap-1 rounded text-[11px] text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+            class="inline-flex items-center gap-1 rounded text-[11px] text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             :disabled="disabled"
             @click="addRange(bandIndex)"
           >
@@ -376,7 +376,7 @@ function rateAriaLabel(index: number, field: RateField): string {
         <div class="px-3 pb-2">
           <button
             type="button"
-            class="inline-flex items-center gap-1 rounded text-[11px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+            class="inline-flex items-center gap-1 rounded text-[11px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             @click="toggleExpanded(bandIndex)"
           >
             <component :is="isExpanded(bandIndex) ? ChevronUp : ChevronDown" class="w-3 h-3" />

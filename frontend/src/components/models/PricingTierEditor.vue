@@ -119,7 +119,7 @@ function rateAriaLabel(index: number, field: RateField): string {
     <div class="flex items-start justify-between gap-3">
       <div class="min-w-0">
         <p class="text-sm font-medium">{{ t("models.pricingTiers") }}</p>
-        <p class="text-[11px] text-muted-foreground leading-relaxed max-w-lg">
+        <p class="text-[11px] text-muted-foreground leading-relaxed max-w-[70ch]">
           {{ t("models.pricingTiersHelp") }}
         </p>
       </div>
@@ -144,11 +144,7 @@ function rateAriaLabel(index: number, field: RateField): string {
     </p>
 
     <div v-else class="mt-3 space-y-2">
-      <div
-        v-for="(tier, index) in tiers"
-        :key="index"
-        class="rounded-lg border border-border/70 bg-muted/10"
-      >
+      <div v-for="(tier, index) in tiers" :key="index" class="flight-card overflow-hidden">
         <div class="flex items-center gap-2 px-3 py-2">
           <span class="text-data text-xs font-medium text-muted-foreground">≥</span>
           <!-- Width lives on the wrapper: NumberFieldRoot hosts the absolutely
@@ -170,7 +166,7 @@ function rateAriaLabel(index: number, field: RateField): string {
           </span>
           <button
             type="button"
-            class="ml-auto rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+            class="ml-auto rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             :disabled="disabled"
             :aria-label="t('models.removePricingTier')"
             @click="removeTier(index)"
@@ -198,7 +194,7 @@ function rateAriaLabel(index: number, field: RateField): string {
         <div class="px-3 pb-2">
           <button
             type="button"
-            class="inline-flex items-center gap-1 rounded text-[11px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+            class="inline-flex items-center gap-1 rounded text-[11px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             @click="toggleExpanded(index)"
           >
             <component :is="isExpanded(index) ? ChevronUp : ChevronDown" class="w-3 h-3" />

@@ -25,10 +25,7 @@ const hasMetadata = computed((): boolean => {
   <div class="space-y-5">
     <!-- Section header with icon -->
     <div class="flex items-center gap-2.5 pb-2.5 border-b border-border/60">
-      <div
-        class="p-2 rounded-lg min-h-8 min-w-8 bg-muted/60 border border-border/40 text-muted-foreground flex items-center justify-center"
-        aria-hidden="true"
-      >
+      <div class="icon-container icon-container-sm shrink-0 text-primary" aria-hidden="true">
         <FileJson class="size-4" />
       </div>
       <h3 class="font-semibold text-base text-foreground" id="metadata-heading">
@@ -41,7 +38,7 @@ const hasMetadata = computed((): boolean => {
       v-if="!hasMetadata"
       role="status"
       aria-labelledby="metadata-heading"
-      class="flex flex-col items-center justify-center gap-3 py-12 px-4 text-center border border-dashed border-border/40 rounded-md bg-muted/5"
+      class="flex flex-col items-center justify-center gap-3 py-12 px-4 text-center border border-dashed border-border/50 rounded-lg bg-muted/10"
     >
       <Database class="size-7 text-muted-foreground/30" aria-hidden="true" />
       <div class="space-y-1">

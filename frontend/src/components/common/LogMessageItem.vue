@@ -92,7 +92,7 @@ function toggle() {
     @toggle="toggle"
   >
     <template #header>
-      <span class="text-[11px] font-bold shrink-0" :class="roleText">
+      <span class="text-[11px] font-semibold shrink-0" :class="roleText">
         {{ roleLabel }}
       </span>
 
@@ -114,7 +114,7 @@ function toggle() {
 
       <!-- Collapsed: one-line preview -->
       <template v-if="!expanded">
-        <span class="text-[11px] font-mono text-muted-foreground truncate min-w-0 flex-1">
+        <span class="text-[11px] text-muted-foreground truncate min-w-0 flex-1">
           {{ preview }}
         </span>
       </template>
@@ -138,12 +138,12 @@ function toggle() {
         <!-- Thinking (borderless tonal wash — no card-in-card) -->
         <div v-else-if="block.kind === 'thinking'" class="rounded-md bg-muted/40 px-2.5 py-2">
           <div
-            class="flex items-center gap-1.5 text-[11px] font-bold text-action-violet uppercase tracking-wider mb-1"
+            class="flex items-center gap-1.5 text-[11px] font-semibold text-action-violet uppercase tracking-wider mb-1"
           >
             <Brain class="size-3" />
             {{ t("logs.thinkingContent") }}
           </div>
-          <div v-if="block.redacted" class="text-[11px] font-mono text-action-violet/70 italic">
+          <div v-if="block.redacted" class="text-xs italic text-action-violet/70">
             {{ t("logs.redactedContent") }}
           </div>
           <LogTextBlock
@@ -160,7 +160,7 @@ function toggle() {
         >
           <div class="flex items-center gap-1.5 flex-wrap">
             <Wrench class="size-3 text-action-amber shrink-0" />
-            <span class="text-xs font-bold font-mono text-action-amber">{{ block.name }}</span>
+            <span class="text-xs font-semibold font-mono text-action-amber">{{ block.name }}</span>
             <span
               v-if="block.id"
               class="text-[11px] font-mono text-muted-foreground bg-muted/60 px-1.5 py-0.5 rounded-full truncate max-w-48"
@@ -187,7 +187,7 @@ function toggle() {
           class="rounded-md bg-muted/40 px-2.5 py-2 space-y-1.5"
         >
           <div class="flex items-center gap-1.5 flex-wrap">
-            <span class="text-[11px] font-bold text-action-blue uppercase tracking-wider">
+            <span class="text-[11px] font-semibold text-action-blue uppercase tracking-wider">
               {{ t("logs.toolResult") }}
             </span>
             <Badge
@@ -264,7 +264,7 @@ function toggle() {
 
         <!-- Unknown block: structured fallback -->
         <div v-else class="rounded-md bg-muted/40 px-2.5 py-2 space-y-1.5">
-          <span class="text-[11px] font-mono text-muted-foreground uppercase tracking-wider">
+          <span class="text-[11px] text-muted-foreground uppercase tracking-wider">
             {{ block.label }}
           </span>
           <JsonViewer :data="block.raw" :deep="2" max-height="max-h-48" flat />

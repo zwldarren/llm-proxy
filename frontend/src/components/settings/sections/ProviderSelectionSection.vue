@@ -67,11 +67,6 @@ const options: StrategyOption[] = [
       <Loader2 v-if="pending" class="size-3.5 animate-spin text-muted-foreground/80" />
     </template>
 
-    <!-- Save error -->
-    <div v-if="error" class="px-5 py-3 text-xs text-destructive">
-      {{ error }}
-    </div>
-
     <!-- Strategy radio cards -->
     <div class="px-5 py-5">
       <div
@@ -90,18 +85,18 @@ const options: StrategyOption[] = [
             @change="state.strategy = opt.value"
           />
           <div
-            class="flex h-full items-start gap-3.5 rounded-lg border p-4 transition-colors duration-200 peer-focus-visible:ring-2 peer-focus-visible:ring-ring/50 peer-focus-visible:ring-offset-1 peer-focus-visible:ring-offset-background peer-disabled:opacity-60"
+            class="flex h-full items-start gap-3.5 rounded-lg border p-4 transition-colors duration-200 peer-focus-visible:ring-[3px] peer-focus-visible:ring-ring/50 peer-focus-visible:ring-offset-1 peer-focus-visible:ring-offset-background peer-disabled:opacity-60"
             :class="
               state.strategy === opt.value
-                ? 'border-foreground/35 bg-muted/35'
-                : 'border-border/50 bg-background/25 hover:border-border hover:bg-muted/20'
+                ? 'border-primary/45 bg-primary/15'
+                : 'border-border/60 bg-background/25 hover:border-primary/30 hover:bg-primary/8'
             "
           >
             <div
               class="flex items-center justify-center size-8 rounded-md border shrink-0 transition-colors duration-200"
               :class="
                 state.strategy === opt.value
-                  ? 'border-border/60 bg-muted text-foreground'
+                  ? 'border-primary/30 bg-primary/10 text-primary'
                   : 'border-border/40 bg-muted/60 text-foreground/70'
               "
             >
@@ -131,11 +126,11 @@ const options: StrategyOption[] = [
               class="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors duration-200"
               :class="
                 state.strategy === opt.value
-                  ? 'border-foreground/70'
+                  ? 'border-primary'
                   : 'border-border/70 group-hover:border-muted-foreground/60'
               "
             >
-              <span v-if="state.strategy === opt.value" class="size-2 rounded-full bg-foreground" />
+              <span v-if="state.strategy === opt.value" class="size-2 rounded-full bg-primary" />
             </span>
           </div>
         </label>

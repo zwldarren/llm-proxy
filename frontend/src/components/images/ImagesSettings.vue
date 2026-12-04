@@ -103,7 +103,7 @@ const sizeOptions = [
   >
     <aside
       v-if="open"
-      class="fixed right-0 top-0 bottom-0 w-80 z-40 lg:relative lg:z-auto shrink-0 border-l border-border/50 bg-card overflow-hidden will-change-transform"
+      class="fixed right-0 top-0 bottom-0 w-80 z-40 lg:relative lg:z-auto shrink-0 border-l border-border/60 bg-card overflow-hidden will-change-transform"
       :aria-label="t('images.settings')"
     >
       <div class="h-full flex flex-col">
@@ -111,7 +111,7 @@ const sizeOptions = [
         <div class="p-4 border-b border-border/50 lg:pt-4 pt-[calc(env(safe-area-inset-top)+1rem)]">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2">
-              <div class="icon-container p-1.5">
+              <div class="icon-container icon-container-sm">
                 <Sliders class="w-4 h-4 text-primary" />
               </div>
               <h2 class="font-semibold text-sm">{{ t("images.settings") }}</h2>
@@ -121,18 +121,12 @@ const sizeOptions = [
                 variant="ghost"
                 size="sm"
                 @click="emit('reset')"
-                class="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                class="px-2 text-xs text-muted-foreground hover:text-foreground"
               >
-                <Paintbrush class="w-3 h-3 mr-1" />
+                <Paintbrush class="w-3 h-3" />
                 {{ t("chat.resetSettings") }}
               </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                class="h-10 w-10"
-                :aria-label="t('common.close')"
-                @click="close"
-              >
+              <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="close">
                 <X class="w-4 h-4" />
               </Button>
             </div>
@@ -142,7 +136,7 @@ const sizeOptions = [
         <!-- Settings content. Grouped by what the operator is changing: the
              canvas the image is drawn on, the file it comes back as, and the
              safety filter. Eight ungrouped controls made every visit a scan. -->
-        <div class="flex-1 overflow-y-auto p-4 space-y-5">
+        <div class="flex-1 overflow-y-auto p-4 space-y-6">
           <section class="space-y-3" aria-labelledby="images-canvas-heading">
             <h3
               id="images-canvas-heading"
@@ -219,7 +213,10 @@ const sizeOptions = [
             </div>
           </section>
 
-          <section class="space-y-3" aria-labelledby="images-output-heading">
+          <section
+            class="space-y-3 border-t border-border/50 pt-5"
+            aria-labelledby="images-output-heading"
+          >
             <h3
               id="images-output-heading"
               class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
@@ -309,7 +306,10 @@ const sizeOptions = [
             </div>
           </section>
 
-          <section class="space-y-3" aria-labelledby="images-moderation-heading">
+          <section
+            class="space-y-3 border-t border-border/50 pt-5"
+            aria-labelledby="images-moderation-heading"
+          >
             <h3
               id="images-moderation-heading"
               class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"

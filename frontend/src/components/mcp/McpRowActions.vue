@@ -31,7 +31,7 @@ const { t } = useI18n();
   <Button
     variant="ghost"
     size="icon"
-    class="h-9 w-9 text-destructive hover:text-destructive hover:bg-destructive/10"
+    class="h-9 w-9 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
     :disabled="isLoading"
     :aria-label="t('common.deleteNamed', { name })"
     @click.stop="emit('delete')"

@@ -135,11 +135,7 @@ function rateAriaLabel(index: number, field: RateField): string {
     </p>
 
     <div v-else class="mt-3 space-y-2">
-      <div
-        v-for="(row, index) in rows"
-        :key="index"
-        class="rounded-lg border border-border/70 bg-muted/10"
-      >
+      <div v-for="(row, index) in rows" :key="index" class="flight-card overflow-hidden">
         <div class="flex items-center gap-2 px-3 py-2">
           <div class="w-40 shrink-0">
             <Input
@@ -156,7 +152,7 @@ function rateAriaLabel(index: number, field: RateField): string {
           </span>
           <button
             type="button"
-            class="ml-auto rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+            class="ml-auto rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             :disabled="disabled"
             :aria-label="t('models.removeServiceTier')"
             @click="removeRow(index)"
@@ -167,7 +163,7 @@ function rateAriaLabel(index: number, field: RateField): string {
 
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 px-3 pb-3">
           <div v-for="field in PRIMARY_RATE_FIELDS" :key="field.key" class="space-y-1">
-            <Label class="text-[11px] text-muted-foreground">{{ t(field.labelKey) }}</Label>
+            <Label class="text-xs font-medium text-muted-foreground">{{ t(field.labelKey) }}</Label>
             <NumberInput
               :model-value="row.rates[field.key] ?? null"
               :min="0"
@@ -184,7 +180,7 @@ function rateAriaLabel(index: number, field: RateField): string {
         <div class="px-3 pb-2">
           <button
             type="button"
-            class="inline-flex items-center gap-1 rounded text-[11px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+            class="inline-flex items-center gap-1 rounded text-[11px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             @click="toggleExpanded(index)"
           >
             <component :is="isExpanded(index) ? ChevronUp : ChevronDown" class="w-3 h-3" />
@@ -194,7 +190,7 @@ function rateAriaLabel(index: number, field: RateField): string {
 
         <div v-if="isExpanded(index)" class="grid grid-cols-2 sm:grid-cols-4 gap-2 px-3 pb-3">
           <div v-for="field in EXTRA_RATE_FIELDS" :key="field.key" class="space-y-1">
-            <Label class="text-[11px] text-muted-foreground">{{ t(field.labelKey) }}</Label>
+            <Label class="text-xs font-medium text-muted-foreground">{{ t(field.labelKey) }}</Label>
             <NumberInput
               :model-value="row.rates[field.key] ?? null"
               :min="0"

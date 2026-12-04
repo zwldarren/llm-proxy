@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { useI18n } from "vue-i18n";
-import { Button } from "@/components/ui/button";
+import EmptyFilterResults from "@/components/common/EmptyFilterResults.vue";
 import type { McpServerCapabilities, McpServerRead, McpServerStatus } from "@/types/schemas";
 import McpCapabilitiesDialog from "./McpCapabilitiesDialog.vue";
 import McpServerListItem from "./McpServerListItem.vue";
@@ -22,8 +21,6 @@ const emit = defineEmits<{
   toggle: [server: McpServerRead, enabled: boolean];
   clearFilters: [];
 }>();
-
-const { t } = useI18n();
 
 const isServerLoading = (name: string) => props.loadingServers?.has(name) ?? false;
 
@@ -49,12 +46,7 @@ const onClear = () => emit("clearFilters");
 </script>
 
 <template>
-  <div v-if="servers.length === 0" class="px-4 sm:px-6 py-12 text-center">
-    <p class="mb-4 text-sm text-muted-foreground">{{ t("common.noMatchingResults") }}</p>
-    <Button variant="outline" size="sm" @click="onClear">
-      {{ t("common.clearFilters") }}
-    </Button>
-  </div>
+  <EmptyFilterResults v-if="servers.length === 0" @clear="onClear" />
   <div v-else class="config-list list-stagger">
     <McpServerListItem
       v-for="server in servers"

@@ -104,7 +104,7 @@ watch(typeFilter, () => handleTypeFilterChange(typeFilter.value));
         <Input
           v-model="searchQueryValue"
           :placeholder="searchPlaceholder || t('common.searchPlaceholder')"
-          class="w-full border-border/40 bg-muted/15 hover:bg-muted/25 focus:bg-background pl-9 transition-colors duration-200"
+          class="w-full border-border/50 bg-background/60 hover:bg-background/80 focus:bg-background pl-9 transition-colors duration-200"
         />
       </div>
 
@@ -113,7 +113,7 @@ watch(typeFilter, () => handleTypeFilterChange(typeFilter.value));
       <Select v-if="typeFilterOptions && typeFilterOptions.length > 0" v-model="typeFilter">
         <SelectTrigger
           size="lg"
-          class="w-full shrink-0 border-border/40 bg-muted/15 hover:bg-muted/25 transition-colors duration-200 sm:w-40 focus:bg-background"
+          class="w-full shrink-0 border-border/50 bg-background/60 hover:bg-background/80 transition-colors duration-200 sm:w-40 focus:bg-background"
           :aria-label="typeFilterLabel || t('common.filter')"
         >
           <SelectValue :placeholder="typeFilterLabel || t('common.filter')" />

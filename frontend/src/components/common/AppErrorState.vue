@@ -63,9 +63,9 @@ async function copyDetails(): Promise<void> {
   >
     <div class="w-full max-w-md">
       <div
-        class="flex size-12 items-center justify-center rounded-xl bg-destructive/10 ring-1 ring-destructive/25"
+        class="flex size-12 items-center justify-center rounded-xl bg-status-error/10 ring-1 ring-status-error/25"
       >
-        <CircleAlert class="size-6 text-destructive" aria-hidden="true" />
+        <CircleAlert class="size-6 text-status-error" aria-hidden="true" />
       </div>
 
       <h1 class="brand-heading mt-6 text-xl leading-tight tracking-tight sm:text-2xl">
@@ -84,7 +84,7 @@ async function copyDetails(): Promise<void> {
 
       <details class="group mt-4 rounded-md border border-border/60 bg-muted/30">
         <summary
-          class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+          class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
         >
           <span class="flex-1">{{ t("errors.errorDetails") }}</span>
           <Button

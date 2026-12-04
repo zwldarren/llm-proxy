@@ -168,7 +168,7 @@ watch(
     <!-- Custom allowlist editor -->
     <template v-if="mode === 'custom'">
       <fieldset :disabled="disabled" class="contents">
-        <div class="rounded-lg border border-border/70 bg-background/60">
+        <div class="rounded-lg border border-border/55 bg-muted/15">
           <!-- Nothing configured server-side -->
           <p v-if="items.length === 0" class="px-3 py-6 text-center text-sm text-muted-foreground">
             {{ emptyAvailableText }}
@@ -178,24 +178,24 @@ watch(
             <!-- Selected chips (dismissible) -->
             <div
               v-if="selection.length > 0"
-              class="flex flex-wrap gap-1.5 border-b border-border/60 px-3 py-2.5"
+              class="flex flex-wrap gap-1.5 border-b border-border/50 px-3 py-2.5"
             >
               <Badge
                 v-for="id in selection"
                 :key="id"
-                variant="secondary"
-                class="flex items-center gap-1 pr-1 font-normal"
+                variant="outline"
+                class="flex items-center gap-1 border-primary/45 bg-primary/15 pr-1 font-normal text-foreground"
                 :class="mono ? 'font-mono text-[11px]' : 'text-xs'"
               >
                 <component :is="icon" v-if="icon" class="h-3 w-3 shrink-0" />
                 <span class="max-w-48 truncate">{{ itemName(id) }}</span>
                 <button
                   type="button"
-                  class="ml-0.5 rounded-full p-0.5 transition-colors hover:bg-muted-foreground/20"
+                  class="ml-0.5 flex size-6 items-center justify-center rounded-full transition-colors hover:bg-muted-foreground/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                   :aria-label="t('accessPicker.removeSelection', { name: itemName(id) })"
                   @click="toggleItem(id)"
                 >
-                  <X class="h-3 w-3" />
+                  <X class="h-3.5 w-3.5" />
                 </button>
               </Badge>
             </div>
@@ -209,7 +209,7 @@ watch(
                 <Input
                   v-model="searchQuery"
                   :placeholder="searchPlaceholder"
-                  class="h-8 border-0 bg-transparent pl-8 text-xs shadow-none focus-visible:ring-1"
+                  class="h-8 border-0 bg-transparent pl-8 text-xs shadow-none focus-visible:ring-2 focus-visible:ring-ring/50"
                 />
               </div>
               <Button
@@ -233,7 +233,7 @@ watch(
             </div>
 
             <!-- Checkbox list (stays open; rows toggle) -->
-            <div class="max-h-48 overflow-y-auto border-t border-border/60">
+            <div class="max-h-48 overflow-y-auto border-t border-border/50">
               <p
                 v-if="filteredItems.length === 0"
                 class="px-3 py-4 text-center text-sm text-muted-foreground"
@@ -243,8 +243,8 @@ watch(
               <label
                 v-for="item in filteredItems"
                 :key="item.id"
-                class="flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-accent/60"
-                :class="{ 'bg-accent/40': selectionSet.has(item.id) }"
+                class="flex touch-target cursor-pointer items-center gap-2.5 px-3 py-2 max-sm:min-h-11 transition-colors hover:bg-primary/8"
+                :class="{ 'bg-primary/15': selectionSet.has(item.id) }"
               >
                 <Checkbox
                   :model-value="selectionSet.has(item.id)"
@@ -263,7 +263,7 @@ watch(
             </div>
 
             <!-- Selection count -->
-            <div class="border-t border-border/60 px-3 py-1.5">
+            <div class="border-t border-border/50 px-3 py-1.5">
               <span class="text-xs tabular-nums text-muted-foreground">
                 {{
                   t("accessPicker.selectedCount", { count: selection.length, total: items.length })

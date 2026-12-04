@@ -613,7 +613,7 @@ onUnmounted(() => {
 <template>
   <AppLayout layoutMode="full">
     <template #header>
-      <header class="config-header-bar px-4 sm:px-6 py-4">
+      <header class="config-header-bar py-4">
         <!-- The page header stays on the shared console gutter; only the form
              column below uses a narrower reading measure. -->
         <div class="w-full">
@@ -703,7 +703,7 @@ onUnmounted(() => {
         class="mx-auto flex min-h-[40vh] max-w-md flex-col items-center justify-center gap-4 text-center"
         role="alert"
       >
-        <AlertCircle class="size-8 text-destructive" aria-hidden="true" />
+        <AlertCircle class="size-8 text-status-error" aria-hidden="true" />
         <p class="text-sm text-muted-foreground">{{ t("settings.fetchFailed") }}</p>
         <Button variant="outline" @click="loadSettings">{{ t("common.retry") }}</Button>
       </div>

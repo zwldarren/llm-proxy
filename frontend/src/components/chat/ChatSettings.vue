@@ -424,14 +424,15 @@ const close = () => emit("update:open", false);
   >
     <aside
       v-if="open"
-      class="fixed right-0 top-0 bottom-0 w-80 z-40 lg:relative lg:z-auto shrink-0 border-l border-border/50 bg-card lg:shadow-none lg:bg-card overflow-hidden will-change-transform"
+      class="fixed right-0 top-0 bottom-0 w-80 z-40 lg:relative lg:z-auto shrink-0 border-l border-border/60 bg-card lg:shadow-none overflow-hidden will-change-transform"
+      :aria-label="t('chat.advancedSettings')"
     >
       <div class="h-full flex flex-col">
         <!-- Panel Header -->
         <div class="p-4 border-b border-border/50 lg:pt-4 pt-[calc(env(safe-area-inset-top)+1rem)]">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2">
-              <div class="icon-container p-1.5">
+              <div class="icon-container icon-container-sm">
                 <Sliders class="w-4 h-4 text-primary" />
               </div>
               <h2 class="font-semibold text-sm">{{ t("chat.advancedSettings") }}</h2>
@@ -441,18 +442,12 @@ const close = () => emit("update:open", false);
                 variant="ghost"
                 size="sm"
                 @click="emit('reset')"
-                class="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                class="px-2 text-xs text-muted-foreground hover:text-foreground"
               >
-                <Paintbrush class="w-3 h-3 mr-1" />
+                <Paintbrush class="w-3 h-3" />
                 {{ t("chat.resetSettings") }}
               </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                class="h-10 w-10"
-                :aria-label="t('common.close')"
-                @click="close"
-              >
+              <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="close">
                 <X class="w-4 h-4" />
               </Button>
             </div>
@@ -462,7 +457,7 @@ const close = () => emit("update:open", false);
         <!-- Settings Content -->
         <div class="flex-1 overflow-y-auto p-4 space-y-5">
           <!-- Protocol card: where this endpoint puts each setting -->
-          <div class="rounded-md border border-border/50 bg-muted/15 p-3 space-y-2">
+          <div class="rounded-lg border border-border/50 bg-background/45 p-3 space-y-2">
             <div class="flex items-center justify-between gap-2">
               <span class="text-[11px] font-medium text-foreground">
                 {{ t(profile.labelKey) }}
@@ -479,8 +474,8 @@ const close = () => emit("update:open", false);
                   {{ t(SETTING_LABEL_KEYS[row.id]) }}
                 </dt>
                 <dd
-                  class="font-mono text-[10px] shrink-0"
-                  :class="row.field ? 'text-foreground/70' : 'text-action-amber'"
+                  class="text-[10px] shrink-0"
+                  :class="row.field ? 'font-mono text-foreground/70' : 'text-status-warning'"
                 >
                   {{ row.field ?? t("chat.notSentShort") }}
                 </dd>
@@ -502,19 +497,15 @@ const close = () => emit("update:open", false);
                 <Wand2 class="w-3.5 h-3.5 text-action-violet" />
                 {{ t("chat.systemPrompt") }}
               </Label>
-              <Switch
-                v-model="localSystemPromptEnabled"
-                :aria-label="t('chat.systemPrompt')"
-                class="scale-75"
-              />
+              <Switch v-model="localSystemPromptEnabled" :aria-label="t('chat.systemPrompt')" />
             </div>
             <div :class="{ 'opacity-50 pointer-events-none': !localSystemPromptEnabled }">
               <Textarea
                 v-model="localSystemPrompt"
                 :aria-label="t('chat.systemPrompt')"
-                placeholder="You are a helpful assistant..."
+                :placeholder="t('chat.systemPromptPlaceholder')"
                 :disabled="!localSystemPromptEnabled"
-                class="min-h-20 text-sm bg-muted/30 border-border/50 resize-none"
+                class="min-h-20 text-sm bg-background/60 border-border/50 resize-none"
                 rows="3"
               />
               <p class="text-[11px] text-muted-foreground mt-1">{{ t("chat.systemPromptHelp") }}</p>
@@ -539,11 +530,7 @@ const close = () => emit("update:open", false);
                 >
                   {{ localTemperature.toFixed(2) }}
                 </Badge>
-                <Switch
-                  v-model="localTemperatureEnabled"
-                  :aria-label="t('chat.temperature')"
-                  class="scale-75"
-                />
+                <Switch v-model="localTemperatureEnabled" :aria-label="t('chat.temperature')" />
               </div>
             </div>
             <div
@@ -567,7 +554,9 @@ const close = () => emit("update:open", false);
               <p
                 v-if="panelNotes.temperature"
                 class="text-[11px]"
-                :class="panelNotes.temperature.warn ? 'text-action-amber' : 'text-muted-foreground'"
+                :class="
+                  panelNotes.temperature.warn ? 'text-status-warning' : 'text-muted-foreground'
+                "
               >
                 {{ t(panelNotes.temperature.key, panelNotes.temperature.params) }}
               </p>
@@ -596,11 +585,7 @@ const close = () => emit("update:open", false);
                 >
                   {{ t("chat.unlimited") }}
                 </Badge>
-                <Switch
-                  v-model="localMaxTokensEnabled"
-                  :aria-label="t('chat.maxTokens')"
-                  class="scale-75"
-                />
+                <Switch v-model="localMaxTokensEnabled" :aria-label="t('chat.maxTokens')" />
               </div>
             </div>
             <div :class="{ 'opacity-50 pointer-events-none': !localMaxTokensEnabled }">
@@ -609,7 +594,7 @@ const close = () => emit("update:open", false);
                 :aria-label="t('chat.maxTokens')"
                 :placeholder="t('chat.maxTokensPlaceholder')"
                 :disabled="!localMaxTokensEnabled"
-                class="h-9 text-sm bg-muted/30 border-border/50 font-mono"
+                class="h-9 text-sm bg-background/60 border-border/50 font-mono"
                 min="1"
               />
               <p class="text-[11px] text-muted-foreground mt-1">{{ t("chat.maxTokensHelp") }}</p>
@@ -634,7 +619,7 @@ const close = () => emit("update:open", false);
                 >
                   {{ localTopP.toFixed(2) }}
                 </Badge>
-                <Switch v-model="localTopPEnabled" :aria-label="t('chat.topP')" class="scale-75" />
+                <Switch v-model="localTopPEnabled" :aria-label="t('chat.topP')" />
               </div>
             </div>
             <div
@@ -673,7 +658,6 @@ const close = () => emit("update:open", false);
                 <Switch
                   v-model="localFrequencyPenaltyEnabled"
                   :aria-label="t('chat.frequencyPenalty')"
-                  class="scale-75"
                   :disabled="!supportsFrequencyPenalty"
                 />
               </div>
@@ -698,7 +682,7 @@ const close = () => emit("update:open", false);
               <p v-if="supportsFrequencyPenalty" class="text-[11px] text-muted-foreground mt-1">
                 {{ t("chat.frequencyPenaltyHelp") }}
               </p>
-              <p v-else class="text-[11px] text-action-amber mt-1">
+              <p v-else class="text-[11px] text-status-warning mt-1">
                 {{ t("chat.notSentByEndpoint", { endpoint: profile.path }) }}
               </p>
             </div>
@@ -722,7 +706,6 @@ const close = () => emit("update:open", false);
                 <Switch
                   v-model="localPresencePenaltyEnabled"
                   :aria-label="t('chat.presencePenalty')"
-                  class="scale-75"
                   :disabled="!supportsPresencePenalty"
                 />
               </div>
@@ -747,7 +730,7 @@ const close = () => emit("update:open", false);
               <p v-if="supportsPresencePenalty" class="text-[11px] text-muted-foreground mt-1">
                 {{ t("chat.presencePenaltyHelp") }}
               </p>
-              <p v-else class="text-[11px] text-action-amber mt-1">
+              <p v-else class="text-[11px] text-status-warning mt-1">
                 {{ t("chat.notSentByEndpoint", { endpoint: profile.path }) }}
               </p>
             </div>
@@ -757,13 +740,12 @@ const close = () => emit("update:open", false);
           <div class="space-y-2">
             <div class="flex items-center justify-between">
               <Label class="text-xs font-medium flex items-center gap-2">
-                <Brain class="w-3.5 h-3.5 text-action-rose" />
+                <Brain class="w-3.5 h-3.5 text-action-violet" />
                 {{ t("chat.reasoningEffort") }}
               </Label>
               <Switch
                 v-model="localReasoningEffortEnabled"
                 :aria-label="t('chat.reasoningEffort')"
-                class="scale-75"
               />
             </div>
             <div :class="{ 'opacity-50 pointer-events-none': !localReasoningEffortEnabled }">
@@ -852,7 +834,7 @@ const close = () => emit("update:open", false);
                 type="text"
                 v-model="localSpeechVoice"
                 :aria-label="t('chat.speechVoice')"
-                placeholder="e.g. alloy"
+                :placeholder="t('chat.speechVoicePlaceholder')"
                 class="h-9 bg-background text-sm px-3 shadow-none"
               />
             </div>
@@ -920,7 +902,6 @@ const close = () => emit("update:open", false);
                     <Switch
                       :model-value="v.enabled"
                       @update:model-value="updateCustomVariable(index, 'enabled', $event)"
-                      class="scale-75"
                     />
                     <span class="text-[11px] font-medium text-muted-foreground">
                       {{ v.enabled ? t("chat.enabled") : t("chat.disabled") }}
@@ -946,7 +927,7 @@ const close = () => emit("update:open", false);
                       :model-value="v.key"
                       :aria-label="t('chat.variableKey')"
                       @update:model-value="updateCustomVariable(index, 'key', $event as string)"
-                      placeholder="e.g. seed"
+                      :placeholder="t('chat.variableKeyPlaceholder')"
                       class="h-7 text-xs bg-background"
                     />
                   </div>
@@ -964,9 +945,9 @@ const close = () => emit("update:open", false);
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="string">String</SelectItem>
-                        <SelectItem value="number">Number</SelectItem>
-                        <SelectItem value="boolean">Boolean</SelectItem>
+                        <SelectItem value="string">{{ t("chat.variableTypeString") }}</SelectItem>
+                        <SelectItem value="number">{{ t("chat.variableTypeNumber") }}</SelectItem>
+                        <SelectItem value="boolean">{{ t("chat.variableTypeBoolean") }}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -981,7 +962,11 @@ const close = () => emit("update:open", false);
                     :model-value="v.value"
                     :aria-label="t('chat.variableValue')"
                     @update:model-value="updateCustomVariable(index, 'value', $event as string)"
-                    :placeholder="v.type === 'number' ? 'e.g. 42' : 'e.g. high'"
+                    :placeholder="
+                      v.type === 'number'
+                        ? t('chat.variableNumberPlaceholder')
+                        : t('chat.variableValuePlaceholder')
+                    "
                     class="h-7 text-xs bg-background"
                   />
                   <Select
@@ -993,8 +978,8 @@ const close = () => emit("update:open", false);
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="true">True</SelectItem>
-                      <SelectItem value="false">False</SelectItem>
+                      <SelectItem value="true">{{ t("chat.variableTrue") }}</SelectItem>
+                      <SelectItem value="false">{{ t("chat.variableFalse") }}</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -1014,7 +999,6 @@ const close = () => emit("update:open", false);
                 :model-value="localWebSearch.enabled"
                 :aria-label="t('chat.webSearch')"
                 @update:model-value="updateWebSearch('enabled', $event)"
-                class="scale-75"
               />
             </div>
 
@@ -1030,7 +1014,7 @@ const close = () => emit("update:open", false);
                    search backend, so answers come back without results. -->
               <p
                 v-if="serverWebSearchEnabled === false"
-                class="text-[11px] text-action-amber leading-relaxed flex items-start gap-1.5"
+                class="text-[11px] text-status-warning leading-relaxed flex items-start gap-1.5"
                 role="status"
               >
                 <AlertTriangle class="w-3.5 h-3.5 shrink-0 mt-px" />
@@ -1047,7 +1031,6 @@ const close = () => emit("update:open", false);
                     :model-value="localWebSearch.maxUses !== null"
                     :aria-label="t('chat.webSearchMaxUses')"
                     @update:model-value="updateWebSearch('maxUses', $event ? 5 : null)"
-                    class="scale-75"
                     :disabled="!supportsWebSearchMaxUses"
                   />
                 </div>
@@ -1064,7 +1047,7 @@ const close = () => emit("update:open", false);
                 <p v-if="supportsWebSearchMaxUses" class="text-[11px] text-muted-foreground">
                   {{ t("chat.webSearchMaxUsesHelp") }}
                 </p>
-                <p v-else class="text-[11px] text-action-amber">
+                <p v-else class="text-[11px] text-status-warning">
                   {{ t("chat.notSentByEndpoint", { endpoint: profile.path }) }}
                 </p>
               </div>
@@ -1085,15 +1068,15 @@ const close = () => emit("update:open", false);
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="low">low</SelectItem>
-                    <SelectItem value="medium">medium</SelectItem>
-                    <SelectItem value="high">high</SelectItem>
+                    <SelectItem value="low">{{ t("chat.webSearchContextLow") }}</SelectItem>
+                    <SelectItem value="medium">{{ t("chat.webSearchContextMedium") }}</SelectItem>
+                    <SelectItem value="high">{{ t("chat.webSearchContextHigh") }}</SelectItem>
                   </SelectContent>
                 </Select>
                 <p v-if="supportsWebSearchContextSize" class="text-[11px] text-muted-foreground">
                   {{ t("chat.webSearchContextSizeHelp") }}
                 </p>
-                <p v-else class="text-[11px] text-action-amber">
+                <p v-else class="text-[11px] text-status-warning">
                   {{ t("chat.notSentByEndpoint", { endpoint: profile.path }) }}
                 </p>
               </div>
@@ -1108,11 +1091,10 @@ const close = () => emit("update:open", false);
                     :model-value="localWebSearch.includeSources"
                     :aria-label="t('chat.webSearchIncludeSources')"
                     @update:model-value="updateWebSearch('includeSources', $event)"
-                    class="scale-75"
                     :disabled="!supportsWebSearchSources"
                   />
                 </div>
-                <p v-if="!supportsWebSearchSources" class="text-[11px] text-action-amber">
+                <p v-if="!supportsWebSearchSources" class="text-[11px] text-status-warning">
                   {{ t("chat.notSentByEndpoint", { endpoint: profile.path }) }}
                 </p>
               </div>
@@ -1173,7 +1155,6 @@ const close = () => emit("update:open", false);
                     <Switch
                       :model-value="tool.enabled"
                       @update:model-value="updateTool(index, 'enabled', $event)"
-                      class="scale-75"
                     />
                     <span class="text-[11px] font-medium text-muted-foreground">
                       {{ tool.enabled ? t("chat.enabled") : t("chat.disabled") }}
@@ -1262,7 +1243,7 @@ const close = () => emit("update:open", false);
 
           <div
             v-if="ignoredEffects.length > 0"
-            class="flex items-start gap-1.5 text-[11px] text-action-amber"
+            class="flex items-start gap-1.5 text-[11px] text-status-warning"
           >
             <AlertTriangle class="w-3 h-3 mt-0.5 shrink-0" aria-hidden="true" />
             <span>{{ t("chat.endpointSwitchIgnored", { count: ignoredEffects.length }) }}</span>

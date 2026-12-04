@@ -32,7 +32,7 @@ const { isBudgetExceeded, budgetRatio, budgetPeriodLabel, spendTitle, barClass }
       <!-- Unknown window spend is not zero: the cell has no range total to fall
            back to, so it says it does not know instead of claiming $0.00 spent
            against a limit that is being enforced. -->
-      <span :class="{ 'text-destructive font-medium': isBudgetExceeded }">
+      <span :class="{ 'text-status-error font-medium': isBudgetExceeded }">
         {{
           spend.period_spend_usd === null
             ? ABSENT_METRIC

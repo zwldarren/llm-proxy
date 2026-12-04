@@ -7,7 +7,6 @@ import { toast } from "vue-sonner";
 import AuthShell from "@/components/common/AuthShell.vue";
 import AuthStatusAlert from "@/components/common/AuthStatusAlert.vue";
 import PasswordInput from "@/components/common/PasswordInput.vue";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -103,10 +102,15 @@ async function accept() {
       </Button>
     </template>
 
-    <form v-else-if="invitation" class="flex flex-col gap-4" @submit.prevent="accept">
-      <Alert v-if="error" variant="destructive">
-        <AlertDescription>{{ error }}</AlertDescription>
-      </Alert>
+    <form
+      v-else-if="invitation"
+      class="flex flex-col gap-4"
+      :aria-describedby="error ? 'invite-error' : undefined"
+      @submit.prevent="accept"
+    >
+      <AuthStatusAlert v-if="error" tone="error" id="invite-error">
+        {{ error }}
+      </AuthStatusAlert>
       <div class="flex flex-col gap-1.5">
         <Label for="invite-username">{{ t("auth.username") }}</Label>
         <Input

@@ -4,16 +4,16 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  ChevronsDownUp,
-  ChevronsUpDown,
   Download,
   Edit,
+  FoldVertical,
   MoreHorizontal,
   Plus,
   RefreshCw,
   Settings,
   SlidersHorizontal,
   Trash2,
+  UnfoldVertical,
   X,
 } from "@lucide/vue";
 import { computed, onMounted, ref, watch } from "vue";
@@ -40,7 +40,9 @@ import {
   ModelStatusChip,
   ModelProviderList,
   ModelContextCell,
+  ModelTierChip,
 } from "@/components/models";
+import { FILTER_CHIP_BASE, filterChipClass } from "@/components/models/chipStyles";
 import type { ModelListColumn } from "@/components/models/ModelListHead.vue";
 import ModelsBatchEditDialog from "@/components/models/ModelsBatchEditDialog.vue";
 import ModelsImportDialog from "@/components/models/ModelsImportDialog.vue";
@@ -100,9 +102,8 @@ import { ROUTING_MODES } from "@/constants/model";
 
 import ParameterOverridesBuilder from "@/components/config/ParameterOverridesBuilder.vue";
 import ProviderModelSelector from "@/components/common/ProviderModelSelector.vue";
-import { modelIcon } from "@/utils/icons";
+import { modelIcon, providerIcon } from "@/utils/icons";
 
-import { modelTierLabel } from "@/utils/modelTier";
 import type { ModelRead } from "@/types/schemas";
 
 // Rendered inside views/ModelsView.vue (the role dispatcher), which owns the
@@ -477,7 +478,7 @@ const confirmDelete = async () => {
 <template>
   <AppLayout layoutMode="full">
     <template #header>
-      <header class="config-header-bar px-4 sm:px-6 py-4">
+      <header class="config-header-bar py-4">
         <PageHeader :title="t('models.title')" :description="t('models.description')" :icon="Box">
           <!-- An empty model list shows its only Add action in the empty state;
                the header keeps the working-set actions once rows exist. -->
@@ -546,7 +547,7 @@ const confirmDelete = async () => {
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <Button size="sm" @click="openCreateDialog" class="btn-action">
+            <Button size="sm" @click="openCreateDialog">
               <Plus class="w-4 h-4" />
               {{ t("models.addModel") }}
             </Button>
@@ -559,7 +560,7 @@ const confirmDelete = async () => {
          quick-filter chips: a second stacked band costs another hairline plus
          its own padding for a single row of controls and splits one filter
          reading order into two. -->
-    <div v-if="models.length > 0 || isLoading" class="config-toolbar px-4 sm:px-6 py-3">
+    <div v-if="models.length > 0 || isLoading" class="config-toolbar py-3">
       <FilterBar
         v-model:search-query="searchQuery"
         :search-placeholder="t('common.searchPlaceholder')"
@@ -570,6 +571,7 @@ const confirmDelete = async () => {
         <div class="flex w-full items-center gap-2 sm:w-auto">
           <SegmentedControl
             :aria-label="t('models.groups.groupBy')"
+            size="toolbar"
             class="flex-1 sm:flex-initial"
           >
             <SegmentedControlItem
@@ -606,8 +608,8 @@ const confirmDelete = async () => {
                 "
                 @click="toggleExpandCollapseAll"
               >
-                <ChevronsUpDown v-if="allGroupsCollapsed" class="size-4" />
-                <ChevronsDownUp v-else class="size-4" />
+                <UnfoldVertical v-if="allGroupsCollapsed" class="size-4" />
+                <FoldVertical v-else class="size-4" />
               </Button>
             </TooltipTrigger>
             <TooltipContent>
@@ -621,32 +623,35 @@ const confirmDelete = async () => {
         </div>
       </FilterBar>
 
-      <!-- Provider quick-filter chips -->
+      <!-- Provider quick-filter chips: the mark and mono name keep a provider
+           row scannable without spending a column on a logo. -->
       <div
         v-if="availableProviders.length > 0"
         class="mt-3 flex flex-nowrap items-center gap-2 overflow-x-auto scrollbar-none sm:flex-wrap"
       >
-        <span class="mr-1 text-[11px] text-muted-foreground shrink-0"
-          >{{ t("models.filterByProvider") }}:</span
+        <span
+          class="mr-1 text-[11px] font-medium uppercase tracking-[0.05em] text-muted-foreground shrink-0"
+          >{{ t("models.filterByProvider") }}</span
         >
-        <Button
-          :variant="selectedProviderFilter === '' ? 'default' : 'outline'"
-          size="sm"
-          class="h-7 shrink-0 rounded-full px-2.5 text-[11px]"
+        <button
+          type="button"
+          :class="[FILTER_CHIP_BASE, filterChipClass(selectedProviderFilter === '')]"
+          :aria-pressed="selectedProviderFilter === ''"
           @click="selectedProviderFilter = ''"
         >
           {{ t("models.allProviders") }}
-        </Button>
-        <Button
+        </button>
+        <button
           v-for="provider in availableProviders"
           :key="provider"
-          :variant="selectedProviderFilter === provider ? 'default' : 'outline'"
-          size="sm"
-          class="h-7 shrink-0 rounded-full px-2.5 text-[11px]"
+          type="button"
+          :class="[FILTER_CHIP_BASE, filterChipClass(selectedProviderFilter === provider)]"
+          :aria-pressed="selectedProviderFilter === provider"
           @click="handleProviderFilter(provider)"
         >
-          {{ provider }}
-        </Button>
+          <BrandMark :icon="providerIcon({ name: provider })" :label="provider" size="xs" />
+          <span class="font-mono">{{ provider }}</span>
+        </button>
       </div>
     </div>
 
@@ -717,7 +722,7 @@ const confirmDelete = async () => {
               <Download class="w-4 h-4" />
               {{ t("models.import.trigger") }}
             </Button>
-            <Button class="btn-action" @click="openCreateDialog">
+            <Button size="sm" @click="openCreateDialog">
               <Plus class="w-4 h-4" />
               {{ t("models.addModel") }}
             </Button>
@@ -805,7 +810,7 @@ const confirmDelete = async () => {
                 <TableCell :colspan="7" class="p-0">
                   <button
                     type="button"
-                    class="flex w-full items-center gap-2 px-4 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
+                    class="flex w-full items-center gap-2 px-4 py-2 text-left focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50"
                     :aria-expanded="!isGroupCollapsed(section.group.key)"
                     @click="toggleGroup(section.group.key)"
                   >
@@ -891,9 +896,7 @@ const confirmDelete = async () => {
                           </TooltipTrigger>
                           <TooltipContent>{{ t("models.autoEligible") }}</TooltipContent>
                         </Tooltip>
-                        <span v-if="model.quality_tier" class="text-xs font-medium">
-                          {{ modelTierLabel(t, model.quality_tier) }}
-                        </span>
+                        <ModelTierChip v-if="model.quality_tier" :tier="model.quality_tier" />
                         <span
                           v-if="model.routing_assignments?.length"
                           class="font-mono text-[11px] text-muted-foreground"
@@ -941,7 +944,7 @@ const confirmDelete = async () => {
                       <Button
                         variant="ghost"
                         size="icon"
-                        class="h-9 w-9 text-destructive hover:text-destructive hover:bg-destructive/10"
+                        class="h-9 w-9 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                         :disabled="isLoading"
                         :aria-label="t('common.deleteNamed', { name: model.name })"
                         @click="openDeleteDialog(model.name)"
@@ -1082,7 +1085,7 @@ const confirmDelete = async () => {
 
         <Tabs default-value="general" class="flex-1 flex flex-col min-h-0 w-full">
           <div class="px-4 sm:px-6 pt-4 shrink-0">
-            <TabsList class="grid w-full grid-cols-3 sm:grid-cols-6 h-auto">
+            <TabsList class="grid h-auto w-full grid-cols-2 gap-1 sm:grid-cols-3 lg:grid-cols-6">
               <TabsTrigger value="general">{{ t("common.general") }}</TabsTrigger>
               <TabsTrigger value="capabilities">{{ t("common.capabilities") }}</TabsTrigger>
               <TabsTrigger value="pricing">{{ t("common.pricing") }}</TabsTrigger>
@@ -1096,7 +1099,7 @@ const confirmDelete = async () => {
             <TabsContent value="general" class="space-y-4 mt-0">
               <div class="grid gap-2">
                 <Label for="modelName"
-                  >{{ t("models.modelName") }} <span class="text-destructive">*</span></Label
+                  >{{ t("models.modelName") }} <span class="text-status-error">*</span></Label
                 >
                 <Input
                   id="modelName"
@@ -1130,7 +1133,7 @@ const confirmDelete = async () => {
 
                 <div class="flex items-center justify-between">
                   <Label class="text-sm font-medium"
-                    >{{ t("models.providers") }} <span class="text-destructive">*</span></Label
+                    >{{ t("models.providers") }} <span class="text-status-error">*</span></Label
                   >
                   <Button
                     type="button"
@@ -1145,10 +1148,10 @@ const confirmDelete = async () => {
                   </Button>
                 </div>
 
-                <div class="border-t border-border/60">
+                <div class="flight-card overflow-hidden">
                   <div
                     v-if="newModel.providers.length > 0"
-                    class="hidden gap-3 py-2 border-b border-border/60 text-[11px] uppercase tracking-wider text-muted-foreground font-medium sm:grid"
+                    class="hidden gap-3 border-b border-border/60 bg-muted/30 px-3 py-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground sm:grid"
                     :class="
                       newModel.providers.length > 1
                         ? 'sm:grid-cols-[1.5fr_2fr_72px_72px_88px]'
@@ -1168,7 +1171,7 @@ const confirmDelete = async () => {
                     <div
                       v-for="(p, index) in newModel.providers"
                       :key="index"
-                      class="grid grid-cols-1 gap-3 py-3 items-center hover:bg-muted/10 transition-colors"
+                      class="grid grid-cols-1 items-center gap-3 px-3 py-3 transition-colors hover:bg-muted/20"
                       :class="
                         newModel.providers.length > 1
                           ? 'sm:grid-cols-[1.5fr_2fr_72px_72px_88px]'
@@ -1270,7 +1273,7 @@ const confirmDelete = async () => {
                           type="button"
                           variant="ghost"
                           size="icon"
-                          class="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
+                          class="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                           :aria-label="
                             p.provider_name
                               ? t('models.removeMappingNamed', { name: p.provider_name })
@@ -1286,7 +1289,7 @@ const confirmDelete = async () => {
 
                   <div
                     v-if="newModel.providers.length === 0"
-                    class="border-b border-border/60 py-8 text-center text-xs text-muted-foreground"
+                    class="py-8 text-center text-xs text-muted-foreground"
                   >
                     {{ t("models.noProvidersConfigured") }}
                   </div>
@@ -1313,7 +1316,7 @@ const confirmDelete = async () => {
                     {{ t("models.capBoundHint") }}
                   </p>
                 </div>
-                <div class="divide-y divide-border/60">
+                <div class="flight-card divide-y divide-border/60 px-4">
                   <CapabilityToggle
                     v-for="cap in BOUND_CAPABILITIES"
                     :key="cap"
@@ -1336,7 +1339,7 @@ const confirmDelete = async () => {
                     {{ t("models.capInfoHint") }}
                   </p>
                 </div>
-                <div class="divide-y divide-border/60">
+                <div class="flight-card divide-y divide-border/60 px-4">
                   <CapabilityToggle
                     v-for="cap in INFO_CAPABILITIES"
                     :key="cap"
@@ -1352,10 +1355,8 @@ const confirmDelete = async () => {
             </TabsContent>
 
             <TabsContent value="pricing" class="space-y-4 mt-0">
-              <div
-                class="rounded-lg border border-action-amber/30 bg-action-amber/10 px-3.5 py-2.5 mb-4"
-              >
-                <p class="text-xs text-action-amber leading-relaxed">
+              <div class="mb-4 rounded-lg border border-border/60 bg-muted/25 px-3.5 py-2.5">
+                <p class="text-xs text-muted-foreground leading-relaxed">
                   {{ t("models.defaultPricingNote") }}
                 </p>
               </div>
@@ -1724,7 +1725,7 @@ const confirmDelete = async () => {
                   {{ t("models.qualityTier") }}
                   <!-- A literal asterisk, as every other required field in this
                        sheet uses; a CSS ::after is not read out at all. -->
-                  <span class="text-destructive">*</span>
+                  <span class="text-status-error">*</span>
                 </Label>
                 <Select v-model="newModel.quality_tier" :disabled="!newModel.auto_eligible">
                   <SelectTrigger id="qualityTier" class="h-9">
@@ -1759,10 +1760,8 @@ const confirmDelete = async () => {
                     :disabled="!newModel.auto_eligible"
                     :aria-pressed="!!newModel.routing_assignments?.includes(mode)"
                     :class="[
-                      'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer focus-visible-ring',
-                      newModel.routing_assignments?.includes(mode)
-                        ? 'border-action-blue/40 bg-action-blue/10 text-action-blue'
-                        : 'border-border bg-background/50 text-muted-foreground hover:bg-accent hover:text-foreground',
+                      'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer touch-target max-sm:min-h-11 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                      filterChipClass(!!newModel.routing_assignments?.includes(mode)),
                       !newModel.auto_eligible
                         ? 'opacity-50 cursor-not-allowed pointer-events-none'
                         : '',
@@ -1794,7 +1793,7 @@ const confirmDelete = async () => {
 
             <TabsContent value="advanced" class="space-y-6 mt-0">
               <!-- Section 1: Model Profile (description, links) -->
-              <div class="space-y-4">
+              <div class="flight-card space-y-4 p-4">
                 <h2 class="text-sm font-semibold text-foreground border-b border-border/60 pb-2">
                   {{ t("models.tabProfileHeader") }}
                 </h2>
@@ -1834,7 +1833,7 @@ const confirmDelete = async () => {
               </div>
 
               <!-- Section 2: Limits (models.dev limit.*) -->
-              <div class="space-y-4">
+              <div class="flight-card space-y-4 p-4">
                 <div>
                   <h2 class="text-sm font-semibold text-foreground border-b border-border/60 pb-2">
                     {{ t("models.limitsHeader") }}
@@ -1878,7 +1877,7 @@ const confirmDelete = async () => {
               </div>
 
               <!-- Section 3: Classification (models.dev metadata) -->
-              <div class="space-y-4">
+              <div class="flight-card space-y-4 p-4">
                 <div>
                   <h2 class="text-sm font-semibold text-foreground border-b border-border/60 pb-2">
                     {{ t("models.classificationHeader") }}
@@ -1948,8 +1947,8 @@ const confirmDelete = async () => {
                 </div>
               </div>
 
-              <!-- Section 3: Visual Settings -->
-              <div class="space-y-4">
+              <!-- Section 4: Visual Settings -->
+              <div class="flight-card space-y-4 p-4">
                 <h2 class="text-sm font-semibold text-foreground border-b border-border/60 pb-2">
                   {{ t("models.tabVisualsHeader") }}
                 </h2>
@@ -1957,7 +1956,7 @@ const confirmDelete = async () => {
                 <div class="flex items-start gap-4">
                   <!-- Icon Preview -->
                   <div class="flex flex-col items-center gap-1.5 shrink-0">
-                    <span class="text-xs text-muted-foreground">Preview</span>
+                    <span class="text-xs text-muted-foreground">{{ t("models.iconPreview") }}</span>
                     <BrandMark
                       :icon="
                         modelIcon({
@@ -2018,7 +2017,7 @@ const confirmDelete = async () => {
         <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div class="grid gap-2">
-              <Label>{{ t("models.provider") }} <span class="text-destructive">*</span></Label>
+              <Label>{{ t("models.provider") }} <span class="text-status-error">*</span></Label>
               <Select v-model="editingProviderData.provider_name">
                 <SelectTrigger class="h-9" :aria-label="t('models.provider')">
                   <SelectValue :placeholder="t('placeholders.selectProvider')" />
@@ -2037,7 +2036,7 @@ const confirmDelete = async () => {
 
             <div class="grid gap-2">
               <Label
-                >{{ t("models.providerModelName") }} <span class="text-destructive">*</span></Label
+                >{{ t("models.providerModelName") }} <span class="text-status-error">*</span></Label
               >
               <ProviderModelSelector
                 v-model="editingProviderData.provider_model_name"
@@ -2071,7 +2070,7 @@ const confirmDelete = async () => {
           </div>
           <p class="text-[11px] text-muted-foreground -mt-2">{{ t("models.weightHelp") }}</p>
 
-          <div class="border-t pt-4">
+          <div class="flight-card p-4">
             <Label class="text-sm font-medium mb-3 block">{{ t("models.providerCosts") }}</Label>
             <div class="grid grid-cols-2 gap-3">
               <div class="space-y-1">
@@ -2280,7 +2279,7 @@ const confirmDelete = async () => {
             :inherit-when-empty="false"
           />
 
-          <div class="border-t pt-4">
+          <div class="flight-card p-4">
             <Label class="text-sm font-medium mb-3 block">{{
               t("models.parameterOverrides")
             }}</Label>

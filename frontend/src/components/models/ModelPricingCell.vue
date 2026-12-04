@@ -210,7 +210,7 @@ const hasAnyPricing = computed(
            two", and an aria-label on the span inside cannot be a name. -->
       <button
         type="button"
-        class="rounded-md px-1.5 py-1 -my-1 cursor-pointer transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
+        class="rounded-md px-1.5 py-1 -my-1 cursor-pointer transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50"
         :class="field ? 'text-right' : 'w-full text-right'"
         :aria-label="
           field && activeDims.length ? `${fieldText ?? '—'}, ${extraDimsTitle}` : undefined

@@ -309,32 +309,30 @@ const handleViewDetails = () => {
   emit("viewDetails", props.log);
 };
 
-// Retry attempts count for the retries badge: same-provider retries +
-// fallback (provider-switch) attempts. The fallback count comes from the
-// dedicated column when present (it survives metadata scrubbing and is what
+// Same-provider retries and provider handoffs are different detours: retries
+// stay amber, fallbacks take the magenta corridor. The fallback count comes from
+// the dedicated column when present (it survives metadata scrubbing and is what
 // the list filter uses); legacy rows only have the metadata list.
-const totalRetryCount = computed(() => {
-  const meta = props.log.log_metadata;
-  let count = 0;
-  if (Array.isArray(meta?.retry_attempts)) {
-    count += meta.retry_attempts.filter(({ retried }: { retried?: boolean }) => retried).length;
-  }
-  const fallbacks =
-    props.log.fallback_count ??
-    (Array.isArray(meta?.fallback_attempts) ? meta.fallback_attempts.length : 0);
-  count += fallbacks;
-  return count;
+const retryCount = computed(() => {
+  const attempts = props.log.log_metadata?.retry_attempts;
+  if (!Array.isArray(attempts)) return 0;
+  return attempts.filter(({ retried }: { retried?: boolean }) => retried).length;
+});
+
+const fallbackCount = computed(() => {
+  const attempts = props.log.log_metadata?.fallback_attempts;
+  return props.log.fallback_count ?? (Array.isArray(attempts) ? attempts.length : 0);
 });
 </script>
 
 <template>
   <article
-    class="log-list-item group relative flex flex-col gap-2 p-3 rounded-xl border border-border bg-card shadow-xs hover:bg-muted/50 hover:border-border/80 transition-colors duration-200 cursor-pointer"
+    class="flight-card log-list-item group relative flex flex-col gap-2 p-3 transition-colors duration-200 cursor-pointer hover:border-border hover:bg-muted/35"
     :aria-label="`${t('logs.viewDetails')} - ${primaryContent.value || '-'}`"
     @click="handleViewDetails"
   >
     <header class="flex items-start justify-between gap-2">
-      <div class="flex items-center gap-2 min-w-0 flex-1">
+      <div class="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
         <time class="text-code-xs text-muted-foreground whitespace-nowrap shrink-0">
           {{ formatDate(log.timestamp) }}
         </time>
@@ -363,11 +361,19 @@ const totalRetryCount = computed(() => {
           <template v-else>{{ log.status_code }}</template>
         </StatusBadge>
         <Badge
-          v-if="totalRetryCount > 0"
+          v-if="fallbackCount > 0"
+          class="text-xs bg-corridor-magenta/15 text-corridor-magenta border-corridor-magenta/30 shrink-0"
+          :title="t('logs.fallbackAttempts')"
+        >
+          <CornerDownRight class="size-3 me-1.5" aria-hidden="true" />
+          {{ t("logs.fallbackFilter") }} {{ fallbackCount }}
+        </Badge>
+        <Badge
+          v-if="retryCount > 0"
           class="text-xs bg-action-amber/15 text-action-amber border-action-amber/30 shrink-0"
         >
-          <RotateCcw class="size-3 me-1.5" />
-          {{ t("logs.retries", { count: totalRetryCount }) }}
+          <RotateCcw class="size-3 me-1.5" aria-hidden="true" />
+          {{ t("logs.retries", { count: retryCount }) }}
         </Badge>
       </div>
       <div class="flex items-center gap-1 shrink-0">

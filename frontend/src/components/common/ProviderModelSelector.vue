@@ -272,8 +272,8 @@ const displayValue = computed(() => {
 
         <!-- Error state -->
         <div v-else-if="error" class="flex flex-col items-center justify-center py-6 px-4">
-          <AlertCircle class="h-5 w-5 text-destructive mb-2" />
-          <p class="text-sm text-destructive text-center">{{ error }}</p>
+          <AlertCircle class="h-5 w-5 text-status-error mb-2" />
+          <p class="text-sm text-status-error text-center">{{ error }}</p>
           <Button variant="outline" size="sm" class="mt-3" @click="handleRefresh">
             {{ t("common.refresh") }}
           </Button>
@@ -293,10 +293,10 @@ const displayValue = computed(() => {
             :id="optionId(index)"
             role="option"
             :aria-selected="model.id === modelValue"
-            class="flex flex-col items-start px-3 py-2 cursor-pointer hover:bg-accent"
+            class="flex touch-target flex-col items-start px-3 py-2 max-sm:min-h-11 cursor-pointer hover:bg-primary/8"
             :class="{
-              'bg-accent': model.id === modelValue,
-              'bg-accent/60': index === highlightedIndex && model.id !== modelValue,
+              'bg-primary/15 text-foreground': model.id === modelValue,
+              'bg-muted/50': index === highlightedIndex && model.id !== modelValue,
             }"
             @mouseenter="highlightedIndex = index"
             @click="selectModel(model.id)"

@@ -47,7 +47,7 @@ const changeLanguage = async (langCode: string) => {
     <SelectTrigger
       :class="
         compact
-          ? 'h-9 w-auto gap-1.5 border-0 bg-transparent px-2 text-xs shadow-none max-md:h-11'
+          ? 'h-9 w-auto gap-1.5 border-0 bg-transparent dark:bg-transparent hover:bg-muted/60 dark:hover:bg-muted/60 px-2 text-xs shadow-none max-md:h-11'
           : 'w-[140px] h-9'
       "
       :aria-label="t('settings.language')"

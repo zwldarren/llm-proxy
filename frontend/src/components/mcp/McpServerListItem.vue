@@ -77,7 +77,7 @@ const { isEnabled } = useMcpServerRow(
 
         <p
           v-if="status?.error_message"
-          class="text-[11px] text-destructive/80 line-clamp-1 mt-1"
+          class="text-[11px] text-status-error line-clamp-1 mt-1"
           :title="status.error_message"
         >
           {{ status.error_message }}
@@ -100,9 +100,7 @@ const { isEnabled } = useMcpServerRow(
       </div>
 
       <!-- Actions -->
-      <div
-        class="flex items-center justify-end gap-1 shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity"
-      >
+      <div class="flex items-center justify-end gap-1 shrink-0">
         <McpRowActions
           :name="server.name"
           :is-loading="isLoading"

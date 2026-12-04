@@ -29,7 +29,7 @@ const { isBudgetExceeded, budgetRatio, budgetPeriodLabel, spendTitle, barClass }
 <template>
   <div v-if="member.budget_usd !== null" class="min-w-28" :title="spendTitle">
     <div class="flex items-center gap-1.5 text-data text-muted-foreground">
-      <span :class="{ 'text-destructive font-medium': isBudgetExceeded }">
+      <span :class="{ 'text-status-error font-medium': isBudgetExceeded }">
         {{ formatBudgetAmount(member.budget_spend_usd, locale) }}
       </span>
       <span>/ {{ formatBudgetAmount(member.budget_usd, locale) }}</span>

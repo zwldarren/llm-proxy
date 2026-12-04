@@ -193,7 +193,7 @@ const handleCopy = async (text: string) => {
         </TabsList>
 
         <!-- Scrollable content area -->
-        <div class="flex-1 min-h-0 relative border rounded-lg bg-muted/10 p-2">
+        <div class="flex-1 min-h-0 relative rounded-lg border border-border/50 bg-muted/10 p-2">
           <!-- Loading state for the whole content -->
           <div
             v-if="isLoading"
@@ -208,8 +208,8 @@ const handleCopy = async (text: string) => {
             v-else-if="capabilitiesFailed"
             class="h-[360px] flex flex-col items-center justify-center text-muted-foreground gap-3 bg-card/50 rounded-md"
           >
-            <AlertCircle class="w-8 h-8 text-destructive" />
-            <span class="text-xs font-medium text-destructive">{{
+            <AlertCircle class="w-8 h-8 text-status-error" />
+            <span class="text-xs font-medium text-status-error">{{
               t("mcpServers.capabilitiesFailed")
             }}</span>
           </div>
@@ -222,7 +222,7 @@ const handleCopy = async (text: string) => {
                   <div
                     v-for="tool in filteredTools"
                     :key="tool.name"
-                    class="p-3 bg-card hover:bg-accent/40 border rounded-lg transition-colors duration-150 group flex flex-col gap-1.5 relative shadow-xs"
+                    class="p-3 rounded-lg border border-border/50 bg-background/45 hover:border-border/80 hover:bg-background/70 transition-colors duration-150 group flex flex-col gap-1.5 relative"
                   >
                     <div class="flex items-center justify-between gap-4">
                       <span
@@ -279,7 +279,7 @@ const handleCopy = async (text: string) => {
                   <div
                     v-for="prompt in filteredPrompts"
                     :key="prompt.name"
-                    class="p-3 bg-card hover:bg-accent/40 border rounded-lg transition-colors duration-150 group flex flex-col gap-1.5 relative shadow-xs"
+                    class="p-3 rounded-lg border border-border/50 bg-background/45 hover:border-border/80 hover:bg-background/70 transition-colors duration-150 group flex flex-col gap-1.5 relative"
                   >
                     <div class="flex items-center justify-between gap-4">
                       <span
@@ -336,7 +336,7 @@ const handleCopy = async (text: string) => {
                   <div
                     v-for="resource in filteredResources"
                     :key="resource.name"
-                    class="p-3 bg-card hover:bg-accent/40 border rounded-lg transition-colors duration-150 group flex flex-col gap-1.5 relative shadow-xs"
+                    class="p-3 rounded-lg border border-border/50 bg-background/45 hover:border-border/80 hover:bg-background/70 transition-colors duration-150 group flex flex-col gap-1.5 relative"
                   >
                     <div class="flex items-center justify-between gap-4">
                       <span

@@ -14,7 +14,7 @@ export const badgeVariants = cva(
         destructive:
           "border-transparent bg-destructive text-white [a&]:hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/60",
         warning:
-          "border-transparent bg-amber-500/15 text-amber-600 dark:text-amber-400 [a&]:hover:bg-amber-500/25",
+          "border-status-warning/25 bg-status-warning/15 text-status-warning [a&]:hover:bg-status-warning/25",
         outline: "text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
       },
     },

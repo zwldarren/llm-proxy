@@ -7,6 +7,7 @@ import {
   Volume2,
   VolumeX,
   Check,
+  ChevronDown,
   Loader2,
   X,
   FileText,
@@ -14,12 +15,13 @@ import {
 } from "@lucide/vue";
 import MarkdownIt from "markdown-it";
 import { useClipboard } from "@vueuse/core";
-import { computed, nextTick, ref, onUnmounted, watch } from "vue";
+import { computed, ref, onUnmounted, watch } from "vue";
 import { highlightCode } from "@/utils/highlighter";
 import { useI18n } from "vue-i18n";
 
 import type { ChatMessage } from "@/types/schemas";
-import { vInertBackground } from "@/components/ui/dialog/inertBackground";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { sanitizeMarkdownHtml } from "@/utils/sanitize";
 import { useChatStore } from "@/stores/chat";
 import { csrfHeaders } from "@/services/csrf";
@@ -28,18 +30,11 @@ import { toast } from "vue-sonner";
 import { STORAGE_KEYS } from "@/constants/storageKeys";
 
 const previewImageUrl = ref<string | null>(null);
-// The element that opened the lightbox, so focus can come back to it: the
-// scrim covers the page and nothing else would return the caret.
-let lightboxOpener: HTMLElement | null = null;
 const openImageModal = (url: string) => {
-  lightboxOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   previewImageUrl.value = url;
 };
 const closeImageModal = () => {
   previewImageUrl.value = null;
-  const opener = lightboxOpener;
-  lightboxOpener = null;
-  void nextTick(() => opener?.focus());
 };
 
 const props = defineProps<{
@@ -64,26 +59,6 @@ const roleLabel = computed(() =>
       ? t("chat.roleTool")
       : t("chat.roleModel")
 );
-
-const lightboxClose = ref<HTMLButtonElement | null>(null);
-
-/** Escape closes the lightbox — a modal surface needs a keyboard exit. */
-const onLightboxKeydown = (event: KeyboardEvent) => {
-  if (event.key === "Escape") closeImageModal();
-};
-
-watch(previewImageUrl, (url) => {
-  if (url) {
-    window.addEventListener("keydown", onLightboxKeydown);
-    // Move focus into the surface that just covered the page, so the next Tab
-    // does not land somewhere behind the scrim.
-    void nextTick(() => lightboxClose.value?.focus());
-  } else {
-    window.removeEventListener("keydown", onLightboxKeydown);
-  }
-});
-
-onUnmounted(() => window.removeEventListener("keydown", onLightboxKeydown));
 
 const md = new MarkdownIt({
   html: true,
@@ -133,7 +108,7 @@ const renderCodeBlock = (code: string, lang: string) => {
   return `<div class="code-block-wrapper my-4 overflow-hidden rounded-xl border border-code-border bg-code-bg font-mono">
   <div class="flex items-center justify-between px-4 py-2 border-b border-code-border bg-code-header-bg text-xs text-muted-foreground select-none">
     <span class="font-medium lowercase">${langLabel}</span>
-    <button type="button" class="code-copy-btn flex items-center gap-1 min-h-6 px-2 rounded hover:text-foreground transition-colors cursor-pointer max-sm:min-h-11 max-sm:px-3" aria-label="${escapeAttr(t("chat.copyCode"))}">
+    <button type="button" class="code-copy-btn flex items-center gap-1 min-h-6 px-2 rounded hover:text-foreground transition-colors cursor-pointer max-sm:min-h-11 max-sm:px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50" aria-label="${escapeAttr(t("chat.copyCode"))}">
       <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="copy-icon"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
       <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="check-icon hidden text-status-success"><polyline points="20 6 9 17 4 12"/></svg>
       <span class="copy-text text-[11px] font-sans">${escapeAttr(t("common.copy"))}</span>
@@ -564,7 +539,7 @@ const handleReadAloud = async () => {
     <div class="flex items-center justify-between">
       <!-- Role Label -->
       <span
-        class="text-[11px] uppercase tracking-widest font-mono font-semibold"
+        class="text-[11px] uppercase tracking-wider font-semibold"
         :class="{
           'text-foreground/80': message.role === 'user',
           'text-foreground': message.role === 'assistant',
@@ -579,26 +554,27 @@ const handleReadAloud = async () => {
         v-if="message.role === 'assistant' && !message.failed && getMessageText(message)"
         class="flex items-center gap-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-200"
       >
-        <button
-          type="button"
-          @click="handleReadAloud"
-          class="touch-target touch-target-square p-1.5 rounded-md hover:bg-muted/40 text-muted-foreground hover:text-foreground transition-colors relative group/btn flex items-center justify-center"
-          :aria-label="
-            chatStore.currentlyPlayingId === message.id
-              ? t('chat.stopReading')
-              : t('chat.readAloud')
-          "
-        >
-          <Loader2 v-if="isTtsLoading" class="w-3.5 h-3.5 animate-spin text-primary" />
-          <VolumeX
-            v-else-if="chatStore.currentlyPlayingId === message.id"
-            class="w-3.5 h-3.5 text-primary animate-pulse"
-          />
-          <Volume2 v-else class="w-3.5 h-3.5" />
-          <span
-            class="absolute top-full mt-1.5 left-1/2 -translate-x-1/2 bg-popover text-popover-foreground text-[11px] px-2 py-0.5 rounded-md shadow-sm opacity-0 group-hover/btn:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-border z-10 hidden sm:block font-mono"
-            aria-hidden="true"
-          >
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              @click="handleReadAloud"
+              class="touch-target touch-target-square p-1.5 rounded-md hover:bg-muted/40 text-muted-foreground hover:text-foreground transition-colors flex items-center justify-center focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              :aria-label="
+                chatStore.currentlyPlayingId === message.id
+                  ? t('chat.stopReading')
+                  : t('chat.readAloud')
+              "
+            >
+              <Loader2 v-if="isTtsLoading" class="w-3.5 h-3.5 animate-spin text-primary" />
+              <VolumeX
+                v-else-if="chatStore.currentlyPlayingId === message.id"
+                class="w-3.5 h-3.5 text-primary animate-pulse"
+              />
+              <Volume2 v-else class="w-3.5 h-3.5" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>
             {{
               chatStore.currentlyPlayingId === message.id
                 ? t("chat.stopReading")
@@ -606,38 +582,37 @@ const handleReadAloud = async () => {
                   ? t("chat.generatingSpeech")
                   : t("chat.readAloud")
             }}
-          </span>
-        </button>
+          </TooltipContent>
+        </Tooltip>
 
-        <button
-          type="button"
-          @click="handleCopy"
-          class="touch-target touch-target-square p-1.5 rounded-md hover:bg-muted/40 text-muted-foreground hover:text-foreground transition-colors relative group/btn flex items-center justify-center"
-          :aria-label="t('chat.copyMessage')"
-        >
-          <Check v-if="isCopied" class="w-3.5 h-3.5 text-status-success" />
-          <Copy v-else class="w-3.5 h-3.5" />
-          <span
-            class="absolute top-full mt-1.5 left-1/2 -translate-x-1/2 bg-popover text-popover-foreground text-[11px] px-2 py-0.5 rounded-md shadow-sm opacity-0 group-hover/btn:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-border z-10 hidden sm:block font-mono"
-            aria-hidden="true"
-          >
-            {{ isCopied ? t("common.copied") : t("common.copy") }}
-          </span>
-        </button>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              @click="handleCopy"
+              class="touch-target touch-target-square p-1.5 rounded-md hover:bg-muted/40 text-muted-foreground hover:text-foreground transition-colors flex items-center justify-center focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              :aria-label="t('chat.copyMessage')"
+            >
+              <Check v-if="isCopied" class="w-3.5 h-3.5 text-status-success" />
+              <Copy v-else class="w-3.5 h-3.5" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>{{ isCopied ? t("common.copied") : t("common.copy") }}</TooltipContent>
+        </Tooltip>
 
-        <button
-          type="button"
-          @click="emit('retry', message)"
-          class="touch-target touch-target-square p-1.5 rounded-md hover:bg-muted/40 text-muted-foreground hover:text-foreground transition-colors relative group/btn flex items-center justify-center"
-          :aria-label="t('chat.retry')"
-        >
-          <RotateCcw class="w-3.5 h-3.5" />
-          <span
-            class="absolute top-full mt-1.5 left-1/2 -translate-x-1/2 bg-popover text-popover-foreground text-[11px] px-2 py-0.5 rounded-md shadow-sm opacity-0 group-hover/btn:opacity-100 transition-opacity pointer-events-none whitespace-nowrap border border-border z-10 hidden sm:block font-mono"
-          >
-            {{ t("chat.retry") }}
-          </span>
-        </button>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              @click="emit('retry', message)"
+              class="touch-target touch-target-square p-1.5 rounded-md hover:bg-muted/40 text-muted-foreground hover:text-foreground transition-colors flex items-center justify-center focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              :aria-label="t('chat.retry')"
+            >
+              <RotateCcw class="w-3.5 h-3.5" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>{{ t("chat.retry") }}</TooltipContent>
+        </Tooltip>
       </div>
     </div>
 
@@ -652,7 +627,7 @@ const handleReadAloud = async () => {
           <span>{{ message.name || message.tool_call_id }}()</span>
         </div>
         <pre
-          class="text-xs font-mono text-muted-foreground whitespace-pre-wrap overflow-x-auto bg-muted/10 rounded-md p-3 border border-border/40"
+          class="text-code-xs text-foreground/85 whitespace-pre-wrap overflow-x-auto rounded-lg border border-code-border bg-code-bg p-3"
           >{{
             typeof message.content === "string"
               ? formatToolArguments(message.content)
@@ -665,51 +640,62 @@ const handleReadAloud = async () => {
         <!-- System Traces (Reasoning) -->
         <div
           v-if="hasReasoningContent"
-          class="w-full rounded-md border border-border/40 bg-muted/5 p-3"
+          class="w-full rounded-lg border border-border/50 bg-background/45 p-3"
         >
           <button
             type="button"
             @click="isThinkingExpanded = !isThinkingExpanded"
             :aria-expanded="isThinkingExpanded"
-            class="flex items-center gap-2 text-[11px] font-mono tracking-widest transition-colors w-full text-left uppercase text-muted-foreground hover:text-foreground"
+            class="flex items-center gap-2 rounded-md text-xs font-semibold uppercase tracking-wider transition-colors w-full text-left text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
           >
             <Brain class="w-3 h-3 text-action-violet animate-pulse" aria-hidden="true" />
             <span>{{ t("chat.reasoningTrace") }}</span>
-            <span class="opacity-50 lowercase ml-2"
+            <span class="opacity-50 lowercase ml-2 font-medium"
               >({{ t("chat.charCount", { count: message.reasoning_content?.length || 0 }) }})</span
             >
-            <span class="ml-auto" aria-hidden="true">{{ isThinkingExpanded ? "[-]" : "[+]" }}</span>
+            <ChevronDown
+              class="ml-auto size-3.5 shrink-0 transition-transform"
+              :class="{ 'rotate-180': isThinkingExpanded }"
+              aria-hidden="true"
+            />
           </button>
           <div
             v-if="isThinkingExpanded"
-            class="mt-3 pt-3 border-t border-border/40 text-[12px] font-mono text-muted-foreground whitespace-pre-wrap max-h-96 overflow-y-auto"
+            class="mt-3 pt-3 border-t border-border/50 text-code-xs text-muted-foreground whitespace-pre-wrap max-h-96 overflow-y-auto"
           >
             {{ message.reasoning_content }}
           </div>
         </div>
 
         <!-- Tool Calls Traces -->
-        <div v-if="hasToolCalls" class="w-full rounded-md border border-border/40 bg-muted/5 p-3">
+        <div
+          v-if="hasToolCalls"
+          class="w-full rounded-lg border border-border/50 bg-background/45 p-3"
+        >
           <button
             type="button"
             @click="isToolCallsExpanded = !isToolCallsExpanded"
             :aria-expanded="isToolCallsExpanded"
-            class="flex items-center gap-2 text-[11px] font-mono tracking-widest transition-colors w-full text-left uppercase text-muted-foreground hover:text-foreground"
+            class="flex items-center gap-2 rounded-md text-xs font-semibold uppercase tracking-wider transition-colors w-full text-left text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
           >
             <Wrench class="w-3 h-3 text-action-blue" aria-hidden="true" />
             <span>{{ t("chat.toolCalls") }}</span>
-            <span class="opacity-50 lowercase ml-2">({{ activeToolCalls.length }})</span>
-            <span class="ml-auto" aria-hidden="true">{{
-              isToolCallsExpanded ? "[-]" : "[+]"
-            }}</span>
+            <span class="opacity-50 lowercase ml-2 font-medium"
+              >({{ activeToolCalls.length }})</span
+            >
+            <ChevronDown
+              class="ml-auto size-3.5 shrink-0 transition-transform"
+              :class="{ 'rotate-180': isToolCallsExpanded }"
+              aria-hidden="true"
+            />
           </button>
-          <div v-if="isToolCallsExpanded" class="mt-3 space-y-3 pt-3 border-t border-border/40">
+          <div v-if="isToolCallsExpanded" class="mt-3 space-y-3 pt-3 border-t border-border/50">
             <div v-for="(toolCall, index) in activeToolCalls" :key="toolCall.id ?? `tool-${index}`">
               <div class="text-[11px] font-mono text-action-blue mb-1">
                 › {{ toolCall.function.name }}()
               </div>
               <pre
-                class="text-xs font-mono rounded-md text-muted-foreground whitespace-pre-wrap p-3 bg-background border border-border/40"
+                class="text-code-xs rounded-lg text-foreground/85 whitespace-pre-wrap p-3 border border-code-border bg-code-bg"
                 >{{ formatToolArguments(toolCall.function.arguments) }}</pre>
             </div>
           </div>
@@ -718,13 +704,13 @@ const handleReadAloud = async () => {
         <!-- Web Search Traces -->
         <div
           v-if="message.web_search_calls?.some((c) => c != null)"
-          class="w-full rounded-md border border-border/40 bg-muted/5 p-3"
+          class="w-full rounded-lg border border-border/50 bg-background/45 p-3"
         >
           <button
             type="button"
             @click="isToolCallsExpanded = !isToolCallsExpanded"
             :aria-expanded="isToolCallsExpanded"
-            class="flex items-center gap-2 text-[11px] font-mono tracking-widest transition-colors w-full text-left uppercase text-muted-foreground hover:text-foreground"
+            class="flex items-center gap-2 rounded-md text-xs font-semibold uppercase tracking-wider transition-colors w-full text-left text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
           >
             <span
               class="w-3 h-3 flex items-center justify-center text-action-blue"
@@ -746,11 +732,13 @@ const handleReadAloud = async () => {
               </svg>
             </span>
             <span>{{ t("chat.webSearch") }}</span>
-            <span class="ml-auto" aria-hidden="true">{{
-              isToolCallsExpanded ? "[-]" : "[+]"
-            }}</span>
+            <ChevronDown
+              class="ml-auto size-3.5 shrink-0 transition-transform"
+              :class="{ 'rotate-180': isToolCallsExpanded }"
+              aria-hidden="true"
+            />
           </button>
-          <div v-if="isToolCallsExpanded" class="mt-3 space-y-3 pt-3 border-t border-border/40">
+          <div v-if="isToolCallsExpanded" class="mt-3 space-y-3 pt-3 border-t border-border/50">
             <div
               v-for="(call, index) in (props.message.web_search_calls || []).filter(
                 (c) => c != null
@@ -761,14 +749,14 @@ const handleReadAloud = async () => {
                 <span class="text-[11px] font-mono text-action-blue">› search</span>
                 <span
                   v-if="call.status === 'in_progress'"
-                  class="text-[11px] font-mono text-action-amber animate-pulse"
+                  class="text-[11px] font-medium text-action-amber animate-pulse"
                   >{{ t("chat.searching") }}</span
                 >
-                <span v-else class="text-[11px] font-mono text-status-success">{{
+                <span v-else class="text-[11px] font-medium text-status-success">{{
                   t("chat.completed")
                 }}</span>
               </div>
-              <div class="text-xs font-mono text-muted-foreground pl-2">"{{ call.query }}"</div>
+              <div class="text-xs text-muted-foreground pl-2">"{{ call.query }}"</div>
             </div>
           </div>
         </div>
@@ -776,26 +764,28 @@ const handleReadAloud = async () => {
         <!-- Anthropic Tool Use -->
         <div
           v-if="toolUseCalls.length > 0"
-          class="w-full rounded-md border border-border/40 bg-muted/5 p-3"
+          class="w-full rounded-lg border border-border/50 bg-background/45 p-3"
         >
           <button
             type="button"
             @click="isToolCallsExpanded = !isToolCallsExpanded"
             :aria-expanded="isToolCallsExpanded"
-            class="flex items-center gap-2 text-[11px] font-mono tracking-widest transition-colors w-full text-left uppercase text-muted-foreground hover:text-foreground"
+            class="flex items-center gap-2 rounded-md text-xs font-semibold uppercase tracking-wider transition-colors w-full text-left text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
           >
             <Wrench class="w-3 h-3 text-action-blue" aria-hidden="true" />
             <span>{{ t("chat.toolUse") }}</span>
-            <span class="opacity-50 lowercase ml-2">({{ toolUseCalls.length }})</span>
-            <span class="ml-auto" aria-hidden="true">{{
-              isToolCallsExpanded ? "[-]" : "[+]"
-            }}</span>
+            <span class="opacity-50 lowercase ml-2 font-medium">({{ toolUseCalls.length }})</span>
+            <ChevronDown
+              class="ml-auto size-3.5 shrink-0 transition-transform"
+              :class="{ 'rotate-180': isToolCallsExpanded }"
+              aria-hidden="true"
+            />
           </button>
-          <div v-if="isToolCallsExpanded" class="mt-3 space-y-3 pt-3 border-t border-border/40">
+          <div v-if="isToolCallsExpanded" class="mt-3 space-y-3 pt-3 border-t border-border/50">
             <div v-for="(toolUse, index) in toolUseCalls" :key="toolUse.id ?? `tooluse-${index}`">
               <div class="text-[11px] font-mono text-action-blue mb-1">› {{ toolUse.name }}()</div>
               <pre
-                class="text-xs font-mono rounded-md text-muted-foreground whitespace-pre-wrap p-3 bg-background border border-border/40"
+                class="text-code-xs rounded-lg text-foreground/85 whitespace-pre-wrap p-3 border border-code-border bg-code-bg"
                 >{{ JSON.stringify(toolUse.input, null, 2) }}</pre>
             </div>
           </div>
@@ -825,7 +815,7 @@ const handleReadAloud = async () => {
                 v-for="(part, idx) in message.content.filter((p) => p.type === 'image_url')"
                 :key="'img-' + idx"
                 type="button"
-                class="focus-visible-ring relative overflow-hidden border border-border/40 bg-muted/20 aspect-video flex items-center justify-center cursor-zoom-in"
+                class="focus-visible-ring relative overflow-hidden rounded-md border border-border/50 bg-muted/15 aspect-video flex items-center justify-center cursor-zoom-in"
                 :aria-label="t('chat.openImage', { n: idx + 1 })"
                 @click="openImageModal(part.image_url.url)"
               >
@@ -845,7 +835,7 @@ const handleReadAloud = async () => {
               <div
                 v-for="(part, idx) in message.content.filter((p) => p.type === 'file')"
                 :key="'file-' + idx"
-                class="flex items-center gap-3 p-2 border border-border/40 bg-muted/10 max-w-sm"
+                class="flex items-center gap-3 rounded-md border border-border/50 bg-muted/15 p-2 max-w-sm"
               >
                 <FileText class="w-5 h-5 text-muted-foreground shrink-0" />
                 <div class="min-w-0">
@@ -878,7 +868,7 @@ const handleReadAloud = async () => {
           <button
             type="button"
             @click="emit('retry', message)"
-            class="touch-target shrink-0 flex items-center gap-1.5 h-8 px-3 rounded-md border border-status-error/40 text-status-error text-xs font-medium hover:bg-status-error/10 transition-colors cursor-pointer"
+            class="touch-target shrink-0 flex items-center gap-1.5 h-8 px-3 rounded-md border border-status-error/40 text-status-error text-xs font-medium hover:bg-status-error/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             :aria-label="t('chat.retry')"
           >
             <RotateCcw class="w-3.5 h-3.5" />
@@ -903,7 +893,7 @@ const handleReadAloud = async () => {
             v-for="(part, idx) in imageParts"
             :key="'img-' + idx"
             type="button"
-            class="focus-visible-ring relative overflow-hidden border border-border/40 bg-muted/20 aspect-video flex items-center justify-center cursor-zoom-in"
+            class="focus-visible-ring relative overflow-hidden rounded-md border border-border/50 bg-muted/15 aspect-video flex items-center justify-center cursor-zoom-in"
             :aria-label="t('chat.openImage', { n: idx + 1 })"
             @click="openImageModal(part.image_url.url)"
           >
@@ -921,7 +911,9 @@ const handleReadAloud = async () => {
           v-if="message.audioUrl && message.explicitAudio"
           class="mt-4 pt-4 border-t border-border/40"
         >
-          <div class="text-[11px] uppercase font-mono tracking-widest text-muted-foreground mb-2">
+          <div
+            class="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground mb-2"
+          >
             {{ t("chat.generatedAudio") }}
           </div>
           <audio
@@ -933,34 +925,28 @@ const handleReadAloud = async () => {
         </div>
       </div>
     </div>
-    <!-- Image Lightbox Modal (teleported to body to keep a single root for <TransitionGroup>) -->
-    <Teleport to="body">
-      <div
-        v-if="previewImageUrl"
-        v-inert-background
-        class="fixed inset-0 z-50 flex items-center justify-center bg-background/95 backdrop-blur-sm p-4 transition-all duration-300 animate-in fade-in"
-        role="dialog"
-        aria-modal="true"
-        :aria-label="t('chat.imagePreviewAlt')"
-        @click.stop="closeImageModal"
-      >
+    <!-- Image Lightbox Modal -->
+    <Dialog :open="previewImageUrl !== null" @update:open="(open) => !open && closeImageModal()">
+      <DialogContent variant="media" :show-close-button="false" @click="closeImageModal">
+        <DialogTitle class="sr-only">{{ t("chat.imagePreviewAlt") }}</DialogTitle>
+        <DialogDescription class="sr-only">{{ t("chat.imagePreviewAlt") }}</DialogDescription>
         <button
-          ref="lightboxClose"
           type="button"
-          class="absolute top-6 right-6 text-muted-foreground hover:text-foreground p-2 transition-colors cursor-pointer"
+          class="focus-visible-ring absolute top-6 right-6 rounded-md p-2 text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
           :aria-label="t('common.close')"
           @click.stop="closeImageModal"
         >
           <X class="w-6 h-6" aria-hidden="true" />
         </button>
         <img
+          v-if="previewImageUrl"
           :src="previewImageUrl"
           :alt="t('chat.imagePreviewAlt')"
           class="max-w-full max-h-[90vh] object-contain shadow-lg animate-in zoom-in-95 duration-200"
           @click.stop
         />
-      </div>
-    </Teleport>
+      </DialogContent>
+    </Dialog>
   </div>
 </template>
 

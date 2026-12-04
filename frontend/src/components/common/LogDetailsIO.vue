@@ -225,6 +225,11 @@ const formatRoutingValue = (value: unknown): string => {
   return JSON.stringify(value);
 };
 
+// Local Logs detail tab: the 2px cobalt active underline is the one deliberate
+// rule exception the design system grants the log console.
+const detailTabClass =
+  "rounded-none border-b-2 border-transparent bg-transparent px-1.5 sm:px-2 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-muted-foreground transition-colors hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-foreground shrink-0";
+
 // Expose routing meta for parent to determine tab visibility
 defineExpose({
   routingMeta,
@@ -241,7 +246,7 @@ defineExpose({
     role="alert"
     class="rounded-xl border border-status-error/25 bg-status-error/5 p-3 sm:p-4 space-y-3"
   >
-    <h3 class="flex items-center gap-2 text-xs sm:text-sm font-bold text-status-error">
+    <h3 class="flex items-center gap-2 text-xs sm:text-sm font-semibold text-status-error">
       <AlertTriangle class="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> {{ t("logs.error") }}
     </h3>
     <p
@@ -253,7 +258,7 @@ defineExpose({
     <!-- Enhanced Error Details -->
     <div v-if="log.log_metadata?.error_details" class="pt-2 border-t border-status-error/15">
       <h4
-        class="text-[11px] sm:text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2"
+        class="text-[11px] sm:text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2"
       >
         {{ t("logs.errorDetails") }}
       </h4>
@@ -341,7 +346,7 @@ defineExpose({
 
     <div v-if="log.error_stack_trace" class="pt-2 border-t border-status-error/15">
       <h4
-        class="text-[11px] sm:text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2"
+        class="text-[11px] sm:text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2"
       >
         {{ t("logs.stackTrace") }}
       </h4>
@@ -351,7 +356,7 @@ defineExpose({
     </div>
   </div>
 
-  <!-- Fallback Attempts Timeline -->
+  <!-- Fallback Attempts Timeline: provider handoffs are the magenta corridor. -->
   <AttemptTimeline
     :attempts="validFallbackAttempts"
     :icon="RotateCcw"
@@ -361,6 +366,7 @@ defineExpose({
     failure-text="logs.fallbackFailed"
     show-more-text="logs.showAllFallbacks"
     :status-code="log.status_code"
+    tone="fallback"
   >
     <template #attempt-meta="{ attempt }">
       <span
@@ -368,14 +374,14 @@ defineExpose({
           (attempt as FallbackAttempt).provider_type &&
           (attempt as FallbackAttempt).provider_type !== (attempt as FallbackAttempt).provider
         "
-        class="font-mono text-[11px] text-muted-foreground shrink-0 bg-muted px-1.5 py-0.5 rounded border border-border/30"
+        class="font-mono text-[11px] text-corridor-magenta shrink-0 bg-corridor-magenta/12 px-1.5 py-0.5 rounded border border-corridor-magenta/30"
       >
         {{ (attempt as FallbackAttempt).provider_type }}
       </span>
     </template>
   </AttemptTimeline>
 
-  <!-- Retry Attempts Timeline (same-provider retries) -->
+  <!-- Retry Attempts Timeline (same-provider retries stay amber) -->
   <AttemptTimeline
     :attempts="validRetryAttempts"
     :icon="RefreshCw"
@@ -384,10 +390,11 @@ defineExpose({
     failure-text="logs.retryFailed"
     show-more-text="logs.showAllRetries"
     :status-code="log.status_code"
+    tone="retry"
   >
     <template #attempt-meta="{ attempt }">
       <span
-        class="font-mono text-[11px] text-muted-foreground shrink-0 bg-muted px-1.5 py-0.5 rounded border border-border/30"
+        class="font-mono text-[11px] text-action-amber shrink-0 bg-action-amber/12 px-1.5 py-0.5 rounded border border-action-amber/30"
       >
         {{
           t("logs.attemptLabel", {
@@ -402,36 +409,19 @@ defineExpose({
   <!-- Main Content Tabs -->
   <Tabs :default-value="defaultTab" :key="log.request_id" class="w-full">
     <TabsList
-      class="w-full justify-start border-b border-border/60 rounded-none h-auto p-0 bg-transparent gap-4 sm:gap-6 overflow-x-auto scrollbar-none"
+      class="w-full justify-start border-x-0 border-t-0 border-b border-border/60 rounded-none h-auto p-0 bg-transparent gap-4 sm:gap-6 overflow-x-auto scrollbar-none"
     >
-      <TabsTrigger
-        v-if="isAuditLog"
-        value="audit"
-        class="rounded-none border-b border-border/30 data-[state=active]:border-primary data-[state=active]:bg-transparent text-muted-foreground data-[state=active]:text-foreground px-1.5 sm:px-2 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold transition-all shrink-0"
-        >{{ t("logs.audit.infoTitle") }}</TabsTrigger
-      >
-      <TabsTrigger
-        value="io"
-        class="rounded-none border-b border-border/30 data-[state=active]:border-primary data-[state=active]:bg-transparent text-muted-foreground data-[state=active]:text-foreground px-1.5 sm:px-2 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold transition-all shrink-0"
-        >{{ t("logs.io") }}</TabsTrigger
-      >
-      <TabsTrigger
-        v-if="routingMeta"
-        value="routing"
-        class="rounded-none border-b border-border/30 data-[state=active]:border-primary data-[state=active]:bg-transparent text-muted-foreground data-[state=active]:text-foreground px-1.5 sm:px-2 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold transition-all shrink-0"
-        >{{ t("logs.routing.title") }}</TabsTrigger
-      >
-      <TabsTrigger
-        v-if="judgeCallMeta && !routingMeta"
-        value="judge"
-        class="rounded-none border-b border-border/30 data-[state=active]:border-primary data-[state=active]:bg-transparent text-muted-foreground data-[state=active]:text-foreground px-1.5 sm:px-2 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold transition-all shrink-0"
-        >{{ t("logs.routing.judge") }}</TabsTrigger
-      >
-      <TabsTrigger
-        value="metadata"
-        class="rounded-none border-b border-border/30 data-[state=active]:border-primary data-[state=active]:bg-transparent text-muted-foreground data-[state=active]:text-foreground px-1.5 sm:px-2 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold transition-all shrink-0"
-        >{{ t("logs.metadata") }}</TabsTrigger
-      >
+      <TabsTrigger v-if="isAuditLog" value="audit" :class="detailTabClass">{{
+        t("logs.audit.infoTitle")
+      }}</TabsTrigger>
+      <TabsTrigger value="io" :class="detailTabClass">{{ t("logs.io") }}</TabsTrigger>
+      <TabsTrigger v-if="routingMeta" value="routing" :class="detailTabClass">{{
+        t("logs.routing.title")
+      }}</TabsTrigger>
+      <TabsTrigger v-if="judgeCallMeta && !routingMeta" value="judge" :class="detailTabClass">{{
+        t("logs.routing.judge")
+      }}</TabsTrigger>
+      <TabsTrigger value="metadata" :class="detailTabClass">{{ t("logs.metadata") }}</TabsTrigger>
     </TabsList>
 
     <div class="mt-4 sm:mt-6">
@@ -449,7 +439,7 @@ defineExpose({
       <TabsContent v-if="routingMeta" value="routing" class="m-0 focus-visible:ring-0 space-y-6">
         <!-- Summary Grid -->
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div class="bg-muted/10 border border-border/40 rounded-md p-3 flex flex-col gap-1">
+          <div class="bg-background/45 border border-border/50 rounded-lg p-3 flex flex-col gap-1">
             <span class="text-[11px] text-muted-foreground uppercase tracking-wider font-semibold">
               {{ t("logs.routing.tier") }}
             </span>
@@ -457,7 +447,7 @@ defineExpose({
               {{ routingMeta.tier || "\u2014" }}
             </div>
           </div>
-          <div class="bg-muted/10 border border-border/40 rounded-md p-3 flex flex-col gap-1">
+          <div class="bg-background/45 border border-border/50 rounded-lg p-3 flex flex-col gap-1">
             <span class="text-[11px] text-muted-foreground uppercase tracking-wider font-semibold">
               {{ t("logs.routing.confidence") }}
             </span>
@@ -465,7 +455,7 @@ defineExpose({
               {{ formatRoutingValue(routingMeta.confidence) }}
             </div>
           </div>
-          <div class="bg-muted/10 border border-border/40 rounded-md p-3 flex flex-col gap-1">
+          <div class="bg-background/45 border border-border/50 rounded-lg p-3 flex flex-col gap-1">
             <span class="text-[11px] text-muted-foreground uppercase tracking-wider font-semibold">
               {{ t("logs.routing.complexity") }}
             </span>
@@ -473,7 +463,7 @@ defineExpose({
               {{ formatRoutingValue(routingMeta.complexity) }}
             </div>
           </div>
-          <div class="bg-muted/10 border border-border/40 rounded-md p-3 flex flex-col gap-1">
+          <div class="bg-background/45 border border-border/50 rounded-lg p-3 flex flex-col gap-1">
             <span class="text-[11px] text-muted-foreground uppercase tracking-wider font-semibold">
               {{ t("logs.routing.savings") }}
             </span>
@@ -495,8 +485,8 @@ defineExpose({
               class="relative flex flex-col gap-1.5 p-3 rounded-lg border transition-all duration-200"
               :class="
                 item.active
-                  ? 'border-foreground/50 bg-muted/10 shadow-sm'
-                  : 'border-border/30 bg-muted/10 hover:border-border/50'
+                  ? 'border-primary/45 bg-primary/15'
+                  : 'border-border/50 bg-background/45 hover:border-border/60'
               "
             >
               <div class="flex items-center justify-between gap-2">
@@ -509,7 +499,7 @@ defineExpose({
                 <Badge
                   v-if="item.active"
                   variant="outline"
-                  class="text-[11px] h-4 py-0 px-1.5 bg-muted/10 border-border/20 text-foreground uppercase font-mono font-bold"
+                  class="text-[11px] h-4 py-0 px-1.5 bg-muted/20 border-border/50 text-muted-foreground uppercase tracking-wider font-semibold"
                 >
                   {{ t("logs.active") }}
                 </Badge>
@@ -530,7 +520,7 @@ defineExpose({
             {{ t("logs.routing.rawReasoning") }}
           </span>
           <p
-            class="text-xs text-foreground/90 bg-muted/30 p-2.5 rounded-lg border border-border/20 font-mono leading-relaxed break-all"
+            class="text-code-xs text-foreground/90 bg-background/70 p-2.5 rounded-lg border border-border/50 leading-relaxed break-all"
           >
             {{ routingReasoning }}
           </p>
@@ -555,7 +545,7 @@ defineExpose({
                 <div
                   v-for="(weight, key) in routingWeights"
                   :key="key"
-                  class="bg-muted/30 px-2.5 py-1.5 rounded border border-border/20"
+                  class="bg-background/45 px-2.5 py-1.5 rounded-lg border border-border/50"
                 >
                   <div class="text-[11px] text-muted-foreground capitalize">{{ key }}</div>
                   <div class="text-xs font-mono font-medium mt-0.5">
@@ -579,7 +569,7 @@ defineExpose({
                 <div
                   v-for="(vote, key) in routingSignalVotes"
                   :key="key"
-                  class="bg-muted/30 px-2.5 py-1.5 rounded border border-border/20"
+                  class="bg-background/45 px-2.5 py-1.5 rounded-lg border border-border/50"
                 >
                   <div class="text-[11px] text-muted-foreground capitalize">{{ key }}</div>
                   <div class="text-xs font-mono font-medium mt-0.5">
@@ -608,7 +598,7 @@ defineExpose({
               >
                 {{ t("logs.routing.candidateScores") }}
               </span>
-              <div class="overflow-x-auto rounded-lg border border-border/40">
+              <div class="overflow-x-auto rounded-lg border border-border/50">
                 <Table class="table-modern">
                   <TableHeader>
                     <TableRow>

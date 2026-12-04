@@ -115,13 +115,10 @@ async function copyRequest() {
 <template>
   <div class="config-scroll">
     <div class="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6">
-      <section
-        class="overflow-hidden rounded-xl border border-border/60 bg-card"
-        :aria-label="t('home.setup.title')"
-      >
-        <header class="flex items-start gap-3 border-b border-border/60 px-5 py-4">
+      <section class="flight-card overflow-hidden" :aria-label="t('home.setup.title')">
+        <header class="flex items-start gap-3 border-b border-border/55 px-5 py-4">
           <div
-            class="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/40 bg-muted text-foreground"
+            class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary"
             aria-hidden="true"
           >
             <Terminal class="size-4.5" />
@@ -144,7 +141,7 @@ async function copyRequest() {
           >
             <div class="col-start-1 row-start-1 shrink-0">
               <span
-                class="flex size-7 items-center justify-center rounded-full border text-[11px] font-semibold tabular-nums"
+                class="flex size-7 items-center justify-center rounded-full border text-[11px] font-semibold font-mono tabular-nums"
                 :class="
                   step.done
                     ? 'border-status-success/30 bg-status-success/15 text-status-success'
@@ -175,26 +172,40 @@ async function copyRequest() {
               <!-- The sample request only makes sense once the first three
                    steps hold, so it appears with step four. -->
               <div v-if="step.key === 'request' && prerequisitesDone" class="mt-3">
-                <div class="relative">
-                  <pre
-                    class="overflow-x-auto rounded-lg border border-border/60 bg-muted/30 p-3 pr-12 font-mono text-[11px] leading-relaxed text-foreground"
-                    >{{ sampleRequest }}</pre>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    class="absolute right-1.5 top-1.5 size-8 text-muted-foreground"
-                    :aria-label="copied ? t('common.copied') : t('home.setup.copyRequest')"
-                    @click="copyRequest"
+                <div class="overflow-hidden rounded-lg border border-code-border bg-code-bg">
+                  <div
+                    class="flex items-center justify-between border-b border-code-border bg-code-header-bg px-3 py-1.5"
                   >
-                    <Check v-if="copied" class="size-3.5 text-status-success" />
-                    <Copy v-else class="size-3.5" />
-                  </Button>
+                    <span
+                      class="font-mono text-[10px] uppercase tracking-wider text-muted-foreground"
+                      >curl</span
+                    >
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      class="size-7 text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+                      :aria-label="copied ? t('common.copied') : t('home.setup.copyRequest')"
+                      @click="copyRequest"
+                    >
+                      <Check v-if="copied" class="size-3.5 text-status-success" />
+                      <Copy v-else class="size-3.5" />
+                    </Button>
+                  </div>
+                  <pre
+                    class="overflow-x-auto p-3 font-mono text-[11px] leading-relaxed text-foreground/90"
+                    >{{ sampleRequest }}</pre>
                 </div>
               </div>
             </div>
 
             <div class="col-start-2 row-start-2 flex items-center sm:col-start-3 sm:row-start-1">
-              <Button v-if="step.to" as-child variant="outline" size="sm" class="h-8 text-xs">
+              <Button
+                v-if="step.to"
+                as-child
+                :variant="step.done ? 'outline' : 'default'"
+                size="sm"
+                class="h-8 text-xs"
+              >
                 <RouterLink :to="step.to">
                   {{ step.done ? t("common.manage") : t(step.actionKey ?? "") }}
                   <ArrowRight class="size-3.5" aria-hidden="true" />
@@ -208,7 +219,7 @@ async function copyRequest() {
         </ol>
 
         <footer
-          class="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 px-5 py-3"
+          class="flex flex-wrap items-center justify-between gap-2 border-t border-border/55 px-5 py-3"
         >
           <Button
             variant="ghost"
@@ -222,7 +233,7 @@ async function copyRequest() {
             {{ t("home.setup.checkAgain") }}
           </Button>
           <div class="flex items-center gap-3">
-            <p v-if="error" role="alert" class="text-xs text-destructive">{{ error }}</p>
+            <p v-if="error" role="alert" class="text-xs text-status-error">{{ error }}</p>
             <Button
               variant="ghost"
               size="sm"

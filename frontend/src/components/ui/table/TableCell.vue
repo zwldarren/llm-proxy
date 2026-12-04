@@ -12,7 +12,7 @@ const props = defineProps<{
     data-slot="table-cell"
     :class="
       cn(
-        'py-2 px-3 align-middle whitespace-nowrap',
+        'py-2 px-2.5 align-middle whitespace-nowrap',
         'text-sm text-foreground',
         '[&:has([role=checkbox])]:pr-0 *:[[role=checkbox]]:translate-y-0.5',
         props.class

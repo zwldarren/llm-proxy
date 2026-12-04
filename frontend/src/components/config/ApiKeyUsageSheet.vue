@@ -7,6 +7,7 @@ import { useRequestSequence } from "@/composables/useRequestSequence";
 import BudgetMeter from "@/components/common/BudgetMeter.vue";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Sheet, SheetContent, SheetHeader } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiKeysApi, type ApiKeyRead, type ApiKeyUsageResponse } from "@/services/api/apiKeys";
@@ -208,27 +209,41 @@ const modelRows = computed(() => {
       />
 
       <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-5">
-        <!-- Range selector (matches dashboard preset buttons) -->
-        <div class="flex items-center gap-2">
-          <Button
+        <!-- Range selector (matches dashboard preset controls) -->
+        <SegmentedControl fill :aria-label="t('apiKeys.usageTitle')">
+          <SegmentedControlItem
             v-for="days in rangeOptions"
             :key="days"
-            :variant="rangeDays === days ? 'default' : 'outline'"
-            size="sm"
+            :active="rangeDays === days"
             class="text-xs"
-            :aria-pressed="rangeDays === days"
             @click="rangeDays = days"
           >
             {{ t("apiKeys.lastNDays", { n: days }) }}
-          </Button>
-        </div>
+          </SegmentedControlItem>
+        </SegmentedControl>
 
         <!-- First-load skeleton -->
         <div v-if="showSkeleton" class="space-y-4" aria-busy="true">
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            <Skeleton v-for="i in 6" :key="i" class="h-20 rounded-lg" />
+          <!-- Mirrors the summary panel's row geometry so the first paint does
+               not jump from a six-card grid into a labelled row group. -->
+          <div class="rounded-lg border border-border/60 bg-muted/30 divide-y divide-border/40">
+            <div
+              v-for="i in 6"
+              :key="i"
+              class="flex items-baseline justify-between gap-3 px-3 py-1.5"
+            >
+              <Skeleton class="h-2.5 w-24 rounded" />
+              <Skeleton class="h-3 w-16 rounded" />
+            </div>
           </div>
-          <Skeleton class="h-64 rounded-lg" />
+          <!-- Bare chart: header row over the plot, with no card shell. -->
+          <div class="space-y-3">
+            <div class="flex items-center justify-between gap-3 border-b border-border/55 pb-3">
+              <Skeleton class="h-3 w-32 rounded" />
+              <Skeleton class="h-7 w-44 rounded-md" />
+            </div>
+            <Skeleton class="h-72 md:h-85 rounded-xl" />
+          </div>
         </div>
 
         <!-- Load failure: explicit error with a retry path (never a silent
@@ -327,10 +342,10 @@ const modelRows = computed(() => {
             </div>
 
             <template v-else>
-              <!-- Daily trend chart -->
-              <div class="rounded-lg border border-border/60 p-3">
-                <UsageTrendsChart :daily-usage="usage.daily_usage" />
-              </div>
+              <!-- Daily trend chart. Bare drops the chart's own card chrome:
+                   the sheet is already the surface, and nesting one card in
+                   another doubled the border. -->
+              <UsageTrendsChart :daily-usage="usage.daily_usage" bare />
 
               <!-- By-model breakdown -->
               <div v-if="modelRows.length > 0" class="space-y-2">

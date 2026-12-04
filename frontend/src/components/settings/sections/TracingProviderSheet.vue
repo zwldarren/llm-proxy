@@ -187,7 +187,7 @@ function removeHeader(provider: TracingProvider, field: TracingProviderField, ke
           <Input
             :model-value="provider.name"
             :placeholder="t('tracing.providerNamePlaceholder')"
-            class="text-sm w-full bg-background"
+            class="text-sm w-full"
             @update:model-value="
               provider.id && editor.updateProviderName(provider.id!, String($event))
             "
@@ -210,14 +210,14 @@ function removeHeader(provider: TracingProvider, field: TracingProviderField, ke
                 <Input
                   :model-value="key"
                   :aria-label="`${fieldLabel(field)} ${t('tracing.headerKey')}`"
-                  class="font-mono text-xs w-2/5 bg-background"
+                  class="font-mono text-xs w-2/5"
                   @update:model-value="renameHeader(provider!, field, key, String($event))"
                 />
                 <Input
                   :model-value="value"
                   :aria-label="`${fieldLabel(field)} ${t('tracing.headerValue')}`"
                   type="password"
-                  class="font-mono text-xs flex-1 bg-background"
+                  class="font-mono text-xs flex-1"
                   @update:model-value="updateHeaderValue(provider!, field, key, String($event))"
                 />
                 <Button
@@ -266,7 +266,7 @@ function removeHeader(provider: TracingProvider, field: TracingProviderField, ke
               :model-value="String(fieldValue(provider, field) ?? '')"
               @update:model-value="setField(provider!, field, $event)"
             >
-              <SelectTrigger class="w-full bg-background" :aria-label="fieldLabel(field)">
+              <SelectTrigger class="w-full" :aria-label="fieldLabel(field)">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -295,7 +295,7 @@ function removeHeader(provider: TracingProvider, field: TracingProviderField, ke
                 :min="field.min ?? 0"
                 :max="field.max"
                 :aria-label="fieldLabel(field)"
-                class="text-data w-full bg-background"
+                class="text-data w-full"
                 @update:model-value="
                   setField(provider!, field, $event == null ? null : Number($event))
                 "
@@ -310,13 +310,13 @@ function removeHeader(provider: TracingProvider, field: TracingProviderField, ke
           <div v-else class="space-y-1.5">
             <Label class="text-xs font-semibold text-muted-foreground">
               {{ fieldLabel(field) }}
-              <span v-if="field.required" class="text-destructive">*</span>
+              <span v-if="field.required" class="text-status-error">*</span>
             </Label>
             <Input
               :model-value="String(fieldValue(provider, field) ?? '')"
               :type="field.type === 'password' ? 'password' : 'text'"
               :aria-label="fieldLabel(field)"
-              class="font-mono text-sm w-full bg-background"
+              class="font-mono text-sm w-full"
               @update:model-value="setField(provider!, field, String($event))"
             />
             <p v-if="fieldHelp(field)" class="text-xs text-muted-foreground">
@@ -327,7 +327,7 @@ function removeHeader(provider: TracingProvider, field: TracingProviderField, ke
       </div>
 
       <div
-        class="px-5 py-3.5 border-t border-border/60 shrink-0 flex items-center justify-end gap-3"
+        class="flex shrink-0 items-center justify-end gap-3 border-t border-border/60 px-5 py-3.5"
       >
         <Button variant="outline" size="sm" @click="emit('close')">
           {{ t("common.close") }}

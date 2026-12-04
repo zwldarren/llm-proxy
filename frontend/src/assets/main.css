@@ -123,47 +123,6 @@
   --overlay: 0 0% 0%;
 
   /* ========================================
-	 * Gradient Tokens (for consistent backgrounds)
-	 * ======================================== */
-  --gradient-primary-subtle: linear-gradient(
-    to bottom right,
-    hsl(var(--primary) / var(--opacity-medium)),
-    hsl(var(--primary) / var(--opacity-subtle))
-  );
-  --gradient-primary-light: linear-gradient(
-    to bottom right,
-    hsl(var(--primary) / var(--opacity-light)),
-    hsl(var(--primary) / var(--opacity-subtle))
-  );
-  --gradient-primary-fade: linear-gradient(
-    to right,
-    hsl(var(--primary) / var(--opacity-light)),
-    transparent
-  );
-
-  /* Action color gradients */
-  --gradient-action-blue: linear-gradient(
-    to bottom right,
-    hsl(var(--action-blue) / var(--opacity-medium)),
-    hsl(var(--action-blue) / var(--opacity-subtle))
-  );
-  --gradient-status-success: linear-gradient(
-    to bottom right,
-    hsl(var(--status-success) / var(--opacity-medium)),
-    hsl(var(--status-success) / var(--opacity-subtle))
-  );
-  --gradient-action-amber: linear-gradient(
-    to bottom right,
-    hsl(var(--action-amber) / var(--opacity-medium)),
-    hsl(var(--action-amber) / var(--opacity-subtle))
-  );
-  --gradient-action-rose: linear-gradient(
-    to bottom right,
-    hsl(var(--action-rose) / var(--opacity-medium)),
-    hsl(var(--action-rose) / var(--opacity-subtle))
-  );
-
-  /* ========================================
 	 * Ring/Border Tokens
 	 * ======================================== */
   --ring-primary: hsl(var(--primary) / var(--opacity-strong));
@@ -180,6 +139,8 @@
 
   --color-primary: hsl(var(--primary));
   --color-primary-foreground: hsl(var(--primary-foreground));
+  /* Text-only cobalt: the one token safe for small text on every surface. */
+  --color-primary-ink: hsl(var(--primary-ink));
 
   --color-secondary: hsl(var(--secondary));
   --color-secondary-foreground: hsl(var(--secondary-foreground));
@@ -192,10 +153,33 @@
 
   --color-destructive: hsl(var(--destructive));
   --color-destructive-foreground: hsl(var(--destructive-foreground));
+  /* Text-only destructive: AA for the sidebar logout row and inline errors. */
+  --color-destructive-ink: hsl(var(--destructive-ink));
 
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));
+
+  /* ========================================
+	 * Elevation tokens
+	 * ========================================
+	 * DECLARED AS THEME SHADOWS, NOT AS @layer components RULES.
+	 *
+	 * Both were `box-shadow` declarations inside `@layer components`, which
+	 * loses to any `shadow-*` utility in `@layer utilities` — and every
+	 * primitive that carried them also carried one (`shadow-md` on the popover,
+	 * tooltip and menu surfaces, `shadow-lg` on the alert dialog). The dark
+	 * specular edge was therefore silently dead wherever it mattered. Declaring
+	 * them here makes `shadow-card` and `shadow-overlay` real utilities, so a
+	 * caller that overrides one does so visibly and by choice.
+	 */
+
+  /* Both read a per-theme variable, because a lit top edge only makes sense
+     against a dark surface: on the light theme the same inset in foreground ink
+     would draw a dark hairline across the top of a white card. Each `:root` /
+     `.dark` block supplies its own value (see "Elevation" below). */
+  --shadow-card: var(--sheen-card);
+  --shadow-overlay: var(--sheen-overlay);
 
   /* Black scrim used by image/modal overlays (see --overlay) */
   --color-overlay: hsl(var(--overlay));
@@ -218,8 +202,8 @@
   --color-action-violet: hsl(var(--action-violet));
   --color-action-blue: hsl(var(--action-blue));
   --color-action-amber: hsl(var(--action-amber));
-  --color-action-rose: hsl(var(--action-rose));
   --color-action-teal: hsl(var(--action-teal));
+  --color-corridor-magenta: hsl(var(--corridor-magenta));
 
   /* JSON and Syntax Highlighting colors */
   --color-json-string: hsl(var(--json-string));
@@ -250,198 +234,203 @@
 
 :root {
   /*
-	 * Light Mode - Monochrome Editorial Theme
-	 * Crisp black & white with cool-neutral grays
+	 * Light Mode - Flight-Plate Telemetry (Chart-Ivory & Aviation Cobalt/Magenta)
+	 * Crisp chart-ivory ground with deep indigo-slate ink, cobalt actions, and magenta fallback corridors
 	 */
-  /* Native widgets (scrollbars, form controls) follow the light theme */
   color-scheme: light;
 
-  --background: 220 3% 98.5%;
-  --foreground: 220 8% 5%;
+  /* Elevation. Light surfaces are lifted by the tonal step alone: the sheen is
+     a lit top edge, and there is no light to catch on a white card. The overlay
+     keeps a soft ambient drop so a detached surface still separates. */
+  --sheen-card: 0 0 #0000;
+  --sheen-overlay: 0 18px 40px -20px hsl(220 40% 12% / 0.16);
+
+  --background: 220 20% 97.5%;
+  --foreground: 222 45% 11%;
 
   --card: 0 0% 100%;
-  --card-foreground: 220 8% 5%;
+  --card-foreground: 222 45% 11%;
 
   --popover: 0 0% 100%;
-  --popover-foreground: 220 8% 5%;
+  --popover-foreground: 222 45% 11%;
 
-  --primary: 220 8% 5%;
-  --primary-foreground: 0 0% 98.5%;
+  --primary: 221 83% 50%;
+  --primary-foreground: 0 0% 100%;
+  /* Small-text cobalt. --primary itself is 4.35:1 on --sidebar-accent, below
+     AA, so 14px-and-under copy reads this token instead. */
+  --primary-ink: 220 90% 40%;
 
-  --secondary: 220 5% 96%;
-  --secondary-foreground: 220 6% 18%;
+  --secondary: 220 24% 94%;
+  --secondary-foreground: 222 38% 18%;
 
-  --muted: 220 4% 94%;
-  --muted-foreground: 220 4% 38%;
+  --muted: 220 22% 93%;
+  --muted-foreground: 220 18% 39%;
 
-  --accent: 220 5% 91%;
-  --accent-foreground: 220 6% 18%;
+  --accent: 220 32% 90%;
+  --accent-foreground: 222 42% 16%;
 
-  --destructive: 4 48% 46%;
-  --destructive-foreground: 0 0% 98.5%;
+  --destructive: 4 66% 44%;
+  --destructive-foreground: 0 0% 100%;
+  --destructive-ink: 4 66% 44%;
 
-  --border: 220 4% 88%;
-  --input: 220 4% 88%;
-  --ring: 220 8% 5%;
+  --border: 220 20% 85%;
+  --input: 220 20% 85%;
+  --ring: 221 83% 50%;
 
   --radius: 0.75rem;
 
-  /* Sidebar - crisp light sidebar */
-  --sidebar: 220 5% 97.5%;
-  --sidebar-foreground: 220 6% 12%;
-  --sidebar-primary: 220 8% 5%;
-  --sidebar-primary-foreground: 0 0% 98.5%;
-  --sidebar-accent: 220 4% 93%;
-  --sidebar-accent-foreground: 220 6% 18%;
-  --sidebar-border: 220 4% 89%;
-  --sidebar-ring: 220 8% 5%;
+  /* Sidebar - cool chart-tinted navigation rail */
+  --sidebar: 222 30% 94.5%;
+  --sidebar-foreground: 222 40% 16%;
+  --sidebar-primary: 221 83% 50%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 220 42% 89%;
+  --sidebar-accent-foreground: 221 76% 42%;
+  --sidebar-border: 221 22% 86%;
+  --sidebar-ring: 221 83% 50%;
 
-  /* Action colors - muted but perceptible hue tints (chroma raised so the
-   * semantic hues actually differentiate; lightness preserved for contrast).
-   * Low-saturation by design, no longer "barely perceptible". */
-  --action-violet: 260 22% 9%;
-  --action-blue: 210 22% 35%;
-  /* 38% read 4.31:1 as badge text on its own /10 tint over `--muted` and
-   * 4.44:1 on the /15 tint over the page — both under AA for small text.
-   * 36% keeps the hue and clears every composition (5.13 / 4.78 / 4.66). */
-  --action-amber: 35 24% 36%;
-  /* 45% lands on 4.50:1 as badge text on its own /15 tint over the page — the
-   * AA line, not over it. 44% buys the margin back without moving the hue. */
-  --action-rose: 350 26% 44%;
-  --action-teal: 180 24% 30%;
+  /* Signature Flight-Plate fallback/handoff corridor tint */
+  --corridor-magenta: 330 76% 38%;
 
-  /* HTTP method colors - muted tinted hues mirroring the action palette */
-  --http-get: 210 22% 35%;
-  --http-post: 260 22% 9%;
-  /* Was one step lighter than `--action-amber` (48%), which measured 3.67:1
-   * on the page and 3.12:1 on the /15 badge tint: an unreadable PUT/PATCH
-   * label. PUT now matches the action tint's darkened value. */
-  --http-put: 35 24% 36%;
-  --http-delete: 350 26% 44%;
+  /* Action colors - chart-calibrated semantic hues (WCAG AA on both page and /15 tint) */
+  --action-violet: 258 55% 44%;
+  --action-blue: 214 68% 40%;
+  --action-amber: 34 65% 30.5%;
+  --action-teal: 184 62% 26%;
 
-  /* Error colors - desaturated but recognizable brick red */
-  --error-light: 4 45% 45%;
-  --error-dark: 4 48% 32%;
+  /* HTTP method colors */
+  --http-get: 214 68% 40%;
+  --http-post: 258 55% 44%;
+  --http-put: 34 65% 30.5%;
+  --http-delete: 4 66% 40%;
 
-  /* Success colors - desaturated but recognizable forest green.
-   * Lightness is tuned for WCAG AA on the /15 status-badge tint, not just on
-   * the page: at 34% the badge text measured 4.06:1 against its own tint. */
-  --success-light: 150 42% 30%;
-  --success-dark: 150 45% 27%;
+  /* Error colors */
+  --error-light: 4 66% 40%;
+  --error-dark: 4 68% 34%;
 
-  /* Status colors - muted but distinguishable */
+  /* Success colors */
+  --success-light: 156 60% 25.75%;
+  --success-dark: 156 62% 24%;
+
+  /* Status colors */
   --status-success: var(--success-light);
-  /* 42% failed AA both on the page (4.38:1) and on the badge tint (3.65:1). */
-  --status-warning: 32 42% 34%;
+  --status-warning: 32 70% 30.5%;
   --status-error: var(--error-light);
-  /* 45% passed on the page (4.69:1) but failed on the badge's own /15 tint
-   * (3.90:1). 40% clears both (5.65:1 page, 4.62:1 tint). */
-  --status-unknown: 220 3% 40%;
+  --status-unknown: 220 14% 38.5%;
 
-  /* JSON syntax highlighting colors - subtle differentiation */
-  --json-string: 145 60% 34%;
-  --json-number: 210 65% 40%;
-  --json-boolean: 350 60% 44%;
-  --json-null: 220 15% 42%;
-  --json-key: 220 20% 25%;
-  --json-keyword: 260 60% 45%;
-  --json-function: 200 70% 38%;
+  /* JSON syntax highlighting colors */
+  --json-string: 152 60% 32%;
+  --json-number: 214 75% 42%;
+  --json-boolean: 330 72% 44%;
+  --json-null: 220 18% 44%;
+  --json-key: 222 32% 24%;
+  --json-keyword: 258 62% 46%;
+  --json-function: 202 76% 36%;
 
-  /* Code block colors - progressive light grey theme */
-  --code-bg: 220 6% 96%;
-  --code-header-bg: 220 6% 92.5%;
-  --code-border: 220 8% 86%;
+  /* Code block colors */
+  --code-bg: 220 22% 95%;
+  --code-header-bg: 220 22% 91.5%;
+  --code-border: 220 20% 84%;
 }
 
 .dark {
   /*
-	 * Dark Mode - Monochrome Editorial Theme
-	 * Deep cool-neutral dark tones with crisp whites
+	 * Dark Mode - Flight-Plate Telemetry (Night-Chart Indigo-Slate & Aviation Cobalt/Magenta)
+	 * Deep indigo-slate night chart with cobalt actions and magenta fallback corridors
 	 */
-  /* Native widgets (scrollbars, form controls) follow the dark theme — without
-   * this the native dark scrollbar is nearly invisible on dark backgrounds */
   color-scheme: dark;
 
-  --background: 220 12% 4%;
-  --foreground: 0 0% 96%;
+  /* Elevation. The lit edge is what tells a dark panel from the page it sits
+     on, so both tokens carry it here. */
+  --sheen-card: inset 0 1px 0 hsl(var(--foreground) / 0.06);
+  --sheen-overlay:
+    0 18px 40px -20px hsl(0 0% 0% / 0.55), inset 0 1px 0 hsl(var(--foreground) / 0.07);
 
-  --card: 220 10% 9%;
-  --card-foreground: 0 0% 96%;
+  --background: 222 41% 10%;
+  --foreground: 214 32% 95%;
 
-  --popover: 220 10% 9%;
-  --popover-foreground: 0 0% 96%;
+  --card: 222 36% 13.5%;
+  --card-foreground: 214 32% 95%;
 
-  --primary: 0 0% 98%;
-  --primary-foreground: 220 15% 8%;
+  --popover: 222 36% 13.5%;
+  --popover-foreground: 214 32% 95%;
 
-  --secondary: 220 10% 13%;
-  --secondary-foreground: 0 0% 93%;
+  --primary: 219 86% 54%;
+  --primary-foreground: 0 0% 100%;
+  /* Small-text cobalt. --primary is 3.80:1 on --background and 3.21:1 on
+     --sidebar-accent, so it stays a fill/border/ring token; text reads this. */
+  --primary-ink: 215 88% 72%;
 
-  --muted: 220 9% 15%;
-  --muted-foreground: 220 5% 62%;
+  --secondary: 222 32% 17%;
+  --secondary-foreground: 214 28% 92%;
 
-  --accent: 220 10% 18%;
-  --accent-foreground: 0 0% 93%;
+  --muted: 222 30% 17%;
+  --muted-foreground: 216 20% 66%;
 
-  --destructive: 4 52% 52%;
-  --destructive-foreground: 0 0% 98%;
+  --accent: 221 34% 21%;
+  --accent-foreground: 214 32% 95%;
 
-  --border: 220 10% 22%;
-  --input: 220 10% 22%;
-  --ring: 0 0% 98%;
+  --destructive: 4 72% 51%;
+  /* --destructive is a fill; it is 3.93:1 as text on --background. */
+  --destructive-ink: 4 80% 74%;
+  --destructive-foreground: 0 0% 100%;
 
-  /* Sidebar - deep dark with crisp text */
-  --sidebar: 220 14% 7%;
-  --sidebar-foreground: 0 0% 92%;
-  --sidebar-primary: 0 0% 98%;
-  --sidebar-primary-foreground: 220 15% 8%;
-  --sidebar-accent: 220 12% 15%;
-  --sidebar-accent-foreground: 0 0% 94%;
-  --sidebar-border: 220 12% 20%;
-  --sidebar-ring: 0 0% 98%;
+  --border: 222 28% 23%;
+  --input: 222 28% 23%;
+  --ring: 217 91% 60%;
 
-  /* Action colors - muted but perceptible hue tints (chroma raised so the
-   * semantic hues differentiate on dark surfaces while staying clearly muted). */
-  /* Verify WCAG contrast: these values must meet 4.5:1 against dark surfaces */
-  --action-violet: 260 24% 80%;
-  --action-blue: 210 26% 64%;
-  --action-amber: 35 28% 60%;
-  --action-rose: 350 28% 64%;
-  --action-teal: 180 26% 62%;
+  /* Sidebar - deep night-chart indigo rail */
+  --sidebar: 223 47% 8%;
+  --sidebar-foreground: 215 26% 88%;
+  --sidebar-primary: 219 86% 54%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 221 38% 17%;
+  --sidebar-accent-foreground: 214 38% 96%;
+  --sidebar-border: 222 30% 18%;
+  --sidebar-ring: 217 91% 60%;
 
-  /* HTTP method colors (dark mode) - muted tinted lights mirroring the action palette */
-  --http-get: 210 26% 64%;
-  --http-post: 260 24% 80%;
-  --http-put: 35 28% 60%;
-  --http-delete: 350 28% 64%;
+  /* Signature Flight-Plate fallback/handoff corridor tint */
+  --corridor-magenta: 330 78% 66%;
 
-  /* Error colors (dark mode) - desaturated but recognizable salmon/rose */
-  --error-light: 4 48% 62%;
-  --error-dark: 4 52% 72%;
+  /* Action colors (dark mode) - WCAG AA >= 4.5:1 on night-chart slate */
+  --action-violet: 258 68% 76%;
+  --action-blue: 212 78% 66%;
+  --action-amber: 36 74% 62%;
+  --action-teal: 184 58% 58%;
 
-  /* Success colors (dark mode) - desaturated but recognizable mint/sage */
-  --success-light: 150 38% 48%;
-  --success-dark: 150 42% 58%;
+  /* HTTP method colors (dark mode) */
+  --http-get: 212 78% 66%;
+  --http-post: 258 68% 76%;
+  --http-put: 36 74% 62%;
+  --http-delete: 4 72% 66%;
 
-  /* Status colors (dark mode) - muted but distinguishable */
+  /* Error colors (dark mode) - high-contrast coral-red (>= 8.5:1 on #0F1624) */
+  --error-light: 4 72% 66%;
+  --error-dark: 4 80% 74%;
+
+  /* Success colors (dark mode) */
+  --success-light: 156 54% 48%;
+  --success-dark: 156 58% 54%;
+
+  /* Status colors (dark mode) */
   --status-success: var(--success-dark);
-  --status-warning: 32 42% 58%;
+  --status-warning: 36 82% 60%;
   --status-error: var(--error-dark);
-  --status-unknown: 220 5% 58%;
+  --status-unknown: 216 16% 62%;
 
-  /* JSON syntax highlighting colors (dark mode) - subtle differentiation */
-  --json-string: 145 55% 66%;
-  --json-number: 210 65% 68%;
-  --json-boolean: 350 70% 72%;
-  --json-null: 220 15% 58%;
-  --json-key: 220 20% 78%;
-  --json-keyword: 260 70% 76%;
-  --json-function: 200 75% 68%;
+  /* JSON syntax highlighting colors (dark mode) */
+  --json-string: 152 62% 66%;
+  --json-number: 212 80% 70%;
+  --json-boolean: 330 80% 72%;
+  --json-null: 216 20% 62%;
+  --json-key: 215 30% 82%;
+  --json-keyword: 258 76% 78%;
+  --json-function: 198 82% 68%;
 
-  /* Code block colors (dark mode) - progressive deep dark theme */
-  --code-bg: 220 10% 8%;
-  --code-header-bg: 220 10% 11.5%;
-  --code-border: 220 10% 18%;
+  /* Code block colors (dark mode) */
+  --code-bg: 223 44% 8.5%;
+  --code-header-bg: 222 38% 12%;
+  --code-border: 222 30% 20%;
 }
 
 @layer base {
@@ -516,11 +505,21 @@
     @apply transition-colors duration-200;
   }
 
-  /* Exclude certain elements from theme transitions */
+  /* Browser surfaces themed from the Flight-Plate palette */
+  ::selection {
+    background-color: hsl(var(--primary) / 0.24);
+    color: hsl(var(--foreground));
+  }
+
+  input,
+  textarea {
+    caret-color: hsl(var(--primary));
+  }
+
+  /* Exclude media and active animations from blanket theme transitions */
   img,
   video,
   canvas,
-  svg,
   [class*="animate-"] {
     transition: none !important;
   }
@@ -538,53 +537,30 @@
     }
   }
 
-  /* Custom transition for theme-specific elements */
-  .theme-transition {
-    transition:
-      background-color 200ms ease,
-      border-color 200ms ease,
-      color 200ms ease;
-  }
-
-  /* Brand atmosphere layers - monochrome */
+  /* Flight-Plate atmosphere layer — quiet cobalt/magenta horizon wash (no grid-line slop) */
   body::before {
     content: "";
     position: fixed;
     inset: 0;
     background:
-      radial-gradient(circle at 6% -8%, hsl(var(--foreground) / 0.08) 0%, transparent 42%),
-      radial-gradient(circle at 92% 10%, hsl(var(--foreground) / 0.06) 0%, transparent 38%),
-      radial-gradient(circle at 50% 100%, hsl(var(--foreground) / 0.05) 0%, transparent 44%);
+      radial-gradient(ellipse 68% 42% at 14% -6%, hsl(var(--primary) / 0.08) 0%, transparent 62%),
+      radial-gradient(
+        ellipse 48% 36% at 88% 102%,
+        hsl(var(--corridor-magenta) / 0.05) 0%,
+        transparent 60%
+      );
     pointer-events: none;
     z-index: -2;
   }
 
-  body::after {
-    content: "";
-    position: fixed;
-    inset: 0;
-    background-image:
-      linear-gradient(to right, hsl(var(--foreground) / 0.035) 1px, transparent 1px),
-      linear-gradient(to bottom, hsl(var(--foreground) / 0.035) 1px, transparent 1px);
-    background-size: 42px 42px;
-    mask-image: radial-gradient(circle at 50% 30%, black 42%, transparent 92%);
-    opacity: 0.6;
-    pointer-events: none;
-    z-index: -1;
-  }
-
   .dark body::before {
     background:
-      radial-gradient(circle at 12% -10%, hsl(var(--foreground) / 0.12) 0%, transparent 46%),
-      radial-gradient(circle at 90% 0%, hsl(var(--foreground) / 0.08) 0%, transparent 40%),
-      radial-gradient(circle at 55% 100%, hsl(var(--foreground) / 0.06) 0%, transparent 48%);
-  }
-
-  .dark body::after {
-    background-image:
-      linear-gradient(to right, hsl(var(--foreground) / 0.025) 1px, transparent 1px),
-      linear-gradient(to bottom, hsl(var(--foreground) / 0.025) 1px, transparent 1px);
-    opacity: 0.45;
+      radial-gradient(ellipse 72% 46% at 14% -8%, hsl(var(--primary) / 0.16) 0%, transparent 64%),
+      radial-gradient(
+        ellipse 52% 38% at 90% 104%,
+        hsl(var(--corridor-magenta) / 0.09) 0%,
+        transparent 62%
+      );
   }
 
   /* Dark mode typography adjustments - increase line-height for light-on-dark text */
@@ -596,11 +572,6 @@
 /* Group utility for parent-child hover/focus states */
 @utility group {
   --tw-group: 1;
-}
-
-/* Custom Utilities - Simplified */
-@utility glass {
-  @apply bg-card border border-border;
 }
 
 /* Hide the scrollbar while keeping the element scrollable — used by horizontal
@@ -690,9 +661,6 @@
 /* Reusable Component Utilities */
 @layer components {
   /* Form group layout */
-  .form-group {
-    @apply flex flex-col gap-2;
-  }
 
   /* Loading state container */
   .loading-state {
@@ -700,28 +668,14 @@
   }
 
   /* Empty state container */
-  .empty-state {
-    @apply flex flex-col items-center gap-2 py-12 text-muted-foreground;
-  }
 
   /* Page header title */
-  .page-title {
-    @apply text-2xl font-bold tracking-tight text-foreground;
-  }
 
   /* Page header description */
-  .page-description {
-    @apply text-muted-foreground;
-  }
 
   /* Table header cell with consistent styling */
   .table-head-cell {
     @apply font-medium text-foreground whitespace-nowrap;
-  }
-
-  /* Table cell with monospace font */
-  .table-cell-mono {
-    @apply font-mono text-xs text-muted-foreground;
   }
 
   /* Icon button in tables/lists */
@@ -730,9 +684,6 @@
   }
 
   /* Code/JSON textarea background */
-  .code-textarea {
-    @apply font-mono text-xs bg-muted/50;
-  }
 
   /* Range slider — used by Smart Routing mode-weight sliders.
      The input carries `appearance-none` (which strips the native thumb) plus
@@ -808,79 +759,48 @@
     }
   }
 
-  /* ========================================
-	 * Design System Gradient Utilities
-	 * ======================================== */
-  /* Primary color gradient backgrounds */
-  .gradient-primary {
-    background: var(--gradient-primary-subtle);
-  }
-  .gradient-primary-light {
-    background: var(--gradient-primary-light);
-  }
-  .gradient-primary-fade {
-    background: var(--gradient-primary-fade);
-  }
-
-  /* Action color gradients */
-  .gradient-blue {
-    background: var(--gradient-action-blue);
-  }
-  .gradient-success {
-    background: var(--gradient-status-success);
-  }
-  .gradient-amber {
-    background: var(--gradient-action-amber);
-  }
-  .gradient-rose {
-    background: var(--gradient-action-rose);
-  }
-
-  /* Reusable action button style */
-  .btn-action {
-    @apply transition-[color,background-color,border-color,box-shadow] duration-200;
-  }
-
   /* Icon button - standard size and hover effect */
-  .btn-icon {
-    @apply h-8 w-8;
-  }
 
   /* Filter bar container */
-  .filter-bar {
-    @apply flex flex-col sm:flex-row gap-3 p-4 border-b bg-muted/30;
-  }
 
   .brand-main-shell {
     @apply bg-background;
   }
 
-  .brand-panel {
-    @apply rounded-xl border border-border bg-card shadow-sm;
+  /*
+   * The panel surface. `shadow-card` resolves the per-theme sheen token (see
+   * Elevation in @theme), so it is a real utility rather than a `box-shadow`
+   * inside this layer — a `shadow-*` on the same element now wins visibly
+   * instead of silently killing the lit edge.
+   *
+   * Callers use `common/FlightCard.vue` when the panel is a component, or the
+   * class directly where a Vue wrapper would only restate layout; either way
+   * this rule is the single definition, so inline uses cannot drift from it.
+   */
+  .flight-card {
+    @apply rounded-xl border border-border/65 bg-card/85 shadow-card;
   }
 
+  /*
+   * Display-face headings. This used to be grouped with `.flight-card`, which
+   * painted Space Grotesk 600 over every panel body as a side effect; the two
+   * belong to different roles and must stay separate selectors.
+   */
   .brand-heading {
     font-family: var(--font-display);
     letter-spacing: -0.02em;
     font-weight: 600;
   }
 
-  .brand-kicker {
-    @apply inline-flex items-center gap-1.5 rounded-full border border-primary/20 bg-primary/10 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-primary;
-  }
+  /*
+   * The overlay sheen used to live here as a `[data-slot=...]` list, which
+   * silently lost to the `shadow-md`/`shadow-lg` those same primitives carried.
+   * It is now `shadow-overlay`, applied by DialogContent, DialogSurface,
+   * PopoverContent, SelectContent, DropdownMenuContent, TooltipContent and
+   * AlertDialogContent directly.
+   */
 
   /* Error banner styling */
-  .error-banner {
-    @apply p-4 rounded-lg shadow-sm bg-status-error/10 border border-status-error/20;
-  }
-
-  .error-title {
-    @apply text-sm font-bold mb-2 flex items-center gap-2 text-status-error;
-  }
-
-  .error-message {
-    @apply text-sm font-mono whitespace-pre-wrap text-status-error/80;
-  }
 
   .error-detail-label {
     @apply text-xs font-medium text-status-error/80;
@@ -888,18 +808,6 @@
 
   .error-detail-value {
     @apply text-xs font-mono text-status-error/70;
-  }
-
-  .error-border-top {
-    @apply mt-4 pt-4 border-t border-status-error/20;
-  }
-
-  .error-code-block {
-    @apply mt-1 overflow-x-auto p-2 rounded-md border bg-white dark:bg-black/20 border-status-error/15;
-  }
-
-  .pagination-bar {
-    @apply flex items-center justify-end space-x-2 py-4 pr-2;
   }
 
   /* Shared select style for TTS model/voice dropdowns */
@@ -916,38 +824,6 @@
 
   .table-row-hover {
     @apply cursor-pointer hover:bg-muted/50 transition-colors;
-  }
-
-  .action-group {
-    @apply flex items-center gap-3;
-  }
-
-  .status-banner {
-    @apply p-4 rounded-lg shadow-sm border;
-  }
-
-  .input-with-icon {
-    @apply relative flex-1;
-  }
-
-  .input-icon {
-    @apply absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none;
-  }
-
-  .input-with-icon input {
-    @apply pl-9;
-  }
-
-  .section-header {
-    @apply pb-4 border-b border-border/50;
-  }
-
-  .table-scrollable {
-    @apply border rounded-xl overflow-hidden;
-  }
-
-  .table-scrollable-inner {
-    @apply overflow-auto max-h-[50vh];
   }
 
   /* Modern table styling */
@@ -972,11 +848,11 @@
    * the bars read as a single seamless surface, with table rows sitting on the
    * faint page tint (bg-muted/5 on <main>). */
   .config-header-bar {
-    @apply flex-none bg-background z-10 border-b border-border/60;
+    @apply flex-none bg-background/85 backdrop-blur-md z-10 border-b border-border/70 px-4 sm:px-6;
   }
 
   .config-toolbar {
-    @apply flex-none bg-background border-b border-border/60;
+    @apply flex-none bg-background/80 backdrop-blur-md border-b border-border/70 px-4 sm:px-6;
   }
 
   .config-content {
@@ -1007,28 +883,35 @@
   /* Sticky action column — the row's controls stay reachable when a wide
    * table scrolls horizontally under a narrow console. The cell paints the
    * page surface so the columns behind it do not show through, and a hairline
-   * marks the boundary. */
+   * marks the boundary.
+   *
+   * Only above 1180px of console body: below that the table does not fit, and
+   * a pinned column would sit on top of the Cost column instead of beside it
+   * (the header read "COSTACTIONS"). At narrow widths the actions scroll with
+   * the rest of the row; the table wrapper is the `@container`. */
   .table-sticky-actions {
     @apply border-separate border-spacing-0;
   }
 
-  .table-sticky-actions thead > tr > :last-child,
-  .table-sticky-actions tbody > tr:not([data-group-header]) > :last-child {
-    @apply sticky right-0;
-    box-shadow: -1px 0 0 hsl(var(--border));
-  }
+  @container (min-width: 1180px) {
+    .table-sticky-actions thead > tr > :last-child,
+    .table-sticky-actions tbody > tr:not([data-group-header]) > :last-child {
+      @apply sticky right-0;
+      box-shadow: -1px 0 0 hsl(var(--border));
+    }
 
-  .table-sticky-actions thead > tr > :last-child {
-    @apply bg-muted/50;
-    z-index: 20;
-  }
+    .table-sticky-actions thead > tr > :last-child {
+      @apply bg-muted/50;
+      z-index: 20;
+    }
 
-  .table-sticky-actions tbody > tr:not([data-group-header]) > :last-child {
-    @apply bg-background;
-  }
+    .table-sticky-actions tbody > tr:not([data-group-header]) > :last-child {
+      @apply bg-background;
+    }
 
-  .table-sticky-actions tbody > tr:not([data-group-header]):hover > :last-child {
-    @apply bg-muted/50;
+    .table-sticky-actions tbody > tr:not([data-group-header]):hover > :last-child {
+      @apply bg-muted/50;
+    }
   }
 
   /* Scrollable wrapper used by the list view inside the console content area */
@@ -1226,78 +1109,21 @@
     transform: translateY(-5px);
   }
 
-  /* Responsive table - hide columns on mobile */
-  .table-responsive {
-    @apply w-full;
-  }
-
-  .table-responsive th,
-  .table-responsive td {
-    @apply whitespace-nowrap;
-  }
-
-  /* Touch-friendly table cells - 44px minimum for accessibility */
-  .table-cell-touch {
-    @apply min-h-11 min-w-11;
-  }
-
-  .number-display {
-    @apply text-2xl font-bold;
-  }
-
-  .empty-container {
-    @apply flex items-center justify-center py-20 border border-dashed border-border rounded-xl;
-  }
-
-  .status-badge {
-    @apply inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border border-transparent;
-  }
-
   /* Code/JSON content container - consistent styling for code blocks */
-  .code-container {
-    @apply bg-muted/50 rounded-lg border border-border overflow-x-auto;
-  }
 
   /* Navigation item base style - note: add 'group' class directly in HTML, not via @apply */
-  .nav-item {
-    @apply relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-200;
-  }
-
-  .brand-stat-card {
-    @apply rounded-xl border border-border bg-background p-3;
-  }
 
   /* Standardized border opacity for cards and containers */
-  .card-border {
-    @apply border border-border/50;
-  }
 
   /* Standardized button sizes */
-  .btn-sm {
-    @apply h-8;
-  }
-
-  .btn-md {
-    @apply h-9;
-  }
-
-  .btn-lg {
-    @apply h-10;
-  }
 
   /* Standardized card radius */
-  .card-radius {
-    @apply rounded-xl;
-  }
 
   /* Standardized button radius */
-  .btn-radius {
-    @apply rounded-lg;
-  }
 
   /* Keyboard navigation focus ring utility */
   .focus-visible-ring {
-    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background;
+    @apply focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-offset-2 focus-visible:ring-offset-background;
   }
 
   /* Text overflow prevention */
@@ -1306,43 +1132,9 @@
     overflow-wrap: break-word;
   }
 
-  /* Flex item that can shrink below content size */
-  .flex-min-zero {
-    @apply min-w-0 min-h-0;
-  }
-
   /* Multi-line text clamp with ellipsis
    * Consider using Tailwind's native line-clamp utilities instead.
    * Remove if @tailwindcss/line-clamp or Tailwind v3.3+ is available. */
-
-  /* DEPRECATED: Use Tailwind v4's built-in `hyphens-auto` utility instead.
-   * Remove after all usages are migrated. */
-  .hyphenate {
-    hyphens: auto;
-    -webkit-hyphens: auto;
-    -ms-hyphens: auto;
-  }
-
-  /* DEPRECATED: Use Tailwind v4's built-in `min-w-0 min-h-0` utilities instead.
-   * Remove after all usages are migrated. */
-  .overflow-container {
-    min-width: 0;
-    min-height: 0;
-  }
-
-  /* DEPRECATED: Use Tailwind v4's built-in `break-all` utility instead.
-   * Remove after all usages are migrated. */
-  .break-all-words {
-    word-break: break-all;
-    /* overflow-wrap: break-word is redundant when word-break: break-all is set */
-  }
-
-  /* ========================================
-	 * RTL / Logical Property Utilities
-	 * ======================================== */
-  [dir="rtl"] .rtl-mirror {
-    transform: scaleX(-1);
-  }
 
   /* ========================================
 	 * Overlay Utilities
@@ -1407,43 +1199,10 @@
   }
 
   /* Mobile-first responsive text sizing */
-  .text-responsive-base {
-    @apply text-base sm:text-base md:text-lg;
-  }
-
-  .text-responsive-sm {
-    @apply text-sm sm:text-sm md:text-base;
-  }
-
-  .text-responsive-xs {
-    @apply text-xs sm:text-xs md:text-sm;
-  }
 
   /* Responsive spacing */
-  .spacing-responsive-sm {
-    @apply gap-2 sm:gap-3 md:gap-4;
-  }
-
-  .spacing-responsive-md {
-    @apply gap-3 sm:gap-4 md:gap-6;
-  }
-
-  .spacing-responsive-lg {
-    @apply gap-4 sm:gap-6 md:gap-8;
-  }
 
   /* Responsive padding */
-  .padding-responsive-sm {
-    @apply p-3 sm:p-4 md:p-5;
-  }
-
-  .padding-responsive-md {
-    @apply p-4 sm:p-5 md:p-6;
-  }
-
-  .padding-responsive-lg {
-    @apply p-5 sm:p-6 md:p-8;
-  }
 
   /* Animation utilities using tw-animate-css with GPU acceleration.
    * One-shot entrance animations carry no `will-change`: these classes stay on
@@ -1570,8 +1329,17 @@
     font-variant-numeric: tabular-nums slashed-zero;
     font-size: var(--text-2xl);
     font-weight: var(--font-weight-bold);
-    letter-spacing: -0.01em;
+    letter-spacing: -0.015em;
     line-height: 1;
+  }
+
+  .text-metric-hero {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums slashed-zero;
+    font-size: 1.75rem;
+    font-weight: var(--font-weight-bold);
+    letter-spacing: -0.02em;
+    line-height: 1.05;
   }
 
   /* ========================================
@@ -1588,7 +1356,7 @@
   /* ========================================
 	 * Page-specific styles
 	 * ======================================== */
-  /* Login page background pattern */
+  /* Login page background atmosphere — Flight-Plate horizon glow */
   .login-bg {
     position: relative;
   }
@@ -1596,18 +1364,23 @@
     content: "";
     position: absolute;
     inset: 0;
-    background-image:
-      linear-gradient(to right, hsl(var(--primary) / 0.09) 1px, transparent 1px),
-      linear-gradient(to bottom, hsl(var(--primary) / 0.09) 1px, transparent 1px);
-    background-size: 34px 34px;
-    opacity: 0.45;
-    mask-image: radial-gradient(circle at 50% 20%, black 35%, transparent 90%);
+    background:
+      radial-gradient(ellipse 60% 42% at 50% 14%, hsl(var(--primary) / 0.14) 0%, transparent 66%),
+      radial-gradient(
+        ellipse 42% 30% at 76% 86%,
+        hsl(var(--corridor-magenta) / 0.08) 0%,
+        transparent 64%
+      );
     pointer-events: none;
   }
-  /* In light mode the same grid is drawn in near-black, so it needs less
-   * opacity to stay a whisper rather than graph paper. */
-  html.light .login-bg::before {
-    opacity: 0.32;
+  :root:not(.dark) .login-bg::before {
+    background:
+      radial-gradient(ellipse 60% 42% at 50% 14%, hsl(var(--primary) / 0.09) 0%, transparent 66%),
+      radial-gradient(
+        ellipse 42% 30% at 76% 86%,
+        hsl(var(--corridor-magenta) / 0.05) 0%,
+        transparent 64%
+      );
   }
   /* Soft ambient glow behind the auth mark */
   .login-bg::after {
@@ -1615,16 +1388,16 @@
     position: absolute;
     top: 18%;
     left: 50%;
-    width: 620px;
-    height: 620px;
+    width: 580px;
+    height: 360px;
     transform: translate(-50%, -50%);
     background: radial-gradient(
-      circle,
-      hsl(var(--primary) / 0.12) 0%,
-      hsl(var(--action-blue) / 0.06) 38%,
-      transparent 68%
+      ellipse,
+      hsl(var(--primary) / 0.18) 0%,
+      hsl(var(--corridor-magenta) / 0.06) 44%,
+      transparent 70%
     );
-    filter: blur(8px);
+    filter: blur(18px);
     pointer-events: none;
   }
 
@@ -1655,57 +1428,6 @@
     box-shadow:
       0 18px 36px -20px hsl(var(--primary) / 0.55),
       inset 0 1px 0 hsl(var(--foreground) / 0.06);
-  }
-
-  /* Chat typing indicator - smooth exponential ease-out */
-  .typing-dot {
-    animation: typing-pulse 1.4s infinite cubic-bezier(0.16, 1, 0.3, 1);
-    will-change: transform, opacity;
-  }
-  .typing-dot:nth-child(1) {
-    animation-delay: 0s;
-  }
-  .typing-dot:nth-child(2) {
-    animation-delay: 0.2s;
-  }
-  .typing-dot:nth-child(3) {
-    animation-delay: 0.4s;
-  }
-
-  @keyframes typing-pulse {
-    0%,
-    60%,
-    100% {
-      transform: translateY(0);
-      opacity: 1;
-    }
-    30% {
-      transform: translateY(-4px);
-      opacity: 0.7;
-    }
-  }
-
-  /* ========================================
-	 * Colored Metric Values
-	 * ======================================== */
-  .metric-primary {
-    @apply font-mono text-2xl font-bold text-primary tabular-nums;
-  }
-
-  .metric-blue {
-    @apply font-mono text-2xl font-bold text-action-blue tabular-nums;
-  }
-
-  .metric-amber {
-    @apply font-mono text-2xl font-bold text-action-amber tabular-nums;
-  }
-
-  .metric-success {
-    @apply font-mono text-2xl font-bold text-status-success tabular-nums;
-  }
-
-  .metric-rose {
-    @apply font-mono text-2xl font-bold text-action-rose tabular-nums;
   }
 
   /* ========================================

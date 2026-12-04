@@ -36,11 +36,5 @@ export function usePlazaModelRow(model: () => ModelCatalogEntry) {
     }
   }
 
-  function tierBadgeVariant(tier: string | null | undefined): "default" | "secondary" | "outline" {
-    if (tier === "PREMIUM") return "default";
-    if (tier === "BALANCED") return "secondary";
-    return "outline";
-  }
-
-  return { capabilities, safeHomepageUrl, copied, copyName, tierBadgeVariant };
+  return { capabilities, safeHomepageUrl, copied, copyName };
 }

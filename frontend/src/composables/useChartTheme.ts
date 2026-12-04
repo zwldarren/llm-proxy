@@ -104,8 +104,11 @@ export function baseBarChartOptions(themeColors: ChartTheme, overrides: BarChart
         display: true,
         position: "bottom" as const,
         labels: {
-          boxWidth: 12,
-          padding: 15,
+          usePointStyle: true,
+          pointStyle: "circle" as const,
+          boxWidth: 7,
+          boxHeight: 7,
+          padding: 16,
           // Chart.js defaults to a sans stack; numbers and labels stay mono.
           font: { size: 11, family: chartMonoFamily() },
           color: themeColors.tickColor,
@@ -120,9 +123,10 @@ export function baseBarChartOptions(themeColors: ChartTheme, overrides: BarChart
         borderColor: themeColors.tooltipBorder,
         borderWidth: 1,
         padding: 12,
-        cornerRadius: 8,
+        cornerRadius: 10,
         displayColors: true,
-        boxPadding: 4,
+        usePointStyle: true,
+        boxPadding: 5,
         callbacks: {
           title: overrides.tooltip?.title,
           label: overrides.tooltip?.label,
@@ -135,7 +139,8 @@ export function baseBarChartOptions(themeColors: ChartTheme, overrides: BarChart
         // Sparse ranges (a single day at day granularity) would otherwise
         // render one chart-width pillar; the cap keeps bars readable at any
         // bucket density without touching the tight multi-bucket spacing.
-        maxBarThickness: 48,
+        maxBarThickness: 36,
+        border: { display: false },
         grid: { display: false },
         ticks: {
           color: themeColors.tickColor,
@@ -147,13 +152,15 @@ export function baseBarChartOptions(themeColors: ChartTheme, overrides: BarChart
       },
       y: {
         stacked: true,
+        border: { display: false, dash: [3, 4] },
         grid: {
           color: themeColors.gridColor,
-          drawBorder: false,
+          tickLength: 0,
         },
         ticks: {
           color: themeColors.tickColor,
           font: { size: 10, family: chartMonoFamily() },
+          padding: 8,
           precision: overrides.yPrecision,
           callback: (value: string | number) => {
             const numValue = typeof value === "number" ? value : Number.parseFloat(value);
@@ -164,6 +171,93 @@ export function baseBarChartOptions(themeColors: ChartTheme, overrides: BarChart
     },
     interaction: {
       mode: overrides.interactionMode,
+      axis: "x" as const,
+      intersect: false,
+    },
+  };
+}
+
+interface LineChartOverrides {
+  yTickLabel: (value: number) => string;
+  yPrecision?: number;
+  xMaxTicksLimit: number;
+  tooltip?: {
+    title?: (items: TooltipItem<"line">[]) => string;
+    label?: (context: TooltipItem<"line">) => string;
+  };
+}
+
+export function baseAreaChartOptions(themeColors: ChartTheme, overrides: LineChartOverrides) {
+  return {
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: {
+      legend: {
+        display: true,
+        position: "bottom" as const,
+        labels: {
+          usePointStyle: true,
+          pointStyle: "circle" as const,
+          boxWidth: 7,
+          boxHeight: 7,
+          padding: 16,
+          font: { size: 11, family: chartMonoFamily() },
+          color: themeColors.tickColor,
+        },
+      },
+      tooltip: {
+        mode: "index" as const,
+        intersect: false,
+        backgroundColor: themeColors.tooltipBg,
+        titleColor: themeColors.tooltipTitle,
+        bodyColor: themeColors.tooltipBody,
+        borderColor: themeColors.tooltipBorder,
+        borderWidth: 1,
+        padding: 12,
+        cornerRadius: 10,
+        displayColors: true,
+        usePointStyle: true,
+        boxPadding: 5,
+        callbacks: {
+          title: overrides.tooltip?.title,
+          label: overrides.tooltip?.label,
+        },
+      },
+    },
+    scales: {
+      x: {
+        border: { display: false },
+        grid: { display: false },
+        ticks: {
+          color: themeColors.tickColor,
+          font: { size: 10, family: chartMonoFamily() },
+          maxRotation: 0,
+          autoSkip: true,
+          maxTicksLimit: overrides.xMaxTicksLimit,
+        },
+      },
+      y: {
+        stacked: true,
+        beginAtZero: true,
+        border: { display: false, dash: [3, 4] },
+        grid: {
+          color: themeColors.gridColor,
+          tickLength: 0,
+        },
+        ticks: {
+          color: themeColors.tickColor,
+          font: { size: 10, family: chartMonoFamily() },
+          padding: 8,
+          precision: overrides.yPrecision,
+          callback: (value: string | number) => {
+            const numValue = typeof value === "number" ? value : Number.parseFloat(value);
+            return Number.isNaN(numValue) ? "" : overrides.yTickLabel(numValue);
+          },
+        },
+      },
+    },
+    interaction: {
+      mode: "index" as const,
       axis: "x" as const,
       intersect: false,
     },

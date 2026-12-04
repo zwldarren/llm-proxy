@@ -2,51 +2,98 @@
  * Categorical color scale for data-viz surfaces (Usage trends chart series
  * and the hue dots in its model filter).
  *
- * The chart never displays more than 10 series, so the scale is built around
- * exactly 10 hue slots evenly spaced across the allowed hue arc — the widest
- * possible separation (29.5° between adjacent slots). Slots are assigned in a
- * golden-style permuted order (stride 7, coprime with 10) so any prefix —
- * Top 5, Top 10 — is spread across the whole arc instead of clustering in
- * one hue neighborhood. Saturation and lightness alternate by slot parity,
- * so the closest hue pairs always also differ in tone.
+ * Ten curated Flight-Plate slots cycle after the first ten ranked names, in
+ * evenly spaced 27° steps across the arc 60°–305°. The arc is a deliberate
+ * exclusion of the semantic hues: 0–60° carries `--status-error` (4°),
+ * `--status-warning` / `--action-amber` (36°), and 308–352° carries
+ * `--corridor-magenta` (330°). A chart series may never be mistaken for a
+ * status signal or a fallback corridor, so magenta is absent from this scale.
  *
- * Names are ranked by the caller (usage order); ranks beyond the first 10
- * (only reachable via manual selection in the filter popover) reuse the
- * slots with a half-step hue shift and swapped tone, keeping them distinct
- * from their prime-slot neighbors.
+ * Each slot is tuned for the ground it draws on: the panel composite
+ * (`--card/85` over `--background`), the bare `--background`, `--muted`, and
+ * the solid `--card`. Marks clear WCAG 1.4.11 non-text 3:1 on every ground
+ * (dark ≥5.06:1, light ≥4.10:1); axis labels and legends use ink tokens, not
+ * the slot color, so no slot has to carry small-text AA.
  *
- * The hue arc excludes reds/oranges (0–55°) to avoid confusion with the
- * semantic status colors (error, warning). Chroma stays in the muted
- * Monochrome Editorial range — colors disambiguate, never decorate.
+ * Adjacent slots are 27° apart and alternate saturation and lightness, so a
+ * pair that reads similar in hue still separates in tone.
  */
 
-/** Number of prime hue slots — matches the chart's hard 10-series cap. */
-const SLOT_COUNT = 10;
+/** Rank order hops roughly half the arc, so a Top-5 chart spreads instead of clustering. */
+const RANK_ORDER = [2, 7, 4, 9, 0, 5, 3, 8, 1, 6] as const;
 
-/**
- * Slot assignment stride, coprime with SLOT_COUNT. Consecutive ranks land 7
- * slots (≈206°) apart, so any prefix of the ranking spans the full arc.
- */
-const SLOT_STRIDE = 7;
+/** Hue positions: an even 27° ladder over the permitted 60°–305° arc. */
+const HUES = [60, 87, 114, 141, 169, 196, 223, 250, 278, 305] as const;
 
-/** Allowed categorical hue arc: [55°, 350°), skipping status red/orange. */
-const HUE_MIN = 55;
-const HUE_ARC = 295;
-const HUE_STEP = HUE_ARC / SLOT_COUNT;
-/** Prime slots sit half a step inside the arc so the shifted cycle stays in range. */
-const HUE_BASE = HUE_MIN + HUE_STEP / 2;
+const NAMES = {
+  60: "Chartreuse",
+  87: "Citron Lime",
+  114: "Signal Green",
+  141: "Field Green",
+  169: "Telemetry Teal",
+  196: "Sky Cyan",
+  223: "Flight Cobalt",
+  250: "Iris Violet",
+  278: "Wisteria Violet",
+  305: "Orchid",
+} as const;
 
-/** Muted two-tone ramps, alternated by slot parity so hue neighbors differ in tone. */
-const SATURATION_RAMP = [28, 38] as const;
-const LIGHTNESS_RAMP_DARK = [60, 70] as const;
-const LIGHTNESS_RAMP_LIGHT = [48, 38] as const;
+const SATURATIONS = {
+  60: 62,
+  87: 56,
+  114: 60,
+  141: 56,
+  169: 60,
+  196: 56,
+  223: 84,
+  250: 76,
+  278: 58,
+  305: 62,
+} as const;
+
+const LIGHTNESS_DARK = {
+  60: 39.2,
+  87: 41.8,
+  114: 42.2,
+  141: 42.8,
+  169: 41.6,
+  196: 65.9,
+  223: 76.1,
+  250: 79.8,
+  278: 75.3,
+  305: 70.7,
+} as const;
+
+const LIGHTNESS_LIGHT = {
+  60: 28.5,
+  87: 31.5,
+  114: 31.9,
+  141: 32.5,
+  169: 31.2,
+  196: 24.6,
+  223: 34.9,
+  250: 38,
+  278: 34.4,
+  305: 31.4,
+} as const;
+
+const buildSlots = (lightness: Record<number, number>): readonly string[] =>
+  RANK_ORDER.map((rank) => {
+    const hue = HUES[rank]!;
+    return `hsl(${hue} ${SATURATIONS[hue]}% ${lightness[hue]}%)`;
+  });
+
+const FLIGHT_PLATE_SLOTS_DARK = buildSlots(LIGHTNESS_DARK);
+const FLIGHT_PLATE_SLOTS_LIGHT = buildSlots(LIGHTNESS_LIGHT);
+
+export const FLIGHT_PLATE_SLOT_NAMES = RANK_ORDER.map((rank) => NAMES[HUES[rank]!]);
 
 /**
  * Fallback for names outside the scale's set — the `--status-unknown` Neutral
  * Slate token, resolved per theme so unknown series match the rest of the UI.
  */
-const FALLBACK_DARK = "hsl(220 5% 58%)";
-const FALLBACK_LIGHT = "hsl(220 3% 45%)";
+const FALLBACK_DARK = "hsl(216 16% 62%)";
+const FALLBACK_LIGHT = "hsl(220 14% 40%)";
 
 type CategoricalColorScale = (name: string, isDark: boolean) => string;
 
@@ -54,7 +101,7 @@ type CategoricalColorScale = (name: string, isDark: boolean) => string;
  * Build a color scale over a ranked set of category names.
  *
  * @param names Category names in priority order (e.g. ranked by usage) — the
- * first 10 receive the prime, maximally separated slot colors.
+ * first 10 receive the curated Flight-Plate slot colors.
  *
  * Stability contract: the same ranked list always yields the same name→color
  * mapping, so a category keeps its color across Top-5/Top-10/filter toggles
@@ -67,17 +114,15 @@ export function createCategoricalColorScale(names: readonly string[]): Categoric
     const rank = indexByName.get(name);
     if (rank === undefined) return isDark ? FALLBACK_DARK : FALLBACK_LIGHT;
 
-    const cycle = Math.floor(rank / SLOT_COUNT);
-    const slot = (((rank * SLOT_STRIDE) % SLOT_COUNT) + SLOT_COUNT) % SLOT_COUNT;
-    const tone = (slot + cycle) % 2;
-
-    // Later cycles shift half a slot step and wrap inside the allowed arc.
-    const rawHue = HUE_BASE + slot * HUE_STEP + cycle * (HUE_STEP / 2);
-    const hue = HUE_MIN + ((rawHue - HUE_MIN) % HUE_ARC);
-
-    const saturation = SATURATION_RAMP[tone];
-    const lightness = (isDark ? LIGHTNESS_RAMP_DARK : LIGHTNESS_RAMP_LIGHT)[tone];
-
-    return `hsl(${Math.round(hue)} ${saturation}% ${lightness}%)`;
+    const palette = isDark ? FLIGHT_PLATE_SLOTS_DARK : FLIGHT_PLATE_SLOTS_LIGHT;
+    return palette[rank % palette.length]!;
   };
+}
+
+/** Add alpha to an `hsl(H S% L%)` color string for translucent area fills. */
+export function withAlpha(hslColor: string, alpha: number): string {
+  if (hslColor.endsWith(")")) {
+    return `${hslColor.slice(0, -1)} / ${alpha})`;
+  }
+  return hslColor;
 }

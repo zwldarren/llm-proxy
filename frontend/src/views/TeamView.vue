@@ -866,23 +866,21 @@ onMounted(() => {
 <template>
   <AppLayout layoutMode="full">
     <template #header>
-      <header class="config-header-bar px-4 sm:px-6 py-4">
+      <header class="config-header-bar py-4">
         <PageHeader :title="t('team.title')" :description="t('team.description')" :icon="Users">
           <template #actions>
-            <Button
-              size="sm"
-              @click="openInviteDialog"
-              class="btn-action"
-              :title="t('team.inviteDescription')"
-            >
+            <Button size="sm" @click="openInviteDialog" :title="t('team.inviteDescription')">
               <Mail class="h-4 w-4" />
               {{ t("team.inviteMember") }}
             </Button>
+            <!-- As on every console: while the collection is empty the empty
+                 state owns the one Add, so the header does not offer a second
+                 identical button and split the first step. -->
             <Button
+              v-if="members.length > 0 || isLoading"
               variant="outline"
               size="sm"
               @click="openCreateDialog"
-              class="btn-action"
               :title="t('team.addMemberDescription')"
             >
               <Plus class="h-4 w-4" />
@@ -894,10 +892,7 @@ onMounted(() => {
     </template>
 
     <!-- Invitations: actionable pending rows, then history -->
-    <div
-      v-if="invitations.length"
-      class="mx-4 mt-3 rounded-xl border border-border/60 bg-card px-4 py-3 sm:mx-6"
-    >
+    <div v-if="invitations.length" class="flight-card mx-4 mt-3 px-4 py-3 sm:mx-6">
       <p v-if="pendingInvitations.length" class="mb-2 text-xs font-medium text-muted-foreground">
         {{ t("team.pendingInvitations") }}
       </p>
@@ -953,7 +948,7 @@ onMounted(() => {
     </div>
 
     <!-- Toolbar band (flush) -->
-    <div v-if="members.length > 0 || isLoading" class="config-toolbar px-4 sm:px-6 py-3">
+    <div v-if="members.length > 0 || isLoading" class="config-toolbar py-3">
       <FilterBar
         v-model:search-query="searchQuery"
         :search-placeholder="t('common.searchPlaceholder')"
@@ -1086,7 +1081,7 @@ onMounted(() => {
                     <DropdownMenuTrigger as-child>
                       <button
                         type="button"
-                        class="cursor-pointer rounded-full transition-colors hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        class="cursor-pointer rounded-full transition-colors hover:opacity-80 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                         :aria-label="t('team.changeRole')"
                       >
                         <Badge variant="outline" class="font-medium">
@@ -1147,7 +1142,7 @@ onMounted(() => {
                     :title="member.role !== 'admin' ? t('team.manageModels') : undefined"
                     class="-m-1 flex flex-wrap items-center gap-1.5 rounded-md p-1 text-left transition-colors"
                     :class="{
-                      'cursor-pointer hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring':
+                      'cursor-pointer hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50':
                         member.role !== 'admin',
                     }"
                     @click="member.role !== 'admin' && openModelsDialog(member)"
@@ -1190,7 +1185,7 @@ onMounted(() => {
                   <button
                     type="button"
                     :aria-label="t('team.manageBudgetFor', { member: member.username })"
-                    class="-m-1 rounded-md p-1 text-left transition-colors cursor-pointer hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    class="-m-1 rounded-md p-1 text-left transition-colors cursor-pointer hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                     @click="openBudgetDialog(member)"
                   >
                     <MemberBudgetCell :member="member" />
@@ -1200,7 +1195,7 @@ onMounted(() => {
                   <button
                     type="button"
                     :aria-label="t('team.manageRateLimitFor', { member: member.username })"
-                    class="-m-1 rounded-md p-1 text-left text-data transition-colors cursor-pointer hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    class="-m-1 rounded-md p-1 text-left text-data transition-colors cursor-pointer hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                     @click="openRateLimitDialog(member)"
                   >
                     <span v-if="member.rate_limit_rpm == null" class="text-muted-foreground">
@@ -1217,8 +1212,7 @@ onMounted(() => {
                     <DropdownMenuTrigger as-child>
                       <Button
                         variant="ghost"
-                        size="icon"
-                        class="h-9 w-9"
+                        size="icon-sm"
                         :aria-label="t('team.memberActionsFor', { name: member.username })"
                       >
                         <EllipsisVertical class="h-4 w-4 icon-btn-muted" />
@@ -1375,7 +1369,7 @@ onMounted(() => {
               :aria-describedby="createError ? 'create-error' : undefined"
               @keydown.enter="handleCreate"
             />
-            <p v-if="createError" id="create-error" role="alert" class="text-destructive text-xs">
+            <p v-if="createError" id="create-error" role="alert" class="text-status-error text-xs">
               {{ createError }}
             </p>
             <p v-else-if="createPassword" class="text-xs text-muted-foreground">
@@ -1533,7 +1527,7 @@ onMounted(() => {
             <span>{{ t("apiKeys.resetDaySuffix") }}</span>
           </div>
           <p class="text-xs text-muted-foreground">{{ t("team.invitePresetsHelp") }}</p>
-          <p v-if="inviteError" role="alert" class="text-destructive text-xs">{{ inviteError }}</p>
+          <p v-if="inviteError" role="alert" class="text-status-error text-xs">{{ inviteError }}</p>
           <div v-if="inviteUrl" class="space-y-2">
             <Label>{{ t("team.inviteLink") }}</Label>
             <div class="flex gap-2">
@@ -1582,7 +1576,7 @@ onMounted(() => {
               v-if="emailError"
               id="member-email-error"
               role="alert"
-              class="text-destructive text-xs"
+              class="text-status-error text-xs"
             >
               {{ emailError }}
             </p>
@@ -1624,7 +1618,7 @@ onMounted(() => {
               :aria-describedby="renameError ? 'rename-error' : 'rename-hint'"
               @keydown.enter="handleRename"
             />
-            <p v-if="renameError" id="rename-error" role="alert" class="text-destructive text-xs">
+            <p v-if="renameError" id="rename-error" role="alert" class="text-status-error text-xs">
               {{ renameError }}
             </p>
             <p v-else id="rename-hint" class="text-xs text-muted-foreground">
@@ -1665,7 +1659,7 @@ onMounted(() => {
               :aria-describedby="resetError ? 'reset-error' : undefined"
               @keydown.enter="handleReset"
             />
-            <p v-if="resetError" id="reset-error" role="alert" class="text-destructive text-xs">
+            <p v-if="resetError" id="reset-error" role="alert" class="text-status-error text-xs">
               {{ resetError }}
             </p>
             <p v-else-if="resetPassword" class="text-xs text-muted-foreground">
@@ -1797,7 +1791,7 @@ onMounted(() => {
           <!-- Current window spend + manual reset (only when a budget exists) -->
           <div
             v-if="budgetMember?.budget_usd != null"
-            class="flex items-center justify-between rounded-lg border border-border/60 bg-muted/30 px-3 py-2"
+            class="flex items-center justify-between rounded-lg border border-border/50 bg-muted/15 px-3 py-2.5"
           >
             <span class="text-xs text-muted-foreground">
               {{ t("team.currentWindowSpend") }}:

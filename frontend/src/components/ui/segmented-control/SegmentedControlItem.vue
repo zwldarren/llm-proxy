@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { segmentedControlItemVariants } from ".";
 
 interface SegmentedControlContext {
-  size: "sm" | "md" | "icon";
+  size: "sm" | "md" | "icon" | "toolbar";
   variant: "raised" | "quiet";
   fill: boolean;
   kind: "toggle" | "nav";

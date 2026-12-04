@@ -52,31 +52,31 @@ const hasCallContext = computed(
       <Badge
         v-if="judge.shadow"
         variant="outline"
-        class="text-[11px] h-4 py-0 px-1.5 bg-muted/10 border-border/20 text-foreground uppercase font-mono font-bold"
+        class="text-[11px] h-4 py-0 px-1.5 bg-muted/20 border-border/50 text-muted-foreground uppercase tracking-wider font-semibold"
       >
         {{ t("logs.routing.judgeShadowBadge") }}
       </Badge>
     </div>
 
     <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-      <div class="bg-muted/30 px-2.5 py-1.5 rounded border border-border/20">
-        <div class="text-[11px] text-muted-foreground">
+      <div class="bg-background/45 px-2.5 py-1.5 rounded-lg border border-border/50">
+        <div class="text-[11px] font-medium text-muted-foreground">
           {{ t("logs.routing.judgeVerdict") }}
         </div>
         <div class="text-xs font-mono font-medium mt-0.5">
           {{ judge.tier || t("logs.routing.judgeAbstained") }}
         </div>
       </div>
-      <div class="bg-muted/30 px-2.5 py-1.5 rounded border border-border/20">
-        <div class="text-[11px] text-muted-foreground">
+      <div class="bg-background/45 px-2.5 py-1.5 rounded-lg border border-border/50">
+        <div class="text-[11px] font-medium text-muted-foreground">
           {{ t("logs.routing.judgeGate") }}
         </div>
         <div class="text-xs font-mono font-medium mt-0.5 truncate" :title="judge.gate ?? undefined">
           {{ judge.gate || "\u2014" }}
         </div>
       </div>
-      <div class="bg-muted/30 px-2.5 py-1.5 rounded border border-border/20">
-        <div class="text-[11px] text-muted-foreground">
+      <div class="bg-background/45 px-2.5 py-1.5 rounded-lg border border-border/50">
+        <div class="text-[11px] font-medium text-muted-foreground">
           {{ t("logs.routing.judgeModel") }}
         </div>
         <div
@@ -86,8 +86,8 @@ const hasCallContext = computed(
           {{ judge.model || "\u2014" }}
         </div>
       </div>
-      <div class="bg-muted/30 px-2.5 py-1.5 rounded border border-border/20">
-        <div class="text-[11px] text-muted-foreground">
+      <div class="bg-background/45 px-2.5 py-1.5 rounded-lg border border-border/50">
+        <div class="text-[11px] font-medium text-muted-foreground">
           {{ t("logs.routing.judgeLatency") }}
         </div>
         <div class="text-xs font-mono font-medium mt-0.5">
@@ -96,32 +96,32 @@ const hasCallContext = computed(
           }}
         </div>
       </div>
-      <div class="bg-muted/30 px-2.5 py-1.5 rounded border border-border/20">
-        <div class="text-[11px] text-muted-foreground">
+      <div class="bg-background/45 px-2.5 py-1.5 rounded-lg border border-border/50">
+        <div class="text-[11px] font-medium text-muted-foreground">
           {{ t("logs.routing.judgeConfidence") }}
         </div>
         <div class="text-xs font-mono font-medium mt-0.5">
           {{ formatProbability(judge.confidence) }}
         </div>
       </div>
-      <div class="bg-muted/30 px-2.5 py-1.5 rounded border border-border/20">
-        <div class="text-[11px] text-muted-foreground">
+      <div class="bg-background/45 px-2.5 py-1.5 rounded-lg border border-border/50">
+        <div class="text-[11px] font-medium text-muted-foreground">
           {{ t("logs.routing.judgeAbstainProb") }}
         </div>
         <div class="text-xs font-mono font-medium mt-0.5">
           {{ formatProbability(judge.abstain_probability) }}
         </div>
       </div>
-      <div class="bg-muted/30 px-2.5 py-1.5 rounded border border-border/20">
-        <div class="text-[11px] text-muted-foreground">
+      <div class="bg-background/45 px-2.5 py-1.5 rounded-lg border border-border/50">
+        <div class="text-[11px] font-medium text-muted-foreground">
           {{ t("logs.routing.judgeEscalationProb") }}
         </div>
         <div class="text-xs font-mono font-medium mt-0.5">
           {{ formatProbability(judge.escalation_probability) }}
         </div>
       </div>
-      <div class="bg-muted/30 px-2.5 py-1.5 rounded border border-border/20">
-        <div class="text-[11px] text-muted-foreground">
+      <div class="bg-background/45 px-2.5 py-1.5 rounded-lg border border-border/50">
+        <div class="text-[11px] font-medium text-muted-foreground">
           {{ t("logs.routing.judgeCost") }}
         </div>
         <div class="text-xs font-mono font-medium mt-0.5">

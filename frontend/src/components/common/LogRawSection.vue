@@ -23,20 +23,20 @@ withDefaults(
 
 <template>
   <div class="space-y-2">
-    <h4 class="text-xs uppercase font-bold text-muted-foreground flex items-center gap-2">
+    <h4 class="text-xs uppercase font-semibold text-muted-foreground flex items-center gap-2">
       <component :is="icon" class="size-3.5" />
       {{ title }}
     </h4>
     <div
       v-if="hasContent"
-      class="border border-border/40 rounded-lg overflow-hidden bg-muted/10"
+      class="border border-border/50 rounded-lg overflow-hidden bg-background/45"
       :class="padded ? 'p-3' : ''"
     >
       <slot />
     </div>
     <div
       v-else
-      class="text-xs text-muted-foreground italic bg-muted/5 border border-border/40 p-4 rounded-lg text-center"
+      class="text-xs text-muted-foreground italic bg-muted/10 border border-dashed border-border/50 p-4 rounded-lg text-center"
     >
       <slot name="empty" />
     </div>

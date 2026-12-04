@@ -215,7 +215,7 @@ function authMethodLabel(method: string): string {
         <!-- Identity summary: the person, then the fields they can change. -->
         <div class="flex items-start gap-4">
           <div
-            class="flex size-14 shrink-0 select-none items-center justify-center rounded-xl border border-border/50 bg-muted text-lg font-semibold text-muted-foreground"
+            class="flex size-14 shrink-0 select-none items-center justify-center rounded-xl border border-border/50 bg-muted text-lg font-semibold text-muted-foreground dark:shadow-[inset_0_1px_0_hsl(var(--foreground)/0.06)]"
             aria-hidden="true"
           >
             {{ initials() }}
@@ -253,7 +253,7 @@ function authMethodLabel(method: string): string {
               {{ t("account.username") }}
             </dt>
             <dd class="flex items-center gap-2">
-              <span class="font-mono text-xs">{{ profile.username }}</span>
+              <span class="text-data text-xs">{{ profile.username }}</span>
               <Button variant="outline" size="sm" @click="openUsernameDialog">
                 {{ t("account.change") }}
               </Button>
@@ -266,7 +266,7 @@ function authMethodLabel(method: string): string {
               {{ t("account.email") }}
             </dt>
             <dd class="flex max-w-full flex-wrap items-center gap-2">
-              <span v-if="profile.email" class="min-w-0 truncate text-xs">
+              <span v-if="profile.email" class="text-data-xs min-w-0 truncate">
                 {{ profile.email }}
               </span>
               <span v-else class="text-xs text-muted-foreground">{{ t("account.noEmail") }}</span>
@@ -422,7 +422,7 @@ function authMethodLabel(method: string): string {
             v-if="usernameError"
             id="account-username-error"
             role="alert"
-            class="text-xs text-destructive"
+            class="text-xs text-status-error"
           >
             {{ usernameError }}
           </p>

@@ -64,39 +64,30 @@ const hasProviders = computed(() => state.value.providers.length > 0);
         <p class="mt-0.5 text-xs text-muted-foreground">
           {{ t("tracing.enableTracingDescription") }}
         </p>
-        <p v-if="error" role="alert" class="mt-1 text-xs text-destructive">{{ error }}</p>
+        <p v-if="error" role="alert" class="mt-1 text-xs text-status-error">{{ error }}</p>
       </div>
       <Switch v-model="state.enabled" :aria-label="t('tracing.enableTracing')" class="shrink-0" />
     </div>
 
     <CollapsiblePanel :open="state.enabled" bordered class="mt-3">
-      <div class="overflow-hidden divide-y divide-border/40">
-        <!-- Empty state (matches the dashed-panel style used elsewhere) -->
-        <div v-if="!hasProviders" class="py-4">
-          <div
-            class="flex flex-col items-center text-center gap-3 py-8 px-4 border border-dashed border-border/60 rounded-lg bg-muted/20"
-          >
-            <div
-              class="size-9 rounded-lg bg-muted/50 border border-border/40 flex items-center justify-center"
-            >
-              <Radio class="size-4 text-muted-foreground/70" />
-            </div>
-            <div class="space-y-1">
-              <h3 class="text-sm font-medium text-foreground">
-                {{ t("tracing.emptyState.title") }}
-              </h3>
-              <p class="text-xs text-muted-foreground max-w-sm leading-relaxed">
-                {{ t("tracing.emptyState.description") }}
-              </p>
-            </div>
-          </div>
+      <div class="space-y-2 pt-4">
+        <!-- Empty state: the shared hairline row, no illustration tile. -->
+        <div
+          v-if="!hasProviders"
+          class="rounded-lg border border-border/50 bg-muted/15 px-3 py-6 text-center text-sm text-muted-foreground"
+        >
+          <p class="font-medium text-foreground">{{ t("tracing.emptyState.title") }}</p>
+          <p class="mx-auto mt-1 max-w-sm text-xs leading-relaxed">
+            {{ t("tracing.emptyState.description") }}
+          </p>
         </div>
 
-        <!-- Provider rows — same rhythm as the panel's definition rows; edit in side sheet -->
+        <!-- Provider rows — same hairline list-row grammar as the credential
+             panels; edit in the shared side sheet. -->
         <div
           v-for="provider in state.providers"
           :key="provider.id"
-          class="py-3 flex items-center gap-3.5 transition-colors duration-200"
+          class="flex items-center gap-3.5 rounded-lg border border-border/50 px-3 py-2.5 transition-colors duration-200"
         >
           <div class="flex-1 min-w-0">
             <div
@@ -130,7 +121,7 @@ const hasProviders = computed(() => state.value.providers.length > 0);
             <Button
               variant="ghost"
               size="icon"
-              class="size-8 text-destructive hover:text-destructive hover:bg-destructive/10"
+              class="size-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
               :aria-label="t('common.delete')"
               @click="provider.id && editor.removeProvider(provider.id)"
             >
@@ -140,7 +131,7 @@ const hasProviders = computed(() => state.value.providers.length > 0);
         </div>
 
         <!-- Add provider (single type → direct button, multiple → menu) -->
-        <div class="py-3 flex items-center gap-3">
+        <div class="flex items-center gap-3 pt-1">
           <Popover v-if="editor.providerTypes.value.length > 1" v-model:open="isAddDropdownOpen">
             <PopoverTrigger as-child>
               <Button variant="outline" size="sm">

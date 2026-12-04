@@ -7,6 +7,7 @@ import {
   Trash2,
   Upload,
   X,
+  AlertCircle,
   AlertTriangle,
   FileJson2,
 } from "@lucide/vue";
@@ -15,7 +16,6 @@ defineOptions({ name: "ImagesView" });
 import { computed, onActivated, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
-import EmptyState from "@/components/common/EmptyState.vue";
 import BrandMark from "@/components/common/BrandMark.vue";
 import ImagesSettings from "@/components/images/ImagesSettings.vue";
 import RunInspector from "@/components/playground/RunInspector.vue";
@@ -38,6 +38,7 @@ import {
   HEADER_ACTIVE_CLASS,
   HEADER_CHIP_CLASS,
   HEADER_ICON_BUTTON_CLASS,
+  SELECTED_CLASS,
 } from "@/lib/controlMetric";
 import { formatLatency, makeRunId } from "@/utils/runs";
 import { useAuthStore } from "@/stores/auth";
@@ -130,6 +131,26 @@ const runEndpoint = (run: ImageRun): string =>
 const clearRuns = () => {
   currentRun.value = null;
 };
+
+/**
+ * The settings the idle canvas previews, labelled.
+ *
+ * They used to render as three bare mono chips (`auto`, `n1`, `Default`),
+ * which read as debug output: nothing said which was the size, the count or
+ * the format. `Default` is dropped rather than shown as a value — an
+ * unconfigured format means the provider picks one, and that is what the
+ * absence of a FORMAT chip says.
+ */
+const setupChips = computed(() => {
+  const chips = [
+    { label: t("images.size"), value: size.value },
+    { label: t("images.numberOfImages"), value: String(numberOfImages.value) },
+  ];
+  if (outputFormat.value) {
+    chips.push({ label: t("images.outputFormat"), value: outputFormat.value.toUpperCase() });
+  }
+  return chips;
+});
 
 const isSubmitDisabled = computed(
   () => !prompt.value.trim() || isGenerating.value || !selectedModel.value
@@ -402,9 +423,7 @@ onActivated(async () => {
 <template>
   <AppLayout layoutMode="full">
     <template #header>
-      <header
-        class="config-header-bar flex items-center justify-between px-4 sm:px-6 h-14 z-20 shrink-0"
-      >
+      <header class="config-header-bar flex items-center justify-between h-14 z-20 shrink-0">
         <h1 class="sr-only">{{ t("images.title") }}</h1>
         <div class="flex items-center gap-2">
           <!-- Model Selector -->
@@ -426,7 +445,7 @@ onActivated(async () => {
                 <span v-else class="text-muted-foreground">{{ t("images.selectModel") }}</span>
               </div>
             </SelectTrigger>
-            <SelectContent class="min-w-64 rounded-md border border-border/80 shadow-md">
+            <SelectContent class="min-w-64">
               <SelectItem
                 v-for="modelOption in models"
                 :key="modelOption.id"
@@ -449,12 +468,30 @@ onActivated(async () => {
             </SelectContent>
           </Select>
 
-          <!-- Model Selector placeholder: stays interactive so a failed or
-               empty load is retryable in place. -->
+          <!-- A failed catalog load is an error, not an advisory: it retries
+               in place with the high-contrast error ink. -->
+          <button
+            v-else-if="modelsError"
+            type="button"
+            :aria-label="modelsPlaceholderLabel"
+            :title="modelsError ?? undefined"
+            :class="[
+              HEADER_CHIP_CLASS,
+              'touch-target min-w-0 font-mono text-[11px] font-medium border-status-error/45 text-status-error hover:bg-status-error/10 dark:hover:bg-status-error/10',
+            ]"
+            @click="refreshModels"
+          >
+            <span class="flex min-w-0 items-center gap-2">
+              <AlertCircle class="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span class="min-w-0 max-w-[200px] truncate">{{ modelsPlaceholderLabel }}</span>
+            </span>
+          </button>
+
+          <!-- Non-error fallback states: loading, or an empty catalog. -->
           <ModelPickerPlaceholder
             v-else
             :loading="isLoadingModels"
-            :error="modelsError"
+            :error="null"
             :label="modelsPlaceholderLabel"
             :to="authStore.isAdmin ? '/models' : undefined"
             @retry="refreshModels"
@@ -525,31 +562,49 @@ onActivated(async () => {
     <!-- Main Content -->
     <div class="brand-main-shell flex-1 flex relative overflow-hidden">
       <div class="flex-1 flex flex-col overflow-hidden">
-        <!-- Creative Studio -->
-        <div class="flex-none p-4 sm:p-6">
-          <div class="max-w-3xl mx-auto">
-            <!-- Main Canvas Card -->
-            <div
-              class="relative flex flex-col brand-panel transition-all duration-200 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary"
-              :class="{
-                'border-primary bg-muted/10 ring-1 ring-primary': isDragOverMain,
-              }"
+        <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6">
+          <div class="max-w-3xl mx-auto space-y-5">
+            <!-- Generator: one flight plate, prompt first -->
+            <section
+              class="flight-card overflow-hidden transition-all duration-200 focus-within:border-primary/50 focus-within:ring-1 focus-within:ring-primary/40"
+              :class="{ 'border-primary/60 bg-muted/10 ring-1 ring-primary/30': isDragOverMain }"
+              aria-labelledby="images-generator-heading"
               @dragover="onDragOverMain"
               @dragleave="onDragLeaveMain"
               @drop="onDropMain"
             >
+              <header class="flex items-center gap-2.5 border-b border-border/55 px-4 py-3 sm:px-5">
+                <div class="icon-container icon-container-sm" aria-hidden="true">
+                  <ImageIcon class="w-4 h-4 text-primary" />
+                </div>
+                <div class="min-w-0">
+                  <h2
+                    id="images-generator-heading"
+                    class="truncate font-mono text-[11px] font-medium text-foreground"
+                  >
+                    {{ isEditMode ? "/v1/images/edits" : "/v1/images/generations" }}
+                  </h2>
+                  <p class="truncate text-[11px] text-muted-foreground">
+                    {{ t("images.description") }}
+                  </p>
+                </div>
+              </header>
+
               <!-- Prompt Area -->
-              <div class="p-4 sm:p-5">
+              <div class="px-4 pt-4 sm:px-5 sm:pt-5">
                 <Textarea
                   v-model="prompt"
                   :placeholder="t('images.enterPrompt')"
                   class="min-h-32 resize-none border-0 bg-transparent shadow-none text-base leading-relaxed placeholder:text-muted-foreground focus-visible:ring-0 focus-visible:ring-offset-0"
                   :disabled="isGenerating"
                 />
+                <p v-if="!uploadedImages.length" class="mt-1.5 text-[11px] text-muted-foreground">
+                  {{ t("images.uploadImagesHint") }}
+                </p>
               </div>
 
               <!-- Thumbnails strip -->
-              <div v-if="uploadedImages.length > 0" class="px-4 sm:px-5 pb-3">
+              <div v-if="uploadedImages.length > 0" class="px-4 sm:px-5 pt-3 pb-3">
                 <div class="flex items-center gap-2 overflow-x-auto pb-1">
                   <div
                     v-for="img in uploadedImages"
@@ -565,7 +620,7 @@ onActivated(async () => {
                       type="button"
                       @click.stop="removeUploadedImage(img.id)"
                       :aria-label="t('images.removeImage', { name: img.file.name })"
-                      class="absolute top-1 right-1 min-w-6 min-h-6 w-6 h-6 rounded-full bg-black/60 flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 active:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity"
+                      class="absolute top-1 right-1 min-w-6 min-h-6 w-6 h-6 rounded-full bg-black/60 flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 active:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                     >
                       <X class="w-3.5 h-3.5 text-white" />
                     </button>
@@ -573,7 +628,7 @@ onActivated(async () => {
 
                   <button
                     @click="imageInputRef?.click()"
-                    class="shrink-0 w-16 h-16 rounded-md border border-dashed border-border/70 flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-muted-foreground/50 transition-colors"
+                    class="shrink-0 w-16 h-16 rounded-md border border-dashed border-border/70 flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-muted-foreground/50 transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                   >
                     <Plus class="w-5 h-5" />
                   </button>
@@ -582,31 +637,31 @@ onActivated(async () => {
 
               <!-- Mask thumbnail -->
               <div v-if="maskImage" class="px-4 sm:px-5 pb-3 flex items-center gap-2">
-                <span class="text-xs text-muted-foreground font-medium">{{
+                <span class="text-xs font-medium text-primary-ink">{{
                   t("images.maskLabel")
                 }}</span>
                 <div
-                  class="relative group w-16 h-16 rounded-md overflow-hidden border border-dashed border-foreground/30 bg-background"
+                  class="relative group w-16 h-16 rounded-md overflow-hidden border border-dashed border-primary/40 bg-primary/5"
                 >
                   <img
                     :src="maskImage.base64"
-                    class="w-full h-full object-cover opacity-60"
+                    class="w-full h-full object-cover opacity-70"
                     :alt="maskImage.file.name"
                   />
                   <div
                     class="absolute inset-0 flex items-center justify-center pointer-events-none"
                   >
                     <span
-                      class="text-code-xs text-muted-foreground bg-background/80 px-1.5 py-0.5 rounded"
+                      class="text-code-xs text-primary-ink bg-background/80 px-1.5 py-0.5 rounded"
                     >
-                      MASK
+                      {{ t("images.maskAdded") }}
                     </span>
                   </div>
                   <button
                     type="button"
                     @click.stop="removeMaskImage()"
                     :aria-label="t('images.removeMask')"
-                    class="absolute top-1 right-1 min-w-6 min-h-6 w-6 h-6 rounded-full bg-black/60 flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 active:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity"
+                    class="absolute top-1 right-1 min-w-6 min-h-6 w-6 h-6 rounded-full bg-black/60 flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 active:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                   >
                     <X class="w-3.5 h-3.5 text-white" />
                   </button>
@@ -615,7 +670,7 @@ onActivated(async () => {
 
               <!-- Action Toolbar -->
               <div
-                class="flex items-center flex-wrap gap-1.5 px-3 sm:px-4 py-3 border-t border-border/60 bg-transparent"
+                class="flex items-center flex-wrap gap-1.5 border-t border-border/50 bg-muted/15 px-3 py-2.5 sm:px-4"
               >
                 <Button
                   variant="ghost"
@@ -631,11 +686,8 @@ onActivated(async () => {
                 <Button
                   variant="ghost"
                   size="sm"
-                  class="h-8 gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-                  :class="{
-                    'text-background bg-foreground hover:bg-foreground/90 hover:text-background':
-                      maskImage,
-                  }"
+                  class="h-8 gap-1.5 border border-transparent text-xs text-muted-foreground hover:text-foreground"
+                  :class="maskImage ? SELECTED_CLASS : undefined"
                   @click="maskInputRef?.click()"
                 >
                   <Upload class="w-3.5 h-3.5" />
@@ -656,7 +708,7 @@ onActivated(async () => {
                 <Button
                   size="sm"
                   :disabled="isSubmitDisabled"
-                  class="h-9 px-5 gap-1.5 btn-action"
+                  class="h-9 px-5 gap-1.5"
                   @click="handleSubmit"
                 >
                   <Loader2 v-if="isGenerating" class="w-4 h-4 animate-spin" />
@@ -689,167 +741,190 @@ onActivated(async () => {
                 class="hidden"
                 @change="onMaskInputChange"
               />
-            </div>
+            </section>
 
             <!-- Drag hint -->
             <p
               v-if="!uploadedImages.length && !isDragOverMain"
-              class="text-center text-xs text-muted-foreground mt-2"
+              class="text-center text-xs text-muted-foreground"
             >
               {{ t("images.dragHint") }}
             </p>
-          </div>
-        </div>
 
-        <!-- Results canvas: renders the active run -->
-        <div class="flex-1 overflow-y-auto px-4 sm:px-6 pb-6">
-          <div class="max-w-3xl mx-auto">
-            <EmptyState
-              v-if="!currentRun"
-              :icon="ImageIcon"
-              :text="t('images.noResults')"
-              :show-cta="false"
-              class="py-16"
-            />
+            <!-- Results canvas: renders the active run -->
+            <section class="min-w-0" aria-labelledby="images-results-heading">
+              <h2 id="images-results-heading" class="sr-only">{{ t("images.results") }}</h2>
 
-            <template v-else-if="currentRun">
-              <!-- Run readout: mono telemetry line above the canvas -->
-              <div class="flex items-center justify-between gap-3 mb-4">
-                <div class="flex items-center gap-2 min-w-0 text-data-xs text-muted-foreground">
-                  <span class="shrink-0">
-                    {{
-                      currentRun.mode === "edits" ? "/v1/images/edits" : "/v1/images/generations"
-                    }}
-                  </span>
-                  <span class="hidden sm:inline truncate">{{ currentRun.model }}</span>
-                </div>
-                <div class="flex items-center gap-2 shrink-0 text-data-xs text-muted-foreground">
-                  <span>{{ currentRun.size }}</span>
-                  <span aria-hidden="true" class="text-border">·</span>
-                  <span>n{{ currentRun.n }}</span>
-                  <span aria-hidden="true" class="text-border">·</span>
-                  <span>{{ formatLatency(currentRun.latencyMs) }}</span>
-                  <Tooltip>
-                    <TooltipTrigger as-child>
-                      <button
-                        type="button"
-                        class="ml-1 flex items-center justify-center size-7 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-                        :aria-label="t('playground.inspectRun')"
-                        @click="showInspector = true"
-                      >
-                        <FileJson2 class="w-3.5 h-3.5" />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent>{{ t("playground.inspectRun") }}</TooltipContent>
-                  </Tooltip>
-                </div>
-              </div>
-
-              <!-- In-flight: skeleton frames sized to the expected grid -->
-              <div v-if="currentRun.status === 'streaming'" class="space-y-4">
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div
-                    v-for="i in currentRun.n"
-                    :key="i"
-                    class="aspect-square rounded-md border border-border/60 bg-muted/30 animate-pulse"
-                  />
-                </div>
-                <p class="text-center text-code-xs text-muted-foreground">
-                  {{ currentRun.mode === "edits" ? t("images.editing") : t("images.generating") }}…
-                </p>
-              </div>
-
-              <!-- Held failure: the run freezes on the canvas with its error -->
               <div
-                v-else-if="currentRun.status === 'error'"
-                class="rounded-xl border border-status-error/30 bg-status-error/5 p-4 flex items-start gap-3"
-                role="alert"
+                v-if="!currentRun"
+                class="flight-card flex flex-col items-center justify-center px-6 py-14 text-center"
               >
-                <AlertTriangle class="w-4 h-4 text-status-error shrink-0 mt-0.5" />
-                <div class="space-y-1 min-w-0">
-                  <p class="text-sm font-medium text-status-error">
-                    {{ t("playground.runFailed") }}
-                  </p>
-                  <p class="text-code-xs text-status-error/90 break-words leading-relaxed">
-                    {{ currentRun.errorMessage }}
-                  </p>
+                <div class="icon-container mb-4" aria-hidden="true">
+                  <ImageIcon class="w-6 h-6 text-primary" />
+                </div>
+                <p class="text-sm font-semibold text-foreground">{{ t("images.noResults") }}</p>
+                <p class="mt-1.5 max-w-sm text-xs leading-relaxed text-muted-foreground">
+                  {{ t("images.startGenerating") }}
+                </p>
+                <!-- The settings the next run will use. Each chip carries its
+                     own label: `auto` and `n1` alone were three unlabelled
+                     mono tokens whose meaning depended on remembering the
+                     settings sheet. -->
+                <div class="mt-5 flex flex-wrap items-center justify-center gap-1.5">
+                  <span
+                    v-for="chip in setupChips"
+                    :key="chip.label"
+                    class="inline-flex items-center gap-1.5 rounded border border-border/60 bg-muted/20 px-2 py-0.5 text-[10px]"
+                  >
+                    <span class="font-medium uppercase tracking-wider text-muted-foreground/80">{{
+                      chip.label
+                    }}</span>
+                    <span class="text-data text-foreground">{{ chip.value }}</span>
+                  </span>
                 </div>
               </div>
 
-              <!-- Gallery -->
-              <div v-else class="grid grid-cols-1 sm:grid-cols-2 gap-4 stagger-fast">
+              <template v-else-if="currentRun">
+                <!-- Run readout: mono telemetry line above the canvas -->
+                <div class="flex items-center justify-between gap-3 mb-4">
+                  <div class="flex items-center gap-2 min-w-0 text-data-xs text-muted-foreground">
+                    <span class="shrink-0">
+                      {{
+                        currentRun.mode === "edits" ? "/v1/images/edits" : "/v1/images/generations"
+                      }}
+                    </span>
+                    <span class="hidden sm:inline truncate">{{ currentRun.model }}</span>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0 text-data-xs text-muted-foreground">
+                    <span>{{ currentRun.size }}</span>
+                    <span aria-hidden="true" class="text-border">·</span>
+                    <span>n{{ currentRun.n }}</span>
+                    <span aria-hidden="true" class="text-border">·</span>
+                    <span>{{ formatLatency(currentRun.latencyMs) }}</span>
+                    <Tooltip>
+                      <TooltipTrigger as-child>
+                        <button
+                          type="button"
+                          class="ml-1 flex items-center justify-center size-7 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                          :aria-label="t('playground.inspectRun')"
+                          @click="showInspector = true"
+                        >
+                          <FileJson2 class="w-3.5 h-3.5" />
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent>{{ t("playground.inspectRun") }}</TooltipContent>
+                    </Tooltip>
+                  </div>
+                </div>
+
+                <!-- In-flight: skeleton frames sized to the expected grid -->
+                <div v-if="currentRun.status === 'streaming'" class="space-y-4">
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div
+                      v-for="i in currentRun.n"
+                      :key="i"
+                      class="aspect-square rounded-lg border border-border/60 bg-muted/30 animate-pulse"
+                    />
+                  </div>
+                  <p class="text-center text-code-xs text-muted-foreground">
+                    {{
+                      currentRun.mode === "edits" ? t("images.editing") : t("images.generating")
+                    }}…
+                  </p>
+                </div>
+
+                <!-- Held failure: the run freezes on the canvas with its error -->
                 <div
-                  v-for="(image, index) in currentRun.images"
-                  :key="image.url || image.b64_json || `img-${index}`"
-                  class="group relative rounded-md border border-border/60 overflow-hidden bg-card/75 shadow-xs"
+                  v-else-if="currentRun.status === 'error'"
+                  class="rounded-xl border border-status-error/30 bg-status-error/5 p-4 flex items-start gap-3"
+                  role="alert"
                 >
-                  <img
-                    v-if="safeImageUrl(image.url)"
-                    :src="safeImageUrl(image.url)"
-                    :alt="`Generated image: ${currentRun.prompt}`"
-                    loading="lazy"
-                    class="w-full aspect-square object-cover"
-                  />
-                  <img
-                    v-else-if="image.b64_json"
-                    :src="b64DataUrl(image)"
-                    :alt="`Generated image: ${currentRun.prompt}`"
-                    loading="lazy"
-                    class="w-full aspect-square object-cover"
-                  />
-                  <div
-                    class="hidden sm:flex absolute inset-0 bg-overlay/50 opacity-0 group-hover:opacity-100 transition-opacity items-center justify-center gap-2"
-                  >
-                    <Button
-                      v-if="canOpenInNewTab(image)"
-                      variant="secondary"
-                      size="sm"
-                      class="h-10 px-4"
-                      @click="openInNewTab(image)"
-                    >
-                      {{ t("images.openInNewTab") }}
-                    </Button>
-                    <Button
-                      v-if="image.url || image.b64_json"
-                      variant="secondary"
-                      size="sm"
-                      class="h-10 px-4"
-                      @click="downloadImage(image, index)"
-                    >
-                      {{ t("images.download") }}
-                    </Button>
-                  </div>
-                  <div
-                    v-if="image.url || image.b64_json"
-                    class="flex sm:hidden items-center justify-center gap-2 p-2 border-t border-border bg-muted/50"
-                  >
-                    <Button
-                      v-if="canOpenInNewTab(image)"
-                      variant="secondary"
-                      size="sm"
-                      class="h-10 px-4 flex-1"
-                      @click="openInNewTab(image)"
-                    >
-                      {{ t("images.openInNewTab") }}
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      class="h-10 px-4 flex-1"
-                      @click="downloadImage(image, index)"
-                    >
-                      {{ t("images.download") }}
-                    </Button>
-                  </div>
-                  <div v-if="image.revised_prompt" class="p-2 border-t border-border bg-muted/50">
-                    <p class="text-xs text-muted-foreground line-clamp-2">
-                      <span class="font-medium">{{ t("images.revisedPrompt") }}:</span>
-                      {{ image.revised_prompt }}
+                  <AlertTriangle class="w-4 h-4 text-status-error shrink-0 mt-0.5" />
+                  <div class="space-y-1 min-w-0">
+                    <p class="text-sm font-medium text-status-error">
+                      {{ t("playground.runFailed") }}
+                    </p>
+                    <p class="text-code-xs text-status-error/90 break-words leading-relaxed">
+                      {{ currentRun.errorMessage }}
                     </p>
                   </div>
                 </div>
-              </div>
-            </template>
+
+                <!-- Gallery -->
+                <div v-else class="grid grid-cols-1 sm:grid-cols-2 gap-4 stagger-fast">
+                  <div
+                    v-for="(image, index) in currentRun.images"
+                    :key="image.url || image.b64_json || `img-${index}`"
+                    class="group relative overflow-hidden rounded-lg border border-border/60 bg-card/60 transition-colors hover:border-primary/30"
+                  >
+                    <img
+                      v-if="safeImageUrl(image.url)"
+                      :src="safeImageUrl(image.url)"
+                      :alt="`Generated image: ${currentRun.prompt}`"
+                      loading="lazy"
+                      class="w-full aspect-square object-cover"
+                    />
+                    <img
+                      v-else-if="image.b64_json"
+                      :src="b64DataUrl(image)"
+                      :alt="`Generated image: ${currentRun.prompt}`"
+                      loading="lazy"
+                      class="w-full aspect-square object-cover"
+                    />
+                    <div
+                      class="hidden sm:flex absolute inset-0 bg-overlay/50 opacity-0 group-hover:opacity-100 transition-opacity items-center justify-center gap-2"
+                    >
+                      <Button
+                        v-if="canOpenInNewTab(image)"
+                        variant="secondary"
+                        size="sm"
+                        class="h-10 px-4"
+                        @click="openInNewTab(image)"
+                      >
+                        {{ t("images.openInNewTab") }}
+                      </Button>
+                      <Button
+                        v-if="image.url || image.b64_json"
+                        variant="secondary"
+                        size="sm"
+                        class="h-10 px-4"
+                        @click="downloadImage(image, index)"
+                      >
+                        {{ t("images.download") }}
+                      </Button>
+                    </div>
+                    <div
+                      v-if="image.url || image.b64_json"
+                      class="flex sm:hidden items-center justify-center gap-2 p-2 border-t border-border bg-muted/50"
+                    >
+                      <Button
+                        v-if="canOpenInNewTab(image)"
+                        variant="secondary"
+                        size="sm"
+                        class="h-10 px-4 flex-1"
+                        @click="openInNewTab(image)"
+                      >
+                        {{ t("images.openInNewTab") }}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        class="h-10 px-4 flex-1"
+                        @click="downloadImage(image, index)"
+                      >
+                        {{ t("images.download") }}
+                      </Button>
+                    </div>
+                    <div v-if="image.revised_prompt" class="p-2 border-t border-border bg-muted/50">
+                      <p class="text-xs text-muted-foreground line-clamp-2">
+                        <span class="font-medium">{{ t("images.revisedPrompt") }}:</span>
+                        {{ image.revised_prompt }}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </template>
+            </section>
           </div>
         </div>
       </div>

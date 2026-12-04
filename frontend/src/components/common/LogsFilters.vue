@@ -200,7 +200,7 @@ const statusFilterOptions = [
     label: "logs.filterAll",
     isI18n: true,
     value: "all" as const,
-    activeClass: "bg-primary/10 text-primary border-primary/20",
+    activeClass: "bg-primary/15 text-foreground border-primary/45",
   },
   {
     label: "2xx",
@@ -463,7 +463,7 @@ onUnmounted(() => {
     <!-- Active filters bar -->
     <div
       v-if="activeFilterCount > 0"
-      class="flex items-center justify-between pb-2 border-b border-border/40"
+      class="flex items-center justify-between pb-2 border-b border-border/55"
     >
       <span class="text-xs font-medium text-muted-foreground">
         {{ t("logs.activeFilters", { count: activeFilterCount }) }}
@@ -480,16 +480,16 @@ onUnmounted(() => {
     <!-- Trace chip: set from the detail sheet's trace badge or a deep link -->
     <div
       v-if="hasTraceFilter"
-      class="flex flex-wrap items-center gap-2 pb-2 border-b border-border/40"
+      class="flex flex-wrap items-center gap-2 pb-2 border-b border-border/55"
     >
       <span class="text-xs font-medium text-muted-foreground">{{ t("logs.traceId") }}:</span>
       <span
-        class="inline-flex items-center gap-1.5 h-8 max-w-full rounded-md border border-border/60 bg-muted/40 pl-2.5 pr-1 font-mono text-xs text-foreground"
+        class="inline-flex items-center gap-1.5 h-8 max-w-full rounded-lg border border-border/55 bg-muted/35 pl-2.5 pr-1 font-mono text-xs text-foreground"
       >
         <span class="truncate">{{ filters.trace_id }}</span>
         <button
           type="button"
-          class="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
+          class="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
           :aria-label="t('logs.clearTraceFilter')"
           @click="clearTraceFilter"
         >
@@ -506,7 +506,7 @@ onUnmounted(() => {
         <Input
           id="log-search"
           v-model="searchText"
-          class="w-full min-w-0 h-10 border-border/60"
+          class="w-full min-w-0 h-10 border-border/55"
           :placeholder="t('logs.search')"
           data-log-search
           @keydown="onSearchKeydown"
@@ -529,15 +529,17 @@ onUnmounted(() => {
             v-for="option in statusFilterOptions"
             :key="option.value"
             @click="statusFilter = option.value"
-            class="flex-1 h-10 text-xs font-medium rounded-md transition-colors cursor-pointer border flex items-center justify-center motion-safe:animate-in motion-safe:fade-in duration-200 whitespace-nowrap"
+            class="flex-1 h-10 touch-target max-sm:min-h-11 text-xs font-medium rounded-lg transition-colors cursor-pointer border flex items-center justify-center motion-safe:animate-in motion-safe:fade-in duration-200 whitespace-nowrap focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50"
             :class="[
               statusFilter === option.value
                 ? option.activeClass
-                : 'bg-background border-border/60 text-muted-foreground hover:bg-muted/50 hover:text-foreground',
+                : 'bg-background/60 border-border/55 text-muted-foreground hover:bg-muted/50 hover:text-foreground',
             ]"
             :aria-pressed="statusFilter === option.value"
           >
-            {{ option.isI18n ? t(option.label) : option.label }}
+            <span :class="!option.isI18n && 'font-mono tabular-nums'">{{
+              option.isI18n ? t(option.label) : option.label
+            }}</span>
           </button>
         </div>
       </div>
@@ -553,8 +555,10 @@ onUnmounted(() => {
             <PopoverTrigger as-child>
               <Button
                 variant="outline"
-                class="w-full justify-start text-left font-normal px-3 pr-9 h-10 border-border/60 transition-colors"
-                :class="{ 'border-foreground text-foreground font-medium': hasDateRange }"
+                class="w-full justify-start text-left font-normal px-3 pr-9 h-10 border-border/55 transition-colors"
+                :class="{
+                  'border-primary/45 bg-primary/15 text-foreground font-medium': hasDateRange,
+                }"
                 aria-labelledby="filter-date-range"
               >
                 <CalendarIcon
@@ -569,7 +573,7 @@ onUnmounted(() => {
                 <RangeCalendar
                   v-model="tempDateRange"
                   :number-of-months="windowWidth >= 640 ? 2 : 1"
-                  class="rounded-md border border-border/40"
+                  class="rounded-md border border-border/50"
                 />
                 <div class="flex gap-2">
                   <Button
@@ -599,7 +603,7 @@ onUnmounted(() => {
           <button
             v-if="hasDateRange"
             type="button"
-            class="absolute top-1/2 right-2 flex size-6 -translate-y-1/2 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
+            class="absolute top-1/2 right-2 flex size-6 -translate-y-1/2 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
             :aria-label="t('logs.clearDateRange')"
             @click.stop="clearDateRange"
           >
@@ -615,7 +619,7 @@ onUnmounted(() => {
             t("logs.model")
           }}</label>
           <Select v-model="selectedModel">
-            <SelectTrigger id="filter-model" class="w-full h-10 border-border/60 cursor-pointer">
+            <SelectTrigger id="filter-model" class="w-full h-10 border-border/55 cursor-pointer">
               <SelectValue :placeholder="t('logs.filterAll')" />
             </SelectTrigger>
             <SelectContent>
@@ -631,7 +635,7 @@ onUnmounted(() => {
             t("logs.provider")
           }}</label>
           <Select v-model="selectedProvider">
-            <SelectTrigger id="filter-provider" class="w-full h-10 border-border/60 cursor-pointer">
+            <SelectTrigger id="filter-provider" class="w-full h-10 border-border/55 cursor-pointer">
               <SelectValue :placeholder="t('logs.filterAll')" />
             </SelectTrigger>
             <SelectContent>
@@ -650,7 +654,7 @@ onUnmounted(() => {
             t("logs.apiKeyFilter")
           }}</label>
           <Select v-model="selectedApiKey">
-            <SelectTrigger id="filter-api-key" class="w-full h-10 border-border/60 cursor-pointer">
+            <SelectTrigger id="filter-api-key" class="w-full h-10 border-border/55 cursor-pointer">
               <SelectValue :placeholder="t('logs.filterAll')" />
             </SelectTrigger>
             <SelectContent>
@@ -668,7 +672,15 @@ onUnmounted(() => {
             t("logs.fallbackFilter")
           }}</label>
           <Select v-model="fallbackFilter">
-            <SelectTrigger id="filter-fallback" class="w-full h-10 border-border/60 cursor-pointer">
+            <SelectTrigger
+              id="filter-fallback"
+              class="w-full h-10 cursor-pointer"
+              :class="
+                fallbackFilter !== 'all'
+                  ? 'border-corridor-magenta/45 text-corridor-magenta'
+                  : 'border-border/55'
+              "
+            >
               <SelectValue :placeholder="t('logs.filterAll')" />
             </SelectTrigger>
             <SelectContent>
@@ -690,7 +702,7 @@ onUnmounted(() => {
             id="filter-user"
             v-model="userText"
             :placeholder="t('logs.userFilterPlaceholder')"
-            class="w-full h-10 border-border/60"
+            class="w-full h-10 border-border/55"
           />
         </div>
       </template>

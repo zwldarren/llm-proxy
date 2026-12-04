@@ -13,7 +13,7 @@ const props = defineProps<{
     data-slot="table-container"
     :class="
       cn(
-        'relative w-full overflow-auto rounded-md border border-border bg-card',
+        'relative w-full overflow-auto rounded-md border border-border bg-card @container',
         props.containerClass
       )
     "

@@ -437,7 +437,7 @@ onUnmounted(() => {
 <template>
   <AppLayout layoutMode="full">
     <template #header>
-      <header class="config-header-bar px-4 sm:px-6 py-4">
+      <header class="config-header-bar py-4">
         <PageHeader
           :title="t('consoleAuth.title')"
           :description="t('consoleAuth.description')"
@@ -486,8 +486,10 @@ onUnmounted(() => {
             </AlertDescription>
           </Alert>
 
-          <section class="rounded-xl border border-border/60 bg-card p-5 sm:p-6">
-            <h2 class="font-medium">{{ t("consoleAuth.consoleAccess") }}</h2>
+          <section class="flight-card p-5 sm:p-6">
+            <h2 class="text-base font-semibold tracking-tight">
+              {{ t("consoleAuth.consoleAccess") }}
+            </h2>
             <p class="mt-1 max-w-[65ch] text-xs leading-relaxed text-muted-foreground">
               {{ t("consoleAuth.publicUrlHelp") }}
             </p>
@@ -508,7 +510,7 @@ onUnmounted(() => {
               <p
                 v-if="fieldErrors['public-url']"
                 id="public-url-error"
-                class="text-xs text-destructive"
+                class="text-xs text-status-error"
               >
                 {{ fieldErrors["public-url"] }}
               </p>
@@ -546,8 +548,10 @@ onUnmounted(() => {
             </div>
           </section>
 
-          <section class="rounded-xl border border-border/60 bg-card p-5 sm:p-6">
-            <h2 class="font-medium">{{ t("consoleAuth.emailDelivery") }}</h2>
+          <section class="flight-card p-5 sm:p-6">
+            <h2 class="text-base font-semibold tracking-tight">
+              {{ t("consoleAuth.emailDelivery") }}
+            </h2>
             <p class="mt-1 max-w-[65ch] text-xs leading-relaxed text-muted-foreground">
               {{ t("consoleAuth.emailDeliveryHelp") }}
             </p>
@@ -698,10 +702,10 @@ onUnmounted(() => {
             </div>
           </section>
 
-          <section class="rounded-xl border border-border/60 bg-card p-5 sm:p-6">
+          <section class="flight-card p-5 sm:p-6">
             <div class="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <h2 class="font-medium">{{ t("consoleAuth.oidc") }}</h2>
+                <h2 class="text-base font-semibold tracking-tight">{{ t("consoleAuth.oidc") }}</h2>
                 <p class="mt-1 max-w-[65ch] text-xs text-muted-foreground">
                   {{ t("consoleAuth.oidcHelp") }}
                 </p>
@@ -801,7 +805,7 @@ onUnmounted(() => {
                     <p
                       v-if="fieldErrors[`provider-${index}-id`]"
                       :id="`provider-${index}-id-error`"
-                      class="text-xs text-destructive"
+                      class="text-xs text-status-error"
                     >
                       {{ fieldErrors[`provider-${index}-id`] }}
                     </p>
@@ -832,7 +836,7 @@ onUnmounted(() => {
                     <p
                       v-if="fieldErrors[`provider-${index}-name`]"
                       :id="`provider-${index}-name-error`"
-                      class="text-xs text-destructive"
+                      class="text-xs text-status-error"
                     >
                       {{ fieldErrors[`provider-${index}-name`] }}
                     </p>
@@ -858,7 +862,7 @@ onUnmounted(() => {
                     <p
                       v-if="fieldErrors[`provider-${index}-issuer`]"
                       :id="`provider-${index}-issuer-error`"
-                      class="text-xs text-destructive"
+                      class="text-xs text-status-error"
                     >
                       {{ fieldErrors[`provider-${index}-issuer`] }}
                     </p>
@@ -884,7 +888,7 @@ onUnmounted(() => {
                     <p
                       v-if="fieldErrors[`provider-${index}-client-id`]"
                       :id="`provider-${index}-client-id-error`"
-                      class="text-xs text-destructive"
+                      class="text-xs text-status-error"
                     >
                       {{ fieldErrors[`provider-${index}-client-id`] }}
                     </p>

@@ -351,14 +351,14 @@ onMounted(() => {
 <template>
   <AppLayout layoutMode="full">
     <template #header>
-      <header class="config-header-bar px-4 sm:px-6 py-4">
+      <header class="config-header-bar py-4">
         <PageHeader
           :title="t('mcpServers.title')"
           :description="t('mcpServers.description')"
           :icon="Zap"
         >
           <template #actions>
-            <Button size="sm" @click="openCreateDialog" class="btn-action">
+            <Button size="sm" @click="openCreateDialog">
               <Plus class="w-4 h-4" />
               {{ t("mcpServers.addServer") }}
             </Button>
@@ -368,7 +368,7 @@ onMounted(() => {
     </template>
 
     <!-- Toolbar band (flush) -->
-    <div v-if="servers.length > 0 || isLoading" class="config-toolbar px-4 sm:px-6 py-3">
+    <div v-if="servers.length > 0 || isLoading" class="config-toolbar py-3">
       <FilterBar
         :search-placeholder="t('common.searchPlaceholder')"
         :type-filter-options="serverTypes"
@@ -463,7 +463,7 @@ onMounted(() => {
         <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
           <div class="grid gap-2">
             <Label for="name"
-              >{{ t("mcpServers.name") }} <span class="text-destructive">*</span></Label
+              >{{ t("mcpServers.name") }} <span class="text-status-error">*</span></Label
             >
             <Input
               id="name"
@@ -475,7 +475,7 @@ onMounted(() => {
 
           <div class="grid gap-2">
             <Label for="type"
-              >{{ t("mcpServers.type") }} <span class="text-destructive">*</span></Label
+              >{{ t("mcpServers.type") }} <span class="text-status-error">*</span></Label
             >
             <Select v-model="newServer.type">
               <SelectTrigger id="type">
@@ -497,7 +497,7 @@ onMounted(() => {
           <div v-if="newServer.type === 'stdio'" class="space-y-4">
             <div class="grid gap-2">
               <Label for="command"
-                >{{ t("mcpServers.command") }} <span class="text-destructive">*</span></Label
+                >{{ t("mcpServers.command") }} <span class="text-status-error">*</span></Label
               >
               <Input
                 id="command"
@@ -543,7 +543,7 @@ onMounted(() => {
                 id="env"
                 v-model="envJson"
                 placeholder='{"KEY": "value"}'
-                class="code-textarea min-h-24"
+                class="min-h-24 rounded-lg border-code-border bg-code-bg font-mono text-xs"
               />
               <p class="text-[11px] text-muted-foreground">{{ t("mcpServers.envHelp") }}</p>
               <McpPolicyNotice
@@ -559,7 +559,7 @@ onMounted(() => {
           <div v-if="newServer.type === 'streamableHttp'" class="space-y-4">
             <div class="grid gap-2">
               <Label for="baseurl"
-                >{{ t("mcpServers.baseUrl") }} <span class="text-destructive">*</span></Label
+                >{{ t("mcpServers.baseUrl") }} <span class="text-status-error">*</span></Label
               >
               <Input
                 id="baseurl"

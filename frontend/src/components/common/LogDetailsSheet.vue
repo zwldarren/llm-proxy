@@ -1,6 +1,16 @@
 <script setup lang="ts">
 import { useClipboard } from "@vueuse/core";
-import { Activity, Check, Clock, Copy, Filter, Globe, Shield, Wrench } from "@lucide/vue";
+import {
+  Activity,
+  Check,
+  Clock,
+  Copy,
+  CornerDownRight,
+  Filter,
+  Globe,
+  Shield,
+  Wrench,
+} from "@lucide/vue";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import LogDetailsIO from "@/components/common/LogDetailsIO.vue";
@@ -30,6 +40,15 @@ const isAuditLog = computed(() => props.log?.log_type === "audit");
 const isMcpLog = computed(() => props.log?.log_type === "mcp");
 const isWebSearchLog = computed(() => props.log?.log_type === "web_search");
 const isToolLog = computed(() => isMcpLog.value || isWebSearchLog.value);
+
+// Provider handoffs are the magenta corridor. The dedicated column survives
+// metadata scrubbing; legacy rows only carry the attempt list.
+const fallbackCount = computed(() => {
+  const log = props.log;
+  if (!log) return 0;
+  const attempts = log.log_metadata?.fallback_attempts;
+  return log.fallback_count ?? (Array.isArray(attempts) ? attempts.length : 0);
+});
 
 const copyId = async () => {
   if (!props.log?.request_id) return;
@@ -84,7 +103,7 @@ const handleOpenAutoFocus = (event: Event) => {
                 <h2 ref="titleRef" tabindex="-1">
                   <span>{{ t("logs.viewDetails") }}</span>
                   <span
-                    class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider bg-muted/70 px-2 py-0.5 rounded-full border border-border/40"
+                    class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider bg-muted/50 px-2 py-0.5 rounded-full border border-border/45"
                   >
                     {{
                       isAuditLog
@@ -109,17 +128,19 @@ const handleOpenAutoFocus = (event: Event) => {
 
           <!-- Request ID and HTTP status -->
           <div class="flex flex-wrap items-center gap-2">
-            <span class="text-xs text-muted-foreground font-medium shrink-0">ID:</span>
+            <span class="text-xs text-muted-foreground font-medium shrink-0"
+              >{{ t("logs.requestId") }}:</span
+            >
             <Badge
               variant="outline"
-              class="font-mono text-xs bg-background text-muted-foreground py-1 sm:py-0.5 px-2.5 flex items-center gap-2 hover:border-muted-foreground/30 transition-colors border-border/70 min-h-8 sm:min-h-0 truncate max-w-full"
+              class="font-mono text-xs bg-muted/35 text-muted-foreground py-1 sm:py-0.5 px-2.5 flex items-center gap-2 hover:border-muted-foreground/30 transition-colors border-border/55 min-h-8 sm:min-h-0 truncate max-w-full"
             >
               <span class="truncate">{{ log?.request_id }}</span>
               <Tooltip>
                 <TooltipTrigger as-child>
                   <button
                     @click="copyId"
-                    class="hover:text-foreground transition-colors cursor-pointer shrink-0 flex items-center justify-center min-h-8 min-w-8 sm:min-h-6 sm:min-w-6 p-1 sm:p-1"
+                    class="hover:text-foreground transition-colors cursor-pointer shrink-0 flex items-center justify-center min-h-8 min-w-8 sm:min-h-6 sm:min-w-6 p-1 sm:p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
                     :aria-label="
                       copiedId
                         ? `${t('logs.requestId')}: ${t('common.copied')}`
@@ -140,7 +161,7 @@ const handleOpenAutoFocus = (event: Event) => {
             <Badge
               v-if="log?.trace_id"
               variant="outline"
-              class="font-mono text-xs bg-background text-muted-foreground py-1 sm:py-0.5 px-2.5 flex items-center gap-2 hover:border-muted-foreground/30 transition-colors border-border/70 min-h-8 sm:min-h-0 truncate max-w-full"
+              class="font-mono text-xs bg-muted/35 text-muted-foreground py-1 sm:py-0.5 px-2.5 flex items-center gap-2 hover:border-muted-foreground/30 transition-colors border-border/55 min-h-8 sm:min-h-0 truncate max-w-full"
             >
               <span class="text-muted-foreground/70 shrink-0">{{ t("logs.traceId") }}:</span>
               <span class="truncate">{{ log.trace_id }}</span>
@@ -148,7 +169,7 @@ const handleOpenAutoFocus = (event: Event) => {
                 <TooltipTrigger as-child>
                   <button
                     @click="copyTraceId"
-                    class="hover:text-foreground transition-colors cursor-pointer shrink-0 flex items-center justify-center min-h-8 min-w-8 sm:min-h-6 sm:min-w-6 p-1 sm:p-1"
+                    class="hover:text-foreground transition-colors cursor-pointer shrink-0 flex items-center justify-center min-h-8 min-w-8 sm:min-h-6 sm:min-w-6 p-1 sm:p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
                     :aria-label="
                       copiedTraceId
                         ? `${t('logs.traceId')}: ${t('common.copied')}`
@@ -167,7 +188,7 @@ const handleOpenAutoFocus = (event: Event) => {
                 <TooltipTrigger as-child>
                   <button
                     @click="applyTraceFilter"
-                    class="hover:text-foreground transition-colors cursor-pointer shrink-0 flex items-center justify-center min-h-8 min-w-8 sm:min-h-6 sm:min-w-6 p-1 sm:p-1"
+                    class="hover:text-foreground transition-colors cursor-pointer shrink-0 flex items-center justify-center min-h-8 min-w-8 sm:min-h-6 sm:min-w-6 p-1 sm:p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
                     :aria-label="t('logs.filterByTrace')"
                   >
                     <Filter class="w-3.5 h-3.5" />
@@ -189,6 +210,17 @@ const handleOpenAutoFocus = (event: Event) => {
               ]"
             >
               HTTP {{ log.status_code }}
+            </Badge>
+
+            <!-- Provider handoff: the one functional magenta signal in the sheet. -->
+            <Badge
+              v-if="fallbackCount > 0"
+              class="text-xs font-semibold py-0.5 px-2.5 border bg-corridor-magenta/12 border-corridor-magenta/30 text-corridor-magenta"
+              :title="t('logs.fallbackAttempts')"
+            >
+              <CornerDownRight class="size-3 me-1" aria-hidden="true" />
+              {{ t("logs.fallbackFilter") }}
+              <span class="font-mono tabular-nums">{{ fallbackCount }}</span>
             </Badge>
           </div>
         </div>

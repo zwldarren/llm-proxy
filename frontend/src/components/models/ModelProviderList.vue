@@ -34,7 +34,7 @@ const visibleProviders = computed(() => props.providers.slice(0, 3));
           <TooltipTrigger as-child>
             <button
               type="button"
-              class="rounded-sm transition-colors hover:text-foreground hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+              class="rounded-sm transition-colors hover:text-foreground hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
               :aria-label="t('models.filterByProvider') + ': ' + p.provider_name"
               @click.stop="emit('filter', p.provider_name)"
             >

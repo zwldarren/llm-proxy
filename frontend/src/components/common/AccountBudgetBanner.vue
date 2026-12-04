@@ -32,7 +32,7 @@ const { isBudgetExceeded, budgetRatio, budgetPeriodLabel, spendTitle, barClass }
     v-if="budget.budget_usd !== null"
     class="flex items-center gap-3 rounded-lg border px-4 py-3"
     :class="
-      isBudgetExceeded ? 'border-destructive/50 bg-destructive/5' : 'border-border/60 bg-muted/20'
+      isBudgetExceeded ? 'border-status-error/50 bg-status-error/5' : 'border-border/60 bg-muted/20'
     "
     :title="t('apiKeys.accountBudgetHelp')"
   >
@@ -41,7 +41,7 @@ const { isBudgetExceeded, budgetRatio, budgetPeriodLabel, spendTitle, barClass }
       <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <span class="text-xs font-medium">{{ t("apiKeys.accountBudget") }}</span>
         <span class="text-data text-muted-foreground" :title="spendTitle">
-          <span :class="{ 'text-destructive font-medium': isBudgetExceeded }">
+          <span :class="{ 'text-status-error font-medium': isBudgetExceeded }">
             {{ formatBudgetAmount(budget.period_spend_usd, locale) }}
           </span>
           / {{ formatBudgetAmount(budget.budget_usd, locale) }}

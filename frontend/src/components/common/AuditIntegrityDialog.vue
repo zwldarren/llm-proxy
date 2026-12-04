@@ -140,7 +140,7 @@ const errorType = (e: AuditIntegrityError): "warning" | "error" => {
                     >
                       {{ t("logs.audit.integritySequence") }}
                     </span>
-                    <span class="font-mono text-xs font-bold text-foreground">
+                    <span class="font-mono text-xs font-semibold text-foreground">
                       #{{ e.sequence ?? "—" }}
                     </span>
                   </div>

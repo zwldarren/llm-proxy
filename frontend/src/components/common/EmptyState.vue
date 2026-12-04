@@ -58,7 +58,7 @@ const sizeClasses = {
   >
     <div
       :class="[
-        'icon-container mb-4 rounded-lg bg-muted border border-border',
+        'icon-container mb-4 rounded-xl border border-primary/20 bg-primary/10',
         iconSize === 'lg' ? 'p-3' : iconSize === 'md' ? 'p-2.5' : 'p-2',
       ]"
       aria-hidden="true"
@@ -77,7 +77,7 @@ const sizeClasses = {
         <RefreshCw class="w-4 h-4" />
         {{ t("common.refresh") }}
       </Button>
-      <Button v-if="showCta && ctaText" variant="secondary" @click="emit('click')">
+      <Button v-if="showCta && ctaText" variant="default" size="sm" @click="emit('click')">
         <component :is="ctaIcon ?? Plus" class="w-4 h-4" />
         {{ ctaText }}
       </Button>

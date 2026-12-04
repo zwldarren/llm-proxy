@@ -35,6 +35,7 @@ import { toast } from "vue-sonner";
 import { useRequestSequence } from "@/composables/useRequestSequence";
 import { useAuthStore } from "@/stores/auth";
 import EmptyState from "@/components/common/EmptyState.vue";
+import FilterPill from "@/components/common/FilterPill.vue";
 import AppLayout from "@/components/layout/AppLayout.vue";
 import LogListItem from "@/components/common/LogListItem.vue";
 import PaginationBar from "@/components/common/PaginationBar.vue";
@@ -708,6 +709,13 @@ const goToPage = (page: number) => {
 const getProviderModelName = (log: LogListItemType): string | null =>
   (log.log_metadata?.provider_model_name as string | undefined) || null;
 
+// The dedicated column survives metadata scrubbing; legacy rows only carry the
+// attempt list. Used by the table's magenta corridor marker.
+const getFallbackCount = (log: LogListItemType): number => {
+  const attempts = log.log_metadata?.fallback_attempts;
+  return log.fallback_count ?? (Array.isArray(attempts) ? attempts.length : 0);
+};
+
 // --- Smart-routing feedback ---------------------------------------------
 
 // Recorded feedback signals keyed by request_id. Rows resolved by smart
@@ -818,9 +826,30 @@ const getTimingTooltip = (log: LogListItemType): string => {
   return `${t("logs.duration")}: ${formatDurationOrFailed(log, duration)}`;
 };
 
-// TabsTrigger class for tab navigation - extracted to avoid repetition
+// TabsTrigger class for tab navigation - Flight-Plate cobalt active indicator
 const tabTriggerClass =
-  "relative h-10 rounded-none border-b border-border/30 bg-transparent px-1 pb-3 pt-2 text-xs font-medium text-muted-foreground shadow-none transition-colors data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none dark:data-[state=active]:text-foreground gap-1.5";
+  "relative h-10 rounded-none border-b-2 border-transparent bg-transparent px-1 pb-3 pt-2 text-xs font-medium text-muted-foreground shadow-none transition-colors hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none dark:data-[state=active]:text-foreground gap-1.5";
+
+// One-click incident triage pills for the proxy log tab
+const isErrorsQuickFilterActive = computed(
+  () => filters.status_code_from === 400 && filters.status_code_to === 599
+);
+const isFallbackQuickFilterActive = computed(() => filters.had_fallback === true);
+
+const toggleErrorsQuickFilter = () => {
+  if (isErrorsQuickFilterActive.value) {
+    filters.status_code_from = undefined;
+    filters.status_code_to = undefined;
+  } else {
+    filters.status_code = undefined;
+    filters.status_code_from = 400;
+    filters.status_code_to = 599;
+  }
+};
+
+const toggleFallbackQuickFilter = () => {
+  filters.had_fallback = isFallbackQuickFilterActive.value ? undefined : true;
+};
 
 // MCP helpers
 const getMcpOperation = (log: LogListItemType): string =>
@@ -849,7 +878,7 @@ const auditListAction = (log: LogListItemType): string =>
 <template>
   <AppLayout layoutMode="full">
     <template #header>
-      <header class="config-header-bar flex flex-col pt-4 px-4 sm:px-6">
+      <header class="config-header-bar flex flex-col pt-4">
         <div class="flex items-center justify-between w-full pb-3">
           <div class="flex items-center gap-3 min-w-0">
             <div class="icon-container icon-container-sm shrink-0 text-primary">
@@ -931,17 +960,41 @@ const auditListAction = (log: LogListItemType): string =>
           </div>
         </div>
 
-        <!-- Inline Navigation Tabs aligned with the bottom border of the header -->
+        <!-- Compact phone triage row: the one-click incident filters stay
+             reachable below md instead of vanishing with the desktop cluster.
+             It scrolls, so 200% text and narrow phones keep both pills. -->
         <div
-          class="relative -mb-[1px]"
+          v-if="activeTab === 'proxy'"
+          class="flex md:hidden items-center gap-1.5 pb-2 overflow-x-auto scrollbar-none -mx-1 px-1"
+        >
+          <FilterPill
+            :icon="AlertTriangle"
+            label="4xx/5xx"
+            tone="error"
+            mono
+            :active="isErrorsQuickFilterActive"
+            @click="toggleErrorsQuickFilter"
+          />
+          <FilterPill
+            :icon="CornerDownRight"
+            :label="t('logs.fallbackFilter')"
+            tone="corridor"
+            :active="isFallbackQuickFilterActive"
+            @click="toggleFallbackQuickFilter"
+          />
+        </div>
+
+        <!-- Inline Navigation Tabs + One-click Incident Triage Pills -->
+        <div
+          class="relative -mb-[1px] flex items-center justify-between gap-3"
           :class="{
             'tab-strip-fade-left': tabStripHasLeft,
             'tab-strip-fade-right': tabStripHasRight,
           }"
         >
-          <div ref="tabStripEl" class="flex items-center overflow-x-auto scrollbar-none">
+          <div ref="tabStripEl" class="flex items-center overflow-x-auto scrollbar-none min-w-0">
             <Tabs v-model="activeTab" class="w-auto">
-              <TabsList class="h-10 p-0 bg-transparent flex gap-6 rounded-none border-b-0">
+              <TabsList class="h-10 p-0 bg-transparent flex gap-6 rounded-none border-0">
                 <TabsTrigger value="proxy" :class="tabTriggerClass">
                   <Activity class="w-3.5 h-3.5" />
                   <span>{{ t("nav.proxyLogs") }}</span>
@@ -965,6 +1018,28 @@ const auditListAction = (log: LogListItemType): string =>
               </TabsList>
             </Tabs>
           </div>
+
+          <!-- 1-click incident triage pills (proxy tab only) -->
+          <div
+            v-if="activeTab === 'proxy'"
+            class="hidden md:flex items-center gap-1.5 pb-1.5 shrink-0"
+          >
+            <FilterPill
+              :icon="AlertTriangle"
+              label="4xx/5xx"
+              tone="error"
+              mono
+              :active="isErrorsQuickFilterActive"
+              @click="toggleErrorsQuickFilter"
+            />
+            <FilterPill
+              :icon="CornerDownRight"
+              :label="t('logs.fallbackFilter')"
+              tone="corridor"
+              :active="isFallbackQuickFilterActive"
+              @click="toggleFallbackQuickFilter"
+            />
+          </div>
         </div>
       </header>
     </template>
@@ -973,7 +1048,7 @@ const auditListAction = (log: LogListItemType): string =>
       <!-- Collapsible Advanced Filters panel -->
       <div
         v-if="showFilters"
-        class="flex-none border-b border-border/60 bg-muted/15 px-4 sm:px-6 py-4 animate-in slide-in-from-top-2 duration-200"
+        class="flex-none border-b border-border/55 bg-muted/10 px-4 sm:px-6 py-4 animate-in slide-in-from-top-2 duration-200"
       >
         <LogsFilters
           ref="logsFiltersRef"
@@ -1023,8 +1098,11 @@ const auditListAction = (log: LogListItemType): string =>
           role="alert"
           class="flex flex-1 flex-col items-center justify-center px-4 text-center animate-fade-in"
         >
-          <div class="mb-4 rounded-lg border border-border bg-muted p-2.5" aria-hidden="true">
-            <AlertTriangle class="w-6 h-6 text-destructive" />
+          <div
+            class="mb-4 rounded-lg border border-status-error/25 bg-status-error/10 p-2.5"
+            aria-hidden="true"
+          >
+            <AlertTriangle class="w-6 h-6 text-status-error" />
           </div>
           <p class="text-muted-foreground max-w-md">{{ t("logs.loadFailed") }}</p>
           <Button variant="outline" class="mt-4" @click="manualRefresh">
@@ -1072,18 +1150,18 @@ const auditListAction = (log: LogListItemType): string =>
                     t("logs.apiKey")
                   }}</TableHead>
                   <TableHead class="text-xs">{{ t("logs.model") }}</TableHead>
-                  <TableHead class="text-xs hidden @min-[640px]:table-cell">{{
+                  <TableHead class="text-xs hidden @min-[1180px]:table-cell">{{
                     t("logs.provider")
                   }}</TableHead>
                   <TableHead>{{ t("logs.status") }}</TableHead>
-                  <TableHead class="table-cell-mono hidden @min-[768px]:table-cell">{{
+                  <TableHead class="hidden @min-[1180px]:table-cell">{{
                     t("logs.ttft")
                   }}</TableHead>
-                  <TableHead class="table-cell-mono">{{ t("logs.duration") }}</TableHead>
-                  <TableHead class="table-cell-mono text-right hidden @min-[640px]:table-cell">{{
+                  <TableHead>{{ t("logs.duration") }}</TableHead>
+                  <TableHead class="text-right hidden @min-[640px]:table-cell">{{
                     t("logs.tokens")
                   }}</TableHead>
-                  <TableHead class="table-cell-mono text-right hidden @min-[768px]:table-cell">{{
+                  <TableHead class="text-right hidden @min-[768px]:table-cell">{{
                     t("logs.cost")
                   }}</TableHead>
                   <TableHead class="w-24 text-right">{{ t("common.actions") }}</TableHead>
@@ -1146,7 +1224,7 @@ const auditListAction = (log: LogListItemType): string =>
                       </div>
                     </div>
                   </TableCell>
-                  <TableCell class="text-xs hidden @min-[640px]:table-cell">
+                  <TableCell class="text-xs hidden @min-[1180px]:table-cell">
                     <div class="flex items-center gap-1.5">
                       <BrandMark
                         v-if="log.provider"
@@ -1162,12 +1240,26 @@ const auditListAction = (log: LogListItemType): string =>
                     </div>
                   </TableCell>
                   <TableCell>
-                    <StatusBadge variant="status" :status="getStatusType(log.status_code)" mono>
-                      {{ log.status_code }}
-                    </StatusBadge>
+                    <div class="flex items-center gap-1.5">
+                      <StatusBadge variant="status" :status="getStatusType(log.status_code)" mono>
+                        {{ log.status_code }}
+                      </StatusBadge>
+                      <!-- Provider handoff: magenta is the functional corridor
+                           signal, never decoration. Same-provider retries stay
+                           amber in the detail timeline. -->
+                      <span
+                        v-if="getFallbackCount(log) > 0"
+                        class="inline-flex items-center gap-0.5 rounded border border-corridor-magenta/30 bg-corridor-magenta/12 px-1 py-px font-mono text-[10px] font-medium text-corridor-magenta"
+                        :title="t('logs.fallbackAttempts')"
+                        :aria-label="`${t('logs.fallbackAttempts')}: ${getFallbackCount(log)}`"
+                      >
+                        <CornerDownRight class="size-2.5" aria-hidden="true" />
+                        {{ getFallbackCount(log) }}
+                      </span>
+                    </div>
                   </TableCell>
                   <TableCellCode
-                    class="hidden @min-[768px]:table-cell"
+                    class="hidden @min-[1180px]:table-cell"
                     :title="getTimingTooltip(log)"
                   >
                     {{ formatTTFT(log) }}
@@ -1277,12 +1369,11 @@ const auditListAction = (log: LogListItemType): string =>
                   <TableHead class="text-xs hidden @min-[1024px]:table-cell">{{
                     t("logs.ipAddress")
                   }}</TableHead>
-                  <TableHead
-                    class="table-cell-mono truncate max-w-60 hidden @min-[768px]:table-cell"
-                    >{{ t("logs.resource") }}</TableHead
-                  >
+                  <TableHead class="truncate max-w-60 hidden @min-[768px]:table-cell">{{
+                    t("logs.resource")
+                  }}</TableHead>
                   <TableHead>{{ t("logs.result") }}</TableHead>
-                  <TableHead class="table-cell-mono hidden @min-[768px]:table-cell">{{
+                  <TableHead class="hidden @min-[768px]:table-cell">{{
                     t("logs.latency")
                   }}</TableHead>
                   <TableHead class="w-16 text-right">{{ t("common.actions") }}</TableHead>
@@ -1367,11 +1458,11 @@ const auditListAction = (log: LogListItemType): string =>
                   <TableHead class="text-xs hidden @min-[640px]:table-cell">{{
                     t("logs.mcpOperation")
                   }}</TableHead>
-                  <TableHead class="table-cell-mono hidden @min-[768px]:table-cell">{{
+                  <TableHead class="hidden @min-[768px]:table-cell">{{
                     t("logs.mcpResource")
                   }}</TableHead>
                   <TableHead>{{ t("logs.status") }}</TableHead>
-                  <TableHead class="table-cell-mono hidden @min-[768px]:table-cell">{{
+                  <TableHead class="hidden @min-[768px]:table-cell">{{
                     t("logs.duration")
                   }}</TableHead>
                   <TableHead class="w-16 text-right">{{ t("common.actions") }}</TableHead>
@@ -1442,11 +1533,11 @@ const auditListAction = (log: LogListItemType): string =>
                   <TableHead class="text-xs hidden @min-[640px]:table-cell">{{
                     t("logs.webSearchProvider")
                   }}</TableHead>
-                  <TableHead class="table-cell-mono hidden @min-[768px]:table-cell">{{
+                  <TableHead class="hidden @min-[768px]:table-cell">{{
                     t("logs.webSearchCount")
                   }}</TableHead>
                   <TableHead>{{ t("logs.status") }}</TableHead>
-                  <TableHead class="table-cell-mono hidden @min-[768px]:table-cell">{{
+                  <TableHead class="hidden @min-[768px]:table-cell">{{
                     t("logs.duration")
                   }}</TableHead>
                   <TableHead class="w-16 text-right">{{ t("common.actions") }}</TableHead>
@@ -1530,7 +1621,7 @@ const auditListAction = (log: LogListItemType): string =>
       <!-- Fixed Footer with Pagination -->
       <footer
         v-if="totalLogs > 0"
-        class="min-h-14 flex-none border-t border-border/60 bg-muted/15 px-4 sm:px-6 flex items-center justify-between z-10"
+        class="min-h-14 flex-none border-t border-border/65 bg-card/40 backdrop-blur-sm px-4 sm:px-6 flex items-center justify-between z-10"
       >
         <PaginationBar
           :current-page="currentPage"

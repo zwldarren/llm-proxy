@@ -20,8 +20,8 @@ const { t } = useI18n();
         class="inline-flex items-center rounded-full border px-1.5 py-px text-[10px] font-medium lowercase shrink-0"
         :class="
           status === 'deprecated'
-            ? 'border-status-error/30 bg-status-error/10 text-status-error'
-            : 'border-status-warning/30 bg-status-warning/10 text-status-warning'
+            ? 'border-status-error/30 bg-status-error/15 text-status-error'
+            : 'border-status-warning/30 bg-status-warning/15 text-status-warning'
         "
       >
         {{ t(`models.lifecycle${status === "deprecated" ? "Deprecated" : "Beta"}`) }}

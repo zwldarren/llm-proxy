@@ -84,7 +84,7 @@ async function usePasskey() {
             :aria-describedby="error ? 'step-up-error' : undefined"
           />
         </div>
-        <p v-if="error" id="step-up-error" role="alert" class="text-xs text-destructive">
+        <p v-if="error" id="step-up-error" role="alert" class="text-xs text-status-error">
           {{ error }}
         </p>
         <DialogFooter>

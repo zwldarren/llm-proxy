@@ -49,7 +49,7 @@ const delegatedProps = reactiveOmit(
 const forwarded = useForwardPropsEmits(delegatedProps, emits);
 
 const BASE_CLASS =
-  "fixed grid w-full border border-border/60 bg-card text-card-foreground duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95";
+  "fixed grid w-full border border-border/60 bg-card text-card-foreground shadow-overlay duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95";
 
 const VARIANTS = {
   modal: "top-[50%] left-[50%] max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%]",

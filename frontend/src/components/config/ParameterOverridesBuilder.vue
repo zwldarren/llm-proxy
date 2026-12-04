@@ -247,7 +247,7 @@ const getSimpleValueDisplay = (value: unknown): string => {
     <div v-else class="space-y-2">
       <Textarea
         v-model="jsonValue"
-        class="code-textarea min-h-32 text-xs font-mono"
+        class="min-h-32 rounded-lg border-code-border bg-code-bg text-xs font-mono"
         :class="{ 'border-destructive': jsonError }"
         rows="8"
         :aria-invalid="jsonError ? 'true' : undefined"
@@ -259,7 +259,7 @@ const getSimpleValueDisplay = (value: unknown): string => {
         v-if="jsonError"
         id="parameter-overrides-json-error"
         role="alert"
-        class="text-[11px] text-destructive"
+        class="text-[11px] text-status-error"
       >
         {{ jsonError }}
       </p>

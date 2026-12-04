@@ -4,7 +4,7 @@ import { Calendar as CalendarIcon, Clock, X } from "@lucide/vue";
 import { computed, nextTick, ref } from "vue";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
-import { Input } from "@/components/ui/input";
+import { TimeInput } from "@/components/ui/time-input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 interface Props {
@@ -74,7 +74,7 @@ const calendarValue = computed<CalendarDate | undefined>({
   },
 });
 
-const timeValue = computed<string>({
+const timeValue = computed<string | null>({
   get: () => {
     const d = localDate.value;
     return d ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : "";
@@ -88,8 +88,8 @@ const timeValue = computed<string>({
     }
     const [hours, minutes] = value.split(":").map(Number);
     if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return;
-    // type="time" normally constrains input, but guard the range explicitly
-    // so out-of-range values cannot make new Date() silently roll over into
+    // TimeInput normalizes valid clocks, but guard the range explicitly so
+    // out-of-range values cannot make new Date() silently roll over into
     // the next hour/day.
     if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return;
     const base = localDate.value ?? new Date();
@@ -128,7 +128,7 @@ const clear = () => {
         <Button
           ref="triggerRef"
           variant="outline"
-          class="w-full justify-start text-left font-normal px-3 pr-9 [@media(any-pointer:coarse)]:pr-12"
+          class="w-full justify-start text-left font-normal px-3 pr-9 [@media(pointer:coarse)]:pr-12"
           :class="{ 'text-muted-foreground': !displayText }"
           :disabled="disabled"
         >
@@ -140,10 +140,9 @@ const clear = () => {
         <Calendar v-model="calendarValue" :min-value="minDate" />
         <div class="flex items-center gap-2 border-t border-border/60 px-3 py-2">
           <Clock class="h-4 w-4 shrink-0 text-muted-foreground/80" aria-hidden="true" />
-          <Input
+          <TimeInput
             v-model="timeValue"
-            type="time"
-            class="h-8 font-mono text-xs"
+            class="h-8 text-xs"
             :aria-label="timeLabel"
             :disabled="!localDate"
           />
@@ -157,7 +156,7 @@ const clear = () => {
     <button
       v-if="displayText && !disabled"
       type="button"
-      class="absolute top-1/2 right-2 flex size-6 -translate-y-1/2 items-center justify-center rounded text-muted-foreground transition-colors touch-target touch-target-square hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
+      class="absolute top-1/2 right-2 flex size-6 -translate-y-1/2 items-center justify-center rounded text-muted-foreground transition-colors touch-target touch-target-square hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
       :aria-label="clearLabel"
       @click.stop="clear"
     >

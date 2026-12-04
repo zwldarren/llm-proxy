@@ -84,7 +84,7 @@ const { isBudgetExceeded, budgetRatio, spendTitle, barClass } = useBudgetDisplay
       <div class="flex-1 min-w-0">
         <button
           type="button"
-          class="text-sm font-medium text-foreground truncate hover:underline underline-offset-4 cursor-pointer block max-w-full text-left"
+          class="text-sm font-medium text-foreground truncate hover:underline underline-offset-4 cursor-pointer block max-w-full text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
           :title="t('apiKeys.viewUsage')"
           @click.stop="emit('viewUsage')"
         >
@@ -191,7 +191,7 @@ const { isBudgetExceeded, budgetRatio, spendTitle, barClass } = useBudgetDisplay
           </span>
           <span
             class="text-data text-xs whitespace-nowrap"
-            :class="isBudgetExceeded ? 'text-destructive font-medium' : 'text-muted-foreground'"
+            :class="isBudgetExceeded ? 'text-status-error font-medium' : 'text-muted-foreground'"
           >
             {{ spendLabel }}
           </span>
@@ -259,7 +259,7 @@ const { isBudgetExceeded, budgetRatio, spendTitle, barClass } = useBudgetDisplay
         <Button
           variant="ghost"
           size="icon"
-          class="h-9 w-9 text-destructive hover:text-destructive hover:bg-destructive/10"
+          class="h-9 w-9 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
           :disabled="isLoading"
           :aria-label="t('common.deleteNamed', { name: apiKey.name })"
           @click.stop="emit('delete')"
@@ -278,7 +278,7 @@ const { isBudgetExceeded, budgetRatio, spendTitle, barClass } = useBudgetDisplay
         </dt>
         <dd
           class="text-data text-xs whitespace-nowrap"
-          :class="isBudgetExceeded ? 'text-destructive font-medium' : 'text-muted-foreground'"
+          :class="isBudgetExceeded ? 'text-status-error font-medium' : 'text-muted-foreground'"
         >
           {{ spendLabel }}
         </dd>

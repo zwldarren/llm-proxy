@@ -166,7 +166,7 @@ function formatCooldown(key: string): string {
               variant="outline"
               size="sm"
               :disabled="resetting || !hasOpenCircuits"
-              class="h-7 text-xs text-destructive hover:text-destructive"
+              class="h-7 text-xs text-destructive-ink hover:text-destructive-ink"
               @click="emit('resetAll')"
             >
               <RotateCcw :class="{ 'animate-spin': resetting }" class="size-3 mr-1" />
@@ -205,7 +205,7 @@ function formatCooldown(key: string): string {
                   </div>
                   <div class="text-xs text-muted-foreground mt-0.5">
                     {{ t("circuitBreaker.failures") }}: {{ circuit.failure_count }}
-                    <span v-if="circuit.state === 'open'" class="ml-2 font-mono text-destructive">
+                    <span v-if="circuit.state === 'open'" class="ml-2 font-mono text-status-error">
                       ({{ t("circuitBreaker.cooldownRemaining") }}:
                       {{ formatCooldown(circuit.key) }})
                     </span>

@@ -53,7 +53,7 @@ const { isEnabled, showCapabilities } = useMcpServerRow(
       </div>
       <p
         v-if="status?.error_message"
-        class="text-[11px] text-destructive/80 line-clamp-1 mt-0.5"
+        class="text-[11px] text-status-error line-clamp-1 mt-0.5"
         :title="status.error_message"
       >
         {{ status.error_message }}
@@ -65,8 +65,12 @@ const { isEnabled, showCapabilities } = useMcpServerRow(
       <McpTypeBadge :server="server" />
     </TableCell>
 
-    <!-- Endpoint (proxy URL or command) -->
-    <TableCell class="w-64 overflow-hidden">
+    <!-- Endpoint (proxy URL or command). Capped rather than `w-64`: the
+         unbounded column was the widest thing in the table and pushed the
+         whole row past a 1280px console, so every row scrolled sideways for
+         one long URL. The URL truncates with its full value in the tooltip,
+         which is how it already behaved. -->
+    <TableCell class="max-w-64 overflow-hidden">
       <McpEndpoint
         :server="server"
         :status="status"
@@ -110,9 +114,7 @@ const { isEnabled, showCapabilities } = useMcpServerRow(
 
     <!-- Actions -->
     <TableCell class="w-24 text-right">
-      <div
-        class="flex items-center justify-end gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity"
-      >
+      <div class="flex items-center justify-end gap-1">
         <McpRowActions
           :name="server.name"
           :is-loading="isLoading"

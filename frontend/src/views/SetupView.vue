@@ -6,7 +6,6 @@ import { Loader2 } from "@lucide/vue";
 import AuthShell from "@/components/common/AuthShell.vue";
 import AuthStatusAlert from "@/components/common/AuthStatusAlert.vue";
 import PasswordInput from "@/components/common/PasswordInput.vue";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -110,14 +109,10 @@ const handleSetup = async () => {
     :title="authStore.setupStatusError ? t('auth.setupStatusTitle') : t('auth.setupTitle')"
     :description="authStore.setupStatusError ? '' : t('auth.setupDescription')"
   >
-    <div
-      v-if="authStore.setupStatusError"
-      class="flex flex-col items-center gap-4 text-center"
-      role="alert"
-    >
-      <Alert variant="destructive">
-        <AlertDescription>{{ t("auth.setupStatusFailed") }}</AlertDescription>
-      </Alert>
+    <div v-if="authStore.setupStatusError" class="flex flex-col items-center gap-4 text-center">
+      <AuthStatusAlert tone="error" class="text-left">
+        {{ t("auth.setupStatusFailed") }}
+      </AuthStatusAlert>
       <Button variant="outline" :disabled="retryingStatus" @click="retryStatus">
         <Loader2 v-if="retryingStatus" class="size-4 animate-spin" />
         {{ t("common.retry") }}
@@ -163,7 +158,7 @@ const handleSetup = async () => {
           id="username-error"
           :role="username ? 'alert' : undefined"
           class="mt-1 text-xs"
-          :class="username ? 'text-destructive' : 'text-muted-foreground'"
+          :class="username ? 'text-status-error' : 'text-muted-foreground'"
         >
           {{ username ? usernameError : t("profile.usernameFormatHint") }}
         </p>
@@ -190,7 +185,7 @@ const handleSetup = async () => {
           v-if="passwordError"
           id="password-error"
           role="alert"
-          class="mt-1 text-xs text-destructive"
+          class="mt-1 text-xs text-status-error"
         >
           {{ passwordError }}
         </p>
@@ -219,7 +214,7 @@ const handleSetup = async () => {
           v-if="confirmPasswordError"
           id="confirm-password-error"
           role="alert"
-          class="mt-1 text-xs text-destructive"
+          class="mt-1 text-xs text-status-error"
         >
           {{ confirmPasswordError }}
         </p>

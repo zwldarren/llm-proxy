@@ -106,6 +106,7 @@ vi.mock("@lucide/vue", () => {
     Check: Stub,
     Clock: Stub,
     Coins: Stub,
+    CornerDownRight: Stub,
     Eye: Stub,
     Filter: Stub,
     Globe: Stub,

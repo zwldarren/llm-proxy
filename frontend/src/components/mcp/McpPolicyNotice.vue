@@ -56,20 +56,20 @@ const droppedEnvKeys = computed(() => disallowedEnvKeys(props.envKeys, props.pol
       <!-- No commands allowlisted at all -->
       <div
         v-if="!hasAllowlist"
-        class="rounded-lg border border-action-amber/30 bg-action-amber/10 px-3 py-2.5 space-y-2"
+        class="rounded-lg border border-status-warning/30 bg-status-warning/10 px-3 py-2.5 space-y-2"
       >
-        <div class="flex items-center gap-1.5 text-action-amber text-xs font-medium">
+        <div class="flex items-center gap-1.5 text-status-warning text-xs font-medium">
           <AlertTriangle class="size-3.5 shrink-0" />
           {{ t("mcpServers.policy.noCommandsAllowedTitle") }}
         </div>
-        <p class="text-[11px] text-action-amber/90 leading-relaxed">
+        <p class="text-[11px] text-status-warning/90 leading-relaxed">
           {{ t("mcpServers.policy.noCommandsAllowedDescription") }}
         </p>
         <Button
           as-child
           variant="outline"
           size="sm"
-          class="h-6 gap-1 text-[11px] border-action-amber/30 text-action-amber hover:bg-action-amber/10 hover:text-action-amber"
+          class="h-6 gap-1 text-[11px] border-status-warning/30 text-status-warning hover:bg-status-warning/10 hover:text-status-warning"
         >
           <RouterLink :to="mcpSecurityLink">
             {{ t("mcpServers.policy.openSettings") }}
@@ -90,13 +90,13 @@ const droppedEnvKeys = computed(() => disallowedEnvKeys(props.envKeys, props.pol
         <!-- Entered command is explicitly blocked -->
         <div
           v-if="commandState === 'blocked'"
-          class="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2.5 space-y-1"
+          class="rounded-lg border border-status-error/30 bg-status-error/10 px-3 py-2.5 space-y-1"
         >
-          <div class="flex items-center gap-1.5 text-destructive text-xs font-medium">
+          <div class="flex items-center gap-1.5 text-status-error text-xs font-medium">
             <AlertTriangle class="size-3.5 shrink-0" />
             {{ t("mcpServers.policy.commandBlockedTitle", { command: command.trim() }) }}
           </div>
-          <p class="text-[11px] text-destructive/90 leading-relaxed">
+          <p class="text-[11px] text-status-error/90 leading-relaxed">
             {{ t("mcpServers.policy.commandBlockedDescription") }}
           </p>
         </div>
@@ -104,20 +104,20 @@ const droppedEnvKeys = computed(() => disallowedEnvKeys(props.envKeys, props.pol
         <!-- Entered command is not in the allowlist -->
         <div
           v-else-if="commandState === 'denied'"
-          class="rounded-lg border border-action-amber/30 bg-action-amber/10 px-3 py-2.5 space-y-2"
+          class="rounded-lg border border-status-warning/30 bg-status-warning/10 px-3 py-2.5 space-y-2"
         >
-          <div class="flex items-center gap-1.5 text-action-amber text-xs font-medium">
+          <div class="flex items-center gap-1.5 text-status-warning text-xs font-medium">
             <AlertTriangle class="size-3.5 shrink-0" />
             {{ t("mcpServers.policy.commandNotAllowedTitle", { command: command.trim() }) }}
           </div>
-          <p class="text-[11px] text-action-amber/90 leading-relaxed">
+          <p class="text-[11px] text-status-warning/90 leading-relaxed">
             {{ t("mcpServers.policy.commandNotAllowedDescription", { command: command.trim() }) }}
           </p>
           <Button
             as-child
             variant="outline"
             size="sm"
-            class="h-6 gap-1 text-[11px] border-action-amber/30 text-action-amber hover:bg-action-amber/10 hover:text-action-amber"
+            class="h-6 gap-1 text-[11px] border-status-warning/30 text-status-warning hover:bg-status-warning/10 hover:text-status-warning"
           >
             <RouterLink :to="mcpSecurityLink">
               {{ t("mcpServers.policy.openSettings") }}
@@ -139,21 +139,21 @@ const droppedEnvKeys = computed(() => disallowedEnvKeys(props.envKeys, props.pol
     <!-- Env keys that would be silently dropped by the policy -->
     <div
       v-if="showEnv && droppedEnvKeys.length > 0"
-      class="rounded-lg border border-action-amber/30 bg-action-amber/10 px-3 py-2.5 space-y-2"
+      class="rounded-lg border border-status-warning/30 bg-status-warning/10 px-3 py-2.5 space-y-2"
     >
-      <div class="flex items-center gap-1.5 text-action-amber text-xs font-medium">
+      <div class="flex items-center gap-1.5 text-status-warning text-xs font-medium">
         <AlertTriangle class="size-3.5 shrink-0" />
         {{ t("mcpServers.policy.envKeysDroppedTitle") }}
       </div>
-      <p class="text-[11px] text-action-amber/90 leading-relaxed">
-        <span class="font-mono text-action-amber">{{ droppedEnvKeys.join(", ") }}</span>
+      <p class="text-[11px] text-status-warning/90 leading-relaxed">
+        <span class="font-mono text-status-warning">{{ droppedEnvKeys.join(", ") }}</span>
         — {{ t("mcpServers.policy.envKeysDroppedDescription") }}
       </p>
       <Button
         as-child
         variant="outline"
         size="sm"
-        class="h-6 gap-1 text-[11px] border-action-amber/30 text-action-amber hover:bg-action-amber/10 hover:text-action-amber"
+        class="h-6 gap-1 text-[11px] border-status-warning/30 text-status-warning hover:bg-status-warning/10 hover:text-status-warning"
       >
         <RouterLink :to="mcpSecurityLink">
           {{ t("mcpServers.policy.openSettings") }}

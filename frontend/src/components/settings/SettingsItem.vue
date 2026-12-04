@@ -81,7 +81,7 @@ withDefaults(defineProps<Props>(), {
       <div
         v-if="error"
         :role="errorLive ? 'alert' : undefined"
-        class="text-xs text-destructive mt-1 flex items-center gap-1 min-w-0"
+        class="text-xs text-status-error mt-1 flex items-center gap-1 min-w-0"
       >
         <span class="break-words min-w-0">{{ error }}</span>
       </div>

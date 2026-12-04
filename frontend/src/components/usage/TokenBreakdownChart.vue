@@ -4,6 +4,8 @@ import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { Bar } from "vue-chartjs";
 import type { TooltipItem } from "chart.js";
+import FlightCard from "@/components/common/FlightCard.vue";
+import PanelHeader from "@/components/common/PanelHeader.vue";
 import { baseBarChartOptions, useChartTheme } from "@/composables/useChartTheme";
 import {
   formatChartDate,
@@ -85,16 +87,25 @@ const chartData = computed(() => ({
       label: t("home.inputCacheHit"),
       data: rows.value.map((r) => r.cacheHit),
       backgroundColor: themeColors.value.actionBlue,
+      borderRadius: 2,
+      barPercentage: 0.72,
+      categoryPercentage: 0.82,
     },
     {
       label: t("home.inputCacheMiss"),
       data: rows.value.map((r) => r.cacheMiss),
       backgroundColor: themeColors.value.actionViolet,
+      borderRadius: 2,
+      barPercentage: 0.72,
+      categoryPercentage: 0.82,
     },
     {
       label: t("home.outputTokensShort"),
       data: rows.value.map((r) => r.output),
       backgroundColor: themeColors.value.actionAmber,
+      borderRadius: { topLeft: 3, topRight: 3, bottomLeft: 0, bottomRight: 0 },
+      barPercentage: 0.72,
+      categoryPercentage: 0.82,
     },
   ],
 }));
@@ -136,23 +147,20 @@ const chartA11yRows = computed<ChartDataTableRow[]>(() =>
 </script>
 
 <template>
-  <section class="flex flex-col">
-    <!-- min-h-14 keeps this single-line header the same height as the usage
-         trends panel's toolbar beside it, so the two canvases start on one
-         line instead of 17px apart. -->
-    <div
-      class="flex min-h-14 items-center justify-between px-4 sm:px-6 py-3 border-b border-border/60"
+  <FlightCard class="flex flex-col overflow-hidden">
+    <PanelHeader
+      :icon="BarChart3"
+      icon-class="text-action-blue"
+      :title="t('home.tokenBreakdownTitle')"
     >
-      <h2 class="flex items-baseline gap-2 text-sm md:text-base font-semibold text-foreground">
-        <BarChart3 class="w-4 h-4 self-center text-action-blue" />
-        {{ t("home.tokenBreakdownTitle") }}
+      <template #title>
         <span class="font-mono text-xs font-normal text-muted-foreground tabular-nums">
           {{ formatTokens(totalTokens) }}
         </span>
-      </h2>
-    </div>
+      </template>
+    </PanelHeader>
 
-    <div class="px-4 sm:px-6 pb-4 pt-3">
+    <div class="px-4 sm:px-5 pb-4 pt-3">
       <!-- Buckets exist for every hour of the range even when nothing happened
            in them. An axis with no bars reads as a broken chart, so the empty
            state is keyed on the data, not on the bucket count. -->
@@ -175,5 +183,5 @@ const chartA11yRows = computed<ChartDataTableRow[]>(() =>
         {{ t("home.tokenBreakdownEmpty") }}
       </div>
     </div>
-  </section>
+  </FlightCard>
 </template>

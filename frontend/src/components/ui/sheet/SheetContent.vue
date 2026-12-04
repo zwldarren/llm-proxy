@@ -42,7 +42,7 @@ const delegatedProps = reactiveOmit(
 const forwarded = useForwardPropsEmits(delegatedProps, emits);
 
 const BASE_CLASS =
-  "fixed flex flex-col gap-0 overflow-hidden border-border/80 bg-card p-0 text-card-foreground transition ease-in-out pb-[env(safe-area-inset-bottom,0px)] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:duration-300 data-[state=open]:duration-500";
+  "fixed flex flex-col gap-0 overflow-hidden border-border/80 bg-card p-0 text-card-foreground shadow-overlay transition ease-in-out pb-[env(safe-area-inset-bottom,0px)] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:duration-300 data-[state=open]:duration-500";
 
 const SIDES = {
   right:

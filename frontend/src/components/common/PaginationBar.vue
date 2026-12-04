@@ -146,7 +146,7 @@ const rangeText = computed(() => {
     ref="bar"
     :class="
       cn(
-        'border-t border-border/40 bg-card/50 px-6 py-4 flex flex-col gap-4',
+        'border-t border-border/55 bg-card/40 px-6 py-4 flex flex-col gap-4',
         isWide && 'flex-row items-center justify-between',
         props.class
       )
@@ -154,7 +154,7 @@ const rangeText = computed(() => {
   >
     <!-- Left: Pagination Info -->
     <div
-      class="text-sm text-muted-foreground font-medium text-center"
+      class="text-xs font-medium text-muted-foreground text-center tabular-nums"
       :class="isWide && 'text-left'"
     >
       <span>
@@ -183,19 +183,21 @@ const rangeText = computed(() => {
         >
           <button
             type="button"
-            class="touch-target flex-1 max-w-[120px] h-11 text-xs border border-input bg-background hover:bg-accent hover:text-accent-foreground rounded-md disabled:opacity-50 disabled:pointer-events-none flex items-center justify-center gap-1 transition-colors"
+            class="touch-target flex-1 max-w-[120px] h-11 text-xs border border-border/55 bg-background/60 hover:bg-muted/50 hover:text-foreground rounded-lg disabled:opacity-50 disabled:pointer-events-none flex items-center justify-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             :disabled="disabled || !canGoPrev"
             @click="goToPrev"
           >
             <ChevronLeft class="w-4 h-4" />
             {{ t("common.previous") }}
           </button>
-          <span class="text-xs text-muted-foreground font-semibold text-center">
+          <span
+            class="text-xs text-muted-foreground font-semibold text-center font-mono tabular-nums"
+          >
             {{ currentPage }} / {{ totalPages }}
           </span>
           <button
             type="button"
-            class="touch-target flex-1 max-w-[120px] h-11 text-xs border border-input bg-background hover:bg-accent hover:text-accent-foreground rounded-md disabled:opacity-50 disabled:pointer-events-none flex items-center justify-center gap-1 transition-colors"
+            class="touch-target flex-1 max-w-[120px] h-11 text-xs border border-border/55 bg-background/60 hover:bg-muted/50 hover:text-foreground rounded-lg disabled:opacity-50 disabled:pointer-events-none flex items-center justify-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             :disabled="disabled || !canGoNext"
             @click="goToNext"
           >
@@ -215,7 +217,7 @@ const rangeText = computed(() => {
               <PaginationFirst
                 :disabled="disabled || !canGoPrev"
                 size="icon-sm"
-                class="border border-border/80 bg-background/80 hover:bg-accent/70 hover:text-accent-foreground rounded-md transition-colors duration-200"
+                class="border border-border/55 bg-background/60 hover:bg-muted/50 hover:text-foreground rounded-md transition-colors duration-200"
                 :aria-label="t('common.firstPage')"
                 @click="goToFirst"
               >
@@ -230,7 +232,7 @@ const rangeText = computed(() => {
               <PaginationPrevious
                 :disabled="disabled || !canGoPrev"
                 size="icon-sm"
-                class="border border-border/80 bg-background/80 hover:bg-accent/70 hover:text-accent-foreground rounded-md transition-colors duration-200"
+                class="border border-border/55 bg-background/60 hover:bg-muted/50 hover:text-foreground rounded-md transition-colors duration-200"
                 :aria-label="t('common.previous')"
                 @click="goToPrev"
               >
@@ -250,8 +252,8 @@ const rangeText = computed(() => {
               :class="
                 cn(
                   item.value === currentPage
-                    ? 'bg-primary/10 text-primary border-primary/30 font-semibold shadow-xs'
-                    : 'border-border/80 bg-background/80 text-muted-foreground hover:bg-accent/70 hover:text-accent-foreground'
+                    ? 'bg-primary/15 text-foreground border-primary/45 font-semibold'
+                    : 'border-border/55 bg-background/60 text-muted-foreground hover:bg-muted/50 hover:text-foreground'
                 )
               "
             >
@@ -269,7 +271,7 @@ const rangeText = computed(() => {
               <PaginationNext
                 :disabled="disabled || !canGoNext"
                 size="icon-sm"
-                class="border border-border/80 bg-background/80 hover:bg-accent/70 hover:text-accent-foreground rounded-md transition-colors duration-200"
+                class="border border-border/55 bg-background/60 hover:bg-muted/50 hover:text-foreground rounded-md transition-colors duration-200"
                 :aria-label="t('common.next')"
                 @click="goToNext"
               >
@@ -284,7 +286,7 @@ const rangeText = computed(() => {
               <PaginationLast
                 :disabled="disabled || !canGoNext"
                 size="icon-sm"
-                class="border border-border/80 bg-background/80 hover:bg-accent/70 hover:text-accent-foreground rounded-md transition-colors duration-200"
+                class="border border-border/55 bg-background/60 hover:bg-muted/50 hover:text-foreground rounded-md transition-colors duration-200"
                 :aria-label="t('common.lastPage')"
                 @click="goToLast"
               >
@@ -306,7 +308,7 @@ const rangeText = computed(() => {
           v-model="pageInput"
           type="text"
           inputmode="numeric"
-          class="h-8 w-12 text-center p-0 text-xs font-semibold focus-visible:ring-primary/30 bg-muted/40 border-border/60 hover:bg-muted/60 transition-colors rounded-md"
+          class="h-8 w-12 text-center p-0 text-xs font-semibold focus-visible:ring-primary/30 bg-muted/35 border-border/55 hover:bg-muted/50 transition-colors rounded-md"
           :disabled="disabled"
           :aria-label="t('common.goToPage') + ' (' + t('common.of') + ' ' + totalPages + ')'"
           @keydown="handlePageInputKeydown"

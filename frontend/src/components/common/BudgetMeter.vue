@@ -33,7 +33,7 @@ const clamped = () => Math.min(1, Math.max(0, props.ratio ?? 0));
 <template>
   <div
     v-if="hasRatio"
-    class="h-1.5 w-full rounded-full bg-muted overflow-hidden"
+    class="h-1.5 w-full rounded-full bg-muted-foreground/30 overflow-hidden"
     :class="props.class"
     role="progressbar"
     :aria-label="label"

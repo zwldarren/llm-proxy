@@ -17,6 +17,7 @@ import { Separator } from "@/components/ui/separator";
 import EmptyState from "@/components/common/EmptyState.vue";
 import DashboardSkeleton from "@/components/common/DashboardSkeleton.vue";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import {
   UsageByModel,
   UsageByProvider,
@@ -30,7 +31,7 @@ import { useRequestSequence } from "@/composables/useRequestSequence";
 import { useAuthStore } from "@/stores/auth";
 import { HEADER_CHIP_CLASS } from "@/lib/controlMetric";
 import { logsApi } from "@/services/api/logs";
-import { modelIcon } from "@/utils/icons";
+import { modelIcon, providerIcon } from "@/utils/icons";
 import type { HourlyUsageBucket, UsageStatsResponse } from "@/types/schemas";
 import type { DateRange } from "reka-ui";
 
@@ -146,6 +147,19 @@ const modelIcons = computed(
       availableModels.value.map((m) => [
         m.model,
         modelIcon({ name: m.model, provider: m.provider }),
+      ])
+    )
+);
+
+// Corridor chips use the same provider identity as UsageByProvider rows, so an
+// operator scanning provider → logs sees one mark per provider, not a generic
+// cobalt dot that says nothing.
+const providerIcons = computed(
+  () =>
+    new Map(
+      (usageStats.value?.by_provider ?? []).map((p) => [
+        p.provider,
+        providerIcon({ name: p.provider }),
       ])
     )
 );
@@ -308,7 +322,7 @@ onMounted(() => {
 <template>
   <AppLayout layoutMode="full">
     <template #header>
-      <header class="config-header-bar px-4 sm:px-6 py-4">
+      <header class="config-header-bar py-4">
         <PageHeader
           :title="t('home.usageTitle')"
           :description="t('home.usageOverview')"
@@ -351,7 +365,7 @@ onMounted(() => {
                   </span>
                 </div>
               </SelectTrigger>
-              <SelectContent class="min-w-64 max-h-72 rounded-md border border-border/80 shadow-md">
+              <SelectContent class="min-w-64 max-h-72">
                 <SelectItem
                   v-for="option in modelOptions"
                   :key="option.value"
@@ -409,40 +423,36 @@ onMounted(() => {
               </PopoverTrigger>
               <PopoverContent class="w-[min(92vw,620px)] sm:w-[620px] p-0" align="end">
                 <div class="flex flex-col gap-4 p-4">
-                  <div class="flex gap-2">
-                    <Button
-                      :variant="presetSelected === '24h' ? 'default' : 'outline'"
-                      size="sm"
-                      class="text-xs flex-1"
+                  <SegmentedControl fill :aria-label="t('home.dateRange')">
+                    <SegmentedControlItem
+                      :active="presetSelected === '24h'"
+                      class="text-xs"
                       @click="selectPreset('24h')"
                     >
                       {{ t("home.last24Hours") }}
-                    </Button>
-                    <Button
-                      :variant="presetSelected === '7d' ? 'default' : 'outline'"
-                      size="sm"
-                      class="text-xs flex-1"
+                    </SegmentedControlItem>
+                    <SegmentedControlItem
+                      :active="presetSelected === '7d'"
+                      class="text-xs"
                       @click="selectPreset('7d')"
                     >
                       {{ t("home.last7Days") }}
-                    </Button>
-                    <Button
-                      :variant="presetSelected === '30d' ? 'default' : 'outline'"
-                      size="sm"
-                      class="text-xs flex-1"
+                    </SegmentedControlItem>
+                    <SegmentedControlItem
+                      :active="presetSelected === '30d'"
+                      class="text-xs"
                       @click="selectPreset('30d')"
                     >
                       {{ t("home.last30Days") }}
-                    </Button>
-                    <Button
-                      :variant="presetSelected === '90d' ? 'default' : 'outline'"
-                      size="sm"
-                      class="text-xs flex-1"
+                    </SegmentedControlItem>
+                    <SegmentedControlItem
+                      :active="presetSelected === '90d'"
+                      class="text-xs"
                       @click="selectPreset('90d')"
                     >
                       {{ t("home.last90Days") }}
-                    </Button>
-                  </div>
+                    </SegmentedControlItem>
+                  </SegmentedControl>
 
                   <Separator />
 
@@ -494,16 +504,50 @@ onMounted(() => {
              row keep their natural height, the provider/model row absorbs the
              remainder and its lists scroll inside. -->
         <div class="config-scroll">
-          <div class="flex min-h-full flex-col stagger-fast">
+          <div class="flex min-h-full flex-col space-y-4 pb-6 stagger-fast">
             <UsageMetricStrip
               class="flex-none"
               :summary="usageStats.summary"
               :by-provider="usageStats.by_provider"
             />
 
+            <!-- Flight-Plate horizontal route-corridor summary -->
             <div
-              class="grid flex-none grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-border/60 items-start border-b border-border/60"
+              v-if="usageStats.by_provider.length > 0"
+              class="flex flex-none flex-wrap items-center justify-between gap-2 px-4 sm:px-6 text-xs"
             >
+              <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                <span
+                  class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mr-1"
+                >
+                  {{ t("labels.provider") }}
+                </span>
+                <router-link
+                  v-for="p in usageStats.by_provider.slice(0, 6)"
+                  :key="p.provider"
+                  :to="{ path: '/logs', query: { tab: 'proxy', provider: p.provider } }"
+                  :title="t('home.viewProviderLogs', { provider: p.provider })"
+                  class="inline-flex touch-target items-center gap-1.5 rounded-full border border-border/65 bg-card/85 px-2.5 py-1 max-sm:min-h-11 max-sm:px-3 font-mono text-xs text-foreground transition-colors hover:border-primary/50 hover:bg-card focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground focus-visible:ring-offset-0"
+                >
+                  <BrandMark
+                    size="xs"
+                    :icon="providerIcons.get(p.provider) ?? null"
+                    :label="p.provider"
+                  />
+                  <span class="capitalize">{{ p.provider }}</span>
+                  <span class="text-muted-foreground tabular-nums">{{ p.requests }}</span>
+                </router-link>
+              </div>
+              <router-link
+                :to="{ path: '/logs', query: { tab: 'proxy', had_fallback: 'true' } }"
+                class="inline-flex touch-target items-center gap-1.5 rounded-full border border-corridor-magenta/40 bg-corridor-magenta/10 px-2.5 py-1 max-sm:min-h-11 max-sm:px-3 font-mono text-xs font-medium text-corridor-magenta transition-colors hover:bg-corridor-magenta/20 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground focus-visible:ring-offset-0"
+              >
+                <span>{{ t("home.viewFallbackLogs") }}</span>
+                <span aria-hidden="true">→</span>
+              </router-link>
+            </div>
+
+            <div class="grid flex-none grid-cols-1 lg:grid-cols-2 gap-4 px-4 sm:px-6 items-start">
               <TokenBreakdownChart
                 :buckets="tokenBreakdownBuckets"
                 :granularity="useHourlyGranularity ? 'hour' : 'day'"
@@ -516,7 +560,7 @@ onMounted(() => {
             </div>
 
             <div
-              class="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-border/60"
+              class="grid grid-cols-1 md:grid-cols-2 gap-4 px-4 sm:px-6"
               :class="hasBreakdown ? 'lg:flex-1 lg:min-h-90' : ''"
             >
               <UsageByProvider :by-provider="usageStats.by_provider" />

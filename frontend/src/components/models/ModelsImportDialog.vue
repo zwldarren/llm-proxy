@@ -15,6 +15,7 @@ import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import { toast } from "vue-sonner";
 import BrandMark from "@/components/common/BrandMark.vue";
+import { FILTER_CHIP_BASE, filterChipClass } from "@/components/models/chipStyles";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -500,7 +501,7 @@ function goToProviders() {
 
       <template v-else>
         <!-- Controls band -->
-        <div class="shrink-0 space-y-3 border-b border-border/60 bg-background px-4 py-3 sm:px-6">
+        <div class="shrink-0 space-y-3 border-b border-border/60 bg-muted/10 px-4 py-3 sm:px-6">
           <!-- Primary row: provider selector + conflict strategy + prefix + strip toggle -->
           <div class="flex flex-wrap items-center gap-2.5">
             <div class="w-full sm:w-52">
@@ -555,9 +556,9 @@ function goToProviders() {
             </div>
 
             <label
-              class="inline-flex cursor-pointer items-center gap-2 rounded-md border border-border/60 px-2.5 h-9 text-xs text-foreground select-none hover:bg-muted/30"
+              class="inline-flex h-9 cursor-pointer select-none items-center gap-2 rounded-md border border-border/60 bg-muted/15 px-2.5 text-xs text-foreground hover:bg-muted/25"
             >
-              <Switch v-model="stripOrgPrefix" class="scale-90" />
+              <Switch v-model="stripOrgPrefix" />
               <span>{{ t("models.import.stripOrgPrefix") }}</span>
             </label>
 
@@ -565,7 +566,11 @@ function goToProviders() {
               :variant="showAdvancedOptions ? 'secondary' : 'ghost'"
               size="sm"
               class="h-9 gap-1.5 text-xs ml-auto"
-              :class="showAdvancedOptions ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'"
+              :class="
+                showAdvancedOptions
+                  ? 'text-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
+              "
               :aria-expanded="showAdvancedOptions"
               @click="showAdvancedOptions = !showAdvancedOptions"
             >
@@ -582,7 +587,7 @@ function goToProviders() {
           <!-- Optional advanced defaults row -->
           <div
             v-if="showAdvancedOptions"
-            class="flex flex-wrap items-center gap-4 rounded-lg border border-border/60 bg-muted/20 px-3 py-2.5 text-xs"
+            class="flight-card flex flex-wrap items-center gap-4 px-3 py-2.5 text-xs"
           >
             <div class="flex items-center gap-2">
               <Label for="import-priority" class="text-xs text-muted-foreground whitespace-nowrap">
@@ -608,7 +613,7 @@ function goToProviders() {
               />
             </div>
             <label class="inline-flex cursor-pointer items-center gap-2 select-none">
-              <Switch v-model="autoFillMetadata" class="scale-90" />
+              <Switch v-model="autoFillMetadata" />
               <span class="text-foreground">{{ t("models.import.autoFillMetadata") }}</span>
             </label>
           </div>
@@ -623,35 +628,44 @@ function goToProviders() {
                 v-model="searchQuery"
                 :placeholder="t('models.searchModels')"
                 :aria-label="t('models.searchModels')"
-                class="h-9 pl-8 text-xs border-border/40 bg-muted/15 focus:bg-background"
+                class="h-9 pl-8 text-xs border-border/50 bg-background/60 hover:bg-background/80 focus:bg-background"
               />
             </div>
 
             <div class="flex items-center gap-1">
-              <Button
-                :variant="statusFilter === 'all' ? 'default' : 'outline'"
-                size="sm"
-                class="h-8 rounded-full px-2.5 text-[11px] font-mono tabular-nums"
+              <button
+                type="button"
+                :class="[FILTER_CHIP_BASE, filterChipClass(statusFilter === 'all')]"
+                :aria-pressed="statusFilter === 'all'"
                 @click="statusFilter = 'all'"
               >
-                {{ t("models.import.filterAll") }} ({{ counts.total }})
-              </Button>
-              <Button
-                :variant="statusFilter === 'importable' ? 'default' : 'outline'"
-                size="sm"
-                class="h-8 rounded-full px-2.5 text-[11px] font-mono tabular-nums"
+                {{ t("models.import.filterAll") }} (<span class="font-mono tabular-nums">{{
+                  counts.total
+                }}</span
+                >)
+              </button>
+              <button
+                type="button"
+                :class="[FILTER_CHIP_BASE, filterChipClass(statusFilter === 'importable')]"
+                :aria-pressed="statusFilter === 'importable'"
                 @click="statusFilter = 'importable'"
               >
-                {{ t("models.import.filterImportable") }} ({{ counts.importableCount }})
-              </Button>
-              <Button
-                :variant="statusFilter === 'existing' ? 'default' : 'outline'"
-                size="sm"
-                class="h-8 rounded-full px-2.5 text-[11px] font-mono tabular-nums"
+                {{ t("models.import.filterImportable") }} (<span class="font-mono tabular-nums">{{
+                  counts.importableCount
+                }}</span
+                >)
+              </button>
+              <button
+                type="button"
+                :class="[FILTER_CHIP_BASE, filterChipClass(statusFilter === 'existing')]"
+                :aria-pressed="statusFilter === 'existing'"
                 @click="statusFilter = 'existing'"
               >
-                {{ t("models.import.filterExisting") }} ({{ counts.existingCount }})
-              </Button>
+                {{ t("models.import.filterExisting") }} (<span class="font-mono tabular-nums">{{
+                  counts.existingCount
+                }}</span
+                >)
+              </button>
             </div>
 
             <div class="flex items-center gap-1.5 sm:ml-auto">
@@ -708,8 +722,8 @@ function goToProviders() {
           </div>
 
           <div v-else class="min-h-0 flex-1 overflow-auto">
-            <Table class="table-modern">
-              <TableHeader class="config-thead">
+            <Table class="table-modern" container-class="border-0 bg-transparent rounded-none">
+              <TableHeader class="config-thead bg-card">
                 <TableRow class="bg-transparent hover:bg-transparent">
                   <TableHead class="w-10">
                     <Checkbox
@@ -892,7 +906,6 @@ function goToProviders() {
               {{ t("common.cancel") }}
             </Button>
             <Button
-              class="btn-action"
               :disabled="isImporting || activeSelectionSummary.total === 0 || !selectedProvider"
               @click="runImport"
             >

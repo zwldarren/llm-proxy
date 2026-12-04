@@ -328,7 +328,7 @@ function toggleRecoveryMode() {
           class="auth-input h-11 font-mono"
           @input="clearFeedback"
         />
-        <p v-if="fieldError === 'mfa'" id="mfa-error" class="text-xs text-destructive">
+        <p v-if="fieldError === 'mfa'" id="mfa-error" class="text-xs text-status-error">
           {{ recoveryMode ? t("auth.enterRecoveryCode") : t("auth.enterMfaCode") }}
         </p>
       </div>
@@ -411,7 +411,7 @@ function toggleRecoveryMode() {
         <p
           v-if="fieldError === 'identifier'"
           id="identifier-error"
-          class="text-xs text-destructive"
+          class="text-xs text-status-error"
         >
           {{ t("auth.identifierRequired") }}
         </p>
@@ -447,7 +447,7 @@ function toggleRecoveryMode() {
           @keyup="trackCapsLock"
           @blur="capsLock = false"
         />
-        <p v-if="fieldError === 'password'" id="password-error" class="text-xs text-destructive">
+        <p v-if="fieldError === 'password'" id="password-error" class="text-xs text-status-error">
           {{ t("auth.enterPassword") }}
         </p>
         <p v-else-if="capsLock" id="password-caps" class="text-xs text-muted-foreground">

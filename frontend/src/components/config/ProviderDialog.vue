@@ -332,6 +332,21 @@ const [iconUrl, iconUrlAttrs] = defineField("icon_url");
 const [nativeWebSearchEnabled] = defineField("native_web_search");
 
 /**
+ * Whether Save can commit.
+ *
+ * It used to depend on the in-flight flag alone, so a fresh Add Provider sheet
+ * offered an enabled Save above an empty required Name field; pressing it
+ * produced an inline error for a value the operator had not been asked for yet.
+ * The gate mirrors the schema's two required fields, trimmed, the way the
+ * submit handler trims them.
+ */
+const canSave = computed(() => {
+  if (isLoading.value) return false;
+  if ((name.value ?? "").trim() === "") return false;
+  return (type.value ?? "") !== "";
+});
+
+/**
  * Preview of the mark the provider row will show: the URL being typed, else
  * whatever the type/name resolve to in the icon catalog.
  */
@@ -683,8 +698,8 @@ const onSubmit = handleSubmit(async (values) => {
           <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
             <TabsContent value="general" class="space-y-4 mt-0">
               <div class="grid gap-2">
-                <Label for="name" :class="{ 'text-destructive': errors.name }"
-                  >{{ t("providers.name") }} <span class="text-destructive">*</span></Label
+                <Label for="name" :class="{ 'text-status-error': errors.name }"
+                  >{{ t("providers.name") }} <span class="text-status-error">*</span></Label
                 >
                 <Input
                   id="name"
@@ -701,18 +716,19 @@ const onSubmit = handleSubmit(async (values) => {
                   v-if="errors.name"
                   id="provider-name-error"
                   role="alert"
-                  class="text-sm text-destructive mt-1 wrap-break-word"
+                  class="text-sm text-status-error mt-1 wrap-break-word"
                 >
                   {{ errors.name }}
                 </p>
               </div>
               <div class="grid gap-2">
                 <Label for="type"
-                  >{{ t("providers.type") }} <span class="text-destructive">*</span></Label
+                  >{{ t("providers.type") }} <span class="text-status-error">*</span></Label
                 >
                 <Select v-model="type">
                   <SelectTrigger
                     id="type"
+                    class="w-full"
                     :aria-invalid="!!errors.type"
                     :aria-describedby="errors.type ? 'provider-type-error' : undefined"
                   >
@@ -732,7 +748,7 @@ const onSubmit = handleSubmit(async (values) => {
                   v-if="errors.type"
                   id="provider-type-error"
                   role="alert"
-                  class="text-sm text-destructive mt-1 wrap-break-word"
+                  class="text-sm text-status-error mt-1 wrap-break-word"
                 >
                   {{ errors.type }}
                 </p>
@@ -842,7 +858,7 @@ const onSubmit = handleSubmit(async (values) => {
                       type="button"
                       variant="ghost"
                       size="sm"
-                      class="text-destructive hover:text-destructive hover:bg-destructive/10"
+                      class="text-destructive-ink hover:text-destructive-ink hover:bg-destructive/10"
                       :disabled="oauthLoading"
                       @click="disconnectOAuth"
                     >
@@ -976,7 +992,7 @@ const onSubmit = handleSubmit(async (values) => {
                   v-if="errors.api_key"
                   id="provider-api-key-error"
                   role="alert"
-                  class="text-sm text-destructive mt-1"
+                  class="text-sm text-status-error mt-1"
                 >
                   {{ errors.api_key }}
                 </p>
@@ -1001,7 +1017,7 @@ const onSubmit = handleSubmit(async (values) => {
                   v-if="errors.base_url"
                   id="provider-base-url-error"
                   role="alert"
-                  class="text-sm text-destructive mt-1 wrap-break-word"
+                  class="text-sm text-status-error mt-1 wrap-break-word"
                 >
                   {{ errors.base_url }}
                 </p>
@@ -1029,7 +1045,7 @@ const onSubmit = handleSubmit(async (values) => {
                   v-if="errors.icon_url"
                   id="provider-icon-url-error"
                   role="alert"
-                  class="text-sm text-destructive mt-1 wrap-break-word"
+                  class="text-sm text-status-error mt-1 wrap-break-word"
                 >
                   {{ errors.icon_url }}
                 </p>
@@ -1083,7 +1099,7 @@ const onSubmit = handleSubmit(async (values) => {
                     v-if="appAttributionErrors.url"
                     id="app-attribution-url-error"
                     role="alert"
-                    class="text-sm text-destructive"
+                    class="text-sm text-status-error"
                   >
                     {{ appAttributionErrors.url }}
                   </p>
@@ -1110,7 +1126,7 @@ const onSubmit = handleSubmit(async (values) => {
                     v-if="appAttributionErrors.title"
                     id="app-attribution-title-error"
                     role="alert"
-                    class="text-sm text-destructive"
+                    class="text-sm text-status-error"
                   >
                     {{ appAttributionErrors.title }}
                   </p>
@@ -1136,7 +1152,7 @@ const onSubmit = handleSubmit(async (values) => {
                     v-if="appAttributionErrors.categories"
                     id="app-attribution-categories-error"
                     role="alert"
-                    class="text-sm text-destructive"
+                    class="text-sm text-status-error"
                   >
                     {{ appAttributionErrors.categories }}
                   </p>
@@ -1278,7 +1294,7 @@ const onSubmit = handleSubmit(async (values) => {
 
         <SheetFooter>
           <Button variant="outline" type="button" @click="close">{{ t("common.cancel") }}</Button>
-          <Button type="submit" :disabled="isLoading">{{ t("common.save") }}</Button>
+          <Button type="submit" :disabled="!canSave">{{ t("common.save") }}</Button>
         </SheetFooter>
       </form>
     </SheetContent>

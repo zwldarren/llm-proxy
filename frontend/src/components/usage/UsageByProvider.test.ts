@@ -7,7 +7,7 @@ vi.mock("vue-i18n", () => ({ useI18n: () => ({ t: (k: string) => k }) }));
 vi.mock("@/composables/useTheme", () => ({ useTheme: () => ({ isDark: { value: false } }) }));
 vi.mock("@lucide/vue", () => {
   const Stub = () => null;
-  return { ArrowDown: Stub, Database: Stub };
+  return { ArrowDown: Stub, ChevronRight: Stub, Database: Stub };
 });
 
 // Stub ScrollArea + Tooltip* so list rows render directly.
@@ -77,11 +77,20 @@ const fixture = [
   },
 ];
 
+const RouterLinkStub = defineComponent({
+  name: "RouterLink",
+  props: { to: { type: [String, Object], required: true } },
+  setup(_, { slots }) {
+    return () => h("a", slots.default?.());
+  },
+});
+
 function mountProvider() {
   return mount(UsageByProvider, {
     props: { byProvider: fixture },
     global: {
       stubs: {
+        RouterLink: RouterLinkStub,
         ScrollArea: ScrollAreaStub,
         TooltipProvider: TooltipProviderStub,
         Tooltip: TooltipStub,

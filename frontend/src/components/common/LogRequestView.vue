@@ -195,7 +195,7 @@ const oversizeRequestBodyText = computed((): string | null =>
         <Badge
           v-if="parsed && parsed.protocol !== 'unknown'"
           variant="outline"
-          class="font-mono text-[11px] uppercase font-bold tracking-wider text-muted-foreground bg-muted/40 border-border/50 py-0.5 rounded-full"
+          class="font-mono text-[11px] uppercase font-semibold tracking-wider text-muted-foreground bg-muted/40 border-border/50 py-0.5 rounded-full"
         >
           {{ parsed.protocol }}
         </Badge>
@@ -211,7 +211,7 @@ const oversizeRequestBodyText = computed((): string | null =>
       >
         <div class="flex items-center gap-1.5">
           <Settings class="size-3.5 text-muted-foreground/70" />
-          <span class="text-xs text-muted-foreground font-bold uppercase tracking-wider">
+          <span class="text-xs text-muted-foreground font-semibold uppercase tracking-wider">
             {{ t("logs.parameters") }}
           </span>
         </div>
@@ -228,12 +228,15 @@ const oversizeRequestBodyText = computed((): string | null =>
           <button
             v-if="parsed.objectParams.length > 0"
             type="button"
-            class="inline-flex items-center gap-1.5 text-[11px] font-mono bg-muted/50 rounded-full px-2.5 py-1 min-h-6 text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer"
+            class="inline-flex items-center gap-1.5 text-[11px] font-medium bg-muted/50 rounded-full px-2.5 py-1 min-h-6 text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
             :aria-expanded="showAdvancedParams"
             @click="showAdvancedParams = !showAdvancedParams"
           >
             <Braces class="size-3 shrink-0" />
-            <span>{{ t("logs.advancedParams") }} ({{ parsed.objectParams.length }})</span>
+            <span
+              >{{ t("logs.advancedParams") }}
+              <span class="font-mono tabular-nums">({{ parsed.objectParams.length }})</span></span
+            >
             <ChevronDown
               class="size-3 transition-transform duration-200 text-muted-foreground/60"
               :class="{ 'rotate-180': showAdvancedParams }"
@@ -256,12 +259,15 @@ const oversizeRequestBodyText = computed((): string | null =>
       <div v-if="systemOne" class="space-y-4">
         <div class="space-y-2">
           <h4
-            class="text-xs font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-2"
+            class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-2"
           >
             <Scale class="size-3.5" />
             {{ t("logs.systemOneState") }}
           </h4>
-          <div v-if="typeof systemOne.state === 'string'" class="code-container p-4 shadow-xs">
+          <div
+            v-if="typeof systemOne.state === 'string'"
+            class="overflow-x-auto rounded-xl border border-code-border bg-code-bg p-4"
+          >
             <LogTextBlock
               :text="systemOne.state"
               class="text-xs font-mono text-foreground/90 max-h-72 overflow-y-auto scrollbar-thin"
@@ -272,7 +278,7 @@ const oversizeRequestBodyText = computed((): string | null =>
 
         <div v-if="systemOne.questions.length > 0" class="space-y-2">
           <h4
-            class="text-xs font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-2"
+            class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-2"
           >
             {{ t("logs.systemOneQuestions") }}
             <span class="text-[11px] font-mono text-muted-foreground normal-case tracking-normal">
@@ -350,7 +356,7 @@ const oversizeRequestBodyText = computed((): string | null =>
       >
         <template #header>
           <Shield class="size-3.5 text-action-amber shrink-0" />
-          <span class="text-[11px] text-action-amber font-bold uppercase tracking-wider">
+          <span class="text-[11px] text-action-amber font-semibold uppercase tracking-wider">
             {{ t("logs.systemInstructions") }}
           </span>
           <span class="ml-auto text-[11px] font-mono text-muted-foreground tabular-nums">
@@ -366,7 +372,7 @@ const oversizeRequestBodyText = computed((): string | null =>
       <!-- Messages -->
       <div v-if="parsed && parsed.messages.length > 0" class="space-y-2">
         <div class="flex items-center gap-2">
-          <h4 class="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+          <h4 class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
             {{ t("logs.conversationMessages") }}
           </h4>
           <span class="text-[11px] font-mono text-muted-foreground tabular-nums">
@@ -375,7 +381,7 @@ const oversizeRequestBodyText = computed((): string | null =>
           <LogExpandControls @expand="expandAllMessages" @collapse="collapseAllMessages" />
         </div>
 
-        <div class="divide-y divide-border/30 border-y border-border/40" style="contain: content">
+        <div class="divide-y divide-border/30 border-y border-border/50" style="contain: content">
           <LogMessageItem
             v-for="(msg, index) in parsed.messages"
             :key="index"
@@ -396,7 +402,7 @@ const oversizeRequestBodyText = computed((): string | null =>
           parsed.scalarParams.length === 0 &&
           parsed.objectParams.length === 0
         "
-        class="text-xs text-muted-foreground italic bg-muted/5 border border-border/40 p-3 rounded-lg text-center"
+        class="text-xs italic text-muted-foreground bg-muted/10 border border-dashed border-border/50 p-4 rounded-lg text-center"
       >
         {{ t("logs.nonStandardPayload") }}
       </div>
@@ -404,7 +410,7 @@ const oversizeRequestBodyText = computed((): string | null =>
       <!-- Body could not be parsed (or was not stored — sentinel explained) -->
       <div
         v-if="!parsed"
-        class="text-xs text-muted-foreground italic bg-muted/5 border border-border/40 p-3 rounded-lg text-center"
+        class="text-xs italic text-muted-foreground bg-muted/10 border border-dashed border-border/50 p-4 rounded-lg text-center"
       >
         {{ requestSentinel ? sentinelMessage : t("logs.unparseableRequest") }}
       </div>
