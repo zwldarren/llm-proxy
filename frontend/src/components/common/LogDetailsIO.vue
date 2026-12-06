@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { AlertTriangle, RefreshCw, RotateCcw } from "@lucide/vue";
-import { computed } from "vue";
+import { AlertTriangle, Columns2, RefreshCw, RotateCcw, Rows2 } from "@lucide/vue";
+import { useStorage } from "@vueuse/core";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import AttemptTimeline from "@/components/common/AttemptTimeline.vue";
 import AuditInfoView from "@/components/common/AuditInfoView.vue";
@@ -9,6 +10,8 @@ import LogIOView from "@/components/common/LogIOView.vue";
 import LogJudgePanel from "@/components/common/LogJudgePanel.vue";
 import LogMetadataView from "@/components/common/LogMetadataView.vue";
 import { Badge } from "@/components/ui/badge";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   Table,
   TableBody,
@@ -162,6 +165,19 @@ const defaultTab = computed(() => {
   if (judgeCallMeta.value && !routingMeta.value) return "judge";
   return "io";
 });
+
+const activeTab = ref<string>(defaultTab.value);
+watch(
+  () => props.log.request_id,
+  () => {
+    activeTab.value = defaultTab.value;
+  }
+);
+
+// Persisted Request/Response layout mode on desktop: side-by-side comparison vs
+// full-width stacked reading for long prompts and agentic tool traces.
+const ioLayout = useStorage<"split" | "stacked">("llm-proxy:log-io-layout", "split");
+const canToggleIoLayout = computed(() => activeTab.value === "io" && !isToolLog.value);
 
 const hasRoutingDiagnostics = computed(
   () =>
@@ -407,24 +423,60 @@ defineExpose({
   </AttemptTimeline>
 
   <!-- Main Content Tabs -->
-  <Tabs :default-value="defaultTab" :key="log.request_id" class="w-full">
-    <TabsList
-      class="w-full justify-start border-x-0 border-t-0 border-b border-border/60 rounded-none h-auto p-0 bg-transparent gap-4 sm:gap-6 overflow-x-auto scrollbar-none"
-    >
-      <TabsTrigger v-if="isAuditLog" value="audit" :class="detailTabClass">{{
-        t("logs.audit.infoTitle")
-      }}</TabsTrigger>
-      <TabsTrigger value="io" :class="detailTabClass">{{ t("logs.io") }}</TabsTrigger>
-      <TabsTrigger v-if="routingMeta" value="routing" :class="detailTabClass">{{
-        t("logs.routing.title")
-      }}</TabsTrigger>
-      <TabsTrigger v-if="judgeCallMeta && !routingMeta" value="judge" :class="detailTabClass">{{
-        t("logs.routing.judge")
-      }}</TabsTrigger>
-      <TabsTrigger value="metadata" :class="detailTabClass">{{ t("logs.metadata") }}</TabsTrigger>
-    </TabsList>
+  <Tabs v-model="activeTab" :key="log.request_id" class="w-full">
+    <div class="flex items-center justify-between gap-3 border-b border-border/60">
+      <TabsList
+        class="justify-start border-0 rounded-none h-auto p-0 bg-transparent gap-4 sm:gap-6 overflow-x-auto scrollbar-none"
+      >
+        <TabsTrigger v-if="isAuditLog" value="audit" :class="detailTabClass">{{
+          t("logs.audit.infoTitle")
+        }}</TabsTrigger>
+        <TabsTrigger value="io" :class="detailTabClass">{{ t("logs.io") }}</TabsTrigger>
+        <TabsTrigger v-if="routingMeta" value="routing" :class="detailTabClass">{{
+          t("logs.routing.title")
+        }}</TabsTrigger>
+        <TabsTrigger v-if="judgeCallMeta && !routingMeta" value="judge" :class="detailTabClass">{{
+          t("logs.routing.judge")
+        }}</TabsTrigger>
+        <TabsTrigger value="metadata" :class="detailTabClass">{{ t("logs.metadata") }}</TabsTrigger>
+      </TabsList>
 
-    <div class="mt-4 sm:mt-6">
+      <SegmentedControl
+        v-if="canToggleIoLayout"
+        :aria-label="t('logs.ioLayout')"
+        size="sm"
+        class="hidden lg:inline-flex shrink-0 mb-1"
+      >
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <SegmentedControlItem
+              :active="ioLayout === 'split'"
+              :aria-label="t('logs.layoutSplit')"
+              class="px-2"
+              @click="ioLayout = 'split'"
+            >
+              <Columns2 class="size-3.5" />
+            </SegmentedControlItem>
+          </TooltipTrigger>
+          <TooltipContent>{{ t("logs.layoutSplit") }}</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <SegmentedControlItem
+              :active="ioLayout === 'stacked'"
+              :aria-label="t('logs.layoutStacked')"
+              class="px-2"
+              @click="ioLayout = 'stacked'"
+            >
+              <Rows2 class="size-3.5" />
+            </SegmentedControlItem>
+          </TooltipTrigger>
+          <TooltipContent>{{ t("logs.layoutStacked") }}</TooltipContent>
+        </Tooltip>
+      </SegmentedControl>
+    </div>
+
+    <div class="mt-4">
       <!-- Audit structured information -->
       <TabsContent v-if="isAuditLog" value="audit" class="m-0 focus-visible:ring-0">
         <AuditInfoView :log="log" />
@@ -432,7 +484,7 @@ defineExpose({
 
       <!-- I/O View -->
       <TabsContent value="io" class="m-0 focus-visible:ring-0">
-        <LogIOView :log="log" />
+        <LogIOView :log="log" :layout="ioLayout" />
       </TabsContent>
 
       <!-- Routing View -->

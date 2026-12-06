@@ -109,6 +109,7 @@ declare module 'vue' {
     LogDetailsMetrics: typeof import('./src/components/common/LogDetailsMetrics.vue')['default']
     LogDetailsSheet: typeof import('./src/components/common/LogDetailsSheet.vue')['default']
     LogExpandControls: typeof import('./src/components/common/LogExpandControls.vue')['default']
+    LogHeadersRow: typeof import('./src/components/common/LogHeadersRow.vue')['default']
     LogImagePreview: typeof import('./src/components/common/LogImagePreview.vue')['default']
     LogIOView: typeof import('./src/components/common/LogIOView.vue')['default']
     LogJudgePanel: typeof import('./src/components/common/LogJudgePanel.vue')['default']

@@ -128,11 +128,11 @@ function toggle() {
     <!-- Body -->
     <div class="px-3 pb-3 pt-1 space-y-2.5" style="contain: content">
       <template v-for="(block, i) in msg.blocks" :key="blockKey(block, i)">
-        <!-- Text (sliced at 100k chars; copy-all/expand for the tail) -->
+        <!-- Text (sliced at 100k chars; bounded height so one long turn never hijacks page scroll) -->
         <LogTextBlock
           v-if="block.kind === 'text'"
           :text="block.text"
-          class="text-xs font-mono text-foreground/90"
+          class="text-xs font-mono text-foreground/90 max-h-96 overflow-y-auto scrollbar-thin"
         />
 
         <!-- Thinking (borderless tonal wash — no card-in-card) -->

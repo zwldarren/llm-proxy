@@ -5,9 +5,11 @@ expand-on-demand for the tail, so the page stays * responsive by default and sta
 * * Typography/container classes are passed through via `class`; the shared *
 pre-wrap/break-all/leading behaviour is baked in. */
 <script setup lang="ts">
+import { Check, Copy } from "@lucide/vue";
 import { useClipboard } from "@vueuse/core";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatCharCount } from "@/utils/logFormat";
 
 const props = withDefaults(
@@ -15,8 +17,10 @@ const props = withDefaults(
     text: string;
     /** Slice length before truncation kicks in. */
     maxChars?: number;
+    /** Show a quick-copy button on hover/focus. */
+    copyable?: boolean;
   }>(),
-  { maxChars: 100_000 }
+  { maxChars: 100_000, copyable: true }
 );
 
 const { t } = useI18n();
@@ -42,8 +46,32 @@ function copyAll() {
 </script>
 
 <template>
-  <div class="min-w-0">
-    <div v-bind="$attrs" class="whitespace-pre-wrap break-all leading-relaxed">{{ shown }}</div>
+  <div class="relative group/text min-w-0">
+    <div
+      v-bind="$attrs"
+      class="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed"
+    >
+      {{ shown }}
+    </div>
+    <div
+      v-if="copyable && text.length > 0 && !isTruncated"
+      class="absolute top-0.5 right-0.5 opacity-100 sm:opacity-0 sm:group-hover/text:opacity-100 sm:group-focus-within/text:opacity-100 transition-opacity"
+    >
+      <Tooltip>
+        <TooltipTrigger as-child>
+          <button
+            type="button"
+            class="inline-flex size-7 items-center justify-center rounded-md border border-border/60 bg-card/90 backdrop-blur-xs text-muted-foreground hover:text-foreground hover:border-border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            :aria-label="copied ? t('common.copied') : t('common.copy')"
+            @click.stop="copyAll"
+          >
+            <Check v-if="copied" class="size-3.5 text-status-success" />
+            <Copy v-else class="size-3.5" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent>{{ copied ? t("common.copied") : t("common.copy") }}</TooltipContent>
+      </Tooltip>
+    </div>
     <div v-if="isTruncated" class="mt-1.5 flex items-center gap-2 flex-wrap">
       <span class="text-[11px] font-mono text-muted-foreground">
         {{

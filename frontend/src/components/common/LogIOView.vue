@@ -11,9 +11,17 @@ import type { LogRead } from "@/types/schemas";
 import { bodySentinel, bodySentinelMessage, hasPayload, isRecord } from "@/utils/logFormat";
 import { Brackets, Clock, Code, Database, Globe, Server, Terminal } from "@lucide/vue";
 
-const props = defineProps<{
-  log: LogRead;
-}>();
+const props = withDefaults(
+  defineProps<{
+    log: LogRead;
+    layout?: "split" | "stacked";
+  }>(),
+  { layout: "split" }
+);
+
+const ioGridClass = computed(() =>
+  props.layout === "stacked" ? "grid-cols-1" : "grid-cols-1 lg:grid-cols-2"
+);
 
 const { t } = useI18n();
 
@@ -86,7 +94,7 @@ const formatMcpOperation = (op: string | undefined): string => {
   <div v-if="log" class="space-y-6">
     <!-- 0. AUDIT LOG VIEW -->
     <template v-if="isAuditLog">
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start io-column">
+      <div class="grid gap-6 items-start io-column" :class="ioGridClass">
         <!-- A. Request Column -->
         <div class="space-y-4">
           <div class="flex items-center justify-between pb-2 border-b border-border/60">
@@ -373,7 +381,7 @@ const formatMcpOperation = (op: string | undefined): string => {
 
     <!-- 3. STANDARD REQUEST/RESPONSE VIEW (chat, images, embeddings, audio) -->
     <template v-else>
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start io-column">
+      <div class="grid gap-6 items-start io-column" :class="ioGridClass">
         <LogRequestView :log="log" />
         <LogResponseView :log="log" />
       </div>

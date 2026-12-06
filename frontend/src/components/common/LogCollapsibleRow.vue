@@ -40,7 +40,7 @@ const emit = defineEmits<{ (e: "toggle"): void }>();
   <Collapsible :open="open" @update:open="emit('toggle')" :class="cardClass">
     <CollapsibleTrigger
       class="w-full flex items-center text-left cursor-pointer transition-colors rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
-      :class="chevronPosition === 'start' ? 'gap-2' : 'gap-2 justify-between'"
+      :class="[chevronPosition === 'start' ? 'gap-2' : 'gap-2 justify-between', buttonClass]"
     >
       <template v-if="chevronPosition === 'start'">
         <ChevronDown

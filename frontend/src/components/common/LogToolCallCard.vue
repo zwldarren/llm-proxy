@@ -37,18 +37,25 @@ const props = withDefaults(
      * hairline dividers. Default: standalone card row.
      */
     bare?: boolean;
-    /** Start expanded? Default: collapsed */
+    /** Start expanded? Default: collapsed (used when uncontrolled) */
     defaultExpanded?: boolean;
+    /** Controlled expanded state from parent list (optional). */
+    expanded?: boolean;
   }>(),
-  { defaultExpanded: false, bare: false }
+  { defaultExpanded: false, bare: false, expanded: undefined }
 );
+
+const emit = defineEmits<(e: "update:expanded", value: boolean) => void>();
 
 const { t } = useI18n();
 
 // 256 KB inline budget imported from logFormat — shared by every log view so
 // oversized payloads stay collapsed and only expand on demand.
 
-const expanded = ref(props.defaultExpanded);
+const internalExpanded = ref(props.defaultExpanded);
+const isExpanded = computed(() =>
+  props.expanded !== undefined ? props.expanded : internalExpanded.value
+);
 
 const kindMeta = computed(() => {
   switch (props.call.kind) {
@@ -117,8 +124,21 @@ const parsedResult = computed<unknown>(() => {
 const hasResult = computed(() => Boolean(props.result && props.result.output));
 
 function toggle() {
-  expanded.value = !expanded.value;
+  const next = !isExpanded.value;
+  if (props.expanded !== undefined) {
+    emit("update:expanded", next);
+  } else {
+    internalExpanded.value = next;
+  }
 }
+
+// One-line argument preview shown when the tool call row is collapsed.
+const collapsedPreview = computed(() => {
+  if (searchQuery.value) return `"${searchQuery.value}"`;
+  const raw = props.call.arguments?.trim();
+  if (!raw || raw === "{}") return "";
+  return raw.replace(/\s+/g, " ").slice(0, 120);
+});
 
 // For web_search, extract query from parsed args for inline display
 const searchQuery = computed(() => {
@@ -141,20 +161,27 @@ const searchQuery = computed(() => {
     <button
       type="button"
       class="w-full flex items-center gap-2 px-3 py-2.5 text-left hover:bg-muted/20 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
-      :aria-expanded="expanded"
+      :aria-expanded="isExpanded"
       @click="toggle"
     >
       <ChevronDown
         class="size-3.5 text-muted-foreground/60 transition-transform duration-200 shrink-0"
-        :class="{ 'rotate-180': expanded }"
+        :class="{ 'rotate-180': isExpanded }"
       />
       <component :is="kindMeta.icon" class="size-3.5 text-action-amber shrink-0" />
-      <span class="text-xs font-semibold font-mono text-action-amber truncate">
+      <span class="text-xs font-semibold font-mono text-action-amber shrink-0 max-w-[40%] truncate">
         {{ call.name || t("logs.unknownTool") }}
       </span>
       <span
+        v-if="!isExpanded && collapsedPreview"
+        class="text-[11px] font-mono text-muted-foreground truncate min-w-0 flex-1"
+      >
+        {{ collapsedPreview }}
+      </span>
+      <span v-else class="flex-1" />
+      <span
         v-if="call.id"
-        class="text-[11px] font-mono text-muted-foreground bg-muted/60 px-1.5 py-0.5 rounded-full shrink-0 max-w-[40%] truncate"
+        class="hidden sm:inline-block text-[11px] font-mono text-muted-foreground bg-muted/60 px-1.5 py-0.5 rounded-full shrink-0 max-w-36 truncate"
         :title="call.id"
       >
         {{ call.id }}
@@ -166,16 +193,13 @@ const searchQuery = computed(() => {
       >
         {{ call.status }}
       </Badge>
-      <span
-        v-if="index !== undefined"
-        class="ml-auto text-[11px] font-mono text-muted-foreground shrink-0"
-      >
+      <span v-if="index !== undefined" class="text-[11px] font-mono text-muted-foreground shrink-0">
         #{{ index + 1 }}
       </span>
     </button>
 
     <!-- Body -->
-    <div v-if="expanded" class="px-3 pb-3 pt-1 space-y-2.5 border-t border-border/25">
+    <div v-if="isExpanded" class="px-3 pb-3 pt-1 space-y-2.5 border-t border-border/25">
       <!-- Inline search query for web_search -->
       <div v-if="searchQuery" class="text-xs font-mono text-muted-foreground/90 pt-2">
         <span class="text-muted-foreground">{{ t("logs.query") }}: </span>

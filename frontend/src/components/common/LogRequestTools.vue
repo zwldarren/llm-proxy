@@ -9,9 +9,10 @@
  * appears when the tool count is large.
  */
 import { ChevronDown, Search, Wrench } from "@lucide/vue";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import JsonViewer from "@/components/common/JsonViewer.vue";
+import LogExpandControls from "@/components/common/LogExpandControls.vue";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import type { RequestToolInfo } from "@/utils/logRequestParser";
@@ -23,8 +24,22 @@ const props = defineProps<{
 
 const { t } = useI18n();
 
+// Agentic requests often attach 15-50 tool definitions. Collapse the section by
+// default when more than 3 tools are offered so conversation messages stay
+// immediately reachable without scrolling past a wall of schemas.
+const SECTION_AUTO_COLLAPSE_THRESHOLD = 3;
+const sectionExpanded = ref(props.tools.length <= SECTION_AUTO_COLLAPSE_THRESHOLD);
 const filter = ref("");
 const expanded = ref<Set<number>>(new Set());
+
+watch(
+  () => props.tools,
+  (nextTools) => {
+    sectionExpanded.value = nextTools.length <= SECTION_AUTO_COLLAPSE_THRESHOLD;
+    filter.value = "";
+    expanded.value = new Set();
+  }
+);
 
 const filtered = computed(() => {
   const q = filter.value.trim().toLowerCase();
@@ -66,14 +81,27 @@ function collapseAll() {
 </script>
 
 <template>
-  <div class="space-y-2">
-    <!-- Section header (label + controls live outside the list, hairline rows below) -->
-    <div class="flex items-center gap-2 flex-wrap">
-      <Wrench class="size-3.5 text-muted-foreground shrink-0" />
-      <span class="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-        {{ t("logs.toolsOffered") }}
-      </span>
-      <span class="text-[11px] font-mono text-muted-foreground">({{ tools.length }})</span>
+  <div class="border-y border-border/50">
+    <!-- Collapsible section header: keeps long tool rosters out of the way of messages -->
+    <div class="flex items-center gap-2 flex-wrap px-3 py-2">
+      <button
+        type="button"
+        class="flex items-center gap-2 min-w-0 text-left cursor-pointer hover:text-foreground transition-colors rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        :aria-expanded="sectionExpanded"
+        @click="sectionExpanded = !sectionExpanded"
+      >
+        <ChevronDown
+          class="size-3.5 shrink-0 text-muted-foreground/60 transition-transform duration-200"
+          :class="{ 'rotate-180': sectionExpanded }"
+        />
+        <Wrench class="size-3.5 text-muted-foreground shrink-0" />
+        <span class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+          {{ t("logs.toolsOffered") }}
+        </span>
+        <span class="text-[11px] font-mono text-muted-foreground tabular-nums"
+          >({{ tools.length }})</span
+        >
+      </button>
 
       <Badge
         v-if="toolChoice"
@@ -84,7 +112,7 @@ function collapseAll() {
         {{ t("logs.toolChoice") }}: <span class="font-mono">{{ toolChoice }}</span>
       </Badge>
 
-      <div class="ml-auto flex items-center gap-1">
+      <div v-if="sectionExpanded" class="ml-auto flex items-center gap-1.5 flex-wrap">
         <div v-if="showFilter" class="relative">
           <Search
             class="size-3 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground/60 pointer-events-none"
@@ -101,8 +129,11 @@ function collapseAll() {
       </div>
     </div>
 
-    <!-- Tool rows: hairline list, no enclosing card -->
-    <div class="divide-y divide-border/30 border-y border-border/50">
+    <!-- Tool rows: hairline list, bounded height so large tool rosters stay navigable -->
+    <div
+      v-if="sectionExpanded"
+      class="divide-y divide-border/30 border-t border-border/40 max-h-[50vh] overflow-y-auto scrollbar-thin"
+    >
       <div v-for="{ tool, i } in filtered" :key="i">
         <button
           type="button"

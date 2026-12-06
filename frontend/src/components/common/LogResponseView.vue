@@ -10,12 +10,13 @@
  * Formatted/Raw view-mode toggle (LogViewModeToggle), never mixed into
  * the formatted flow.
  */
-import { Brackets, Code, Database, Gauge, Loader2, Scale, Terminal } from "@lucide/vue";
+import { Brackets, Code, Database, Gauge, Loader2, Scale, Search, Terminal } from "@lucide/vue";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import JsonViewer from "@/components/common/JsonViewer.vue";
 import LogCollapsibleRow from "@/components/common/LogCollapsibleRow.vue";
 import LogExpandControls from "@/components/common/LogExpandControls.vue";
+import LogHeadersRow from "@/components/common/LogHeadersRow.vue";
 import LogImagePreview from "@/components/common/LogImagePreview.vue";
 import LogRawSection from "@/components/common/LogRawSection.vue";
 import LogSystemOneCard from "@/components/common/LogSystemOneCard.vue";
@@ -24,6 +25,7 @@ import LogToolCallCard from "@/components/common/LogToolCallCard.vue";
 import LogValueChip from "@/components/common/LogValueChip.vue";
 import LogViewModeToggle from "@/components/common/LogViewModeToggle.vue";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import type { LogRead } from "@/types/schemas";
 import { formatProbability, formatTokens } from "@/utils/format";
 import {
@@ -65,11 +67,12 @@ const { t } = useI18n();
 // separate modes; raw never sits below the formatted content.
 const viewMode = ref<"formatted" | "raw">("formatted");
 
-// Switching logs always lands back on the formatted view.
+// Switching logs always lands back on the formatted view and clears filters.
 watch(
   () => props.log.request_id,
   () => {
     viewMode.value = "formatted";
+    itemFilter.value = "";
   }
 );
 
@@ -189,17 +192,26 @@ interface StatsTag {
   value: string;
 }
 
+// Prompt/completion/cached token totals and the requested model already sit in
+// LogDetailsMetrics directly above, so keep this strip focused on response-only
+// facts (finish/stop reason, cache read/creation split, resolved snapshot model,
+// stream event count, response id) to avoid pushing the reply below the fold.
 const statsTags = computed<StatsTag[]>(() => {
   const tags: StatsTag[] = [];
   const usage = logUsage.value;
+  const meta = parsedResponse.value.meta;
+
+  if (meta.finishReason) tags.push({ label: t("logs.finishReason"), value: meta.finishReason });
+  if (meta.stopReason) tags.push({ label: t("logs.stopReason"), value: meta.stopReason });
+  if (meta.stopSequence) tags.push({ label: t("logs.stopSequence"), value: meta.stopSequence });
+  if (meta.status && meta.status !== "completed")
+    tags.push({ label: t("logs.status"), value: meta.status });
+  if (meta.model && meta.model !== props.log.model)
+    tags.push({ label: t("logs.model"), value: meta.model });
+  if (meta.serviceTier) tags.push({ label: t("logs.serviceTier"), value: meta.serviceTier });
+  if (meta.eventCount) tags.push({ label: t("logs.streamEvents"), value: String(meta.eventCount) });
+
   if (usage.has_usage) {
-    tags.push(
-      { label: t("logs.promptTokens"), value: formatTokens(usage.prompt_tokens) },
-      { label: t("logs.completionTokens"), value: formatTokens(usage.completion_tokens) },
-      { label: t("logs.totalTokens"), value: formatTokens(usage.total_tokens) }
-    );
-    if ((usage.cached_prompt_tokens ?? 0) > 0)
-      tags.push({ label: t("logs.cachedTokens"), value: formatTokens(usage.cached_prompt_tokens) });
     if ((usage.cache_read_tokens ?? 0) > 0)
       tags.push({ label: t("logs.cacheReadTokens"), value: formatTokens(usage.cache_read_tokens) });
     if ((usage.cache_creation_tokens ?? 0) > 0)
@@ -209,37 +221,34 @@ const statsTags = computed<StatsTag[]>(() => {
       });
   }
 
-  const meta = parsedResponse.value.meta;
-  if (meta.model) tags.push({ label: t("logs.model"), value: meta.model });
-  if (meta.finishReason) tags.push({ label: t("logs.finishReason"), value: meta.finishReason });
-  if (meta.stopReason) tags.push({ label: t("logs.stopReason"), value: meta.stopReason });
-  if (meta.stopSequence) tags.push({ label: t("logs.stopSequence"), value: meta.stopSequence });
-  if (meta.status && meta.status !== "completed")
-    tags.push({ label: t("logs.status"), value: meta.status });
-  if (meta.serviceTier) tags.push({ label: t("logs.serviceTier"), value: meta.serviceTier });
-  if (meta.eventCount) tags.push({ label: t("logs.streamEvents"), value: String(meta.eventCount) });
   if (meta.id) tags.push({ label: t("logs.responseId"), value: meta.id });
   return tags;
 });
 
 // --- Ordered output items --------------------------------------------------------
-// Collapse defaults: text blocks stay open unless very long; reasoning
-// collapses sooner — it dominates long agentic traces.
-const TEXT_COLLAPSE_THRESHOLD = 2000;
-const REASONING_COLLAPSE_THRESHOLD = 800;
-
+// Uniform collapse rule across every output item kind (reasoning, text,
+// tool_call, tool_result): a single-item response opens immediately; a
+// multi-item response starts with all items collapsed into a scannable
+// timeline so nothing is arbitrarily half-open, and Expand/Collapse all
+// controls every item uniformly.
 const itemExpanded = ref<Record<number, boolean>>({});
+const itemFilter = ref("");
 
-function defaultItemExpanded(item: ResponseItem): boolean {
-  if (item.kind === "text") return item.text.length <= TEXT_COLLAPSE_THRESHOLD;
-  if (item.kind === "reasoning") return item.text.length <= REASONING_COLLAPSE_THRESHOLD;
-  return true;
+function isCollapsibleItem(item: ResponseItem): boolean {
+  return (
+    item.kind === "text" ||
+    item.kind === "reasoning" ||
+    item.kind === "tool_call" ||
+    item.kind === "tool_result"
+  );
 }
 
 function initItemState() {
+  const items = parsedResponse.value.items;
+  const expandSingle = items.length === 1;
   const next: Record<number, boolean> = {};
-  parsedResponse.value.items.forEach((item, i) => {
-    next[i] = defaultItemExpanded(item);
+  items.forEach((item, i) => {
+    next[i] = isCollapsibleItem(item) ? expandSingle : true;
   });
   itemExpanded.value = next;
 }
@@ -248,20 +257,57 @@ function initItemState() {
 watch(() => parsedResponse.value, initItemState, { immediate: true });
 
 function isItemExpanded(i: number): boolean {
-  return itemExpanded.value[i] ?? true;
+  return itemExpanded.value[i] ?? false;
+}
+
+function setItemExpanded(i: number, expanded: boolean) {
+  itemExpanded.value = { ...itemExpanded.value, [i]: expanded };
 }
 
 function toggleItem(i: number) {
-  itemExpanded.value = { ...itemExpanded.value, [i]: !isItemExpanded(i) };
+  setItemExpanded(i, !isItemExpanded(i));
 }
 
-function setAllTextItems(expanded: boolean) {
+function setAllItems(expanded: boolean) {
   const next = { ...itemExpanded.value };
   parsedResponse.value.items.forEach((item, i) => {
-    if (item.kind === "text" || item.kind === "reasoning") next[i] = expanded;
+    if (isCollapsibleItem(item)) next[i] = expanded;
   });
   itemExpanded.value = next;
 }
+
+function itemMatchesQuery(item: ResponseItem, q: string): boolean {
+  if (item.kind.toLowerCase().includes(q)) return true;
+  if (item.kind === "text" || item.kind === "reasoning") {
+    return item.text.toLowerCase().includes(q);
+  }
+  if (item.kind === "tool_call") {
+    const matchedResult = resultFor(item.call.id);
+    return (
+      (item.call.name?.toLowerCase().includes(q) ?? false) ||
+      (item.call.id?.toLowerCase().includes(q) ?? false) ||
+      (item.call.arguments?.toLowerCase().includes(q) ?? false) ||
+      (matchedResult?.output.toLowerCase().includes(q) ?? false)
+    );
+  }
+  if (item.kind === "tool_result") {
+    return (
+      (item.result.toolUseId?.toLowerCase().includes(q) ?? false) ||
+      (item.result.callId?.toLowerCase().includes(q) ?? false) ||
+      item.result.output.toLowerCase().includes(q)
+    );
+  }
+  return false;
+}
+
+const showItemFilter = computed(() => parsedResponse.value.items.length > 3);
+
+const filteredItems = computed(() => {
+  const items = parsedResponse.value.items;
+  const q = itemFilter.value.trim().toLowerCase();
+  if (!q) return items.map((item, i) => ({ item, i }));
+  return items.map((item, i) => ({ item, i })).filter(({ item }) => itemMatchesQuery(item, q));
+});
 
 // --- Helpers --------------------------------------------------------------------
 
@@ -329,6 +375,14 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
           />
         </div>
       </div>
+
+      <!-- Response Headers (collapsed by default so headers are reachable in formatted mode) -->
+      <LogHeadersRow
+        v-if="hasResponseHeaders"
+        :title="t('logs.responseHeaders')"
+        :headers="log.response_headers"
+        :reset-key="log.request_id"
+      />
 
       <!-- Stream parsing loading state -->
       <div
@@ -503,18 +557,38 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
 
       <!-- Ordered output timeline (chat / responses / anthropic / streams) -->
       <div v-else-if="parsedResponse.hasData && parsedResponse.items.length > 0" class="space-y-2">
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
           <h4 class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
             {{ t("logs.outputItems") }}
           </h4>
           <span class="text-[11px] font-mono text-muted-foreground tabular-nums">
-            ({{ parsedResponse.items.length }})
+            ({{
+              itemFilter.trim()
+                ? `${filteredItems.length} / ${parsedResponse.items.length}`
+                : parsedResponse.items.length
+            }})
           </span>
-          <LogExpandControls @expand="setAllTextItems(true)" @collapse="setAllTextItems(false)" />
+          <div class="ml-auto flex items-center gap-1.5 flex-wrap">
+            <div v-if="showItemFilter" class="relative">
+              <Search
+                class="size-3 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground/60 pointer-events-none"
+              />
+              <Input
+                v-model="itemFilter"
+                type="text"
+                :aria-label="t('logs.filterOutputItems')"
+                :placeholder="t('logs.filterOutputItems')"
+                class="h-7 max-sm:h-7 w-36 sm:w-44 pl-7 pr-2 text-[11px] md:text-[11px] font-mono rounded-md"
+              />
+            </div>
+            <LogExpandControls @expand="setAllItems(true)" @collapse="setAllItems(false)" />
+          </div>
         </div>
 
-        <div class="divide-y divide-border/30 border-y border-border/50">
-          <template v-for="(item, i) in parsedResponse.items" :key="i">
+        <div
+          class="divide-y divide-border/30 border-y border-border/50 max-h-[65vh] overflow-y-auto scrollbar-thin"
+        >
+          <template v-for="{ item, i } in filteredItems" :key="i">
             <!-- Reasoning block -->
             <LogCollapsibleRow
               v-if="item.kind === 'reasoning'"
@@ -522,11 +596,13 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
               card-class="bg-transparent"
               button-class="w-full flex items-center gap-2 px-3 py-2.5 text-left hover:bg-muted/20 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
               chevron-class="text-muted-foreground/60"
-              content-class="px-3 pb-3 pt-0.5 border-t border-border/25"
+              content-class="px-3 pb-3 pt-1 border-t border-border/25"
               @toggle="toggleItem(i)"
             >
               <template #header>
-                <span class="text-[11px] font-semibold text-action-violet uppercase tracking-wider">
+                <span
+                  class="text-[11px] font-semibold text-action-violet uppercase tracking-wider shrink-0"
+                >
                   {{ t("logs.thinkingContent") }}
                 </span>
                 <span
@@ -537,7 +613,7 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
                 </span>
                 <span v-else class="flex-1" />
                 <span class="text-[11px] font-mono text-muted-foreground shrink-0 tabular-nums">
-                  {{ formatCharCount(item.text.length) }}
+                  {{ formatCharCount(item.text.length) }} · #{{ i + 1 }}
                 </span>
               </template>
               <div v-if="item.redacted" class="text-xs italic text-action-violet/70">
@@ -556,12 +632,12 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
               :open="isItemExpanded(i)"
               card-class="bg-transparent"
               button-class="w-full flex items-center gap-2 px-3 py-2.5 text-left hover:bg-muted/20 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
-              content-class="px-3 pb-3 pt-0.5 border-t border-border/25"
+              content-class="px-3 pb-3 pt-1 border-t border-border/25"
               @toggle="toggleItem(i)"
             >
               <template #header>
                 <span
-                  class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider"
+                  class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider shrink-0"
                 >
                   {{ t("logs.textContent") }}
                 </span>
@@ -573,7 +649,7 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
                 </span>
                 <span v-else class="flex-1" />
                 <span class="text-[11px] font-mono text-muted-foreground shrink-0 tabular-nums">
-                  {{ formatCharCount(item.text.length) }}
+                  {{ formatCharCount(item.text.length) }} · #{{ i + 1 }}
                 </span>
               </template>
               <LogTextBlock
@@ -582,27 +658,51 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
               />
             </LogCollapsibleRow>
 
-            <!-- Tool call (with matched result) -->
+            <!-- Tool call (with matched result), controlled uniformly with the list -->
             <LogToolCallCard
               v-else-if="item.kind === 'tool_call'"
               :call="item.call"
               :result="resultFor(item.call.id)"
               :index="i"
+              :expanded="isItemExpanded(i)"
               bare
+              @update:expanded="setItemExpanded(i, $event)"
             />
 
-            <!-- Tool result -->
-            <div v-else-if="item.kind === 'tool_result'" class="p-3">
-              <div class="flex items-center gap-2 mb-1.5 min-w-0">
+            <!-- Tool result (collapsible, controlled uniformly with the list) -->
+            <LogCollapsibleRow
+              v-else-if="item.kind === 'tool_result'"
+              :open="isItemExpanded(i)"
+              card-class="bg-transparent"
+              button-class="w-full flex items-center gap-2 px-3 py-2.5 text-left hover:bg-muted/20 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
+              chevron-class="text-muted-foreground/60"
+              content-class="px-3 pb-3 pt-1 border-t border-border/25"
+              @toggle="toggleItem(i)"
+            >
+              <template #header>
                 <span
                   class="text-[11px] font-semibold text-action-blue uppercase tracking-wider shrink-0"
                 >
                   {{ t("logs.toolResult") }}
                 </span>
-                <span class="text-[11px] font-mono text-muted-foreground truncate min-w-0">
-                  {{ item.result.toolUseId || item.result.callId || "#" + (i + 1) }}
+                <span
+                  v-if="item.result.toolUseId || item.result.callId"
+                  class="hidden sm:inline-block text-[11px] font-mono text-muted-foreground bg-muted/60 px-1.5 py-0.5 rounded-full truncate max-w-36 shrink-0"
+                  :title="item.result.toolUseId || item.result.callId"
+                >
+                  {{ item.result.toolUseId || item.result.callId }}
                 </span>
-              </div>
+                <span
+                  v-if="!isItemExpanded(i) && item.result.output"
+                  class="text-[11px] font-mono text-muted-foreground truncate min-w-0 flex-1"
+                >
+                  {{ firstLinePreview(item.result.output) }}
+                </span>
+                <span v-else class="flex-1" />
+                <span class="text-[11px] font-mono text-muted-foreground shrink-0 tabular-nums">
+                  {{ formatCharCount(item.result.output.length) }} · #{{ i + 1 }}
+                </span>
+              </template>
               <!-- Oversized outputs are sliced as text (see hasData timeline above) -->
               <LogTextBlock
                 v-if="isToolResultOversized(item.result.output)"
@@ -616,11 +716,17 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
                 max-height="max-h-72"
                 flat
               />
-            </div>
+            </LogCollapsibleRow>
 
             <!-- Image block -->
             <LogImagePreview v-else-if="item.kind === 'image'" :images="[item.image]" />
           </template>
+          <div
+            v-if="filteredItems.length === 0"
+            class="px-3 py-4 text-center text-xs text-muted-foreground italic"
+          >
+            {{ t("logs.noOutputItemsMatch") }}
+          </div>
         </div>
       </div>
 

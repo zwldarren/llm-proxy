@@ -12,13 +12,14 @@
  *  - raw headers/body live behind the Formatted/Raw view-mode toggle
  *    (LogViewModeToggle), never mixed into the formatted flow.
  */
-import { Braces, ChevronDown, Code, Database, Scale, Settings, Shield } from "@lucide/vue";
+import { Braces, ChevronDown, Code, Database, Scale, Search, Settings, Shield } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import JsonViewer from "@/components/common/JsonViewer.vue";
 import LogSystemOneCard from "@/components/common/LogSystemOneCard.vue";
 import LogCollapsibleRow from "@/components/common/LogCollapsibleRow.vue";
 import LogExpandControls from "@/components/common/LogExpandControls.vue";
+import LogHeadersRow from "@/components/common/LogHeadersRow.vue";
 import LogMessageItem from "@/components/common/LogMessageItem.vue";
 import LogRequestTools from "@/components/common/LogRequestTools.vue";
 import LogRawSection from "@/components/common/LogRawSection.vue";
@@ -26,8 +27,10 @@ import LogTextBlock from "@/components/common/LogTextBlock.vue";
 import LogValueChip from "@/components/common/LogValueChip.vue";
 import LogViewModeToggle from "@/components/common/LogViewModeToggle.vue";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import type { LogRead } from "@/types/schemas";
 import {
+  firstLinePreview,
   formatCharCount,
   bodySentinel,
   bodySentinelMessage,
@@ -35,7 +38,7 @@ import {
   isOversizedPayload,
   isRecord,
 } from "@/utils/logFormat";
-import { parseLogRequest } from "@/utils/logRequestParser";
+import { parseLogRequest, type ParsedLogMessage } from "@/utils/logRequestParser";
 
 const props = defineProps<{
   log: LogRead;
@@ -129,27 +132,31 @@ const systemOne = computed(() => parsed.value?.systemOne);
 const showAdvancedParams = ref(false);
 
 // --- System prompt -----------------------------------------------------------
-const SYSTEM_COLLAPSE_THRESHOLD = 1500;
-const systemExpanded = ref(true);
+// Always starts collapsed with a one-line preview so repeated session system
+// prompts do not bury the actual conversation turns.
+const systemExpanded = ref(false);
 
 const systemCharLabel = computed(() => formatCharCount(parsed.value?.systemPrompt.length ?? 0));
+const systemPreview = computed(() => firstLinePreview(parsed.value?.systemPrompt ?? ""));
 
 // --- Messages ----------------------------------------------------------------
-const MESSAGE_COLLAPSE_THRESHOLD = 600;
 const messageExpanded = ref<boolean[]>([]);
+const messageFilter = ref("");
 
 /**
  * Reset every per-log collapse state (messages, system prompt, advanced
- * params) when a different log is opened.
+ * params, filter) when a different log is opened.
+ *
+ * Uniform collapse rule: a single-message request starts expanded; multi-turn
+ * requests collapse every earlier turn and expand only the latest turn.
  */
 function initCollapseState() {
   viewMode.value = "formatted";
   const messages = parsed.value?.messages ?? [];
-  messageExpanded.value = messages.map(
-    (m, i) => m.charCount <= MESSAGE_COLLAPSE_THRESHOLD || i === messages.length - 1
-  );
-  systemExpanded.value = (parsed.value?.systemPrompt.length ?? 0) <= SYSTEM_COLLAPSE_THRESHOLD;
+  messageExpanded.value = messages.map((_, i) => i === messages.length - 1);
+  systemExpanded.value = false;
   showAdvancedParams.value = false;
+  messageFilter.value = "";
 }
 
 function setMessageExpanded(i: number, value: boolean) {
@@ -166,6 +173,38 @@ function collapseAllMessages() {
 
 // Re-init collapse state when a different log is opened.
 watch(() => props.log.request_id, initCollapseState, { immediate: true });
+
+function messageMatchesQuery(msg: ParsedLogMessage, q: string): boolean {
+  if (msg.role.toLowerCase().includes(q)) return true;
+  if (msg.name?.toLowerCase().includes(q)) return true;
+  if (msg.toolCallId?.toLowerCase().includes(q)) return true;
+  if (msg.plainText.toLowerCase().includes(q)) return true;
+  return msg.blocks.some((b) => {
+    if (b.kind === "text" || b.kind === "thinking") return b.text.toLowerCase().includes(q);
+    if (b.kind === "tool_call") {
+      return (
+        b.name.toLowerCase().includes(q) ||
+        (b.id?.toLowerCase().includes(q) ?? false) ||
+        b.arguments.toLowerCase().includes(q)
+      );
+    }
+    if (b.kind === "tool_result") {
+      return (b.id?.toLowerCase().includes(q) ?? false) || b.output.toLowerCase().includes(q);
+    }
+    return false;
+  });
+}
+
+const showMessageFilter = computed(() => (parsed.value?.messages.length ?? 0) > 3);
+
+const filteredMessages = computed(() => {
+  const messages = parsed.value?.messages ?? [];
+  const q = messageFilter.value.trim().toLowerCase();
+  if (!q) return messages.map((msg, index) => ({ msg, index }));
+  return messages
+    .map((msg, index) => ({ msg, index }))
+    .filter(({ msg }) => messageMatchesQuery(msg, q));
+});
 
 const totalMessageChars = computed(() =>
   (parsed.value?.messages ?? []).reduce((sum, m) => sum + m.charCount, 0)
@@ -247,6 +286,14 @@ const oversizeRequestBodyText = computed((): string | null =>
           <JsonViewer :data="objectParamsAsRecord" :deep="2" max-height="max-h-80" />
         </div>
       </div>
+
+      <!-- Request Headers (collapsed by default so headers are reachable in formatted mode) -->
+      <LogHeadersRow
+        v-if="hasRequestHeaders"
+        :title="t('logs.requestHeaders')"
+        :headers="log.request_headers"
+        :reset-key="log.request_id"
+      />
 
       <!-- Offered tools -->
       <LogRequestTools
@@ -349,17 +396,27 @@ const oversizeRequestBodyText = computed((): string | null =>
       <LogCollapsibleRow
         v-if="parsed && parsed.systemPrompt"
         :open="systemExpanded"
+        card-class="bg-transparent border-y border-border/50 rounded-none"
         button-class="w-full flex items-center gap-2 px-3 py-2.5 text-left hover:bg-muted/20 transition-colors cursor-pointer"
         chevron-class="text-muted-foreground/60"
-        content-class="px-3 pb-3 pt-0.5 border-t border-border/25"
+        content-class="px-3 pb-3 pt-1 border-t border-border/25"
         @toggle="systemExpanded = !systemExpanded"
       >
         <template #header>
           <Shield class="size-3.5 text-action-amber shrink-0" />
-          <span class="text-[11px] text-action-amber font-semibold uppercase tracking-wider">
+          <span
+            class="text-[11px] text-action-amber font-semibold uppercase tracking-wider shrink-0"
+          >
             {{ t("logs.systemInstructions") }}
           </span>
-          <span class="ml-auto text-[11px] font-mono text-muted-foreground tabular-nums">
+          <span
+            v-if="!systemExpanded && systemPreview"
+            class="text-[11px] font-mono text-muted-foreground truncate min-w-0 flex-1"
+          >
+            {{ systemPreview }}
+          </span>
+          <span v-else class="flex-1" />
+          <span class="text-[11px] font-mono text-muted-foreground shrink-0 tabular-nums">
             {{ systemCharLabel }} {{ t("logs.charsUnit") }}
           </span>
         </template>
@@ -371,25 +428,53 @@ const oversizeRequestBodyText = computed((): string | null =>
 
       <!-- Messages -->
       <div v-if="parsed && parsed.messages.length > 0" class="space-y-2">
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
           <h4 class="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
             {{ t("logs.conversationMessages") }}
           </h4>
           <span class="text-[11px] font-mono text-muted-foreground tabular-nums">
-            ({{ parsed.messages.length }} · {{ totalCharsLabel }} {{ t("logs.charsUnit") }})
+            ({{
+              messageFilter.trim()
+                ? `${filteredMessages.length} / ${parsed.messages.length}`
+                : parsed.messages.length
+            }}
+            · {{ totalCharsLabel }} {{ t("logs.charsUnit") }})
           </span>
-          <LogExpandControls @expand="expandAllMessages" @collapse="collapseAllMessages" />
+          <div class="ml-auto flex items-center gap-1.5 flex-wrap">
+            <div v-if="showMessageFilter" class="relative">
+              <Search
+                class="size-3 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground/60 pointer-events-none"
+              />
+              <Input
+                v-model="messageFilter"
+                type="text"
+                :aria-label="t('logs.filterMessages')"
+                :placeholder="t('logs.filterMessages')"
+                class="h-7 max-sm:h-7 w-36 sm:w-44 pl-7 pr-2 text-[11px] md:text-[11px] font-mono rounded-md"
+              />
+            </div>
+            <LogExpandControls @expand="expandAllMessages" @collapse="collapseAllMessages" />
+          </div>
         </div>
 
-        <div class="divide-y divide-border/30 border-y border-border/50" style="contain: content">
+        <div
+          class="divide-y divide-border/30 border-y border-border/50 max-h-[65vh] overflow-y-auto scrollbar-thin"
+          style="contain: content"
+        >
           <LogMessageItem
-            v-for="(msg, index) in parsed.messages"
+            v-for="{ msg, index } in filteredMessages"
             :key="index"
             :msg="msg"
             :index="index"
             :expanded="messageExpanded[index] ?? false"
             @update:expanded="setMessageExpanded(index, $event)"
           />
+          <div
+            v-if="filteredMessages.length === 0"
+            class="px-3 py-4 text-center text-xs text-muted-foreground italic"
+          >
+            {{ t("logs.noMessagesMatch") }}
+          </div>
         </div>
       </div>
 

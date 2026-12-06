@@ -606,6 +606,28 @@ const handleFilterTrace = (traceId: string) => {
 // of leaving a global busy flag to swallow every later click.
 const detailRequests = useRequestSequence();
 
+const selectedLogIndex = computed(() => {
+  const id = selectedLog.value?.request_id;
+  if (!id) return -1;
+  return logs.value.findIndex((item) => item.request_id === id);
+});
+
+const hasPrevLog = computed(() => selectedLogIndex.value > 0);
+const hasNextLog = computed(
+  () => selectedLogIndex.value >= 0 && selectedLogIndex.value < logs.value.length - 1
+);
+const selectedLogPositionLabel = computed(() => {
+  if (selectedLogIndex.value < 0 || logs.value.length <= 1) return undefined;
+  return `${selectedLogIndex.value + 1} / ${logs.value.length}`;
+});
+
+const handleStepLog = (delta: -1 | 1) => {
+  const nextIndex = selectedLogIndex.value + delta;
+  const target = logs.value[nextIndex];
+  if (!target) return;
+  void handleViewDetails(target);
+};
+
 const handleViewDetails = async (log: LogListItemType) => {
   const sequence = detailRequests.begin();
   detailLoadingId.value = log.request_id;
@@ -1638,7 +1660,13 @@ const auditListAction = (log: LogListItemType): string =>
     <LogDetailsSheet
       v-model:open="showDetailDialog"
       :log="selectedLog"
+      :has-prev="hasPrevLog"
+      :has-next="hasNextLog"
+      :position-label="selectedLogPositionLabel"
+      :loading="detailLoadingId !== null"
       @filter-trace="handleFilterTrace"
+      @prev="handleStepLog(-1)"
+      @next="handleStepLog(1)"
     />
     <AuditIntegrityDialog v-model:open="showIntegrityDialog" />
   </AppLayout>
