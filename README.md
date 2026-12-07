@@ -47,7 +47,7 @@
 | Cost and access control | Usage accounting, input/output/cached/audio/image pricing, API key and user budgets, and rate limits. |
 | Observability | Request logs, usage dashboards, and configurable tracing. |
 | MCP and tools | Hosted MCP servers with the same keys, budgets, and logs as model traffic, plus SearXNG or Ollama web search. |
-| Live administration | Database-backed providers, models, pricing, keys, MCP servers, tracing, and policy without a restart. |
+| Live administration | Database-backed providers, models, pricing, keys, MCP servers, per-account tracing, and policy without a restart. Import models from an upstream provider in bulk and edit them in batches. |
 
 LLM Proxy runs in your infrastructure. Credentials, request logs, and provider configuration stay under your control.
 
@@ -132,6 +132,10 @@ The server listens on `http://localhost:8080`; change it with `--host` and `--po
 
 Open **http://localhost:8080** and create the first admin account. Then add a provider, check its model mappings and pricing, and create an API key under **Access → API Keys**. Clients authenticate with that key; console logins do not work on `/v1/*`.
 
+Until the proxy answers its first request, the Usage page shows a four-step checklist
+for that chain (provider, model, API key, test request) and ends with a copyable curl
+for the model you mapped.
+
 [First setup](https://zwldarren.github.io/llm-proxy/getting-started/first-setup.html) · [Providers](https://zwldarren.github.io/llm-proxy/admin/providers.html) · [Models & pricing](https://zwldarren.github.io/llm-proxy/admin/models.html)
 
 ## Use it from code
@@ -176,7 +180,7 @@ Claude Code, OpenAI Codex, OpenCode, Pi, OMP, and Hermes Agent work through the 
 
 ## Configuration
 
-The admin console stores providers, models, pricing, logging, rate limits, CORS, web search, smart routing, resilience, tracing, MCP security, and console sign-in policy in the database. Changes apply immediately.
+The admin console stores providers, models, pricing, logging, rate limits, CORS, web search, smart routing, resilience, per-account tracing, MCP security, and console sign-in policy in the database. Changes apply immediately.
 
 Environment variables are read once at startup. They cover database and Redis connections, the HTTP client pool, worker count, `LOG_LEVEL`, `TRUSTED_PROXIES`, batch-writer tuning, and optional `JWT_SECRET` / `ENCRYPTION_KEY` overrides. When unset, both secrets are generated and stored in the database on first run.
 
@@ -200,7 +204,7 @@ The [documentation site](https://zwldarren.github.io/llm-proxy/) is available in
 | --- | --- |
 | [Getting started](https://zwldarren.github.io/llm-proxy/getting-started/installation.html) | Installation, first-run setup, client and coding-agent connections, core concepts |
 | [Deployment](https://zwldarren.github.io/llm-proxy/deployment/docker.html) | Docker Compose, PostgreSQL and Redis, reverse proxy, upgrades, troubleshooting |
-| [Admin console](https://zwldarren.github.io/llm-proxy/admin/overview.html) | Providers, models and pricing, API keys, users, MCP, server settings |
+| [Admin console](https://zwldarren.github.io/llm-proxy/admin/overview.html) | Usage and logs, providers, models and pricing (including bulk import), API keys, users, MCP, server settings |
 | [API reference](https://zwldarren.github.io/llm-proxy/api/) | Authentication, endpoints, streaming, tools and web search, OpenAPI, errors |
 | [Guides](https://zwldarren.github.io/llm-proxy/guides/cost-control.html) | Cost control, monitoring and alerting, security hardening, performance benchmarks |
 | [Reference](https://zwldarren.github.io/llm-proxy/reference/environment.html) | Environment variables and FAQ |

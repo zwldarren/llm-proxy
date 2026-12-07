@@ -32,7 +32,7 @@ automatically by the browser. Client traffic uses the API keys you create in
 | --- | --- | --- |
 | Usage dashboard | Everything | Only their own usage |
 | Logs | All rows, **Audit Logs** tab, integrity verification | Only their own rows |
-| Models screen | Model management | Read-only catalog |
+| Models screen | Model management, bulk import and batch edit | Read-only catalog |
 | Providers, MCP Servers, Team | Full control | Hidden (403 on the API) |
 | API keys | Own keys, all fields | Own keys; MCP allowlist allowed, no per-key rate limit |
 | Account rate limit | Set per member in Team | Enforced, read-only |
@@ -44,9 +44,10 @@ automatically by the browser. Client traffic uses the API keys you create in
 
 | Screen | What you do there |
 | --- | --- |
-| **Usage** (`/`) | Spend, tokens, success rate, TTFT/latency, throughput, cache savings; trends and provider/model breakdowns |
-| **Logs** (`/logs`) | Inspect individual requests, audit trail, MCP calls, and web-search calls |
-| **Models** (`/models`) | Model mappings, capability flags, context sizes, pricing, metadata/pricing sync |
+| **Search** (`⌘K` / `Ctrl K`) | Command palette: jump to any console page or a recent log |
+| **Usage** (`/`) | Spend, tokens, success rate, latency, throughput, and cache savings; trends, provider and model breakdowns, and links into the matching logs. Until the first request, a four-step checklist replaces the dashboard |
+| **Logs** (`/logs`) | Inspect individual requests with keyboard navigation, the audit trail, MCP calls, web-search calls, and routing-judge calls |
+| **Models** (`/models`) | Model mappings, capability flags, context sizes, pricing, metadata/pricing sync, bulk import from an upstream provider, and batch edit/delete |
 | **Providers** (`/config/providers`) | Add and edit upstream providers, API keys, base URLs, custom headers, endpoint overrides |
 | **API Keys** (`/config/api-keys`) | Create and manage keys for your clients: budgets, limits, allowlists, expiry |
 | **MCP Servers** (`/config/mcp-servers`) | Attach MCP servers (stdio or HTTP) and expose their tools to models |
@@ -70,6 +71,17 @@ automatically by the browser. Client traffic uses the API keys you create in
 | **Audit Logs** | Admin operations and security events, with **Verify Integrity** (hash-chain check, admin only) |
 | **MCP Calls** | MCP server, operation, resource, status, duration |
 | **Web Search** | Query, provider, result count, status, duration |
+| **Judge Calls** | Routing-judge calls: judge model, provider, resolved upstream model, tokens, cost, status, duration |
+
+## Keyboard shortcuts
+
+| Shortcut | Where | Action |
+| --- | --- | --- |
+| `⌘K` / `Ctrl K` | Everywhere | Open the command palette (pages and recent logs) |
+| `/` | Logs | Focus the search box |
+| `j` / `k`, `↓` / `↑` | Logs | Move focus through rows; the arrows act once a row is focused |
+| `j` / `k`, `]` / `[` | Log detail sheet | Previous or next log in the current filtered list |
+| `Esc` | Dialogs, sheets, palette | Close |
 
 ## Configuration changes are hot-reloaded
 

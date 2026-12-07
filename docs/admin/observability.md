@@ -8,9 +8,38 @@ Administrative and security events also produce a tamper-evident audit entry.
 ## Proxy Logs
 
 **Logs → Proxy Logs** lists one row per request with timestamp, key/user, model,
-provider, status, TTFT, duration, tokens, and cost. Open a row to inspect request
-and response bodies, headers, retry/fallback details, and (for smart-routed
-requests) the routing decision.
+provider, status, TTFT, duration, tokens, and cost. The list refreshes while it is
+open; **Pause auto-refresh** stops it.
+
+- `/` focuses the search box, `j` / `k` (or `↓` / `↑` once a row is focused) move
+  through the rows, and `Enter` opens one.
+- The **4xx/5xx** and **Fallback** quick filters preselect those rows, and the trace
+  badge narrows the list to one trace.
+
+### The log detail sheet {#log-detail}
+
+The sheet opens over the list and keeps the current filtered set, so you can step
+through requests during an incident without closing it:
+
+![Log detail sheet](../screenshots/log-detail.png)
+
+| Control | What it does |
+| --- | --- |
+| **Previous / Next** | Move to the neighbouring row. `k` / `j` or `[` / `]` do the same |
+| **Expand panel** | Widen the sheet to 1440 px; the choice is remembered in this browser |
+| **Request/Response layout** | Side-by-side or stacked, also remembered |
+| **Formatted / Raw** | Parsed view (messages, tool calls, images, audio) or the exact JSON |
+| **Filters** | Narrow conversation messages or output items on a long request |
+| **Request / Response headers** | Collapsed rows; expand them to inspect the wire headers |
+| **Copy** | Copy the request ID, the trace ID, or any text block |
+| **Rate this routing** | Feedback on a smart-routed decision: good, too weak, or overkill |
+
+The sheet heading names the subject (model, audit action, MCP server, or search
+query) and the header carries the request and trace IDs with their copy buttons. The
+body shows request and response payloads, retry and fallback attempts, and the routing
+decision for smart-routed requests.
+
+### Row fields {#log-fields}
 
 | Field | Notes |
 | --- | --- |
@@ -77,10 +106,22 @@ Requests rejected before reaching a provider still appear in Logs:
 
 ## Usage analytics
 
-The **Usage** dashboard summarizes total cost, requests, input/output tokens,
-success rate, average response time, average TTFT, average tokens/second, cache
-creation/read tokens, and cache savings, with breakdowns by provider, model, and
-day.
+The **Usage** dashboard shows four main figures (requests, cost, tokens, success
+rate), a second row for latency and TTFT, throughput, token split, and cache
+efficiency, including estimated savings, then the token and trend charts and the
+per-provider and per-model tables.
+
+- Until the proxy has answered its first request, the page shows a four-step checklist
+  (provider, model, API key, test request) with the count for each step. The last step
+  gives you a copyable `curl` for the model you mapped. The first request replaces the
+  checklist with the dashboard; **View dashboard anyway** switches earlier. **No
+  requests in this range** means an empty range, not an unconfigured instance.
+- The trends chart switches between **Area** and **Bar**, plots requests, cost, or
+  tokens, and caps the model series with **Top N**.
+- The provider chips above the charts open Logs filtered to that provider, and
+  **Fallback logs** opens the same list filtered to requests that needed a fallback.
+
+Every figure reflects the selected range, with breakdowns by provider, model, and day.
 
 - Usage records share the **Log Retention Period** window and are preserved when you
   run manual **Cleanup Logs**.
@@ -96,6 +137,11 @@ day.
 Administrative and security events (logins, member and key management, provider key
 reveals, and admin configuration changes) are written to a hash-chained audit log so
 tampering or deletions are detectable.
+
+The list and the detail sheet take an event's label from the backend's classification
+(action category, resource type, outcome), so the same event reads the same in both
+places. Rows written before that classification fall back to the HTTP method's verb
+and the endpoint's resource segment.
 
 Click **Verify Integrity** in **Logs → Audit Logs** (admin only) to recompute the
 chain and check for any errors. Audit rows are admin-only.

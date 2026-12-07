@@ -135,6 +135,43 @@ untouched. It pulls reasoning token rates, per-tier reasoning rates, and
 service-tier prices, and never modifies hand-authored `pricing_time_windows`.
 Missing catalog data never counts as a change.
 
+## The model list {#model-list}
+
+The screen can group records by **Provider**, **Brand**, or **Flat** (one row per
+model). Provider grouping repeats a model under each provider it maps to; Flat lists
+it once. Checkbox selection supports shift-click ranges, and a sticky batch bar shows
+the count and offers **Batch Edit** and **Delete Selected**.
+
+### Import from an upstream provider {#import-models}
+
+**Import from Provider** fetches the provider's model catalog and previews it before
+writing anything. Each row is badged **New**, **Attach provider** (the name exists and
+would gain this mapping), **Already mapped**, **Exists**, **Name > 100 chars**, or
+**Duplicate**.
+
+| Option | Effect |
+| --- | --- |
+| **Skip existing** | Leave a model whose name already exists untouched |
+| **Attach provider** | Add this provider's mapping to the existing model instead of skipping it |
+| **Model name prefix** / **Strip org prefix** | Rename imported models so they do not collide with your aliases |
+| **Auto-fill context, pricing & capabilities** | Seed metadata on newly created models from the upstream catalog |
+
+Import only creates models and attaches mappings; it never overwrites fields you
+already configured. The result reports how many models were created, attached,
+skipped, and failed.
+
+### Batch edit and delete {#batch-edit}
+
+**Batch Edit** opens three tabs (**Providers**, **Capabilities & Metadata**, and
+**Routing & Policy**) and applies only the fields you touch. Everything left on
+**Unchanged** keeps its per-model value. Provider actions are **Add**, **Remove**, and
+**Update priority**; a model whose only mapping would be removed is reported as failed
+rather than left without an upstream, and `{name}` in an upstream template expands to
+each model's name.
+
+**Delete Selected** asks for confirmation, lists how many models it will delete, and
+reports failures per model instead of aborting the whole batch.
+
 ## Seeing what clients can use
 
 | Surface | Contents |

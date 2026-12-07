@@ -88,7 +88,8 @@ The full route list, auth column, and provider capability matrix are in the
 ## Cost control and billing
 
 - Set prices per model for input, output, cached input, audio, and image tokens, or sync
-  them with one click from [models.dev](https://models.dev).
+  them with one click from [models.dev](https://models.dev). Import an upstream
+  provider's model list in bulk and edit the imported records in batches.
 - Configure daily, weekly, or monthly USD budgets per API key, plus an account budget
   that covers all keys owned by a member.
 - Token usage tracks input, output, and cache hits, and the dashboard estimates savings
@@ -101,7 +102,7 @@ The full route list, auth column, and provider capability matrix are in the
   latency, and throughput.
 - Audit events are hash-chained, and the console can verify their integrity.
 - Tracing supports Langfuse, any OTLP collector (Tempo, Jaeger, Phoenix, Grafana), or
-  LangSmith, configured per account or server-wide.
+  LangSmith, configured per account.
 
 ## Security
 

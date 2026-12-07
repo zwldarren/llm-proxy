@@ -19,13 +19,21 @@ Notes:
 - You chose the password yourself, so there is no forced password change. Accounts an
   admin creates later **must** change their password at first sign-in.
 
-## Then do these three things
+## Then connect the chain
 
 | Step | Where | Why |
 | --- | --- | --- |
 | 1. Add a provider | [Providers](../admin/providers.md) | No models exist until a provider and its models are configured |
 | 2. Check models and pricing | [Models & Pricing](../admin/models.md) | Model names are what clients send; pricing drives cost tracking and budgets |
 | 3. Create an API key | [API Keys](../admin/api-keys.md) | Clients authenticate with API keys; console logins do not work on `/v1/*` |
+| 4. Send a test request | Terminal | Proves the proxy can reach the provider with that key before a client depends on it |
+
+The Usage page tracks the same four steps until the proxy answers its first
+request. Each row shows the current count and links to the page that changes it.
+Once a provider, a model mapping, and a key exist, the last row gives you a copyable
+`curl` for the model you mapped. The first request replaces the checklist with the
+dashboard; **View dashboard anyway** switches earlier. **No requests in this range**
+means the selected range is empty, not that the instance is unconfigured.
 
 Optional next steps: enable [smart routing](../api/routing.md) for the virtual models
 `auto`/`fast`/`best`, wire up [MCP servers](../admin/mcp.md), or configure
