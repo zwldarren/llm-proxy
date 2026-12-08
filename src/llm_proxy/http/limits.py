@@ -9,6 +9,10 @@ each backend only decides how to read its transport.
 The line cap matters because an SSE parser holds the bytes of an unterminated
 line until the newline arrives: an endpoint that never sends one would grow
 that buffer until the worker died.
+
+The decoded-body rule lives here for the same reason: what a body read returns
+is identical across the two backends, so rebuilding a response from it must
+strip the same wire headers in both.
 """
 
 import re
@@ -25,6 +29,13 @@ MAX_STREAM_LINE_BYTES: Final = 8 * 1024 * 1024
 
 #: Line terminators accepted in a stream (CRLF is matched before CR/LF).
 _LINE_BREAK_RE: Final = re.compile(rb"\r\n|\r|\n")
+
+#: Headers that describe how a body was framed on the wire rather than what it
+#: contains. A body read has already had ``Content-Encoding`` applied, so these
+#: describe bytes the caller no longer holds.
+_WIRE_ENCODING_HEADERS: Final = frozenset(
+    {"content-encoding", "content-length", "transfer-encoding"}
+)
 
 
 def max_response_bytes() -> int:
@@ -86,6 +97,21 @@ def flush_lines(pending: bytes) -> list[bytes]:
     return [pending]
 
 
+def decoded_body_headers(headers) -> dict[str, str]:
+    """Return the response headers that still describe a decoded body.
+
+    Both backends read bodies through a decompressing API (httpx2's
+    ``aiter_bytes``, aiohttp's payload reader), so a response rebuilt from those
+    bytes is plain: keeping ``content-encoding`` would make httpx2 apply the
+    decoder a second time and fail with ``zlib.error -3``, and a stale
+    ``content-length`` / ``transfer-encoding`` would describe framing that no
+    longer exists.
+    """
+    return {
+        name: value for name, value in headers.items() if name.lower() not in _WIRE_ENCODING_HEADERS
+    }
+
+
 def check_line_length(line: bytes, url: str) -> None:
     """Reject a stream line that would have to be buffered beyond the cap."""
     if len(line) > MAX_STREAM_LINE_BYTES:
@@ -97,6 +123,7 @@ def check_line_length(line: bytes, url: str) -> None:
 __all__ = [
     "MAX_STREAM_LINE_BYTES",
     "check_line_length",
+    "decoded_body_headers",
     "flush_lines",
     "max_response_bytes",
     "read_capped",

@@ -23,6 +23,7 @@ from llm_proxy.core.utils import quiet_aclose
 from llm_proxy.http.errors import UpstreamResponseTooLarge
 from llm_proxy.http.limits import (
     check_line_length,
+    decoded_body_headers,
     flush_lines,
     max_response_bytes,
     read_capped,
@@ -438,7 +439,9 @@ class _HttpxSession:
             async with self._client.stream(method, url, timeout=timeout, **kwargs) as response:
                 content = await read_capped(response, max_response_bytes(), str(url))
                 status_code = response.status_code
-                headers = response.headers
+                # The body is decoded; rebuilding a Response with the original
+                # content-encoding would make httpx2 decode it a second time.
+                headers = decoded_body_headers(response.headers)
                 request = response.request
             return Response(
                 httpx2.Response(

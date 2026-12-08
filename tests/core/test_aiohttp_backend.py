@@ -5,6 +5,7 @@ streaming line iteration, multipart bodies and error translation are covered
 end to end without leaving the machine.
 """
 
+import gzip
 import socket
 from types import SimpleNamespace
 
@@ -95,6 +96,13 @@ async def server():
     async def missing(request: web.Request) -> web.Response:
         return web.Response(status=404, text="nope")
 
+    async def compressed_error(request: web.Request) -> web.Response:
+        return web.Response(
+            status=500,
+            body=gzip.compress(b'{"error": {"message": "boom"}}'),
+            headers={"Content-Encoding": "gzip", "Content-Type": "application/json"},
+        )
+
     async def form(request: web.Request) -> web.Response:
         reader = await request.multipart()
         fields: dict[str, str] = {}
@@ -133,6 +141,7 @@ async def server():
     app.router.add_get("/v1/chat/completions", unary)
     app.router.add_post("/stream", stream)
     app.router.add_get("/missing", missing)
+    app.router.add_get("/compressed-error", compressed_error)
     app.router.add_post("/form", form)
     app.router.add_get("/ok", ok)
     app.router.add_get("/redirect", redirect)
@@ -185,6 +194,24 @@ async def test_raise_for_status_raises_httpx_error(server: str) -> None:
             response.raise_for_status()
         assert excinfo.value.response.status_code == 404
         assert excinfo.value.response.text == "nope"
+    finally:
+        await session.close()
+
+
+async def test_raise_for_status_keeps_a_compressed_error_body_readable(server: str) -> None:
+    """The exception carries the decoded body, not a second-decode failure.
+
+    aiohttp decompresses the payload; the httpx2 response the error wraps must
+    not inherit ``content-encoding`` or reading it raises ``zlib.error -3``
+    instead of exposing the provider's error message.
+    """
+    session = AiohttpSession(timeout=(5.0, 10.0))
+    try:
+        response = await session.get(f"{server}/compressed-error")
+        with pytest.raises(httpx2.HTTPStatusError) as excinfo:
+            response.raise_for_status()
+        assert excinfo.value.response.status_code == 500
+        assert excinfo.value.response.json()["error"]["message"] == "boom"
     finally:
         await session.close()
 

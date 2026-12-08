@@ -36,6 +36,7 @@ from aiohttp.abc import AbstractResolver
 from llm_proxy.config.settings import get_settings
 from llm_proxy.http.limits import (
     check_line_length,
+    decoded_body_headers,
     flush_lines,
     max_response_bytes,
     read_capped,
@@ -207,6 +208,14 @@ class AiohttpResponse:
 
     @property
     def headers(self) -> Any:
+        """Response headers, stripped of wire framing once the body was buffered.
+
+        A buffered body is already decompressed, so the httpx2 backend reports
+        it without ``content-encoding``; returning aiohttp's raw headers here
+        would make the two backends disagree about the same body.
+        """
+        if self._content is not None:
+            return decoded_body_headers(self._resp.headers)
         return self._resp.headers
 
     @property
@@ -236,9 +245,11 @@ class AiohttpResponse:
         if self._resp.status < 400:
             return
         request = httpx2.Request(self._method or "GET", self._url or "http://localhost")
+        # aiohttp has already decompressed the body; keeping content-encoding
+        # would make httpx2 decode it again (zlib.error -3) instead of raising.
         response = httpx2.Response(
             self._resp.status,
-            headers=dict(self._resp.headers),
+            headers=decoded_body_headers(self._resp.headers),
             content=self._content or b"",
             request=request,
         )

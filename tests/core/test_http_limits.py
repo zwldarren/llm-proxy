@@ -6,6 +6,8 @@ arrives rather than after it is in memory. Both backends read through the same
 ``llm_proxy.http.limits`` helpers, so each case runs twice.
 """
 
+import gzip
+import json
 import socket
 
 import pytest
@@ -23,6 +25,11 @@ def _free_port() -> int:
         return sock.getsockname()[1]
 
 
+#: Plain body a gzip response carries; long enough that a second decode of
+#: already-decoded bytes fails loudly instead of happening to pass.
+_GZIP_PAYLOAD = json.dumps({"ok": True, "text": "compressed body " * 200}).encode()
+
+
 @pytest.fixture
 async def server():
     async def big(request: web.Request) -> web.Response:
@@ -30,6 +37,12 @@ async def server():
 
     async def payload(request: web.Request) -> web.Response:
         return web.json_response({"ok": True})
+
+    async def compressed(request: web.Request) -> web.Response:
+        return web.Response(
+            body=gzip.compress(_GZIP_PAYLOAD),
+            headers={"Content-Encoding": "gzip", "Content-Type": "application/json"},
+        )
 
     async def long_line(request: web.Request) -> web.StreamResponse:
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
@@ -49,6 +62,7 @@ async def server():
     app = web.Application()
     app.router.add_get("/big", big)
     app.router.add_get("/payload", payload)
+    app.router.add_get("/compressed", compressed)
     app.router.add_get("/long-line", long_line)
     app.router.add_get("/lines", lines)
 
@@ -91,6 +105,20 @@ async def test_buffered_read_is_capped(server: str, session, small_cap) -> None:
     """A buffered (non-streaming) call stops reading past the cap."""
     with pytest.raises(UpstreamResponseTooLarge, match="HTTP_MAX_RESPONSE_BYTES"):
         await session.get(f"{server}/big")
+
+
+async def test_compressed_body_is_decoded_exactly_once(server: str, session) -> None:
+    """A compressed body is decoded by the transport, not again by the caller.
+
+    Rebuilding a response from the decoded bytes while keeping the original
+    ``content-encoding`` made httpx2 gunzip plain JSON (``zlib.error -3``), so
+    the headers a buffered response exposes must describe the body it holds.
+    """
+    response = await session.get(f"{server}/compressed")
+
+    assert response.status_code == 200
+    assert response.content == _GZIP_PAYLOAD
+    assert "content-encoding" not in response.headers
 
 
 async def test_buffered_read_under_the_cap_returns_the_body(
