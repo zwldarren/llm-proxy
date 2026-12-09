@@ -57,7 +57,7 @@ class MockStreamResponse:
     async def aclose(self):
         self._closed = True
 
-    def iter_raw(self):
+    def aiter_bytes(self):
         class _Iter:
             def __init__(inner_self, chunks):
                 inner_self._chunks = chunks

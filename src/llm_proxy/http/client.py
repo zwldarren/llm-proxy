@@ -29,6 +29,7 @@ from llm_proxy.http.limits import (
     read_capped,
     split_lines,
 )
+from llm_proxy.http.redirects import redirect_request_headers
 from llm_proxy.http.upstream_timing import current_upstream_timer
 from llm_proxy.observability.logger import get_logger
 
@@ -305,7 +306,9 @@ class Response:
     def text(self):
         if not self._content_read:
             return self._resp.text
-        charset = self._resp.charset or "utf-8"
+        # httpx2 exposes the resolved encoding as ``encoding``; ``charset`` is
+        # aiohttp's attribute on the other backend's response.
+        charset = self._resp.encoding or "utf-8"
         try:
             return self._content.decode(charset)
         except LookupError, UnicodeDecodeError:
@@ -376,6 +379,13 @@ async def _on_redirect(response: httpx2.Response) -> None:
         return
     target = urljoin(str(response.request.url), location)
     await asyncio.to_thread(validate_server_url, target, label="redirect target", fail_closed=True)
+    # The response hook runs before httpx2 builds the next request, so replacing
+    # the headers here changes what the redirect hop sends. httpx2's own rule
+    # only drops Authorization; providers also authenticate with x-api-key and
+    # x-goog-api-key, so the shared policy strips those too.
+    response.request.headers = redirect_request_headers(
+        response.request.headers, str(response.request.url), target
+    )
 
 
 class _HttpxSession:

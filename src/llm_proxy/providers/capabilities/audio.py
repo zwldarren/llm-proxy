@@ -224,8 +224,8 @@ class AudioCapabilityMixin:
                 json=body,
                 timeout=stream_timeout,
             ) as response:
-                await self._check_response_status(response)
-                async for chunk in response.iter_raw():
+                await self._raise_for_stream_status(response)
+                async for chunk in response.aiter_bytes():
                     yield chunk
 
         return cast(AsyncIterator[bytes], self._with_retry_generator(_generator))
@@ -295,7 +295,7 @@ class AudioCapabilityMixin:
                 files=files,
                 timeout=stream_timeout,
             ) as response:
-                await self._check_response_status(response)
+                await self._raise_for_stream_status(response)
                 async for line in response.iter_lines():
                     if not line:
                         continue

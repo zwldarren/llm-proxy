@@ -18,6 +18,8 @@ strip the same wire headers in both.
 import re
 from typing import Final
 
+import httpx2
+
 from llm_proxy.config.settings import get_settings
 from llm_proxy.http.errors import UpstreamResponseTooLarge
 
@@ -97,7 +99,7 @@ def flush_lines(pending: bytes) -> list[bytes]:
     return [pending]
 
 
-def decoded_body_headers(headers) -> dict[str, str]:
+def decoded_body_headers(headers) -> httpx2.Headers:
     """Return the response headers that still describe a decoded body.
 
     Both backends read bodies through a decompressing API (httpx2's
@@ -106,10 +108,18 @@ def decoded_body_headers(headers) -> dict[str, str]:
     decoder a second time and fail with ``zlib.error -3``, and a stale
     ``content-length`` / ``transfer-encoding`` would describe framing that no
     longer exists.
+
+    The result is an ``httpx2.Headers`` rather than a plain dict: header lookup
+    is case-insensitive, and aiohttp's own mapping loses that property when
+    copied, which made ``headers.get("content-type")`` miss a ``Content-Type``.
     """
-    return {
-        name: value for name, value in headers.items() if name.lower() not in _WIRE_ENCODING_HEADERS
-    }
+    return httpx2.Headers(
+        [
+            (name, value)
+            for name, value in headers.items()
+            if name.lower() not in _WIRE_ENCODING_HEADERS
+        ]
+    )
 
 
 def check_line_length(line: bytes, url: str) -> None:

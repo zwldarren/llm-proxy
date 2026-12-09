@@ -61,7 +61,7 @@ LLM Proxy 位于你的应用和付费上游 API 之间，保存提供商凭据�
 
 ## 外发请求 {#outbound-requests}
 
-代理访问的所有外部 URL（提供商 `base_url`、个人追踪收集器、远程 MCP 服务器、网络搜索端点、客户端媒体 URL）在配置时都会做 SSRF 校验。使用默认 HTTP 后端通过共享外发客户端发起的请求，还会**在建立连接时**再次校验：DNS 解析器会拒绝私有网段结果，防止 DNS 重绑定。重定向目标在两种后端中都会解析并校验。字面 IP 和 `localhost` 在配置时校验，`HTTP_ALLOWED_HOSTS` 在两处同时生效。设置 `HTTP_CLIENT_BACKEND=httpx2` 会保留配置时和重定向校验，但不含连接时解析校验。远程 MCP 服务器、智能路由客户端以及 Langfuse/OTLP/LangSmith 导出器仅做配置时 URL 校验。
+代理访问的所有外部 URL（提供商 `base_url`、个人追踪收集器、远程 MCP 服务器、网络搜索端点、客户端媒体 URL）在配置时都会做 SSRF 校验。使用默认 HTTP 后端通过共享外发客户端发起的请求，还会**在建立连接时**再次校验：DNS 解析器会拒绝私有网段结果，防止 DNS 重绑定。重定向目标在两种后端中都会解析并校验，且跨源重定向不会携带原请求的凭据（同源跳转和 `http` 升级到 `https` 会保留）。字面 IP 和 `localhost` 在配置时校验，`HTTP_ALLOWED_HOSTS` 在两处同时生效。设置 `HTTP_CLIENT_BACKEND=httpx2` 会保留配置时和重定向校验，但不含连接时解析校验。远程 MCP 服务器、智能路由客户端以及 Langfuse/OTLP/LangSmith 导出器仅做配置时 URL 校验。
 
 代理读取的响应大小同样受限：
 

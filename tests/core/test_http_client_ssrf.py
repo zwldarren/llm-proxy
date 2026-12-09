@@ -116,6 +116,28 @@ async def test_direct_localhost_request_is_allowed() -> None:
 
 
 @pytest.mark.asyncio
+async def test_redirect_hook_drops_credentials_on_a_cross_origin_hop(public_dns) -> None:
+    """The next request must not carry provider keys to another origin."""
+    from llm_proxy.http.client import _HttpxSession
+
+    session = _HttpxSession()
+    hook = session._client._event_hooks["response"][0]
+    response = MagicMock()
+    response.has_redirect_location = True
+    response.headers = {"location": "https://cdn.example.net/asset"}
+    response.request.url = "https://api.example.com/v1"
+    response.request.headers = {
+        "Authorization": "Bearer secret",
+        "X-Api-Key": "secret",
+        "X-Keep": "kept",
+    }
+
+    await hook(response)
+
+    assert response.request.headers == {"X-Keep": "kept"}
+
+
+@pytest.mark.asyncio
 async def test_download_image_as_base64_validates_url_before_request() -> None:
     """download_image_as_base64 rejects private URLs before calling the client."""
     mock_client = MagicMock()

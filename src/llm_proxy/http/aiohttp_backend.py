@@ -42,6 +42,7 @@ from llm_proxy.http.limits import (
     read_capped,
     split_lines,
 )
+from llm_proxy.http.redirects import redirect_request_headers
 from llm_proxy.observability.logger import get_logger
 
 logger = get_logger(__name__)
@@ -434,13 +435,14 @@ class AiohttpSession:
         current_params = params
         current_data = data
         current_json = json_body
+        current_headers = headers
         try:
             for _ in range(_MAX_REDIRECTS + 1):
                 response = await session.request(
                     current_method,
                     current_url,
                     params=current_params,
-                    headers=headers,
+                    headers=current_headers,
                     data=current_data,
                     json=current_json,
                     timeout=timeout,
@@ -453,6 +455,9 @@ class AiohttpSession:
                     return response
                 target = urljoin(str(response.url), location)
                 await _validate_redirect(target)
+                current_headers = redirect_request_headers(
+                    current_headers, str(response.url), target
+                )
                 response.release()
                 if response.status == 303 or (
                     response.status in (301, 302) and current_method == "POST"

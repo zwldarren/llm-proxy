@@ -162,7 +162,7 @@ class _StreamResponse:
     async def aclose(self) -> None:
         self.closed = True
 
-    def iter_raw(self) -> AsyncIterator[bytes]:
+    def aiter_bytes(self) -> AsyncIterator[bytes]:
         return _ChunkIterator(self._chunks)
 
 

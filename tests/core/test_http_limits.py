@@ -29,6 +29,12 @@ def _free_port() -> int:
 #: already-decoded bytes fails loudly instead of happening to pass.
 _GZIP_PAYLOAD = json.dumps({"ok": True, "text": "compressed body " * 200}).encode()
 
+#: Error body in a charset that is not UTF-8, so a decode that ignores the
+#: response's charset cannot pass by accident.
+_ERROR_PAYLOAD = json.dumps({"error": {"message": "d\u00e9j\u00e0 vu"}}, ensure_ascii=False).encode(
+    "iso-8859-1"
+)
+
 
 @pytest.fixture
 async def server():
@@ -42,6 +48,13 @@ async def server():
         return web.Response(
             body=gzip.compress(_GZIP_PAYLOAD),
             headers={"Content-Encoding": "gzip", "Content-Type": "application/json"},
+        )
+
+    async def error(request: web.Request) -> web.Response:
+        return web.Response(
+            status=429,
+            body=_ERROR_PAYLOAD,
+            headers={"Content-Type": "application/json; charset=iso-8859-1"},
         )
 
     async def long_line(request: web.Request) -> web.StreamResponse:
@@ -63,6 +76,7 @@ async def server():
     app.router.add_get("/big", big)
     app.router.add_get("/payload", payload)
     app.router.add_get("/compressed", compressed)
+    app.router.add_get("/error", error)
     app.router.add_get("/long-line", long_line)
     app.router.add_get("/lines", lines)
 
@@ -121,6 +135,22 @@ async def test_compressed_body_is_decoded_exactly_once(server: str, session) -> 
     assert "content-encoding" not in response.headers
 
 
+async def test_streamed_error_body_text_decodes_with_its_charset(server: str, session) -> None:
+    """``aread()`` then ``text`` decodes with the charset the response declares.
+
+    The stream-error path reads an error body before parsing it, which put the
+    httpx2 wrapper on a decode path that asked its response for aiohttp's
+    ``charset`` attribute and raised AttributeError instead of the upstream
+    error.
+    """
+    response = await session.get(f"{server}/error", stream=True)
+    try:
+        await response.aread()
+        assert response.text == _ERROR_PAYLOAD.decode("iso-8859-1")
+    finally:
+        await response.close()
+
+
 async def test_buffered_read_under_the_cap_returns_the_body(
     server: str, session, monkeypatch
 ) -> None:
@@ -136,6 +166,9 @@ async def test_buffered_read_under_the_cap_returns_the_body(
     assert response.status_code == 200
     assert response.json() == {"ok": True}
     assert b'"ok"' in response.content
+    # Header lookup stays case-insensitive after the buffered read rebuilds the
+    # response; provider code asks for the lowercase spelling of Content-Type.
+    assert "application/json" in response.headers.get("content-type", "")
 
 
 async def test_streamed_read_is_capped(server: str, session, small_cap) -> None:
