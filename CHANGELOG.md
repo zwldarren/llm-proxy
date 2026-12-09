@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.6.3](https://github.com/zwldarren/llm-proxy/compare/v0.6.2...v0.6.3) (2026-12-09)
+
+
+### Features
+
+* **gemini-interactions:** added built-in tool step replay and mcp_server support ([76e5323](https://github.com/zwldarren/llm-proxy/commit/76e53237d8bb7c3860bb85954d82400fbacd3cad))
+* **gemini:** mapped OpenAI image fields onto Gemini image config ([1ff8b78](https://github.com/zwldarren/llm-proxy/commit/1ff8b7868f04317a6ee4e4789a8c2d3fea880474))
+
+
+### Bug Fixes
+
+* **http:** align both backends' response surface and redirect policy ([47c3e33](https://github.com/zwldarren/llm-proxy/commit/47c3e330eec10c420957d099d0457a533b281fb6))
+* **http:** stop double-decoding compressed upstream bodies ([023d207](https://github.com/zwldarren/llm-proxy/commit/023d20776b73280bea1ef5500ad22f67f0431367))
+
+
+### Documentation
+
+* cover the rebuilt console, bulk model import, and log detail ([29281e6](https://github.com/zwldarren/llm-proxy/commit/29281e635eae7b28075af397bd6b40ae6ee730b4))
+
 ## [0.6.2](https://github.com/zwldarren/llm-proxy/compare/v0.6.1...v0.6.2) (2026-12-06)
 
 
