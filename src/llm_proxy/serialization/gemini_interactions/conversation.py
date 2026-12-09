@@ -4,8 +4,11 @@ The Interactions API replaces the legacy ``contents[]`` array with a single
 ``input`` field accepting a string, a list of Content items, or a list of
 typed Steps. The proxy runs stateless (``store=false``), so multi-turn
 history is replayed as a Step array: user turns → ``user_input`` steps,
+mid-conversation system/developer messages → ``system_input`` steps,
 assistant turns → ``model_output`` steps, tool calls → ``function_call``
-steps, tool results → ``function_result`` steps.
+steps, tool results → ``function_result`` steps. The built-in tool steps cached
+on a call (``extra.gemini_tool_parts``) are emitted right before its
+``function_call`` so tool context circulation survives stateless replay.
 """
 
 import logging
@@ -39,6 +42,7 @@ from llm_proxy.serialization.gemini.conversation import GeminiConversationMixin
 from llm_proxy.serialization.gemini_interactions.request_builder import (
     GeminiInteractionsRequestBuilderMixin,
 )
+from llm_proxy.serialization.gemini_interactions.tool_steps import replay_step
 from llm_proxy.serialization.responses_toolkit.namespace import (
     flatten_history_tool_name,
 )
@@ -219,6 +223,21 @@ class GeminiInteractionsConversationMixin:
 
     # ── Tool call / result step helpers ───────────────────────────────
 
+    @staticmethod
+    def _cached_builtin_steps(block: Any) -> list[dict[str, Any]]:
+        """Built-in tool steps cached for this function call, replay-ready.
+
+        The adapter caches the server-side steps that preceded a call (keyed by
+        the call id) because the client's OpenAI/Anthropic turn has no field for
+        them. The legacy dialect stores ``toolCall``/``toolResponse`` parts under
+        the same key; :func:`replay_step` accepts only the Interactions step
+        types, so a shared cache entry can never leak the wrong dialect.
+        """
+        cached = block.extra.get("gemini_tool_parts") if isinstance(block.extra, dict) else None
+        if not isinstance(cached, list):
+            return []
+        return [step for raw in cached if (step := replay_step(raw)) is not None]
+
     def _tool_result_content(self, content: Any, context: BuildContext | None = None) -> Any:
         """Normalize ToolResultBlock.content into an Interactions result.
 
@@ -278,13 +297,14 @@ class GeminiInteractionsConversationMixin:
 
         for msg in conversation.messages:
             if msg.role == "system":
+                # ``system_input`` is the dialect's mid-conversation developer
+                # instruction step; wrapping the text as a user turn would make
+                # the model read it as user-authored content.
                 sys_text = msg.text_content
-                wrapped = (
-                    f"<system-prompt>\n{sys_text}\n</system-prompt>"
-                    if sys_text
-                    else "<system-prompt></system-prompt>"
-                )
-                steps.append({"type": "user_input", "content": [{"type": "text", "text": wrapped}]})
+                if sys_text:
+                    steps.append(
+                        {"type": "system_input", "content": [{"type": "text", "text": sys_text}]}
+                    )
                 continue
 
             if msg.role == "user":
@@ -333,6 +353,10 @@ class GeminiInteractionsConversationMixin:
                 for block in msg.content:
                     if isinstance(block, (ToolUseBlock, CustomToolUseBlock)):
                         _flush_model_output()
+                        # Tool context circulation: the built-in tools' own
+                        # call/result steps must precede the function_call they
+                        # belong to, verbatim and signatures included.
+                        steps.extend(self._cached_builtin_steps(block))
                         if isinstance(block, CustomToolUseBlock):
                             arguments: Any = {"content": block.input}
                         else:
@@ -467,14 +491,14 @@ class GeminiInteractionsConversationMixin:
 
     @staticmethod
     def _is_gemini_3_series(model: str | None) -> bool:
-        """Whether the target model is a Gemini 3 series model.
+        """Whether the target model enforces thought signatures on function_call steps.
 
-        Gemini 3 strictly requires a thought signature on the first
+        Gemini 3 and Gemini 4 strictly require a thought signature on the first
         function_call of the current turn; Gemini 2.5 treats it as optional
         (per the thought-signatures docs), so the degradation fallback is
-        gated on 3-series models.
+        gated on 3+ series models.
         """
-        return bool(model) and "gemini-3" in model
+        return bool(model) and ("gemini-3" in model or "gemini-4" in model)
 
     @staticmethod
     def _tool_turn_to_text(fc: dict[str, Any], fr: dict[str, Any]) -> str:

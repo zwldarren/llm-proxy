@@ -10,16 +10,21 @@ Builds Interactions ``interactions.create`` bodies from InternalRequest:
 - ``tools`` — typed tool objects (``{"type": "function", …}``,
   ``{"type": "google_search"}`` …).
 - ``store`` — defaults to ``false`` (privacy-friendly stateless mode);
-  overridable via ``request.extra``.
+  overridable via ``request.extra``. ``background`` and
+  ``previous_interaction_id`` force it back to ``true`` because the API
+  disables both in stateless mode.
 - Extra passthrough is a whitelist (``store``, ``previous_interaction_id``,
-  ``background``, ``labels`` …) instead of the legacy open merge.
+  ``background``, ``labels``, ``service_tier``, ``continuation_token``,
+  ``webhook_config``) instead of the legacy open merge.
 
 Parameters the Interactions API does not support are warn-and-dropped (the
 ``_warn_unsupported_*`` pattern): cached_content, top_k,
-frequency_penalty, presence_penalty, candidateCount (n>1).
-``safety_settings`` is NOT supported by the Interactions API (custom safety
-settings are not yet available there; the API rejects unknown top-level
-fields) and is warn-and-dropped.
+frequency_penalty, presence_penalty, candidateCount (n>1),
+``mediaResolution`` (resolution is a per-content field here, not a
+``generation_config`` one).
+``safety_settings`` IS supported (``SafetySetting`` with a lowercase
+``HarmCategory`` and ``threshold``); the legacy generateContent vocabulary is
+mapped onto it, and unsupported categories are dropped with a warning.
 """
 
 import logging
@@ -64,6 +69,11 @@ EXTRA_ALLOWED_KEYS = frozenset(
         "background",
         "labels",
         "service_tier",
+        # Long Decode resumption: pass the token from a ``requires_continuation``
+        # interaction back unchanged.
+        "continuation_token",
+        # Webhook delivery config (``{uris, user_metadata}``).
+        "webhook_config",
     }
 )
 
@@ -105,8 +115,14 @@ _GENERATION_CONFIG_KEY_MAP: frozendict[str, str] = frozendict(
         "thinking_summaries": "thinking_summaries",
         "speechConfig": "speech_config",
         "speech_config": "speech_config",
-        "mediaResolution": "media_resolution",
-        "media_resolution": "media_resolution",
+        # The API reference names the field ``structured_speech_config`` while
+        # the speech guide and the SDKs spell it ``speech_config``; accept both
+        # so an operator copying either page lands on the same field.
+        "structuredSpeechConfig": "speech_config",
+        "structured_speech_config": "speech_config",
+        # ``mediaResolution`` has no ``generation_config`` counterpart in this
+        # dialect (resolution is a per-content ``image/video/document.resolution``
+        # field); leaving it out drops it with the unknown-key warning.
         "tool_choice": "tool_choice",
     }
 )
@@ -138,6 +154,85 @@ def normalize_generation_config(raw: dict[str, Any]) -> dict[str, Any]:
             ", ".join(sorted(dropped)),
         )
     return normalized
+
+
+#: generateContent ``HarmCategory`` → Interactions ``HarmCategory``. The
+#: legacy vocabulary is upper camel-case; the Interactions one is snake-case.
+_SAFETY_CATEGORY_MAP: frozendict[str, str] = frozendict(
+    {
+        "HARM_CATEGORY_HARASSMENT": "harassment",
+        "HARM_CATEGORY_HATE_SPEECH": "hate_speech",
+        "HARM_CATEGORY_SEXUALLY_EXPLICIT": "sexually_explicit",
+        "HARM_CATEGORY_DANGEROUS_CONTENT": "dangerous_content",
+        "HARM_CATEGORY_JAILBREAK": "jailbreak",
+    }
+)
+
+#: generateContent ``HarmBlockThreshold`` → Interactions threshold.
+#: ``BLOCK_NONE`` has no direct equivalent; it becomes ``off`` (allow all),
+#: which is what the legacy value meant.
+_SAFETY_THRESHOLD_MAP: frozendict[str, str] = frozendict(
+    {
+        "BLOCK_LOW_AND_ABOVE": "block_low_and_above",
+        "BLOCK_MEDIUM_AND_ABOVE": "block_medium_and_above",
+        "BLOCK_ONLY_HIGH": "block_only_high",
+        "BLOCK_NONE": "off",
+        "OFF": "off",
+    }
+)
+
+
+def convert_safety_settings(raw: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Map legacy generateContent safety settings onto the Interactions shape.
+
+    Entries whose category or threshold has no Interactions counterpart are
+    dropped (with one warning) instead of failing the whole request; entries
+    already written in the Interactions vocabulary pass through. Unknown
+    categories never reach the wire because the API rejects them.
+    """
+    converted: list[dict[str, str]] = []
+    dropped: list[str] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        raw_category = entry.get("category") or entry.get("type") or ""
+        raw_threshold = entry.get("threshold") or ""
+        category = _SAFETY_CATEGORY_MAP.get(str(raw_category).upper(), str(raw_category).lower())
+        threshold = _SAFETY_THRESHOLD_MAP.get(
+            str(raw_threshold).upper(), str(raw_threshold).lower()
+        )
+        if category not in _SAFETY_CATEGORY_MAP.values() or threshold not in (
+            _SAFETY_THRESHOLD_MAP.values()
+        ):
+            dropped.append(f"{raw_category}/{raw_threshold}")
+            continue
+        converted.append({"type": category, "threshold": threshold})
+    if dropped:
+        logger.warning(
+            "Gemini Interactions API has no safety setting for %s; dropping those entries",
+            ", ".join(sorted(dropped)),
+        )
+    return converted
+
+
+#: Built-in tools that participate in Gemini 3+ tool context circulation.
+_CIRCULATION_TOOL_TYPES: frozenset[str] = frozenset(
+    {
+        "code_execution",
+        "file_search",
+        "google_maps",
+        "google_search",
+        "mcp_server",
+        "url_context",
+    }
+)
+
+
+def _uses_tool_circulation(tools: list[dict[str, Any]]) -> bool:
+    """Whether the tool set combines a built-in tool with a custom function."""
+    has_function = any(tool.get("type") == "function" for tool in tools)
+    has_builtin = any(tool.get("type") in _CIRCULATION_TOOL_TYPES for tool in tools)
+    return has_function and has_builtin
 
 
 class GeminiInteractionsRequestBuilderMixin:
@@ -201,28 +296,45 @@ class GeminiInteractionsRequestBuilderMixin:
 
         if body.get("tools"):
             tool_choice = self._build_tool_choice(request)
+            if _uses_tool_circulation(body["tools"]) and tool_choice in (None, "auto"):
+                # Built-in + custom tools combined enable tool context
+                # circulation, whose documented default is ``validated``;
+                # ``auto`` is not supported in that mode.
+                tool_choice = "validated"
             if tool_choice is not None:
                 gen_config = dict(body.get("generation_config") or {})
                 gen_config["tool_choice"] = tool_choice
                 body["generation_config"] = gen_config
 
-        # Stateless by default (privacy-friendly); extra may override.
-        body["store"] = bool(request.extra.get("store", False))
+        # Stateless by default (privacy-friendly); extra may override. The API
+        # disables ``previous_interaction_id`` and ``background`` in stateless
+        # mode, so those extras turn storage back on instead of failing.
+        store_extras = ("previous_interaction_id", "background")
+        requested_store = request.extra.get("store")
+        store = bool(requested_store) if requested_store is not None else False
+        if any(request.extra.get(key) is not None for key in store_extras):
+            if requested_store is None:
+                store = True
+            elif not store:
+                logger.warning(
+                    "Gemini Interactions: store=false disables %s; the API will reject "
+                    "the request. Set extra.store=true or drop the field.",
+                    ", ".join(key for key in store_extras if request.extra.get(key) is not None),
+                )
+        body["store"] = store
 
         for key in EXTRA_ALLOWED_KEYS:
             value = request.extra.get(key)
             if value is not None and key != "store":
                 body[key] = value
 
-        # safety_settings: NOT supported by the Interactions API (see module
-        # docstring); warn-and-drop instead of failing the request.
-        if request.params.gemini is not None and request.params.gemini.safety_settings:
-            logger.warning(
-                "Gemini Interactions API does not support safety_settings; "
-                "dropping %d setting(s). Switch the provider's metadata.api_variant "
-                "back to 'generate_content' if you need them.",
-                len(request.params.gemini.safety_settings),
-            )
+        # safety_settings: supported by the Interactions API with the
+        # lowercase ``HarmCategory`` vocabulary; map the legacy shape.
+        gemini = request.params.gemini
+        if gemini is not None and gemini.safety_settings:
+            safety_settings = convert_safety_settings(gemini.safety_settings)
+            if safety_settings:
+                body["safety_settings"] = safety_settings
 
         # Warn-and-drop for generateContent-only parameters.
         self._warn_unsupported_params(request)
@@ -377,12 +489,66 @@ class GeminiInteractionsRequestBuilderMixin:
 
         return None
 
+    def _render_hosted_tool_entry(
+        self, hosted_type: str, tool: HostedTool
+    ) -> dict[str, Any] | None:
+        """Render one Interactions built-in tool entry, or None when unusable.
+
+        Most entries are a bare ``{"type": …}``; ``file_search`` is rejected
+        without store names (the legacy dialect drops it too), and
+        ``computer_use`` takes a lowercase ``environment`` in this dialect.
+        """
+        params = tool.params if isinstance(tool.params, dict) else {}
+        if hosted_type == "file_search":
+            stores = (
+                params.get("file_search_store_names")
+                or params.get("fileSearchStoreNames")
+                or params.get("vector_store_ids")
+            )
+            if not stores:
+                logger.warning(
+                    "Dropping built-in tool %r for Gemini Interactions provider: it "
+                    "requires file_search_store_names and the client declared none",
+                    tool.type,
+                )
+                return None
+            entry: dict[str, Any] = {
+                "type": "file_search",
+                "file_search_store_names": stores,
+            }
+            top_k = params.get("top_k") or params.get("max_num_results")
+            if top_k is not None:
+                entry["top_k"] = top_k
+            if params.get("metadata_filter"):
+                entry["metadata_filter"] = params["metadata_filter"]
+            return entry
+        entry = {"type": hosted_type}
+        if hosted_type == "mcp_server":
+            # The native generateContent shape nests the URL in
+            # ``streamableHttpTransport``; the Interactions tool is flat.
+            params = dict(params)
+            transport = params.pop("streamableHttpTransport", None)
+            if isinstance(transport, dict):
+                params.setdefault("url", transport.get("url"))
+                if transport.get("headers"):
+                    params.setdefault("headers", transport["headers"])
+                params = {key: value for key, value in params.items() if value is not None}
+        if hosted_type == "computer_use" and params.get("environment"):
+            environment = str(params["environment"]).lower()
+            entry["environment"] = environment.removeprefix("environment_")
+            params = {k: v for k, v in params.items() if k != "environment"}
+        if params:
+            entry.update(params)
+            entry["type"] = hosted_type
+        return entry
+
     def _convert_tools_to_interactions(
         self, tools: list[ToolDefinition]
     ) -> list[dict[str, Any]] | None:
         """Convert tools into Interactions typed tool objects."""
         result: list[dict[str, Any]] = []
         has_google_search = False
+        google_search_types: list[str] | None = None
 
         for tool in tools:
             if isinstance(tool, FunctionTool):
@@ -432,8 +598,14 @@ class GeminiInteractionsRequestBuilderMixin:
                 hosted_type = INTERACTIONS_HOSTED_TYPES.get(tool.type)
                 if hosted_type == "google_search":
                     has_google_search = True
+                    params = tool.params if isinstance(tool.params, dict) else {}
+                    search_types = params.get("search_types") or params.get("searchTypes")
+                    if isinstance(search_types, list) and search_types:
+                        google_search_types = search_types
                 elif hosted_type is not None:
-                    result.append({"type": hosted_type})
+                    entry = self._render_hosted_tool_entry(hosted_type, tool)
+                    if entry is not None:
+                        result.append(entry)
                 else:
                     logger.warning(
                         "Dropping hosted tool %r for Gemini Interactions provider: no equivalent",
@@ -467,7 +639,10 @@ class GeminiInteractionsRequestBuilderMixin:
                 )
 
         if has_google_search:
-            result.append({"type": "google_search"})
+            entry: dict[str, Any] = {"type": "google_search"}
+            if google_search_types:
+                entry["search_types"] = google_search_types
+            result.append(entry)
 
         return result or None
 
@@ -481,13 +656,19 @@ class GeminiInteractionsRequestBuilderMixin:
         allowed_names: list[str] | None = None
 
         if isinstance(tool_choice, str):
-            if tool_choice in ("auto", "none", "required", "any"):
+            if tool_choice in ("auto", "none", "required", "any", "validated"):
                 mode = "any" if tool_choice in ("required", "any") else tool_choice
             else:
                 mode = "any"
                 allowed_names = [tool_choice]
         elif isinstance(tool_choice, ToolChoice):
-            mode_map = {"auto": "auto", "none": "none", "required": "any", "any": "any"}
+            mode_map = {
+                "auto": "auto",
+                "none": "none",
+                "required": "any",
+                "any": "any",
+                "validated": "validated",
+            }
             mode = mode_map.get(tool_choice.mode, "auto")
             if tool_choice.name:
                 allowed_names = [tool_choice.name]

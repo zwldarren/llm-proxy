@@ -71,7 +71,7 @@ class TestTextStreaming:
         assert usage.input_tokens == 62
         assert usage.output_tokens == 468
         assert usage.total_tokens == 530
-        assert usage.cache_read_input_tokens == 0
+        assert usage.cache_read_input_tokens is None
 
     def test_incomplete_maps_to_length(self):
         conv = make_transformer()
@@ -885,3 +885,82 @@ class TestUsageAliases:
         )
         assert chunk["usage"]["total_tokens"] == 15
         assert conv.get_usage().total_tokens == 15
+
+
+class TestCodeExecutionAndEdgeCases:
+    def test_code_execution_call_and_result_steps(self):
+        conv = make_transformer()
+        c1 = conv.convert_chunk(
+            {
+                "type": "step.start",
+                "index": 0,
+                "step": {
+                    "type": "code_execution_call",
+                    "arguments": {"language": "PYTHON", "code": "print(1 + 1)"},
+                },
+            }
+        )
+        assert c1["choices"][0]["delta"]["content"] == "```python\nprint(1 + 1)\n```"
+
+        c2 = conv.convert_chunk(
+            {
+                "type": "step.start",
+                "index": 1,
+                "step": {
+                    "type": "code_execution_result",
+                    "result": {"output": "2", "outcome": "OUTCOME_OK"},
+                },
+            }
+        )
+        assert c2["choices"][0]["delta"]["content"] == "2"
+
+    def test_code_execution_step_deltas(self):
+        conv = make_transformer()
+        c1 = conv.convert_chunk(
+            {
+                "type": "step.delta",
+                "index": 0,
+                "delta": {"type": "code_execution_call", "code": "x = 42"},
+            }
+        )
+        assert c1["choices"][0]["delta"]["content"] == "```python\nx = 42\n```"
+
+        c2 = conv.convert_chunk(
+            {
+                "type": "step.delta",
+                "index": 1,
+                "delta": {"type": "code_execution_result", "result": "boom", "is_error": True},
+            }
+        )
+        assert c2["choices"][0]["delta"]["content"] == "[error] boom"
+
+    def test_function_call_step_start_preserves_prepopulated_arguments(self):
+        conv = make_transformer()
+        conv.convert_chunk(
+            {
+                "type": "step.start",
+                "index": 0,
+                "step": {
+                    "type": "function_call",
+                    "id": "fc_1",
+                    "name": "ping",
+                    "arguments": {"host": "localhost"},
+                },
+            }
+        )
+        stop_chunk = conv.convert_chunk({"type": "step.stop", "index": 0})
+        assert stop_chunk is not None
+        tc = stop_chunk["choices"][0]["delta"]["tool_calls"][0]
+        assert tc["function"]["arguments"] == '{"host":"localhost"}'
+
+    def test_audio_delta_uses_stable_id_without_response_id(self):
+        conv = InteractionsStreamingTransformer(model="gemini-3.7-flash", request_id="")
+        conv.convert_chunk({"type": "interaction.created", "interaction": {"id": "int_audio"}})
+        c1 = conv.convert_chunk(
+            {"type": "step.delta", "index": 0, "delta": {"type": "audio", "data": "AAA"}}
+        )
+        c2 = conv.convert_chunk(
+            {"type": "step.delta", "index": 0, "delta": {"type": "audio", "data": "BBB"}}
+        )
+        assert c1["choices"][0]["delta"]["audio"]["id"] == "audio_int_audio"
+        assert c2["choices"][0]["delta"]["audio"]["id"] == "audio_int_audio"

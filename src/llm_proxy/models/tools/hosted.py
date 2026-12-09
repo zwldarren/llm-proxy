@@ -28,6 +28,7 @@ PROVIDER_HOSTED_TOOL_TYPES: frozenset[str] = frozenset(
         "google_search_retrieval",
         "url_context",
         "google_maps",
+        "mcp_server",
         "x_search",
         "web_extractor",
         "retrieval",

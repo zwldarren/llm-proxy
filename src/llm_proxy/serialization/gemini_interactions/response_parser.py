@@ -4,17 +4,21 @@ Parses an Interaction resource (``steps[]`` timeline) into
 ``InternalResponse``:
 
 - ``model_output`` steps → text (with inline annotations), image, audio,
-  video, document blocks.
+  video blocks. Generated ``document`` items have no internal block and are
+  dropped (the whole proxy has no output-side document block).
 - ``thought`` steps → ThinkingBlock (summary text + signature).
-- ``function_call`` steps → ToolUseBlock.
+- ``function_call`` steps → ToolUseBlock; the built-in tool steps that
+  preceded it ride its ``extra`` for stateless replay.
 - ``google_search_call`` steps → counted as web search requests (billed per
   search).
 
 Finish reasons derive from ``interaction.status``: completed→stop,
-requires_action→tool_calls, incomplete→length; failed/cancelled raise a
-ProviderError (error propagation).
+requires_action→tool_calls, incomplete/budget_exceeded→length,
+requires_continuation→length (the proxy does not chain Long Decode hops);
+failed/cancelled raise a ProviderError (error propagation).
 """
 
+import logging
 from typing import Any
 
 from llm_proxy.core.exceptions import ProviderError
@@ -33,24 +37,31 @@ from llm_proxy.models.types import AudioSource, ImageSource, Usage, VideoSource
 from llm_proxy.serialization.gemini_interactions.annotations import (
     content_annotations_to_openai,
 )
+from llm_proxy.serialization.gemini_interactions.code_execution import (
+    format_code_execution_call,
+    format_code_execution_result,
+)
 from llm_proxy.serialization.gemini_interactions.finish_reason import (
     FAILED_STATUSES,
     STATUS_TO_FINISH_REASON,
     interaction_error_message,
 )
+from llm_proxy.serialization.gemini_interactions.tool_steps import replay_step
 from llm_proxy.serialization.gemini_interactions.usage import (
     interactions_billable_token_counts,
     interactions_normalize_usage,
     interactions_web_search_requests,
 )
 
+logger = logging.getLogger(__name__)
+
 
 def _item_annotations_to_openai(item: dict[str, Any], text: str) -> list[dict[str, Any]] | None:
-    """Convert inline content annotations to OpenAI-style url_citation dicts."""
+    """Convert inline content annotations to OpenAI-style annotation dicts."""
     raw_annotations = item.get("annotations") or []
     if not raw_annotations:
         return None
-    return content_annotations_to_openai(raw_annotations, len(text))
+    return content_annotations_to_openai(raw_annotations, text)
 
 
 class GeminiInteractionsResponseParserMixin:
@@ -74,6 +85,11 @@ class GeminiInteractionsResponseParserMixin:
 
         output: list[ContentBlock] = []
         web_search_requests = 0
+        # Built-in tool steps that precede the next function_call. The docs
+        # require stateless clients to replay them verbatim for tool context
+        # circulation, so they ride the call's ``extra`` and the adapter caches
+        # them for the next turn.
+        builtin_steps: list[dict[str, Any]] = []
         # The Interactions API requires the thought signature to be replayed
         # with a function_call step in stateless multi-turn tool conversations
         # (the live API rejects function_call steps without it). The signature
@@ -86,6 +102,9 @@ class GeminiInteractionsResponseParserMixin:
             if not isinstance(step, dict):
                 continue
             step_type = step.get("type")
+            replayed_builtin = replay_step(step)
+            if replayed_builtin is not None:
+                builtin_steps.append(replayed_builtin)
 
             if step_type == "model_output":
                 for item in step.get("content", []) or []:
@@ -116,11 +135,26 @@ class GeminiInteractionsResponseParserMixin:
                     name=step.get("name", ""),
                     input=step.get("arguments") or {},
                 )
+                extra: dict[str, Any] = {}
                 if last_thought_signature:
-                    block.extra = {"thought_signature": last_thought_signature}
+                    extra["thought_signature"] = last_thought_signature
+                if builtin_steps:
+                    extra["gemini_tool_parts"] = list(builtin_steps)
+                    builtin_steps.clear()
+                block.extra = extra
                 output.append(block)
             elif step_type == "google_search_call":
                 web_search_requests += 1
+            elif step_type == "code_execution_call":
+                code_text = format_code_execution_call(step.get("arguments"))
+                if code_text:
+                    output.append(TextBlock(text=code_text))
+            elif step_type == "code_execution_result":
+                result_text = format_code_execution_result(
+                    step.get("result"), is_error=bool(step.get("is_error"))
+                )
+                if result_text:
+                    output.append(TextBlock(text=result_text))
 
         usage = None
         raw_usage = response.get("usage")
@@ -148,6 +182,12 @@ class GeminiInteractionsResponseParserMixin:
         # in non-streaming mode but ``completed`` in streaming mode; derive the
         # finish reason from the accumulated output so both shapes map to
         # ``tool_calls`` consistently.
+        if status == "requires_continuation":
+            logger.warning(
+                "Gemini interaction ended with status=requires_continuation: Long Decode "
+                "needs a follow-up request with continuation_token, which the proxy does "
+                "not chain; returning the partial turn as finish_reason=length"
+            )
         finish_reason = STATUS_TO_FINISH_REASON.get(status)
         if finish_reason == "stop" and any(isinstance(block, ToolUseBlock) for block in output):
             finish_reason = "tool_calls"

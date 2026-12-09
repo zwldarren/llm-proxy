@@ -926,10 +926,8 @@ class TestRequestBuilder:
         assert "frequency_penalty" in caplog.text
         assert "n=2" in caplog.text
 
-    def test_safety_settings_not_supported_and_dropped(self, serializer, caplog):
-        """The Interactions API does not support custom safety settings
-        (Interactions overview, "Limitations"); they are warn-and-dropped
-        instead of sent (the API rejects unknown top-level fields)."""
+    def test_safety_settings_mapped_to_interactions_vocabulary(self, serializer):
+        """Legacy generateContent safety settings map onto the Interactions shape."""
         request = InternalRequest(
             model="gemini-3.7-flash",
             conversation=ConversationContext(
@@ -943,13 +941,38 @@ class TestRequestBuilder:
                             "threshold": "BLOCK_MEDIUM_AND_ABOVE",
                         },
                         {"type": "jailbreak", "threshold": "off"},
+                        {"type": "hate_speech", "threshold": "block_none"},
+                    ]
+                )
+            ),
+        )
+        body = serializer.build_provider_request(request)
+        assert body["safety_settings"] == [
+            {"type": "harassment", "threshold": "block_medium_and_above"},
+            {"type": "jailbreak", "threshold": "off"},
+            {"type": "hate_speech", "threshold": "off"},
+        ]
+
+    def test_safety_settings_without_equivalent_dropped(self, serializer, caplog):
+        request = InternalRequest(
+            model="gemini-3.7-flash",
+            conversation=ConversationContext(
+                messages=[Message(role="user", content=[TextBlock(text="Hi")])]
+            ),
+            params=GenerationParams(
+                gemini=GeminiSpecificParams(
+                    safety_settings=[
+                        {
+                            "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+                            "threshold": "BLOCK_ONLY_HIGH",
+                        }
                     ]
                 )
             ),
         )
         body = serializer.build_provider_request(request)
         assert "safety_settings" not in body
-        assert "does not support safety_settings" in caplog.text
+        assert "no safety setting for" in caplog.text
 
     def test_service_tier_mapping(self, serializer):
         request = InternalRequest(
@@ -1300,3 +1323,88 @@ def test_tool_result_with_url_image_keeps_uri(serializer):
 
     function_result = next(s for s in body["input"] if s["type"] == "function_result")
     assert function_result["result"] == [{"type": "image", "uri": "https://x/cat.png"}]
+
+
+def test_code_execution_steps_parsed_to_text_blocks(serializer):
+    response = {
+        "id": "int_ce",
+        "status": "completed",
+        "steps": [
+            {
+                "type": "code_execution_call",
+                "arguments": {"language": "PYTHON", "code": "print(2 + 2)"},
+            },
+            {
+                "type": "code_execution_result",
+                "result": "4\n",
+                "is_error": False,
+            },
+            {
+                "type": "model_output",
+                "content": [{"type": "text", "text": "The answer is 4."}],
+            },
+        ],
+    }
+
+    parsed = serializer.parse_provider_response(response, model="gemini-4-hydrogen")
+    texts = [b.text for b in parsed.output if isinstance(b, TextBlock)]
+    assert texts == ["```python\nprint(2 + 2)\n```", "4\n", "The answer is 4."]
+
+
+def test_mcp_server_hosted_tool_preserves_params(serializer):
+    from llm_proxy.models.tools.hosted import HostedTool
+
+    request = InternalRequest(
+        model="gemini-4-hydrogen",
+        conversation=ConversationContext(
+            messages=[Message(role="user", content=[TextBlock(text="Use MCP")])]
+        ),
+        params=GenerationParams(),
+        tools=[
+            HostedTool.from_wire(
+                {
+                    "type": "mcp_server",
+                    "name": "docs",
+                    "url": "https://mcp.example.com/sse",
+                }
+            )
+        ],
+    )
+
+    body = serializer.build_provider_request(request)
+    assert body["tools"] == [
+        {
+            "type": "mcp_server",
+            "name": "docs",
+            "url": "https://mcp.example.com/sse",
+        }
+    ]
+
+
+def test_gemini_4_unsigned_tool_turn_degrades_to_user_input(serializer):
+    from llm_proxy.serialization.context import BuildContext
+
+    request = InternalRequest(
+        model="gemini-4-hydrogen",
+        conversation=ConversationContext(
+            messages=[
+                Message(role="user", content=[TextBlock(text="Hi")]),
+                Message(
+                    role="assistant",
+                    content=[ToolUseBlock(id="call_1", name="get_weather", input={"city": "NYC"})],
+                ),
+                Message(
+                    role="tool",
+                    content=[
+                        ToolResultBlock(tool_use_id="call_1", name="get_weather", content="72F")
+                    ],
+                ),
+            ]
+        ),
+        params=GenerationParams(),
+    )
+
+    body = serializer.build_provider_request(request, BuildContext(model="gemini-4-hydrogen"))
+    step_types = [s["type"] for s in body["input"]]
+    assert "function_call" not in step_types
+    assert step_types == ["user_input", "user_input"]

@@ -322,7 +322,9 @@ RESPONSES_HOSTED_TYPES: frozendict[str, frozenset[str]] = frozendict(
 #: ``codeExecution``, ``googleMaps``, ``urlContext``, ``computerUse``,
 #: ``fileSearch``). ``file_search`` is the one entry whose object cannot be
 #: empty: it needs ``fileSearchStoreNames``, so the request builder drops it
-#: unless the client supplied store names.
+#: unless the client supplied store names. ``mcp_server`` is also special: the
+#: request builder renders it as the ``mcpServers`` array with a streamable HTTP
+#: transport, not as a bare object.
 GEMINI_HOSTED_TYPES: frozendict[str, str] = frozendict(
     {
         "google_search": "google_search",
@@ -332,6 +334,7 @@ GEMINI_HOSTED_TYPES: frozendict[str, str] = frozendict(
         "code_execution": "code_execution",
         "computer_use": "computer_use",
         "file_search": "file_search",
+        "mcp_server": "mcp_server",
     }
 )
 
@@ -345,6 +348,7 @@ INTERACTIONS_HOSTED_TYPES: frozendict[str, str] = frozendict(
         "code_execution": "code_execution",
         "computer_use": "computer_use",
         "file_search": "file_search",
+        "mcp_server": "mcp_server",
     }
 )
 

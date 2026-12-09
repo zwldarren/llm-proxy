@@ -17,6 +17,10 @@ STATUS_TO_FINISH_REASON: Final[Mapping[str, str]] = frozendict(
         "requires_action": "tool_calls",
         "incomplete": "length",
         "budget_exceeded": "length",
+        # Long Decode needs a follow-up request with the returned
+        # ``continuation_token``; the proxy does not chain hops, so the turn is
+        # reported as truncated instead of silently ending as a normal stop.
+        "requires_continuation": "length",
     }
 )
 

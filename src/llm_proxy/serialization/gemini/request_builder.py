@@ -492,13 +492,16 @@ class GeminiRequestBuilderMixin:
     def _render_hosted_tool(key: str, tool: HostedTool) -> dict[str, Any] | None:
         """Render one built-in tool entry, or ``None`` when it cannot be built.
 
-        Most Gemini built-in tools are field-less objects. Two are not:
+        Most Gemini built-in tools are field-less objects. Three are not:
         ``file_search`` is rejected without ``fileSearchStoreNames`` (a client
-        declaration that carries no store names is dropped instead of sent), and
+        declaration that carries no store names is dropped instead of sent),
         ``computer_use`` requires ``environment`` (the documented browser
-        default is supplied unless the client named one).
+        default is supplied unless the client named one), and ``mcp_server`` is
+        an array entry on ``mcpServers`` whose transport holds the URL.
         """
         params = tool.params if isinstance(tool.params, dict) else {}
+        if key == "mcp_server":
+            return GeminiRequestBuilderMixin._render_mcp_server_tool(tool, params)
         if key == "computer_use":
             environment = params.get("environment") or _COMPUTER_USE_DEFAULT_ENVIRONMENT
             return {"computer_use": {"environment": environment}}
@@ -519,6 +522,32 @@ class GeminiRequestBuilderMixin:
             )
             return None
         return {key: {required: stores}}
+
+    @staticmethod
+    def _render_mcp_server_tool(tool: HostedTool, params: dict[str, Any]) -> dict[str, Any] | None:
+        """Render ``mcp_server`` as generateContent's ``mcpServers`` array.
+
+        The Interactions dialect spells this tool ``{"type": "mcp_server",
+        "name", "url"}``; ``generateContent`` takes ``mcpServers:
+        [{name, streamableHttpTransport: {url, headers}}]``. A declaration that
+        already carries the native transport shape passes through.
+        """
+        name = params.get("name") or tool.name or "mcp_server"
+        transport = params.get("streamableHttpTransport")
+        if isinstance(transport, dict):
+            return {"mcpServers": [{"name": name, "streamableHttpTransport": transport}]}
+        url = params.get("url") or params.get("endpoint")
+        if not url:
+            logger.warning(
+                "Dropping built-in tool %r for Gemini provider: mcp_server requires a url",
+                tool.type,
+            )
+            return None
+        http_transport: dict[str, Any] = {"url": url}
+        headers = params.get("headers")
+        if isinstance(headers, dict) and headers:
+            http_transport["headers"] = headers
+        return {"mcpServers": [{"name": name, "streamableHttpTransport": http_transport}]}
 
     def _convert_tools_to_gemini(
         self,

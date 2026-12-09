@@ -13,12 +13,19 @@ This transformer maps that event timeline onto the canonical OpenAI
   (signature captured from ``thought_signature`` deltas)
 - ``step.delta`` arguments → incremental ``delta.tool_calls`` (argument
   fragments, matching OpenAI's streaming tool-call shape)
-- ``step.delta`` audio / image → ``delta.audio`` / markdown image content
+- ``step.delta`` audio / image → ``delta.audio`` / markdown image content;
+  ``document`` / ``video`` deltas degrade to a readable placeholder (the chat
+  wire has no media field for them), and an image delivered by ``uri`` becomes
+  markdown too.
+- built-in tool steps (``google_search_call`` …) are captured while they stream
+  so the stateless history can replay them next turn.
 - ``interaction.requires_action`` / ``interaction.completed`` → finish_reason
-  (``tool_calls`` / ``stop`` / ``length``) + usage
+  (``tool_calls`` / ``stop`` / ``length``) + usage; ``requires_continuation``
+  maps to ``length`` because the proxy does not chain Long Decode hops.
 - failed/cancelled status → ProviderError (error propagation)
 """
 
+import logging
 import time
 from typing import Any
 
@@ -26,14 +33,24 @@ import orjson
 from orjson import JSONDecodeError
 
 from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.models import CustomToolUseBlock, ToolUseBlock
 from llm_proxy.models.types import Usage
 from llm_proxy.serialization.gemini_interactions.annotations import (
     content_annotations_to_openai,
+)
+from llm_proxy.serialization.gemini_interactions.code_execution import (
+    format_code_execution_call,
+    format_code_execution_result,
 )
 from llm_proxy.serialization.gemini_interactions.finish_reason import (
     FAILED_STATUSES,
     STATUS_TO_FINISH_REASON,
     interaction_error_message,
+)
+from llm_proxy.serialization.gemini_interactions.tool_steps import (
+    is_replayable_step,
+    merge_step_delta,
+    replay_step,
 )
 from llm_proxy.serialization.gemini_interactions.usage import (
     interactions_billable_token_counts,
@@ -42,6 +59,8 @@ from llm_proxy.serialization.gemini_interactions.usage import (
 )
 from llm_proxy.streaming.accumulation import SegmentAccumulator, SegmentPolicy
 from llm_proxy.streaming.transformer import StreamingTransformer
+
+logger = logging.getLogger(__name__)
 
 
 class InteractionsStreamingTransformer(StreamingTransformer):
@@ -61,6 +80,12 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         self._reasoning_signature: str | None = None
         # Tool call state per step index: {"id", "name", "arguments", "emitted"}
         self._tool_calls: dict[int, dict[str, Any]] = {}
+        # Built-in tool steps: assembled from step.start/delta/stop, then handed
+        # to the next function_call (tool context circulation replay) and keyed
+        # by that call's id for the accumulated blocks.
+        self._builtin_steps_pending: list[dict[str, Any]] = []
+        self._open_builtin_steps: dict[int, dict[str, Any]] = {}
+        self._tool_steps_by_call: dict[str, list[dict[str, Any]]] = {}
         # The segment engine assembles the canonical blocks (ADR-0031): the
         # whole turn buffers and materializes once, audio → thinking → text →
         # tools, at the terminal chunk. The canonical chunks this converter
@@ -74,6 +99,7 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         self._web_search_requests: int = 0
         self._usage: Usage | None = None
         self._finished = False
+        self._continuation_warned = False
 
     def transform(self, chunk: str | dict[str, Any]) -> str | None:
         """Transform a raw SSE payload to an OpenAI SSE chunk string.
@@ -138,6 +164,8 @@ class InteractionsStreamingTransformer(StreamingTransformer):
                 # the same states as status_update statuses. Emit the finish
                 # chunk for either shape; _finished guards against double
                 # emission when interaction.completed follows.
+                if status == "requires_continuation":
+                    self._warn_requires_continuation()
                 return self._finish_chunk(self._terminal_finish_reason(status), usage=None)
             return None
 
@@ -149,6 +177,8 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             status = interaction.get("status") or chunk.get("status")
             if status in FAILED_STATUSES:
                 self._raise_status_error(status, chunk)
+            if status == "requires_continuation":
+                self._warn_requires_continuation()
             finish = self._terminal_finish_reason(status)
             usage = interaction.get("usage")
             if self._finished:
@@ -176,6 +206,17 @@ class InteractionsStreamingTransformer(StreamingTransformer):
 
         return None
 
+    def _warn_requires_continuation(self) -> None:
+        """Long Decode needs a follow-up hop the proxy does not chain."""
+        if self._continuation_warned:
+            return
+        self._continuation_warned = True
+        logger.warning(
+            "Gemini interaction stream ended with status=requires_continuation: "
+            "Long Decode needs a follow-up request with continuation_token, which "
+            "the proxy does not chain; reporting finish_reason=length"
+        )
+
     def _raise_status_error(self, status: str, event: dict[str, Any]) -> None:
         # The Interaction resource carries failure details in ``error``
         # (singular); ``errors`` is accepted as a defensive fallback. The
@@ -199,6 +240,7 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         if not isinstance(step, dict):
             return None
         step_type = step.get("type")
+        self._capture_builtin_start(event, step)
 
         if step_type == "model_output":
             # The step.start event may carry initial content (the May-2026
@@ -213,10 +255,25 @@ class InteractionsStreamingTransformer(StreamingTransformer):
 
         if step_type == "function_call":
             index = event.get("index", len(self._tool_calls))
+            raw_args = step.get("arguments")
+            if isinstance(raw_args, dict):
+                initial_args = orjson.dumps(raw_args).decode()
+            elif isinstance(raw_args, str):
+                initial_args = raw_args
+            else:
+                initial_args = ""
+            call_id = step.get("id") or f"call_{index}"
+            # Tool context circulation: the built-in steps that preceded this
+            # call are replayed before it next turn; key them by call id so the
+            # accumulated block carries the same cache entry the request
+            # builder reads.
+            if self._builtin_steps_pending:
+                self._tool_steps_by_call[call_id] = list(self._builtin_steps_pending)
+                self._builtin_steps_pending.clear()
             self._tool_calls[index] = {
-                "id": step.get("id") or f"call_{index}",
+                "id": call_id,
                 "name": step.get("name", ""),
-                "arguments": "",
+                "arguments": initial_args,
                 "emitted": False,
                 # Snapshot the signature of the most recent thought step so
                 # each call replays with the signature that preceded it (a
@@ -240,6 +297,22 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             self._web_search_requests += 1
             return None
 
+        if step_type == "code_execution_call":
+            code_text = format_code_execution_call(step.get("arguments"))
+            if code_text:
+                self._text_buffer += code_text
+                return self._make_openai_chunk({"content": code_text})
+            return None
+
+        if step_type == "code_execution_result":
+            result_text = format_code_execution_result(
+                step.get("result"), is_error=bool(step.get("is_error"))
+            )
+            if result_text:
+                self._text_buffer += result_text
+                return self._make_openai_chunk({"content": result_text})
+            return None
+
         return None
 
     @staticmethod
@@ -251,11 +324,58 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             if isinstance(c, dict) and c.get("type") == "text" and c.get("text")
         )
 
+    @staticmethod
+    def _image_markdown(delta: dict[str, Any]) -> str | None:
+        """Render an image delta as markdown (inline data or a URI)."""
+        data = delta.get("data") or ""
+        if data:
+            mime_type = delta.get("mime_type") or delta.get("mimeType") or "image/png"
+            return f"![image](data:{mime_type};base64,{data})"
+        uri = delta.get("uri") or ""
+        if uri:
+            return f"![image]({uri})"
+        return None
+
+    def _capture_builtin_start(self, event: dict[str, Any], step: dict[str, Any]) -> None:
+        """Start assembling a built-in tool step for stateless replay."""
+        if not is_replayable_step(step):
+            return
+        index = event.get("index")
+        if not isinstance(index, int):
+            return
+        self._open_builtin_steps[index] = dict(step)
+
+    def _capture_builtin_delta(self, event: dict[str, Any], delta: dict[str, Any]) -> None:
+        """Merge a streamed built-in-step delta into its in-progress step."""
+        index = event.get("index")
+        if not isinstance(index, int):
+            return
+        step = self._open_builtin_steps.get(index)
+        if step is None:
+            if not is_replayable_step(delta):
+                return
+            step = {"type": delta["type"]}
+            self._open_builtin_steps[index] = step
+        merge_step_delta(step, delta)
+
+    def _finalize_builtin_step(self, event: dict[str, Any]) -> None:
+        """Move a completed built-in step into the pending replay list."""
+        index = event.get("index")
+        if not isinstance(index, int):
+            return
+        step = self._open_builtin_steps.pop(index, None)
+        if step is None:
+            return
+        replayed = replay_step(step)
+        if replayed is not None:
+            self._builtin_steps_pending.append(replayed)
+
     def _on_step_delta(self, event: dict[str, Any]) -> dict[str, Any] | None:
         delta = event.get("delta")
         if not isinstance(delta, dict):
             return None
         delta_type = delta.get("type")
+        self._capture_builtin_delta(event, delta)
 
         if delta_type == "text":
             text = delta.get("text") or ""
@@ -291,33 +411,70 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             data = delta.get("data") or ""
             if not data:
                 return None
+            audio_id = self.response_id or self._interaction_id or "0"
+            mime_type = delta.get("mime_type") or delta.get("mimeType") or ""
+            # The engine stamps the logged AudioBlock with the inline MIME type
+            # (ADR-0031); it is not part of the Chat Completions audio delta, so
+            # it is fed separately from the client payload.
+            self._segments.feed(
+                {
+                    "audio": {
+                        "id": f"audio_{audio_id}",
+                        "data": data,
+                        "mime_type": mime_type or None,
+                    },
+                }
+            )
             return self._make_openai_chunk(
                 {
                     "audio": {
-                        "id": f"audio_{self.response_id or self._chunk_index}",
+                        "id": f"audio_{audio_id}",
                         "data": data,
                     }
-                }
+                },
+                feed_segments=False,
             )
 
         if delta_type == "image":
-            data = delta.get("data") or ""
-            if not data:
+            markdown = self._image_markdown(delta)
+            if markdown is None:
                 return None
-            mime_type = delta.get("mime_type") or delta.get("mimeType") or "image/png"
-            markdown = f"![image](data:{mime_type};base64,{data})"
             self._text_buffer += markdown
             return self._make_openai_chunk({"content": markdown})
+
+        if delta_type in ("document", "video"):
+            # The Chat Completions wire has no media field for these; surface a
+            # readable placeholder instead of dropping the generated media.
+            mime_type = delta.get("mime_type") or delta.get("mimeType") or "unknown"
+            placeholder = f"[{'Document' if delta_type == 'document' else 'Video'}: {mime_type}]"
+            self._text_buffer += placeholder
+            return self._make_openai_chunk({"content": placeholder})
 
         if delta_type == "text_annotation_delta":
             # Annotations reference the accumulated text; emit them as-is.
             annotations = delta.get("annotations") or []
             if not annotations:
                 return None
-            converted = content_annotations_to_openai(annotations, len(self._text_buffer))
+            converted = content_annotations_to_openai(annotations, self._text_buffer)
             if not converted:
                 return None
             return self._make_openai_chunk({"annotations": converted})
+
+        if delta_type == "code_execution_call":
+            code_text = format_code_execution_call(delta.get("arguments") or delta)
+            if code_text:
+                self._text_buffer += code_text
+                return self._make_openai_chunk({"content": code_text})
+            return None
+
+        if delta_type == "code_execution_result":
+            result_text = format_code_execution_result(
+                delta.get("result"), is_error=bool(delta.get("is_error"))
+            )
+            if result_text:
+                self._text_buffer += result_text
+                return self._make_openai_chunk({"content": result_text})
+            return None
 
         return None
 
@@ -392,6 +549,7 @@ class InteractionsStreamingTransformer(StreamingTransformer):
 
     def _on_step_stop(self, event: dict[str, Any]) -> dict[str, Any] | None:
         """Handle step completion; flush tool calls that had no deltas."""
+        self._finalize_builtin_step(event)
         index = event.get("index")
         if index is None:
             return None
@@ -424,8 +582,13 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         interactions whose only output is a function_call step (the
         non-streaming API reports ``requires_action`` for the same response).
         When tool calls were accumulated, the finish reason must be
-        ``tool_calls`` regardless of the reported status.
+        ``tool_calls`` regardless of the reported status. Statuses that mean
+        the turn was cut short (``incomplete`` / ``budget_exceeded`` /
+        ``requires_continuation``) win over that override, mirroring the
+        non-streaming parser.
         """
+        if status in ("incomplete", "budget_exceeded", "requires_continuation"):
+            return "length"
         if self._tool_calls:
             return "tool_calls"
         return STATUS_TO_FINISH_REASON.get(status or "", "stop")
@@ -481,7 +644,8 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             input_tokens=prompt_tokens,
             output_tokens=completion_tokens,
             total_tokens=total if total is not None else prompt_tokens + completion_tokens,
-            cache_read_input_tokens=usage.get("total_cached_tokens"),
+            cache_read_input_tokens=usage.get("total_cached_tokens") or None,
+            reasoning_tokens=usage.get("total_thought_tokens") or None,
             web_search_requests=web_search or None,
         )
 
@@ -527,11 +691,15 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         self,
         delta: dict[str, Any],
         finish_reason: str | None = None,
+        *,
+        feed_segments: bool = True,
     ) -> dict[str, Any]:
         # The engine assembles the canonical blocks from the same canonical
         # delta the client path emits (ADR-0031); the whole-turn policy keeps
-        # every kind in one lane until the terminal chunk.
-        if delta:
+        # every kind in one lane until the terminal chunk. Media deltas that
+        # carry engine-only bookkeeping (audio's inline MIME type) feed the
+        # engine separately and pass ``feed_segments=False`` here.
+        if delta and feed_segments:
             self._segments.feed(delta)
         chunk: dict[str, Any] = {
             "id": self.response_id or f"chatcmpl-{self._chunk_index}",
@@ -560,8 +728,19 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         return "data: [DONE]\n\n"
 
     def get_accumulated_output(self) -> list:
-        """The canonical blocks, from the segment engine (ADR-0031)."""
-        return self._segments.blocks()
+        """The canonical blocks, from the segment engine (ADR-0031).
+
+        Tool calls that were preceded by built-in tool steps carry those steps
+        in ``extra["gemini_tool_parts"]`` so the adapter's tool-context cache
+        and the request builder can replay them on the next turn.
+        """
+        blocks = self._segments.blocks()
+        for block in blocks:
+            if isinstance(block, (ToolUseBlock, CustomToolUseBlock)) and block.id:
+                builtin_steps = self._tool_steps_by_call.get(block.id)
+                if builtin_steps and not block.extra.get("gemini_tool_parts"):
+                    block.extra["gemini_tool_parts"] = list(builtin_steps)
+        return blocks
 
     def _own_usage(self) -> Usage | None:
         """Return accumulated usage from the interactions stream."""

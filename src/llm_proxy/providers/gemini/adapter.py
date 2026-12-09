@@ -681,6 +681,11 @@ class GeminiAdapter(
         if self._is_interactions_variant():
             # Interactions selects streaming via a body flag, not a URL suffix.
             body["stream"] = True
+            # Tool arguments only stream as ``arguments_delta`` fragments when
+            # the request opts in; without it the whole call arrives at
+            # step.start/stop and OpenAI clients lose incremental tool calls.
+            generation_config = body.setdefault("generation_config", {})
+            generation_config.setdefault("stream_function_call_arguments", True)
         stream_timeout = self._get_stream_timeout()
 
         async def _stream_generator():
@@ -831,11 +836,18 @@ class GeminiAdapter(
 
         The Interactions dialect takes ``response_format`` (audio) plus
         ``generation_config.speech_config`` as an ARRAY of
-        ``{language, speaker, voice}`` objects.
+        ``{language, speaker, voice}`` objects. OpenAI's ``instructions`` are a
+        turn-level style: they ride the text as a ``speech_metadata``
+        annotation (the documented mechanism) instead of being prepended to
+        the transcript, where the model would read them aloud.
         """
-        text = request.input
+        text_item: dict[str, Any] = {"type": "text", "text": request.input}
+        input_payload: list[dict[str, Any]]
         if request.instructions:
-            text = f"{request.instructions}\n\n{text}"
+            text_item["annotations"] = [{"type": "speech_metadata", "style": request.instructions}]
+            input_payload = [{"type": "user_input", "content": [text_item]}]
+        else:
+            input_payload = [text_item]
 
         speech_config: list[dict[str, Any]]
         if isinstance(extra_speech_config, list):
@@ -858,7 +870,7 @@ class GeminiAdapter(
 
         return {
             "model": request.model,
-            "input": [{"type": "text", "text": text}],
+            "input": input_payload,
             "response_format": {"type": "audio"},
             "generation_config": {"speech_config": speech_config},
             "store": False,

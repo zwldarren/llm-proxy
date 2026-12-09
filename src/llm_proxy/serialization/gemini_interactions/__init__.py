@@ -8,8 +8,9 @@ setting (default ``"generate_content"``).
 
 Key dialect differences handled here:
 - single ``POST {base}/interactions`` endpoint (streaming via body flag)
-- ``input`` Step-array (stateless replay: user_input / model_output / thought
-  / function_call / function_result)
+- ``input`` Step-array (stateless replay: user_input / system_input /
+  model_output / thought / function_call / function_result, plus the cached
+  built-in tool steps before their function_call)
 - snake_case ``generation_config`` + top-level polymorphic ``response_format``
 - typed ``tools`` (``{"type": "function"|"google_search"|…}``)
 - ``steps[]`` response timeline with inline annotations

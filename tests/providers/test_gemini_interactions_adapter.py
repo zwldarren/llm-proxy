@@ -173,6 +173,7 @@ class TestChat:
 
         posted = client.post.call_args
         assert posted.kwargs["json"]["stream"] is True
+        assert posted.kwargs["json"]["generation_config"]["stream_function_call_arguments"] is True
         assert "?alt=sse" not in posted.args[0]
 
         contents = [
@@ -258,6 +259,31 @@ class TestSpeech:
             "generation_config": {"speech_config": [{"voice": "Kore"}]},
             "store": False,
         }
+
+    def test_speech_instructions_become_speech_metadata(self, interactions_adapter):
+        """OpenAI ``instructions`` ride a speech_metadata annotation, not the transcript."""
+        request = InternalSpeechRequest(
+            model="gemini-3.8-flash-tts",
+            input="Have a wonderful day!",
+            instructions="cheerful and friendly",
+            voice="alloy",
+            response_format="wav",
+        )
+        body = interactions_adapter._build_speech_raw(request)
+        assert body["input"] == [
+            {
+                "type": "user_input",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "Have a wonderful day!",
+                        "annotations": [
+                            {"type": "speech_metadata", "style": "cheerful and friendly"}
+                        ],
+                    }
+                ],
+            }
+        ]
 
     def test_non_streaming_speech_extracts_step_audio(
         self, interactions_adapter, mock_response_cls
