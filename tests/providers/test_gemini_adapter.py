@@ -908,6 +908,165 @@ class TestGeminiImageSizeMapping:
         assert exc_info.value.error_type == "invalid_request_error"
 
 
+class TestGeminiImageFieldMapping:
+    """OpenAI image fields map onto Gemini's image config by meaning."""
+
+    @staticmethod
+    def _generation_body(**kwargs):
+        adapter = GeminiAdapter(api_key="test-key")
+        return adapter._build_gemini_image_request(
+            prompt="a cat", model="any-image-model", **kwargs
+        )
+
+    def test_background_maps_next_to_size(self):
+        body = self._generation_body(
+            size=ImageSize(width=1024, height=1024), background="transparent"
+        )
+        assert body["generationConfig"]["imageConfig"] == {
+            "aspectRatio": "1:1",
+            "imageSize": "1K",
+            "background": "TRANSPARENT",
+        }
+
+    def test_mapping_does_not_depend_on_model_id(self):
+        """The body depends on fields, not on the model id."""
+        adapter = GeminiAdapter(api_key="test-key")
+        kwargs = {
+            "prompt": "a cat",
+            "size": ImageSize(width=1024, height=1024),
+            "background": "transparent",
+        }
+        legacy = adapter._build_gemini_image_request(model="gemini-2.5-flash-image", **kwargs)
+        current = adapter._build_gemini_image_request(model="gemini-nano-banana-3", **kwargs)
+        assert legacy == current
+
+    def test_background_alone_creates_image_config(self):
+        body = self._generation_body(background="opaque")
+        assert body["generationConfig"]["imageConfig"] == {"background": "OPAQUE"}
+
+    def test_no_background_no_size_omits_image_config(self):
+        body = self._generation_body()
+        assert "imageConfig" not in body["generationConfig"]
+
+    def test_interactions_background_is_lowercase(self):
+        adapter = get_adapter("gemini", api_key="test-key", api_variant="interactions")
+        body = adapter._build_gemini_image_request(
+            prompt="a cat", model="any-image-model", background="transparent"
+        )
+        assert body["response_format"] == {"type": "image", "background": "transparent"}
+
+    def test_edit_mask_part_is_tagged(self):
+        adapter = GeminiAdapter(api_key="test-key")
+        request = InternalImageEditRequest(
+            model="any-image-model",
+            prompt="edit",
+            images=[ImageEditSource(image_url="https://example.com/base.png")],
+            mask=ImageEditSource(image_url="https://example.com/mask.png"),
+        )
+        body, _files = adapter._build_image_edit_raw(request)
+        parts = body["contents"][0]["parts"]
+        base = next(
+            p for p in parts if p.get("file_data", {}).get("file_uri", "").endswith("/base.png")
+        )
+        mask = next(
+            p for p in parts if p.get("file_data", {}).get("file_uri", "").endswith("/mask.png")
+        )
+        assert mask["image_metadata"] == {"reference_type": "MASK"}
+        assert "image_metadata" not in base
+
+    def test_edit_tags_base_when_several_images(self):
+        adapter = GeminiAdapter(api_key="test-key")
+        request = InternalImageEditRequest(
+            model="any-image-model",
+            prompt="edit",
+            images=[
+                ImageEditSource(image_url="https://example.com/base.png"),
+                ImageEditSource(image_url="https://example.com/second.png"),
+            ],
+            mask=ImageEditSource(image_url="https://example.com/mask.png"),
+        )
+        body, _files = adapter._build_image_edit_raw(request)
+        parts = body["contents"][0]["parts"]
+        by_name = {
+            p["file_data"]["file_uri"].rsplit("/", 1)[-1]: p for p in parts if "file_data" in p
+        }
+        assert by_name["base.png"]["image_metadata"] == {"reference_type": "BASE_IMAGE"}
+        assert "image_metadata" not in by_name["second.png"]
+        assert by_name["mask.png"]["image_metadata"] == {"reference_type": "MASK"}
+
+    def test_edit_background_maps(self):
+        adapter = GeminiAdapter(api_key="test-key")
+        request = InternalImageEditRequest(
+            model="any-image-model",
+            prompt="edit",
+            images=[ImageEditSource(image_url="https://example.com/base.png")],
+            background="transparent",
+        )
+        body, _files = adapter._build_image_edit_raw(request)
+        assert body["generationConfig"]["imageConfig"] == {"background": "TRANSPARENT"}
+
+    def test_interactions_edit_annotations(self):
+        adapter = get_adapter("gemini", api_key="test-key", api_variant="interactions")
+        request = InternalImageEditRequest(
+            model="any-image-model",
+            prompt="edit",
+            images=[
+                ImageEditSource(image_url="https://example.com/base.png"),
+                ImageEditSource(image_url="https://example.com/second.png"),
+            ],
+            mask=ImageEditSource(image_url="https://example.com/mask.png"),
+            background="transparent",
+        )
+        body = adapter._build_interactions_image_edit_raw(request)
+        images = [item for item in body["input"] if item.get("type") == "image"]
+        assert images[0]["annotations"] == [
+            {"type": "image_metadata", "reference_type": "base_image"}
+        ]
+        assert "annotations" not in images[1]
+        assert images[2]["annotations"] == [{"type": "image_metadata", "reference_type": "mask"}]
+        assert body["response_format"] == {"type": "image", "background": "transparent"}
+
+    def test_response_reports_actual_mime_and_background(self):
+        adapter = GeminiAdapter(api_key="test-key")
+        response = {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {"text": "here is your image"},
+                            {"inlineData": {"mimeType": "image/jpeg", "data": "QUJD"}},
+                        ]
+                    }
+                }
+            ]
+        }
+        internal = asyncio.run(
+            adapter._gemini_image_response_to_internal(
+                response, model="any-image-model", background="opaque"
+            )
+        )
+        assert [image.b64_json for image in internal.data] == ["QUJD"]
+        assert internal.data[0].revised_prompt == "here is your image"
+        assert internal.output_format == "jpeg"
+        assert internal.background == "opaque"
+
+    def test_interactions_response_reports_actual_mime(self):
+        adapter = get_adapter("gemini", api_key="test-key", api_variant="interactions")
+        response = {
+            "steps": [
+                {
+                    "type": "model_output",
+                    "content": [{"type": "image", "data": "QUJD", "mime_type": "image/png"}],
+                }
+            ]
+        }
+        internal = asyncio.run(
+            adapter._gemini_image_response_to_internal(response, model="any-image-model")
+        )
+        assert internal.output_format == "png"
+        assert internal.background is None
+
+
 class TestGeminiErrorResponseParsing:
     """Provider error body parsing, including actionable geo-block hints."""
 

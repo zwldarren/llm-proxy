@@ -460,7 +460,13 @@ class TestUrlDownload:
                 {"type": "user_input", "content": [{"type": "text", "text": "look"}]},
                 {
                     "type": "user_input",
-                    "content": [{"type": "image", "uri": "https://example.com/a.png"}],
+                    "content": [
+                        {
+                            "type": "image",
+                            "uri": "https://example.com/a.png",
+                            "annotations": [{"type": "image_metadata", "reference_type": "mask"}],
+                        }
+                    ],
                 },
                 {
                     "type": "user_input",
@@ -473,6 +479,9 @@ class TestUrlDownload:
         assert result[1]["content"][0]["type"] == "image"
         assert result[1]["content"][0]["data"] == "REPLACED"
         assert "uri" not in result[1]["content"][0]
+        assert result[1]["content"][0]["annotations"] == [
+            {"type": "image_metadata", "reference_type": "mask"}
+        ]
         # video URIs pass through (server-side fetch)
         assert result[2]["content"][0]["uri"] == "https://example.com/v.mp4"
 

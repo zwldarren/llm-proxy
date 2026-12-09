@@ -99,6 +99,25 @@ request body, so upstream-specific options stay reachable without `extra_body`
 `qwen`/`qwen-intl` per-model caps (violations return **400** `invalid_request_error`):
 `n` is 1–6 for `qwen-image-*` and 1–4 for `wan*` (1–12 with `enable_sequential`).
 
+`gemini` maps the standard fields onto `generationConfig`. The mapping does not
+depend on the model id: a field is translated whenever the request carries it,
+and a model that does not understand it returns its own error.
+
+- `size` → `imageConfig.aspectRatio` (nearest supported ratio) and
+  `imageConfig.imageSize` (`512`, `1K`, `2K`, `4K`). The OpenAI `size` cap
+  (larger edge ≤ 3840) leaves 8K output unreachable through this endpoint.
+- `background` → `imageConfig.background` (`AUTO`, `OPAQUE`, `TRANSPARENT`), or
+  `response_format.background` on the Interactions variant.
+- The response's `output_format` reports the MIME type the model returned
+  (`png`, `jpeg`, `webp`, `svg`), which can differ from the requested one.
+
+On `/v1/images/edits`, `mask` is sent as a tagged part
+(`image_metadata.reference_type: "MASK"` on a `generateContent` part, or an
+`image_metadata` annotation on the Interactions variant), and the first of
+several images is tagged `BASE_IMAGE`. Gemini masks are binary PNGs where white
+marks the editable area; an OpenAI mask marks it with transparency, so invert the
+polarity before sending. The proxy forwards the bytes unchanged.
+
 With `server_params.unknown_fields_policy: error`, the proxy rejects unknown fields
 instead of forwarding them, while keeping documented upstream fields for each
 provider working.

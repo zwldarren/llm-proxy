@@ -95,6 +95,22 @@ OpenAI Images schema 之外的字段会直接进入提供商的请求体，不�
 `qwen`/`qwen-intl` 按模型规定上限（超出返回 **400** `invalid_request_error`）：
 `qwen-image-*` 的 `n` 为 1–6，`wan*` 为 1–4（带 `enable_sequential` 时为 1–12）。
 
+`gemini` 会把标准字段映射到 `generationConfig`。映射不看模型 id：请求里带了这个字段就
+翻译，模型不支持时由上游返回它自己的错误。
+
+- `size` → `imageConfig.aspectRatio`（取最接近的支持比例）和
+  `imageConfig.imageSize`（`512`、`1K`、`2K`、`4K`）。OpenAI 的 `size` 上限
+  （长边 ≤ 3840）使得这个接口拿不到 8K 输出。
+- `background` → `imageConfig.background`（`AUTO`、`OPAQUE`、`TRANSPARENT`）；
+  Interactions 变体上是 `response_format.background`。
+- 响应里的 `output_format` 报告模型实际返回的 MIME 类型（`png`、`jpeg`、`webp`、
+  `svg`），可能与请求的不同。
+
+在 `/v1/images/edits` 上，`mask` 会作为带标记的 part 发送（`generateContent` 里是
+`image_metadata.reference_type: "MASK"`，Interactions 变体上是 `image_metadata` 注解），
+多张图时第一张标记为 `BASE_IMAGE`。Gemini 的遮罩是二值 PNG，白色表示可编辑区域；
+OpenAI 的遮罩用透明表示可编辑区域，发送前需要反转极性。代理不会改动图片字节。
+
 设置 `server_params.unknown_fields_policy: error` 后，代理会拒收未知字段，但各提供商
 已文档化的上游字段仍可正常使用。
 

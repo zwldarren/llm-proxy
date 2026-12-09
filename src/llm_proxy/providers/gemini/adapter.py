@@ -98,6 +98,18 @@ _SUPPORTED_ASPECT_RATIOS: frozendict[str, float] = frozendict(
     }
 )
 
+#: Response image MIME type → the OpenAI Images ``output_format`` values.
+_IMAGE_MIME_TO_OUTPUT_FORMAT: frozendict[str, str] = frozendict(
+    {
+        "image/png": "png",
+        "image/jpeg": "jpeg",
+        "image/jpg": "jpeg",
+        "image/webp": "webp",
+        "image/gif": "gif",
+        "image/svg+xml": "svg",
+    }
+)
+
 
 #: Guidance appended to Gemini's "User location is not supported" error.
 #: Google geolocates API requests by their source IP and the Gemini API is
@@ -120,7 +132,6 @@ _LOCATION_BLOCK_HINT = (
 _UNSUPPORTED_IMAGE_PARAMS = (
     "quality",
     "style",
-    "background",
     "moderation",
     "output_format",
     "output_compression",
@@ -432,11 +443,13 @@ class GeminiAdapter(
                         continue
                     needs_copy = True
                     mime_type, data = self._parse_data_url(data_url)
+                    # Keep item fields (annotations, …); only the URI is replaced.
                     new_item = {
-                        "type": item.get("type", "image"),
+                        **item,
                         "data": data,
                         "mime_type": item.get("mime_type") or mime_type,
                     }
+                    new_item.pop("uri", None)
                     new_content.append(new_item)
                     continue
                 new_content.append(item)
@@ -1162,6 +1175,13 @@ class GeminiAdapter(
         return {"aspect_ratio": aspect_ratio, "image_size": image_size}
 
     @staticmethod
+    def _output_format_from_mime(mime_type: Any) -> str | None:
+        """Map a response MIME type onto the OpenAI ``output_format`` values."""
+        if not isinstance(mime_type, str):
+            return None
+        return _IMAGE_MIME_TO_OUTPUT_FORMAT.get(mime_type.split(";", 1)[0].strip().lower())
+
+    @staticmethod
     def _warn_unsupported_image_params(request: Any, *, edit: bool) -> None:
         """Log a warning for OpenAI image parameters Gemini cannot honor."""
         unsupported = [
@@ -1190,10 +1210,14 @@ class GeminiAdapter(
         prompt: str,
         model: str,
         size: ImageSize | None = None,
+        background: str | None = None,
     ) -> dict[str, Any]:
         """Build a Gemini body for image generation, per the active variant.
 
         Does NOT merge request.extra — the dispatch's _finalize_body handles that.
+
+        ``background`` becomes generateContent's ``imageConfig.background``
+        and the Interactions dialect's ``response_format.background``.
         """
         gemini_size = self._parse_image_size_to_gemini(size)
 
@@ -1202,6 +1226,8 @@ class GeminiAdapter(
             if gemini_size is not None:
                 response_format["aspect_ratio"] = gemini_size["aspect_ratio"]
                 response_format["image_size"] = gemini_size["image_size"]
+            if background is not None:
+                response_format["background"] = background.lower()
             return {
                 "model": model,
                 "input": [{"type": "text", "text": prompt}],
@@ -1215,11 +1241,14 @@ class GeminiAdapter(
         generation_config: dict[str, Any] = {
             "responseModalities": ["TEXT", "IMAGE"],
         }
+        image_config: dict[str, Any] = {}
         if gemini_size is not None:
-            generation_config["imageConfig"] = {
-                "aspectRatio": gemini_size["aspect_ratio"],
-                "imageSize": gemini_size["image_size"],
-            }
+            image_config["aspectRatio"] = gemini_size["aspect_ratio"]
+            image_config["imageSize"] = gemini_size["image_size"]
+        if background is not None:
+            image_config["background"] = background.upper()
+        if image_config:
+            generation_config["imageConfig"] = image_config
 
         return {
             "contents": [{"parts": [{"text": prompt}]}],
@@ -1238,16 +1267,23 @@ class GeminiAdapter(
             prompt=request.prompt,
             model=request.model,
             size=request.size,
+            background=request.background,
         )
 
     async def _gemini_image_response_to_internal(
         self,
         response: dict[str, Any],
         model: str,
+        background: str | None = None,
     ) -> InternalImageResponse:
-        """Parse a Gemini response into InternalImageResponse (both dialects)."""
+        """Parse a Gemini response into InternalImageResponse (both dialects).
+
+        ``background`` echoes the request; ``output_format`` is the returned MIME
+        type, which may differ from the requested format.
+        """
         images: list[ImageData] = []
         revised_prompt: str | None = None
+        output_format: str | None = None
         usage = None
 
         if self._is_interactions_variant():
@@ -1261,6 +1297,9 @@ class GeminiAdapter(
                     item_type = item.get("type")
                     if item_type == "image" and item.get("data"):
                         images.append(ImageData(b64_json=item["data"]))
+                        output_format = output_format or self._output_format_from_mime(
+                            item.get("mime_type")
+                        )
                     elif item_type == "text" and item.get("text") and revised_prompt is None:
                         revised_prompt = item["text"]
             usage = self._parse_image_usage(response)
@@ -1272,13 +1311,15 @@ class GeminiAdapter(
                 parts = content.get("parts", [])
 
                 for part in parts:
-                    match part:
-                        case {"text": str(text)} if text and revised_prompt is None:
-                            revised_prompt = text
-                        case {"inlineData": {"data": str(b64_data)}}:
-                            images.append(ImageData(b64_json=b64_data))
-                        case _:
-                            pass
+                    inline_data = part.get("inlineData")
+                    if isinstance(inline_data, dict) and isinstance(inline_data.get("data"), str):
+                        images.append(ImageData(b64_json=inline_data["data"]))
+                        output_format = output_format or self._output_format_from_mime(
+                            inline_data.get("mimeType")
+                        )
+                    elif isinstance(part.get("text"), str) and part["text"]:
+                        if revised_prompt is None:
+                            revised_prompt = part["text"]
 
             usage = self._parse_image_usage(response)
 
@@ -1301,6 +1342,8 @@ class GeminiAdapter(
             created=int(time.time()),
             data=images,
             model=model,
+            background=background,
+            output_format=output_format,
             usage=usage,
         )
 
@@ -1360,7 +1403,9 @@ class GeminiAdapter(
             return response.json()
 
         response = await self._with_retry(_make_request)
-        return await self._gemini_image_response_to_internal(response, model=request.model)
+        return await self._gemini_image_response_to_internal(
+            response, model=request.model, background=request.background
+        )
 
     async def stream_image_generation(
         self,
@@ -1536,68 +1581,59 @@ class GeminiAdapter(
         if self._is_interactions_variant():
             return self._build_interactions_image_edit_raw(request), {}
 
+        # Tag the mask; the base needs a tag only when several images make it
+        # ambiguous.
+        mask_present = request.mask is not None
         parts: list[dict[str, Any]] = [{"text": request.prompt}]
+        base_parts: list[dict[str, Any]] = []
 
         for img_ref in request.images:
-            if img_ref.file is not None:
-                parts.append(
-                    {
-                        "inline_data": {
-                            "mime_type": img_ref.content_type or "image/png",
-                            "data": base64.b64encode(bytes(img_ref.file)).decode("ascii"),
-                        }
-                    }
-                )
-            elif img_ref.file_id:
-                parts.append({"file_data": {"file_uri": img_ref.file_id, "mime_type": "image/png"}})
-            elif img_ref.image_url:
-                if img_ref.image_url.startswith("data:"):
-                    mime_type, data = self._parse_data_url(img_ref.image_url)
-                    parts.append({"inline_data": {"mime_type": mime_type, "data": data}})
-                else:
-                    parts.append(
-                        {
-                            "file_data": {
-                                "file_uri": img_ref.image_url,
-                                "mime_type": "image/png",
-                            }
-                        }
-                    )
+            part = self._image_ref_to_part(img_ref)
+            if part is not None:
+                base_parts.append(part)
+        if mask_present and len(base_parts) > 1:
+            base_parts[0]["image_metadata"] = {"reference_type": "BASE_IMAGE"}
+        parts.extend(base_parts)
 
         if request.mask:
-            if request.mask.file is not None:
-                parts.append(
-                    {
-                        "inline_data": {
-                            "mime_type": request.mask.content_type or "image/png",
-                            "data": base64.b64encode(bytes(request.mask.file)).decode("ascii"),
-                        }
-                    }
-                )
-            elif request.mask.file_id:
-                parts.append(
-                    {"file_data": {"file_uri": request.mask.file_id, "mime_type": "image/png"}}
-                )
-            elif request.mask.image_url:
-                if request.mask.image_url.startswith("data:"):
-                    mime_type, data = self._parse_data_url(request.mask.image_url)
-                    parts.append({"inline_data": {"mime_type": mime_type, "data": data}})
-                else:
-                    parts.append(
-                        {
-                            "file_data": {
-                                "file_uri": request.mask.image_url,
-                                "mime_type": "image/png",
-                            }
-                        }
-                    )
+            mask_part = self._image_ref_to_part(request.mask)
+            if mask_part is not None:
+                mask_part["image_metadata"] = {"reference_type": "MASK"}
+                parts.append(mask_part)
+
+        generation_config: dict[str, Any] = {"responseModalities": ["TEXT", "IMAGE"]}
+        if request.background is not None:
+            generation_config["imageConfig"] = {"background": request.background.upper()}
 
         body: dict[str, Any] = {
             "contents": [{"role": "user", "parts": parts}],
-            "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]},
+            "generationConfig": generation_config,
         }
 
         return body, {}
+
+    def _image_ref_to_part(self, img_ref: Any) -> dict[str, Any] | None:
+        """Convert an image reference to a generateContent Part, or None if empty."""
+        if img_ref.file is not None:
+            return {
+                "inline_data": {
+                    "mime_type": img_ref.content_type or "image/png",
+                    "data": base64.b64encode(bytes(img_ref.file)).decode("ascii"),
+                }
+            }
+        if img_ref.file_id:
+            return {"file_data": {"file_uri": img_ref.file_id, "mime_type": "image/png"}}
+        if img_ref.image_url:
+            if img_ref.image_url.startswith("data:"):
+                mime_type, data = self._parse_data_url(img_ref.image_url)
+                return {"inline_data": {"mime_type": mime_type, "data": data}}
+            return {
+                "file_data": {
+                    "file_uri": img_ref.image_url,
+                    "mime_type": "image/png",
+                }
+            }
+        return None
 
     @staticmethod
     def _image_ref_to_input_item(img_ref: Any, mime_type: str = "image/png") -> dict[str, Any]:
@@ -1620,14 +1656,26 @@ class GeminiAdapter(
     def _build_interactions_image_edit_raw(self, request: Any) -> dict[str, Any]:
         """Build an Interactions image-edit body (input items + image format)."""
         input_items: list[dict[str, Any]] = [{"type": "text", "text": request.prompt}]
+        base_items: list[dict[str, Any]] = []
         for img_ref in request.images:
-            input_items.append(self._image_ref_to_input_item(img_ref))
+            base_items.append(self._image_ref_to_input_item(img_ref))
+        if request.mask is not None and len(base_items) > 1:
+            base_items[0]["annotations"] = [
+                {"type": "image_metadata", "reference_type": "base_image"}
+            ]
+        input_items.extend(base_items)
         if request.mask:
-            input_items.append(self._image_ref_to_input_item(request.mask))
+            mask_item = self._image_ref_to_input_item(request.mask)
+            mask_item["annotations"] = [{"type": "image_metadata", "reference_type": "mask"}]
+            input_items.append(mask_item)
+
+        response_format: dict[str, Any] = {"type": "image"}
+        if request.background is not None:
+            response_format["background"] = request.background.lower()
         return {
             "model": request.model,
             "input": input_items,
-            "response_format": {"type": "image"},
+            "response_format": response_format,
             "store": False,
         }
 
@@ -1654,7 +1702,9 @@ class GeminiAdapter(
             return response.json()
 
         response = await self._with_retry(_make_request)
-        return await self._gemini_image_response_to_internal(response, model=request.model)
+        return await self._gemini_image_response_to_internal(
+            response, model=request.model, background=request.background
+        )
 
     async def stream_image_edit(
         self,
