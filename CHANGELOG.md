@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.6.4](https://github.com/zwldarren/llm-proxy/compare/v0.6.3...v0.6.4) (2026-12-10)
+
+
+### Features
+
+* **observability:** record the terminal finish reason in log metadata ([7533d02](https://github.com/zwldarren/llm-proxy/commit/7533d0283937d553ea7ce7f59977c7d7562616d9))
+* **opencode:** resolve the per-model wire dialect from catalog data before the plan ([42b7839](https://github.com/zwldarren/llm-proxy/commit/42b7839aa0ba0ddb259505e8d4bcfee683bf79fe))
+* **web-search:** add Brave, Exa, and Firecrawl search providers ([c7887c9](https://github.com/zwldarren/llm-proxy/commit/c7887c9fb6b60d81a93a1a8329879e707a97a322))
+* **web-search:** added provider registry, DeepSeek search, and admin catalog ([996a936](https://github.com/zwldarren/llm-proxy/commit/996a936796cdc362a4f5b182562b1e5a769dd1b9))
+
+
+### Bug Fixes
+
+* **openresponses:** guard against null tool call names in streaming chunks ([c0a815d](https://github.com/zwldarren/llm-proxy/commit/c0a815d4c44dddc29a082fa6d2b1a4997dc794b7))
+
+
+### Documentation
+
+* **design:** restore the complete design reference in DESIGN.md ([7a70194](https://github.com/zwldarren/llm-proxy/commit/7a70194c31b5d9382818c5656fd2de0e745b8ee5))
+* **design:** restructured the design spec into a token map with a full reference ([e6cf6e1](https://github.com/zwldarren/llm-proxy/commit/e6cf6e170794bd2196b23e5c2b692d44f070e707))
+* **seo:** add GSC verification, JSON-LD schemas, 1280x640 OG image, and page metadata ([03909e1](https://github.com/zwldarren/llm-proxy/commit/03909e1a506639e97085d5fff64647fb0a0e34f9))
+* **seo:** add VitePress sitemap, metadata tags, and LiteLLM comparison guide ([3a8e233](https://github.com/zwldarren/llm-proxy/commit/3a8e2339f72834229f2da2e5aa76439b23fe7d53))
+* trim redundant comments and docstrings across the backend ([d16976e](https://github.com/zwldarren/llm-proxy/commit/d16976e9b19ef18b4bcfc1f60c4b02a08ae9a324))
+
 ## [0.6.3](https://github.com/zwldarren/llm-proxy/compare/v0.6.2...v0.6.3) (2026-12-09)
 
 
