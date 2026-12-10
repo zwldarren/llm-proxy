@@ -1,25 +1,24 @@
 """Ollama web search provider implementation."""
 
-import asyncio
 import uuid
 from typing import Any
 
 from llm_proxy.config.types.web_search import OllamaConfig
-from llm_proxy.http.client import AsyncSession, HTTPClient
 from llm_proxy.observability.logger import get_logger
 
 from .provider import (
+    HttpWebSearchProvider,
     SearchResult,
-    WebSearchProvider,
     WebSearchResponse,
     WebSearchToolConfig,
+    search_http_error_code,
     translate_web_search_error,
 )
 
 logger = get_logger(__name__)
 
 
-class OllamaProvider(WebSearchProvider):
+class OllamaProvider(HttpWebSearchProvider):
     """Ollama web search provider over its REST API.
 
     See: https://docs.ollama.com/capabilities/web-search
@@ -31,24 +30,10 @@ class OllamaProvider(WebSearchProvider):
     name = "ollama"
 
     def __init__(self, config: OllamaConfig):
+        super().__init__()
         self._config = config
         self._base_url = config.base_url.rstrip("/")
         self._max_results = min(config.max_results, 10)
-        self._http_client: HTTPClient | None = None
-        self._client: AsyncSession | None = None
-        self._client_lock = asyncio.Lock()
-
-    async def _ensure_client(self) -> AsyncSession:
-        """Ensure HTTP client is initialized (thread-safe)."""
-        if self._client is not None:
-            return self._client
-        async with self._client_lock:
-            if self._client is not None:
-                return self._client
-            self._http_client = HTTPClient()
-            await self._http_client.__aenter__()
-            self._client = self._http_client.client
-            return self._client
 
     async def search(
         self,
@@ -114,22 +99,5 @@ class OllamaProvider(WebSearchProvider):
                 display_name="Ollama",
                 query=query,
                 timeout=self._config.timeout,
-                map_http_error=self._map_http_error,
+                map_http_error=search_http_error_code,
             ) from e
-
-    async def close(self) -> None:
-        if self._http_client is not None:
-            await self._http_client.__aexit__(None, None, None)
-            self._http_client = None
-            self._client = None
-
-    def _map_http_error(self, status_code: int) -> str:
-        if status_code == 429:
-            return "too_many_requests"
-        if status_code == 401:
-            return "invalid_api_key"
-        if status_code == 400:
-            return "invalid_input"
-        if status_code >= 500:
-            return "unavailable"
-        return "unavailable"

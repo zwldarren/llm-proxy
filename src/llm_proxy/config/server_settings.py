@@ -40,7 +40,11 @@ from llm_proxy.config.types.server import (
     SecurityParams,
 )
 from llm_proxy.config.types.smart_routing import SmartRoutingConfig
-from llm_proxy.config.types.web_search import WebSearchConfig
+from llm_proxy.config.types.web_search import (
+    DEFAULT_WEB_SEARCH_PROVIDER,
+    WEB_SEARCH_PROVIDERS,
+    WebSearchConfig,
+)
 from llm_proxy.core.constants import DEFAULT_MAX_FALLBACK_ATTEMPTS, DEFAULT_MAX_RETRIES
 from llm_proxy.core.exceptions import ConfigurationError
 
@@ -161,20 +165,16 @@ def _validate_web_search(payload: BaseModel) -> None:
     from llm_proxy.http.client import validate_server_url
 
     assert isinstance(payload, WebSearchConfig)
-    for label, url in (
-        ("SearXNG url", payload.searxng.url if payload.searxng else None),
-        ("Ollama base_url", payload.ollama.base_url if payload.ollama else None),
-    ):
-        if url:
-            validate_server_url(url, label=label, resolve_dns=False, fail_closed=True)
-    if payload.searxng:
-        _reject_edited_secret_mask(payload.searxng.api_key, label="SearXNG API key")
-        _reject_edited_secret_mask(
-            payload.searxng.basic_auth_password,
-            label="SearXNG basic auth password",
-        )
-    if payload.ollama:
-        _reject_edited_secret_mask(payload.ollama.api_key, label="Ollama API key")
+    for name, definition in WEB_SEARCH_PROVIDERS.items():
+        block = getattr(payload, name, None)
+        if block is None:
+            continue
+        for field, label in definition.url_fields:
+            url = getattr(block, field, None)
+            if url:
+                validate_server_url(url, label=label, resolve_dns=False, fail_closed=True)
+        for field, _, label in definition.secret_fields:
+            _reject_edited_secret_mask(getattr(block, field, None), label=label)
 
 
 def _validate_console_auth(payload: BaseModel) -> None:
@@ -309,13 +309,6 @@ def _merge_console_auth_secrets(payload: BaseModel, stored: Any, existing: Any) 
     return result
 
 
-_WEB_SEARCH_SECRET_FIELDS: tuple[tuple[str, tuple[str, ...], bool], ...] = (
-    # (block, fields, every field is required on the wire)
-    ("searxng", ("api_key", "basic_auth_password"), False),
-    ("ollama", ("api_key",), True),
-)
-
-
 def _mask_web_search_secrets(doc: Any) -> Any:
     """Replace stored search credentials with the write-only mask (echoed back
     by the frontend when unedited, so the write transform keeps the
@@ -323,12 +316,12 @@ def _mask_web_search_secrets(doc: Any) -> Any:
     if not isinstance(doc, dict):
         return doc
     masked = {**doc}
-    for block_name, fields, _ in _WEB_SEARCH_SECRET_FIELDS:
+    for block_name, definition in WEB_SEARCH_PROVIDERS.items():
         block = masked.get(block_name)
         if not isinstance(block, dict):
             continue
         block = {**block}
-        for field in fields:
+        for field, _, _ in definition.secret_fields:
             if block.get(field):
                 block[field] = _MASKED_SECRET
         masked[block_name] = block
@@ -344,14 +337,14 @@ def _merge_web_search_secrets(payload: BaseModel, stored: Any, existing: Any) ->
 
     result = dict(stored) if isinstance(stored, dict) else payload.model_dump()
     old = existing if isinstance(existing, dict) else {}
-    for block_name, fields, required in _WEB_SEARCH_SECRET_FIELDS:
+    for block_name, definition in WEB_SEARCH_PROVIDERS.items():
         block = result.get(block_name)
         if not isinstance(block, dict):
             continue
         block = {**block}
         old_block_value = old.get(block_name)
         old_block = old_block_value if isinstance(old_block_value, dict) else {}
-        for field in fields:
+        for field, required, _ in definition.secret_fields:
             value = block.get(field)
             if value is None and not required:
                 continue
@@ -389,7 +382,11 @@ SERVER_SETTINGS: tuple[ServerSetting, ...] = (
         validate=_validate_web_search,
         write_transform=_merge_web_search_secrets,
         read_transform=_mask_web_search_secrets,
-        default_doc={"enabled": False, "provider": "searxng", "searxng": None, "ollama": None},
+        default_doc={
+            "enabled": False,
+            "provider": DEFAULT_WEB_SEARCH_PROVIDER,
+            **dict.fromkeys(WEB_SEARCH_PROVIDERS),
+        },
         delete_message="Web search configuration deleted",
     ),
     ServerSetting(
@@ -736,33 +733,62 @@ class ServerSettingsRuntime:
     provider_selection: ProviderSelectionConfig
 
 
+def _field_bounds(model: type[BaseModel], field: str) -> tuple[float | None, float | None]:
+    """``(ge, le)`` declared on ``field`` of ``model``; either may be ``None``."""
+    info = model.model_fields.get(field)
+    if info is None:
+        return None, None
+    ge: float | None = None
+    le: float | None = None
+    for constraint in info.metadata:
+        bound_ge = getattr(constraint, "ge", None)
+        if isinstance(bound_ge, int | float) and not isinstance(bound_ge, bool):
+            ge = bound_ge
+        bound_le = getattr(constraint, "le", None)
+        if isinstance(bound_le, int | float) and not isinstance(bound_le, bool):
+            le = bound_le
+    return ge, le
+
+
+def _clamped(value: int | float, model: type[BaseModel], field: str) -> int | float:
+    """``value`` pulled inside ``model``'s declared ``field`` bounds."""
+    ge, le = _field_bounds(model, field)
+    if ge is not None and value < ge:
+        return ge
+    if le is not None and value > le:
+        return le
+    return value
+
+
 def _repair_web_search_row(value: Any) -> tuple[Any, bool]:
     """Clamp out-of-range numeric fields in a stored web_search row.
 
-    The canonical model's bounds (``max_results <= 10``, ``1 <= timeout <=
-    300``) tightened after older rows were written; repairing field-level
-    ranges keeps a stale row from failing the whole-config validate and
-    silently disabling web search."""
+    The canonical models' bounds tightened after older rows were written;
+    repairing field-level ranges keeps a stale row from failing the whole-config
+    validate and silently disabling web search. The bounds are read from the
+    models rather than restated, so the next tightening cannot leave this
+    repair behind."""
     if not isinstance(value, dict):
         return value, False
     repaired = dict(value)
     changed = False
-    for sub in ("searxng", "ollama"):
+    for sub, definition in WEB_SEARCH_PROVIDERS.items():
+        model = definition.config_model
         block = repaired.get(sub)
         if not isinstance(block, dict):
             continue
         fixed = dict(block)
         max_results = fixed.get("max_results")
-        if isinstance(max_results, int) and not isinstance(max_results, bool) and max_results > 10:
-            fixed["max_results"] = 10
-            changed = True
-        timeout = fixed.get("timeout")
-        if isinstance(timeout, (int, float)) and not isinstance(timeout, bool):
-            if timeout < 1:
-                fixed["timeout"] = 1.0
+        if isinstance(max_results, int) and not isinstance(max_results, bool):
+            clamped = _clamped(max_results, model, "max_results")
+            if clamped != max_results:
+                fixed["max_results"] = clamped
                 changed = True
-            elif timeout > 300:
-                fixed["timeout"] = 300.0
+        timeout = fixed.get("timeout")
+        if isinstance(timeout, int | float) and not isinstance(timeout, bool):
+            clamped = _clamped(timeout, model, "timeout")
+            if clamped != timeout:
+                fixed["timeout"] = clamped
                 changed = True
         repaired[sub] = fixed
     return repaired, changed
@@ -829,11 +855,11 @@ def load_server_settings(rows: Mapping[str, Any]) -> ServerSettingsRuntime:
             # ciphertext for the actual provider call.
             from llm_proxy.security.encryption import EncryptionError, decrypt_api_key
 
-            for block_name, fields, _ in _WEB_SEARCH_SECRET_FIELDS:
+            for block_name, definition in WEB_SEARCH_PROVIDERS.items():
                 block = getattr(web_search_config, block_name, None)
                 if block is None:
                     continue
-                for field in fields:
+                for field, _, _ in definition.secret_fields:
                     value = getattr(block, field, None)
                     if not value:
                         continue

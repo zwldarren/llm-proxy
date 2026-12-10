@@ -25,6 +25,7 @@ from llm_proxy.models import (
 from llm_proxy.models.conversation import ConversationContext
 from llm_proxy.observability.event_context import EventContext
 from llm_proxy.observability.logger import get_logger
+from llm_proxy.web_search.counter import SearchCounter
 
 logger = get_logger(__name__)
 
@@ -58,6 +59,7 @@ class WebSearchStreamProcessor:
         web_search_interceptor: Any,
         web_search_tool_config: Any,
         user: RequestUserContext | None = None,
+        counter: SearchCounter | None = None,
     ) -> tuple[str | None, list[tuple[ServerToolUseBlock, Any]], int]:
         """Execute the web search calls found in the transformer's accumulated output.
 
@@ -99,7 +101,8 @@ class WebSearchStreamProcessor:
         total_search_count = 0
         events = []
         search_results: list[tuple[ServerToolUseBlock, Any]] = []
-        search_state: dict[str, int] = {"count": 0}
+        if counter is None:
+            counter = SearchCounter()
 
         for idx, tool_use in web_search_blocks:
             server_tool_use = ServerToolUseBlock(
@@ -111,7 +114,7 @@ class WebSearchStreamProcessor:
             result = await web_search_interceptor.execute_search(
                 server_tool_use,
                 web_search_tool_config,
-                search_state=search_state,
+                counter=counter,
                 user=user,
             )
 
@@ -324,12 +327,17 @@ class WebSearchStreamProcessor:
             if event_context is not None
             else None
         )
+        counter = SearchCounter()
         (
             ws_events,
             ws_results,
             total_search_count,
         ) = await self.process_streaming_web_search(
-            state.transformer, web_search_interceptor, web_search_tool_config, user=user
+            state.transformer,
+            web_search_interceptor,
+            web_search_tool_config,
+            user=user,
+            counter=counter,
         )
         if ws_events:
             await tracing_registry.on_stream_chunk(state.stream_request, ws_events, event_context)
@@ -399,7 +407,11 @@ class WebSearchStreamProcessor:
                     ws_results,
                     ws_search_count,
                 ) = await self.process_streaming_web_search(
-                    cont_transformer, web_search_interceptor, web_search_tool_config, user=user
+                    cont_transformer,
+                    web_search_interceptor,
+                    web_search_tool_config,
+                    user=user,
+                    counter=counter,
                 )
                 if ws_events:
                     await tracing_registry.on_stream_chunk(

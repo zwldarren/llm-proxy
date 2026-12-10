@@ -142,9 +142,10 @@ class TestChatNativeSearchRendering:
     def test_wires_without_chat_search_drop_it_rather_than_faking_a_function(self, provider):
         """A hosted declaration must not come back as a function call.
 
-        DeepSeek (Responses only), Mistral (Agents/Conversations only), Kimi
-        (deprecated ``builtin_function``), xAI (legacy chat) and MiniMax (server
-        tools on other wires) have no chat-side search to render.
+        DeepSeek (web_search is Responses-only; chat takes deepseek_web_search),
+        Mistral (Agents/Conversations only), Kimi (deprecated ``builtin_function``),
+        xAI (legacy chat) and MiniMax (server tools on other wires) have no
+        chat-side rendering for OpenAI's ``web_search``.
         """
         body = _chat_body([OpenAIWebSearchTool()], provider)
 
@@ -159,7 +160,7 @@ class TestChatNativeSearchRendering:
 
         assert any(
             "Dropping hosted web_search for provider 'deepseek'" in record.message
-            and "DeepSeek only runs web_search on /responses" in record.message
+            and "only deepseek_web_search" in record.message
             for record in caplog.records
         )
 
@@ -299,6 +300,30 @@ class TestResponsesHostedTypes:
 
         assert body["tools"] == [{"type": "x_search"}]
 
+    def test_deepseek_forwards_deepseek_web_tools_on_chat_and_responses(self):
+        tools = [
+            HostedTool(
+                name="deepseek_web_search",
+                type="deepseek_web_search",
+                params={"name": "deepseek_web_search"},
+            ),
+            HostedTool(
+                name="deepseek_read_url",
+                type="deepseek_read_url",
+                params={"name": "deepseek_read_url"},
+            ),
+        ]
+
+        chat_body = _chat_body(tools, "deepseek")
+        responses_body = _responses_body(tools, "deepseek")
+
+        expected = [
+            {"type": "deepseek_web_search", "name": "deepseek_web_search"},
+            {"type": "deepseek_read_url", "name": "deepseek_read_url"},
+        ]
+        assert chat_body["tools"] == expected
+        assert responses_body["tools"] == expected
+
     def test_support_tables_only_name_documented_types(self):
         documented = {
             "x_search",
@@ -307,6 +332,8 @@ class TestResponsesHostedTypes:
             "code_interpreter",
             "web_extractor",
             "openrouter:web_search",
+            "deepseek_web_search",
+            "deepseek_read_url",
         }
         for provider, types in RESPONSES_HOSTED_TYPES.items():
             assert types <= documented, provider

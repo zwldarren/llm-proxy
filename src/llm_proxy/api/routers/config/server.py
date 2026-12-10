@@ -20,6 +20,10 @@ from llm_proxy.api.routers.config.helpers import (
     get_config_repository,
 )
 from llm_proxy.api.schemas.common import validate_email
+from llm_proxy.api.schemas.server_config import (
+    WebSearchProviderDetails,
+    WebSearchProvidersResponse,
+)
 from llm_proxy.config.server_settings import (
     SERVER_SETTINGS,
     ServerSetting,
@@ -27,6 +31,7 @@ from llm_proxy.config.server_settings import (
     build_response,
     request_model_for,
 )
+from llm_proxy.config.types.web_search import WEB_SEARCH_PROVIDERS
 from llm_proxy.core.exceptions import ValidationError
 from llm_proxy.notifications.email import send_email
 
@@ -95,6 +100,17 @@ def _make_delete_handler(setting: ServerSetting):
     delete_server_setting.__name__ = f"delete_server_setting_{setting.key}"
     delete_server_setting.__doc__ = f"Delete {setting.description}."
     return delete_server_setting
+
+
+@router.get("/web-search/providers", response_model=WebSearchProvidersResponse)
+async def list_web_search_providers() -> WebSearchProvidersResponse:
+    """List the backend-owned provider form descriptors."""
+    return WebSearchProvidersResponse(
+        providers=[
+            WebSearchProviderDetails.from_definition(definition)
+            for definition in WEB_SEARCH_PROVIDERS.values()
+        ]
+    )
 
 
 for _setting in SERVER_SETTINGS:

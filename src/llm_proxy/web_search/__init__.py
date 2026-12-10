@@ -2,13 +2,16 @@
 
 Intercepts ``web_search`` tool calls for providers that do not support
 Anthropic's tool natively, executes the search through a configured provider
-(SearXNG or Ollama), and returns Anthropic-compatible results.
+(SearXNG, Ollama, or DeepSeek), and returns Anthropic-compatible results.
 """
 
 from typing import TYPE_CHECKING
 
+from llm_proxy.config.types.web_search import get_web_search_provider_definition
 from llm_proxy.core.exceptions import ConfigurationError, WebSearchError
 
+from .counter import SearchCounter
+from .deepseek import DeepSeekSearchProvider
 from .interceptor import WebSearchInterceptor
 from .ollama import OllamaProvider
 from .provider import (
@@ -27,11 +30,13 @@ __all__ = [
     "WebSearchProvider",
     "WebSearchResponse",
     "SearchResult",
+    "SearchCounter",
     "WebSearchToolConfig",
     "WebSearchError",
     "WebSearchExecutionResult",
     "SearXNGProvider",
     "OllamaProvider",
+    "DeepSeekSearchProvider",
     "WebSearchInterceptor",
 ]
 
@@ -46,14 +51,11 @@ def create_web_search_provider(
     if not config.is_configured:
         return None
 
-    if config.provider == "searxng":
-        if config.searxng is None:
-            raise ConfigurationError("SearXNG configuration required when provider is 'searxng'")
-        return SearXNGProvider(config.searxng)
-
-    if config.provider == "ollama":
-        if config.ollama is None:
-            raise ConfigurationError("Ollama configuration required when provider is 'ollama'")
-        return OllamaProvider(config.ollama)
-
-    raise ConfigurationError(f"Unknown web search provider: {config.provider}")
+    provider_config = config.provider_config
+    if provider_config is None:
+        return None
+    try:
+        definition = get_web_search_provider_definition(config.provider)
+    except ValueError as exc:
+        raise ConfigurationError(str(exc)) from exc
+    return definition.factory(provider_config)

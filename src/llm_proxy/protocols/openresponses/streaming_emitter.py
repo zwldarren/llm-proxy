@@ -3,7 +3,10 @@
 from typing import Any
 
 from llm_proxy.models.tools import is_web_search_tool_name
-from llm_proxy.protocols.openresponses.serializer import match_custom_tool_name
+from llm_proxy.protocols.openresponses.serializer import (
+    match_custom_tool_name,
+    normalize_responses_annotation,
+)
 from llm_proxy.protocols.openresponses.streaming_events import StreamingEventFactory
 from llm_proxy.serialization.responses_toolkit import generate_item_id
 
@@ -69,14 +72,15 @@ class StreamingContentEmitter:
         for annotation in annotations:
             if not isinstance(annotation, dict):
                 continue
+            normalized = normalize_responses_annotation(annotation) or annotation
             events += self._factory._create_annotation_added_event(
                 item_index=item_idx,
                 content_index=content_idx,
                 annotation_index=len(bucket),
-                annotation=annotation,
+                annotation=normalized,
                 item_id=item_id,
             )
-            bucket.append(annotation)
+            bucket.append(normalized)
         return events
 
     def _emit_content(self, content: str, content_type: str) -> str:

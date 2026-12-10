@@ -1,0 +1,166 @@
+import { mount, type VueWrapper } from "@vue/test-utils";
+import { ref } from "vue";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("vue-i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }));
+
+vi.mock("@/components/ui/select", () => ({
+  Select: {
+    props: { modelValue: { type: String, default: "" } },
+    emits: ["update:modelValue"],
+    template:
+      '<select :value="modelValue" @change="$emit(\'update:modelValue\', $event.target.value)"><slot /></select>',
+  },
+  SelectContent: { template: "<slot />" },
+  SelectItem: { props: ["value"], template: '<option :value="value"><slot /></option>' },
+  SelectTrigger: { template: "<slot />" },
+  SelectValue: { template: "<span />" },
+}));
+
+import type { AutoSaveState } from "@/composables/useSettingAutoSave";
+import type {
+  WebSearchConfig,
+  WebSearchProviderDetails,
+} from "@/types/schemas";
+import WebSearchSection from "./WebSearchSection.vue";
+
+const PROVIDERS: WebSearchProviderDetails[] = [
+  {
+    name: "alpha",
+    label: "Alpha Search",
+    fields: [
+      { name: "url", label: "Instance URL", type: "text", required: true },
+      { name: "api_key", label: "API key", type: "password", required: true },
+      {
+        name: "timeout",
+        label: "Timeout (seconds)",
+        type: "number",
+        required: false,
+        default: 30,
+        min: 1,
+        max: 300,
+      },
+      {
+        name: "verify",
+        label: "Verify results",
+        type: "boolean",
+        required: false,
+        default: false,
+        description: "Verify each result.",
+      },
+    ],
+  },
+  {
+    name: "beta",
+    label: "Beta Search",
+    fields: [
+      {
+        name: "base_url",
+        label: "Base URL",
+        type: "text",
+        required: false,
+        default: "https://beta.example",
+      },
+    ],
+  },
+];
+
+function makeAutoSave(config: WebSearchConfig) {
+  const state = ref<WebSearchConfig>(config);
+  return {
+    state,
+    pending: ref(false),
+    error: ref<string | null>(null),
+    initialize: vi.fn(),
+    save: vi.fn(async () => {}),
+  } as unknown as AutoSaveState<WebSearchConfig>;
+}
+
+function mountSection(config: WebSearchConfig) {
+  const autoSave = makeAutoSave(config);
+  const wrapper = mount(WebSearchSection, {
+    props: { autoSave, providers: PROVIDERS },
+  });
+  return { wrapper, state: autoSave.state };
+}
+
+function fieldInput(wrapper: VueWrapper, provider: string, name: string) {
+  return wrapper.find(`#websearch-${provider}-${name}`);
+}
+
+describe("WebSearchSection", () => {
+  it("renders provider options and only the selected provider's fields", () => {
+    const { wrapper } = mountSection({
+      enabled: true,
+      provider: "alpha",
+      alpha: {
+        url: "https://search.example",
+        api_key: "****",
+        timeout: 30,
+        verify: false,
+      },
+    });
+
+    expect(wrapper.findAll("option").map((option) => option.text())).toEqual([
+      "Alpha Search",
+      "Beta Search",
+    ]);
+    expect((fieldInput(wrapper, "alpha", "api_key").element as HTMLInputElement).type).toBe(
+      "password"
+    );
+    expect(
+      (fieldInput(wrapper, "alpha", "api_key").element as HTMLInputElement).value
+    ).toBe("****");
+    expect(fieldInput(wrapper, "beta", "base_url").exists()).toBe(false);
+  });
+
+  it("uses descriptor bounds and defaults without creating blocks on mount", () => {
+    const { wrapper, state } = mountSection({ enabled: true, provider: "alpha" });
+
+    const timeout = fieldInput(wrapper, "alpha", "timeout");
+    expect(timeout.attributes("aria-valuemin")).toBe("1");
+    expect(timeout.attributes("aria-valuemax")).toBe("300");
+    expect((timeout.element as HTMLInputElement).value).toBe("30");
+    expect(state.value.alpha).toBeUndefined();
+  });
+
+  it("switches providers from the catalog and creates only that block", async () => {
+    const { wrapper, state } = mountSection({
+      enabled: true,
+      provider: "alpha",
+      alpha: { url: "https://search.example", api_key: "" },
+    });
+
+    await wrapper.find("select").setValue("beta");
+
+    expect(state.value.provider).toBe("beta");
+    expect(state.value.beta).toEqual({ base_url: "https://beta.example" });
+    expect(state.value.alpha).toEqual({ url: "https://search.example", api_key: "" });
+    expect(
+      (fieldInput(wrapper, "beta", "base_url").element as HTMLInputElement).value
+    ).toBe("https://beta.example");
+  });
+
+  it("writes boolean and text edits into the selected block", async () => {
+    const { wrapper, state } = mountSection({
+      enabled: true,
+      provider: "alpha",
+      alpha: {
+        url: "https://search.example",
+        api_key: "****",
+        timeout: 30,
+        verify: false,
+      },
+    });
+
+    await wrapper.find("#websearch-alpha-verify").trigger("click");
+    await fieldInput(wrapper, "alpha", "url").setValue("https://new.example");
+
+    expect(state.value.alpha).toEqual({
+      url: "https://new.example",
+      api_key: "****",
+      timeout: 30,
+      verify: true,
+    });
+  });
+});

@@ -843,7 +843,7 @@ class StreamingEventFactory:
                 ws_item: dict[str, Any] = {
                     "type": "web_search_call",
                     "id": item_id,
-                    "status": "completed",
+                    "status": item.get("status", "completed"),
                 }
                 action = item.get("action")
                 if action:

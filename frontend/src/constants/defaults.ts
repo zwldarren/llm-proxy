@@ -37,9 +37,7 @@ export const DEFAULT_LOGGING: LoggingConfig = {
 
 export const DEFAULT_WEB_SEARCH: WebSearchConfig = {
   enabled: false,
-  provider: "searxng",
-  searxng: { url: "", timeout: 30, max_results: 10 },
-  ollama: { api_key: "", base_url: "https://ollama.com", timeout: 30, max_results: 10 },
+  provider: "",
 };
 
 // Mirrors the backend's RoutingJudgeConfig defaults: off, and shadowed when it

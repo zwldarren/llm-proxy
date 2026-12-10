@@ -36,6 +36,7 @@ from llm_proxy.observability.event_context import EventContext
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.observability.tracing.handlers import get_tracing_registry
 from llm_proxy.serialization.usage import add_usage
+from llm_proxy.web_search.counter import SearchCounter
 
 if TYPE_CHECKING:
     from llm_proxy.protocols.base import ProtocolEndpoint
@@ -88,7 +89,7 @@ class RetryExecutor:
                     and hasattr(result, "usage")
                     and isinstance(result, InternalResponse)
                 ):
-                    search_state: dict[str, int] = {"count": 0}
+                    counter = SearchCounter()
                     (
                         result,
                         search_results,
@@ -96,11 +97,18 @@ class RetryExecutor:
                         response=result,
                         tool_config=context.web_search_tool_config,
                         request_id=state.trace_id,
-                        search_state=search_state,
+                        counter=counter,
                         user=RequestUserContext.from_event_context(state.event_context),
                     )
-                    if search_state["count"] > 0:
-                        state.event_context.web_search_requests = search_state["count"]
+                    first_searches = sum(
+                        executed.web_search_count for _, executed in search_results
+                    )
+                    if first_searches:
+                        # Monotonic like ``merge_usage``: a fallback attempt's
+                        # searches are billed too, so a retry must not lower it.
+                        state.event_context.web_search_requests = max(
+                            state.event_context.web_search_requests or 0, first_searches
+                        )
                     # Non-streaming counterpart of the streaming continuation
                     # loop: re-call the provider so the client gets the model's
                     # answer, not raw server_tool_use/web_search_result blocks.
@@ -112,6 +120,7 @@ class RetryExecutor:
                             adapter=current_adapter,
                             context=context,
                             state=state,
+                            counter=counter,
                         )
 
                 return result, None
@@ -177,6 +186,7 @@ class RetryExecutor:
         adapter: Any,
         context: RequestContext,
         state: PipelineState,
+        counter: SearchCounter,
     ) -> InternalResponse:
         """Re-call the provider with injected search results until it answers.
 
@@ -206,7 +216,6 @@ class RetryExecutor:
             response = await adapter.chat_completion(continuation_req)
 
             # The follow-up turn may call web_search again; inject and repeat.
-            search_state: dict[str, int] = {"count": 0}
             (
                 response,
                 search_results,
@@ -214,11 +223,14 @@ class RetryExecutor:
                 response=response,
                 tool_config=context.web_search_tool_config,
                 request_id=state.trace_id,
-                search_state=search_state,
+                counter=counter,
                 user=RequestUserContext.from_event_context(state.event_context),
             )
-            if search_state["count"] > 0:
-                total_search_count += search_state["count"]
+            # Count what was billed, not what the budget charged: a failed search
+            # spends a use but reaches the provider with nothing.
+            hop_searches = sum(executed.web_search_count for _, executed in search_results)
+            if hop_searches:
+                total_search_count += hop_searches
                 state.event_context.web_search_requests = total_search_count
 
             if response.usage is not None:

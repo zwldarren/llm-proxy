@@ -1050,11 +1050,23 @@ class AnthropicContentMixin:
                 content = block.content
             else:
                 content = self.format_content_blocks(block.content, context=context)
-        elif isinstance(block.content, (str, dict)):
+        elif isinstance(block.content, dict):
             # A dict is an official server-tool result object (e.g.
             # ``web_fetch_result`` or ``web_search_tool_result_error``); it is
             # forwarded verbatim rather than stringified into a Python repr.
             content = block.content
+        elif isinstance(block.content, str):
+            content = block.content
+            if block_type == "web_search_tool_result" and block.content.lstrip().startswith("{"):
+                try:
+                    parsed = orjson.loads(block.content)
+                    if (
+                        isinstance(parsed, dict)
+                        and parsed.get("type") == "web_search_tool_result_error"
+                    ):
+                        content = parsed
+                except orjson.JSONDecodeError:
+                    pass
         else:
             content = str(block.content)
 

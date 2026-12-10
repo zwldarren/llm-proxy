@@ -5,15 +5,22 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx2
 import pytest
 
-from llm_proxy.config.types.web_search import OllamaConfig, SearXNGConfig, WebSearchConfig
+from llm_proxy.config.types.web_search import (
+    DeepSeekConfig,
+    OllamaConfig,
+    SearXNGConfig,
+    WebSearchConfig,
+)
 from llm_proxy.core.exceptions import WebSearchError
-from llm_proxy.web_search import create_web_search_provider
+from llm_proxy.web_search import DeepSeekSearchProvider, create_web_search_provider
 from llm_proxy.web_search.ollama import OllamaProvider
 from llm_proxy.web_search.provider import (
     SearchResult,
     WebSearchProvider,
     WebSearchResponse,
     WebSearchToolConfig,
+    extract_domain,
+    search_http_error_code,
 )
 from llm_proxy.web_search.searxng import SearXNGProvider
 
@@ -517,36 +524,50 @@ class TestSearXNGProvider:
             assert call_kwargs["headers"]["Authorization"].startswith("Basic ")
 
 
-class TestSearXNGDomainExtraction:
-    """Tests for domain extraction utility."""
+class TestSearchDomainExtraction:
+    """Tests for the domain extraction utility every provider shares."""
 
     def test_extract_domain_simple(self):
         """Test extracting domain from simple URL."""
-        from llm_proxy.web_search.searxng import SearXNGProvider
-
-        domain = SearXNGProvider._extract_domain("https://example.com/path")
+        domain = extract_domain("https://example.com/path")
         assert domain == "example.com"
 
     def test_extract_domain_www(self):
         """Test extracting domain from URL with www prefix."""
-        from llm_proxy.web_search.searxng import SearXNGProvider
-
-        domain = SearXNGProvider._extract_domain("https://www.example.com/path")
+        domain = extract_domain("https://www.example.com/path")
         assert domain == "example.com"
 
     def test_extract_domain_subdomain(self):
         """Test extracting domain from URL with subdomain."""
-        from llm_proxy.web_search.searxng import SearXNGProvider
-
-        domain = SearXNGProvider._extract_domain("https://blog.example.com/path")
+        domain = extract_domain("https://blog.example.com/path")
         assert domain == "blog.example.com"
 
     def test_extract_domain_http(self):
         """Test extracting domain from HTTP URL."""
-        from llm_proxy.web_search.searxng import SearXNGProvider
-
-        domain = SearXNGProvider._extract_domain("http://example.com")
+        domain = extract_domain("http://example.com")
         assert domain == "example.com"
+
+
+class TestSearchHttpErrorCode:
+    """One status-to-code table for every provider."""
+
+    @pytest.mark.parametrize(
+        ("status_code", "expected"),
+        [
+            (400, "invalid_input"),
+            (413, "invalid_input"),
+            (401, "invalid_api_key"),
+            (403, "unavailable"),
+            (404, "unavailable"),
+            (408, "unavailable"),
+            (429, "too_many_requests"),
+            (500, "unavailable"),
+            (504, "unavailable"),
+        ],
+    )
+    def test_status_mapping(self, status_code: int, expected: str):
+        """A timeout is retryable, not a rate limit to back off from."""
+        assert search_http_error_code(status_code) == expected
 
 
 class TestOllamaProvider:
@@ -766,6 +787,164 @@ class TestOllamaProvider:
         assert ollama_provider._client is None
 
 
+class TestDeepSeekSearchProvider:
+    """Tests for DeepSeekSearchProvider implementation."""
+
+    @pytest.fixture
+    def deepseek_config(self):
+        return DeepSeekConfig(
+            api_key="test-deepseek-key",
+            base_url="https://api.deepseek.com",
+            timeout=30.0,
+            max_results=10,
+            need_content=False,
+        )
+
+    @pytest.fixture
+    def deepseek_provider(self, deepseek_config):
+        return DeepSeekSearchProvider(deepseek_config)
+
+    def test_blank_base_url_falls_back_to_default(self):
+        config = DeepSeekConfig(api_key="key", base_url="   ")
+        assert config.base_url == "https://api.deepseek.com"
+        assert DeepSeekSearchProvider(config)._base_url == "https://api.deepseek.com"
+
+    def test_v1_base_url_is_stripped_for_tools_search_endpoint(self):
+        config = DeepSeekConfig(api_key="key", base_url="https://api.deepseek.com/v1/")
+        assert DeepSeekSearchProvider(config)._base_url == "https://api.deepseek.com"
+
+    @pytest.mark.asyncio
+    async def test_search_success_prefers_summary(self, deepseek_provider):
+        mock_response = MagicMock()
+        mock_response.json = MagicMock(
+            return_value={
+                "results": [
+                    {
+                        "title": "DeepSeek Docs",
+                        "url": "https://api-docs.deepseek.com/",
+                        "snippet": "Short snippet",
+                        "summary": "Longer LLM summary",
+                        "content": "",
+                        "date": "2026-10-17",
+                        "rerank_score": 2.3,
+                    }
+                ]
+            }
+        )
+        mock_response.raise_for_status = MagicMock()
+
+        with patch.object(deepseek_provider, "_ensure_client") as mock_ensure:
+            mock_client = AsyncMock()
+            mock_client.post = AsyncMock(return_value=mock_response)
+            mock_ensure.return_value = mock_client
+
+            response = await deepseek_provider.search("DeepSeek search API")
+
+            assert len(response.results) == 1
+            assert response.results[0].url == "https://api-docs.deepseek.com/"
+            assert response.results[0].title == "DeepSeek Docs"
+            assert response.results[0].snippet == "Longer LLM summary"
+            assert response.results[0].page_age == "2026-10-17"
+            assert response.results[0].source == "deepseek"
+            call_args = mock_client.post.call_args
+            assert call_args.args[0] == "https://api.deepseek.com/v1/tools/search"
+            assert call_args.kwargs["json"] == {
+                "query": "DeepSeek search API",
+                "count": 10,
+                "need_content": False,
+            }
+
+    @pytest.mark.asyncio
+    async def test_search_need_content_uses_full_content(self):
+        provider = DeepSeekSearchProvider(
+            DeepSeekConfig(api_key="key", need_content=True, max_results=20)
+        )
+        mock_response = MagicMock()
+        mock_response.json = MagicMock(
+            return_value={
+                "results": [
+                    {
+                        "title": "Page",
+                        "url": "https://example.com/p",
+                        "snippet": "Short",
+                        "summary": "Summary",
+                        "content": "Full markdown body",
+                    }
+                ]
+            }
+        )
+        mock_response.raise_for_status = MagicMock()
+
+        with patch.object(provider, "_ensure_client") as mock_ensure:
+            mock_client = AsyncMock()
+            mock_client.post = AsyncMock(return_value=mock_response)
+            mock_ensure.return_value = mock_client
+
+            response = await provider.search("query")
+
+            assert response.results[0].snippet == "Full markdown body"
+            assert mock_client.post.call_args.kwargs["json"]["count"] == 20
+            assert mock_client.post.call_args.kwargs["json"]["need_content"] is True
+
+    @pytest.mark.asyncio
+    async def test_search_domain_filtering(self, deepseek_provider):
+        mock_response = MagicMock()
+        mock_response.json = MagicMock(
+            return_value={
+                "results": [
+                    {"title": "Good", "url": "https://docs.python.org/3/", "summary": "A"},
+                    {"title": "Bad", "url": "https://spam.example/x", "summary": "B"},
+                ]
+            }
+        )
+        mock_response.raise_for_status = MagicMock()
+
+        with patch.object(deepseek_provider, "_ensure_client") as mock_ensure:
+            mock_client = AsyncMock()
+            mock_client.post = AsyncMock(return_value=mock_response)
+            mock_ensure.return_value = mock_client
+
+            res = await deepseek_provider.search(
+                "python", WebSearchToolConfig(allowed_domains=["docs.python.org"])
+            )
+            assert [r.url for r in res.results] == ["https://docs.python.org/3/"]
+
+    @pytest.mark.asyncio
+    async def test_search_query_too_long_raises_query_too_long(self, deepseek_provider):
+        with pytest.raises(WebSearchError) as exc_info:
+            await deepseek_provider.search("x" * 129)
+        assert exc_info.value.code == "query_too_long"
+
+    @pytest.mark.asyncio
+    async def test_search_empty_query_raises_invalid_input(self, deepseek_provider):
+        with pytest.raises(WebSearchError) as exc_info:
+            await deepseek_provider.search("   ")
+        assert exc_info.value.code == "invalid_input"
+
+    @pytest.mark.asyncio
+    async def test_search_http_errors(self, deepseek_provider):
+        for status_code, expected in (
+            (401, "invalid_api_key"),
+            (429, "too_many_requests"),
+            (400, "invalid_input"),
+            (503, "unavailable"),
+        ):
+            mock_response = MagicMock()
+            mock_response.status_code = status_code
+            with patch.object(deepseek_provider, "_ensure_client") as mock_ensure:
+                mock_client = AsyncMock()
+                mock_client.post = AsyncMock(
+                    side_effect=httpx2.HTTPStatusError(
+                        "err", request=MagicMock(), response=mock_response
+                    )
+                )
+                mock_ensure.return_value = mock_client
+
+                with pytest.raises(WebSearchError) as exc_info:
+                    await deepseek_provider.search("test")
+                assert exc_info.value.code == expected
+
+
 class TestCreateWebSearchProvider:
     """Tests for create_web_search_provider factory."""
 
@@ -822,6 +1001,36 @@ class TestCreateWebSearchProvider:
         )
         assert create_web_search_provider(config) is None
 
+    def test_create_deepseek_provider(self):
+        """Test factory creates DeepSeekSearchProvider."""
+        config = WebSearchConfig(
+            enabled=True,
+            provider="deepseek",
+            deepseek=DeepSeekConfig(api_key="test-key"),
+        )
+        provider = create_web_search_provider(config)
+        assert isinstance(provider, DeepSeekSearchProvider)
+
+    def test_config_validates_blocks_through_the_registry(self):
+        config = WebSearchConfig(
+            enabled=True,
+            provider="deepseek",
+            deepseek={"api_key": "key", "max_results": 5},
+        )
+
+        assert isinstance(config.deepseek, DeepSeekConfig)
+        assert config.provider_config is config.deepseek
+        assert config.is_configured is True
+
+    def test_unknown_provider_is_rejected(self):
+        with pytest.raises(ValueError, match="Unknown web search provider: missing"):
+            WebSearchConfig(provider="missing")
+
+    def test_create_deepseek_missing_config(self):
+        """Test factory returns None when DeepSeek config is missing."""
+        config = WebSearchConfig(enabled=True, provider="deepseek", deepseek=None)
+        assert create_web_search_provider(config) is None
+
 
 class TestProviderWireNames:
     """``name`` is what a search log records, so it must identify the provider.
@@ -838,6 +1047,10 @@ class TestProviderWireNames:
     def test_ollama_reports_its_own_name(self):
         provider = OllamaProvider(OllamaConfig(api_key="key"))
         assert provider.name == "ollama"
+
+    def test_deepseek_reports_its_own_name(self):
+        provider = DeepSeekSearchProvider(DeepSeekConfig(api_key="key"))
+        assert provider.name == "deepseek"
 
     def test_base_class_default_is_not_a_provider_name(self):
         """A provider that forgets to override it must not masquerade as SearXNG."""

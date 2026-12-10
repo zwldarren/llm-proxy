@@ -336,6 +336,39 @@ def test_web_search_rejects_an_edited_ollama_mask(client, repo):
     assert repo.rows["web_search_config"] == stored
 
 
+def test_web_search_persists_masks_and_rejects_edited_deepseek_key(client, repo, monkeypatch):
+    from llm_proxy.security import encryption
+
+    monkeypatch.setattr(encryption, "encrypt_api_key", lambda value: f"enc:{value}")
+    payload = {
+        "enabled": True,
+        "provider": "deepseek",
+        "deepseek": {
+            "api_key": "ds-secret",
+            "base_url": "https://api.deepseek.com",
+            "timeout": 30,
+            "max_results": 20,
+            "need_content": True,
+        },
+    }
+    res = client.put(f"{BASE}/web-search", json=payload)
+    assert res.status_code == 200
+    assert repo.rows["web_search_config"]["deepseek"]["api_key"] == "enc:ds-secret"
+    assert res.json()["deepseek"]["api_key"] == "****"
+
+    # Echoed mask keeps stored ciphertext.
+    payload["deepseek"]["api_key"] = "****"
+    res = client.put(f"{BASE}/web-search", json=payload)
+    assert res.status_code == 200
+    assert repo.rows["web_search_config"]["deepseek"]["api_key"] == "enc:ds-secret"
+
+    # Edited mask is rejected.
+    payload["deepseek"]["api_key"] = "****edited"
+    res = client.put(f"{BASE}/web-search", json=payload)
+    assert res.status_code == 422
+    assert "DeepSeek API key" in res.text
+
+
 def test_console_auth_preserves_exact_masks_and_rejects_edited_ones(client, repo, monkeypatch):
     """Echoed masks keep secrets; an edited mask is rejected, not written."""
     from llm_proxy.security import encryption
@@ -453,6 +486,35 @@ def test_web_search_put_stores_only_sent_sub_configs(client, repo):
     assert res.status_code == 200
     assert repo.rows["web_search_config"] == {"enabled": True, "provider": "searxng"}
     assert res.json() == {"enabled": True, "provider": "searxng"}
+
+
+def test_web_search_provider_catalog_is_derived_from_config_models(client):
+    res = client.get(f"{BASE}/web-search/providers")
+
+    assert res.status_code == 200
+    providers = {provider["name"]: provider for provider in res.json()["providers"]}
+    assert list(providers) == ["searxng", "ollama", "deepseek"]
+
+    searxng_fields = {field["name"]: field for field in providers["searxng"]["fields"]}
+    assert "engines" not in searxng_fields
+    assert searxng_fields["url"]["required"] is True
+    assert searxng_fields["api_key"]["type"] == "password"
+
+    ollama_fields = {field["name"]: field for field in providers["ollama"]["fields"]}
+    assert ollama_fields["api_key"] == {
+        **ollama_fields["api_key"],
+        "type": "password",
+        "required": True,
+        "default": None,
+    }
+    assert ollama_fields["base_url"]["default"] == "https://ollama.com"
+    assert ollama_fields["timeout"]["default"] == 30.0
+    assert (ollama_fields["timeout"]["min"], ollama_fields["timeout"]["max"]) == (1.0, 300.0)
+
+    deepseek_fields = {field["name"]: field for field in providers["deepseek"]["fields"]}
+    assert deepseek_fields["max_results"]["max"] == 50
+    assert deepseek_fields["need_content"]["type"] == "boolean"
+    assert deepseek_fields["need_content"]["default"] is False
 
 
 def test_web_search_put_dumps_provided_sub_config_in_full(client, repo):
@@ -581,6 +643,7 @@ def test_web_search_delete_removes_row(client, repo):
         "provider": "searxng",
         "searxng": None,
         "ollama": None,
+        "deepseek": None,
     }
 
 

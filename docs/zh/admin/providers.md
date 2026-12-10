@@ -111,8 +111,8 @@ OpenRouter 路由到多个上游，代理会保留它的请求形态：
 
 DeepSeek 在同一主机提供三种协议：Chat Completions（`https://api.deepseek.com/v1`）、Anthropic Messages（`https://api.deepseek.com/anthropic/v1/messages`）和 OpenAI Responses（`https://api.deepseek.com/responses`）。
 
-- 原生联网搜索：DeepSeek 仅在 Responses 端点上、且仅对 `deepseek-v4-pro` 在服务端执行 `web_search`（`deepseek-flash` 会忽略）。声明 `{"type": "web_search"}` 或 `{"type": "web_search_2025_08_26"}` 并开启**原生联网搜索**（`native_web_search: true`）。Chat Completions 没有服务端联网搜索，需使用代理侧搜索。
-- Anthropic 端点：`server_tool_use` 和 `web_search_tool_result` 块在重放时会被保留，但 DeepSeek 内置工具列表仅支持 `function`，`web_search_20250305` 不会被执行。
+- 原生联网搜索：开启**原生联网搜索**（`native_web_search: true`）后，`deepseek-v4-pro` 可在 Responses 端点上在服务端执行 `{"type": "web_search"}` 或 `{"type": "web_search_2025_08_26"}`；`deepseek-flash`（V4.1）支持在 Chat Completions、Responses 和 Anthropic Messages 端点上声明 `deepseek_web_search` 与 `deepseek_read_url`（代理会原样转发），Chat Completions 会返回 `annotations`（`url_citation`）和 `server_tool_calls`。未声明专属工具类型的通用 `web_search` 在 Chat Completions 上回退为代理侧搜索。
+- Anthropic 端点：`server_tool_use`、`web_search_tool_result` 和 `web_fetch_tool_result` 块在重放时会被保留。使用 DeepSeek 原生联网工具时请声明 `{"type": "deepseek_web_search", "name": "deepseek_web_search"}` 与 `{"type": "deepseek_read_url", "name": "deepseek_read_url"}`；DeepSeek 不会原生执行 `web_search_20250305`。
 - 无状态 Responses：DeepSeek 不支持 `previous_response_id`。代理会把已存储轮次展开为 `input` 条目并回退到 Chat Completions 翻译，因此展开后的续写无法使用服务端 `web_search`。
 
 ### MiniMax 专属说明
@@ -154,7 +154,7 @@ MiniMax 提供 Chat Completions（`https://api.minimax.io/v1/chat/completions`�
 
 应答 `web_search` 工具的机制有两套，每个请求只运行其中一套：
 
-- 代理侧（默认）：在**设置 → 常规 → 网络搜索**配置搜索提供商（SearXNG 或 Ollama）后，代理把托管工具改写为普通函数工具，自己执行搜索并注入结果。适用于所有提供商，包括纯 Chat Completions 上游。
+- 代理侧（默认）：在**设置 → 常规 → 网络搜索**配置搜索提供商（SearXNG、Ollama 或 DeepSeek）后，代理把托管工具改写为普通函数工具，自己执行搜索并注入结果。适用于所有提供商，包括纯 Chat Completions 上游。
 - 原生（按提供商）：开启提供商的**使用原生联网搜索**，让上游自行执行搜索。代理会按该上游的格式转发工具声明（例如 Qwen 的 `enable_search`、NanoGPT 的 `web_search` 请求体对象、Z.ai 的 `web_search.search_engine`）并转发结果。
 
 两者都配置时，以提供商的**使用原生联网搜索**开关为准。
@@ -168,7 +168,7 @@ MiniMax 提供 Chat Completions（`https://api.minimax.io/v1/chat/completions`�
 | `openai` | Responses `web_search`；Chat `web_search_options`（搜索模型） | 任意客户端协议（经翻译） |
 | `anthropic` | `web_search_20260318` / `20260209` / `20250305` 服务端工具 | Messages（原样）、Chat `web_search_options`，或任何声明了 `web_search` 的客户端 |
 | `gemini` | `google_search` grounding（`url_context` / `google_maps` 是独立工具） | 任意客户端协议 |
-| `deepseek` | Responses `web_search`（仅 `deepseek-v4-pro`；见上文） | Responses（原样） |
+| `deepseek` | Responses `web_search`（`deepseek-v4-pro`）；Chat、Responses、Messages 均支持 `deepseek_web_search` / `deepseek_read_url`（`deepseek-flash`） | Responses（原样）；声明 `deepseek_web_search` / `deepseek_read_url` 时走 Chat 与 Messages |
 | `xai` | Responses `web_search`（`filters.allowed_domains` / `filters.excluded_domains`）和 `x_search` | Responses（原样） |
 | `qwen`、`qwen-intl` | Responses `web_search` / `web_extractor`；Chat `enable_search` + `search_options`；Anthropic 服务端工具 | Responses 与 Anthropic（原样），客户端发送 `enable_search` 时的 Chat |
 | `openrouter` | 服务端工具 `openrouter:web_search`（`parameters.*`）；Responses 会把普通 `web_search` 提升为它 | Responses 与 Messages（原样），客户端发送服务端工具类型或旧 `plugins: [{"id": "web"}]` 时的 Chat |
@@ -194,6 +194,7 @@ MiniMax 提供 Chat Completions（`https://api.minimax.io/v1/chat/completions`�
 | `computer_use`、`file_search`（Gemini） | Gemini（`computer_use` 默认 `ENVIRONMENT_BROWSER`；`file_search` 需要 `fileSearchStoreNames`） | 是 |
 | `x_search`（+ `allowed_x_handles`、日期范围、图像/视频标志） | xAI Responses（原样） | 是 |
 | `web_extractor` | Qwen Responses（原样；需同时带上 `web_search`） | 是 |
+| `deepseek_web_search`、`deepseek_read_url` | DeepSeek Chat Completions、Responses、Messages（原样） | 是 |
 | `retrieval`（`knowledge_id`） | Z.ai / BigModel Chat Completions | 是 |
 | `$web_search`（`type: "builtin_function"`） | Kimi Chat Completions（上游已废弃，2026-10-20 停用） | 是 |
 | `file_search`（OpenAI，`vector_store_ids`） | 支持它的原生 Responses 请求 | 是 |

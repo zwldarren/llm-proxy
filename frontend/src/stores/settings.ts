@@ -13,6 +13,8 @@ import type {
   SecurityConfig,
   SmartRoutingConfig,
   WebSearchConfig,
+  WebSearchProviderDetails,
+  WebSearchProviders,
 } from "@/types/schemas";
 import {
   circuitBreakerApi,
@@ -54,6 +56,7 @@ export const useSettingsStore = defineStore("settings", () => {
   // ── Reactive state that components bind to ─────────────────────────
   const loggingConfig = ref<LoggingConfig | null>(null);
   const webSearchConfig = ref<WebSearchConfig | null>(null);
+  const webSearchProviders = ref<WebSearchProviderDetails[] | null>(null);
   const smartRoutingConfig = ref<SmartRoutingConfig | null>(null);
   const providerSelectionConfig = ref<ProviderSelectionConfig | null>(null);
   const requestPolicyConfig = ref<RequestPolicyConfig | null>(null);
@@ -98,13 +101,21 @@ export const useSettingsStore = defineStore("settings", () => {
   }
 
   function normalizeWebSearch(res: unknown): WebSearchConfig {
-    const data = res as Partial<WebSearchConfig> | undefined;
+    const data =
+      res && typeof res === "object"
+        ? structuredClone(res as Record<string, unknown>)
+        : ({} as Record<string, unknown>);
     return {
-      enabled: data?.enabled ?? DEFAULT_WEB_SEARCH.enabled,
-      provider: data?.provider ?? DEFAULT_WEB_SEARCH.provider,
-      searxng: structuredClone(data?.searxng ?? DEFAULT_WEB_SEARCH.searxng),
-      ollama: structuredClone(data?.ollama ?? DEFAULT_WEB_SEARCH.ollama),
+      ...data,
+      enabled: Boolean(data.enabled ?? DEFAULT_WEB_SEARCH.enabled),
+      provider:
+        typeof data.provider === "string" ? data.provider : DEFAULT_WEB_SEARCH.provider,
     };
+  }
+
+  function normalizeWebSearchProviders(res: unknown): WebSearchProviderDetails[] {
+    const data = res as Partial<WebSearchProviders> | undefined;
+    return structuredClone(data?.providers ?? []);
   }
 
   function normalizeSmartRouting(res: unknown): SmartRoutingConfig {
@@ -264,6 +275,11 @@ export const useSettingsStore = defineStore("settings", () => {
       ref: webSearchConfig,
       apiCall: () => webSearchApi.getConfig(),
       normalize: normalizeWebSearch,
+    },
+    webSearchProviders: {
+      ref: webSearchProviders,
+      apiCall: () => webSearchApi.getProviders(),
+      normalize: normalizeWebSearchProviders,
     },
     smartRouting: {
       ref: smartRoutingConfig,
@@ -500,6 +516,7 @@ export const useSettingsStore = defineStore("settings", () => {
   return {
     loggingConfig,
     webSearchConfig,
+    webSearchProviders,
     smartRoutingConfig,
     providerSelectionConfig,
     requestPolicyConfig,

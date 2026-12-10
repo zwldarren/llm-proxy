@@ -727,7 +727,10 @@ onUnmounted(() => {
             id="webSearch"
             class="space-y-6 mt-0 scroll-mt-6"
           >
-            <WebSearchSection :auto-save="webSearchAutoSave" />
+            <WebSearchSection
+              :auto-save="webSearchAutoSave"
+              :providers="settingsStore.webSearchProviders ?? []"
+            />
           </div>
 
           <div

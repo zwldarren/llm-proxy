@@ -17,6 +17,7 @@ from llm_proxy.models import (
 from llm_proxy.models.content_blocks.anthropic_builtin import WebSearchToolResultBlock
 from llm_proxy.models.tools import UserLocation, WebSearchTool
 from llm_proxy.observability.log_intake import WebSearchLogEntry
+from llm_proxy.web_search.counter import SearchCounter
 from llm_proxy.web_search.interceptor import WebSearchInterceptor
 from llm_proxy.web_search.provider import (
     SearchResult,
@@ -363,18 +364,18 @@ class TestWebSearchInterceptor:
             input={"query": "test query"},
         )
         tool_config = WebSearchToolConfig(max_uses=1)
-        search_state = {"count": 0}
+        counter = SearchCounter()
 
         # First search should succeed
         result1 = await interceptor.execute_search(
-            tool_use, tool_config, "request_1", search_state=search_state
+            tool_use, tool_config, "request_1", counter=counter
         )
         assert result1.result_block.is_error is False
         assert result1.web_search_count == 1
 
         # Second search should fail due to max_uses
         result2 = await interceptor.execute_search(
-            tool_use, tool_config, "request_1", search_state=search_state
+            tool_use, tool_config, "request_1", counter=counter
         )
         assert result2.result_block.is_error is True
         assert result2.web_search_count == 0

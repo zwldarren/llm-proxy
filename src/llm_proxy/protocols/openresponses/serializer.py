@@ -1551,6 +1551,33 @@ def _collect_web_search_results(output: list[Any]) -> dict[str, dict[str, Any]]:
     return web_search_results
 
 
+def normalize_responses_annotation(citation: dict[str, Any]) -> dict[str, Any] | None:
+    """Normalize a citation/annotation dict into Responses ``UrlCitationBody`` shape."""
+    ctype = citation.get("type")
+    if ctype == "url_citation":
+        inner = citation.get("url_citation")
+        source = inner if isinstance(inner, dict) else citation
+        return {
+            "type": "url_citation",
+            "url": source.get("url", ""),
+            "start_index": source.get("start_index", 0),
+            "end_index": source.get("end_index", 0),
+            "title": source.get("title", ""),
+        }
+    if isinstance(ctype, str) and ctype and citation.get("url"):
+        # The annotation union has no location-citation type, so URL/title evidence from
+        # Anthropic-native citations projects onto url_citation; without a real URL the
+        # annotation would carry fabricated offsets, so it is dropped.
+        return {
+            "type": "url_citation",
+            "url": citation.get("url"),
+            "start_index": 0,
+            "end_index": 0,
+            "title": citation.get("title") or citation.get("document_title", ""),
+        }
+    return None
+
+
 def _format_text_block(
     block: TextBlock, include: list[str] | None, response: InternalResponse
 ) -> dict[str, Any]:
@@ -1559,30 +1586,9 @@ def _format_text_block(
         for citation in block.citations:
             if not isinstance(citation, dict):
                 continue
-            ctype = citation.get("type")
-            if ctype == "url_citation":
-                annotations.append(
-                    {
-                        "type": "url_citation",
-                        "url": citation.get("url", ""),
-                        "start_index": citation.get("start_index", 0),
-                        "end_index": citation.get("end_index", 0),
-                        "title": citation.get("title", ""),
-                    }
-                )
-            elif isinstance(ctype, str) and ctype and citation.get("url"):
-                # The annotation union has no location-citation type, so URL/title evidence from
-                # Anthropic-native citations projects onto url_citation; without a real URL the
-                # annotation would carry fabricated offsets, so it is dropped.
-                annotations.append(
-                    {
-                        "type": "url_citation",
-                        "url": citation.get("url"),
-                        "start_index": 0,
-                        "end_index": 0,
-                        "title": citation.get("title") or citation.get("document_title", ""),
-                    }
-                )
+            normalized = normalize_responses_annotation(citation)
+            if normalized is not None:
+                annotations.append(normalized)
     text_part: dict[str, Any] = {
         "type": "output_text",
         "text": block.text,

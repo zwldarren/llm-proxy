@@ -24,6 +24,7 @@ from llm_proxy.models import (
     ToolUseBlock,
     Usage,
 )
+from llm_proxy.web_search.counter import SearchCounter
 
 
 class _FakeTransformer:
@@ -449,6 +450,7 @@ async def test_continue_web_search_replaces_raw_blocks_with_final_answer() -> No
         adapter=adapter,
         context=context,
         state=state,
+        counter=SearchCounter(),
     )
 
     # The final response is the continuation's answer, not the raw blocks.
@@ -497,7 +499,107 @@ async def test_continue_web_search_noop_without_search_results() -> None:
         adapter=adapter,
         context=context,
         state=state,
+        counter=SearchCounter(),
     )
 
     assert result is response
     adapter.chat_completion.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_generate_continuation_enforces_max_uses_across_hops() -> None:
+    """``max_uses`` limits total searches across all continuation hops, not per hop."""
+    from llm_proxy.web_search.interceptor import WebSearchInterceptor
+    from llm_proxy.web_search.provider import SearchResult, WebSearchResponse, WebSearchToolConfig
+
+    class _CountingProvider:
+        name = "deepseek"
+
+        def __init__(self) -> None:
+            self.queries: list[str] = []
+
+        async def search(self, query: str, config: WebSearchToolConfig | None = None, **kwargs):
+            self.queries.append(query)
+            return WebSearchResponse(
+                results=[SearchResult(url="https://example.com", title="Ex", snippet="s")],
+                search_id="ws_1",
+            )
+
+        async def close(self) -> None:
+            pass
+
+    provider = _CountingProvider()
+    interceptor = WebSearchInterceptor(provider)  # type: ignore[arg-type]
+    processor = WebSearchStreamProcessor()
+    transformer = _FakeTransformer()
+    transformer._output.append(ToolUseBlock(id="tu_1", name="web_search", input={"query": "q1"}))
+    transformer._current_block_index = 1
+    state = ContinuationState(transformer=transformer, stream_request=_request())
+
+    streams = [
+        [
+            {
+                "choices": [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "id": "tu_2",
+                                    "function": {
+                                        "name": "web_search",
+                                        "arguments": '{"query":"q2"}',
+                                    },
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        ],
+        [{"choices": [{"delta": {"content": "done"}}]}],
+    ]
+
+    # Fake transformer reads arguments from tool_call dict; patch transform to capture query.
+    orig_transform = _FakeTransformer.transform
+
+    def _transform_with_args(self_t, chunk):
+        delta = chunk["choices"][0]["delta"]
+        for tc in delta.get("tool_calls") or []:
+            import orjson
+
+            raw_args = tc["function"].get("arguments")
+            args = orjson.loads(raw_args) if raw_args else {}
+            self_t._output.append(
+                ToolUseBlock(id=tc["id"], name=tc["function"]["name"], input=args)
+            )
+            self_t._current_block_index += 1
+            return "data: {}\n\n"
+        return orig_transform(self_t, chunk)
+
+    async def _stream(_request: Any, cancel_token: Any = None):
+        for chunk in streams.pop(0):
+            yield chunk
+
+    adapter = MagicMock()
+    adapter.stream_chat_completion = AsyncMock(side_effect=_stream)
+    tracing = MagicMock()
+    tracing.on_stream_chunk = AsyncMock()
+
+    from unittest.mock import patch
+
+    with patch.object(_FakeTransformer, "transform", _transform_with_args):
+        _ = [
+            chunk
+            async for chunk in processor.generate_continuation(
+                state,
+                web_search_interceptor=interceptor,
+                web_search_tool_config=WebSearchToolConfig(max_uses=1),
+                current_adapter=adapter,
+                tracing_registry=tracing,
+                event_context=None,
+                cancel_token=None,
+            )
+        ]
+
+    # Second hop's search hit max_uses=1 and did not call provider.search again.
+    assert provider.queries == ["q1"]

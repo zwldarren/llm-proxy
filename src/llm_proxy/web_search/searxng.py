@@ -1,26 +1,28 @@
 """SearXNG web search provider implementation."""
 
-import asyncio
+import base64
 import uuid
 from typing import Any
 
 from llm_proxy.config.types.web_search import SearXNGConfig
 from llm_proxy.core.exceptions import WebSearchError
-from llm_proxy.http.client import AsyncSession, HTTPClient
 from llm_proxy.observability.logger import get_logger
 
 from .provider import (
+    HttpWebSearchProvider,
     SearchResult,
-    WebSearchProvider,
     WebSearchResponse,
     WebSearchToolConfig,
+    domain_filters_from_config,
+    is_url_allowed,
+    search_http_error_code,
     translate_web_search_error,
 )
 
 logger = get_logger(__name__)
 
 
-class SearXNGProvider(WebSearchProvider):
+class SearXNGProvider(HttpWebSearchProvider):
     """SearXNG web search provider.
 
     An open-source metasearch engine aggregating several engines behind a JSON
@@ -29,27 +31,14 @@ class SearXNGProvider(WebSearchProvider):
 
     name = "searxng"
 
+    #: SearXNG rejects longer queries; the provider enforces its own cap so the
+    #: caller gets ``query_too_long`` instead of an opaque upstream 400.
+    MAX_QUERY_LENGTH = 4000
+
     def __init__(self, config: SearXNGConfig):
+        super().__init__()
         self._config = config
         self._base_url = config.url.rstrip("/")
-        self._http_client: HTTPClient | None = None
-        self._client: AsyncSession | None = None
-        self._client_lock = asyncio.Lock()
-
-    async def _ensure_client(self) -> AsyncSession:
-        """Ensure HTTP client is initialized (thread-safe)."""
-        if self._client is not None:
-            return self._client
-        async with self._client_lock:
-            if self._client is not None:
-                return self._client
-            self._http_client = HTTPClient()
-            await self._http_client.__aenter__()
-            self._client = self._http_client.client
-            return self._client
-
-    # Maximum query length (Anthropic limit)
-    MAX_QUERY_LENGTH = 4000
 
     async def search(
         self,
@@ -117,8 +106,6 @@ class SearXNGProvider(WebSearchProvider):
                 headers["Authorization"] = f"Bearer {self._config.api_key}"
             if self._config.basic_auth_username and self._config.basic_auth_password:
                 # Basic auth takes precedence over API key if both are set
-                import base64
-
                 credentials = base64.b64encode(
                     f"{self._config.basic_auth_username}:{self._config.basic_auth_password}".encode()
                 ).decode()
@@ -137,22 +124,12 @@ class SearXNGProvider(WebSearchProvider):
             results = []
             raw_results = data.get("results", [])
 
-            allowed_domains: set[str] | None = None
-            blocked_domains: set[str] | None = None
-            if config:
-                if config.allowed_domains:
-                    allowed_domains = set(d.lower() for d in config.allowed_domains)
-                if config.blocked_domains:
-                    blocked_domains = set(d.lower() for d in config.blocked_domains)
+            allowed_domains, blocked_domains = domain_filters_from_config(config)
 
             for item in raw_results:
                 url = item.get("url", "")
-                if url:
-                    domain = self._extract_domain(url)
-                    if blocked_domains and domain in blocked_domains:
-                        continue
-                    if allowed_domains and domain not in allowed_domains:
-                        continue
+                if not is_url_allowed(url, allowed_domains, blocked_domains):
+                    continue
 
                 # SearXNG fields: title, url, content, engine, published_date.
                 result = SearchResult(
@@ -187,40 +164,5 @@ class SearXNGProvider(WebSearchProvider):
                 display_name="SearXNG",
                 query=query,
                 timeout=self._config.timeout,
-                map_http_error=self._map_http_error,
+                map_http_error=search_http_error_code,
             ) from e
-
-    async def close(self) -> None:
-        if self._http_client is not None:
-            await self._http_client.__aexit__(None, None, None)
-            self._http_client = None
-            self._client = None
-
-    def _map_http_error(self, status_code: int) -> str:
-        if status_code == 429:
-            return "too_many_requests"
-        if status_code == 400:
-            return "invalid_input"
-        # SearXNG does not authenticate itself: a 401 comes from the reverse proxy
-        # in front of it or from a wrong api_key/basic-auth credential, so it must
-        # not be reported as "unavailable".
-        if status_code == 401:
-            return "invalid_api_key"
-        if status_code >= 500:
-            return "unavailable"
-        return "unavailable"
-
-    @staticmethod
-    def _extract_domain(url: str) -> str:
-        """Lowercase host of ``url`` without ``www.``; empty on a parse failure."""
-        from urllib.parse import urlparse
-
-        try:
-            parsed = urlparse(url)
-            domain = parsed.netloc or parsed.path
-            if domain.startswith("www."):
-                domain = domain[4:]
-            return domain.lower()
-        except Exception as e:
-            logger.debug(f"Failed to extract domain from URL '{url}': {e}")
-            return ""

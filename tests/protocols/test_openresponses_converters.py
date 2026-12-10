@@ -21,6 +21,7 @@ from llm_proxy.protocols.openresponses.serializer import (
     _parse_tool,
     _parse_tool_choice,
 )
+from llm_proxy.serialization.openai.components.response_parser import OpenAIResponseParser
 from llm_proxy.serialization.responses_toolkit import (
     generate_item_id,
 )
@@ -1755,3 +1756,54 @@ class TestReasoningItemEncryptedGating:
         items = conversation_to_input_items(conversation)
         reasoning = [i for i in items if i.get("type") == "reasoning"]
         assert reasoning[0]["encrypted_content"] == "SIG"
+
+
+def test_openresponses_normalizes_nested_url_citation_and_chat_annotations() -> None:
+    """Chat Completions ``annotations`` survive cross-protocol conversion to Responses."""
+    chat_response = {
+        "id": "chatcmpl-ds",
+        "model": "deepseek-flash",
+        "choices": [
+            {
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": "Today is sunny.",
+                    "annotations": [
+                        {
+                            "type": "url_citation",
+                            "url_citation": {
+                                "url": "https://weather.example",
+                                "title": "Weather",
+                                "start_index": 0,
+                                "end_index": 15,
+                            },
+                        }
+                    ],
+                    "server_tool_calls": [
+                        {
+                            "id": "srvtoolu_1",
+                            "type": "server_tool_use",
+                            "name": "deepseek_web_search",
+                            "input": {"action": "search", "queries": ["weather"]},
+                        }
+                    ],
+                },
+                "finish_reason": "stop",
+            }
+        ],
+    }
+
+    internal = OpenAIResponseParser().parse(chat_response, model="deepseek-flash")
+    assert internal.provider_info["server_tool_calls"][0]["name"] == "deepseek_web_search"
+    formatted = OpenResponsesProtocolSerializer().format_response(internal)
+    annotations = formatted["output"][0]["content"][0]["annotations"]
+    assert annotations == [
+        {
+            "type": "url_citation",
+            "url": "https://weather.example",
+            "start_index": 0,
+            "end_index": 15,
+            "title": "Weather",
+        }
+    ]

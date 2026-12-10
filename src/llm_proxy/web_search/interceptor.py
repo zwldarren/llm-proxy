@@ -33,6 +33,7 @@ from llm_proxy.observability.log_intake import WebSearchLogEntry, record_web_sea
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.observability.types import WebSearchStatus
 
+from .counter import SearchCounter
 from .provider import WebSearchExecutionResult, WebSearchProvider, WebSearchToolConfig
 
 logger = get_logger(__name__)
@@ -60,13 +61,9 @@ class WebSearchInterceptor:
     def __init__(self, provider: WebSearchProvider):
         self._provider = provider
 
-    def _get_search_state(self, search_state: dict[str, int] | None) -> dict[str, int]:
-        """Return a mutable per-request search counter.
-
-        Callers enforcing ``max_uses`` across several searches pass the same
-        dict; standalone calls get a fresh counter so they are still validated.
-        """
-        return search_state if search_state is not None else {"count": 0}
+    def _counter_for(self, counter: SearchCounter | None) -> SearchCounter:
+        """The attempt's counter, or a fresh one for a standalone search."""
+        return counter if counter is not None else SearchCounter()
 
     def has_web_search_tool(self, tools: list[Any] | None) -> bool:
         """Check whether the tools list carries a web search tool.
@@ -201,13 +198,13 @@ class WebSearchInterceptor:
         tool_use: ServerToolUseBlock,
         tool_config: WebSearchToolConfig | None = None,
         request_id: str | None = None,
-        search_state: dict[str, int] | None = None,
+        counter: SearchCounter | None = None,
         user: RequestUserContext | None = None,
     ) -> WebSearchExecutionResult:
         """Execute one search and return its result block plus usage.
 
-        ``search_state`` is the shared per-request counter that enforces
-        ``max_uses``; pass the same dict for every search in one request.
+        ``counter`` carries the ``max_uses`` budget, so every search in one
+        attempt must receive the same counter.
         """
         query = tool_use.input.get("query", "")
         start_time = time.time()
@@ -231,33 +228,32 @@ class WebSearchInterceptor:
                 error_message="Missing 'query' parameter",
             )
 
-        # Check max_uses using a per-request counter supplied by the caller.
-        state = self._get_search_state(search_state)
-        if tool_config and tool_config.max_uses:
-            count = state["count"]
-            if count >= tool_config.max_uses:
-                self._log_search(
-                    query=query,
-                    status=WebSearchStatus.MAX_USES_EXCEEDED,
-                    start_time=start_time,
-                    result_count=0,
-                    error_message=f"Maximum searches ({tool_config.max_uses}) exceeded",
-                    status_code=429,
-                    max_uses=tool_config.max_uses,
-                    current_use=count + 1,
-                    user=user,
-                )
-                return WebSearchExecutionResult(
-                    tool_use_block=tool_use,
-                    result_block=self._create_error_result(
-                        tool_use.id,
-                        "max_uses_exceeded",
-                        f"Maximum searches ({tool_config.max_uses}) exceeded",
-                    ),
-                    web_search_count=0,
-                    error_message=f"Maximum searches ({tool_config.max_uses}) exceeded",
-                )
-            state["count"] = count + 1
+        # Check max_uses against the attempt's budget before spending a search.
+        counter = self._counter_for(counter)
+        max_uses = tool_config.max_uses if tool_config else None
+        if max_uses and counter.attempts >= max_uses:
+            self._log_search(
+                query=query,
+                status=WebSearchStatus.MAX_USES_EXCEEDED,
+                start_time=start_time,
+                result_count=0,
+                error_message=f"Maximum searches ({max_uses}) exceeded",
+                status_code=429,
+                max_uses=max_uses,
+                current_use=counter.attempts + 1,
+                user=user,
+            )
+            return WebSearchExecutionResult(
+                tool_use_block=tool_use,
+                result_block=self._create_error_result(
+                    tool_use.id,
+                    "max_uses_exceeded",
+                    f"Maximum searches ({max_uses}) exceeded",
+                ),
+                web_search_count=0,
+                error_message=f"Maximum searches ({max_uses}) exceeded",
+            )
+        counter.charge()
 
         try:
             logger.info(f"Executing web search: query='{query}'")
@@ -291,7 +287,7 @@ class WebSearchInterceptor:
                 results=results_for_log,
                 status_code=200,
                 max_uses=tool_config.max_uses if tool_config else None,
-                current_use=state["count"] if tool_config and tool_config.max_uses else None,
+                current_use=counter.attempts if max_uses else None,
                 user=user,
             )
 
@@ -329,7 +325,7 @@ class WebSearchInterceptor:
                 error_message=error_message,
                 status_code=status_code,
                 max_uses=tool_config.max_uses if tool_config else None,
-                current_use=state["count"] if tool_config and tool_config.max_uses else None,
+                current_use=counter.attempts if max_uses else None,
                 user=user,
             )
 
@@ -390,7 +386,7 @@ class WebSearchInterceptor:
         response: InternalResponse,
         tool_config: WebSearchToolConfig | None = None,
         request_id: str | None = None,
-        search_state: dict[str, int] | None = None,
+        counter: SearchCounter | None = None,
         user: RequestUserContext | None = None,
     ) -> tuple[InternalResponse, list[tuple[ServerToolUseBlock, WebSearchExecutionResult]]]:
         """Execute the response's web_search calls and inject their result blocks.
@@ -414,7 +410,7 @@ class WebSearchInterceptor:
         output_blocks: list[ContentBlock] = []
         search_results: list[tuple[ServerToolUseBlock, WebSearchExecutionResult]] = []
         total_search_count = 0
-        state = self._get_search_state(search_state)
+        counter = self._counter_for(counter)
 
         for tool_use in web_search_blocks:
             if isinstance(tool_use, ToolUseBlock):
@@ -425,7 +421,7 @@ class WebSearchInterceptor:
                 )
             assert isinstance(tool_use, ServerToolUseBlock)
             execution_result = await self.execute_search(
-                tool_use, tool_config, request_id, search_state=state, user=user
+                tool_use, tool_config, request_id, counter=counter, user=user
             )
             search_results.append((tool_use, execution_result))
             output_blocks.append(execution_result.tool_use_block)

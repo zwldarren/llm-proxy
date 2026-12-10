@@ -86,18 +86,29 @@ class OpenAIResponseParser:
                     native_finish_reasons.append(native_finish)
 
                 choice_output = self._parse_message_content(message)
+                choice_annotations = self._parse_annotations(message)
+                if choice_annotations:
+                    # Attach citations to the primary TextBlock so OpenResponses and
+                    # Anthropic formatters emit url_citation / citations on cross-protocol hops.
+                    for block in choice_output:
+                        if isinstance(block, TextBlock) and block.citations is None:
+                            block.citations = choice_annotations
+                            break
                 if idx == 0:
                     output = choice_output
                     finish_reason = choice.get("finish_reason")
                     logprobs = self._parse_logprobs(choice)
-                    annotations = self._parse_annotations(message)
+                    annotations = choice_annotations
+                    server_tool_calls = message.get("server_tool_calls")
+                    if isinstance(server_tool_calls, list) and server_tool_calls:
+                        provider_info["server_tool_calls"] = server_tool_calls
                 else:
                     choices_outputs.append(choice_output)
                     choices_metadata.append(
                         ChoiceMetadata(
                             finish_reason=choice.get("finish_reason"),
                             logprobs=self._parse_logprobs(choice),
-                            annotations=self._parse_annotations(message),
+                            annotations=choice_annotations,
                         )
                     )
 

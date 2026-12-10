@@ -753,3 +753,49 @@ class TestOpenResponsesToolCallStreaming:
         assert output[0]["call_id"] == "call_null_1"
         assert output[0]["name"] == "get_weather"
         assert output[0]["arguments"] == '{"city":"Paris"}'
+
+
+def test_openresponses_streaming_avoids_cursor_collision_and_keeps_failed_status() -> None:
+    """A ``web_search_call`` after a client ``function_call`` keeps a fresh index and status."""
+    transformer = OpenResponsesStreamingTransformer(model="gpt-5", request_id="resp_1")
+    # Model emits a client function_call at index 0 alongside an intercepted web_search at index 1.
+    transformer.transform(
+        {
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "call_client",
+                                "function": {"name": "get_weather", "arguments": '{"city":"SF"}'},
+                            },
+                            {
+                                "index": 1,
+                                "id": "call_ws",
+                                "function": {"name": "web_search", "arguments": '{"query":"news"}'},
+                            },
+                        ]
+                    },
+                    "finish_reason": None,
+                }
+            ]
+        }
+    )
+    transformer.transform({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
+
+    cursor = transformer.block_cursor()
+    assert cursor == 1
+
+    err_json = orjson.dumps(
+        {"type": "web_search_tool_result_error", "error_code": "unavailable"}
+    ).decode()
+    ws_sse = transformer.web_search_result_block(
+        cursor, "call_ws", [err_json], is_error=True, query="news", error_message="Down"
+    )
+    assert '"output_index":1' in ws_sse
+    # Pending function_call at index 0 was kept and completed snapshot keeps failed status.
+    final_output = transformer._factory._build_final_output()
+    assert [item["type"] for item in final_output] == ["function_call", "web_search_call"]
+    assert final_output[1]["status"] == "failed"

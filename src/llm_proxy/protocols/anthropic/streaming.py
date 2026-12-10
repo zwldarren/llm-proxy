@@ -698,8 +698,21 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         """
         events = []
         if is_error:
-            default_error = '{"type": "web_search_tool_result_error", "error_code": "unavailable"}'
-            content = results[0] if results else default_error
+            default_error: dict[str, Any] = {
+                "type": "web_search_tool_result_error",
+                "error_code": "unavailable",
+            }
+            raw_error = results[0] if results else default_error
+            if isinstance(raw_error, dict):
+                content = raw_error
+            elif isinstance(raw_error, str):
+                try:
+                    parsed = orjson.loads(raw_error)
+                    content = parsed if isinstance(parsed, dict) else default_error
+                except orjson.JSONDecodeError:
+                    content = default_error
+            else:
+                content = default_error
             events.append(
                 self._content_block_start(
                     index,

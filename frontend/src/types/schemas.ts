@@ -1389,53 +1389,46 @@ export interface McpServerCapabilities {
 }
 
 // Web Search Types
-interface SearXNGConfig {
-  url: string;
-  api_key?: string | null;
-  basic_auth_username?: string | null;
-  basic_auth_password?: string | null;
-  engines?: string[] | null;
-  timeout?: number;
-  max_results?: number;
+export type WebSearchProviderFieldType =
+  | "text"
+  | "password"
+  | "select"
+  | "number"
+  | "boolean";
+
+export interface WebSearchProviderField {
+  name: string;
+  label: string;
+  type: WebSearchProviderFieldType;
+  required: boolean;
+  choices?: string[] | null;
+  default?: unknown;
+  min?: number | null;
+  max?: number | null;
+  description?: string | null;
+  placeholder?: string | null;
 }
 
-interface OllamaConfig {
-  api_key: string;
-  base_url?: string | null;
-  timeout?: number;
-  max_results?: number;
+export interface WebSearchProviderDetails {
+  name: string;
+  label: string;
+  description?: string | null;
+  fields: WebSearchProviderField[];
 }
 
+export interface WebSearchProviders {
+  providers: WebSearchProviderDetails[];
+}
+
+/** Provider blocks keep their stored wire shape; provider IDs are backend-owned. */
 export interface WebSearchConfig {
   enabled: boolean;
-  provider: "searxng" | "ollama";
-  searxng: SearXNGConfig | null;
-  ollama: OllamaConfig | null;
+  provider: string;
+  [provider: string]: unknown;
 }
 
-interface SearXNGConfigUpdate {
-  url: string;
-  api_key?: string | null;
-  basic_auth_username?: string | null;
-  basic_auth_password?: string | null;
-  engines?: string[] | null;
-  timeout?: number;
-  max_results?: number;
-}
-
-interface OllamaConfigUpdate {
-  api_key: string;
-  base_url?: string | null;
-  timeout?: number;
-  max_results?: number;
-}
-
-export interface WebSearchConfigUpdate {
-  enabled: boolean;
-  provider: "searxng" | "ollama";
-  searxng: SearXNGConfigUpdate | null;
-  ollama: OllamaConfigUpdate | null;
-}
+/** The wire accepts the shape it returns, so the update variant is the same model. */
+export type WebSearchConfigUpdate = WebSearchConfig;
 
 // Smart Routing Types
 export interface LoggingConfig {

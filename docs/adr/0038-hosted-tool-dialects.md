@@ -109,3 +109,15 @@ Hosted tools are carried as data and rendered per provider dialect.
   proxy itself executes.
 - Billing for the new wires is not folded in yet: Qwen reports search counts under
   `usage.x_tools.web_search.count`, which the usage intake does not read.
+
+## Amendment (2026-12): DeepSeek chat forwards its own search tools
+
+Decision 3 listed DeepSeek among the chat wires with no server-side search. That
+holds for OpenAI's ``web_search`` spelling, not for DeepSeek's: its chat wire
+accepts the provider's own hosted tools (``deepseek_web_search``,
+``deepseek_read_url``), which are now in ``CHAT_HOSTED_TYPES`` as well as
+``RESPONSES_HOSTED_TYPES``, so ``native_web_search`` means the same thing on
+both wires. DeepSeek stays in ``CHAT_SEARCH_UNSUPPORTED`` with a reason naming
+the distinction: a ``web_search`` declaration reaching that wire is dropped
+rather than downgraded, because the wire's search tool is a different
+declaration the client never made.

@@ -91,6 +91,9 @@ Anthropic 时可能被拒绝。尽量让特定提供商的推理留在同一个�
      查询会被拒绝。
    - Ollama：`api_key` 必填；`base_url` 默认 `https://ollama.com`；`timeout`；
      `max_results`（最多 10）。
+   - DeepSeek：`api_key` 必填；`base_url` 默认 `https://api.deepseek.com`；
+     `timeout`；`max_results`（默认 10，最多 50）；`need_content`（返回完整网页
+     正文而非仅摘要）。超过 128 字符的查询会被拒绝。
 2. 保存设置。改动会热加载。
 
 ### 拦截的工作方式
@@ -109,8 +112,8 @@ Anthropic 时可能被拒绝。尽量让特定提供商的推理留在同一个�
 
 | 选项 | 行为 |
 | --- | --- |
-| `allowed_domains`、`blocked_domains` | SearXNG 会把结果限定在这些域名内/外；Ollama 忽略 |
-| `user_location` | SearXNG：作为 `location`（城市/地区/国家）传入，`language` 由 `timezone` 推导；Ollama 忽略 |
+| `allowed_domains`、`blocked_domains` | SearXNG 和 DeepSeek 会把结果限定在这些域名内/外；Ollama 忽略 |
+| `user_location` | SearXNG：作为 `location`（城市/地区/国家）传入，`language` 由 `timezone` 推导；Ollama 与 DeepSeek 忽略 |
 | `search_context_size`、`external_web_access`、`return_token_budget`、`search_content_types` | 从工具定义中读取，但没有任何搜索提供商执行 |
 
 ### 客户端看到什么
@@ -122,8 +125,8 @@ Anthropic 时可能被拒绝。尽量让特定提供商的推理留在同一个�
   注意这是 base64 编码，**不是** Anthropic 的加密。
 - 搜索失败**不会**让 HTTP 请求失败：模型会收到带错误码的
   `web_search_tool_result_error`，错误码包括：
-  `too_many_requests`（429/超时）、`invalid_input`（400）、`query_too_long`、
-  `unavailable`（5xx）、`invalid_api_key`（搜索提供商返回 401）、
+  `too_many_requests`（429/超时）、`invalid_input`（400/413）、`query_too_long`、
+  `unavailable`（5xx 与 408）、`invalid_api_key`（搜索提供商返回 401）、
   `max_uses_exceeded`。
   同一个错误码和搜索提供商的错误消息会体现在客户端可见的
   `web_search_call.action` 上（`error_code` / `error_message`，条目的 `status` 为
@@ -135,7 +138,7 @@ Anthropic 时可能被拒绝。尽量让特定提供商的推理留在同一个�
 每次被拦截的搜索都会记录（日志 → **网络搜索**）：查询语句、提供商、状态、结果数量，
 以及当前使用次数与上限。查询语句按原文存储，属于内容字段，因此**日志输入/输出**总
 开关会连同其他请求体一起把它擦除。`provider` 列里是搜索提供商的协议名称
-（`searxng` / `ollama`）。
+（`searxng` / `ollama` / `deepseek`）。
 
 ## MCP 是另一回事
 

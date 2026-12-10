@@ -16,17 +16,38 @@ vi.mock("@/services/api/config", () => {
     resilienceApi: api(),
     securityApi: api(),
     smartRoutingApi: api(),
-    webSearchApi: api(),
+    webSearchApi: { ...api(), getProviders: vi.fn() },
   };
 });
 
-import { providerSelectionApi, smartRoutingApi } from "@/services/api/config";
+import { providerSelectionApi, smartRoutingApi, webSearchApi } from "@/services/api/config";
 import { useSettingsStore } from "./settings";
 
 beforeEach(() => {
   setActivePinia(createPinia());
   vi.mocked(smartRoutingApi.getConfig).mockReset();
   vi.mocked(providerSelectionApi.getConfig).mockReset();
+  vi.mocked(webSearchApi.getConfig).mockReset();
+});
+
+describe("settings store: web search", () => {
+  it("preserves every stored provider block without materializing defaults", async () => {
+    vi.mocked(webSearchApi.getConfig).mockResolvedValue({
+      enabled: true,
+      provider: "future",
+      future: { api_key: "****", endpoint: "https://future.example" },
+      nullable: null,
+    } as never);
+
+    const config = await useSettingsStore().fetchWebSearch();
+
+    expect(config.provider).toBe("future");
+    expect(config.future).toEqual({ api_key: "****", endpoint: "https://future.example" });
+    expect(config.nullable).toBeNull();
+    expect(config.searxng).toBeUndefined();
+    expect(config.ollama).toBeUndefined();
+    expect(config.deepseek).toBeUndefined();
+  });
 });
 
 describe("settings store: smart routing judge", () => {

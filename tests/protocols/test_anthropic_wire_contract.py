@@ -13,6 +13,7 @@ spec change that makes our body pass while dropping a fact still fails.
 
 from typing import Any
 
+import orjson
 import pytest
 from schema_validation import load_contract, parse_sse, validate
 
@@ -224,3 +225,24 @@ def test_fixture_records_where_it_came_from() -> None:
             elif isinstance(node, list):
                 stack.extend(node)
     assert not missing, f"fixture is not closed: {sorted(missing)}"
+
+
+def test_anthropic_streaming_error_block_emits_dict_payload() -> None:
+    """Anthropic schema requires ``web_search_tool_result.content`` on error to be an object."""
+    transformer = AnthropicStreamingTransformer(model="claude-test", request_id="msg_1")
+    err_json = orjson.dumps(
+        {"type": "web_search_tool_result_error", "error_code": "max_uses_exceeded"}
+    ).decode()
+    sse = transformer.web_search_result_block(
+        index=1,
+        tool_use_id="srvtoolu_1",
+        results=[err_json],
+        is_error=True,
+    )
+    first_data = next(
+        orjson.loads(line[6:]) for line in sse.splitlines() if line.startswith("data: ")
+    )
+    assert first_data["content_block"]["content"] == {
+        "type": "web_search_tool_result_error",
+        "error_code": "max_uses_exceeded",
+    }

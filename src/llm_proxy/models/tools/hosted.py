@@ -26,6 +26,8 @@ PROVIDER_HOSTED_TOOL_TYPES: frozenset[str] = frozenset(
         "web_extractor",
         "retrieval",
         "builtin_function",
+        "deepseek_web_search",
+        "deepseek_read_url",
     }
 )
 

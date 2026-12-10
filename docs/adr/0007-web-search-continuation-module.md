@@ -148,3 +148,22 @@ Not changed: the ``.state`` read in ``core/conversion.py`` (a different
 concern, its own seam) and the tolerant ``getattr`` reads of already-declared
 verbs (``block_cursor``, ``merge_terminal_state``), which keep hand-rolled
 duck-typed transformers working.
+
+## Amendment (2026-12): the OpenResponses cursor is collision-free across a hop
+
+The seam amendment above described OpenResponses' ``block_cursor()`` as resting
+"on the last emitted item, so ``cursor + 1``". A continuation hop breaks that
+description: the hop adopts the previous turn's unclosed ``web_search_call``
+items under their original indices (``adopt_continuation_state``), and a
+client's own function calls keep theirs, so an index derived from
+``current_item_index`` alone lands on an item the client already saw. With a
+client ``function_call`` at index 0 and an intercepted search at index 1, the
+result block for that search must reuse neither index.
+
+``block_cursor()`` now returns the first index past every index a pending or
+closed item occupies, keeping ``current_item_index`` as a one-behind floor so
+its old value survives when nothing else is claimed.
+``continuation_start_index`` applies the same floor without the one-behind
+adjustment, which is the same pair of offsets Anthropic's transformer resolves
+for itself. Both read one helper (``_highest_claimed_index``) instead of
+repeating the three-collection maximum.

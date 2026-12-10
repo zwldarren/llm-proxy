@@ -222,7 +222,7 @@ CHAT_SEARCH_DIALECTS: frozendict[str, ChatSearchDialect] = frozendict(
 #: reason instead of being downgraded to a function tool the caller cannot run.
 CHAT_SEARCH_UNSUPPORTED: frozendict[str, str] = frozendict(
     {
-        "deepseek": "DeepSeek only runs web_search on /responses",
+        "deepseek": "DeepSeek's chat wire has no web_search type, only deepseek_web_search",
         "minimax": "MiniMax exposes server tools on its Responses / Messages wires only",
         "mistral": (
             "Mistral documents web_search for the Agents / Conversations APIs only and "
@@ -256,6 +256,7 @@ CHAT_HOSTED_TYPES: frozendict[str, frozenset[str]] = frozendict(
         "moonshot": frozenset({"builtin_function"}),
         "kimi-code": frozenset({"builtin_function"}),
         "openrouter": frozenset({"openrouter:web_search"}),
+        "deepseek": frozenset({"deepseek_web_search", "deepseek_read_url"}),
     }
 )
 
@@ -273,7 +274,7 @@ RESPONSES_HOSTED_TYPES: frozendict[str, frozenset[str]] = frozendict(
     {
         "openai": frozenset(),
         "xai": frozenset({"x_search", "image_generation", "file_search", "code_interpreter"}),
-        "deepseek": frozenset(),
+        "deepseek": frozenset({"deepseek_web_search", "deepseek_read_url"}),
         "minimax": frozenset(),
         "nanogpt": frozenset(),
         "openrouter": frozenset({"openrouter:web_search"}),

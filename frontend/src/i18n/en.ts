@@ -1303,27 +1303,24 @@ export default {
     enableWebSearchDescription:
       "Enable web search tool interception for providers that don't natively support it.",
     searchProvider: "Search Provider",
-    searxng: {
-      name: "SearXNG",
-      url: "Instance URL",
-      urlPlaceholder: "http://localhost:8080",
-      apiKey: "API Key",
-      apiKeyPlaceholder: "Optional API key if required",
-      basicAuthUsername: "Basic Auth Username",
-      basicAuthUsernamePlaceholder: "Optional username",
-      basicAuthPassword: "Basic Auth Password",
-      basicAuthPasswordPlaceholder: "Optional password",
-      timeout: "Timeout (seconds)",
-      maxResults: "Max Results",
-    },
-    ollama: {
-      name: "Ollama",
-      apiKey: "API Key",
-      apiKeyPlaceholder: "Your Ollama API key",
-      baseUrl: "Base URL",
-      baseUrlPlaceholder: "https://ollama.com",
-      timeout: "Timeout (seconds)",
-      maxResults: "Max Results",
+    webSearchFields: {
+      api_key: { label: "API Key", placeholder: "Your API key" },
+      basic_auth_username: {
+        label: "Basic Auth Username",
+        placeholder: "Optional username",
+      },
+      basic_auth_password: {
+        label: "Basic Auth Password",
+        placeholder: "Optional password",
+      },
+      base_url: { label: "Base URL" },
+      max_results: { label: "Max Results" },
+      need_content: {
+        label: "Fetch Full Page Content",
+        help: "Return extracted page body instead of summary/snippet only.",
+      },
+      timeout: { label: "Timeout (seconds)" },
+      url: { label: "Instance URL", placeholder: "http://localhost:8080" },
     },
   },
 

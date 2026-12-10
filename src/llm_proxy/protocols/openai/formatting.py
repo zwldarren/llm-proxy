@@ -104,6 +104,9 @@ class OpenAIFormattingMixin:
             # internal ``context_length`` sentinel) are not in the OpenAI enum.
             finish_reason = to_openai_finish_reason(finish_reason)
 
+            if i == 0 and response.provider_info.get("server_tool_calls"):
+                message["server_tool_calls"] = response.provider_info["server_tool_calls"]
+
             choice_entry: dict[str, Any] = {
                 "index": i,
                 "message": message,
@@ -450,9 +453,10 @@ class OpenAIFormattingMixin:
                 audio = response.get_audio()
                 if audio:
                     message["audio"] = audio
-            extra_annotations = response.provider_info.get("annotations", [])
-            if extra_annotations:
-                collected_annotations = extra_annotations + collected_annotations
+            if not collected_annotations:
+                extra_annotations = response.provider_info.get("annotations", [])
+                if extra_annotations:
+                    collected_annotations = list(extra_annotations)
 
         if collected_annotations:
             message["annotations"] = collected_annotations

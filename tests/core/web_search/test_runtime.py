@@ -10,7 +10,12 @@ from unittest.mock import AsyncMock
 
 from fastapi import FastAPI
 
-from llm_proxy.config.types.web_search import OllamaConfig, SearXNGConfig, WebSearchConfig
+from llm_proxy.config.types.web_search import (
+    DeepSeekConfig,
+    OllamaConfig,
+    SearXNGConfig,
+    WebSearchConfig,
+)
 from llm_proxy.web_search.runtime import ensure_web_search_interceptor
 
 
@@ -27,6 +32,14 @@ def _ollama_config() -> WebSearchConfig:
         enabled=True,
         provider="ollama",
         ollama=OllamaConfig(api_key="test-key"),
+    )
+
+
+def _deepseek_config() -> WebSearchConfig:
+    return WebSearchConfig(
+        enabled=True,
+        provider="deepseek",
+        deepseek=DeepSeekConfig(api_key="test-key"),
     )
 
 
@@ -63,6 +76,21 @@ async def test_provider_switch_rebuilds_and_closes_previous():
     assert new is not None
     assert new is not old
     assert new._provider.name == "ollama"
+    old_provider.close.assert_awaited_once()
+
+
+async def test_provider_switch_to_deepseek_rebuilds():
+    app = FastAPI()
+    old = await ensure_web_search_interceptor(app, _ollama_config())
+    assert old is not None
+    old_provider = old._provider
+    old_provider.close = AsyncMock()
+
+    new = await ensure_web_search_interceptor(app, _deepseek_config())
+
+    assert new is not None
+    assert new is not old
+    assert new._provider.name == "deepseek"
     old_provider.close.assert_awaited_once()
 
 

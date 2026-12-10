@@ -227,14 +227,19 @@ DeepSeek serves three wire protocols from one host: Chat Completions
 (`https://api.deepseek.com/anthropic/v1/messages`), and OpenAI Responses
 (`https://api.deepseek.com/responses`).
 
-- Native web search: DeepSeek runs `web_search` server-side on the Responses endpoint
-  only, and only for `deepseek-v4-pro` (`deepseek-flash` ignores it). Declare
-  `{"type": "web_search"}` or `{"type": "web_search_2025_08_26"}` and enable
-  **Native web search** (`native_web_search: true`). Chat Completions has no
-  server-side web search; use proxy-side search there.
-- Anthropic endpoint: `server_tool_use` and `web_search_tool_result` blocks survive
-  replay, but DeepSeek's built-in tool list only includes `function`, so
-  `web_search_20250305` is not executed there.
+- Native web search: on `deepseek-v4-pro`, DeepSeek executes `{"type": "web_search"}`
+  or `{"type": "web_search_2025_08_26"}` server-side on the Responses endpoint when
+  **Native web search** (`native_web_search: true`) is enabled. On `deepseek-flash`
+  (V4.1), DeepSeek exposes `deepseek_web_search` and `deepseek_read_url` across Chat
+  Completions, Responses, and Anthropic Messages (all forwarded when declared);
+  Chat Completions returns `annotations` (`url_citation`) and `server_tool_calls`.
+  Generic `web_search` without a dialect falls back to proxy-side search on Chat
+  Completions.
+- Anthropic endpoint: `server_tool_use`, `web_search_tool_result`, and
+  `web_fetch_tool_result` blocks survive replay. Declare `{"type": "deepseek_web_search",
+  "name": "deepseek_web_search"}` and `{"type": "deepseek_read_url", "name": "deepseek_read_url"}`
+  for DeepSeek's native web tools; `web_search_20250305` is not executed natively by
+  DeepSeek.
 - Stateless Responses: DeepSeek has no `previous_response_id`. The proxy materializes
   stored turns into `input` items and falls back to Chat Completions translation for
   that turn, so materialized continuations cannot use server-side `web_search`.
@@ -330,7 +335,7 @@ family-override row above).
 Two systems can answer a `web_search` tool, and one runs per request:
 
 - Proxy-side (default): with a search provider configured under **Settings → General
-  → Web search** (SearXNG or Ollama), the proxy rewrites the hosted tool into a
+  → Web search** (SearXNG, Ollama, or DeepSeek), the proxy rewrites the hosted tool into a
   function tool, executes the searches itself, and injects the results. This works
   for every provider, including Chat-Completions-only upstreams.
 - Native (per provider): enable **Use Native Web Search** on the provider to let the
@@ -353,7 +358,7 @@ Responses.
 | `openai` | Responses `web_search`; Chat `web_search_options` (search models) | any client protocol (translated) |
 | `anthropic` | `web_search_20260318` / `20260209` / `20250305` server tool | Messages (verbatim), Chat `web_search_options`, or any client declaring `web_search` |
 | `gemini` | `google_search` grounding (`url_context` / `google_maps` are separate tools) | any client protocol |
-| `deepseek` | Responses `web_search` (only `deepseek-v4-pro`; see above) | Responses (verbatim) |
+| `deepseek` | Responses `web_search` (`deepseek-v4-pro`); `deepseek_web_search` / `deepseek_read_url` across Chat, Responses, and Messages (`deepseek-flash`) | Responses (verbatim); Chat and Messages when declared as `deepseek_web_search` / `deepseek_read_url` |
 | `xai` | Responses `web_search` (`filters.allowed_domains` / `filters.excluded_domains`) and `x_search` | Responses (verbatim) |
 | `qwen`, `qwen-intl` | Responses `web_search` / `web_extractor`; Chat `enable_search` + `search_options`; Anthropic server tool | Responses and Anthropic (verbatim), Chat if the client sends `enable_search` |
 | `openrouter` | server tool `openrouter:web_search` (`parameters.*`); Responses hoists plain `web_search` into it | Responses and Messages (verbatim), Chat if the client sends the server-tool type or legacy `plugins: [{"id": "web"}]` |
@@ -383,6 +388,7 @@ are dropped with a warning everywhere else:
 | `computer_use`, `file_search` (Gemini) | Gemini (`computer_use` defaults to `ENVIRONMENT_BROWSER`; `file_search` requires `fileSearchStoreNames`) | yes |
 | `x_search` (+ `allowed_x_handles`, date range, image/video flags) | xAI Responses (verbatim) | yes |
 | `web_extractor` | Qwen Responses (verbatim; requires `web_search` alongside) | yes |
+| `deepseek_web_search`, `deepseek_read_url` | DeepSeek Chat Completions, Responses, and Messages (verbatim) | yes |
 | `retrieval` (`knowledge_id`) | Z.ai / BigModel Chat Completions | yes |
 | `$web_search` (`type: "builtin_function"`) | Kimi Chat Completions (deprecated upstream, retires 2026-10-20) | yes |
 | `file_search` (OpenAI, `vector_store_ids`) | native Responses wires that support it | yes |

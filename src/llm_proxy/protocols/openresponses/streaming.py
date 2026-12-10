@@ -406,15 +406,21 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
                 self.state.pending_items[idx] = dict(item)
                 self.state.closed_items.add(idx)
 
-    def block_cursor(self) -> int:
-        """Absolute output-item cursor.
+    def _highest_claimed_index(self) -> int:
+        """Highest output index a pending or closed item already occupies, or ``-1``.
 
-        Unlike Anthropic's next-free-index cursor, ``current_item_index`` rests on the last
-        emitted item."""
-        return self.state.current_item_index
+        A continuation hop adopts the previous turn's unclosed ``web_search_call``
+        items under their original indices, so a cursor built from
+        ``current_item_index`` alone lands on an item the client already saw.
+        """
+        return max([*self.state.pending_items.keys(), *self.state.closed_items], default=-1)
+
+    def block_cursor(self) -> int:
+        """First collision-free output-item index for streamed web search results."""
+        return max(self.state.current_item_index - 1, self._highest_claimed_index()) + 1
 
     def continuation_start_index(self, result_count: int, fallback: int) -> int:
-        return self.state.current_item_index + 1
+        return max(self.state.current_item_index, self._highest_claimed_index()) + 1
 
     def _has_pending_web_search_continuation(self) -> bool:
         """Whether an intercepted web search continuation follows this finish.
@@ -995,6 +1001,7 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
         self.state.pending_items[index] = {
             "id": item_id,
             "type": "web_search_call",
+            "status": status,
             "action": action,
         }
 

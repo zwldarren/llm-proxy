@@ -1,13 +1,16 @@
 """Abstract web search provider interface."""
 
+import asyncio
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx2
 
 from llm_proxy.core.exceptions import WebSearchError
+from llm_proxy.http.client import AsyncSession, HTTPClient
 from llm_proxy.observability.logger import get_logger
 
 logger = get_logger(__name__)
@@ -49,7 +52,7 @@ class WebSearchToolConfig:
 
 
 class WebSearchProvider(ABC):
-    """Abstract base for web search providers (SearXNG, Ollama)."""
+    """Abstract base for web search providers"""
 
     #: Wire name recorded on search logs and diagnostics. Every concrete
     #: provider must override it: the ``unknown`` default would make a failed
@@ -75,6 +78,101 @@ class WebSearchProvider(ABC):
         pass
 
 
+class HttpWebSearchProvider(WebSearchProvider):
+    """Shared lazy ``HTTPClient`` lifecycle for HTTP-backed search providers."""
+
+    def __init__(self) -> None:
+        self._http_client: HTTPClient | None = None
+        self._client: AsyncSession | None = None
+        self._client_lock = asyncio.Lock()
+
+    async def _ensure_client(self) -> AsyncSession:
+        """The pooled client, entered once under ``_client_lock``.
+
+        Two concurrent searches on a fresh provider must not both build a
+        client; the lock covers the ``__aenter__`` await, not just the check.
+        """
+        if self._client is not None:
+            return self._client
+        async with self._client_lock:
+            if self._client is not None:
+                return self._client
+            self._http_client = HTTPClient()
+            await self._http_client.__aenter__()
+            self._client = self._http_client.client
+            return self._client
+
+    async def close(self) -> None:
+        if self._http_client is not None:
+            await self._http_client.__aexit__(None, None, None)
+            self._http_client = None
+            self._client = None
+
+
+def extract_domain(url: str) -> str:
+    """Lowercase host of ``url`` without ``www.``; empty on a parse failure."""
+    try:
+        parsed = urlparse(url)
+        domain = parsed.netloc or parsed.path
+        if domain.startswith("www."):
+            domain = domain[4:]
+        return domain.lower()
+    except Exception as e:
+        logger.debug(f"Failed to extract domain from URL '{url}': {e}")
+        return ""
+
+
+def domain_filters_from_config(
+    config: WebSearchToolConfig | None,
+) -> tuple[set[str] | None, set[str] | None]:
+    """Normalize ``allowed_domains`` and ``blocked_domains`` from tool config."""
+    if config is None:
+        return None, None
+    allowed = {d.lower() for d in config.allowed_domains} if config.allowed_domains else None
+    blocked = {d.lower() for d in config.blocked_domains} if config.blocked_domains else None
+    return allowed, blocked
+
+
+def is_url_allowed(
+    url: str,
+    allowed_domains: set[str] | None,
+    blocked_domains: set[str] | None,
+) -> bool:
+    """Whether ``url`` passes optional ``allowed_domains`` / ``blocked_domains`` filters."""
+    if not url or (not allowed_domains and not blocked_domains):
+        return True
+    domain = extract_domain(url)
+    if blocked_domains and domain in blocked_domains:
+        return False
+    return not (allowed_domains and domain not in allowed_domains)
+
+
+#: HTTP status a search provider's failure maps to, as the Anthropic wire's
+#: ``web_search_tool_result_error`` codes. One table for every provider: the
+#: codes are protocol vocabulary, not provider vocabulary, so a provider that
+#: invents its own mapping drifts from the others and from the wire (ADR-0007).
+_SEARCH_HTTP_ERROR_CODES: frozendict[int, str] = frozendict(
+    {
+        400: "invalid_input",
+        # 413 is the same caller mistake on a wire that sizes the body itself.
+        413: "invalid_input",
+        # A 401 is a bad key, including the one on the reverse proxy in front of a
+        # self-hosted instance: reporting it as ``unavailable`` hides the fix.
+        401: "invalid_api_key",
+        429: "too_many_requests",
+    }
+)
+
+
+def search_http_error_code(status_code: int) -> str:
+    """Wire error code for a failed provider HTTP status.
+
+    408 and 504 stay ``unavailable``: they are timeouts to retry, not a rate
+    limit to back off from.
+    """
+    return _SEARCH_HTTP_ERROR_CODES.get(status_code, "unavailable")
+
+
 def translate_web_search_error(
     exc: Exception,
     *,
@@ -88,7 +186,8 @@ def translate_web_search_error(
 
     Shared by provider implementations so HTTP status, timeout and unexpected
     failures log and shape errors consistently. ``map_http_error`` is the
-    provider's status-code to error-code mapping.
+    status-code to error-code mapping; every provider passes
+    ``search_http_error_code`` so the codes cannot drift apart.
     """
     if isinstance(exc, httpx2.HTTPStatusError):
         status_code = exc.response.status_code if exc.response is not None else 500
