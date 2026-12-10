@@ -1,15 +1,15 @@
 """LangSmith tracing handler: the lifecycle adapter for its OTLP exporter.
 
-LangSmith accepts traces over OTLP/HTTP at ``https://api.smith.langchain.com/otel/v1/traces``
-(regional hosts and self-hosted deployments differ only in the host). It is
-therefore the OpenTelemetry handler with a fixed transport and LangSmith's
-credential headers, not a second SDK and not a second export path: the exporter
-switches on :attr:`backend` to add the run-correlation attributes LangSmith's
-ingest reads (see ``llm_proxy.observability.sinks.otlp``).
+LangSmith accepts traces over OTLP/HTTP at
+``https://api.smith.langchain.com/otel/v1/traces``, so this is the OpenTelemetry
+handler with a fixed transport and LangSmith's credential headers, not a second SDK
+and not a second export path: the exporter switches on :attr:`backend` to add the
+run-correlation attributes LangSmith's ingest reads (see
+``observability/sinks/otlp.py``, ADR-0044).
 
 The API key is a credential: it never appears in an API response (``api_key`` is
-masked by ``api.schemas.tracing``), and it is only sent as the ``x-api-key``
-header of the export request.
+masked by ``api.schemas.tracing``) and is only sent as the export request's
+``x-api-key`` header.
 """
 
 from typing import TYPE_CHECKING, Any
@@ -135,11 +135,6 @@ class LangsmithTracingHandler(OtlpTracingHandler):
         settings: dict[str, Any],
         config_manager: DatabaseConfigManager | None = None,
     ) -> LangsmithTracingHandler:
-        """Create a LangSmith handler from configuration.
-
-        Raises:
-            ValueError: If ``api_key`` is missing or a setting is invalid
-        """
         api_key = settings.get("api_key")
         if not isinstance(api_key, str) or not api_key:
             raise ValueError("LangSmith handler requires a non-empty string 'api_key' in settings")

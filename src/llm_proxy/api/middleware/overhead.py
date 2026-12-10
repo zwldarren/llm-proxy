@@ -1,13 +1,10 @@
 """Pure-ASGI middleware that reports proxy overhead via a response header.
 
-``x-llm-proxy-overhead-duration-ms`` = wall time from request entry until the
-response starts, minus the time spent waiting on upstream provider calls
-(full body for non-streaming requests, time-to-headers for streaming ones).
-This mirrors LiteLLM's ``x-litellm-overhead-duration-ms`` so gateway overhead
-can be measured separately from end-to-end latency during load tests.
-
-Implemented as plain ASGI (not BaseHTTPMiddleware) to stay off the streaming
-re-pump path: it only touches the ``http.response.start`` message.
+``x-llm-proxy-overhead-duration-ms`` = wall time from request entry until the response
+starts, minus the time spent waiting on upstream provider calls (full body for
+non-streaming requests, time-to-headers for streaming ones). It mirrors LiteLLM's
+``x-litellm-overhead-duration-ms`` so gateway overhead can be measured separately from
+end-to-end latency. Plain ASGI, so it stays off the streaming re-pump path.
 """
 
 import time

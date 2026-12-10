@@ -1,19 +1,11 @@
 """Kimi Code provider adapter — Moonshot's coding subscription.
 
-Kimi Code (www.kimi.com/code/docs) is the subscription tier of Moonshot's
-Kimi models (included with Kimi Membership). It serves two wire protocols:
-
-- Chat Completions: ``https://api.kimi.com/coding/v1/chat/completions``
-  (translated default)
-- Anthropic Messages: ``https://api.kimi.com/coding/v1/messages``
-  (base URL ``https://api.kimi.com/coding/``; the Anthropic SDK's
-  ``x-api-key`` header is documented, so ``_build_headers`` sends both
-  ``x-api-key`` and ``Authorization: Bearer``)
-
-Kimi Code exposes **no** OpenAI Responses endpoint — the official docs route
-Codex through a local protocol-translating router (CC Switch) — so no
-Responses passthrough is declared. Pay-as-you-go Moonshot keys should use the
-``moonshot`` provider type instead.
+Kimi Code is the subscription tier of Moonshot's Kimi models (included with Kimi
+Membership). It serves Chat Completions at ``https://api.kimi.com/coding/v1`` and
+native Anthropic Messages; ``_build_headers`` sends both ``x-api-key`` and
+``Authorization: Bearer`` because the Anthropic SDK documents the former. There is
+no OpenAI Responses endpoint, so no Responses passthrough is declared.
+Pay-as-you-go Moonshot keys belong to the ``moonshot`` provider type.
 """
 
 from llm_proxy.core.adapter import register_adapter
@@ -34,9 +26,8 @@ class KimiCodeAdapter(NativePassthroughChatBase):
 
     native_protocols = frozenset({"anthropic"})
 
-    #: The Anthropic Messages endpoint hangs off the same root as the chat
-    #: base (``https://api.kimi.com/coding/v1/messages``), so it derives as
-    #: ``{base_url}/messages`` and follows relay base_url overrides.
+    #: The Messages endpoint hangs off the same root as the chat base, so it derives
+    #: as ``{base_url}/messages`` and follows relay base_url overrides.
     ANTHROPIC_MESSAGES_PATH = "/messages"
 
     def _build_headers(

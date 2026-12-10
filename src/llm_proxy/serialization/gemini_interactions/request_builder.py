@@ -1,30 +1,11 @@
 """Request builder for the Gemini Interactions API serializer.
 
-Builds Interactions ``interactions.create`` bodies from InternalRequest:
-
-- ``input`` — stateless Step-array replay of the conversation (see
-  ``conversation.py``).
-- ``generation_config`` — snake_case config (``max_output_tokens``,
-  ``thinking_level``, ``speech_config`` array, ``tool_choice`` …).
-- ``response_format`` — top-level polymorphic output format (text/image/audio).
-- ``tools`` — typed tool objects (``{"type": "function", …}``,
-  ``{"type": "google_search"}`` …).
-- ``store`` — defaults to ``false`` (privacy-friendly stateless mode);
-  overridable via ``request.extra``. ``background`` and
-  ``previous_interaction_id`` force it back to ``true`` because the API
-  disables both in stateless mode.
-- Extra passthrough is a whitelist (``store``, ``previous_interaction_id``,
-  ``background``, ``labels``, ``service_tier``, ``continuation_token``,
-  ``webhook_config``) instead of the legacy open merge.
-
-Parameters the Interactions API does not support are warn-and-dropped (the
-``_warn_unsupported_*`` pattern): cached_content, top_k,
-frequency_penalty, presence_penalty, candidateCount (n>1),
-``mediaResolution`` (resolution is a per-content field here, not a
-``generation_config`` one).
-``safety_settings`` IS supported (``SafetySetting`` with a lowercase
-``HarmCategory`` and ``threshold``); the legacy generateContent vocabulary is
-mapped onto it, and unsupported categories are dropped with a warning.
+Builds ``interactions.create`` bodies: a stateless Step-array ``input``,
+snake_case ``generation_config``, the top-level polymorphic ``response_format``,
+typed ``tools``, and ``store=false`` by default (``previous_interaction_id`` and
+``background`` force storage back on). Extra passthrough is a whitelist, not an
+open merge. Unsupported parameters are warn-and-dropped; ``safety_settings`` is
+supported with the legacy vocabulary mapped onto the snake_case one.
 """
 
 import logging
@@ -57,11 +38,9 @@ from llm_proxy.serialization.hosted_tools import INTERACTIONS_HOSTED_TYPES
 
 logger = logging.getLogger(__name__)
 
-# Extra keys that map onto Interactions top-level fields (whitelist). Anything
-# else in request.extra is silently ignored for this variant — Interactions
-# rejects unknown top-level fields, unlike generateContent. The adapter's
-# generic body-merge path (speech/image) applies the same whitelist through
-# ``GeminiInteractionsProviderSerializer.filter_extra_for_body``.
+# Extra keys that map onto Interactions top-level fields. Anything else is
+# silently ignored: Interactions rejects unknown top-level fields, unlike
+# generateContent. The adapter's generic body merge applies the same whitelist.
 EXTRA_ALLOWED_KEYS = frozenset(
     {
         "store",
@@ -89,16 +68,15 @@ _SERVICE_TIER_MAP: frozendict[str, str | None] = frozendict(
     }
 )
 
-# generateContent-only parameters the Interactions API does not support.
-# Warnings are logged and the values ignored (need them -> stay on the
-# default variant).
+# generateContent-only parameters this dialect does not support: warned about
+# and ignored (need them -> stay on the default variant).
 _UNSUPPORTED_COMMON_PARAMS = ("frequency_penalty", "presence_penalty")
 _UNSUPPORTED_GEMINI_PARAMS = ("top_k", "candidate_count")
 
-#: ``generateContent`` ``generationConfig`` keys → the Interactions dialect's
-#: snake_case ``generation_config`` keys. Operators write the escape hatch in the
-#: dialect they know (usually the native camelCase one), and Interactions rejects
-#: unknown fields, so known keys are renamed and unknown ones dropped.
+#: ``generateContent`` ``generationConfig`` keys → the snake_case
+#: ``generation_config`` keys. Operators write the escape hatch in whichever
+#: dialect they know, and unknown fields are rejected, so keys are renamed and
+#: the rest dropped.
 _GENERATION_CONFIG_KEY_MAP: frozendict[str, str] = frozendict(
     {
         "maxOutputTokens": "max_output_tokens",
@@ -115,14 +93,12 @@ _GENERATION_CONFIG_KEY_MAP: frozendict[str, str] = frozendict(
         "thinking_summaries": "thinking_summaries",
         "speechConfig": "speech_config",
         "speech_config": "speech_config",
-        # The API reference names the field ``structured_speech_config`` while
-        # the speech guide and the SDKs spell it ``speech_config``; accept both
-        # so an operator copying either page lands on the same field.
+        # The reference names it ``structured_speech_config`` while the speech
+        # guide and SDKs say ``speech_config``; both land on the same field.
         "structuredSpeechConfig": "speech_config",
         "structured_speech_config": "speech_config",
-        # ``mediaResolution`` has no ``generation_config`` counterpart in this
-        # dialect (resolution is a per-content ``image/video/document.resolution``
-        # field); leaving it out drops it with the unknown-key warning.
+        # ``mediaResolution`` has no ``generation_config`` counterpart here
+        # (resolution is per content), so it drops with the unknown-key warning.
         "tool_choice": "tool_choice",
     }
 )
@@ -131,9 +107,8 @@ _GENERATION_CONFIG_KEY_MAP: frozendict[str, str] = frozendict(
 def normalize_generation_config(raw: dict[str, Any]) -> dict[str, Any]:
     """Rename an escape-hatch ``generationConfig`` onto the Interactions keys.
 
-    ``includeThoughts`` is folded into ``thinking_summaries`` (``auto`` / ``none``)
-    because the Interactions dialect expresses it as a summary mode instead of a
-    boolean. Unknown keys are dropped rather than sent (the API would 400).
+    ``includeThoughts`` folds into ``thinking_summaries`` (``auto``/``none``), the
+    dialect's summary mode; unknown keys are dropped rather than sent.
     """
     normalized: dict[str, Any] = {}
     dropped: list[str] = []
@@ -168,9 +143,8 @@ _SAFETY_CATEGORY_MAP: frozendict[str, str] = frozendict(
     }
 )
 
-#: generateContent ``HarmBlockThreshold`` → Interactions threshold.
-#: ``BLOCK_NONE`` has no direct equivalent; it becomes ``off`` (allow all),
-#: which is what the legacy value meant.
+#: generateContent ``HarmBlockThreshold`` → Interactions threshold. ``BLOCK_NONE``
+#: becomes ``off`` (allow all), which is what the legacy value meant.
 _SAFETY_THRESHOLD_MAP: frozendict[str, str] = frozendict(
     {
         "BLOCK_LOW_AND_ABOVE": "block_low_and_above",
@@ -185,10 +159,8 @@ _SAFETY_THRESHOLD_MAP: frozendict[str, str] = frozendict(
 def convert_safety_settings(raw: list[dict[str, Any]]) -> list[dict[str, str]]:
     """Map legacy generateContent safety settings onto the Interactions shape.
 
-    Entries whose category or threshold has no Interactions counterpart are
-    dropped (with one warning) instead of failing the whole request; entries
-    already written in the Interactions vocabulary pass through. Unknown
-    categories never reach the wire because the API rejects them.
+    Entries with no counterpart are dropped with one warning instead of failing
+    the request; entries already in the Interactions vocabulary pass through.
     """
     converted: list[dict[str, str]] = []
     dropped: list[str] = []
@@ -229,35 +201,27 @@ _CIRCULATION_TOOL_TYPES: frozenset[str] = frozenset(
 
 
 def _uses_tool_circulation(tools: list[dict[str, Any]]) -> bool:
-    """Whether the tool set combines a built-in tool with a custom function."""
     has_function = any(tool.get("type") == "function" for tool in tools)
     has_builtin = any(tool.get("type") in _CIRCULATION_TOOL_TYPES for tool in tools)
     return has_function and has_builtin
 
 
 class GeminiInteractionsRequestBuilderMixin:
-    """Build Interactions API request bodies from InternalRequest."""
-
     def filter_extra_for_body(self, extra: dict[str, Any]) -> dict[str, Any]:
-        """Return the subset of ``request.extra`` allowed on an Interactions body.
+        """The subset of ``request.extra`` allowed on an Interactions body.
 
-        The Interactions API rejects unknown top-level fields, so the
-        whitelist applies on every body path, including the adapter's
-        generic extra merge for speech/image bodies.
+        The API rejects unknown top-level fields, so the whitelist applies on
+        every body path, including the adapter's speech/image merge.
         """
         return {k: v for k, v in extra.items() if k in EXTRA_ALLOWED_KEYS}
 
     @staticmethod
     def _is_gemini_image_model(model: str | None) -> bool:
-        """Check if the model name indicates a Gemini image generation model.
-
-        Delegates to the legacy dialect's check (dialect-independent).
-        """
+        """Whether *model* is a Gemini image model (dialect-independent check)."""
         return model is not None and GeminiRequestBuilderMixin._is_gemini_image_model(model)
 
     @staticmethod
     def _wants_openai_audio(params: Any) -> bool:
-        """Whether the request asks for audio output via OpenAI modalities."""
         openai_params = params.openai
         return bool(
             openai_params
@@ -297,9 +261,9 @@ class GeminiInteractionsRequestBuilderMixin:
         if body.get("tools"):
             tool_choice = self._build_tool_choice(request)
             if _uses_tool_circulation(body["tools"]) and tool_choice in (None, "auto"):
-                # Built-in + custom tools combined enable tool context
-                # circulation, whose documented default is ``validated``;
-                # ``auto`` is not supported in that mode.
+                # Built-in plus custom tools enable tool context circulation,
+                # whose documented default is ``validated``; ``auto`` is not
+                # supported in that mode.
                 tool_choice = "validated"
             if tool_choice is not None:
                 gen_config = dict(body.get("generation_config") or {})
@@ -328,18 +292,15 @@ class GeminiInteractionsRequestBuilderMixin:
             if value is not None and key != "store":
                 body[key] = value
 
-        # safety_settings: supported by the Interactions API with the
-        # lowercase ``HarmCategory`` vocabulary; map the legacy shape.
+        # safety_settings uses the lowercase ``HarmCategory`` vocabulary here.
         gemini = request.params.gemini
         if gemini is not None and gemini.safety_settings:
             safety_settings = convert_safety_settings(gemini.safety_settings)
             if safety_settings:
                 body["safety_settings"] = safety_settings
 
-        # Warn-and-drop for generateContent-only parameters.
         self._warn_unsupported_params(request)
 
-        # service_tier: OpenAI "auto"|"default" map to standard/omitted.
         openai_params = request.params.openai
         if openai_params is not None and openai_params.service_tier is not None:
             tier = openai_params.service_tier.lower()
@@ -361,7 +322,6 @@ class GeminiInteractionsRequestBuilderMixin:
 
     @staticmethod
     def _warn_unsupported_params(request: InternalRequest) -> None:
-        """Log warnings for parameters the Interactions API cannot honor."""
         params = request.params
         unsupported = [
             field
@@ -394,7 +354,6 @@ class GeminiInteractionsRequestBuilderMixin:
         model: str | None = None,
         model_family_overrides: Mapping[str, str] | None = None,
     ) -> dict[str, Any] | None:
-        """Build the snake_case ``generation_config`` dict."""
         params = request.params
         effective_model = model or request.model
         config: dict[str, Any] = {}
@@ -423,10 +382,9 @@ class GeminiInteractionsRequestBuilderMixin:
         if params.gemini is not None and params.gemini.generation_config:
             config.update(normalize_generation_config(params.gemini.generation_config))
 
-        # Speech handling (TTS). The Interactions API takes
-        # ``speech_config`` as an ARRAY of {language, speaker, voice}
-        # objects (single- or multi-speaker), unlike generateContent's
-        # nested voiceConfig form.
+        # TTS: this API takes ``speech_config`` as an array of
+        # {language, speaker, voice} objects (single- or multi-speaker), unlike
+        # generateContent's nested voiceConfig form.
         tts_model = is_gemini_tts_model(effective_model)
 
         if (tts_model or self._wants_openai_audio(params)) and "speech_config" not in config:
@@ -442,10 +400,9 @@ class GeminiInteractionsRequestBuilderMixin:
     ) -> dict[str, Any] | list[dict[str, Any]] | None:
         """Build the top-level polymorphic ``response_format``.
 
-        - JSON output → ``{"type": "text", "mime_type": "application/json",
-          "schema": …}`` (standard JSON Schema, passed through untouched).
-        - TTS / OpenAI audio modalities → ``{"type": "audio"}``.
-        - Image models → ``{"type": "image"}``.
+        JSON output becomes ``{"type": "text", "mime_type": "application/json"}``
+        with the plain schema, TTS and OpenAI audio modalities ``{"type":
+        "audio"}``, and image models ``{"type": "image"}``.
         """
         params = request.params
         effective_model = model or request.model
@@ -459,8 +416,8 @@ class GeminiInteractionsRequestBuilderMixin:
                     and params.response_format.json_schema
                 ):
                     # Protocol serializers store the full OpenAI wrapper
-                    # {name, description, schema, strict}; Interactions wants
-                    # the plain JSON Schema.
+                    # {name, description, schema, strict}; this wants the plain
+                    # JSON Schema.
                     schema = unwrap_json_schema_wrapper(params.response_format.json_schema)
                 elif params.gemini is not None and params.gemini.response_schema is not None:
                     schema = params.gemini.response_schema
@@ -492,11 +449,10 @@ class GeminiInteractionsRequestBuilderMixin:
     def _render_hosted_tool_entry(
         self, hosted_type: str, tool: HostedTool
     ) -> dict[str, Any] | None:
-        """Render one Interactions built-in tool entry, or None when unusable.
+        """Render one Interactions built-in tool entry, or ``None`` when unusable.
 
-        Most entries are a bare ``{"type": …}``; ``file_search`` is rejected
-        without store names (the legacy dialect drops it too), and
-        ``computer_use`` takes a lowercase ``environment`` in this dialect.
+        Most are a bare ``{"type": …}``; ``file_search`` is rejected without store
+        names, and ``computer_use`` takes a lowercase ``environment`` here.
         """
         params = tool.params if isinstance(tool.params, dict) else {}
         if hosted_type == "file_search":
@@ -545,7 +501,6 @@ class GeminiInteractionsRequestBuilderMixin:
     def _convert_tools_to_interactions(
         self, tools: list[ToolDefinition]
     ) -> list[dict[str, Any]] | None:
-        """Convert tools into Interactions typed tool objects."""
         result: list[dict[str, Any]] = []
         has_google_search = False
         google_search_types: list[str] | None = None
@@ -592,9 +547,9 @@ class GeminiInteractionsRequestBuilderMixin:
             elif isinstance(tool, (WebSearchTool, OpenAIWebSearchTool)):
                 has_google_search = True
             elif isinstance(tool, HostedTool):
-                # The Interactions wire spells every built-in as a typed tool;
-                # host-side types without an Interactions equivalent stay out of
-                # the body instead of reaching the upstream as unknown fields.
+                # Every built-in is a typed tool here; types without an equivalent
+                # stay out of the body instead of reaching the upstream as unknown
+                # fields.
                 hosted_type = INTERACTIONS_HOSTED_TYPES.get(tool.type)
                 if hosted_type == "google_search":
                     has_google_search = True
@@ -647,7 +602,6 @@ class GeminiInteractionsRequestBuilderMixin:
         return result or None
 
     def _build_tool_choice(self, request: InternalRequest) -> Any:
-        """Build ``generation_config.tool_choice`` from request.tool_choice."""
         tool_choice = request.tool_choice
         if tool_choice is None:
             return None

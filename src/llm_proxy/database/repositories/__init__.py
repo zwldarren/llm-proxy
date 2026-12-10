@@ -1,8 +1,3 @@
-"""Database repository modules.
-
-This package contains per-entity repository modules for database operations.
-"""
-
 from llm_proxy.database.repositories.api_keys import ApiKeyRepository
 from llm_proxy.database.repositories.base import BaseRepository
 from llm_proxy.database.repositories.config import ConfigRepository

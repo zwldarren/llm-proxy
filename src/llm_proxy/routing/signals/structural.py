@@ -1,8 +1,7 @@
-"""Signal B: structural text classifier (wraps v1's ScriptAgnosticClassifier).
+"""Signal B: structural text classifier wrapping ``ScriptAgnosticClassifier``.
 
-Classifies the last user message using structural features, Unicode block
-proportions, and character n-grams. Maps v1's 3-tier output to v2's 4-tier
-system using the complexity score for mid_high distinction.
+Classifies the last user message from structural features, Unicode block
+proportions and character n-grams; maps 3 tiers to 4 via the complexity score.
 """
 
 from typing import Any
@@ -56,8 +55,7 @@ def _normalize_content(content: Any) -> str:
                 elif part_type == "input_text":
                     parts.append(part.get("text", ""))
                 elif part_type == "tool_result":
-                    # Anthropic tool_result: {'type': 'tool_result', 'content': ...}
-                    # OpenAI function_call_output: {'type': 'function_call_output', 'output': ...}
+                    # Anthropic tool_result / OpenAI function_call_output shapes
                     result_content = part.get("content", "")
                     if isinstance(result_content, str):
                         parts.append(result_content)
@@ -72,15 +70,13 @@ def _normalize_content(content: Any) -> str:
             elif isinstance(part, str):
                 parts.append(part)
         result = " ".join(parts)
-        # If we have multimodal content but no text, add a marker so signals
-        # don't treat this as empty text (which would cause them to abstain)
+        # Multimodal content with no text: add a marker so signals do not abstain
         if not result and has_multimodal:
             return "[multimodal_content]"
         return result
     # Single dataclass object with a text attribute (e.g. TextBlock)
     if not isinstance(content, (dict, str)) and hasattr(content, "text"):
         return str(getattr(content, "text", ""))
-    # Handle dict with type field
     if isinstance(content, dict):
         content_type = content.get("type")
         if content_type == "text":
@@ -88,7 +84,6 @@ def _normalize_content(content: Any) -> str:
         if content_type in {"input_text", "input_image", "image", "image_url"}:
             return content.get("text", "") or content.get("image_url", "") or ""
         if content_type == "tool_result":
-            # Anthropic tool_result format
             result_content = content.get("content", "")
             if isinstance(result_content, str):
                 return result_content

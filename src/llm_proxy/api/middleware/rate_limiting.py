@@ -30,19 +30,15 @@ from llm_proxy.services import runtime_services
 def _window_key(bucket: str | None, identifier: str) -> str:
     """Compose the limiter's window key: one counter per (bucket, identifier).
 
-    A bare identifier makes every bucket share one counter, which is exactly how
-    a dashboard quietly locks out its own operator: 10 polls of the 10/minute
-    ``auth.setup_status`` bucket consume the whole 5/minute ``auth.login`` budget
-    for that IP, so the login attempt is refused before the credentials are even
-    checked. An unbucketed key is still honoured for callers that deliberately
-    want one shared window.
+    A bare identifier makes every bucket share one counter, which is how a dashboard
+    quietly locks out its own operator: 10 polls of the 10/minute ``auth.setup_status``
+    bucket consume the whole 5/minute ``auth.login`` budget for that IP. An unbucketed key
+    is still honoured for callers that deliberately want one shared window.
     """
     return identifier if bucket is None else f"{bucket}:{identifier}"
 
 
 class CustomRateLimitExceeded(RateLimitExceeded):
-    """Custom rate limit exception with additional attributes."""
-
     def __init__(self, limit_obj: Any, retry_after: int | None = None, detail: str | None = None):
         super().__init__(limit_obj)
         self.retry_after = retry_after
@@ -56,29 +52,26 @@ logger = get_logger(__name__)
 def _decode_script_element(value: Any) -> str:
     """Normalise a Lua script return element to ``str``.
 
-    ``decode_responses`` is not set on the shared connection pool, so redis-py
-    returns ``bytes`` for every bulk string; the script returns all elements
-    as strings (never Lua numbers, which Redis truncates to integers) so this
-    helper only ever has to handle ``bytes`` and ``int``.
+    ``decode_responses`` is not set on the shared connection pool, so redis-py returns
+    ``bytes`` for every bulk string. The script returns all elements as strings, never Lua
+    numbers (which Redis truncates to integers).
     """
     if isinstance(value, bytes):
         return value.decode()
     return str(value)
 
 
-#: How often the in-memory backend sweeps expired identifiers out of its
-#: window dict. Matches the lockout managers' cadence: cheap enough to run
-#: inside a request, rare enough that the sweep is not a hot path.
+#: How often the in-memory backend sweeps expired identifiers out of its window dict.
+#: Matches the lockout managers' cadence: cheap enough to run inside a request.
 _WINDOW_CLEANUP_INTERVAL_SECONDS = LOCKOUT_CLEANUP_INTERVAL_SECONDS
 
 
 def limiter_status() -> dict[str, Any]:
     """Describe the live rate-limiting posture for operators and health probes.
 
-    Answers the question a configured limit cannot: whether that limit is
-    enforced once per deployment or once per process. ``disabled`` reports the
-    ``rate_limit_disabled`` switch so a deployment that shipped without
-    throttling says so out loud instead of looking configured.
+    Answers the question a configured limit cannot: whether that limit is enforced once per
+    deployment or once per process. ``disabled`` reports the ``rate_limit_disabled`` switch
+    so a deployment that shipped without throttling says so out loud.
     """
     from llm_proxy.api.middleware.security import get_security_params
 
@@ -94,9 +87,9 @@ def limiter_status() -> dict[str, Any]:
 def resolve_rate_limit_value(request: Request, bucket: str) -> str:
     """Resolve the effective "N/period" value for a rate-limit bucket.
 
-    Reads UI-managed overrides from the config manager's cached ProxyConfig
-    (server_config ``rate_limits`` key); falls back to the bucket's code
-    default when no override exists or the override is invalid.
+    Reads UI-managed overrides from the config manager's cached ProxyConfig (server_config
+    ``rate_limits``); falls back to the bucket's code default when there is none or it is
+    invalid.
     """
     from llm_proxy.config.types import ProxyConfig
 
@@ -121,33 +114,22 @@ def resolve_rate_limit_value(request: Request, bucket: str) -> str:
 
 
 class RedisRateLimiter:
-    """Redis-based sliding window rate limiter.
+    """Redis-based sliding-window rate limiter over sorted sets.
 
-    Uses Redis sorted sets to implement sliding window rate limiting.
-
-    Algorithm (atomic — the whole check-and-record runs as one Lua script,
-    because doing it as two pipelines leaves a check-then-act window in which
-    every concurrent request reads the pre-burst count and overshoots the
-    limit by the number of requests in flight):
-    1. For each key (bucket + client IP), maintain a sorted set of timestamps
-    2. When a request comes in, one script call:
-        - Removes timestamps older than window_size seconds
-        - Counts the remaining timestamps
-        - If count < limit, adds a unique member with the current timestamp
-          and refreshes the TTL, then reports the request as allowed
-        - Otherwise denies it and reports when the oldest entry expires
-    3. Clean up old data automatically with Redis TTL
+    The whole check-and-record runs as one atomic Lua script: as two pipelines it leaves a
+    check-then-act window in which every concurrent request reads the pre-burst count and
+    overshoots the limit by the number of requests in flight. Each key holds a sorted set of
+    timestamps; the script drops those older than ``window_size``, counts the rest and, when
+    under the limit, adds the request and refreshes the key's TTL, otherwise reports when
+    the oldest entry expires.
     """
 
-    #: Check-and-record for one request, executed atomically by Redis.
-    #: Members must be unique — a sorted set keys on its member, so two
-    #: requests landing on the same time.time() value (or the same value on
-    #: different workers) would write one entry and silently widen the limit
-    #: under exactly the burst load this limiter exists to bound — hence the
-    #: uuid suffix; the score stays the timestamp, which is what expiry reads.
-    #: The denied branch returns the oldest score as a bulk string rather than
-    #: a Lua number, which Redis truncates to an integer and would corrupt
-    #: the reported reset time.
+    #: Check-and-record for one request, executed atomically by Redis. Members must be
+    #: unique — a sorted set keys on its member, so two requests landing on the same
+    #: ``time.time()`` value would write one entry and silently widen the limit under exactly
+    #: the burst load this limiter bounds, hence the uuid suffix; the score stays the
+    #: timestamp, which is what expiry reads. The denied branch returns the oldest score as a
+    #: bulk string: a Lua number would be truncated to an integer and corrupt the reset time.
     _ATOMIC_WINDOW_LUA = """
     local key    = KEYS[1]
     local now    = tonumber(ARGV[1])
@@ -199,8 +181,8 @@ class RedisRateLimiter:
         current_time = time.time()
 
         if self._script is None:
-            # register_script is itself synchronous; the resulting AsyncScript
-            # executes (with an EVALSHA -> EVAL fallback) when awaited.
+            # register_script is itself synchronous; the resulting AsyncScript executes
+            # (with an EVALSHA -> EVAL fallback) when awaited.
             self._script = redis_client.register_script(self._ATOMIC_WINDOW_LUA)
 
         member = f"{current_time:.17g}:{uuid.uuid4().hex}"
@@ -221,9 +203,8 @@ class RedisRateLimiter:
                 "limit": limit,
             }
 
-        # The window is full: the oldest surviving timestamp is what must
-        # expire before capacity is released, same convention the memory
-        # backend uses for its first rejection.
+        # The window is full: the oldest surviving timestamp must expire before capacity is
+        # released, the same convention the memory backend uses for its first rejection.
         oldest_timestamp = float(_decode_script_element(result[1]))
         return True, {
             "remaining": 0,
@@ -259,8 +240,6 @@ def get_redis_rate_limiter(
 
 
 class RateLimitManager:
-    """Manages rate limiting with configurable backend (Redis or in-memory)."""
-
     def __init__(self, use_redis: bool | None = None):
         if use_redis is None:
             settings = get_settings()
@@ -272,12 +251,9 @@ class RateLimitManager:
             )
         self._use_redis = use_redis
         self._memory_windows: dict[str, list[float]] = {}
-        # Guards the window dict. A threading lock, not an asyncio one: the
-        # critical section below holds no await, and an asyncio.Lock is bound to
-        # the loop that created it — recreating it per loop (the old behaviour)
-        # left two loops mutating the shared dict concurrently. A threading.Lock
-        # is correct across loops and threads, which is what uvicorn's
-        # ``--reload`` and TestClient call paths actually run.
+        # Guards the window dict. A threading lock, not an asyncio one: the critical
+        # section below holds no await, and an asyncio.Lock is bound to the loop that
+        # created it, so per-loop recreation left two loops mutating the shared dict.
         self._memory_lock: threading.Lock = threading.Lock()
         #: Longest window this backend has served; the sweep horizon for keys
         #: that have gone quiet (Redis gets a TTL per key, memory needs a sweep).
@@ -287,10 +263,9 @@ class RateLimitManager:
     def _sweep_expired_windows(self, current_time: float) -> None:
         """Drop identifiers that have gone quiet for the longest window in use.
 
-        Called with the window lock held. Without this the dict keeps an entry
-        for every client IP the process has ever served — the sliding-window
-        lists shrink to empty, but the keys themselves are never revisited
-        unless that client comes back.
+        Called with the window lock held. Without this the dict keeps an entry for every
+        client IP the process has ever served: the sliding-window lists shrink to empty, but
+        the keys are never revisited unless that client comes back.
         """
         if current_time < self._memory_next_cleanup:
             return
@@ -312,11 +287,10 @@ class RateLimitManager:
     ) -> tuple[bool, dict[str, Any]]:
         """Check (and record) one request against a sliding-window limit.
 
-        Public entry point for middleware-style callers that manage their own
-        identifiers (e.g. per-API-key limits), as opposed to the decorator API,
-        which keys route buckets by client IP. ``bucket`` namespaces the counter
-        so two buckets watching the same identifier stay independent; callers
-        that want one deliberately shared window leave it unset.
+        The entry point for middleware-style callers that manage their own identifiers
+        (e.g. per-API-key limits), as opposed to the decorator API, which keys route buckets
+        by client IP. ``bucket`` namespaces the counter so two buckets watching the same
+        identifier stay independent.
         """
         from llm_proxy.api.middleware.security import get_security_params
 
@@ -343,7 +317,6 @@ class RateLimitManager:
                     logger.warning("Rate limiting failing open (allowing request)")
                     return False, {"remaining": limit, "reset_time": 0, "limit": limit}
 
-        # In-memory sliding window rate limiter.
         current_time = time.time()
 
         with self._memory_lock:
@@ -366,9 +339,8 @@ class RateLimitManager:
                     "limit": limit,
                 }
 
-            # Denied: the window is full, so the first rejection's reset time is
-            # when its oldest timestamp expires. window[0] is the oldest because
-            # timestamps are appended in arrival order.
+            # Denied: the window is full, so the first rejection's reset time is when its
+            # oldest timestamp expires. window[0] is the oldest (appended in arrival order).
             reset_time = (window[0] if window else current_time) + window_size
             return True, {
                 "remaining": 0,
@@ -380,9 +352,9 @@ class RateLimitManager:
     def backend(self) -> str:
         """Which store holds the windows: ``"redis"`` (shared) or ``"memory"``.
 
-        The memory backend keeps one window per process, so a deployment of N
-        workers enforces N times the configured limit — the number only means
-        what it says with Redis-backed rate limiting enabled.
+        The memory backend keeps one window per process, so a deployment of N workers
+        enforces N times the configured limit; the number only means what it says with
+        Redis-backed rate limiting enabled.
         """
         return "redis" if self._use_redis else "memory"
 
@@ -391,10 +363,9 @@ class RateLimitManager:
         limit_value: str,
         key_func: Callable[[Request], str] | None = None,
     ) -> Callable:
-        # A value containing "/" is a literal "N/period" spec parsed once at
-        # decoration time. Otherwise it names a bucket in DEFAULT_RATE_LIMITS
-        # whose effective value is resolved per request (DB overrides via the
-        # UI-managed ``rate_limits`` server_config key are hot-reloaded).
+        # A value containing "/" is a literal "N/period" spec parsed once at decoration
+        # time. Otherwise it names a bucket in DEFAULT_RATE_LIMITS whose effective value is
+        # resolved per request (UI-managed overrides are hot-reloaded).
         is_bucket = "/" not in limit_value
         if not is_bucket:
             limit, window_size = parse_limit_value(limit_value)
@@ -402,12 +373,9 @@ class RateLimitManager:
             raise ValueError(f"Unknown rate limit bucket: {limit_value}")
 
         def decorator(func: Callable) -> Callable:
-            # Resolved once, here: a decorated route's signature never changes.
-            # Reading it per request only taxed the hot path, and caching it by
-            # id(func) was worse — CPython hands a freed object's id to the next
-            # one, so a route belonging to a discarded app (any test client, or
-            # a reloaded module) could inherit a stale entry and look for its
-            # ``request`` parameter at the wrong position.
+            # Resolved once, here: a decorated route's signature never changes. Caching it
+            # by id(func) was worse — CPython reuses a freed object's id, so a route
+            # belonging to a discarded app could inherit a stale entry.
             request_idx: int | None = None
             for index, param_name in enumerate(inspect.signature(func).parameters):
                 if param_name == "request":
@@ -453,9 +421,9 @@ class RateLimitManager:
                         },
                     )()
 
-                    # At least one second: a sub-second remainder would truncate
-                    # to 0, and the client would read "retry immediately" from a
-                    # response that just refused it.
+                    # At least one second: a sub-second remainder would truncate to 0, and
+                    # the client would read "retry immediately" from a response that just
+                    # refused it.
                     retry_after = max(1, int(metadata["reset_time"] - time.time()))
                     exc = CustomRateLimitExceeded(
                         limit_obj,
@@ -475,7 +443,6 @@ class RateLimitManager:
         limit_value: str,
         key_func: Callable[[Request], str] | None = None,
     ) -> Callable:
-        """Decorator entry point for rate-limited routes."""
         return self.create_decorator(limit_value, key_func)
 
 
@@ -484,7 +451,6 @@ _rate_limiter_lock = threading.Lock()
 
 
 def get_rate_limiter() -> RateLimitManager:
-    """Get global rate limiter instance, creating it if necessary."""
     global _rate_limiter
     if _rate_limiter is None:
         with _rate_limiter_lock:

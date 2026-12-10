@@ -1,11 +1,8 @@
 """Fan one observation out to the sinks that asked for it.
 
-The bus owns the only cross-sink rules: which kinds a sink subscribes to, which
+The bus owns the only cross-sink rules: which kinds a sink subscribes to, the
 policy it registered with, that a failing sink never fails a request, and that
-flush/close reach every sink. Everything else — what the facts are, what a sink
-does with them — lives on either side of it.
-
-See ADR-0044.
+flush/close reach every sink (ADR-0044).
 """
 
 import asyncio
@@ -59,10 +56,9 @@ class ObservationBus:
     async def emit(self, observation: RequestObservation) -> int:
         """Deliver an observation; returns how many sinks accepted it.
 
-        Every sink is isolated: one backend being down or misconfigured must not
-        cost the request its audit row, and must not stop the other sinks.
-        Delivery runs concurrently because a slow network backend must not delay
-        the rest of the fan-out.
+        Every sink is isolated: one backend being down must not cost the request
+        its audit row or stop the other sinks. Delivery runs concurrently so a slow
+        network backend does not delay the rest of the fan-out.
         """
         deliveries: list[tuple[_Registration, RequestObservation]] = []
         for registration in self._for_kind(observation.kind):

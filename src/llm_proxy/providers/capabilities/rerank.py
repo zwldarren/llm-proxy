@@ -11,14 +11,12 @@ class RerankCapabilityMixin:
     """Mixin for provider adapters that support rerank requests.
 
     The wire shape is Cohere's ``/v1/rerank``, which OpenRouter, Jina and the
-    vLLM/SGLang ``/rerank`` route also serve. Adapters using this mixin:
-    the ``openai-compatible`` family (including OpenRouter).
+    vLLM/SGLang ``/rerank`` route also serve.
     """
 
     RERANK_ENDPOINT: str = ""
 
     def _build_rerank_raw(self: RerankSelf, request: Any) -> dict[str, Any]:
-        """Build raw rerank body."""
         return self._get_serializer().build_provider_rerank_request(request)
 
     def _rerank_url(self: RerankSelf, request: InternalRerankRequest) -> str:
@@ -45,8 +43,8 @@ class RerankCapabilityMixin:
         )
         if request.return_documents is False:
             # A response projection, not an upstream field: the client asked for
-            # ranked indexes and scores only, so the echoed documents are
-            # dropped before the protocol formatter sees them.
+            # ranked indexes and scores only, so echoed documents are dropped before
+            # the protocol formatter sees them.
             for ranked in result.results:
                 ranked.document = None
         result.provider_info["_rate_limit_headers"] = extract_rate_limit_headers(

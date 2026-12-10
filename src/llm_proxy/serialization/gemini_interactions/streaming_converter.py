@@ -1,28 +1,11 @@
-"""Interactions API streaming converter (provider chunks -> unified).
+"""Streaming converter for the Interactions API (provider events → unified).
 
-The Interactions API streams typed SSE events instead of candidate chunks:
-
-``interaction.created`` → (``step.start`` → ``step.delta``* → ``step.stop``)+
-→ ``interaction.completed``
-
-This transformer maps that event timeline onto the canonical OpenAI
-``chat.completion.chunk`` format:
-
-- ``step.delta`` text → ``delta.content``
-- ``step.delta`` thought_summary / thought → ``delta.reasoning_content``
-  (signature captured from ``thought_signature`` deltas)
-- ``step.delta`` arguments → incremental ``delta.tool_calls`` (argument
-  fragments, matching OpenAI's streaming tool-call shape)
-- ``step.delta`` audio / image → ``delta.audio`` / markdown image content;
-  ``document`` / ``video`` deltas degrade to a readable placeholder (the chat
-  wire has no media field for them), and an image delivered by ``uri`` becomes
-  markdown too.
-- built-in tool steps (``google_search_call`` …) are captured while they stream
-  so the stateless history can replay them next turn.
-- ``interaction.requires_action`` / ``interaction.completed`` → finish_reason
-  (``tool_calls`` / ``stop`` / ``length``) + usage; ``requires_continuation``
-  maps to ``length`` because the proxy does not chain Long Decode hops.
-- failed/cancelled status → ProviderError (error propagation)
+Maps the typed SSE timeline (``interaction.created``, step.start → step.delta* →
+step.stop, ``interaction.completed``) onto OpenAI ``chat.completion.chunk``:
+text/thought deltas, argument fragments as incremental ``tool_calls``, audio and
+media to ``delta.audio``/markdown, and built-in tool steps captured for stateless
+replay. Terminal statuses become finish reasons (``requires_continuation`` →
+``length``); failed or cancelled raise ``ProviderError``.
 """
 
 import logging
@@ -64,8 +47,6 @@ logger = logging.getLogger(__name__)
 
 
 class InteractionsStreamingTransformer(StreamingTransformer):
-    """Transforms Interactions SSE events to OpenAI SSE chunk dicts."""
-
     def __init__(
         self,
         model: str = "",
@@ -80,33 +61,27 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         self._reasoning_signature: str | None = None
         # Tool call state per step index: {"id", "name", "arguments", "emitted"}
         self._tool_calls: dict[int, dict[str, Any]] = {}
-        # Built-in tool steps: assembled from step.start/delta/stop, then handed
-        # to the next function_call (tool context circulation replay) and keyed
-        # by that call's id for the accumulated blocks.
+        # Built-in tool steps: assembled from step.start/delta/stop, then handed to
+        # the next function_call (tool context circulation) and keyed by its id.
         self._builtin_steps_pending: list[dict[str, Any]] = []
         self._open_builtin_steps: dict[int, dict[str, Any]] = {}
         self._tool_steps_by_call: dict[str, list[dict[str, Any]]] = {}
-        # The segment engine assembles the canonical blocks (ADR-0031): the
-        # whole turn buffers and materializes once, audio → thinking → text →
-        # tools, at the terminal chunk. The canonical chunks this converter
-        # emits feed it directly.
+        # The segment engine assembles the canonical blocks (ADR-0031): the whole
+        # turn buffers and materializes once, audio → thinking → text → tools, at
+        # the terminal chunk. The canonical chunks feed it directly.
         self._segments = SegmentAccumulator(
             SegmentPolicy(
                 whole_turn_close_order=("media", "reasoning", "text", "refusal", "tool"),
             )
         )
-        # web search requests seen as google_search_call steps
         self._web_search_requests: int = 0
         self._usage: Usage | None = None
         self._finished = False
         self._continuation_warned = False
 
     def transform(self, chunk: str | dict[str, Any]) -> str | None:
-        """Transform a raw SSE payload to an OpenAI SSE chunk string.
-
-        Mirrors the legacy Gemini converter: accepts either a pre-parsed
-        event dict or a JSON string; events with no client-visible output
-        return None.
+        """Transform a raw SSE payload, or a pre-parsed event dict, to an OpenAI
+        chunk string; events with no client-visible output return ``None``.
         """
         if isinstance(chunk, dict):
             converted = self.convert_chunk(chunk)
@@ -122,15 +97,9 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             return None
         return self._make_chunk(converted)
 
-    # ------------------------------------------------------------------
-    # Event dispatch
-    # ------------------------------------------------------------------
-
     def convert_chunk(self, chunk: dict[str, Any]) -> dict[str, Any] | None:
-        """Convert a parsed Interactions SSE event dict to an OpenAI chunk dict.
-
-        Returns None for events that produce no client-visible output
-        (interaction.created, step.start without content, …).
+        """Convert a parsed SSE event dict to an OpenAI chunk dict, or ``None`` for
+        events with no client-visible output.
         """
         if not isinstance(chunk, dict):
             return None
@@ -158,12 +127,10 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             if status in FAILED_STATUSES:
                 self._raise_status_error(status, chunk)
             if status in STATUS_TO_FINISH_REASON:
-                # Terminal status on a status_update event. The migration
-                # guide ends tool-call streams at requires_action (no
-                # interaction.completed follows); the API reference models
-                # the same states as status_update statuses. Emit the finish
-                # chunk for either shape; _finished guards against double
-                # emission when interaction.completed follows.
+                # Terminal status on a status_update event: the migration guide
+                # ends tool-call streams at requires_action, the reference models
+                # the same states as status_update statuses, so either shape emits
+                # the finish chunk (``_finished`` guards a double emission).
                 if status == "requires_continuation":
                     self._warn_requires_continuation()
                 return self._finish_chunk(self._terminal_finish_reason(status), usage=None)
@@ -182,13 +149,11 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             finish = self._terminal_finish_reason(status)
             usage = interaction.get("usage")
             if self._finished:
-                # A status_update already emitted the finish chunk. The usage
-                # still has to reach the client: the record below is what the
-                # proxy bills, but a client reading usage off the wire (Codex
-                # reads ``response.completed.usage``) would otherwise see none.
-                # Emit it as the OpenAI trailing usage chunk — empty choices,
-                # usage-only — which every protocol transformer folds into its
-                # own terminal event without opening a second finish.
+                # A status_update already emitted the finish chunk, but clients
+                # reading usage off the wire (Codex reads
+                # ``response.completed.usage``) still need it. Emit the OpenAI
+                # trailing usage chunk, which the protocol transformers fold into
+                # their terminal event without opening a second finish.
                 if isinstance(usage, dict):
                     self._usage = self._usage_to_record(usage)
                     return self._usage_only_chunk(usage)
@@ -218,9 +183,7 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         )
 
     def _raise_status_error(self, status: str, event: dict[str, Any]) -> None:
-        # The Interaction resource carries failure details in ``error``
-        # (singular); ``errors`` is accepted as a defensive fallback. The
-        # interaction-level error wins over the event-level one.
+        # The interaction-level error wins over the event-level one.
         interaction = event.get("interaction") or {}
         message = interaction_error_message(interaction) or interaction_error_message(event)
         raise ProviderError(
@@ -231,10 +194,6 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             original_error=event,
         )
 
-    # ------------------------------------------------------------------
-    # Step handlers
-    # ------------------------------------------------------------------
-
     def _on_step_start(self, event: dict[str, Any]) -> dict[str, Any] | None:
         step = event.get("step") or {}
         if not isinstance(step, dict):
@@ -243,10 +202,8 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         self._capture_builtin_start(event, step)
 
         if step_type == "model_output":
-            # The step.start event may carry initial content (the May-2026
-            # breaking-changes guide shows model_output steps with content);
-            # seed the text buffer so it is not lost when no text deltas
-            # follow.
+            # step.start may carry initial content, so seed the text buffer rather
+            # than losing it when no text deltas follow.
             seed = self._text_seed(step.get("content") or [])
             if seed:
                 self._text_buffer += seed
@@ -263,10 +220,9 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             else:
                 initial_args = ""
             call_id = step.get("id") or f"call_{index}"
-            # Tool context circulation: the built-in steps that preceded this
-            # call are replayed before it next turn; key them by call id so the
-            # accumulated block carries the same cache entry the request
-            # builder reads.
+            # Tool context circulation: the built-in steps that preceded this call
+            # replay before it next turn, keyed by call id so the accumulated block
+            # carries the entry the request builder reads.
             if self._builtin_steps_pending:
                 self._tool_steps_by_call[call_id] = list(self._builtin_steps_pending)
                 self._builtin_steps_pending.clear()
@@ -275,17 +231,16 @@ class InteractionsStreamingTransformer(StreamingTransformer):
                 "name": step.get("name", ""),
                 "arguments": initial_args,
                 "emitted": False,
-                # Snapshot the signature of the most recent thought step so
-                # each call replays with the signature that preceded it (a
-                # turn may interleave several thought/function_call pairs).
+                # Snapshot the latest thought signature: a turn may interleave
+                # several thought/function_call pairs, and each call replays with
+                # the signature that preceded it.
                 "signature": self._reasoning_signature,
             }
             return None
 
         if step_type == "thought":
-            # A thought step may already carry its (partial) summary in the
-            # step object; seed the reasoning buffer so the text is not lost
-            # when no thought_summary deltas follow.
+            # A thought step may carry its partial summary; seed the reasoning
+            # buffer so it is not lost when no thought_summary deltas follow.
             self._reasoning_buffer = ""
             signature = step.get("signature")
             if signature:
@@ -317,7 +272,6 @@ class InteractionsStreamingTransformer(StreamingTransformer):
 
     @staticmethod
     def _text_seed(content: Any) -> str:
-        """Join the text pieces of a Content array (step.start seeding)."""
         return "".join(
             c.get("text", "")
             for c in content or []
@@ -337,7 +291,6 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         return None
 
     def _capture_builtin_start(self, event: dict[str, Any], step: dict[str, Any]) -> None:
-        """Start assembling a built-in tool step for stateless replay."""
         if not is_replayable_step(step):
             return
         index = event.get("index")
@@ -346,7 +299,6 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         self._open_builtin_steps[index] = dict(step)
 
     def _capture_builtin_delta(self, event: dict[str, Any], delta: dict[str, Any]) -> None:
-        """Merge a streamed built-in-step delta into its in-progress step."""
         index = event.get("index")
         if not isinstance(index, int):
             return
@@ -359,7 +311,6 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         merge_step_delta(step, delta)
 
     def _finalize_builtin_step(self, event: dict[str, Any]) -> None:
-        """Move a completed built-in step into the pending replay list."""
         index = event.get("index")
         if not isinstance(index, int):
             return
@@ -398,8 +349,7 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         if delta_type == "thought_signature":
             signature = delta.get("signature") or delta.get("thought_signature")
             if signature:
-                # Track the most recent signature: a turn may contain several
-                # thought steps, and each function_call must replay with the
+                # Track the latest signature: each function_call replays with the
                 # signature of the thought step that preceded it.
                 self._reasoning_signature = signature
             return None
@@ -414,8 +364,8 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             audio_id = self.response_id or self._interaction_id or "0"
             mime_type = delta.get("mime_type") or delta.get("mimeType") or ""
             # The engine stamps the logged AudioBlock with the inline MIME type
-            # (ADR-0031); it is not part of the Chat Completions audio delta, so
-            # it is fed separately from the client payload.
+            # (ADR-0031); it is not part of the chat-completions audio delta, so it
+            # is fed separately from the client payload.
             self._segments.feed(
                 {
                     "audio": {
@@ -481,10 +431,9 @@ class InteractionsStreamingTransformer(StreamingTransformer):
     def _emit_reasoning(self, text: str) -> dict[str, Any] | None:
         """Emit a reasoning delta.
 
-        ``thought``/``thought_summary`` deltas carry incremental text (like
-        ``text`` deltas). A cumulative snapshot shape (the whole summary so
-        far, supersets of what we buffered) is handled defensively: only the
-        new tail is emitted. Genuine increments are appended verbatim.
+        ``thought``/``thought_summary`` deltas usually carry increments, but a
+        cumulative snapshot (a superset of what was buffered) is handled
+        defensively: only the new tail is emitted.
         """
         buffer = self._reasoning_buffer
         if text.startswith(buffer):
@@ -493,14 +442,13 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             tail = text[len(buffer) :]
             self._reasoning_buffer = text
             return self._make_openai_chunk({"reasoning_content": tail})
-        # Not a cumulative snapshot: an incremental fragment — append it.
+        # Not a cumulative snapshot: an incremental fragment, appended as is.
         self._reasoning_buffer = buffer + text
         return self._make_openai_chunk({"reasoning_content": text})
 
     def _emit_arguments_delta(
         self, event: dict[str, Any], delta: dict[str, Any]
     ) -> dict[str, Any] | None:
-        """Emit an incremental tool-call arguments fragment."""
         index = event.get("index")
         if index is None:
             return None
@@ -510,9 +458,8 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             call = {"id": f"call_{index}", "name": "", "arguments": "", "emitted": False}
             self._tool_calls[index] = call
 
-        # Interactions streams arguments as partial JSON fragments that "must
-        # be accumulated across deltas" (breaking-changes guide); a cumulative
-        # snapshot shape is handled defensively for older revisions.
+        # Arguments stream as partial JSON fragments that must be accumulated across
+        # deltas; the cumulative snapshot shape is handled defensively.
         partial = delta.get("partial_arguments")
         if partial is None:
             partial = delta.get("arguments")
@@ -526,7 +473,6 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             tail = partial[len(previous) :]
             call["arguments"] = partial
         else:
-            # Fragment: append to the accumulated arguments.
             tail = partial
             call["arguments"] = previous + partial
 
@@ -548,7 +494,7 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         return self._make_openai_chunk({"tool_calls": [tool_delta]})
 
     def _on_step_stop(self, event: dict[str, Any]) -> dict[str, Any] | None:
-        """Handle step completion; flush tool calls that had no deltas."""
+        """Handle step completion, flushing tool calls that had no deltas."""
         self._finalize_builtin_step(event)
         index = event.get("index")
         if index is None:
@@ -571,21 +517,13 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             tool_call["thought_signature"] = call["signature"]
         return self._make_openai_chunk({"tool_calls": [tool_call]})
 
-    # ------------------------------------------------------------------
-    # Finish / usage / accumulation
-    # ------------------------------------------------------------------
-
     def _terminal_finish_reason(self, status: str | None) -> str:
         """Map a terminal interaction status to an OpenAI finish reason.
 
-        The live streaming API reports ``status: "completed"`` even for
-        interactions whose only output is a function_call step (the
-        non-streaming API reports ``requires_action`` for the same response).
-        When tool calls were accumulated, the finish reason must be
-        ``tool_calls`` regardless of the reported status. Statuses that mean
-        the turn was cut short (``incomplete`` / ``budget_exceeded`` /
-        ``requires_continuation``) win over that override, mirroring the
-        non-streaming parser.
+        Streaming reports ``completed`` even when the only output is a
+        function_call step, so accumulated tool calls force ``tool_calls``.
+        Statuses that mean the turn was cut short win over that override,
+        mirroring the non-streaming parser.
         """
         if status in ("incomplete", "budget_exceeded", "requires_continuation"):
             return "length"
@@ -610,12 +548,10 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             chunk["usage"] = self._usage_to_openai(usage)
             self._usage = self._usage_to_record(usage)
 
-        # The turn's last thought signature snaps onto the (single) reasoning
-        # lane here: the engine concatenates signature fragments per lane, and
-        # the Interactions dialect's per-step signatures are distinct values,
-        # not fragments of one — last-wins is what the old machine's block
-        # carried (each function_call already replays its own preceding
-        # signature via the tool path).
+        # The turn's last thought signature snaps onto the single reasoning lane:
+        # the engine concatenates signature fragments, and these per-step
+        # signatures are distinct values rather than fragments, so last-wins holds
+        # (each function_call replays its own via the tool path).
         if self._reasoning_signature:
             self._segments.feed(
                 {
@@ -630,7 +566,6 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         return chunk
 
     def _usage_to_record(self, usage: dict[str, Any]) -> Usage:
-        """Map an Interactions usage dict onto the canonical usage record."""
         search_requests = interactions_web_search_requests(usage)
         prompt_tokens, completion_tokens = interactions_billable_token_counts(
             usage, has_search_grounding=search_requests > 0
@@ -638,8 +573,7 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         web_search = search_requests or self._web_search_requests
         total = usage.get("total_tokens")
         # Cached tokens go ONLY into cache_read_input_tokens: setting
-        # prompt_tokens_details too would make billing apply the
-        # cache-rate adjustment twice for the same tokens.
+        # prompt_tokens_details too would apply the cache-rate adjustment twice.
         return Usage(
             input_tokens=prompt_tokens,
             output_tokens=completion_tokens,
@@ -670,11 +604,9 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         return openai_usage
 
     def _usage_only_chunk(self, usage: dict[str, Any]) -> dict[str, Any]:
-        """The OpenAI trailing usage chunk: no choices, usage only.
-
-        Chat Completions upstreams send exactly this shape after the chunk that
-        carries ``finish_reason``; emitting it keeps a late-arriving bill on the
-        client wire instead of only on the canonical usage record.
+        """The OpenAI trailing usage chunk: no choices, usage only. Chat Completions
+        upstreams send it after the ``finish_reason`` chunk, which keeps a
+        late-arriving bill on the client wire.
         """
         chunk: dict[str, Any] = {
             "id": self.response_id or f"chatcmpl-{self._chunk_index}",
@@ -694,11 +626,10 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         *,
         feed_segments: bool = True,
     ) -> dict[str, Any]:
-        # The engine assembles the canonical blocks from the same canonical
-        # delta the client path emits (ADR-0031); the whole-turn policy keeps
-        # every kind in one lane until the terminal chunk. Media deltas that
-        # carry engine-only bookkeeping (audio's inline MIME type) feed the
-        # engine separately and pass ``feed_segments=False`` here.
+        # The engine assembles the canonical blocks from the same delta the client
+        # path emits (ADR-0031); the whole-turn policy keeps every kind in one lane
+        # until the terminal chunk. Media deltas carrying engine-only bookkeeping
+        # feed it separately and pass ``feed_segments=False``.
         if delta and feed_segments:
             self._segments.feed(delta)
         chunk: dict[str, Any] = {
@@ -712,11 +643,10 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         return chunk
 
     def finalize(self) -> str:
-        """Generate stream end marker."""
+        """Generate the OpenAI-style ``data: [DONE]`` stream termination."""
         # A stream cut off before its terminal event never ran ``_finish_chunk``:
         # feed the last thought signature here too, or the truncated turn's
-        # ThinkingBlock loses it (the old ``_finalize_accumulation`` path kept
-        # it on the ``not self._finished`` branch).
+        # ThinkingBlock loses it.
         if not self._finished and self._reasoning_signature:
             self._segments.feed(
                 {
@@ -730,9 +660,8 @@ class InteractionsStreamingTransformer(StreamingTransformer):
     def get_accumulated_output(self) -> list:
         """The canonical blocks, from the segment engine (ADR-0031).
 
-        Tool calls that were preceded by built-in tool steps carry those steps
-        in ``extra["gemini_tool_parts"]`` so the adapter's tool-context cache
-        and the request builder can replay them on the next turn.
+        Tool calls preceded by built-in tool steps carry them in
+        ``extra["gemini_tool_parts"]`` for the adapter's cache to replay.
         """
         blocks = self._segments.blocks()
         for block in blocks:
@@ -743,7 +672,6 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         return blocks
 
     def _own_usage(self) -> Usage | None:
-        """Return accumulated usage from the interactions stream."""
         if self._usage is not None:
             return self._usage
         if self._web_search_requests > 0:

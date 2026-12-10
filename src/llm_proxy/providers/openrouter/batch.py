@@ -1,21 +1,13 @@
 """OpenRouter batch dialect: inline requests, inline results.
 
-OpenRouter's batch API is the odd one out in a way that simplifies the seam: it
-takes the requests inline (no file), binds the batch to one ``model``, and hands
-the results back **inside the status object** — one entry per request, matched on
-``custom_id``, and not in input order. There is no results file and no cancel
-endpoint (a finished batch can be deleted, which the proxy does not expose).
-
-Wire notes that matter:
-
-- ``POST /v1/batches`` requires ``endpoint``, ``model`` and a non-empty
-  ``requests`` array of ``{custom_id, body}``; a body that names a model must
-  match the batch model, which is why the proxy enforces one model per batch.
-- It answers ``202 Accepted`` with the batch object, status ``validating``.
-- Final statuses are ``completed``, ``failed``, ``expired`` and ``cancelled``;
-  ``results`` is populated only once the status is ``completed``.
-- ``request_counts`` and ``results`` share OpenAI's shape, so both pass through
-  with their line bodies untouched.
+Unlike a file-based batch API, this one takes the requests inline, binds the batch
+to one ``model``, and hands the results back **inside the status object**: one
+entry per request, matched on ``custom_id``, and not in input order. ``POST
+/v1/batches`` requires ``endpoint``, ``model`` and a non-empty ``requests`` array of
+``{custom_id, body}`` (a body naming another model is rejected, hence one model per
+batch) and answers ``202 Accepted`` with status ``validating``; the final statuses
+are ``completed``, ``failed``, ``expired`` and ``cancelled``, and ``results`` is
+populated only once completed. There is no results file and no cancel endpoint.
 """
 
 from typing import Any
@@ -39,8 +31,8 @@ logger = get_logger(__name__)
 
 BATCHES_ENDPOINT = "/batches"
 
-#: ``finalized_at`` is the only terminal timestamp OpenRouter reports; it is
-#: mapped onto the field that matches the terminal status it arrived with.
+#: ``finalized_at`` is the only terminal timestamp reported; it maps onto the field
+#: matching the terminal status it arrived with.
 _FINALIZED_AT_FIELD: frozendict[str, str] = frozendict(
     {
         "completed": "completed_at",
@@ -52,7 +44,6 @@ _FINALIZED_AT_FIELD: frozendict[str, str] = frozendict(
 
 
 def snapshot_from_batch(raw: dict[str, Any]) -> BatchSnapshot:
-    """Normalize an OpenRouter batch object into a :class:`BatchSnapshot`."""
     status = str(raw.get("status") or "validating")
     timestamps: dict[str, int | None] = {field: None for field in BATCH_TIMESTAMP_FIELDS}
     finalized_at = optional_int(raw.get("finalized_at"))
@@ -112,8 +103,6 @@ def _results_from(raw: Any) -> list[BatchResultItem] | None:
 
 
 class OpenRouterBatchMixin(BatchCapabilityMixin):
-    """Batch support for the OpenRouter adapter (inline Batches API)."""
-
     SUPPORTS_BATCH = True
     BATCH_FORWARDS_CHAT_BODY = True
     BATCHES_ENDPOINT = BATCHES_ENDPOINT
@@ -153,8 +142,8 @@ class OpenRouterBatchMixin(BatchCapabilityMixin):
         return snapshot_from_batch(raw)
 
     async def cancel_batch(self: BatchSelf, upstream_id: str) -> BatchSnapshot | None:
-        # OpenRouter documents "There is no cancel endpoint yet"; returning None
-        # lets the service refuse with one message instead of a 405 from here.
+        # "There is no cancel endpoint yet" upstream; None lets the service refuse
+        # with one message instead of a 405 from here.
         return None
 
 

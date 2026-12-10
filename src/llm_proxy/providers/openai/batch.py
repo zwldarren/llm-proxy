@@ -1,21 +1,15 @@
 """OpenAI batch dialect: a JSONL file plus a batch job, both upstream-side.
 
 OpenAI is the reference batch API and the proxy's client surface, so this
-dialect is the one with no translation: the client's chat-completions lines are
-written into a JSONL file (only ``model`` rewritten), the proxy uploads that file
-through OpenAI's Files API, and the finished job's ``output_file_id`` /
-``error_file_id`` are downloaded and handed to the batch service.
+dialect has no translation: the client's chat-completions lines go into a JSONL
+file (only ``model`` rewritten), the file is uploaded through the Files API, and
+the finished job's ``output_file_id`` / ``error_file_id`` are downloaded for the
+batch service.
 
-Wire notes that matter:
-
-- The batch create body names the endpoint the lines target,
-  ``/v1/chat/completions``, and ``completion_window`` (``24h`` is the only
-  accepted value).
-- ``request_counts`` is already OpenAI's shape, so it is copied through.
-- ``errors`` is a list envelope (``{"object": "list", "data": [...]}``) or null;
-  the proxy stores it as a plain list and re-wraps it for the client.
-- Result lines are ``{id, custom_id, response: {status_code, request_id, body},
-  error}``. The error file carries the same shape with ``response: null``.
+Wire notes: the create body names ``/v1/chat/completions`` and
+``completion_window`` (``24h`` is the only accepted value); ``request_counts`` is
+already OpenAI's shape; ``errors`` is a list envelope or null; result lines are
+``{id, custom_id, response: {status_code, request_id, body}, error}``.
 """
 
 from collections.abc import Iterable
@@ -41,8 +35,8 @@ from llm_proxy.providers.capabilities.host import BatchSelf
 logger = get_logger(__name__)
 
 #: The upstream's own path prefixes, appended to the provider base URL (which
-#: already carries ``/v1``). Both are overridable through the provider's
-#: ``endpoint_base_urls`` metadata under the keys ``files`` and ``batch``.
+#: already carries ``/v1``). Overridable through ``endpoint_base_urls`` under the
+#: keys ``files`` and ``batch``.
 FILES_ENDPOINT = "/files"
 BATCHES_ENDPOINT = "/batches"
 

@@ -1,5 +1,3 @@
-"""Embedding processing strategy."""
-
 from typing import Any
 
 from llm_proxy.core.adapter import BaseAdapter
@@ -9,8 +7,6 @@ from llm_proxy.core.request_type import RequestType
 
 
 class EmbeddingStrategy(ProcessingStrategy):
-    """Strategy for embedding requests."""
-
     request_type = RequestType.EMBEDDING
     trace_name = "llm-proxy-embedding-request"
 

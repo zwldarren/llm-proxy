@@ -1,4 +1,4 @@
-"""Chutes provider serializer."""
+"""Chutes provider serializer: also decodes Chutes' base64/binary embeddings."""
 
 import base64
 import struct
@@ -16,7 +16,6 @@ from llm_proxy.serialization.providers.registry import register_provider_seriali
 
 
 def _decode_base64_embedding(b64_string: str) -> list[float]:
-    """Decode a base64-encoded embedding to a list of floats."""
     if not b64_string:
         return []
     try:
@@ -28,10 +27,7 @@ def _decode_base64_embedding(b64_string: str) -> list[float]:
 
 
 def _parse_embedding_item(item: dict[str, Any]) -> tuple[list[float], int]:
-    """Parse a single embedding item from the response data array.
-
-    Handles both base64-encoded and plain float list embeddings.
-    """
+    """Handles both base64-encoded and plain float-list embeddings."""
     embedding_data = item.get("embedding", [])
     index = item.get("index", 0)
 
@@ -44,11 +40,8 @@ def _parse_embedding_item(item: dict[str, Any]) -> tuple[list[float], int]:
 
 @register_provider_serializer("chutes")
 class ChutesProviderSerializer(ProviderSerializer):
-    """Chutes provider serializer.
-
-    Handles Chutes-specific model name normalization and binary embedding
-    data decoding in responses. Chat-related operations delegate to the
-    OpenAI serializer.
+    """Chat delegates to the OpenRouter serializer; embeddings decode Chutes'
+    base64/binary payloads.
     """
 
     _DEFAULT_PROVIDER_NAME = "chutes"
@@ -56,7 +49,6 @@ class ChutesProviderSerializer(ProviderSerializer):
     def _build_provider_request(
         self, request: InternalRequest, context: BuildContext
     ) -> dict[str, Any]:
-        """Delegate chat request building to OpenAI serializer."""
         from llm_proxy.serialization.providers import get_provider_serializer
 
         return get_provider_serializer("openrouter").build_provider_request(request, context)
@@ -64,7 +56,6 @@ class ChutesProviderSerializer(ProviderSerializer):
     def parse_provider_response(
         self, response: dict[str, Any], model: str | None = None, **kwargs: Any
     ) -> InternalResponse:
-        """Delegate chat response parsing to OpenAI serializer."""
         from llm_proxy.serialization.providers import get_provider_serializer
 
         return get_provider_serializer("openrouter").parse_provider_response(
@@ -72,7 +63,7 @@ class ChutesProviderSerializer(ProviderSerializer):
         )
 
     def get_chunk_converter(self, model: str = "", request_id: str = ""):
-        """Return an identity converter — Chutes chunks are already canonical."""
+        """Chutes chunks are already canonical."""
         from llm_proxy.serialization.providers.base import IdentityChunkConverter
 
         return IdentityChunkConverter()
@@ -80,21 +71,11 @@ class ChutesProviderSerializer(ProviderSerializer):
     def parse_provider_embedding_response(
         self, response: dict[str, Any], model: str = ""
     ) -> InternalEmbeddingResponse:
-        """Parse Chutes embedding response with base64 decoding support.
-
-        Handles both OpenAI-compatible embedding format and Chutes-specific
-        binary embedding format.
-
-        Args:
-            response: Raw response from Chutes embedding API
-            model: Model name for the response
-
-        Returns:
-            InternalEmbeddingResponse with decoded float embeddings
+        """Handles both the OpenAI-compatible shape and Chutes' binary
+        ``embedding``/``shape``/``batch_size`` shape.
         """
         data_list: list[EmbeddingData] = []
 
-        # Handle OpenAI-compatible format: {"data": [{"embedding": [...], "index": 0}]}
         raw_data = response.get("data", [])
         if raw_data and isinstance(raw_data, list):
             for item in raw_data:
@@ -116,7 +97,6 @@ class ChutesProviderSerializer(ProviderSerializer):
                     usage=usage,
                 )
 
-        # Handle Chutes-specific binary format
         embedding_b64 = response.get("embedding")
         shape = response.get("shape", [])
         batch_size = response.get("batch_size", 0)

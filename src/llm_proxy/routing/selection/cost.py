@@ -1,10 +1,9 @@
-"""Pricing, cost estimation, and cost-aware selection guards.
+"""Pricing, cost estimation and cost-aware selection guards.
 
-Extracted from ``llm_proxy.routing.selector``. Provides conservative
-pricing fallbacks for unknown models, per-candidate dollar-cost estimation,
-log-scale cost normalization, and the three post-ranking cost guards
-(cost-sanity, premium-cost-benefit, routine-premium) that prevent exploration
-from over-buying dominated or premium models on routine steps.
+Conservative pricing fallbacks for unknown models, per-candidate dollar-cost
+estimation, log-scale cost normalization, and post-ranking cost guards that
+stop Thompson-sampling exploration from over-buying dominated or premium
+models on routine steps.
 """
 
 import math

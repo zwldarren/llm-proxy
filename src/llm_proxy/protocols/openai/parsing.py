@@ -1,9 +1,6 @@
-# src/llm_proxy/protocols/openai/parsing.py
-"""OpenAI request parsing mixin.
+"""OpenAI-format request parsing for ``OpenAIProtocolSerializer``.
 
-Handles parsing of OpenAI-format requests into internal Unified models.
-Used by OpenAIProtocolSerializer (protocols/openai/serializer.py); the
-provider side reuses the shared content parsers from
+Content parsing is shared with the provider side through
 ``llm_proxy.serialization.content_parsers``.
 """
 
@@ -70,18 +67,11 @@ def _interleave_reasoning_blocks(
 ) -> list[ContentBlock]:
     """Re-interleave reasoning blocks with tool calls in the emitted order.
 
-    ``after_tool_calls`` records how many tool calls preceded a segment, so
-    segment ``n`` is placed right after the n-th tool call instead of every
-    reasoning block being flattened to the front of the turn (which would
-    reorder an interleaved ``thinking -> tool -> thinking`` history). Segments
-    without a recorded position keep the historical leading-reasoning shape.
-
-    Only ``tool_use`` / ``custom_tool_use`` count: those are the blocks the
-    formatter emits as wire ``tool_calls`` and therefore the ones whose count
-    ``after_tool_calls`` records. Server-side tool blocks (``web_search``) are
-    carried as text, not ``tool_calls``, so counting them would misplace a
-    segment.
-    """
+    ``after_tool_calls`` records how many tool calls preceded a segment, so segment ``n``
+    lands right after the n-th tool call; flattening every reasoning block to the front
+    would reorder an interleaved ``thinking -> tool -> thinking`` history. Only
+    ``tool_use`` / ``custom_tool_use`` count, since those are what the formatter emits as
+    wire ``tool_calls``."""
     if not reasoning_segments:
         return content_blocks
     by_position: dict[int, list[ContentBlock]] = {}
@@ -102,15 +92,8 @@ def _interleave_reasoning_blocks(
 
 
 class OpenAIParsingMixin:
-    """Mixin for OpenAI request parsing methods.
-
-    Provides parse_request, parse_conversation, parse_content_blocks,
-    and related parameter parsing methods.
-    """
-
     @staticmethod
     def _known_request_fields() -> set[str]:
-        """Fields that are handled explicitly and not stored in extra."""
         return {
             "model",
             "messages",
@@ -150,7 +133,6 @@ class OpenAIParsingMixin:
         }
 
     def parse_request(self, data: dict[str, Any]) -> InternalRequest:
-        """Parse OpenAI request format to InternalRequest."""
         from llm_proxy.core.exceptions import ValidationError
 
         try:
@@ -168,10 +150,9 @@ class OpenAIParsingMixin:
             user=data.get("user"),
         )
 
-        # Parse stream options. include_usage defaults to False, matching the
-        # OpenAI API's own default: the proxy does not request the terminal
-        # usage chunk on the client's behalf. When usage is absent, billing
-        # falls back to token estimation (see billing.cost.calculate_cost).
+        # include_usage defaults to False, matching the OpenAI default: the
+        # proxy does not request the terminal usage chunk on the client's
+        # behalf. Without usage, billing falls back to token estimation.
         stream_opts = None
         stream_options = data.get("stream_options")
         if stream_options:
@@ -200,18 +181,10 @@ class OpenAIParsingMixin:
         )
 
     def parse_conversation(self, messages: list[dict]) -> ConversationContext:
-        """Parse OpenAI messages to ConversationContext.
-
-        Handles all OpenAI message types:
-        - system: System messages
-        - developer: Developer messages (treated as system)
-        - user: User messages
-        - assistant: Assistant messages (with optional tool_calls)
-        - tool: Tool result messages
-        """
+        """Map OpenAI messages (developer treated as system) to a ConversationContext."""
         system_messages: list[SystemMessage] = []
         conv_messages: list[Message] = []
-        # Map tool_call_id → function_name for populating ToolResultBlock.name
+        # tool_call_id → function name, used to fill ToolResultBlock.name.
         tool_call_id_to_name: dict[str, str] = {}
         for msg in messages:
             if msg.get("role") == "assistant" and msg.get("tool_calls"):
@@ -228,7 +201,6 @@ class OpenAIParsingMixin:
             content = msg.get("content")
             name = msg.get("name")
 
-            # Handle system and developer messages
             if role in ("system", "developer"):
                 text_content = self._extract_text_content(content)
                 system_messages.append(
@@ -236,16 +208,13 @@ class OpenAIParsingMixin:
                 )
                 continue
 
-            # Handle tool results
             if role == "tool":
                 tool_call_id = msg.get("tool_call_id", "")
                 content_blocks = self.parse_content_blocks(content)
                 func_name = tool_call_id_to_name.get(tool_call_id, name)
-                # Keep multimodal tool results structured so they can reach
-                # upstreams that accept content arrays (Responses
-                # ``function_call_output.output``, Gemini
-                # ``functionResponse.parts``). Plain-text results stay a string
-                # so existing string-shaped payloads are unchanged.
+                # Multimodal tool results stay structured for upstreams that
+                # accept content arrays (Responses ``function_call_output.output``,
+                # Gemini ``functionResponse.parts``); plain text stays a string.
                 tool_content: str | list[ContentBlock]
                 if any(not isinstance(b, TextBlock) for b in content_blocks):
                     tool_content = content_blocks
@@ -268,10 +237,8 @@ class OpenAIParsingMixin:
                 )
                 continue
 
-            # Handle user and assistant messages
             content_blocks = self.parse_content_blocks(content)
 
-            # For assistant messages, also parse tool_calls if present
             if role == "assistant":
                 tool_calls = msg.get("tool_calls")
 
@@ -311,19 +278,15 @@ class OpenAIParsingMixin:
                                 )
                             )
 
-                # Parse reasoning_content into ThinkingBlock. Reasoning always
-                # precedes the answer text, so insert at the front of the block
-                # list — appending at the end would emit model_output before
-                # thought on the Gemini Interactions variant, which the API
-                # rejects ("Model turns with thought summaries must start with
-                # a thought block in thinking models").
+                # Reasoning precedes the answer text, so it goes at the front of
+                # the block list: appending would emit model_output before
+                # thought on the Gemini Interactions variant, which rejects it.
                 reasoning_segments = parse_reasoning_segments(msg)
                 reasoning_details = msg.get("reasoning_details")
                 if isinstance(reasoning_details, list) and reasoning_details:
-                    # OpenRouter's structured reasoning array. Clients echo it
-                    # back on the next turn; models that emit encrypted or
-                    # summarized entries reject a history without it, and it
-                    # can arrive with no plaintext reasoning at all.
+                    # OpenRouter's structured reasoning array: clients echo it back, and
+                    # models that emit encrypted or summarized entries reject a history
+                    # without it. It can arrive with no plaintext reasoning at all.
                     if reasoning_segments:
                         reasoning_segments[0][0].extra["reasoning_details"] = reasoning_details
                     else:
@@ -338,12 +301,10 @@ class OpenAIParsingMixin:
                         ]
                 content_blocks = _interleave_reasoning_blocks(content_blocks, reasoning_segments)
 
-                # Parse refusal
                 refusal = msg.get("refusal")
                 if refusal and isinstance(refusal, str):
                     content_blocks.append(RefusalBlock(refusal=refusal))
 
-                # Parse audio for multi-turn
                 audio_data = msg.get("audio")
                 if audio_data and isinstance(audio_data, dict):
                     content_blocks.append(
@@ -357,16 +318,14 @@ class OpenAIParsingMixin:
                         )
                     )
 
-                # Note: OpenAI sets content=None when there are tool calls,
-                # which parse_content_blocks converts to [TextBlock(text="")].
-                # We keep this empty TextBlock to match the original handler behavior.
+                # OpenAI sets content=None alongside tool_calls;
+                # parse_content_blocks turns that into one empty TextBlock.
 
             conv_messages.append(Message(role=role, content=content_blocks, name=name))
 
         return ConversationContext(system_messages=system_messages, messages=conv_messages)
 
     def _extract_text_content(self, content: Any) -> str:
-        """Extract text from content (string or list of content parts)."""
         if isinstance(content, str):
             return content
         if isinstance(content, list):
@@ -378,15 +337,7 @@ class OpenAIParsingMixin:
         return str(content) if content else ""
 
     def parse_content_blocks(self, content: Any) -> list[ContentBlock]:
-        """Parse OpenAI content format to ContentBlock list.
-
-        Supports:
-        - text: plain text content
-        - image_url: image from URL or base64 data URI
-        - input_audio: audio input (for GPT-4o audio)
-        - file: file input
-        - refusal: refusal content
-        """
+        """Map text, image_url, input_audio, file and refusal parts to blocks."""
         if content is None:
             return [TextBlock(text="")]
 
@@ -404,9 +355,8 @@ class OpenAIParsingMixin:
                         blocks.append(block)
                         continue
                     if part.get("type") == "image_url":
-                        # A malformed/URL-encoded image source cannot be
-                        # represented upstream, so it degrades to a text
-                        # placeholder rather than being dropped silently.
+                        # A malformed or URL-encoded source cannot be
+                        # represented upstream, so it degrades to a placeholder.
                         block = parse_image_block_openai(part)
                         blocks.append(
                             block if block else unparseable_image_placeholder("image_url")
@@ -424,9 +374,8 @@ class OpenAIParsingMixin:
                     if block:
                         blocks.append(block)
                         continue
-                    # An Anthropic-shaped video block (MiniMax's Anthropic-
-                    # compatible wire declares one) on the OpenAI protocol:
-                    # kept as a video instead of degrading to a text stub.
+                    # An Anthropic-shaped video block (MiniMax declares one on
+                    # its Anthropic-compatible wire) stays a video, not text.
                     block = parse_video_block_anthropic(part)
                     if block:
                         blocks.append(block)
@@ -434,9 +383,8 @@ class OpenAIParsingMixin:
                     if part.get("type") == "refusal":
                         blocks.append(RefusalBlock(refusal=part.get("refusal", "")))
                         continue
-                    # Catch-all: degrade unrecognized content types to text.
-                    # This handles Anthropic-native blocks when routing
-                    # Anthropic protocol requests through the OpenAI serializer.
+                    # Catch-all for Anthropic-native blocks that reach this
+                    # serializer.
                     text = self._degrade_anthropic_block(part)
                     if text:
                         blocks.append(TextBlock(text=text))
@@ -445,17 +393,10 @@ class OpenAIParsingMixin:
         return [TextBlock(text=str(content))]
 
     def _parse_params(self, data: dict[str, Any]) -> GenerationParams:
-        """Parse generation parameters from request.
-
-        Handles both standard parameters and protocol-specific parameters.
-        """
-        # Check if max_completion_tokens was explicitly provided (for o-series models)
         max_completion_tokens = data.get("max_completion_tokens")
-        # max_completion_tokens is OpenAI's preferred alias for max_tokens. Provider
-        # builders (Anthropic/Gemini/Ollama/OpenAI Responses) only read the common
-        # ``max_tokens`` field, so when the client sends ``max_completion_tokens``
-        # without ``max_tokens`` we mirror it into the common field. An explicit
-        # ``max_tokens`` always wins.
+        # max_completion_tokens is OpenAI's preferred alias for max_tokens, but provider
+        # builders read only the common field, so mirror it there when the client omits
+        # ``max_tokens``. An explicit ``max_tokens`` always wins.
         max_tokens = data.get("max_tokens")
         if max_tokens is None and max_completion_tokens is not None:
             max_tokens = max_completion_tokens
@@ -482,7 +423,6 @@ class OpenAIParsingMixin:
         if not any(v is not None for v in vars(openai_specific).values()):
             openai_specific = None
 
-        # Parse response_format
         response_format = None
         rf = data.get("response_format")
         if rf:
@@ -495,7 +435,6 @@ class OpenAIParsingMixin:
             else:
                 response_format = ResponseFormat(type=rf_type, json_schema=None)
 
-        # Parse stop sequences
         stop = data.get("stop")
         if isinstance(stop, str):
             stop = [stop]
@@ -514,12 +453,6 @@ class OpenAIParsingMixin:
         )
 
     def _parse_tools(self, tools: list[dict] | None) -> list[ToolDefinition] | None:
-        """Parse tools from OpenAI format to ToolDefinition list.
-
-        Supports:
-        - function tools
-        - custom tools
-        """
         if not tools:
             return None
 
@@ -528,10 +461,8 @@ class OpenAIParsingMixin:
             tool_type = tool.get("type", "function")
             if tool_type == "function":
                 # parse_function_tool also reads the Responses-only controls
-                # (allowed_callers / defer_loading / async / output_schema);
-                # they are absent from the Chat Completions schema but a
-                # Responses-shaped tool still round-trips when the client
-                # reuses it.
+                # (allowed_callers / defer_loading / async / output_schema), so a
+                # Responses-shaped tool still round-trips through this protocol.
                 result.append(parse_function_tool(tool))
             elif tool_type == "custom":
                 from llm_proxy.models import CustomTool
@@ -554,8 +485,7 @@ class OpenAIParsingMixin:
                     )
                 )
             elif tool_type in ("web_search", "web_search_preview"):
-                # LiteLLM pattern: web_search / web_search_preview built-in
-                # tools in the Chat Completions tools array.
+                # LiteLLM pattern: built-in web search in the tools array.
                 loc = tool.get("user_location")
                 allowed_domains = tool.get("allowed_domains")
                 blocked_domains = tool.get("blocked_domains")
@@ -591,11 +521,9 @@ class OpenAIParsingMixin:
                     )
                 )
             elif is_provider_hosted_tool_type(tool_type):
-                # Provider-hosted tools (google_search, x_search, web_extractor,
-                # retrieval, Kimi's builtin_function, ...) are executed by an
-                # upstream, so the proxy's job is to carry the declaration to a
-                # wire that understands it (``serialization.hosted_tools``) —
-                # not to drop it here, which is what used to happen silently.
+                # Provider-hosted tools (google_search, x_search, web_extractor, ...) run
+                # upstream, so the declaration is carried to a wire that understands it
+                # (``serialization.hosted_tools``) rather than dropped here.
                 if (reason := DEPRECATED_HOSTED_TOOL_TYPES.get(tool_type)) is not None:
                     logger.warning(
                         "Tool type %r is deprecated upstream: %s",
@@ -604,9 +532,8 @@ class OpenAIParsingMixin:
                     )
                 result.append(HostedTool.from_wire(tool))
             else:
-                # An unknown tool type reaches the model only if a provider
-                # dialect forwards it, so keep the declaration and say so
-                # instead of dropping it without a trace.
+                # Keep the declaration: it reaches the model only if a provider
+                # dialect forwards it.
                 logger.warning(
                     "Preserving unknown tool type %r verbatim; it is dropped "
                     "unless the selected provider forwards it",
@@ -616,7 +543,6 @@ class OpenAIParsingMixin:
         return result if result else None
 
     def _parse_tool_choice(self, tool_choice: Any | None) -> Any:
-        """Parse tool_choice from request into internal ToolChoiceSpec models."""
         match tool_choice:
             case None:
                 return None
@@ -675,12 +601,7 @@ class OpenAIParsingMixin:
 
     @staticmethod
     def _degrade_anthropic_block(part: dict[str, Any]) -> str | None:
-        """Degrade an Anthropic-native content block to text.
-
-        Used as a catch-all in parse_content_blocks when routing
-        Anthropic-format content through the OpenAI protocol serializer.
-        Extracts meaningful text content from various block structures.
-        """
+        """Degrade an Anthropic-native content block to text for parse_content_blocks."""
         block_type = part.get("type", "")
         if not block_type or block_type in (
             "text",

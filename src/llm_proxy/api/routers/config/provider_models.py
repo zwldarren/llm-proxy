@@ -1,5 +1,3 @@
-"""Provider model listing from upstream APIs."""
-
 import httpx2
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,9 +20,9 @@ router = APIRouter(
     dependencies=[Depends(require_admin_role)],
 )
 
-# Providers that don't require an API key for listing models.
-# vLLM and SGLang serve /v1/models unauthenticated unless started with --api-key;
-# openai-chatgpt authenticates with stored OAuth credentials instead of api_key.
+# Providers that list models without an API key: vLLM and SGLang serve
+# /v1/models unauthenticated unless started with --api-key, and openai-chatgpt
+# uses stored OAuth credentials instead of ``api_key``.
 _NO_AUTH_PROVIDERS: frozenset[str] = frozenset({"ollama", "vllm", "sglang", "openai-chatgpt"})
 
 
@@ -34,12 +32,7 @@ async def list_provider_models(
     request: Request,
     session: AsyncSession = get_async_session_dep,
 ) -> ProviderModelsResponse:
-    """Fetch available models from a provider's upstream API.
-
-    This endpoint calls the provider's models API to retrieve the list of
-    available models. The response includes model IDs that can be used
-    when configuring model mappings.
-    """
+    """Fetch the provider's available model IDs from its upstream models API."""
     repo = get_config_repository(session)
     provider = await repo.get_provider(name, decrypt=True)
     if not provider:
@@ -49,15 +42,12 @@ async def list_provider_models(
     api_key = provider.api_key
     base_url = provider.base_url
 
-    # Check if authentication is required for this provider
     if provider_type not in _NO_AUTH_PROVIDERS and not api_key:
         raise ValidationError(message=f"Provider '{name}' requires an API key to fetch models.")
 
     try:
-        # Get the HTTP client from app state
         http_client = await get_http_client(request)
 
-        # Create adapter instance for the provider
         try:
             adapter = get_adapter(
                 provider_type,
@@ -69,7 +59,6 @@ async def list_provider_models(
         except AdapterNotFoundError as e:
             raise ValidationError(message=f"Unsupported provider type: {provider_type}") from e
 
-        # Fetch models using the adapter's list_models method
         if not isinstance(adapter, BaseHttpProvider):
             raise ValidationError(
                 message=f"Provider type '{provider_type}' does not support model listing."

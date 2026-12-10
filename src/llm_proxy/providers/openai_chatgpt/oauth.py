@@ -1,18 +1,13 @@
 """OpenAI "Sign in with ChatGPT" OAuth 2.0 / OIDC PKCE helpers.
 
-Implements OpenAI's official Sign in with ChatGPT flow for plan-usage access
-(``chatgpt.tokens.use.direct``), including:
-
-* Dynamic Client Registration (``client_id=dynamic_agent_client`` +
-  ``ext_agent_host_id`` + ``agent_name_hint``) and static ``oaiapp_`` clients;
-* PKCE S256 generation, redirect URI validation, and authorization URL building;
-* Authorization-code exchange and refresh-token rotation against
-  ``https://auth.openai.com/api/accounts/oauth/token`` with
-  ``resource=https://api.openai.com/v1``;
-* Hard enforcement that ``chatgpt.tokens.use.direct`` was actually consented to
-  and returned in the granted ``scope``;
-* Pending single-use OAuth transaction storage (Redis when enabled, bounded
-  in-memory fallback otherwise).
+Implements OpenAI's plan-usage flow (``chatgpt.tokens.use.direct``): dynamic
+client registration (``dynamic_agent_client`` + ``ext_agent_host_id`` +
+``agent_name_hint``) and static ``oaiapp_`` clients, PKCE S256, authorization URL
+building, code exchange and refresh-token rotation against
+``https://auth.openai.com/api/accounts/oauth/token`` with
+``resource=https://api.openai.com/v1``, hard enforcement that the plan-usage
+scope was granted, and single-use pending-transaction storage (Redis when
+enabled, bounded in-memory fallback otherwise).
 """
 
 import asyncio
@@ -192,9 +187,8 @@ def extract_id_token_claims(
 ) -> dict[str, str | None]:
     """Decode display claims (``sub``, ``email``, ``name``) from an OpenAI ID token.
 
-    ``nonce`` is required whenever the caller sent one: with signature
-    verification deliberately skipped, it is the only binding of the ID token
-    to the transaction that requested it.
+    ``nonce`` is required whenever the caller sent one: with signature verification
+    deliberately skipped, it is the only binding of the token to its transaction.
     """
     empty: dict[str, str | None] = {"sub": None, "email": None, "name": None}
     if not id_token:
@@ -213,9 +207,8 @@ def extract_id_token_claims(
     if not isinstance(claims, dict):
         return empty
     if expected_nonce is not None:
-        # OIDC Core requires the claim to be present and to match when the
-        # authentication request carried a nonce; a token that omits it is not
-        # proof of anything.
+        # OIDC Core requires the claim to be present and to match when the request
+        # carried a nonce; a token that omits it proves nothing.
         token_nonce = claims.get("nonce")
         if token_nonce != expected_nonce:
             raise ValidationError("OIDC nonce mismatch in ID token.", code="oauth_nonce_mismatch")
@@ -385,9 +378,9 @@ class PendingOAuthStore:
         """Store a pending transaction under ``tx.state``."""
         if redis_client is not None:
             raw = orjson.dumps(asdict(tx)).decode("utf-8")
-            # Non-empty input either returns a non-empty string or raises
-            # (encryption disabled keeps it verbatim); a fallback to plaintext
-            # here would write the PKCE verifier and client secret in the clear.
+            # Encrypting non-empty input either returns a non-empty string or raises
+            # (encryption disabled keeps it verbatim); falling back to plaintext here
+            # would write the PKCE verifier and client secret in the clear.
             encrypted = encrypt_api_key(raw)
             await redis_client.set(
                 f"{_PENDING_REDIS_PREFIX}{tx.state}",
@@ -426,9 +419,9 @@ class PendingOAuthStore:
                 data = orjson.loads(decrypted)
                 tx = PendingOAuthTransaction(**data)
             except Exception as exc:
-                # A rotated encryption key, a corrupt value or a deploy that
-                # changed the transaction shape must behave like an unknown
-                # state, not raise into the unauthenticated callback page.
+                # A rotated encryption key, a corrupt value or a changed transaction
+                # shape must behave like an unknown state, not raise into the
+                # unauthenticated callback page.
                 logger.warning(f"Discarding unreadable pending OAuth transaction: {exc}")
                 return None
             if time.time() - tx.created_at > self._ttl_seconds:

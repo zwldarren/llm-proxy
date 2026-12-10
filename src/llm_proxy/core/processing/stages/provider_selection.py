@@ -1,5 +1,3 @@
-"""Provider selection stage."""
-
 from typing import Any
 
 from llm_proxy.core.exceptions import ConfigurationError
@@ -9,7 +7,7 @@ from llm_proxy.core.request_facts import facts_for
 
 
 class ProviderSelectionStage(PipelineStage):
-    """Select provider and create adapter. Also handles fallback selection during retry."""
+    """Select a provider, create its adapter, and handle fallback re-selection."""
 
     async def process(self, state: PipelineState, context: RequestContext) -> None:
         selection = context.orchestrator.select_next_provider()
@@ -20,9 +18,9 @@ class ProviderSelectionStage(PipelineStage):
 
         adapter = await context.adapter_factory(state.req, selection)
         await state.exit_stack.enter_async_context(adapter)
-        # Surface same-provider retries from this adapter's RetryPolicy into
-        # the EventContext so they appear in log_metadata / the frontend logs
-        # page. No-op for adapters without a RetryPolicy (BaseAdapter default).
+        # Surface same-provider retries from this adapter's RetryPolicy into the
+        # EventContext so they reach log_metadata and the logs page. No-op for
+        # adapters without a RetryPolicy.
         if state.event_context is not None:
             adapter.set_retry_recorder(state.event_context.retry_attempts.append)
 
@@ -36,8 +34,8 @@ class ProviderSelectionStage(PipelineStage):
 
         if context.routing_decision is not None:
             internal_model = context.routing_decision.model
-            # Keep the original virtual model name (e.g. fast) in the log model column;
-            # usage/cost tracking uses internal_model (the resolved real model) below.
+            # The log model column keeps the original virtual name (e.g. ``fast``);
+            # usage/cost tracking uses the resolved real model.
             state.event_context.model = context.requested_model
             facts.model = context.requested_model
             state.event_context.provider_model_name = internal_model
@@ -45,12 +43,11 @@ class ProviderSelectionStage(PipelineStage):
             state.event_context.model = internal_model
         state.event_context.internal_model = internal_model
 
-        # Single source of truth for the client-visible model name: the alias
-        # the client requested, before the provider_model_name override below.
-        # Every response echo point reads this (see InternalRequest.echo_model).
+        # Single source of truth for the client-visible model name: the alias the
+        # client requested, before the provider_model_name override below. Every
+        # response echo point reads it (see InternalRequest.echo_model).
         state.unified_request.user_facing_model = state.event_context.model
 
-        # Capture routing analytics in event context for logging
         if context.routing_decision is not None:
             decision = context.routing_decision
             routing_meta: dict[str, Any] = {
@@ -63,12 +60,11 @@ class ProviderSelectionStage(PipelineStage):
                 "requested_model": context.requested_model,
                 "resolved_model": internal_model,
                 # The conversation handle: turns sharing it form one conversation,
-                # which is what makes outcome proxies (escalation, resend,
-                # abandonment) computable from the log store. See ADR-0018.
+                # which is what makes outcome proxies computable from the log store
+                # (ADR-0018).
                 "conversation_key": getattr(decision, "conversation_key", None),
                 # The judge consultation, when there was one: verdict, gate, cost.
-                # Recorded here rather than in a separate classifier row so the
-                # verdict and the decision it may have changed stay together.
+                # Kept with the decision it may have changed, not in a separate row.
                 "judge": getattr(decision, "judge", None),
             }
             if context.verbose_routing_logs:
@@ -90,7 +86,6 @@ class ProviderSelectionStage(PipelineStage):
         state.selection = selection
         state.adapter = adapter
 
-        # Call process_request middleware if configured
         if context.process_request is not None:
             state.unified_request = await context.process_request(
                 state.unified_request, state.adapter

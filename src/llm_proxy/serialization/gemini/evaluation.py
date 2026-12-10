@@ -1,45 +1,12 @@
 """Gemini's Decisions API as the evaluation wire (Gemini Decision 1).
 
-Gemini serves its evaluation models on ``POST {base}/decisions`` — a *third*
-spelling of the same three primitives, closest to the System One envelope:
-
-- the questions are a **map** keyed by an id, answered under the same keys, with
-  the System One kind names (``noul`` / ``choice`` / ``score``) and the same
-  ``criteria`` shapes (a map for ``choice``, an ordered array for ``score``);
-- the evidence field is ``input``, and it is made of Interactions-style content
-  blocks (``{"type": "text", "text": …}``, ``{"type": "image", "data" | "uri",
-  "mime_type": …}``, plus audio, video and document blocks) instead of a
-  ``state``;
-- the usage block speaks the Interactions vocabulary (``total_input_tokens``,
-  ``total_output_tokens``, ``input_tokens_by_modality``), and decisions generate
-  zero output tokens.
-
-So the adapter declares the System One capability against this route (see the
-Gemini adapter), and this module owns the two wire translations that differ:
-``build_provider_systemone_request`` / ``parse_provider_systemone_response``.
-The capabilities, the Decisions bridge and the protocol serializers stay
-untouched — a client on ``/v1/systemone`` and one on ``/v1/decisions`` both reach
-Gemini Decision 1 through the shapes they already write.
-
-Everything a client puts in a System One ``state`` or question map that Gemini's
-Decisions API has no field for is either translated here or refused with a named
-400 — never forwarded as a field Gemini would reject, and never dropped without
-saying so in a docstring:
-
-* ``state`` is a string or a content-block array on this wire; an object or a
-  JSON array of related context is serialized to text, which is what Gemini's own
-  docs recommend for structured evidence.
-* A question's ``instructions`` are text only (``"Media inside questions isn't
-  supported"``), so a structured instructions value becomes JSON text.
-* A ``noul`` rubric moves from System One's ``{"true", "false"}`` keys to
-  Gemini's ``"true_description"`` / ``"false_description"``.
-* A ``score`` level that carries both a label and a description (System One
-  allows a structured level) becomes one description string — its criteria are
-  the level descriptions Gemini echoes back as the answer legend.
-* ``box`` — the image-locating question only Jev has — has no counterpart.
-* A question id Gemini would refuse is named here too: its keys are 1–64 ASCII
-  characters matching ``[A-Za-z0-9_-]+``, and a System One client (or a Decisions
-  client's question ``name``) may hold anything.
+``POST {base}/decisions`` is a third spelling of the same three primitives,
+closest to the System One envelope: questions are a map keyed by id with System
+One kind names (``noul``/``choice``/``score``), the evidence is an ``input`` made
+of Interactions-style content blocks, and usage speaks the Interactions vocabulary.
+The adapter declares the System One capability here, so this module owns the two
+wire translations: anything with no Decisions field is translated or refused with
+a named 400, never forwarded and never dropped silently.
 """
 
 import json
@@ -69,9 +36,9 @@ _GEMINI_NOUL_CRITERIA_KEYS: frozenset[str] = frozenset(_NOUL_CRITERIA_KEYS.value
 #: Content block kinds Gemini's Decisions ``input`` accepts.
 _CONTENT_BLOCK_KINDS: frozenset[str] = frozenset({"text", "image", "audio", "video", "document"})
 
-#: Gemini's question keys: 1–64 ASCII characters, ``[A-Za-z0-9_-]+``. A key it
-#: rejects is worth naming at the proxy: the id is the client's own handle for the
-#: answer, so it cannot be rewritten on the way out.
+#: Gemini's question keys: 1–64 ASCII characters, ``[A-Za-z0-9_-]+``. A rejected key
+#: is named at the proxy: the id is the client's handle for the answer, so it
+#: cannot be rewritten on the way out.
 _QUESTION_KEY_RE = re.compile(r"[A-Za-z0-9_-]+")
 _MAX_QUESTION_KEY_LENGTH = 64
 
@@ -79,10 +46,8 @@ _MAX_QUESTION_KEY_LENGTH = 64
 class GeminiEvaluationMixin:
     """System One body building and parsing for Gemini's Decisions route.
 
-    Mixed into the ``gemini`` provider serializer. The route is Google's own
-    evaluation resource and is independent of the adapter's chat dialect
-    (``api_variant``), so the translation lives in one place rather than per
-    chat variant.
+    Independent of the adapter's chat dialect (``api_variant``), so one
+    translation serves every provider on the ``gemini`` serializer.
     """
 
     def build_provider_systemone_request(self, request: InternalSystemOneRequest) -> dict[str, Any]:
@@ -104,13 +69,9 @@ class GeminiEvaluationMixin:
     ) -> InternalSystemOneResponse:
         """Parse Gemini's answers into the System One response record.
 
-        The `answers` map is the System One one (typed ``noul`` / ``choice`` /
-        ``score`` answers keyed like the questions), so it passes through
-        verbatim. The usage block is a different vocabulary and is mapped onto the
-        canonical record; it is deliberately *not* echoed as ``systemone_usage``,
-        because the System One wire reports a flat ``{input_tokens,
-        output_tokens}`` pair and a client asking for that wire must not receive
-        Gemini's.
+        ``answers`` already uses the System One shape and passes through; usage
+        is mapped onto the canonical record and deliberately not echoed as
+        ``systemone_usage``, which the System One wire keeps a flat pair.
         """
         answers = response.get("answers")
         return InternalSystemOneResponse(
@@ -125,12 +86,9 @@ class GeminiEvaluationMixin:
 def _evaluation_input(state: Any) -> Any:
     """Render a System One ``state`` as Gemini's ``input``.
 
-    A string passes through (the wire accepts one). A content-block array — the
-    shape the image channel renders, and one a client may send directly — passes
-    through too: Gemini concatenates adjacent text blocks with no separator, so
-    the blocks already say what the evidence is. Anything else is structured
-    context, which Gemini's docs say to serialize to text so its keys stay data
-    rather than being read as content blocks.
+    Strings and content-block arrays pass through; anything else is structured
+    context, serialized to text so its keys stay data instead of being read as
+    content blocks.
     """
     if isinstance(state, str):
         return state
@@ -144,7 +102,7 @@ def _evaluation_input(state: Any) -> Any:
 
 
 def _validated_key(key: str, *, model: str) -> str:
-    """Return the question id, or name the rule Gemini would break on it."""
+    """Return the question id, or raise naming the rule Gemini would break on it."""
     if (
         isinstance(key, str)
         and _QUESTION_KEY_RE.fullmatch(key)
@@ -163,10 +121,9 @@ def _validated_key(key: str, *, model: str) -> str:
 
 
 def _evaluation_question(question: Any, *, key: str, model: str) -> Any:
-    """Convert one System One question into Gemini's question object."""
     if not isinstance(question, dict):
-        # A question that is not an object has no kind to convert, and the
-        # upstream's own rejection would name nothing useful.
+        # Not an object, so no kind to convert, and the upstream's own rejection
+        # would name nothing useful.
         raise ValidationError(
             message=(
                 f"Question '{key}' is not a question object, so model '{model}' cannot "
@@ -195,7 +152,6 @@ def _evaluation_question(question: Any, *, key: str, model: str) -> Any:
 
 
 def _unsupported_question(key: str, kind: Any, model: str) -> ValidationError:
-    """Name a question type Gemini's Decisions API has no counterpart for."""
     return ValidationError(
         message=(
             f"Question '{key}' uses the System One '{kind}' question type, which Gemini's "
@@ -210,10 +166,8 @@ def _unsupported_question(key: str, kind: Any, model: str) -> ValidationError:
 def _evaluation_instructions(instructions: Any) -> Any:
     """Render a question's instructions as text, the only form Gemini accepts.
 
-    A string and a text content block (or an array of them) pass through; a
-    structured payload — System One allows one that holds the question beside the
-    data it references — becomes JSON text. ``# lossy``: spelling only, the
-    payload's keys stay addressable in the instructions.
+    Strings and text blocks pass through; a structured payload becomes JSON text.
+    ``# lossy``: spelling only, the payload's keys stay addressable.
     """
     if isinstance(instructions, str):
         return instructions
@@ -229,11 +183,8 @@ def _evaluation_instructions(instructions: Any) -> Any:
 def _noul_criteria(criteria: Any) -> dict[str, Any] | None:
     """Translate System One's ``noul`` rubric to Gemini's key spelling.
 
-    System One describes the two outcomes under ``true`` / ``false``; Gemini names
-    the same two descriptions ``true_description`` / ``false_description``. Either
-    spelling is accepted, a value that is not a non-empty string is skipped (there
-    is nothing to say with it), and an empty rubric is omitted rather than sent as
-    an object Gemini may reject.
+    Either ``true``/``false`` or ``true_description``/``false_description`` is
+    accepted; empty values are skipped and an empty rubric is omitted.
     """
     if not isinstance(criteria, dict):
         return None
@@ -248,9 +199,8 @@ def _noul_criteria(criteria: Any) -> dict[str, Any] | None:
 def _choice_criteria(criteria: Any, *, key: str, model: str) -> dict[str, Any]:
     """Render System One's ``choice`` criteria map as Gemini's.
 
-    Both envelopes key the options by id, so the map passes through. Gemini
-    documents every value as a description string and an empty one for a
-    self-explanatory option, where System One allows ``null``.
+    Both envelopes key options by id; Gemini wants a description string, where
+    System One allows ``null`` for a self-explanatory option.
     """
     if not isinstance(criteria, dict) or not criteria:
         raise ValidationError(
@@ -270,10 +220,9 @@ def _choice_criteria(criteria: Any, *, key: str, model: str) -> dict[str, Any]:
 def _score_criteria(criteria: Any, *, key: str, model: str) -> list[str]:
     """Render System One's ``score`` rubric as Gemini's ordered level descriptions.
 
-    Gemini's criteria *are* the level descriptions it echoes back as the answer
-    legend, so a level that carries a label and a description becomes one string
-    holding both. ``# lossy``: they arrive as one description instead of two
-    fields.
+    Gemini's criteria are the level descriptions it echoes back as the answer
+    legend, so a label and description become one string. ``# lossy``: they arrive
+    as one description instead of two fields.
     """
     if not isinstance(criteria, list) or not criteria:
         raise ValidationError(
@@ -289,7 +238,7 @@ def _score_criteria(criteria: Any, *, key: str, model: str) -> list[str]:
 
 
 def _evaluation_text(value: Any) -> str:
-    """Render one rubric value as the description string Gemini expects."""
+    """Render one rubric value as a description, joining a label and description."""
     if isinstance(value, str):
         return value
     if isinstance(value, dict):
@@ -306,11 +255,9 @@ def _evaluation_text(value: Any) -> str:
 def _evaluation_usage(raw_usage: Any) -> Usage | None:
     """Map Gemini's Decisions usage block onto the canonical record.
 
-    The block is the Interactions vocabulary, so its counts come from the same
-    shared mapping the Interactions parser uses (``total_input_tokens`` /
-    ``total_output_tokens``, plus the per-modality breakdown). Decisions generate
-    no output tokens, so output stays 0; the modalities are kept in the canonical
-    prompt details, where per-modality pricing reads them.
+    Its counts come from the shared Interactions mapping. Decisions generate no
+    output tokens; the per-modality counts land in ``prompt_tokens_details``,
+    where per-modality pricing reads them.
     """
     if not isinstance(raw_usage, dict):
         return None
@@ -344,7 +291,6 @@ def _count(value: Any) -> int | None:
 
 
 def _json_text(value: Any) -> str:
-    """Serialize a structured value to compact JSON text."""
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 

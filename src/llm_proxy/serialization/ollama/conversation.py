@@ -1,5 +1,3 @@
-"""Ollama conversation conversion mixin."""
-
 import re
 from typing import Any
 
@@ -40,8 +38,6 @@ logger = get_logger(__name__)
 
 
 class OllamaConversationMixin:
-    """Convert ConversationContext to Ollama native message format."""
-
     provider_name: str = "ollama"
     supported_content_blocks: frozenset[type[ContentBlock]] = frozenset(
         {
@@ -76,9 +72,8 @@ class OllamaConversationMixin:
                         and block.id
                         and block.name
                     ):
-                        # Flatten history call names so they match the
-                        # flattened tool definitions sent upstream (models
-                        # echo the history name).
+                        # Flatten history call names so they match the flattened
+                        # tool definitions sent upstream (models echo that name).
                         tool_id_to_name[block.id] = flatten_history_tool_name(
                             namespace_map, block.name
                         )
@@ -86,7 +81,6 @@ class OllamaConversationMixin:
         for sys_msg in conversation.system_messages:
             text = sys_msg.text_content
             if text:
-                # Ollama native chat only supports system/user/assistant/tool.
                 role = "system" if sys_msg.role == "developer" else sys_msg.role
                 prepared.append({"role": role, "content": text})
 
@@ -131,10 +125,8 @@ class OllamaConversationMixin:
                                 extra={"url": block.source.data[:200]},
                             )
                 elif isinstance(block, DocumentBlock):
-                    # Ollama chat has no document part. Extract plain-text content
-                    # when available (text/content source, or base64 text media);
-                    # otherwise degrade to a placeholder so the block is not
-                    # silently lost.
+                    # No document part here: plain-text content is extracted when
+                    # available, otherwise the block degrades to a placeholder.
                     doc_text = self._extract_document_text(block)
                     if doc_text:
                         texts.append(doc_text)
@@ -173,9 +165,8 @@ class OllamaConversationMixin:
                     tool_msg = self._tool_result_to_ollama_tool_message(block, tool_id_to_name)
                     tool_result_msgs.append(tool_msg)
                 else:
-                    # Handle unsupported block types via shared degradation logic.
-                    # If a block is declared as supported but fell through unhandled,
-                    # degrade it anyway as a safe fallback rather than silently dropping.
+                    # Shared degradation for unhandled blocks. A block declared as
+                    # supported but fallen through is degraded rather than dropped.
                     is_supported = (
                         self.supported_content_blocks
                         and type(block) in self.supported_content_blocks
@@ -249,13 +240,10 @@ class OllamaConversationMixin:
         return tool_msg
 
     def _extract_document_text(self, block: DocumentBlock) -> str | None:
-        """Extract plain-text content from a DocumentBlock for Ollama.
+        """Extract plain-text content from a DocumentBlock.
 
-        Ollama chat has no document part, so documents must be surfaced as
-        text. Plain-text sources (``text``/``content``) and base64-encoded
-        text media (``text/*``) are decoded into text; binary documents (PDFs,
-        etc.) return None so the caller can degrade them to a placeholder
-        instead of silently dropping them.
+        ``text``/``content`` sources and base64 ``text/*`` media decode to text;
+        binary documents return ``None`` so the caller degrades them instead.
         """
         import base64
 
@@ -275,8 +263,7 @@ class OllamaConversationMixin:
                             if text:
                                 parts.append(text)
                         else:
-                            # Non-text chunk inside document content: surface
-                            # a placeholder so it is not silently lost.
+                            # A placeholder keeps the chunk from being lost.
                             parts.append(f"[{chunk.get('type', 'content')}]")
                     elif isinstance(chunk, str) and chunk:
                         parts.append(chunk)

@@ -1,5 +1,4 @@
-# src/llm_proxy/protocols/anthropic/schemas.py
-"""Pydantic schemas for Anthropic Messages API."""
+"""Pydantic schemas for the Anthropic Messages API."""
 
 from typing import Any, Literal
 
@@ -7,8 +6,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class AnthropicToolChoice(BaseModel):
-    """Tool choice specification."""
-
     type: Literal["auto", "any", "tool", "none"] = Field("auto", description="Tool choice type")
     name: str | None = Field(None, description="Specific tool name (when type='tool')")
     disable_parallel_tool_use: bool | None = Field(None, description="Disable parallel tool calls")
@@ -42,9 +39,8 @@ class MessagesRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     model: str = Field(..., description="Model to use")
-    # Officially required (docs/en/api/messages — max_tokens, minimum 0). A
-    # default here silently rewrote client bugs into a 16384-token budget;
-    # omitting it must fail the request the way the official API does.
+    # Officially required (max_tokens, minimum 0): a default would silently
+    # rewrite a client bug into a 16384-token budget, so omission must fail.
     max_tokens: int = Field(..., description="Maximum tokens to generate", ge=0)
     messages: list[dict[str, Any]] = Field(..., description="List of messages")
 

@@ -39,10 +39,10 @@ _serializer = get_provider_serializer("openai")
 class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
     """OpenAI provider authenticated via ChatGPT OAuth (``chatgpt.tokens.use.direct``).
 
-    Routes chat and OpenResponses requests through ``POST /v1/responses`` using
-    the user's ChatGPT subscription allowance rather than a platform API key.
-    Per OpenAI's Sign in with ChatGPT direct-usage requirements, every upstream
-    call sends ``stream=True`` and ``store=False``.
+    Routes chat and OpenResponses requests through ``POST /v1/responses`` using the
+    user's ChatGPT subscription allowance rather than a platform API key. Per
+    OpenAI's direct-usage requirements every upstream call sends ``stream=True``
+    and ``store=False``.
     """
 
     _DEFAULT_PROVIDER_NAME = "openai-chatgpt"
@@ -61,7 +61,6 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
         return _serializer
 
     def _target_endpoint(self) -> str:
-        """OpenAI ChatGPT OAuth targets the Responses API endpoint."""
         return "responses"
 
     def native_body_hook(self, body: dict[str, Any]) -> dict[str, Any]:

@@ -1,5 +1,3 @@
-"""Chat completion processing strategy."""
-
 from typing import Any
 
 from llm_proxy.core.adapter import BaseAdapter
@@ -12,8 +10,6 @@ from llm_proxy.core.request_type import RequestType
 
 
 class ChatStrategy(ProcessingStrategy):
-    """Strategy for chat completion requests."""
-
     request_type = RequestType.CHAT
     trace_name = "llm-proxy-request"
 

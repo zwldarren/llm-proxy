@@ -1,22 +1,10 @@
 """Unified Decisions request and response models.
 
-Decisions is OpenAI's evaluation endpoint (``POST /v1/decisions``, model
-``gpt-6-luna``): it takes shared evidence — a string or user messages holding
-text and inline images — plus a list of typed questions and returns exactly one
-typed answer per question. There is no conversation, no tools and no streaming,
-so it gets its own internal models instead of being squeezed into
-:class:`InternalRequest`.
-
-It answers the same three primitives as System One (see
-:mod:`llm_proxy.models.systemone`) under different names — ``predicate`` for
-``noul``, and explicit ``choices``/``levels`` arrays instead of a ``criteria``
-map or array — and it names questions in the question object instead of keying
-a map. The two wire formats are bridged by
-:mod:`llm_proxy.models.decisions_bridge`.
-
-The upstream response is ``{model, answers, usage}`` where ``usage`` carries
-``input_tokens_details``/``output_tokens_details``. The raw upstream usage is
-preserved verbatim so the protocol formatter can echo it losslessly.
+Decisions is OpenAI's evaluation endpoint (``POST /v1/decisions``): shared
+evidence plus typed questions, one typed answer per question, with no
+conversation, tools or streaming. It answers the same primitives as System One
+under different names; :mod:`llm_proxy.models.decisions_bridge` bridges the two
+wire formats. Raw upstream usage is preserved verbatim for a lossless echo.
 """
 
 from dataclasses import dataclass, field
@@ -31,34 +19,15 @@ from llm_proxy.models.types import Usage
 
 @dataclass
 class InternalDecisionRequest:
-    """Unified Decisions request.
-
-    This is the protocol-agnostic request format for Decisions evaluation.
-    Every decisions protocol serializer parses its wire format into this model.
-
-    Attributes:
-        request_type: Always ``"decisions"``; routes the request to the
-            Decisions strategy.
-        model: The Decisions model to evaluate with (e.g. ``"gpt-6-luna"``).
-        input: Shared evidence for every question — a plain string, or a list
-            of user messages holding ``input_text``/``input_image`` parts. Kept
-            as raw JSON so both shapes round-trip without loss.
-        questions: The typed questions, in request order. Kept as raw JSON so
-            every question shape the upstreams accept round-trips without loss;
-            ``name`` is the answer key and is optional on the wire.
-        extra: Optional provider fields (``safety_identifier``) plus any
-            overrides injected by the pipeline. Merged into the outbound body
-            subject to the provider's unknown-fields policy.
-    """
+    """Protocol-agnostic Decisions request; raw JSON shapes round-trip without loss."""
 
     request_type: str = field(default="decisions", init=False)
     model: str
     input: Any
     questions: list[dict[str, Any]]
     # Shared-pipeline fields kept for parity with the other non-chat internal
-    # requests (see ``InternalSystemOneRequest``): stages such as WebSearchStage
-    # read ``params``/``tools`` unconditionally when web search is enabled.
-    # They carry no Decisions meaning.
+    # requests: WebSearchStage reads ``params``/``tools`` unconditionally. They
+    # carry no Decisions meaning.
     stream: bool = False
     tools: list[ToolDefinition] | None = None
     conversation: ConversationContext | None = None
@@ -72,22 +41,6 @@ class InternalDecisionRequest:
 
 @dataclass
 class InternalDecisionResponse:
-    """Unified Decisions response.
-
-    Attributes:
-        model: The model that performed the evaluation.
-        answers: The typed answers, in question order. Each entry is the raw
-            upstream answer object (``predicate``/``choice``/``score``/
-            ``refusal``), so a field the proxy does not model still reaches the
-            client.
-        usage: Token usage for the request (input/output tokens).
-        id: Provider generation id, when the upstream reports one.
-        provider: Provider name that served the request, when the upstream
-            reports one.
-        provider_info: Provider-specific metadata (upstream usage for an exact
-            echo, reported cost, rate-limit headers).
-    """
-
     model: str
     answers: list[dict[str, Any]]
     usage: Usage | None = None

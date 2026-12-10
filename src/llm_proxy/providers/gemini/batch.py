@@ -1,26 +1,20 @@
 """Gemini batch dialect: a long-running operation over inline requests.
 
-Gemini's batch endpoint is a Google long-running operation, not OpenAI's file
-job, and it is the only one of the three that needs real translation: each batch
-entry is a ``GenerateContentRequest``, and each result is a
-``GenerateContentResponse``. The proxy therefore takes the translating side of the
-seam — the service parses the client's chat line into an ``InternalRequest``, this
-adapter rebuilds it through the Gemini serializer, and results are parsed back to
-``InternalResponse`` for the OpenAI protocol formatter.
+Gemini's batch endpoint is a Google long-running operation, not OpenAI's file job,
+and it is the only one of the three that needs real translation: each batch entry
+is a ``GenerateContentRequest`` and each result a ``GenerateContentResponse``. The
+adapter therefore takes the translating side of the seam: the service parses the
+client's chat line into an ``InternalRequest``, this rebuilds it through the Gemini
+serializer, and results are parsed back to ``InternalResponse``.
 
-Wire notes that matter:
-
-- Create: ``POST {base}/models/{model}:batchGenerateContent`` with
-  ``{batch: {displayName, inputConfig: {requests: {requests: [{request,
-  metadata}]}}}}``. The inline payload must stay under 20 MB, so the built
-  request is measured before it is sent.
-- The response is an ``Operation`` named ``batches/{id}``; state lives in
-  ``metadata.state`` (``BATCH_STATE_*``) and progress in ``metadata.batchStats``
-  (counts are JSON strings).
-- Finished responses arrive at ``response.inlinedResponses.inlinedResponses[]``
-  (nested envelope), in input order. The per-request ``metadata`` echo is not
-  reliable, so the proxy maps results back to ``custom_id`` by position.
-- Cancel: ``POST {base}/batches/{id}:cancel``.
+Wire notes: create with ``POST {base}/models/{model}:batchGenerateContent`` and a
+``{batch: {displayName, inputConfig: {requests: {requests: [{request,
+metadata}]}}}}`` body, whose inline payload must stay under 20 MB; the response is an
+``Operation`` named ``batches/{id}`` with state in ``metadata.state`` and progress in
+``metadata.batchStats`` (counts are JSON strings); finished responses arrive at
+``response.inlinedResponses.inlinedResponses[]`` in input order, and the per-request
+``metadata`` echo is unreliable, so results map back to ``custom_id`` by position;
+cancel is ``POST {base}/batches/{id}:cancel``.
 """
 
 from datetime import datetime
@@ -117,10 +111,9 @@ def _batch_metadata(operation: dict[str, Any]) -> dict[str, Any]:
 def _inlined_response_entries(operation: dict[str, Any]) -> list[dict[str, Any]]:
     """Find the inline response entries wherever this operation put them.
 
-    A finished operation carries them at
-    ``response.inlinedResponses.inlinedResponses``; some responses also surface
-    the output block under ``metadata.output``. Both are tried so a shape change
-    on either side degrades to "no results" instead of an exception.
+    A finished operation carries them at ``response.inlinedResponses.inlinedResponses``;
+    some responses surface the output block under ``metadata.output`` instead. Both
+    are tried, so a shape change degrades to "no results" instead of an exception.
     """
     candidates: list[Any] = []
     response = operation.get("response")

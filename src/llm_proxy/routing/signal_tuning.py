@@ -122,12 +122,11 @@ def text_substance_score(text: str) -> float:
 
 
 def text_high_substance_score(text: str) -> float:
-    """Return a stricter score for allowing public COMPLEX floors.
+    """Stricter score for allowing public COMPLEX floors.
 
-    Medium floors can rely on broad structural substance. High floors need
-    stronger morphology: dense long-token usage, compound identifiers, acronyms,
-    and enough length. This prevents ordinary comma-separated implementation
-    chores from becoming premium just because they list several steps.
+    Requires dense long-token usage, compound identifiers, acronyms and enough
+    length, so ordinary comma-separated chores do not become premium merely for
+    listing several steps.
     """
     text = str(text or "")
     if not text.strip():
@@ -292,13 +291,11 @@ def vision_prompt_needs_medium_floor(
     return estimate_tokens(text) >= tuning.vision_prompt_token_floor
 
 
-# ─── Closed-form ask extraction ───
 # A closed-form ask constrains the response space: a yes/no directive, a
 # lettered multiple-choice run, or a "which of the following" selection.
 # Selection over supplied material is a lookup whose difficulty lives in the
-# ask, not in the volume of the material — the same insight that motivates
-# ``compact_structural_system_prompt`` for system prompts. The patterns are
-# response-FORMAT markers, not domain keywords.
+# ask, not the volume of the material. The patterns are response-FORMAT
+# markers, not domain keywords.
 
 _MC_OPTION_RE = re.compile(r"(?<![A-Za-z])(?P<letter>[A-D])[.)](?=\s)")
 _YES_NO_RE = re.compile(

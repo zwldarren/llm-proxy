@@ -1,8 +1,7 @@
 """Minimal RFC 6238 TOTP implementation.
 
-The project only needs six-digit SHA-1 TOTP (the interoperable default for
-authenticator apps). Keeping it here avoids a dependency for ~40 lines and
-lets tests freeze time without a third-party clock seam.
+The project only needs six-digit SHA-1 TOTP, the interoperable default for
+authenticator apps. Keeping it here avoids a dependency for ~40 lines.
 """
 
 import base64
@@ -57,8 +56,8 @@ def verify_totp_code(
     """Verify a TOTP code allowing ``window`` periods of clock skew."""
     candidate = code.strip().replace(" ", "")
     # ``isdigit`` is true for non-ASCII digits ('²', '٣'), which
-    # ``hmac.compare_digest`` rejects with a TypeError: an attacker-supplied
-    # code would turn this into a 500 instead of a clean rejection.
+    # ``hmac.compare_digest`` rejects with a TypeError, turning an
+    # attacker-supplied code into a 500 instead of a clean rejection.
     if len(candidate) != _DIGITS or not (candidate.isascii() and candidate.isdigit()):
         return False
     timestamp = time.time() if for_time is None else for_time

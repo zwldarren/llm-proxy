@@ -1,10 +1,4 @@
-# src/llm_proxy/protocols/openai/formatting.py
-"""OpenAI response formatting mixin.
-
-Handles formatting of internal Unified models to OpenAI response format,
-including response building, tool formatting, and message formatting.
-Used by OpenAIProtocolSerializer (protocols/openai/serializer.py).
-"""
+"""OpenAI response formatting for ``OpenAIProtocolSerializer``."""
 
 import copy
 import logging
@@ -34,7 +28,6 @@ if TYPE_CHECKING:
 
 
 def _citation_to_annotation(citation) -> dict[str, Any]:
-    """Convert a Citation object to an OpenAI annotation dict."""
     if isinstance(citation, dict):
         return citation
     ann: dict[str, Any] = {"type": getattr(citation, "type", "char_location")}
@@ -61,15 +54,9 @@ def _citation_to_annotation(citation) -> dict[str, Any]:
 
 
 class OpenAIFormattingMixin:
-    """Mixin for OpenAI response formatting methods.
-
-    Provides format_response, format_content_blocks, and _format_output_to_message.
-    """
-
     def format_response(
         self, response: InternalResponse, context: FormatContext | None = None
     ) -> dict[str, Any]:
-        """Format InternalResponse to OpenAI response format."""
         import time
 
         choices: list[dict[str, Any]] = []
@@ -77,8 +64,7 @@ class OpenAIFormattingMixin:
         if context is not None and context.n is not None and context.n > 0:
             num_choices = context.n
 
-        # Build outputs for each choice from provider data when available.
-        # Guard against empty primary output with non-empty choices_outputs.
+        # Guard against an empty primary output with non-empty choices_outputs.
         all_outputs: list[list[ContentBlock]] = []
         if response.output and response.choices_outputs:
             all_outputs = [response.output, *response.choices_outputs]
@@ -87,21 +73,19 @@ class OpenAIFormattingMixin:
         else:
             all_outputs = [response.output]
 
-        # Pre-format all available outputs so deepcopy works on plain dicts, not live objects
+        # Pre-format so deepcopy works on plain dicts, not live block objects.
         formatted_messages: list[dict[str, Any]] = [
             self._format_output_to_message(out, response) for out in all_outputs
         ]
 
-        # Build per-choice metadata list aligned with all_outputs indices
         choice_meta = response.choices_metadata
 
         for i in range(num_choices):
             if i < len(formatted_messages):
                 message = copy.deepcopy(formatted_messages[i])
             else:
-                # Fallback: reuse the last available choice output (deep-copied).
                 # The provider returned fewer distinct outputs than requested n;
-                # remaining choices are duplicates of the last real output.
+                # remaining choices duplicate the last real output.
                 logger.warning(
                     "Provider returned %d distinct outputs but n=%d was requested; "
                     "duplicating last output for remaining choices",
@@ -110,24 +94,21 @@ class OpenAIFormattingMixin:
                 )
                 message = copy.deepcopy(formatted_messages[-1])
 
-            # Use per-choice metadata when available, fall back to response-level defaults
             if i == 0:
                 finish_reason = response.finish_reason or "stop"
             elif i - 1 < len(choice_meta) and choice_meta[i - 1].finish_reason is not None:
                 finish_reason = choice_meta[i - 1].finish_reason
             else:
                 finish_reason = response.finish_reason or "stop"
-            # Canonical-channel extras (Anthropic ``compaction``/``stop_sequence``
-            # preserved end-to-end, the internal ``context_length`` sentinel) are
-            # not members of the official OpenAI enum; clamp at the wire.
+            # Canonical extras (Anthropic ``compaction``/``stop_sequence``, the
+            # internal ``context_length`` sentinel) are not in the OpenAI enum.
             finish_reason = to_openai_finish_reason(finish_reason)
 
             choice_entry: dict[str, Any] = {
                 "index": i,
                 "message": message,
                 # ``logprobs`` is required (nullable) on a Chat Completions
-                # choice. The spec defaults it to ``null``, but real OpenAI
-                # emits the key on every choice; match the upstream body.
+                # choice, and real OpenAI emits it on every choice.
                 "logprobs": None,
                 "finish_reason": finish_reason,
             }
@@ -148,16 +129,14 @@ class OpenAIFormattingMixin:
                 "total_tokens": response.usage.total_tokens,
             }
             completion_details = response.usage.completion_tokens_details
-            # Thinking tokens live in the canonical flat field (the dialect alias is
-            # cleared at parse time, ADR-0025); fold it back into the OpenAI-dialect
-            # object so OpenAI clients read ``completion_tokens_details`` regardless
-            # of provider, mirroring the cache-read fold below.
+            # Thinking tokens live in the canonical flat field (the dialect alias
+            # is cleared at parse time, ADR-0025); fold it back into the
+            # OpenAI-dialect object, mirroring the cache-read fold below.
             reasoning_tokens = completion_details.reasoning_tokens if completion_details else None
             if reasoning_tokens is None:
                 reasoning_tokens = response.usage.reasoning_tokens
-            # A reported zero is a report: the details object is emitted whenever
-            # there is one, the way the Realtime serializer does it — not
-            # fabricated from an absent value alone.
+            # A reported zero is still a report: emit the details object when
+            # there is one, but do not fabricate it from an absent value.
             if completion_details is not None or reasoning_tokens is not None:
                 usage_dict["completion_tokens_details"] = {
                     k: v
@@ -182,38 +161,30 @@ class OpenAIFormattingMixin:
                     ]
                     if v is not None
                 }
-            # Cache-read tokens reach the canonical Usage record either in the
-            # OpenAI-dialect details object (OpenAI-family providers) or in the
-            # flat canonical field (Anthropic/Gemini/Ollama provider
-            # serializers). Fold the flat field into the dialect object so
-            # OpenAI clients read ``prompt_tokens_details.cached_tokens``
-            # regardless of provider, mirroring the OpenResponses builder and
-            # the streaming path.
+            # Cache reads arrive either in the dialect details object or in the flat
+            # canonical field (Anthropic/Gemini/Ollama); fold the flat one in so clients
+            # read ``cached_tokens`` regardless of provider.
             prompt_details = response.usage.prompt_tokens_details
             cached_tokens = prompt_details.cached_tokens if prompt_details else None
             if cached_tokens is None:
                 cached_tokens = response.usage.cache_read_input_tokens
-            # Cache writes are the same fact on the other side of the cache: the
-            # canonical record keeps them in ``cache_creation_input_tokens``
-            # (Anthropic/Gemini) and the streaming path already reports them as
-            # ``prompt_tokens_details.cache_write_tokens``. Emit the same split
-            # here so a turn's cache accounting does not depend on the transport.
+            # Cache writes live in ``cache_creation_input_tokens`` on the canonical
+            # record; report the same split here so cache accounting does not
+            # depend on the transport.
             cache_write_tokens = prompt_details.cache_write_tokens if prompt_details else None
             if cache_write_tokens is None:
                 cache_write_tokens = response.usage.cache_creation_input_tokens
-            # The long-lifetime slice of that write, the only part of a cache
-            # write upstreams price apart from the rest (OpenAI bills a 12-hour
-            # write above a 30-minute one). Nested for the same reason: it is a
-            # subset of the write, not another write.
+            # The long-lifetime slice of that write, the one part upstreams price
+            # apart (OpenAI bills a 12-hour write above a 30-minute one); nested
+            # because it is a subset of the write, not another write.
             cache_write_long_tokens = (
                 prompt_details.cache_write_long_tokens if prompt_details else None
             )
             cache_write_details = (
                 {"ttl_12h_tokens": cache_write_long_tokens} if cache_write_long_tokens else None
             )
-            # Fabricate a details object only when there is something to report:
-            # a provider-sent object, or observed cache activity. A reported zero
-            # stays in the canonical record without an empty dialect object.
+            # Only emit the details object for a provider-sent object or observed
+            # cache activity; a reported zero stays in the canonical record.
             if prompt_details is not None or cached_tokens or cache_write_tokens:
                 usage_dict["prompt_tokens_details"] = {
                     k: v
@@ -233,13 +204,11 @@ class OpenAIFormattingMixin:
         if response.provider_info.get("service_tier"):
             result["service_tier"] = response.provider_info["service_tier"]
 
-        # Moderated completions: echo the upstream's top-level moderation
-        # result (input + output) so Chat clients can read it.
+        # Echo the upstream's top-level moderation result (input + output).
         if response.provider_info.get("moderation") is not None:
             result["moderation"] = response.provider_info["moderation"]
 
         if response.logprobs or choice_meta:
-            # Add logprobs to each choice using per-choice metadata when available
             for i, choice in enumerate(choices):
                 logprobs_for_choice: ChoiceLogprobs | None = None
                 if i == 0:
@@ -273,7 +242,6 @@ class OpenAIFormattingMixin:
         return result
 
     def format_content_blocks(self, blocks: list[ContentBlock]) -> Any:
-        """Format ContentBlock list to OpenAI content format."""
         from llm_proxy.serialization.openai.converter import content_to_openai_parts
 
         if not blocks:
@@ -283,11 +251,10 @@ class OpenAIFormattingMixin:
     def _format_output_to_message(
         self, output: list[ContentBlock], response: InternalResponse | None = None
     ) -> dict[str, Any]:
-        """Format output blocks to OpenAI message format.
+        """Format output blocks as an OpenAI message.
 
-        Block types without a direct OpenAI Chat equivalent are serialized as
-        structured text so no information is silently dropped during cross-protocol
-        routing (e.g. Anthropic provider → OpenAI protocol).
+        Blocks with no Chat equivalent become structured text so nothing is
+        dropped when routing Anthropic provider output to this protocol.
         """
         from llm_proxy.models import (
             CustomToolUseBlock,
@@ -315,10 +282,8 @@ class OpenAIFormattingMixin:
         tool_calls: list[dict[str, Any]] = []
         collected_annotations: list[dict[str, Any]] = []
         collected_reasoning_details: list[dict[str, Any]] = []
-        # Ordered ``(tool-call count, segment)`` pairs. Collected and applied
-        # after the loop so multiple interleaved segments can be represented —
-        # and positioned relative to tool calls — without each one overwriting
-        # the previous.
+        # Ordered ``(tool-call count, segment)`` pairs, applied after the loop so
+        # interleaved segments keep their position instead of overwriting.
         reasoning_segments: list[tuple[int, ThinkingBlock | RedactedThinkingBlock]] = []
 
         for block in output:
@@ -342,10 +307,9 @@ class OpenAIFormattingMixin:
                         tc["thought_signature"] = block.extra["thought_signature"]
                     tool_calls.append(tc)
                 case CustomToolUseBlock():
-                    # Chat Completions clients only understand ``type: "function"``
-                    # tool calls. Re-wrap the freeform custom-tool input in the
-                    # ``{"content": ...}`` envelope used by the custom-tool bridge
-                    # (mirror of OpenAIToolsHandler._custom_tool_to_function).
+                    # Chat clients only understand ``type: "function"`` calls, so re-wrap
+                    # freeform input in the custom-tool bridge's ``{"content": ...}``
+                    # envelope (mirror of OpenAIToolsHandler._custom_tool_to_function).
                     tool_calls.append(
                         {
                             "id": block.id,
@@ -506,29 +470,20 @@ class OpenAIFormattingMixin:
         message: dict[str, Any],
         segments: list[tuple[int, ThinkingBlock | RedactedThinkingBlock]],
     ) -> None:
-        """Write reasoning segments onto an OpenAI Chat message in place.
+        """Write ``(after_tool_calls, block)`` segments onto a Chat message in place.
 
-        ``segments`` are ``(after_tool_calls, block)`` pairs in original order:
-        the position is the number of tool calls that preceded the segment, so
-        the parse side can re-interleave reasoning and tool calls. A single
-        segment uses the flat ``reasoning_content`` / ``reasoning_signature`` /
-        ``reasoning_is_redacted`` / ``encrypted_content`` fields clients already
-        understand. Two or more (an interleaved ``thinking -> tool_use ->
-        thinking`` turn the flat fields cannot represent) additionally carry a
-        ``reasoning_segments`` array — the proxy's multi-segment carrier, parsed
-        back by ``parse_reasoning_segments`` — while ``reasoning_content`` keeps
-        the concatenated text as a best-effort fallback for clients that drop
-        unknown fields.
-        """
+        A single segment uses the flat ``reasoning_content`` / ``reasoning_signature`` /
+        ``reasoning_is_redacted`` / ``encrypted_content`` fields. Two or more also carry a
+        ``reasoning_segments`` array read back by ``parse_reasoning_segments``, while
+        ``reasoning_content`` keeps the concatenated text for clients that drop unknown fields."""
         if len(segments) == 1:
             block = segments[0][1]
             if isinstance(block, RedactedThinkingBlock):
                 message["reasoning_content"] = REDACTED_THINKING_TEXT
                 message["reasoning_is_redacted"] = True
                 if block.data:
-                    # The opaque payload is the only value the client can echo
-                    # back for a valid redacted block; the marker is just a
-                    # display placeholder.
+                    # The opaque payload is the only value a client can echo back
+                    # for a valid redacted block; the text is a display marker.
                     message["encrypted_content"] = block.data
                 return
             if block.thinking:
@@ -554,9 +509,9 @@ class OpenAIFormattingMixin:
                 if block.thinking:
                     text_parts.append(block.thinking)
             if position > 0:
-                # Number of tool calls that preceded this segment; the parse
-                # side re-interleaves on it. Omitted when zero to keep the
-                # common leading-reasoning shape unchanged.
+                # Tool calls preceding this segment, which the parse side
+                # re-interleaves on; omitted when zero to keep the common
+                # leading-reasoning shape.
                 entry["after_tool_calls"] = position
             serialized.append(entry)
         message["reasoning_segments"] = serialized
@@ -565,11 +520,7 @@ class OpenAIFormattingMixin:
 
     @staticmethod
     def _format_anthropic_block_as_text(block_type: str, block) -> str:
-        """Serialize an Anthropic-specific tool result block as structured JSON text.
-
-        Used as a fallback when routing Anthropic provider output through
-        OpenAI protocol, which has no native equivalent for these block types.
-        """
+        """Serialize an Anthropic-only tool result block as structured JSON text."""
         content = getattr(block, "content", "")
         if isinstance(content, list):
             content = str(content)
@@ -583,19 +534,12 @@ class OpenAIFormattingMixin:
 
     @staticmethod
     def _format_code_execution_block(block) -> str:
-        """Serialize a code execution result block as markdown code text.
-
-        Anthropic code execution blocks have no OpenAI Chat equivalent.
-        """
+        """Wrap code execution output in a markdown fence; Anthropic has no Chat equivalent."""
         content = getattr(block, "content", "")
         return f"```\n{content}\n```"
 
     def _format_image_block(self, block) -> str | None:
-        """Format an ImageBlock to an OpenAI image_url string.
-
-        Returns a data URL for base64 images, or the URL directly for url type.
-        Returns None for file_id type (not supported in chat completions response).
-        """
+        """Return a data URL for base64, the URL for url, and None for file_id."""
         source = block.source
         match source.type:
             case "base64":

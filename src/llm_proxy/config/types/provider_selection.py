@@ -11,12 +11,9 @@ from llm_proxy.config.types.model import (
 
 
 class ProviderSelectionConfig(BaseModel):
-    """Global provider-selection strategy applied to every model.
-
-    The strategy orders same-priority provider candidates of a model when
-    the selector picks the next provider; higher-priority groups are always
-    tried first regardless of strategy.
-    """
+    """Global default applied to every model: orders same-priority provider
+    candidates when the selector picks the next provider; higher-priority
+    groups are always tried first regardless of strategy."""
 
     strategy: ProviderSelectionStrategy = Field(
         default=DEFAULT_PROVIDER_SELECTION_STRATEGY,

@@ -1,53 +1,10 @@
 """Bridge between the Decisions and System One evaluation shapes.
 
-Decisions (OpenAI's ``/v1/decisions``) and System One (TypeSafe's Jev, also
-served by OpenRouter and Ollama at ``/v1/systemone``) answer the same three
-primitives under different names and different envelopes:
-
-==================  ==========================================  ===============================
-                    Decisions                                   System One
-==================  ==========================================  ===============================
-Evidence            ``input``: string or user messages          ``state``: string, object or array
-Questions           ordered array, each with ``name``           map of id to question
-Yes/no              ``predicate`` (probability)                 ``noul`` (probability)
-Question type       ``predicate`` | ``choice`` | ``score``    ``noul`` | ``choice`` | ``score``
-Pick one            ``choices[{value, desc}]``                 ``criteria{value: desc}``
-Rate                ``levels[{label, desc}]``                   ``criteria[level, ...]``
-Answers             ordered array, echoing ``name``             map keyed by question id
-==================  ==========================================  ===============================
-
-A provider that speaks one envelope can therefore serve the other endpoint by
-converting here. The conversions are deliberately as lossless as the two
-envelopes allow, and every lossy step is marked ``# lossy`` with the reason:
-
-* Decisions ``predicate`` has no rubric field, so a ``noul`` rubric
-  (``criteria.true``/``criteria.false``) is folded into the instructions text.
-* System One score levels are plain descriptions while Decisions levels carry a
-  ``label`` *and* a description, so the descriptions are folded into the
-  instructions as a numbered rubric and the labels stay the level strings — the
-  answer labels the client sees are still exactly the ones it sent.
-* Decisions ``input`` may hold ``input_image`` parts, and how those reach a
-  System One upstream depends on the channel that upstream documents: Ollama
-  takes a raw-base64 ``images`` array shared by every question, OpenRouter takes
-  ``image_url`` parts inside ``state`` (and inside a question's instructions),
-  TypeSafe takes an ``assets`` map whose placeholder strings sit in the
-  ``state`` and instruction text, and Gemini's Decisions API takes typed content
-  blocks in ``input`` (with text-only question instructions, so an image a
-  question carries joins the shared evidence). An upstream that documents no
-  channel gets the text alone.
-* Decisions ``input`` may also be a conversation — developer and system messages,
-  assistant output and refusals, function and custom tool calls with their
-  outputs — while System One evaluates one ``state``. Conversation items are
-  rendered as text in request order; tool items become their own JSON.
-* System One ``state`` may be an object or array, while Decisions ``input`` is
-  a string or a list of messages: the object is serialized to JSON text.
-* The optional fields each envelope has and the other does not
-  (``safety_identifier``/``prompt_cache_key``/``prompt_cache_options``;
-  ``provider``/``session_id``/``trace``/``user``/``keep_alive``) have no
-  counterpart and are dropped.
-
-Both conversions preserve ``model``, the pipeline's shared fields and the
-override markers so a bridged request is still field-policy-correct.
+Decisions (``/v1/decisions``) and System One (``/v1/systemone``) answer the same
+primitives under different names and envelopes. A provider that speaks one can
+serve the other endpoint by converting here; every lossy step is marked
+``# lossy``. Both directions preserve ``model``, the shared pipeline fields and
+the override markers so a bridged request stays field-policy-correct.
 """
 
 import base64
@@ -65,13 +22,10 @@ from llm_proxy.models.systemone import (
     SystemOneImageChannel,
 )
 
-#: System One keys named questions in a map, so a Decisions question without a
-#: ``name`` needs a synthetic key. The prefix is stripped again on the way back,
-#: and such an answer carries ``name: null`` (the official response shape), so
-#: the client never sees a name it did not send. Because a client-named question
-#: with this prefix would collide with the synthetic key of an unnamed one (one
-#: question silently lost), the Decisions schema rejects the prefix; it lives
-#: here, next to the synthesis it protects.
+#: System One keys questions in a map, so a Decisions question without a
+#: ``name`` needs a synthetic key. The prefix is stripped on the way back; the
+#: Decisions schema rejects it so a client name cannot collide with a synthetic
+#: key (one question silently lost).
 UNNAMED_KEY_PREFIX = "__unnamed_question_"
 
 
@@ -80,7 +34,6 @@ def _unnamed_key(index: int) -> str:
 
 
 def _json_text(value: Any) -> str:
-    """Serialize a structured value to compact JSON text."""
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
@@ -92,10 +45,9 @@ def _question_name(question: dict[str, Any] | None) -> str | None:
 def choice_key(value: Any) -> str:
     """Key a Decisions choice value for a System One ``criteria`` map.
 
-    Decisions types its choice values (``true`` and ``"true"`` are distinct),
-    while a criteria map is keyed by strings. Booleans therefore become their
-    lowercase words and are restored to booleans on the way back by matching
-    the request's own options — so the round trip is typed, not stringly.
+    Decisions types its values (``true`` and ``"true"`` are distinct) while a
+    criteria map is keyed by strings, so booleans become lowercase words and are
+    restored by matching the request's own options.
     """
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -103,19 +55,12 @@ def choice_key(value: Any) -> str:
 
 
 def _base64_from_data_url(value: Any) -> str | None:
-    """Extract the base64 payload of an inline ``data:`` image URL."""
     split = _split_data_url(value)
     return split[1] if split else None
 
 
-# --------------------------------------------------------------------------- #
-# Decisions -> System One
-# --------------------------------------------------------------------------- #
-
-
 #: Prefix of the placeholder strings TypeSafe substitutes for an image asset.
-#: TypeSafe recommends an opaque per-image id; a fixed prefix keeps the body
-#: deterministic (and therefore testable) while staying clear of ordinary text.
+#: A fixed prefix keeps the body deterministic and clear of ordinary text.
 ASSET_PLACEHOLDER_PREFIX = "llm-proxy-image-"
 
 #: TypeSafe's asset format enum. Its image channel accepts PNG and JPEG only.
@@ -125,24 +70,17 @@ _ASSET_FORMATS: frozendict[str, str] = frozendict({"image/png": "png", "image/jp
 #: ``("image", url)``, in request order.
 _Segment = tuple[str, str]
 
-#: Where a rendered image would be placed: the shared evidence (``state`` on the
-#: System One wire, ``input`` on Gemini's) or one question's instructions.
+#: Where a rendered image lands: the shared evidence (``state``, or Gemini's
+#: ``input``) or one question's instructions.
 _Place = Literal["input", "instructions"]
 
 
 class _ImageSink:
     """Collect the images of one bridged request for a System One image channel.
 
-    The channel decides where an image goes, not whether it survives:
-    ``state_parts``, ``assets`` and ``content_parts`` place it inline (so its
-    position relative to the text is kept), ``images`` collects it in the shared
-    array Ollama reads, and ``None`` drops it because the upstream documents no
-    channel at all.
-
-    A channel may also carry images in the shared evidence only and take a
-    question's instructions as text (``content_parts``, because Gemini's Decisions
-    API documents text-only question instructions): an image a question carries is
-    then collected in :attr:`collected` and joins that shared evidence.
+    The channel decides where an image goes, not whether it survives: inline
+    channels keep its position, ``images`` collects it for Ollama, ``None`` drops
+    it knowingly. A ``content_parts`` question image joins the shared evidence.
     """
 
     def __init__(self, channel: SystemOneImageChannel | None) -> None:
@@ -156,17 +94,15 @@ class _ImageSink:
     def takes_inline(self, place: _Place) -> bool:
         """Whether this channel places an image where it appears, at ``place``."""
         if self.channel == "content_parts":
-            # Gemini's Decisions API takes question instructions as text only, so
-            # only the shared input keeps an image in position.
+            # Gemini takes question instructions as text only; only the shared
+            # input keeps an image in position.
             return place == "input"
         return self.channel in ("state_parts", "assets")
 
     def inline_text(self, value: str) -> Any:
         """The element one text segment becomes when the content is placed inline.
 
-        Every channel but ``content_parts`` keeps text as a plain string (the part
-        arrays OpenRouter and TypeSafe read accept strings between parts); Gemini's
-        ``input`` takes typed content blocks for text too.
+        Every channel but ``content_parts`` keeps text as a plain string.
         """
         if value and self.channel == "content_parts":
             return {"type": "text", "text": value}
@@ -175,9 +111,8 @@ class _ImageSink:
     def inline(self, data_url: str) -> Any:
         """Take one image, returning the element to place inline for it.
 
-        Returns ``None`` for the channels that do not carry images inline: the
-        shared-array channel has collected the payload already, and a channel-less
-        upstream drops it.
+        Returns ``None`` for channels that do not carry images inline (the shared
+        array has collected the payload; a channel-less upstream drops it).
         """
         if self.channel == "state_parts":
             return {"type": "image_url", "image_url": {"url": data_url}}
@@ -206,11 +141,8 @@ class _ImageSink:
 def _content_block_for(data_url: str) -> dict[str, Any]:
     """Build one Gemini content block from an inline image data URL.
 
-    Gemini takes media as ``data`` plus a ``mime_type`` (or a ``uri``), so a data
-    URL splits into both. A value that is not a data URL has no real media type to
-    declare here — the capability layer inlines hosted images before the bridge
-    runs, so this is a direct bridge call — and guessing one would hand the
-    upstream content that does not match its declared type.
+    Gemini takes media as ``data`` plus a ``mime_type``. A non-data-URL value has
+    no media type to declare, and guessing one is worse than rejecting it.
     """
     split = _split_data_url(data_url)
     if split is None:
@@ -228,7 +160,6 @@ def _content_block_for(data_url: str) -> dict[str, Any]:
 
 
 def _asset_for(data_url: str, index: int) -> tuple[str, dict[str, Any]]:
-    """Build one TypeSafe asset plus the placeholder that stands in for it."""
     split = _split_data_url(data_url)
     if split is None:
         raise ValidationError(
@@ -299,10 +230,8 @@ def _content_segments(parts: Any) -> list[_Segment]:
 def _decision_input_segments(payload: Any) -> list[_Segment]:
     """Flatten Decisions ``input`` into ordered text and image segments.
 
-    A string input is the evidence verbatim. A conversation is rendered in
-    request order: message content as its parts read, and tool calls and their
-    outputs as their own JSON — ``# lossy``, since System One evaluates one
-    ``state`` and has no field for a call or an output.
+    A conversation is rendered in request order, with tool calls and their
+    outputs as their own JSON (``# lossy``: System One has no field for them).
     """
     if isinstance(payload, str):
         return [("text", payload)]
@@ -334,13 +263,8 @@ def _decision_input_segments(payload: Any) -> list[_Segment]:
 def _render_segments(segments: list[_Segment], sink: _ImageSink, place: _Place) -> Any:
     """Render segments for the upstream's channel and the place they land in.
 
-    Text-only content stays a string, which every upstream accepts. When the
-    content carries images and the channel places them inline at ``place``, the
-    result is an array with the text between them in request order — plain
-    strings for every channel but ``content_parts``, which spells text as typed
-    blocks too. A channel that places images elsewhere (or nowhere) keeps the
-    text alone, and still offers each image to the sink, so one is collected or
-    dropped knowingly rather than silently.
+    Text-only content stays a string; images on an inline channel become an array
+    with the text between them. Other channels still offer each image to the sink.
     """
     texts = [value for kind, value in segments if kind == "text"]
     if not any(kind == "image" for kind, _ in segments):
@@ -363,10 +287,7 @@ def _render_segments(segments: list[_Segment], sink: _ImageSink, place: _Place) 
 def _render_instructions(instructions: Any, sink: _ImageSink) -> Any:
     """Render a question's instructions for the upstream's channel.
 
-    A string passes through. A part array — the form that lets one question carry
-    its own image — is rendered like message content: text joins into one string
-    on a channel that takes instructions as text, and stays an array with the
-    images in place on a channel that carries them inline there.
+    A string passes through; a part array is rendered like message content.
     """
     if isinstance(instructions, str):
         return instructions
@@ -390,10 +311,8 @@ def _with_collected_media(state: Any, blocks: list[dict[str, Any]]) -> Any:
 def _score_instructions(instructions: Any, levels: list[dict[str, Any]]) -> Any:
     """Fold Decisions level descriptions into the System One instructions.
 
-    System One score criteria are the level strings themselves (the upstream
-    echoes them back as the answer legend), so the descriptions have nowhere to
-    live except the question text. ``# lossy``: placement only — no wording is
-    discarded, and the labels the client sent come back unchanged.
+    System One echoes the level strings back as the answer legend, so descriptions
+    can only live in the question text. ``# lossy``: placement only.
     """
     if not any(
         isinstance(level.get("description"), str) and level["description"] for level in levels
@@ -416,7 +335,6 @@ def _score_instructions(instructions: Any, levels: list[dict[str, Any]]) -> Any:
 
 
 def _decision_question_to_systemone(question: dict[str, Any], sink: _ImageSink) -> dict[str, Any]:
-    """Convert one Decisions question into its System One form."""
     kind = question.get("type")
     instructions = _render_instructions(question.get("instructions"), sink)
     if kind == "predicate":
@@ -437,8 +355,8 @@ def _decision_question_to_systemone(question: dict[str, Any], sink: _ImageSink) 
             "instructions": _score_instructions(instructions, levels),
             "criteria": [level.get("label") for level in levels],
         }
-    # A question type System One cannot express: pass it through unchanged so an
-    # upstream that understands the type still receives the question.
+    # A question type System One cannot express is passed through unchanged, so
+    # an upstream that understands it still receives the question.
     return dict(question)
 
 
@@ -448,10 +366,8 @@ def decisions_to_systemone_request(
 ) -> InternalSystemOneRequest:
     """Convert a Decisions request into the System One request that answers it.
 
-    ``image_channel`` is the target upstream's own declaration (see
-    :data:`~llm_proxy.models.systemone.SystemOneImageChannel`): it decides whether
-    an image rides ``images``, ``state`` parts or ``assets``, and a channel-less
-    upstream receives the text alone.
+    ``image_channel`` is the target upstream's declaration; a channel-less upstream
+    receives the text alone.
     """
     sink = _ImageSink(image_channel)
     state = _render_segments(_decision_input_segments(request.input), sink, place="input")
@@ -462,9 +378,8 @@ def decisions_to_systemone_request(
         name = _question_name(question)
         questions[name or _unnamed_key(index)] = _decision_question_to_systemone(question, sink)
     if sink.collected:
-        # An image a question carried on a channel whose questions take text: it
-        # joins the shared evidence, which every question is asked about. # lossy:
-        # its position and its question scoping.
+        # An image a question carried on a channel whose questions take text:
+        # it joins the shared evidence. # lossy: its position and question scoping.
         state = _with_collected_media(state, sink.collected)
     extra: dict[str, Any] = {}
     if sink.images:
@@ -488,13 +403,8 @@ def _question_for_answer(
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Find the Decisions question an answer belongs to.
 
-    Prefers the answer key (which is the question's ``name``, or the synthetic
-    key for a nameless question); the positional fallback only serves leftover
-    answers — an upstream that renamed its keys but kept the question order, in
-    which case the key it used is echoed as the name so the client can still
-    correlate. Question order itself is owned by
-    ``systemone_to_decisions_response``, which maps answers onto questions by
-    key.
+    Prefers the answer key (the question's ``name`` or its synthetic key); the
+    positional fallback serves an upstream that kept order but renamed keys.
     """
     for position, question in enumerate(questions):
         if not isinstance(question, dict):
@@ -529,9 +439,8 @@ def _score_probabilities(
 ) -> list[dict[str, Any]]:
     """Convert System One's index-keyed score distribution into Decisions' array.
 
-    Labels come from the question the client sent — it defined them, so they are
-    authoritative — and only fall back to the upstream's legend or the raw index
-    when the upstream answered a level the question did not declare.
+    Labels come from the question the client sent; the upstream's legend is the
+    fallback for a level the question did not declare.
     """
     if not isinstance(raw, dict):
         return []
@@ -561,13 +470,11 @@ def _systemone_answer_to_decision(
     """Convert one System One answer into its Decisions form.
 
     ``name`` is always written, ``None`` for an unnamed question: the official
-    response contract requires ``name`` on every completed answer, null when
-    unnamed, while the question itself stays nameless.
+    response contract requires it on every completed answer.
     """
     if not isinstance(raw, dict):
-        # A bare scalar: System One types its answers, so this is a predicate
-        # probability (a number) or a choice value (a string) from an upstream
-        # that omitted the answer envelope.
+        # A bare scalar from an upstream that omitted the answer envelope:
+        # a predicate probability (number) or a choice value (string).
         numeric = isinstance(raw, (int, float)) and not isinstance(raw, bool)
         answer = (
             {"type": "predicate", "probability": raw}
@@ -595,8 +502,8 @@ def _systemone_answer_to_decision(
         if raw.get("confidence") is not None:
             answer["confidence"] = raw["confidence"]
     else:
-        # Unknown or already-Decisions answer shape: pass it through untouched
-        # rather than dropping a question's answer.
+        # Unknown or already-Decisions shape: pass it through rather than dropping
+        # a question's answer.
         answer = dict(raw)
     answer["name"] = name
     return answer
@@ -607,17 +514,9 @@ def systemone_to_decisions_response(
 ) -> InternalDecisionResponse:
     """Convert the System One answers to a Decisions response.
 
-    The Decisions wire promises ordered answers — one per ``questions`` entry,
-    in the same order — so the conversion walks the client's questions and
-    looks up each answer by its key. Upstream answers that no question claims
-    (renamed or extra keys) are appended afterwards in upstream order so no
-    answer is silently dropped; the positional fallback in
-    ``_question_for_answer`` correlates them for an upstream that kept order
-    but renamed its keys.
-
-    ``systemone_usage`` is dropped: it is the shape of the System One wire (a
-    flat input/output pair, plus OpenRouter's ``cost``), not of the Decisions
-    usage object the protocol formatter has to emit.
+    The wire promises one answer per question, in question order, so answers are
+    looked up by key and unclaimed upstream answers are appended, never dropped.
+    ``systemone_usage`` is dropped: it is not the Decisions usage shape.
     """
     answers: list[dict[str, Any]] = []
     claimed_keys: set[str] = set()
@@ -648,16 +547,10 @@ def systemone_to_decisions_response(
     )
 
 
-# --------------------------------------------------------------------------- #
-# System One -> Decisions
-# --------------------------------------------------------------------------- #
-
-
 def _noul_instructions(instructions: str, criteria: Any) -> str:
     """Fold a ``noul`` rubric into the instructions Decisions can carry.
 
-    ``# lossy``: placement only — the ``predicate`` envelope has no rubric field,
-    so the two rubric descriptions are appended to the question text.
+    ``# lossy``: the ``predicate`` envelope has no rubric field.
     """
     if not isinstance(criteria, dict):
         return instructions
@@ -670,7 +563,6 @@ def _noul_instructions(instructions: str, criteria: Any) -> str:
 
 
 def _level_from_systemone(entry: Any) -> dict[str, Any]:
-    """Turn one System One score level into a Decisions level."""
     if isinstance(entry, str):
         return {"label": entry}
     if isinstance(entry, dict):
@@ -688,7 +580,6 @@ def _level_from_systemone(entry: Any) -> dict[str, Any]:
 def _systemone_question_to_decision(
     question: dict[str, Any], name: str, model: str
 ) -> dict[str, Any]:
-    """Convert one System One question into its Decisions form."""
     instructions = question.get("instructions")
     if not isinstance(instructions, str):
         # Decisions requires a string; System One accepts a structured payload
@@ -743,10 +634,9 @@ def _systemone_question_to_decision(
 def _image_part(base64_data: str) -> dict[str, Any]:
     """Build an ``input_image`` part from raw base64.
 
-    The source is raw base64, which Decisions cannot take as-is, so the media
-    type is sniffed from the payload's magic bytes and a data URL is built.
-    ``# lossy``: an unrecognized format is declared PNG, which is what System
-    One's own image channel assumes.
+    Decisions needs a data URL, so the media type is sniffed from the payload's
+    magic bytes. ``# lossy``: an unrecognized format is declared PNG, which is
+    what System One's own image channel assumes.
     """
     media_type = _sniff_image_media_type(base64_data)
     return {
@@ -758,10 +648,8 @@ def _image_part(base64_data: str) -> dict[str, Any]:
 def _sniff_image_media_type(base64_data: str) -> str:
     """Identify an image's media type from the leading bytes of its base64.
 
-    Only the first bytes are decoded, so a truncated or padded payload still
-    yields its magic number. A payload that cannot be decoded at all is an
-    upstream problem (it will reject the image), not a proxy one, so it falls
-    back to PNG.
+    Only the first bytes are decoded, so a truncated payload still yields its
+    magic number; an undecodable one falls back to PNG.
     """
     try:
         header = base64.b64decode(base64_data[:24], validate=False)
@@ -780,11 +668,10 @@ def _sniff_image_media_type(base64_data: str) -> str:
 
 
 def systemone_to_decisions_request(request: InternalSystemOneRequest) -> InternalDecisionRequest:
-    """Convert a System One request into the Decisions request that answers it."""
     state = request.state if isinstance(request.state, str) else _json_text(request.state)
     # Ollama's raw-base64 ``images`` is the only System One image channel; the
-    # other upstreams strip it under the unknown-fields policy, so a request
-    # that reaches here with images was addressed to an image-capable upstream.
+    # other upstreams strip it under the unknown-fields policy, so images here
+    # mean the request was addressed to an image-capable upstream.
     images = request.extra.get("images")
     image_parts = (
         [_image_part(entry) for entry in images if isinstance(entry, str)]
@@ -815,7 +702,6 @@ def systemone_to_decisions_request(request: InternalSystemOneRequest) -> Interna
 def _decision_answer_to_systemone(
     answer: dict[str, Any], question: dict[str, Any] | None
 ) -> dict[str, Any]:
-    """Convert one Decisions answer into its System One form."""
     kind = answer.get("type")
     if kind == "predicate":
         return {"type": "noul", "noul": answer.get("probability")}
@@ -852,8 +738,7 @@ def _decision_answer_to_systemone(
             result["confidence"] = answer["confidence"]
         return result
     # Refusal or an answer type System One does not model: passed through so the
-    # client sees the answer the upstream actually gave. ``name`` is dropped
-    # because the answer map's key already carries it.
+    # client sees what the upstream gave. ``name`` moves to the map key.
     return {key: value for key, value in answer.items() if key != "name"}
 
 
@@ -862,9 +747,8 @@ def decisions_to_systemone_response(
 ) -> InternalSystemOneResponse:
     """Convert the Decisions answers to a System One response.
 
-    Answers are keyed by the question ids the client sent, in the client's
-    order; ``decisions_usage`` is dropped because the System One wire reports a
-    flat input/output pair rather than Decisions' detailed usage object.
+    Answers are keyed by the client's question ids, in the client's order;
+    ``decisions_usage`` is dropped because the wire reports a flat pair.
     """
     keys = list(request.questions)
     answers: dict[str, Any] = {}

@@ -13,24 +13,15 @@ logger = logging.getLogger(__name__)
 
 
 class McpSecurityPolicy(McpSecurityPolicyConfig):
-    """Central policy object for MCP hardening.
+    """Central policy object for MCP hardening (ADR-0026).
 
-    Subclasses the canonical server-settings model so the UI-managed policy
-    fields have exactly one source of defaults (ADR-0026); this class adds the
-    runtime-only fields (``allowed_url_schemes``) and the predicate verbs.
-
-    Defaults implement a secure-by-default posture:
-    - No stdio command is allowed until explicitly listed.
-    - No custom environment variable is allowed until explicitly listed.
-    - Dangerous commands and environment keys are always blocked.
-    - Only http/https URLs are allowed, and private/reserved IP ranges are blocked.
-
-    The ``allowed_commands`` list supports two forms:
-    - Broad command name, e.g. ``npx`` allows any invocation starting with ``npx``.
-    - Exact invocation, e.g. ``npx mcp-searxng`` allows only ``npx`` followed by the
-      given first positional argument. This is useful for package runners that can
-      execute arbitrary remote code: admins can whitelist a specific package instead
-      of the whole runner.
+    Subclasses the canonical server-settings model so the UI-managed fields have
+    one source of defaults, and adds the runtime-only fields. Secure by default:
+    no stdio command or env var is allowed until listed, dangerous ones are
+    always blocked, and only http/https URLs are allowed with private and
+    reserved ranges blocked. An ``allowed_commands`` entry is either a broad
+    command name (``npx``) or an exact invocation (``npx mcp-searxng``), which
+    whitelists one package behind a runner able to execute remote code.
     """
 
     # Runtime-only additions on top of the UI-managed policy fields.
@@ -46,12 +37,8 @@ class McpSecurityPolicy(McpSecurityPolicyConfig):
     def is_allowed_command(self, command: str, args: list[str] | None = None) -> bool:
         """Return True if the command is permitted by the policy.
 
-        The allowlist supports two forms:
-
-        - Broad: ``npx`` permits any invocation whose base command is ``npx``.
-        - Exact: ``npx mcp-searxng`` permits only ``npx`` followed by the given
-          first positional argument. Leading ``-`` or ``--`` flags in ``args``
-          are ignored when building the invocation key for exact matching.
+        Broad entries match the base command; exact entries match ``command``
+        plus its first positional argument, ignoring leading ``-``/``--`` flags.
         """
         base = command.strip().lower()
         name = base.split("/")[-1]
@@ -69,7 +56,6 @@ class McpSecurityPolicy(McpSecurityPolicyConfig):
         if not args or not allowed_exact:
             return False
 
-        # Build invocation key from base command and first positional arg.
         positional = [a.strip().lower() for a in args if not a.startswith("-")]
         if not positional:
             return False
@@ -90,10 +76,10 @@ class McpSecurityPolicy(McpSecurityPolicyConfig):
         return key.upper() in {k.upper() for k in self.blocked_env_keys}
 
     def _resolve_and_check_blocked(self, host: str) -> bool:
-        """Resolve hostname and check if any resolved IP is in blocked ranges.
+        """Resolve the hostname and check its IPs against the blocked ranges.
 
-        This mitigates DNS-rebinding attacks where a public-looking hostname
-        is later mapped to an internal address.
+        Mitigates DNS rebinding, where a public-looking name maps to an internal
+        address.
         """
         try:
             addrinfo = socket.getaddrinfo(host, None)
@@ -142,10 +128,7 @@ class McpSecurityPolicy(McpSecurityPolicyConfig):
     def from_defaults(cls) -> McpSecurityPolicy:
         """Build a policy from code defaults.
 
-        All policy fields (list-based rules and the
-        ``require_key_mcp_permissions`` switch) are UI-managed via the
-        ``mcp_security_policy`` database config record; use
-        :meth:`from_config` to include them.
+        Use :meth:`from_config` to layer the UI-managed database record on top.
         """
         return cls()
 
@@ -153,8 +136,8 @@ class McpSecurityPolicy(McpSecurityPolicyConfig):
     def _apply_db_config(cls, policy: McpSecurityPolicy, db_value: Any) -> McpSecurityPolicy:
         """Override list-based fields on ``policy`` from a DB config record.
 
-        ``db_value`` may be a ``ServerConfigRecord`` or falsy.
-        Returns ``policy`` unchanged if the stored value is malformed.
+        ``db_value`` may be a ``ServerConfigRecord`` or falsy; a malformed stored
+        value leaves ``policy`` unchanged.
         """
         if not db_value:
             return policy
@@ -177,11 +160,10 @@ class McpSecurityPolicy(McpSecurityPolicyConfig):
 
     @classmethod
     async def from_config(cls) -> McpSecurityPolicy:
-        """Build a policy from the database ``mcp_security_policy`` config record.
+        """Build a policy from the ``mcp_security_policy`` config record.
 
-        All policy fields (allowed/blocked commands, env keys, URL rules, and
-        the ``require_key_mcp_permissions`` switch) are UI-managed; falls back
-        to code defaults when no DB record exists or the DB is unavailable.
+        Falls back to code defaults when no record exists or the database is
+        unavailable.
         """
         from llm_proxy.database import ConfigRepository, get_async_session_context
 

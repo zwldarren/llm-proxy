@@ -1,5 +1,3 @@
-"""Self-service endpoints for the current user."""
-
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -67,15 +65,13 @@ async def _require_password_or_recent_auth(
 ) -> None:
     """Verify the current password, or accept a recent passkey/step-up session.
 
-    Passwordless (passkey/OIDC) accounts cannot prove a current password. They
-    must instead have re-authenticated within the step-up window; this keeps the
-    "set a password" and "rename" paths usable without weakening them.
+    Passwordless (passkey/OIDC) accounts cannot prove a current password, so they
+    must have re-authenticated inside the step-up window instead.
     """
     if has_password_hash(user.password_hash):
         if not password or not verify_password(password, user.password_hash):
-            # The caller is already authenticated; only the body field is
-            # wrong. A 401 here would make the console discard the live
-            # session and hide the actionable form error.
+            # The caller is authenticated; only the body field is wrong. A 401 would
+            # make the console discard the live session and hide the form error.
             raise ValidationError(
                 message="Current password is incorrect",
                 code="invalid_current_password",
@@ -138,11 +134,10 @@ async def get_my_budget(
     session: AsyncSession = get_async_session_dep,
     user: UserRecord = Depends(get_current_user),
 ):
-    """Return the caller's account-level budget and current-window spend.
+    """The caller's account-level budget and current-window spend.
 
-    The budget is set by an admin via the team endpoints and caps the
-    account's total spend across all of its API keys. All fields are null
-    when the account has no budget configured.
+    The budget is admin-set via the team endpoints and caps all of the account's
+    API keys. All fields are null when no budget is configured.
     """
     if user.budget_usd is None:
         return MeBudget()
@@ -171,17 +166,16 @@ async def change_password(
     new_hash = hash_password(data.new_password)
     repo = UserRepository(session)
     await repo.update_password(user.id, new_hash)
-    # The user has now set their own password; clear the forced-change flag
-    # that admin-created accounts and admin password resets carry.
+    # Clear the forced-change flag that admin-created accounts and resets carry.
     await repo.set_must_change_password(user.id, False)
-    # Revoke all previously issued JWTs and session API keys so that a stolen
-    # credential stops working immediately after the password change.
+    # Revoke previously issued JWTs and session API keys so a stolen credential
+    # stops working immediately after the change.
     await repo.increment_token_version(user.id)
     session_repo = UserSessionRepository(session)
     await session_repo.deactivate_user_sessions(user.id)
     await session.commit()
-    # The key cache snapshots must_change_password; refresh it so the user's
-    # regular API keys become usable immediately instead of after the TTL.
+    # The key cache snapshots must_change_password; refresh it so the user's API
+    # keys become usable immediately instead of after the TTL.
     invalidate_api_key_cache()
     await publish_config_generation(request)
     return {"message": "Password changed successfully. Please log in again."}
@@ -196,16 +190,12 @@ async def change_username(
     session: AsyncSession = get_async_session_dep,
     user: UserRecord = Depends(get_current_user),
 ):
-    """Rename the current user's account.
+    """Rename the current user's account; returns a fresh JWT for the new ``sub``.
 
-    Requires the current password since the username is the login identifier.
-    Returns a fresh JWT: the previous token's `sub` claim references the old
-    username and would stop resolving to a user after the rename. Session API
-    keys are keyed by user id, so they remain valid across a rename.
-
-    The user's token_version is bumped during a successful rename so that any
-    leaked JWT issued under the old username cannot become valid again if the
-    username is later recycled.
+    Needs the current password, since the username is the login identifier.
+    Session API keys are keyed by user id, so they survive the rename; the
+    token_version bump keeps a leaked old-username JWT from reviving if the name
+    is later recycled.
     """
     await _require_password_or_recent_auth(request, session, user, data.current_password)
 
@@ -218,9 +208,8 @@ async def change_username(
     await session.commit()
 
     assert updated is not None  # user was resolved by get_current_user
-    # The logs router caches role/user_id keyed by username; drop both names
-    # so a recycled username cannot inherit this user's cached entry, and wake
-    # peer workers to drop theirs (the cache is process-local).
+    # The logs router caches role/user_id by username: drop both names (and wake
+    # peer workers, the cache being process-local) so a recycled name inherits nothing.
     invalidate_user_role_cache(old_username, updated.username)
     await publish_config_generation(request)
     auth_config = await get_auth_config(request)
@@ -269,9 +258,8 @@ async def request_email_change(
     auth_config = await get_auth_config(request)
     token = JWTManager(auth_config).create_scoped_token(
         "email_verify",
-        # ``from`` pins the address the account had when this link was minted,
-        # which is what makes the link single-use: after it is applied the
-        # account's email no longer matches, so a replay is refused.
+        # ``from`` pins the address the account had at mint time, which makes the
+        # link single-use: once applied, the stored email no longer matches.
         {"uid": user.id, "email": data.email, "from": user.email},
         ttl_seconds=24 * 60 * 60,
     )

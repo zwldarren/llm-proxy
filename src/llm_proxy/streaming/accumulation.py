@@ -1,29 +1,12 @@
 """The segment accumulator: one engine assembles canonical content blocks.
 
-A streaming turn arrives as interleaved segments — text, thinking (with its
-signature and its redacted/encrypted variants), tool-call arguments, media,
-refusal — and this module owns the machine that decides when a segment opens,
-when it closes, and which canonical :class:`ContentBlock` it becomes
-(ADR-0031). The protocols stay the knowledge (ADR-0003, ADR-0009): each
-declares a :class:`SegmentPolicy` and maps the returned :class:`SegmentEvent`
-stream onto its wire; the engine owns the buffering, the closing and the
-materialization, including the drift rulings ADR-0031 records — where the
-per-protocol copies disagreed, the canonical level keeps what every copy
-dropped (reasoning after text, signature-only segments, refusal,
-``thought_signature``, media on a truncated flush).
-
-The wire-shaping rules that legitimately differ per protocol are policy, not
-engine code: tool-call coexistence (parallel lanes vs a sequential single
-call), the block cursor (the engine's next-free count vs a protocol-owned
-index), and a tool classifier hook (the Anthropic ``server_tool_use`` rule).
-Policies are frozen dataclasses declared next to the protocol transformer that
-consumes them; the engine imports nothing from ``protocols`` or
-``serialization``.
-
-The native/wire rebuilds (the Anthropic ``_native_blocks`` machine, the
-OpenResponses terminal snapshot) are separate machines by design — they carry
-wire facts the canonical block model cannot hold, and this engine
-deliberately does not absorb them (ADR-0031).
+A turn arrives as interleaved segments (text, thinking with its signature and
+encrypted/redacted variants, tool-call arguments, media, refusal) and this
+module owns the machine deciding when a segment opens, closes and which
+canonical :class:`ContentBlock` it becomes (ADR-0031). Protocols declare a
+:class:`SegmentPolicy` and map the returned :class:`SegmentEvent` stream onto
+their wire (ADR-0003, ADR-0009); the native/wire rebuilds stay separate
+machines by design.
 """
 
 from collections.abc import Callable
@@ -50,9 +33,8 @@ from llm_proxy.models.content_blocks import (
 from llm_proxy.models.content_blocks.extended import SignatureOrigin
 from llm_proxy.models.types import AudioSource
 
-#: The segment kinds the engine distinguishes. Canonical facts only — a
-#: wire-only notion (citations, raw provider blocks) is protocol knowledge
-#: and stays out until a protocol needs it as an event kind.
+#: The segment kinds the engine distinguishes. Wire-only notions (citations,
+#: raw provider blocks) stay out until a protocol needs one as an event kind.
 DeltaKind = Literal["text", "reasoning", "tool", "media", "refusal"]
 
 #: The order segments close in: canonical content order (reasoning precedes
@@ -66,9 +48,9 @@ ToolVariant = Literal["function", "custom", "server_tool_use"]
 class Coexistence(Enum):
     """How tool lanes coexist within one open tool segment.
 
-    ``PARALLEL`` pools tool calls by their provider index (Chat Completions
-    streams several calls concurrently). ``SEQUENTIAL`` closes the open call
-    when a new one starts (Anthropic's one-block-at-a-time wire).
+    ``PARALLEL`` pools calls by provider index (Chat Completions streams
+    several concurrently); ``SEQUENTIAL`` closes the open call when a new one
+    starts (Anthropic's one-block-at-a-time wire).
     """
 
     PARALLEL = "parallel"
@@ -78,9 +60,8 @@ class Coexistence(Enum):
 class CursorPolicy(Enum):
     """Who owns the block index the web-search continuation extends.
 
-    ``NONE`` — the protocol tracks no cursor (Chat Completions);
-    ``NEXT_FREE`` — the engine's closed-block count is the next free index
-    (Anthropic's ``_current_block_index``).
+    ``NONE``: the protocol tracks no cursor (Chat Completions). ``NEXT_FREE``:
+    the engine's closed-block count is the next free index (Anthropic).
     """
 
     NONE = "none"
@@ -91,25 +72,18 @@ class CursorPolicy(Enum):
 class SegmentPolicy:
     """What a protocol declares about its segments; everything else is engine.
 
-    Fields exist only where two real adapters disagree (or a committed slice
-    needs them): the gemini-style whole-turn buffering adds its fields when
-    that migration lands, not before.
+    Fields exist only where two real adapters disagree.
     """
 
-    #: How concurrent tool calls coexist (see :class:`Coexistence`).
     tool_coexistence: Coexistence = Coexistence.PARALLEL
-    #: Who owns the block cursor (see :class:`CursorPolicy`).
     cursor: CursorPolicy = CursorPolicy.NONE
-    #: Block-variant classifier evaluated at tool open; ``None`` keeps the
-    #: structural default (``custom`` deltas make custom blocks, everything
-    #: else a function block, and the converter's server-tool marker is
-    #: ignored — matching the Chat Completions machine it replaces).
+    #: Block variant chosen at tool open; ``None`` keeps the structural default
+    #: (custom deltas make custom blocks, the server-tool marker is ignored).
     classify_tool: ToolClassifier | None = None
-    #: When set, the turn accumulates whole: a delta never evicts the other
-    #: kinds' open lanes, and ``finish()`` closes them in this order. The
-    #: Gemini-family converters buffer the entire turn and materialize it
-    #: once (audio, then thinking, then text, then tools); segmented turns —
-    #: the default — close a lane the moment a delta of another kind arrives.
+    #: When set, the turn accumulates whole: a delta never evicts other kinds'
+    #: open lanes and ``finish()`` closes them in this order (the Gemini-family
+    #: converters buffer the entire turn). ``None`` closes a lane on the next
+    #: delta of another kind.
     whole_turn_close_order: tuple[DeltaKind, ...] | None = None
 
 
@@ -117,18 +91,15 @@ class SegmentPolicy:
 class CanonicalDelta:
     """One segment-bearing fragment, extracted from a canonical delta.
 
-    The engine's feed unit. ``feed(dict)`` builds these from a canonical
-    chat-completions delta; an item-addressed caller states its own deltas
-    through :meth:`SegmentAccumulator.feed_delta`.
+    The engine's feed unit; item-addressed callers build these themselves.
     """
 
     kind: DeltaKind
     #: Text carried by the segment: visible text, reasoning text, a refusal,
     #: or a tool-arguments fragment (concatenated per lane).
     text: str = ""
-    #: Image markdown (``![image](url)``) appended with the lane's separator
-    #: rule rather than concatenated blind, so a text lane keeps the newline
-    #: between prose and an embedded image the way the machine always has.
+    #: Image markdown appended under the lane's separator rule rather than
+    #: concatenated blind, so a text lane keeps the newline before an image.
     markdown: str = ""
     #: Reasoning signature fragment (concatenated per lane).
     signature: str | None = None
@@ -145,8 +116,8 @@ class CanonicalDelta:
     tool_name: str | None = None
     tool_variant: Literal["function", "custom"] | None = None
     #: The converter's server-side marker (``server_tool_use`` on the raw
-    #: ``tool_calls`` entry); the structural default ignores it, the
-    #: Anthropic classifier turns it into a ``ServerToolUseBlock``.
+    #: ``tool_calls`` entry); the Anthropic classifier turns it into a
+    #: ``ServerToolUseBlock``, the structural default ignores it.
     server_tool: bool = False
     thought_signature: str | None = None
     #: Media payload: ``{"image": {...}}`` or ``{"audio_data": str,
@@ -159,10 +130,8 @@ class CanonicalDelta:
     close: bool = False
 
 
-#: Decides a tool call's block variant at open time from what the canonical
-#: delta itself states: the tool name, the converter's server-side marker and
-#: the custom variant. The default is structural (custom vs function); the
-#: Anthropic protocol overrides it with the web-search rule.
+#: Decides a tool call's block variant at open time. The default is structural
+#: (custom vs function); Anthropic overrides it with the web-search rule.
 ToolClassifier = Callable[[CanonicalDelta], ToolVariant]
 
 
@@ -186,12 +155,7 @@ class SegmentAppended:
 
 @dataclass(frozen=True)
 class SegmentClosed:
-    """A segment closed into one or more canonical blocks.
-
-    A media lane closes into several blocks (one per image, plus audio), so
-    the event carries a tuple; a text, reasoning, refusal or tool lane closes
-    into exactly one.
-    """
+    """A segment closed into one or more canonical blocks (a media lane into several)."""
 
     kind: DeltaKind
     index: int | None
@@ -238,8 +202,7 @@ class _MediaLane:
 def _build_reasoning_block(lane: _ReasoningLane) -> ThinkingBlock | RedactedThinkingBlock:
     """Materialize a reasoning lane; a signature-only segment stays a block.
 
-    The redacted variant carries the opaque payload from ``encrypted_content``
-    and only falls back to the buffered text — which on the redacted path is
+    A redacted block only falls back to the buffered text, which on that path is
     the ``[redacted]`` display placeholder, never a real payload to echo.
     """
     details = lane.details or None
@@ -260,11 +223,9 @@ def _build_tool_block(
 ) -> ToolUseBlock | ServerToolUseBlock | CustomToolUseBlock | None:
     """Materialize one tool call; a call missing its id or name is dropped.
 
-    Function arguments are JSON-parsed at close with the ``(JSONDecodeError,
-    TypeError)`` fallback; the ``custom`` variant's freeform input is never
-    parsed — it is carried verbatim (ADR-0031's drift rulings). The
-    ``server_tool_use`` variant comes from the classifier's open-time
-    decision and keeps the same argument handling as a function call.
+    Function arguments are JSON-parsed at close, falling back to ``{}`` on
+    ``JSONDecodeError``/``TypeError``; the ``custom`` variant's freeform input is
+    carried verbatim (ADR-0031).
     """
     if not (lane.id and lane.name):
         return None
@@ -306,20 +267,13 @@ def _build_media_blocks(lane: _MediaLane) -> list[ContentBlock]:
 class SegmentAccumulator:
     """Assembles canonical content blocks from a streaming turn's segments.
 
-    The single open segment per kind is the machine's core invariant: a delta
-    of one kind closes the other kinds' open lanes (in canonical content
-    order) and appends to its own. Tool lanes may pool (parallel) or evict
-    their predecessor (sequential) per policy. Closed blocks are observable
-    at any moment through :meth:`blocks` — including mid-stream, which the
-    web-search continuation and the truncated-stream error path rely on —
-    with the still-open text/reasoning/refusal segments projected in their
-    current state. Tool and media lanes appear only once closed: a partial
-    tool-call has no faithful block form, and partial media is a growing
-    base64 blob, not a block.
-
-    ``finish()`` is idempotent and non-latching: feeding after it re-opens
-    buffering and appends. Nothing a caller feeds after a terminal event is
-    lost, and nothing on the assembly path raises (ADR-0031).
+    The single open segment per kind is the core invariant: a delta of one kind
+    closes the other kinds' open lanes (in canonical content order) and appends
+    to its own; tool lanes pool or evict per policy. :meth:`blocks` is
+    observable at any moment, including mid-stream, with open
+    text/reasoning/refusal segments projected in their current state; tool and
+    media lanes appear only once closed. ``finish()`` is idempotent,
+    non-latching and nothing on the assembly path raises (ADR-0031).
     """
 
     def __init__(self, policy: SegmentPolicy | None = None) -> None:
@@ -332,24 +286,16 @@ class SegmentAccumulator:
         # Parallel: pooled by provider index; sequential: the single open call.
         self._open_tools: dict[int, _ToolLane] = {}
         self._open_tool: _ToolLane | None = None
-        # An encrypted reasoning blob that arrived before (or without) any
-        # reasoning lane: held for the next one, never opening a lane itself.
         self._pending_encrypted: str | None = None
-
-    # ── feeding ───────────────────────────────────────────────────────────
 
     def feed(self, delta: dict[str, Any]) -> tuple[SegmentEvent, ...]:
         """Lower one canonical chat-completions delta and feed its fragments.
 
-        The lowering is canonical-dialect knowledge (the alias pair
-        ``reasoning``/``reasoning_content``, content parts, tool calls,
-        OpenRouter's images, audio and refusal fields) — not protocol
-        knowledge, so every chat-shaped consumer shares it. Malformed members
-        are skipped: the proxy is a faithful wire and never rejects a stream
-        over one bad fragment.
-
-        Returns the ordered segment events; callers that only accumulate
-        (Chat Completions) ignore them, wire-driving adapters render them.
+        The lowering is canonical-dialect knowledge (``reasoning`` /
+        ``reasoning_content``, content parts, tool calls, OpenRouter images,
+        audio, refusal), shared by every chat-shaped consumer; malformed members
+        are skipped. Returns the ordered segment events: accumulating callers
+        ignore them, wire-driving adapters render them.
         """
         if not isinstance(delta, dict):
             return ()
@@ -363,12 +309,10 @@ class SegmentAccumulator:
         events: list[SegmentEvent] = []
         if delta.close:
             events.extend(self._close_kind(delta.kind))
-        # A delta of one kind closes the other kinds' open lanes, in canonical
-        # content order — the one eviction rule all the per-protocol machines
-        # shared, now stated once. Media is the exception: every current
-        # machine buffers it for the whole turn (OpenRouter interleaves image
-        # deltas with text), so it never evicts and is never evicted; it
-        # closes only at finish().
+        # A delta of one kind closes the other kinds' open lanes in canonical
+        # content order. Media is the exception: every current machine buffers
+        # it for the whole turn (OpenRouter interleaves image deltas with text),
+        # so it never evicts and is never evicted.
         if delta.kind != "media" and self._policy.whole_turn_close_order is None:
             for kind in _CLOSE_ORDER:
                 if kind not in (delta.kind, "media"):
@@ -386,13 +330,10 @@ class SegmentAccumulator:
                 events.extend(self._feed_refusal(delta))
         return tuple(events)
 
-    # ── closing and reading ───────────────────────────────────────────────
-
     def finish(self) -> tuple[SegmentEvent, ...]:
-        """Close every non-empty lane, in the turn's close order.
+        """Close every non-empty lane in the turn's close order.
 
-        Idempotent by construction (empty lanes produce nothing) and
-        non-latching: feeding after ``finish()`` re-opens buffering and
+        Idempotent, and non-latching: feeding afterwards re-opens buffering and
         appends after the finalized blocks.
         """
         events: list[SegmentEvent] = []
@@ -401,12 +342,10 @@ class SegmentAccumulator:
         return tuple(events)
 
     def blocks(self) -> list[ContentBlock]:
-        """The canonical blocks: every closed segment, plus open projections.
+        """Every closed block, plus open text/reasoning/refusal projections.
 
-        Tool and media lanes project nothing until they close (a partial
-        tool call has no faithful block form; partial media is a growing
-        base64 blob). The returned list is a copy — replacing a closed block
-        is :meth:`supersede`'s job, not the caller's.
+        The returned list is a copy; replacing a closed block is
+        :meth:`supersede`'s job.
         """
         result = list(self._closed)
         if self._open_text and self._open_text.text:
@@ -421,8 +360,7 @@ class SegmentAccumulator:
     def cursor(self) -> int | None:
         """The next free block index under ``NEXT_FREE``, else ``None``.
 
-        Result blocks emitted at explicit indices never move the cursor: it
-        counts what this engine closed, nothing else.
+        Blocks emitted at explicit indices never move it.
         """
         if self._policy.cursor is CursorPolicy.NEXT_FREE:
             return len(self._closed)
@@ -431,11 +369,8 @@ class SegmentAccumulator:
     def supersede(self, index: int, block: ContentBlock) -> None:
         """Replace a closed block — the one mutation a caller may perform.
 
-        Named for the web-search interception's ``ToolUseBlock`` →
-        ``ServerToolUseBlock`` substitution (ADR-0007): the act is part of the
-        interface, so it is typed, testable, and cannot be mistaken for
-        reaching into the engine's internals. An out-of-range index is a
-        programming error and raises.
+        Typed for the web-search substitution of ``ToolUseBlock`` by
+        ``ServerToolUseBlock`` (ADR-0007). An out-of-range index raises.
         """
         if not 0 <= index < len(self._closed):
             raise IndexError(f"no closed block at index {index}")
@@ -444,20 +379,15 @@ class SegmentAccumulator:
     def adopt(self, block: ContentBlock) -> tuple[SegmentEvent, ...]:
         """Close every open lane, then append a pre-built block as closed.
 
-        For protocol-level blocks that live outside the segment vocabulary —
-        Anthropic's ``raw_content_block`` replay (server tool results the
-        converter ships losslessly): the block lands after whatever the open
-        lanes close into, so the canonical order matches the wire order.
-        The returned events cover the lanes the adoption closed; the adopted
-        block itself is not announced (the caller emits its own wire pair).
+        For protocol-level blocks outside the segment vocabulary (Anthropic's
+        ``raw_content_block`` replay): the block lands after the lanes close, so
+        canonical order matches wire order. The adopted block is not announced.
         """
         events: list[SegmentEvent] = []
         for kind in self._policy.whole_turn_close_order or _CLOSE_ORDER:
             events.extend(self._close_kind(kind))
         self._closed.append(block)
         return tuple(events)
-
-    # ── the canonical-dialect lowering ────────────────────────────────────
 
     def _lower(self, delta: dict[str, Any]) -> list[CanonicalDelta]:
         """Extract one canonical delta's segment fragments, in content order."""
@@ -590,8 +520,6 @@ class SegmentAccumulator:
 
         return fragments
 
-    # ── per-kind feeding ──────────────────────────────────────────────────
-
     def _feed_reasoning(self, delta: CanonicalDelta) -> list[SegmentEvent]:
         lane = self._open_reasoning
         events: list[SegmentEvent] = []
@@ -602,9 +530,8 @@ class SegmentAccumulator:
             and (delta.text or delta.signature or delta.reasoning_details)
         ):
             # A redacted marker landing in a non-redacted lane is a *new*
-            # upstream block (Anthropic's thinking → redacted_thinking), not a
-            # continuation: close the open lane rather than merging, so the
-            # canonical list keeps two blocks and the wire gets its boundary.
+            # upstream block (Anthropic's thinking → redacted_thinking): close
+            # the open lane so the canonical list keeps two blocks.
             events.extend(self._close_reasoning())
             lane = None
         if lane is None:
@@ -678,9 +605,8 @@ class SegmentAccumulator:
     def _variant_for(self, delta: CanonicalDelta) -> ToolVariant:
         """Classify a tool call at open (ADR-0031: decide-at-open).
 
-        The policy's classifier wins when declared; the structural default
-        keeps the Chat Completions machine's rule (custom deltas make custom
-        blocks, the server marker is ignored).
+        The policy's classifier wins when declared; the default is structural
+        (custom vs function).
         """
         if self._policy.classify_tool is not None:
             return self._policy.classify_tool(delta)
@@ -692,9 +618,8 @@ class SegmentAccumulator:
             lane.id = delta.tool_id
         if delta.tool_name:
             lane.name = delta.tool_name
-        # The variant is decided once, at open (``_variant_for``); later
-        # fragments of the same call carry the structural default and must
-        # not clobber the classifier's verdict.
+        # The variant is decided once, at open; later fragments carry the
+        # structural default and must not clobber the classifier's verdict.
         if delta.text:
             lane.args += delta.text
         if delta.thought_signature:
@@ -730,8 +655,6 @@ class SegmentAccumulator:
         lane.text += delta.text
         events.append(SegmentAppended(kind="refusal", index=self._index(), delta=delta))
         return events
-
-    # ── closing ───────────────────────────────────────────────────────────
 
     def _close_kind(self, kind: str) -> list[SegmentEvent]:
         match kind:
@@ -819,15 +742,10 @@ class SegmentAccumulator:
         self._closed.extend(blocks)
         return [SegmentClosed(kind="media", index=index, blocks=blocks)]
 
-    # ── cursor bookkeeping ────────────────────────────────────────────────
-
     def _index(self) -> int | None:
         """The next free block index under ``NEXT_FREE``, else ``None``.
 
-        Always measured *before* an append: for a segment opening it is the
-        index the block will occupy, for a closing lane the index the
-        block(s) about to land occupy. One site, one meaning — the open and
-        close events can be paired on it.
+        Always measured before an append, so open and close events pair on it.
         """
         if self._policy.cursor is CursorPolicy.NEXT_FREE:
             return len(self._closed)

@@ -1,65 +1,28 @@
 """OpenCode gateway adapter — one upstream, one wire dialect per model.
 
-The OpenCode gateway fronts model families whose upstreams speak different
-wire protocols: Claude (and the Qwen Plus/Flash models) on Anthropic
-Messages, GPT/Grok/Muse on OpenAI Responses, Gemini on generateContent, Jev
-on System One, and everything else on Chat Completions — which is also the
-one dialect every lane serves for every model.
+The gateway fronts families that speak different wires: Anthropic Messages (Claude,
+Qwen Plus/Flash), OpenAI Responses (GPT/Grok/Muse), Google generateContent (Gemini),
+System One (Jev), and Chat Completions for everything else, which is also the one
+dialect every lane serves.
 
-The dialect a request takes is therefore a property of the *model*, and it
-comes from per-model data: the models.dev catalog (``provider.npm`` — the
-OpenCode team's own data), read through :mod:`.catalog`. There is no
-model-id inference: a name pattern is a guess, and a wrong guess does not
-fail loudly, because the gateway also serves every model on Chat
-Completions. Guessing "chat" therefore routes a Responses-native model onto
-the gateway's Chat Completions bridge, where multi-turn tool sessions stall
-after a pre-tool commentary turn with ``finish_reason: stop`` and no tool
-call.
+The dialect is per-model data from the models.dev catalog (``provider.npm``,
+:mod:`.catalog`), never model-id inference: a wrong guess does not fail loudly,
+because the gateway also serves every model on Chat Completions, where a
+Responses-native model stalls after a pre-tool commentary turn with
+``finish_reason: stop``. Resolution is async (it may fetch the catalog) while the
+conversion plan is not, so ``resolve_provider_wire`` resolves first and stores
+``InternalRequest.provider_dialect``; "unresolved" stays distinct from "chat"
+(``native_streaming_veto``). A model-flavored 400/404 falls back along
+:func:`_fallback_dialects` for that request only; nothing is remembered (ADR-0069),
+so a stale catalog entry costs one failed attempt. Lane path shapes come from
+:mod:`.dialect`; every dialect URL is overridable through ``endpoint_base_urls``
+(keys ``chat_completion``, ``responses``, ``anthropic_messages``, ``google_generate``,
+``systemone``).
 
-Ordering matters as much as the source. The resolution is asynchronous (it
-may fetch the catalog), while the conversion plan that decides whether the
-client's own wire can be reused is not, so the adapter resolves the dialect
-in :meth:`OpenCodeGatewayAdapter.resolve_provider_wire` — a pipeline stage
-that runs before any plan — and stores the answer on the request
-(``InternalRequest.provider_dialect``). Sync hooks then read that fact, and
-"unresolved" stays distinguishable from "chat"
-(:meth:`OpenCodeGatewayAdapter.native_streaming_veto`).
-
-A dialect the gateway rejects with a model-flavored 400/404 falls back
-along :func:`_fallback_dialects` for that request only; nothing is
-remembered, so a stale catalog entry costs one failed attempt instead of
-pinning the model to the wrong wire for the process lifetime.
-
-Lanes. The v2 lane roots serve each dialect from its own path segment:
-``https://opencode.ai/inference`` (pay-as-you-go) and
-``https://opencode.ai/inference/go`` (subscription), where Chat Completions
-and Responses live under ``/openai/v1``, Messages under
-``/anthropic/v1``, Gemini under ``/google/v1beta`` and System One under
-``/systemone/v1`` — the model list moves to ``<root>/v1/models``. The
-legacy roots (Zen ``/zen/v1``, Go ``/zen/go/v1``) keep every dialect on one
-flat base URL; the legacy Console root (``/inference/v1``) prefixes the
-non-chat dialects but keeps Chat Completions at the base.
-:func:`.dialect.derive_dialect_roots` derives the right shape, and every
-dialect's URL is overridable through the provider's ``endpoint_base_urls``
-(keys ``chat_completion``, ``responses``, ``anthropic_messages``,
-``google_generate``, ``systemone``).
-
-Headers. Chat/Responses/System One authenticate with ``Authorization:
-Bearer``; the gateway's Anthropic route reads ``x-api-key`` and its Google
-route ``x-goog-api-key``, so those dialects send the Bearer header *and*
-their dialect's auth header with the same key. The edge also checks the
-OpenCode CLI's client identity (``User-Agent``, ``x-opencode-client``,
-``x-opencode-project``, per-request ``x-opencode-session`` /
-``x-opencode-request``) — free-tier models are rejected with
-``403 FreeTierError`` without it (:mod:`.identity`). The Zen lane keeps the
-CLI stamp the free tier requires; the Go lane identifies the proxy itself
-(``llm-proxy/<version>``). The session id is the conversation's stable
-upstream id, never a fresh value per request: the adapter takes the client's
-own session header when it sent one (Codex, Claude Code, Pi, Hermes,
-DeepSeek Harness, ...), otherwise request metadata or a deterministic
-conversation fingerprint (:mod:`.session`), and forwards the client's native
-session header when it carries the same id. All of these are defaults:
-``custom_headers`` wins over any of them.
+Chat/Responses/System One authenticate with ``Authorization: Bearer``; the gateway's
+Anthropic route reads ``x-api-key`` and its Google route ``x-goog-api-key``, so those
+dialects send both. Identity headers and the stable upstream session id live in
+:mod:`.identity` and :mod:`.session`; ``custom_headers`` wins over every default.
 """
 
 from collections.abc import AsyncIterator
@@ -103,16 +66,13 @@ from llm_proxy.streaming.sse_parse import iter_sse_data_events
 logger = get_logger(__name__)
 
 # The shared Chat Completions serializer registers under the "openrouter"/
-# "deepseek" names from serialization/providers/chat_completions.py — a module
-# the serializer registry's on-demand fallback (serialization/<name>/serializer.py)
-# never reaches, so it is imported explicitly before the module-level lookups
-# below (providers/__init__ does the same for its own import order). Not
-# circular: it imports only from serialization/*.
+# "deepseek" names from serialization/providers/chat_completions.py, a module the
+# registry's on-demand fallback never reaches, so it is imported explicitly before
+# the module-level lookups below. Not circular: it imports only from serialization/*.
 import llm_proxy.serialization.providers.chat_completions  # noqa: F401, E402
 
-# Dialect serializers, resolved once at import (the providers package imports
-# serializer modules before adapter modules; direct imports hit the registry's
-# on-demand fallback).
+# Dialect serializers resolved once at import; direct imports hit the registry's
+# on-demand fallback.
 _CHAT_SERIALIZER = get_provider_serializer("openrouter")
 _RESPONSES_SERIALIZER = get_provider_serializer("openai")
 _ANTHROPIC_SERIALIZER = get_provider_serializer("anthropic")
@@ -158,14 +118,10 @@ _MISMATCH_MARKERS = (
 def _fallback_dialects(origin: Dialect) -> tuple[Dialect, ...]:
     """Dialects to try after ``origin`` is rejected, most likely first.
 
-    Chat Completions comes first: it is the one dialect every lane serves for
-    every model. The remaining chat-capable dialects follow, so a model that
-    lives only on a native dialect (an Anthropic-only Qwen, say) is still
-    found when the catalog has no entry for it.
-
-    This is a per-request recovery path, not a second source of truth: nothing
-    about a rejection is remembered, so a stale catalog entry costs one failed
-    attempt rather than silently pinning the model to the wrong wire forever.
+    Chat Completions comes first (every lane serves it for every model), then the
+    remaining chat-capable dialects, so a model that lives only on a native dialect
+    is still found when the catalog has no entry. Nothing about a rejection is
+    remembered: a stale catalog entry costs one failed attempt.
     """
     if origin is Dialect.CHAT:
         return (Dialect.ANTHROPIC, Dialect.RESPONSES, Dialect.GOOGLE)
@@ -176,12 +132,10 @@ def _fallback_dialects(origin: Dialect) -> tuple[Dialect, ...]:
 def _is_dialect_mismatch(error: ProviderError) -> bool:
     """Whether an upstream rejection means "this model is not on this endpoint".
 
-    Deliberately narrow: a 404 always matches (a route the lane does not
-    implement — the Zen proxy rewrites its upstream 404s into 400s with the
-    body preserved, which the markers catch), while a 400 triggers the
-    correction only when its body is model-flavored, so ordinary invalid
-    requests and auth failures surface as themselves instead of silently
-    re-routing.
+    Deliberately narrow: a 404 always matches (the Zen proxy rewrites upstream 404s
+    into 400s with the body preserved, which the markers catch); a 400 only when its
+    body is model-flavored, so ordinary invalid requests and auth failures surface as
+    themselves instead of silently re-routing.
     """
     if error.status_code == 404:
         return True
@@ -196,9 +150,8 @@ def _is_dialect_mismatch(error: ProviderError) -> bool:
 def _raise_systemone_chat_error(model: str | None) -> None:
     """Reject a chat-shaped request for a System One model.
 
-    Jev models evaluate a ``state`` against typed questions instead of
-    generating text; no chat body can reach them on any lane. Fail with the
-    endpoint that can serve them instead of a gateway 400.
+    Jev models evaluate a ``state`` against typed questions instead of generating
+    text, so point at the endpoint that serves them instead of a gateway 400.
     """
     raise ValidationError(
         message=(
@@ -214,51 +167,41 @@ def _raise_systemone_chat_error(model: str | None) -> None:
 class OpenCodeGatewayAdapter(
     DecisionsOverSystemOneMixin, SystemOneCapabilityMixin, NativePassthroughChatBase
 ):
-    """OpenCode gateway adapter with per-model dialect inference.
+    """OpenCode gateway adapter with per-model dialect resolution.
 
-    Unregistered shared base: the registered types are the lanes
-    (``opencode-zen``, ``opencode-go``), each declaring its default base URL
-    and the models.dev catalog entry its models are published under. Chat
-    Completions is the base dialect (shared with every
-    ``NativePassthroughChatBase`` provider); Anthropic Messages, OpenAI
-    Responses, Google generateContent and System One are dispatched per
-    model. The dialect is resolved once per request (``_resolve_dialect``,
-    async — it may fetch the catalog) and then read synchronously everywhere
-    else (``_active_dialect``); adapter instances are created per request, so
-    the attribute is request-scoped by construction.
+    Unregistered shared base: the registered types are the lanes (``opencode-zen``,
+    ``opencode-go``), each declaring its base URL and models.dev catalog entry. Chat
+    Completions is the base dialect; the others are dispatched per model. The dialect
+    is resolved once per request (``_resolve_dialect``) and read synchronously
+    elsewhere (``_active_dialect``); adapter instances are created per request, so the
+    attribute is request-scoped by construction.
 
-    ``/v1/decisions`` is bridged onto the System One route like every other
-    System One upstream (``DecisionsOverSystemOneMixin``). No image channel is
-    declared, because the gateway documents none for this envelope: a bridged
-    request's images are dropped rather than sent as a field it might reject.
+    ``/v1/decisions`` bridges onto the System One route. No image channel is declared:
+    the gateway documents none for this envelope, so bridged images are dropped rather
+    than sent as a field it might reject.
     """
 
     _DEFAULT_PROVIDER_NAME = ""
 
     #: Which models.dev provider entry this lane's models are published under
-    #: (``opencode`` — the Console models the Zen lane serves — or
-    #: ``opencode-go``). Set per registered type; the catalog entry decides
-    #: where dialects and pricing are read from.
+    #: (``opencode`` for the Zen/Console models, ``opencode-go``).
     CATALOG_ENTRY = CATALOG_ENTRY_CONSOLE
 
-    #: Anthropic Messages and OpenAI Responses are served natively — but only
-    #: for models whose dialect matches the client protocol; the model gate
-    #: lives in ``supports_native_request`` / ``native_streaming_veto``.
+    #: Both are served natively, but only for models whose dialect matches the
+    #: client protocol (see ``supports_native_request`` / ``native_streaming_veto``).
     native_protocols = frozenset({"anthropic", "openresponses"})
 
-    #: The dialect resolved for the request in flight. Adapter instances are
-    #: created per request (``adapter_factory``), so this is request-scoped.
+    #: The dialect resolved for the request in flight (adapter instances are per
+    #: request, so this is request-scoped).
     _active_dialect: Dialect | None = None
 
-    #: Whether this lane identifies the proxy itself in ``User-Agent`` (Go)
-    #: or keeps the OpenCode CLI stamp the Zen free tier requires.
+    #: Whether this lane identifies the proxy in ``User-Agent`` (Go) or keeps the
+    #: OpenCode CLI stamp the Zen free tier requires.
     IDENTIFY_AS_LLM_PROXY = False
 
-    #: The stable OpenCode *upstream* session id for the request in flight,
-    #: resolved once by ``_bind_upstream_session`` from the client's own
-    #: session header or the conversation content. It is not the request-fact
-    #: ``session_id`` (the client's log-correlation id, ADR-0022); stability
-    #: across turns comes from the resolver, not from this per-request field.
+    #: The stable upstream session id for the request in flight, resolved once by
+    #: ``_bind_upstream_session``. Not the request-fact ``session_id`` (the client's
+    #: log-correlation id, ADR-0022); cross-turn stability comes from the resolver.
     _upstream_session_id: str | None = None
 
     def __init__(self, config: Any = None, **kwargs: Any) -> None:
@@ -268,10 +211,6 @@ class OpenCodeGatewayAdapter(
         self._catalog_entry = self.CATALOG_ENTRY
         self._catalog_tables: dict[str, dict[str, Any]] = {}
 
-    # ------------------------------------------------------------------
-    # Model catalog
-    # ------------------------------------------------------------------
-
     def _models_url(self) -> str:
         """The model-list URL: versioned under the v2 lane roots, flat elsewhere."""
         return derive_models_url(self._base_url)
@@ -279,10 +218,8 @@ class OpenCodeGatewayAdapter(
     async def list_models(self, client: Any = None) -> list[Any]:
         """List the gateway's models, enriched from the models.dev catalog.
 
-        The gateway's own ``/v1/models`` answers with bare ids; the catalog
-        contributes the display names, context windows and per-1M pricing the
-        admin UI renders. Enrichment is best-effort: a catalog failure leaves
-        the plain gateway listing in place.
+        ``/v1/models`` answers with bare ids; the catalog contributes display names,
+        context windows and per-1M pricing. Enrichment is best-effort.
         """
         models = await super().list_models(client)
         url = self._catalog_url
@@ -309,10 +246,6 @@ class OpenCodeGatewayAdapter(
                 model.pricing = info.pricing
         return models
 
-    # ------------------------------------------------------------------
-    # Dialect resolution
-    # ------------------------------------------------------------------
-
     @property
     def _catalog_url(self) -> str:
         """The models.dev catalog location; empty disables the catalog."""
@@ -324,16 +257,14 @@ class OpenCodeGatewayAdapter(
     def _dialect_for_request(self, request: InternalRequest | None) -> Dialect | None:
         """Synchronous dialect read — the resolved fact, else the warm catalog.
 
-        Runs inside sync hooks the pipeline reaches before the adapter's async
-        entry points (the streaming plan's veto), so it never fetches. It reads
-        the fact :meth:`resolve_provider_wire` stored on the request, falling
-        back to the process-wide catalog cache for callers that never ran that
-        stage (direct adapter use in tests, WebSocket handshakes).
+        Runs inside sync hooks that the pipeline reaches before the async entry
+        points, so it never fetches: it reads the fact ``resolve_provider_wire`` stored
+        on the request, falling back to the process-wide catalog cache for callers
+        that never ran that stage (direct adapter use, WebSocket handshakes).
 
-        ``None`` means **unresolved** — not "chat". The distinction is
-        load-bearing: the gateways serve every model on Chat Completions, so
-        substituting the universal dialect here would silently route a
-        Responses-native model onto the bridge that stalls it.
+        ``None`` means **unresolved**, not "chat": substituting the universal dialect
+        here would silently route a Responses-native model onto the bridge that stalls
+        it.
         """
         if request is None:
             return None
@@ -353,9 +284,8 @@ class OpenCodeGatewayAdapter(
     async def _resolve_dialect(self, request: InternalRequest) -> Dialect | None:
         """Resolve the model's dialect from the catalog; ``None`` when unknown.
 
-        The catalog is the only source. A miss (no entry for the model, or an
-        unavailable catalog) returns ``None`` and the caller decides what the
-        request may assume — never this method.
+        The catalog is the only source: a miss (no entry, or an unavailable catalog)
+        returns ``None`` and the caller decides what the request may assume.
         """
         model = request.model
         url = self._catalog_url
@@ -375,14 +305,10 @@ class OpenCodeGatewayAdapter(
     async def resolve_provider_wire(self, request: InternalRequest) -> None:
         """Resolve the model's wire dialect before any conversion-tier decision.
 
-        The conversion plan runs synchronously and decides whether the client's
-        own wire may be reused; it must see the same dialect the attempt will
-        build for. Resolving here — in the pipeline, before the plan — is what
-        keeps the two from disagreeing, and it is why the resolution no longer
-        has to be re-derived (or guessed) inside the sync hooks afterwards.
-
-        An unresolved model (catalog miss) leaves ``provider_dialect`` as
-        ``None``; the plan treats that as "do not assume chat".
+        The conversion plan runs synchronously and must see the same dialect the
+        attempt will build for; resolving here, in the pipeline, keeps the two from
+        disagreeing. An unresolved model leaves ``provider_dialect`` as ``None``, and
+        the plan treats that as "do not assume chat".
         """
         dialect = await self._resolve_dialect(request)
         request.provider_dialect = dialect.value if dialect is not None else None
@@ -396,33 +322,25 @@ class OpenCodeGatewayAdapter(
         """The dialect to build for, defaulting to the lane's universal one.
 
         Only for building a body to send: an unresolved model still has to go
-        somewhere, and Chat Completions is the dialect every lane serves for
-        every model. Never use this to decide whether the client's own wire may
-        be reused — that is :meth:`native_streaming_veto`'s job, and it must
-        keep "unresolved" distinct from "chat".
+        somewhere. Never use this to decide whether the client's own wire may be
+        reused (that is ``native_streaming_veto``'s job, and it must keep
+        "unresolved" distinct from "chat").
         """
         return self._current_dialect(request) or DEFAULT_DIALECT
 
-    # ------------------------------------------------------------------
-    # Dialect endpoints
-    # ------------------------------------------------------------------
-
     def _dialect_url(self, dialect: Dialect, model: str | None, *, stream: bool) -> str:
-        """The upstream URL for one dialect.
+        """The upstream URL for one dialect, on the lane's path shape.
 
-        The dialect root carries the lane's path shape: ``/openai/v1``,
-        ``/anthropic/v1``, ``/google/v1beta`` and ``/systemone/v1`` under a v2
-        lane root, a plain base URL on the legacy flat roots. The legacy
-        Console root prefixes the non-chat dialects but keeps Chat Completions
-        at the base; the v2 lanes prefix chat too, so a chat request reaches
-        ``/openai/v1/chat/completions`` there.
+        A v2 lane root carries the dialect segment (``/openai/v1``,
+        ``/anthropic/v1``, ``/google/v1beta``, ``/systemone/v1``); the legacy
+        Console root prefixes the non-chat dialects but keeps chat at the base.
         """
         override_key = _DIALECT_OVERRIDE_KEYS[dialect]
         if override_key in self._endpoint_base_urls:
             url = self._resolve_endpoint_url(override_key, "", model=model)
             if dialect is Dialect.GOOGLE and url.endswith(":generateContent") and stream:
-                # Streaming rides the same route with a different method
-                # suffix; the override names the non-streaming URL.
+                # Streaming rides the same route with a different method suffix; the
+                # override names the non-streaming URL.
                 url = f"{url[: -len(':generateContent')]}:streamGenerateContent?alt=sse"
             return url
         root = self._dialect_roots[dialect]
@@ -443,12 +361,10 @@ class OpenCodeGatewayAdapter(
     def _endpoint_base(self, endpoint_type: str) -> str | None:
         """Chat Completions rides the dialect root, not the configured base.
 
-        On the v2 lane roots chat hangs off ``/openai/v1``, so appending the
-        path to the base URL would reach the wrong route. Resolving the base
-        here covers every chat entry point (blocking, streaming, native
-        passthrough) at once, and ``_resolve_endpoint_url`` still checks the
-        ``chat_completion`` override first, so an operator can pin chat on
-        another host.
+        On the v2 lane roots chat hangs off ``/openai/v1``, so appending the path to
+        the base URL would reach the wrong route. This covers every chat entry point
+        at once; ``_resolve_endpoint_url`` still checks the ``chat_completion``
+        override first.
         """
         if endpoint_type == _DIALECT_OVERRIDE_KEYS[Dialect.CHAT]:
             return self._dialect_roots[Dialect.CHAT]
@@ -463,20 +379,12 @@ class OpenCodeGatewayAdapter(
     def _systemone_url(self, request: Any) -> str:
         return self._dialect_url(Dialect.SYSTEMONE, request.model, stream=False)
 
-    # ------------------------------------------------------------------
-    # Upstream headers
-    # ------------------------------------------------------------------
-
     def _bind_upstream_session(self, request: InternalRequest) -> None:
         """Pin the conversation's upstream session id for this request.
 
-        The id comes from the client's own session header when it sent one,
-        otherwise from request metadata or a deterministic fingerprint of the
-        conversation content (:mod:`.session`). Binding is idempotent: the
-        first entry point to see the request wins, so retries and
-        dialect-fallback attempts inside one turn keep the same id. Adapter
-        instances are per request, which is why cross-turn stability comes
-        from the resolver rather than this field.
+        Binding is idempotent, so retries and dialect-fallback attempts inside one
+        turn keep the same id. Instances are per request, so cross-turn stability
+        comes from the resolver rather than this field.
         """
         if self._upstream_session_id is None:
             self._upstream_session_id = resolve_upstream_session_id(request)
@@ -489,18 +397,14 @@ class OpenCodeGatewayAdapter(
         """Dialect-aware headers: auth shape, API version, client identity.
 
         The Anthropic route reads ``x-api-key`` and the Google route
-        ``x-goog-api-key``; both dialects also carry the Bearer header with
-        the same key, because the lanes disagree on which one they read.
-        The identity headers go out on every request (the free tier rejects
-        requests without them); the operator's ``custom_headers`` wins over
-        any identity default, including an empty value.
+        ``x-goog-api-key``, and both also carry Bearer with the same key, because the
+        lanes disagree on which one they read. Identity headers go out on every
+        request; the operator's ``custom_headers`` wins over any default.
 
-        The session id is the conversation's stable upstream one, not a fresh
-        value per request: OpenCode routes a conversation to one backend and
-        reuses that backend's prompt cache based on it. Only the client's
-        native session header that carries the resolved id is forwarded
-        alongside the translated value, so conflicting spellings cannot make
-        the edge choose a different conversation.
+        The session id is the conversation's stable upstream one, because OpenCode
+        routes a conversation to one backend and reuses its prompt cache based on it:
+        only the client's native session header carrying the resolved id is forwarded
+        alongside the translated value.
         """
         dialect = self._active_dialect or DEFAULT_DIALECT
         match dialect:
@@ -516,8 +420,8 @@ class OpenCodeGatewayAdapter(
                 headers = super()._build_headers(auth_header, auth_prefix)
 
         if dialect is Dialect.ANTHROPIC:
-            # The API version describes the request: a client that pinned its
-            # own (Claude Code does) keeps it; otherwise the current stamp.
+            # The API version describes the request: a client that pinned its own
+            # (Claude Code does) keeps it; otherwise the current stamp.
             existing = {key.lower() for key in headers}
             if "anthropic-version" not in existing:
                 headers["anthropic-version"] = "2023-06-01"
@@ -526,9 +430,8 @@ class OpenCodeGatewayAdapter(
         existing = {key.lower() for key in headers}
 
         if "x-opencode-session" not in custom_keys:
-            # Forward only the native headers that carry the id we resolved;
-            # an operator-pinned session must not be contradicted by a
-            # different client value on another spelling.
+            # Forward only the native headers that carry the id we resolved; an
+            # operator-pinned session must not be contradicted by another spelling.
             for key, value in get_client_upstream_session_headers(
                 self._upstream_session_id
             ).items():
@@ -538,8 +441,7 @@ class OpenCodeGatewayAdapter(
 
         if self._upstream_session_id is None:
             # No chat entry point bound one (e.g. the model-list or System One
-            # call): there is no conversation to key on, so mint one value and
-            # keep it for the request's retries.
+            # call): mint one value and keep it for the request's retries.
             self._upstream_session_id = get_client_upstream_session_id() or mint_session_id()
         identity = identity_headers(
             session_id=self._upstream_session_id,
@@ -549,10 +451,6 @@ class OpenCodeGatewayAdapter(
             if key.lower() not in custom_keys:
                 headers[key] = value
         return headers
-
-    # ------------------------------------------------------------------
-    # Body building
-    # ------------------------------------------------------------------
 
     def _get_serializer(self):
         """The default (Chat Completions) serializer for non-chat capabilities."""
@@ -570,9 +468,8 @@ class OpenCodeGatewayAdapter(
             base_url=self._base_url,
             provider_name=self.provider_name,
             provider_type=self._adapter_type,
-            # The Responses dialect builds Responses bodies; the Chat
-            # Completions value is otherwise the (ignored) default for the
-            # Anthropic/Google builders.
+            # The Responses dialect builds Responses bodies; the Chat Completions
+            # value is the (ignored) default for the Anthropic/Google builders.
             target_endpoint="responses" if dialect is Dialect.RESPONSES else "chat_completions",
             unknown_fields_policy=self._resolve_field_policy(),
             unsupported_block_policy=self._resolve_block_policy(),
@@ -590,10 +487,8 @@ class OpenCodeGatewayAdapter(
         return _DIALECT_SERIALIZERS[dialect].build_provider_request(request, context)
 
     def _build_dialect_body(self, request: InternalRequest) -> dict[str, Any]:
-        """The outbound body for a converted non-chat dialect request.
-
-        Built for the request's active dialect (``self._active_dialect``),
-        which every entry point sets before building.
+        """The outbound body for a converted non-chat dialect request, built for
+        ``self._active_dialect``, which every entry point sets before building.
         """
         outbound = self._build_outbound_body(request, request_type="chat")
         if outbound.json_body is None:
@@ -603,10 +498,9 @@ class OpenCodeGatewayAdapter(
     def _stream_body(self, request: InternalRequest) -> dict[str, Any]:
         """Streaming body, plan-aware and dialect-aware.
 
-        The Chat Completions pipeline (reasoning normalization, echo,
-        include_usage) applies to the chat dialect only; the other dialects
-        build through their serializer. Native-tier requests arrive prepared
-        by the passthrough seam.
+        The Chat Completions pipeline (reasoning normalization, echo, include_usage)
+        applies to the chat dialect only; native-tier requests arrive prepared by the
+        passthrough seam.
         """
         dialect = self._effective_dialect(request)
         if dialect is Dialect.CHAT:
@@ -621,18 +515,12 @@ class OpenCodeGatewayAdapter(
         body["stream"] = True
         return body
 
-    # ------------------------------------------------------------------
-    # Native passthrough gating (dialect must match the client protocol)
-    # ------------------------------------------------------------------
-
     def supports_native_request(
         self, protocol_name: str | None, request: InternalRequest | None = None
     ) -> bool:
-        """Native verbatim forwarding, gated on the model's dialect.
-
-        An Anthropic client may ride the native Messages tier only for
-        Anthropic-dialect models, an OpenResponses client only for
-        Responses-dialect models; anything else is translated instead.
+        """Native verbatim forwarding, gated on the model's dialect: an Anthropic
+        client only for Anthropic-dialect models, an OpenResponses client only for
+        Responses-dialect models; anything else is translated.
         """
         if not super().supports_native_request(protocol_name, request):
             return False
@@ -643,18 +531,12 @@ class OpenCodeGatewayAdapter(
     def native_streaming_veto(self, request: InternalRequest) -> bool:
         """Veto native streaming unless the model is known to speak that wire.
 
-        A native stream forwards the upstream's frames verbatim, so it is only
-        sound when the upstream is known to answer in the client's protocol.
-        The dialect must therefore *match* the protocol's dialect — and an
-        **unresolved** model (``None``, a catalog miss) counts as no match.
-
-        The chat branch is where the distinction earns its keep: the gateway
-        serves every model on Chat Completions, so treating "unresolved" as
-        "chat" would forward a Responses-native model's turn onto the Chat
-        Completions bridge — the configuration where such models stall after a
-        pre-tool commentary turn with zero tool calls. Vetoing sends the turn
-        down the converted path instead, which re-resolves and otherwise falls
-        back to the lane's documented universal dialect explicitly.
+        A native stream forwards the upstream's frames verbatim, so it is only sound
+        when the dialect *matches* the protocol's dialect; an **unresolved** model
+        (``None``, a catalog miss) counts as no match. That is what keeps a
+        Responses-native model off the Chat Completions bridge, where it stalls after
+        a pre-tool commentary turn with zero tool calls: vetoing sends the turn down
+        the converted path instead.
         """
         dialect = self._dialect_for_request(request)
         expected = _PROTOCOL_DIALECT.get(request.protocol_name or "")
@@ -680,10 +562,9 @@ class OpenCodeGatewayAdapter(
     ) -> AsyncIterator[str]:
         """Native SSE passthrough with a plan-aware body.
 
-        Unlike the generic base — which only ever forwards the stashed raw
-        body — the rebuilt tiers (a conversation materialized from the
-        response store) stream the freshly built dialect body instead, so a
-        proxy-local id on the request never reaches the upstream.
+        Unlike the generic base, which only forwards the stashed raw body, the
+        rebuilt tiers (a conversation materialized from the response store) stream
+        the freshly built dialect body, so a proxy-local id never reaches the upstream.
         """
         self._bind_upstream_session(request)
         if request.protocol_name == "openai":
@@ -705,21 +586,15 @@ class OpenCodeGatewayAdapter(
             cancel_token=cancel_token,
         )
 
-    # ------------------------------------------------------------------
-    # Non-streaming chat completion
-    # ------------------------------------------------------------------
-
     async def chat_completion(self, request: InternalRequest, **kwargs: Any) -> InternalResponse:
         self._bind_upstream_session(request)
         dialect = await self._resolve_and_record_dialect(request)
         if dialect is not None and dialect not in CHAT_CAPABLE:
             _raise_systemone_chat_error(request.model)
         if dialect is not None and dialect is not Dialect.CHAT:
-            # Native verbatim forwarding for a matching client protocol (an
-            # Anthropic client against a Claude model, an OpenResponses client
-            # against a GPT model); everything else is translated. The chat
-            # dialect has no native request tier — its wire-reuse tiers live
-            # inside the chain's chat attempt.
+            # Native verbatim forwarding for a matching client protocol; everything
+            # else is translated. The chat dialect has no native request tier (its
+            # wire-reuse tiers live inside the chain's chat attempt).
             plan = plan_conversion(self, request, context=self._build_chat_context(request))
             if plan.request_tier == ConversionTier.NATIVE_PASSTHROUGH:
                 return await self._native_completion(request)
@@ -728,11 +603,10 @@ class OpenCodeGatewayAdapter(
     async def _resolve_and_record_dialect(self, request: InternalRequest) -> Dialect | None:
         """Resolve the dialect and make it the request's wire fact.
 
-        Direct adapter entry points (non-pipeline callers, tests) still resolve
-        here, so the body builder and the plan read the same answer the
-        pipeline stage would have written. An unresolved model stays ``None``:
-        the builders fall back to the lane's universal dialect, while the
-        native gate keeps treating it as unknown.
+        Direct adapter entry points (non-pipeline callers, tests) resolve here too, so
+        the body builder and the plan read the same answer the pipeline stage would
+        have written. An unresolved model stays ``None``: builders fall back to the
+        lane's universal dialect, the native gate keeps treating it as unknown.
         """
         dialect = await self._resolve_dialect(request)
         request.provider_dialect = dialect.value if dialect is not None else None
@@ -744,22 +618,19 @@ class OpenCodeGatewayAdapter(
     ) -> InternalResponse:
         """Converted completion, with per-request dialect-chain fallback.
 
-        The resolved dialect is tried first; a model-flavored rejection walks
-        the fallback chain (Chat Completions, then the remaining dialects).
-        The first error is re-raised when every attempt is rejected — it is
-        the truthful diagnostic; the later ones are this adapter's speculations.
-
-        A fallback success is **not** remembered (ADR-0069): the catalog is the
-        only dialect authority, and the process-wide memory this used to write
-        could pin a model to a stale wire long after the catalog was updated.
+        The resolved dialect is tried first, then the fallback chain; the first error
+        is re-raised when every attempt is rejected, because it is the truthful
+        diagnostic. A fallback success is **not** remembered (ADR-0069): the catalog is
+        the only dialect authority, and a process-wide memory could pin a model to a
+        stale wire long after the catalog was updated.
         """
         first_error: ProviderError | None = None
         for attempt in (dialect, *_fallback_dialects(dialect)):
             self._active_dialect = attempt
             try:
                 if attempt is Dialect.CHAT:
-                    # The full Chat Completions path — wire-reuse tiers and
-                    # reasoning normalization included — not a bare rebuild.
+                    # The full Chat Completions path (wire-reuse tiers and reasoning
+                    # normalization included), not a bare rebuild.
                     return await super().chat_completion(request)
                 result = await self._post_dialect_attempt(request, attempt)
             except ProviderError as exc:
@@ -793,10 +664,6 @@ class OpenCodeGatewayAdapter(
         )
         return result
 
-    # ------------------------------------------------------------------
-    # Converted streaming per dialect
-    # ------------------------------------------------------------------
-
     async def stream_chat_completion(
         self,
         request: InternalRequest,
@@ -825,16 +692,12 @@ class OpenCodeGatewayAdapter(
     ) -> AsyncIterator[str | dict[str, Any]]:
         """Converted streaming, with the dialect-chain fallback.
 
-        Every origin walks the same chain (its own dialect first, then the
-        rest), so a fallback that lands on Chat Completions still finds a
-        native-dialect-only model when the gateway rejects it there. The
-        chain fires only before the first chunk is yielded — an upstream
-        rejection surfaces in the stream status check, so a fallback never
-        interleaves with bytes already delivered. After the first chunk the
-        stream belongs to the client and every error propagates.
-
-        Nothing about a fallback is remembered (ADR-0069): the catalog stays the
-        only dialect authority.
+        Every origin walks the same chain (its own dialect first, then the rest), so
+        a fallback landing on Chat Completions still finds a native-dialect-only
+        model. The chain fires only before the first chunk is yielded: an upstream
+        rejection surfaces in the stream status check, so a fallback never interleaves
+        with bytes already delivered, and afterwards every error propagates. Nothing
+        about a fallback is remembered (ADR-0069).
         """
         kwargs = kwargs or {}
         first_error: ProviderError | None = None
@@ -902,10 +765,9 @@ class OpenCodeGatewayAdapter(
     ) -> list[dict[str, Any]]:
         """Turn one upstream SSE block into canonical chunks via the dialect converter.
 
-        All three wire shapes share the SSE ``event:``/``data:`` framing, so
-        one parser covers them; the converters key on the payload's own shape.
-        The Responses converter additionally reads the frame's event type (the
-        OpenAI adapter feeds it the same way).
+        All three wire shapes share the SSE ``event:``/``data:`` framing, so one
+        parser covers them; the converters key on the payload's own shape, and the
+        Responses converter also reads the frame's event type.
         """
         chunks: list[dict[str, Any]] = []
         try:

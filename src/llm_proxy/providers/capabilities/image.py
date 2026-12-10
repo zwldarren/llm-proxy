@@ -40,10 +40,9 @@ def normalize_image_stream_chunk(
 ) -> list[dict[str, Any]]:
     """Translate provider image SSE payloads into OpenAI Images events.
 
-    OpenAI-shaped events (``image_generation.*`` and ``image_edit.*``) are
-    retained, while Gemini's ``candidates`` and ``usageMetadata`` are
-    converted to ``partial_image``/``completed`` events so provider-specific
-    fields never cross the protocol boundary.
+    OpenAI-shaped events (``image_generation.*`` and ``image_edit.*``) are retained;
+    Gemini's ``candidates`` and ``usageMetadata`` become ``partial_image`` /
+    ``completed`` events so provider fields never cross the protocol boundary.
     """
     if not isinstance(chunk, str):
         return []
@@ -130,9 +129,8 @@ def normalize_image_stream_chunk(
 class ImageCapabilityMixin:
     """Mixin for provider adapters that support image generation and editing.
 
-    Adapters include this mixin when they speak the OpenAI images wire format
-    (OpenAI and the openai-compatible family — Chutes, DeepSeek, NanoGPT,
-    OpenRouter — via ``OpenAICompatibleBase``).
+    Adapters include it when they speak the OpenAI images wire format (OpenAI and
+    the openai-compatible family via ``OpenAICompatibleBase``).
     """
 
     IMAGES_ENDPOINT: str = ""
@@ -253,8 +251,8 @@ class ImageCapabilityMixin:
     ) -> AsyncIterator[str]:
         """Stream image edit progress events from the edits endpoint.
 
-        Uses the image edit URL and request body so streaming edit requests
-        are not misrouted to the image generation endpoint.
+        Uses the edit URL and body so streaming edit requests are not misrouted to
+        the generation endpoint.
         """
         return self._stream_image_request(
             request,
@@ -269,11 +267,8 @@ class ImageCapabilityMixin:
         return self._resolve_endpoint_url("image_edit", self.IMAGES_EDITS_ENDPOINT, model=model)
 
     def _build_image_request_body(self: ImageSelf, request: Any) -> dict[str, Any]:
-        """Build image generation body without extra merge or field policy.
-
-        The dispatch's _finalize_body handles merging request.extra and
-        applying the configured field policy.
-        """
+        """Build image generation body; the dispatch's _finalize_body merges extra
+        and applies the configured field policy."""
         body: dict[str, Any] = {
             "prompt": request.prompt,
         }
@@ -329,15 +324,11 @@ class ImageCapabilityMixin:
         return body
 
     def _build_image_raw(self: ImageSelf, request: Any) -> dict[str, Any]:
-        """Build raw image generation body."""
         return self._build_image_request_body(request)
 
     def _build_image_edit_raw(self: ImageSelf, request: Any) -> tuple[dict[str, Any], Any]:
-        """Build raw image edit JSON body without extra merge or field policy.
-
-        The dispatch's _finalize_body handles merging request.extra and
-        applying the configured field policy.
-        """
+        """Build image edit JSON body and files; _finalize_body merges extra and
+        applies the configured field policy."""
         body: dict[str, Any] = {"prompt": request.prompt}
         files: list[tuple[str, tuple[str, bytes | bytearray, str]]] = []
         uploaded_images = [src for src in request.images if src.file is not None]

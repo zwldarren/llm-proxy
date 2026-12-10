@@ -47,11 +47,7 @@ def _log_server_lifecycle(
 
 
 class MCPProxyManager:
-    """Manages MCP server proxies and their HTTP endpoints.
-
-    This manager creates and manages MCPServerProxy instances that forward
-    requests from HTTP clients to backend MCP servers via stdio or HTTP transports.
-    """
+    """Creates and manages the per-server proxies exposed over HTTP."""
 
     def __init__(self) -> None:
         self._active_servers: dict[str, MCPServerProxy] = {}
@@ -69,10 +65,9 @@ class MCPProxyManager:
     def server_fingerprint(server: McpServerRecord) -> str:
         """Return a stable identity for the definition a proxy is built from.
 
-        Covers every field :meth:`_create_backend` reads. ``proxy_url`` is
-        deliberately excluded: ``start_server`` writes it back to the record,
-        so including it would make an unchanged server look edited and restart
-        itself on every reconcile.
+        Covers every field :meth:`_create_backend` reads, but not ``proxy_url``:
+        ``start_server`` writes that back to the record, so including it would make
+        an unchanged server look edited and restart itself on every reconcile.
         """
         return orjson.dumps(
             {
@@ -90,18 +85,9 @@ class MCPProxyManager:
         repo: McpServerRepository,
         server_name: str,
     ) -> str:
-        """Start an MCP server proxy.
+        """Start an MCP server proxy and return its proxy URL path.
 
-        Args:
-            repo: MCP server repository
-            server_name: Name of the server to start
-
-        Returns:
-            The proxy URL path
-
-        Raises:
-            MCPServerNotFoundError: If server not found
-            MCPStartupError: If server fails to start
+        Raises ``MCPServerNotFoundError`` or ``MCPStartupError`` when it cannot start.
         """
         server = await repo.get_server(server_name)
         if not server:
@@ -141,12 +127,11 @@ class MCPProxyManager:
 
             session_manager = proxy.create_session_manager()
 
-            # Run the lifespan in a background task so the anyio task group
-            # (created by StreamableHTTPSessionManager.run()) is entered and
-            # exited in the same task. This avoids the "Attempted to exit a
-            # cancel scope that isn't the current task's current cancel scope"
-            # error that occurs when __aenter__ and __aexit__ are called from
-            # different tasks.
+            # Run the lifespan in a background task so the anyio task group created
+            # by StreamableHTTPSessionManager.run() is entered and exited in the same
+            # task; calling __aenter__ and __aexit__ from different tasks fails with
+            # "Attempted to exit a cancel scope that isn't the current task's
+            # current cancel scope".
             stop_event = asyncio.Event()
             lifespan_task = asyncio.create_task(self._run_lifespan(session_manager, stop_event))
 
@@ -204,11 +189,9 @@ class MCPProxyManager:
                 if server_name in self._session_managers:
                     del self._session_managers[server_name]
 
-            # Stop our own proxy if it was started but didn't end up as the
-            # registered active server (failure between start() and
-            # registration, or a concurrent start registered a different proxy).
-            # proxy.stop() is idempotent, so this is safe even if the lock block
-            # above already stopped a registered instance.
+            # Stop our own proxy if it started but did not end up registered (a
+            # failure between start() and registration, or a concurrent start that
+            # registered a different proxy). proxy.stop() is idempotent.
             if (
                 proxy is not None
                 and proxy_started
@@ -222,17 +205,9 @@ class MCPProxyManager:
     def _create_backend(
         self, server: McpServerRecord, policy: McpSecurityPolicy
     ) -> BackendConnection:
-        """Create appropriate backend based on server type.
+        """Build the backend for a server record, validated against ``policy``.
 
-        Args:
-            server: Server configuration record
-            policy: The security policy to use for validation.
-
-        Returns:
-            BackendConnection instance
-
-        Raises:
-            MCPStartupError: If server type is unknown or config is invalid.
+        Raises ``MCPStartupError`` for an unknown type or a rejected configuration.
         """
         from llm_proxy.core.exceptions import MCPSecurityError, MCPStartupError
         from llm_proxy.mcp.security.validator import McpSecurityValidator
@@ -283,9 +258,8 @@ class MCPProxyManager:
     ) -> None:
         """Run the session manager lifespan in a background task.
 
-        The lifespan is entered and exited in the same task, which is required
-        because StreamableHTTPSessionManager.run() creates an anyio task group
-        whose cancel scope is tied to the entering task.
+        Entry and exit must happen in the same task, because ``run()`` creates an
+        anyio task group whose cancel scope is tied to the entering task.
         """
         try:
             async with session_manager.run():
@@ -332,15 +306,7 @@ class MCPProxyManager:
         repo: McpServerRepository,
         server_name: str,
     ) -> bool:
-        """Stop an MCP server proxy.
-
-        Args:
-            repo: MCP server repository
-            server_name: Name of the server to stop
-
-        Returns:
-            True if stopped successfully, False if not running
-        """
+        """Stop an MCP server proxy; False when it was not running."""
         async with self._lock:
             if server_name not in self._active_servers:
                 logger.info(f"MCP server '{server_name}' is not running")
@@ -354,17 +320,14 @@ class MCPProxyManager:
         return True
 
     async def list_active_servers(self) -> list[str]:
-        """List all currently active MCP servers."""
         async with self._lock:
             return list(self._active_servers.keys())
 
     async def get_server_fingerprint(self, server_name: str) -> str | None:
-        """Return the definition fingerprint of a running server, or None."""
         async with self._lock:
             return self._fingerprints.get(server_name)
 
     async def list_server_fingerprints(self) -> dict[str, str]:
-        """Return a copy of the running servers' definition fingerprints."""
         async with self._lock:
             return dict(self._fingerprints)
 
@@ -375,8 +338,8 @@ class MCPProxyManager:
     ) -> str:
         """Stop a running proxy and start it again from the persisted record.
 
-        Used when a server's definition changed: the child process must be
-        rebuilt, not just left running with the old command/args/env/URL.
+        A definition change must rebuild the child process, not leave it on the old
+        command/args/env/URL.
         """
         await self.stop_server(repo, server_name)
         return await self.start_server(repo, server_name)
@@ -385,11 +348,7 @@ class MCPProxyManager:
         self,
         session_factory: Callable[[], AbstractAsyncContextManager[Any]] | None = None,
     ) -> None:
-        """Stop all active MCP servers.
-
-        Args:
-            session_factory: Optional async context manager that yields a session.
-        """
+        """Stop all active MCP servers."""
         from llm_proxy.database.repositories.config_mcp import McpServerRepository
 
         async with self._lock:
@@ -404,7 +363,6 @@ class MCPProxyManager:
                 await self._stop_server_no_db(server_name)
 
     async def get_server_status(self, server_name: str) -> dict[str, Any] | None:
-        """Get server status. Returns status dict or None if not running."""
         async with self._lock:
             if server_name not in self._active_servers:
                 return None
@@ -416,7 +374,6 @@ class MCPProxyManager:
         }
 
     async def get_session_manager(self, server_name: str) -> StreamableHTTPSessionManager | None:
-        """Get the session manager for a running server. Returns None if not running."""
         async with self._lock:
             return self._session_managers.get(server_name)
 

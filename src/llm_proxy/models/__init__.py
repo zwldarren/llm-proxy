@@ -1,8 +1,4 @@
-"""Internal data models for LLM proxy.
-
-This package contains protocol-agnostic data models used throughout
-the proxy for request/response handling.
-"""
+"""Internal protocol-agnostic data models used across the proxy."""
 
 from llm_proxy.models.audio import (
     InternalSpeechRequest,

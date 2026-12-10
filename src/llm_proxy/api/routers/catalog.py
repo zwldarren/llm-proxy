@@ -1,8 +1,7 @@
-"""Public model catalog endpoint.
+"""Public model catalog for the model plaza.
 
-Provides display-oriented model information for the model plaza, accessible to
-any authenticated user (including viewers). Excludes sensitive pricing and
-admin configuration details.
+Display-only fields for any authenticated user (viewers included); pricing and
+admin configuration are not exposed.
 """
 
 from fastapi import APIRouter, Depends, Request
@@ -31,19 +30,15 @@ async def list_model_catalog(
     request: Request,
     session: AsyncSession = get_async_session_dep,
 ) -> list[ModelCatalogEntry]:
-    """List all models with display-oriented metadata for the model plaza.
+    """List models with display-oriented metadata for the model plaza.
 
-    Accessible to any authenticated user (admin or viewer). Returns only the
-    fields needed to present a model in the catalog; pricing and admin-only
-    configuration are not exposed.
-
-    A non-admin user with a per-user model allowlist only sees the models
-    within that allowlist, mirroring the restriction enforced at request time.
+    Any authenticated user sees the catalog. A non-admin with a per-user model
+    allowlist sees only those models, mirroring request-time enforcement.
     """
     repo = get_config_repository(session)
     models = await repo.get_all_models()
 
-    # Resolve the per-user allowlist for non-admin users (None = unrestricted).
+    # ``None`` means unrestricted; only non-admins carry an allowlist.
     allowed_names: set[str] | None = None
     identity = get_request_identity(request)
     if identity.user:

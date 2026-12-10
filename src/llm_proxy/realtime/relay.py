@@ -1,18 +1,13 @@
 """Bidirectional WebSocket relay for the Realtime API.
 
-The relay pumps messages between the client WebSocket and the upstream
-provider WebSocket in both directions, forwarding text and binary frames
-verbatim. It is protocol-agnostic: protocol knowledge (error envelopes,
-usage observation) lives in the router and the usage observer, which hook
-in through callbacks.
+Pumps text and binary frames verbatim both ways and is protocol-agnostic: error
+envelopes and usage observation hook in through callbacks.
 
-Close propagation: when one side closes, the other is closed with the same
-close code — except RFC 6455 reserved codes (1005/1006/1015), which are
-mapped to 1011 since they must never appear in a sent close frame.
-Connection governance mirrors the OpenResponses WebSocket transport: a
-64 MiB per-message cap on client messages (oversized messages are rejected
-with an error event but do not kill the connection) and a 60-minute
-connection age cap.
+Close propagation: the peer is closed with the same code, except RFC 6455
+reserved codes (1005/1006/1015), which become 1011 since they must never appear
+in a sent close frame. Governance mirrors the OpenResponses WebSocket transport:
+64 MiB per message (oversize is rejected without killing the connection) and a
+60-minute age cap.
 """
 
 import asyncio
@@ -41,21 +36,14 @@ logger = get_logger(__name__)
 KIND_TEXT: Literal["text"] = "text"
 KIND_BINARY: Literal["binary"] = "binary"
 
-# Close codes that must never appear in a sent close frame (RFC 6455 §7.4.1
-# reserves them for the local endpoint: 1005/1006/1015). Received codes in
-# this set are mapped to 1011 before being propagated to the peer.
+# Close codes that must never appear in a sent close frame (RFC 6455 §7.4.1).
+# Received codes in this set are mapped to 1011 before propagation.
 _UNSENDABLE_CLOSE_CODES = frozenset({1005, 1006, 1015})
 
 
 @dataclass
 class RealtimeRelayConfig:
-    """Governance limits for a relayed Realtime connection.
-
-    The defaults match the OpenResponses WebSocket transport (see
-    :mod:`llm_proxy.core.ws_common`): a 64 MiB per-message cap on client
-    messages (oversized messages are rejected with an error event but do not
-    kill the connection) and a 60-minute connection age cap.
-    """
+    """Governance limits for one relayed connection (defaults from ws_common)."""
 
     max_connection_seconds: float = WS_MAX_CONNECTION_SECONDS
     max_message_bytes: int = WS_MAX_MESSAGE_BYTES
@@ -105,11 +93,9 @@ class WebsocketsClientAdapter:
         try:
             message = await self._conn.recv()
         except ConnectionClosed as exc:
-            # ``exc.code`` is deprecated in websockets 17; read the received
-            # close frame directly (None when the close frame was not
-            # received, e.g. abnormal closure). Abnormal closures map to
-            # 1011: 1006 is reserved by RFC 6455 and must never be sent in a
-            # close frame.
+            # ``exc.code`` is deprecated in websockets 17, so read the received
+            # close frame directly (None when none arrived). Abnormal closures
+            # map to 1011: 1006 is reserved by RFC 6455 and must never be sent.
             self.close_code = exc.rcvd.code if exc.rcvd is not None else 1011
             return None
         if isinstance(message, str):
@@ -126,21 +112,11 @@ class WebsocketsClientAdapter:
 class RealtimeRelay:
     """Pump messages between the client and upstream WebSockets.
 
-    Args:
-        client: Client-side socket adapter (StarletteWebSocketAdapter)
-        upstream: Upstream socket adapter (WebsocketsClientAdapter)
-        config: Governance limits
-        on_upstream_message: Optional async hook called for every
-            upstream→client message (used for usage observation). Exceptions
-            are logged and swallowed — observation must never break the relay.
-        on_client_message: Optional async hook called for every client→upstream
-            message the relay forwards (used to stamp a turn's start instant,
-            which peak/off-peak pricing keys off). Exceptions are logged and
-            swallowed, like ``on_upstream_message``.
-        on_client_error: Optional async hook called with an error
-            code and message when the relay rejects a client message
-            (oversized) or the connection age cap is hit. The router sends
-            the Realtime error envelope.
+    ``on_upstream_message`` and ``on_client_message`` are observation hooks;
+    their exceptions are logged and swallowed, because observation must never
+    break the relay. ``on_client_error`` receives an error code and message when
+    the relay rejects an oversized client message or hits the age cap, and the
+    router sends the Realtime error envelope.
     """
 
     def __init__(
@@ -192,9 +168,9 @@ class RealtimeRelay:
                 if exc is not None:
                     logger.warning(f"Realtime relay pump failed: {exc}")
         finally:
-            # Final close: a pump that finished because its source closed
-            # already closed the destination; this covers the remaining
-            # cases (expiry, pump failure) with a no-op on closed sockets.
+            # Final close: a pump whose source closed already closed the
+            # destination; this covers expiry and pump failure, and is a no-op on
+            # closed sockets.
             code = self._sendable_close_code(self._client.close_code or self._upstream.close_code)
             await self._safe_close(self._client, code)
             await self._safe_close(self._upstream, code)
@@ -288,10 +264,9 @@ class RealtimeRelay:
     def _sendable_close_code(code: int | None) -> int:
         """Map a received close code to one that may be sent in a close frame.
 
-        RFC 6455 reserves 1005/1006/1015 for the local endpoint and forbids
-        sending them; an abnormal peer drop surfaces as 1006 (ASGI reports it
-        for client disconnects, ``websockets`` yields it when no close frame
-        arrived), which must be translated to 1011 before propagation.
+        RFC 6455 reserves 1005/1006/1015 for the local endpoint; an abnormal peer
+        drop surfaces as 1006 (ASGI for client disconnects, websockets when no
+        close frame arrived) and must become 1011 before propagation.
         """
         if code in _UNSENDABLE_CLOSE_CODES:
             return 1011

@@ -1,10 +1,9 @@
-"""OpenResponses protocol module.
+"""OpenResponses protocol package.
 
-Everything about the OpenResponses protocol lives here: endpoint registration
-(handler.py), request/response conversion (serializer.py, tool_converter.py),
-streaming (streaming*.py), and store=true persistence (store.py). Shared
-Responses-shaped helpers used by other families live in
-``llm_proxy.serialization.responses_toolkit``.
+Endpoint registration (``handler.py``), conversion (``serializer.py``,
+``tool_converter.py``), streaming (``streaming*.py``) and ``store=true``
+persistence (``store.py``). Shared Responses-shaped helpers used by other
+families live in ``llm_proxy.serialization.responses_toolkit``.
 """
 
 from llm_proxy.protocols.openresponses.handler import openresponses_protocol

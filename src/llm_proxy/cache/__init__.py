@@ -1,5 +1,3 @@
-"""Cache module for LLM Proxy."""
-
 from llm_proxy.cache.redis_cache import (
     RedisCache,
     get_redis_cache,

@@ -1,11 +1,8 @@
 """Request classification: the path/method/status → audit-vocabulary mapping.
 
-These functions used to live in ``log_intake``, which meant the observation
-collector could not derive a fact they own (``resource_id`` needs the raw request
-body) without importing the whole intake — and the intake imports the collector.
-They are pure functions of the request, so they live on their own now.
-
-See ADR-0044.
+Pure functions of the request, kept out of ``log_intake`` so the observation
+collector can derive a fact they own (``resource_id`` needs the raw request body)
+without importing the intake, which imports the collector (ADR-0044).
 """
 
 import re
@@ -20,7 +17,6 @@ logger = get_logger(__name__)
 
 
 def get_server_hostname() -> str:
-    """Get the server hostname for audit logs."""
     try:
         return socket.gethostname()
     except Exception:
@@ -32,7 +28,7 @@ _UUID_PATTERN = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}
 _LONG_HEX_PATTERN = re.compile(r"^[0-9a-fA-F]{16,}$")
 _NUMERIC_PATTERN = re.compile(r"^\d{4,}$")
 
-# Known resource path prefixes and their corresponding key in the path
+# Resource path prefixes that end in the resource's own id
 _RESOURCE_PATH_PREFIXES: list[str] = [
     "/api/providers/",
     "/api/models/",
@@ -48,7 +44,6 @@ _RESOURCE_PATH_PREFIXES: list[str] = [
 
 @lru_cache(maxsize=1024)
 def determine_event_type(path: str) -> str:
-    """Determine the audit event type from request path."""
     if path.startswith("/api/"):
         if any(
             p in path for p in ["/providers", "/models", "/settings", "/mcp", "/api-keys", "/team"]
@@ -76,13 +71,11 @@ _ACTION_CATEGORIES: frozendict[str, str] = frozendict(
 
 
 def determine_action_category(method: str) -> str:
-    """Determine action category from HTTP method."""
     return _ACTION_CATEGORIES.get(method, ActionCategory.EXECUTE)
 
 
 @lru_cache(maxsize=1024)
 def determine_resource_type(path: str) -> str | None:
-    """Determine resource type from request path."""
     if "/models" in path:
         return ResourceType.MODEL
     if "/api-keys" in path or "/keys" in path:
@@ -101,11 +94,7 @@ def determine_resource_type(path: str) -> str | None:
 
 
 def determine_resource_id(path: str, request_body: Any) -> str | None:
-    """Extract a resource ID from the path or the request body.
-
-    Priority: known resource path patterns, then UUID / long-hex / numeric path
-    segments, then request-body keys.
-    """
+    """Extract a resource ID, preferring known resource path patterns to body keys."""
     for prefix in _RESOURCE_PATH_PREFIXES:
         if path.startswith(prefix):
             remainder = path[len(prefix) :].rstrip("/")
@@ -134,8 +123,8 @@ def determine_resource_id(path: str, request_body: Any) -> str | None:
 def determine_outcome(status_code: int | None) -> str:
     """Classify the outcome from the status code.
 
-    3xx is SUCCESS (handled, not failed), 4xx is FAILURE (client error) and 5xx
-    is ERROR (server error); a missing status code is an ERROR.
+    3xx is SUCCESS (handled, not failed), 4xx FAILURE (client error), 5xx ERROR;
+    a missing status code is ERROR.
     """
     if status_code is not None:
         if status_code < 400:

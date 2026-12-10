@@ -15,14 +15,6 @@ if TYPE_CHECKING:
 
 @dataclass
 class EmbeddingData:
-    """Single embedding result.
-
-    Attributes:
-        embedding: The embedding vector (list of floats) or base64 encoded string.
-        index: The index of this embedding in the request input list.
-        object: The object type, always "embedding".
-    """
-
     embedding: list[float] | str
     index: int
     object: str = "embedding"
@@ -30,23 +22,6 @@ class EmbeddingData:
 
 @dataclass
 class InternalEmbeddingRequest:
-    """Unified embedding request.
-
-    This is the protocol-agnostic request format for embedding operations.
-    All protocol handlers parse their specific request formats into InternalEmbeddingRequest.
-
-    Attributes:
-        request_type: The type of request - always "embedding".
-            Used by UnifiedProcessor to route to the embedding handler.
-        model: The model to use for embedding (e.g., "text-embedding-3-small").
-        input: The input text(s) to embed. Can be a single string or list of strings.
-        encoding_format: The format for returned embeddings ("float" or "base64").
-        dimensions: The number of dimensions for the embedding output.
-        user: A unique identifier representing the end-user.
-        request_id: Optional request identifier for tracking.
-        extra: Additional provider-specific parameters.
-    """
-
     request_type: str = field(default="embedding", init=False)
     model: str
     input: str | list[str]
@@ -64,19 +39,6 @@ class InternalEmbeddingRequest:
 
 @dataclass
 class InternalEmbeddingResponse:
-    """Unified embedding response.
-
-    This is the protocol-agnostic response format for embedding operations.
-    All provider adapters convert their responses to InternalEmbeddingResponse.
-
-    Attributes:
-        model: The model used for embedding.
-        data: List of embedding results.
-        object: The object type, always "list".
-        usage: Optional token usage information.
-        request_id: Optional request identifier for correlation.
-    """
-
     model: str
     data: list[EmbeddingData]
     object: str = "list"

@@ -1,13 +1,11 @@
 """Role normalization utility.
 
-This is a pure function, not a PipelineStage, because it is applied on-demand
-during retry when a provider returns a role error, not during the initial
-linear pipeline pass.
+A pure function rather than a PipelineStage: it is applied on demand, when a
+provider rejects a role during retry, not during the initial linear pass.
 
-Post-parse mutation contract: the transform diverges the parsed conversation
-from the stashed raw protocol body, so it sets ``native_request_disabled`` to
-keep every raw-reuse path (native passthrough and the wire-compatible fast
-path) from resurrecting the rejected roles on the wire.
+The transform diverges the parsed conversation from the stashed raw protocol
+body, so it sets ``native_request_disabled`` and keeps every raw-reuse path from
+resurrecting the rejected roles on the wire.
 """
 
 from llm_proxy.models import InternalRequest
@@ -41,10 +39,8 @@ def normalize_developer_roles(request: InternalRequest) -> bool:
         transformed = True
 
     if transformed:
-        # The parsed conversation no longer matches ``_raw_protocol_data``:
-        # raw-reuse tiers (native passthrough, wire reuse) would
-        # send the rejected developer roles again and the retry would fail
-        # identically. Force the rebuilt path for the rest of this request.
+        # Raw reuse would re-send the rejected developer roles and fail
+        # identically, so the rest of this request stays on the rebuilt path.
         request.native_request_disabled = True
 
     return transformed

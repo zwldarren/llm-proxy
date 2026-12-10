@@ -1,15 +1,10 @@
 """MiniMax's in-body error channel.
 
-MiniMax's Chat Completions endpoint answers **HTTP 200** and carries the
-failure in the body's ``base_resp`` object — ``{"status_code": N, "status_msg":
-"..."}`` — with ``status_code: 0`` meaning success. The Anthropic-compatible
-Messages endpoint and the Responses endpoint do not have it: they answer with
-a real HTTP status and an ``ErrorResponse`` body.
-
-Without this translation a rate limit, an authentication failure or an
-exhausted balance would reach the client as a successful, empty answer.
-
-The code table is the one MiniMax publishes
+MiniMax's Chat Completions endpoint answers **HTTP 200** and carries the failure in
+``base_resp`` (``{"status_code": N, "status_msg": "..."}``, 0 meaning success);
+its Messages and Responses endpoints answer with a real HTTP status instead.
+Unmapped, a rate limit or an exhausted balance reaches the client as a successful,
+empty answer. The code table is the one MiniMax publishes
 (platform.minimax.io/docs/api-reference/errorcode).
 """
 
@@ -45,8 +40,8 @@ _UNKNOWN_ERROR = (502, "api_error")
 def base_resp_error(body: dict[str, Any]) -> ProviderError | None:
     """Build the error a body carries in ``base_resp``, or None when it is fine.
 
-    A body without ``base_resp`` — every other upstream's shape, and MiniMax's
-    own Messages/Responses wires — is not an error.
+    A body without ``base_resp`` (every other upstream, and MiniMax's own
+    Messages/Responses wires) is not an error.
     """
     base_resp = body.get("base_resp")
     if not isinstance(base_resp, dict):

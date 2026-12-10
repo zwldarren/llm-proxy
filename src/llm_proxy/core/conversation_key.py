@@ -1,61 +1,42 @@
 """Conversation-key derivation shared by routing and provider layers.
 
-Used by smart routing (model continuity), the provider-level
-``session_sticky`` selection strategy, provider request building (an
-upstream ``prompt_cache_key`` derived from client session metadata), and the
-OpenCode adapter's upstream session affinity. The key identifies "the same
-conversation" as best we can: an explicit session id when the client is a
-trusted proxy, otherwise a hash of the first real user message.
-
-This module is also the single definition of which user message identifies a
-conversation: clients such as GitHub Copilot prepend boilerplate
-(``<environment_info>`` / ``<context>``) that is identical across chats, so it
-must not key a conversation on its own.
-
-Two callers want different things from the same idea. Smart routing groups
-request-log rows into conversations for outcome analytics
-(:func:`conversation_key`), while ``session_sticky`` provider selection pins a
-conversation to one provider for cache affinity
-(:func:`sticky_conversation_key`), which prefers the client's own session
-header over any content-derived hash.
+Callers: smart routing (model continuity), ``session_sticky`` provider
+selection, provider request building (an upstream ``prompt_cache_key``), and
+the OpenCode adapter's upstream session affinity. A key is an explicit session
+id when the client is a trusted proxy, otherwise a hash of the first real user
+message. This module also owns the definition of *which* message identifies a
+conversation: clients such as GitHub Copilot prepend ``<environment_info>`` /
+``<context>`` boilerplate that is identical across chats and must not key one.
 """
 
 import hashlib
 from typing import Any
 
-# Content-part types that carry conversational text (OpenAI parts,
-# Anthropic blocks, Responses-API items). Parts with a ``text`` string but a
-# missing/unknown type are accepted too; non-text parts (images, audio,
-# tool calls) contribute nothing so the derived key stays stable across turns.
+# Content-part types that carry conversational text (OpenAI parts, Anthropic
+# blocks, Responses items). A part with a ``text`` string but an unknown type is
+# accepted too; non-text parts contribute nothing, so the key stays stable
+# across turns.
 _TEXT_PART_TYPES = frozenset({"text", "input_text", "output_text"})
 
-# Claude Code's ``metadata.user_id`` embeds the session id after this marker
-# (``user_<id>_account_<account>_session_<session>``).
+# Claude Code embeds the session id in ``metadata.user_id`` after this marker:
+# ``user_<id>_account_<account>_session_<session>``.
 _SESSION_MARKER = "_session_"
 
-# Near-identical user-role boilerplate that clients prepend to a conversation.
 _BOILERPLATE_TAGS = ("environment_info", "context")
 
-# Request-metadata keys that carry a conversation/session id directly. An
-# explicit id is more trustworthy than a derived cache key, so these are read
-# before ``prompt_cache_key``.
+# Request-metadata keys that carry a conversation id directly. An explicit id is
+# more trustworthy than a derived cache key, so these are read first.
 _METADATA_SESSION_KEYS = ("session_id", "conversation_id", "conversation", "thread_id")
 
 
 def session_id_from_client_metadata(metadata: Any) -> str | None:
     """Extract a session identifier from Anthropic-style request metadata.
 
-    Claude Code sends ``metadata.user_id`` in the form
-    ``user_<id>_account_<account>_session_<session>`` where the session is
-    the trailing segment; everything from the first ``_session_`` marker on
-    is the session id (mirrors cc-switch's ``parse_session_from_user_id``).
-    Splitting at the first marker (not the last) keeps the full id even when
-    the session itself contains the marker. An explicit
-    ``metadata.session_id`` field is honoured as a fallback for clients that
-    send it directly.
-
-    Non-dict metadata and empty/whitespace-only values yield None, so callers
-    can treat the result uniformly as "no client-side session known".
+    Claude Code sends ``metadata.user_id`` as
+    ``user_<id>_account_<account>_session_<session>``; splitting at the first
+    ``_session_`` marker keeps the whole session id even when the id contains the
+    marker. An explicit ``metadata.session_id`` is honoured as a fallback. Non-dict
+    metadata and blank values yield None.
     """
     if not isinstance(metadata, dict):
         return None
@@ -75,11 +56,9 @@ def session_id_from_client_metadata(metadata: Any) -> str | None:
 def prompt_cache_key_from_request(request: Any) -> str | None:
     """Resolve the upstream ``prompt_cache_key`` for a request.
 
-    The client's explicit ``params.openai.prompt_cache_key`` wins; otherwise
-    a session id derived from Anthropic client metadata (Claude Code sends
-    ``metadata.user_id = user_..._session_<id>``) keeps conversation-level KV
-    caches warm across turns. Mirrors cc-switch's session → prompt_cache_key
-    derivation. Shared by the Chat Completions request builder and the
+    The client's explicit ``params.openai.prompt_cache_key`` wins; otherwise the
+    session id from Anthropic client metadata keeps conversation-level KV caches
+    warm across turns. Shared by the Chat Completions request builder and the
     Responses provider serializer.
     """
     params = getattr(request, "params", None)
@@ -94,8 +73,8 @@ def prompt_cache_key_from_request(request: Any) -> str | None:
 def _first_metadata_session(metadata: Any) -> str | None:
     """First explicit session id in a metadata mapping.
 
-    The Responses API's ``conversation`` field may also be an object carrying
-    the id instead of the id string itself.
+    The Responses API's ``conversation`` field may carry the id in an object
+    instead of a string.
     """
     if not isinstance(metadata, dict):
         return None
@@ -112,10 +91,9 @@ def session_id_from_request_metadata(request: Any) -> str | None:
     """A session id carried by the request body rather than a header.
 
     Explicit ``session_id`` / ``conversation_id`` / ``conversation`` /
-    ``thread_id`` fields win over the derived ``prompt_cache_key`` and the
-    session embedded in Anthropic ``metadata.user_id``: a client that sends
-    both is naming the conversation explicitly, while a cache key may be
-    minted per request by some clients.
+    ``thread_id`` fields win over the derived ``prompt_cache_key`` and the session
+    embedded in Anthropic ``metadata.user_id``: a client that sends both is naming
+    the conversation explicitly, while a cache key may be minted per request.
     """
     params = getattr(request, "params", None)
     for section_name in ("openai", "anthropic"):
@@ -133,13 +111,11 @@ def session_id_from_request_metadata(request: Any) -> str | None:
 
 
 def _content_text(content: Any) -> str:
-    """Flatten message content to a plain-text form for key derivation.
+    """Flatten message content to plain text for key derivation.
 
-    Accepts plain strings, OpenAI-style content part lists
-    (``[{"type": "text", "text": "..."}, ...]``), Anthropic-style block
-    lists, and Responses-API items. Parts are joined without separators so
-    the text is identical whether a client sends one part or several
-    consecutive text parts with the same total content.
+    Accepts strings, OpenAI content-part lists, Anthropic blocks and Responses
+    items. Parts join without separators, so one part and several consecutive
+    text parts with the same total content hash the same.
     """
     if isinstance(content, str):
         return content
@@ -160,8 +136,8 @@ def _content_text(content: Any) -> str:
 def message_text(message: Any) -> str:
     """The message's textual content, whichever message shape it uses.
 
-    Parsed requests carry :class:`~llm_proxy.models.Message` instances with
-    their ``text_content`` property; routing passes role/content dicts.
+    Parsed requests carry :class:`~llm_proxy.models.Message` instances with their
+    ``text_content`` property; routing passes role/content dicts.
     """
     if isinstance(message, dict):
         return _content_text(message.get("content", "")).strip()
@@ -174,9 +150,9 @@ def message_text(message: Any) -> str:
 def _strip_leading_boilerplate(text: str) -> str:
     """Remove leading ``<environment_info>`` / ``<context>`` blocks.
 
-    A message that carries a preamble *and* the real prompt (Copilot puts
-    both in the same message) yields the prompt; a message that is only
-    boilerplate yields the empty string.
+    A message carrying a preamble *and* the real prompt (Copilot puts both in the
+    same message) yields the prompt; a boilerplate-only message yields the empty
+    string.
     """
     remaining = text.lstrip()
     while remaining:
@@ -228,13 +204,10 @@ def first_text(messages: Any) -> str | None:
 
 
 def conversation_key(session_id: str | None, messages: list[dict]) -> str | None:
-    """Derive a stable key for a conversation to track continuity.
+    """Derive a stable continuity key for a conversation.
 
-    Uses the session_id when available (trusted proxy), otherwise falls back
-    to a hash of the first real user message prefix. Messages whose content
-    flattens to empty text (tool results, images-only payloads) are skipped
-    so the first user message that actually carries text is used. Returns
-    None when neither a session id nor a textual user message is available.
+    The session id when available (trusted proxy), else a hash of the 200-character
+    prefix of the first real user message. Returns None when neither exists.
     """
     if session_id:
         return session_id
@@ -253,30 +226,12 @@ def sticky_conversation_key(
 ) -> str | None:
     """The conversation handle ``session_sticky`` provider selection pins on.
 
-    This is an *affinity* key: it decides which provider keeps serving a
-    conversation so its prompt cache stays warm. It is not the request fact
-    ``session_id`` (ADR-0022, a log-correlation id) and not smart routing's
-    analytics handle; both merely feed into it as lower-priority sources.
-
-    Sources, most truthful first:
-
-    1. ``header_session_id`` — the client's own session header, already
-       validated by :mod:`llm_proxy.providers.session_headers`. This is the
-       same handle the OpenCode lane forwards upstream as
-       ``x-opencode-session`` (ADR-0052), so both layers agree on where a
-       conversation lives. Unlike a message hash it survives compaction,
-       editing of the first message, and clients that resend a rewritten
-       history.
-    2. An explicit request-metadata session id (``session_id`` /
-       ``conversation_id`` / ``conversation`` / ``thread_id``), then the
-       session embedded in Anthropic ``metadata.user_id``, then an explicit
-       ``prompt_cache_key``.
-    3. ``proxy_session_id`` — the correlation id of a trusted proxy peer.
-    4. A hash of the first real user message, for clients that offer nothing
-       else (GitHub Copilot, ad-hoc scripts).
-
-    Returns None when nothing names the conversation; the strategy then picks
-    randomly, exactly as ``random`` would.
+    An affinity key (prompt-cache warmth), not the request fact ``session_id``
+    (ADR-0022). Precedence: the client's own session header (the value the
+    OpenCode lane forwards as ``x-opencode-session``), an explicit
+    request-metadata session id, ``proxy_session_id``, then a hash of the first
+    real user message; the header survives compaction and history rewrites, which
+    a hash does not (ADR-0052, ADR-0054).
     """
     for candidate in (
         header_session_id,

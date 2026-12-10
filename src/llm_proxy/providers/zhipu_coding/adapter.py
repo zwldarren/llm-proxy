@@ -1,17 +1,10 @@
 """智谱 GLM Coding Plan provider adapter (subscription endpoint).
 
-The 智谱 GLM Coding Plan (docs.bigmodel.cn/cn/coding-plan/quick-start)
-serves three wire protocols:
-
-- Chat Completions: ``https://open.bigmodel.cn/api/coding/paas/v4/chat/completions``
-  (translated default)
-- Anthropic Messages: ``https://open.bigmodel.cn/api/anthropic/v1/messages``
-- OpenAI Responses: ``https://open.bigmodel.cn/api/v1/responses``
-
-When the client protocol is Anthropic or OpenResponses, the raw request body
-and SSE stream are forwarded verbatim to the matching native endpoint (see
-llm_proxy.core.conversion, ADR-0002). Pay-as-you-go 智谱 keys should use the
-``zhipu`` provider type instead.
+The Coding Plan serves Chat Completions at
+``https://open.bigmodel.cn/api/coding/paas/v4/chat/completions``, Anthropic Messages
+at ``https://open.bigmodel.cn/api/anthropic/v1/messages`` and Responses at
+``https://open.bigmodel.cn/api/v1/responses``. Anthropic and OpenResponses clients
+forward verbatim (ADR-0002). Pay-as-you-go 智谱 keys use the ``zhipu`` provider type.
 """
 
 from llm_proxy.core.adapter import register_adapter

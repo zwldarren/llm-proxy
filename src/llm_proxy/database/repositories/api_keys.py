@@ -1,5 +1,3 @@
-"""API key repository operations."""
-
 from datetime import UTC, datetime
 
 from sqlalchemy import update
@@ -10,15 +8,12 @@ from llm_proxy.database.repositories.base import BaseRepository
 from llm_proxy.database.tables import ApiKeyRecord
 
 # Sentinel for "argument not provided" in partial updates (PEP 661 builtin).
-# It lets callers distinguish "set the field to None" (allow all) from "leave
-# the field unchanged", which a plain ``None`` default cannot express. The
+# Distinguishes "set the field to None" (allow all) from "leave unchanged"; the
 # name matches the module attribute so pickle round-trips preserve identity.
 _UNSET = sentinel("_UNSET")
 
 
 class ApiKeyRepository(BaseRepository):
-    """Repository for API key management."""
-
     async def create_api_key(
         self,
         name: str,
@@ -32,11 +27,9 @@ class ApiKeyRepository(BaseRepository):
         budget_reset_day: int | None = None,
         rate_limit_rpm: int | None = None,
     ) -> tuple[str, ApiKeyRecord]:
-        """Create a new API key.
-
-        Returns tuple of (plain_text_key, record). The plain_text_key is empty
-        because the router returns the pre-generated key to the caller directly;
-        this return slot is kept only for backwards API compatibility.
+        """Returns ``(plain_text_key, record)``; the key slot is empty because the
+        router returns the pre-generated key to the caller directly (kept only
+        for backwards API compatibility).
         """
         api_key = ApiKeyRecord(
             name=name,
@@ -58,10 +51,10 @@ class ApiKeyRepository(BaseRepository):
     async def set_key_hash(self, name: str, key_hash: str, *, expected_hash: str) -> bool:
         """Replace a legacy hash only while it still has the expected value.
 
-        The plaintext is available only at verification time, so this is the one
-        write that can move a row off the slow bcrypt path. The compare-and-set
-        guard prevents a stale verification from overwriting a concurrently
-        rotated hash; it returns whether the row was updated.
+        The plaintext is available only at verification time, so this is the
+        one write that can move a row off the slow bcrypt path; the
+        compare-and-set guard prevents a stale verification from overwriting a
+        concurrently rotated hash.
         """
         stmt = (
             update(ApiKeyRecord)
@@ -76,13 +69,11 @@ class ApiKeyRepository(BaseRepository):
         return bool(getattr(result, "rowcount", 0))
 
     async def list_api_keys(self) -> list[ApiKeyRecord]:
-        """List all API keys."""
         stmt = select(ApiKeyRecord).order_by(ApiKeyRecord.created_at.desc())
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
 
     async def list_api_keys_by_user(self, user_id: int) -> list[ApiKeyRecord]:
-        """List API keys owned by a specific user."""
         stmt = (
             select(ApiKeyRecord)
             .where(ApiKeyRecord.user_id == user_id)
@@ -92,7 +83,6 @@ class ApiKeyRepository(BaseRepository):
         return list(result.scalars().all())
 
     async def get_api_key_by_name(self, name: str) -> ApiKeyRecord | None:
-        """Get an API key by name."""
         stmt = select(ApiKeyRecord).where(ApiKeyRecord.name == name)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
@@ -103,11 +93,9 @@ class ApiKeyRepository(BaseRepository):
         allowed_models: list[str] | None | sentinel = _UNSET,
         allowed_mcp_servers: list[str] | None | sentinel = _UNSET,
     ) -> bool:
-        """Update the allowed models and/or MCP servers for an API key.
-
-        A field passed as ``None`` means "allow all"; ``[]`` means "deny all";
-        a non-empty list restricts to those entries. Omitting a field (the
-        ``_UNSET`` sentinel) leaves the stored value unchanged.
+        """A field passed as ``None`` means "allow all"; ``[]`` means "deny all";
+        a non-empty list restricts to those entries. ``_UNSET`` leaves the
+        stored value unchanged.
         """
         api_key = await self.get_api_key_by_name(name)
         if not api_key:
@@ -132,18 +120,13 @@ class ApiKeyRepository(BaseRepository):
         budget_reset_day: int | None | sentinel = _UNSET,
         rate_limit_rpm: int | None | sentinel = _UNSET,
     ) -> ApiKeyRecord:
-        """Update an API key's name, restrictions, status, expiry, and/or budget.
+        """Update an API key's name, restrictions, status, expiry and/or budget.
 
         A restriction field passed as ``None`` means "allow all"; ``[]`` means
-        "deny all"; a non-empty list restricts to those entries. ``expires_at``
-        / ``budget_usd`` passed as ``None`` clear the expiry / budget. Omitting
-        a field (the ``_UNSET`` sentinel) leaves the stored value unchanged.
-
-        Clearing ``budget_usd`` also clears the (now meaningless) period and
-        reset day; setting a non-monthly period clears the reset day.
-
-        Raises NotFoundError if the key does not exist.
-        Raises ConflictError if new_name is already taken by another key.
+        "deny all"; a non-empty list restricts. ``expires_at``/``budget_usd``
+        passed as ``None`` clear the expiry/budget; ``_UNSET`` leaves a field
+        unchanged. Clearing ``budget_usd`` also clears the (now meaningless)
+        period and reset day, and a non-monthly period clears the reset day.
         """
         api_key = await self.get_api_key_by_name(current_name)
         if not api_key:
@@ -167,10 +150,9 @@ class ApiKeyRepository(BaseRepository):
             api_key.budget_usd = budget_usd
             if budget_usd is None:
                 # Clearing the budget also clears the (now meaningless) window
-                # configuration and any stale manual reset stamp: without the
-                # latter, re-setting a budget later would count spend from the
-                # old reset point, i.e. the period in which the key was
-                # unlimited.
+                # config and any stale manual reset stamp: without the latter,
+                # re-setting a budget later would count spend from the old reset
+                # point, i.e. the period in which the key was unlimited.
                 api_key.budget_period = None
                 api_key.budget_reset_day = None
                 api_key.budget_reset_at = None
@@ -204,7 +186,6 @@ class ApiKeyRepository(BaseRepository):
         return api_key
 
     async def update_last_used(self, name: str) -> None:
-        """Update the last_used_at timestamp for an API key."""
         api_key = await self.get_api_key_by_name(name)
         if api_key:
             api_key.last_used_at = datetime.now(UTC)
@@ -219,13 +200,7 @@ class ApiKeyRepository(BaseRepository):
         return True
 
     async def delete_api_keys_by_user(self, user_id: int) -> int:
-        """Delete all API keys owned by a specific user.
-
-        Uses a single DELETE query instead of loading keys into memory.
-
-        Returns:
-            Number of deleted keys.
-        """
+        """Delete all API keys owned by ``user_id`` in one DELETE; returns the count."""
         from sqlalchemy import delete
 
         stmt = delete(ApiKeyRecord).where(ApiKeyRecord.user_id == user_id)

@@ -1,8 +1,3 @@
-"""Default routing configuration.
-
-Ported from UncommonRoute with adaptations for llm-proxy.
-"""
-
 from llm_proxy.routing.types import (
     BanditConfig,
     ModeConfig,
@@ -11,10 +6,6 @@ from llm_proxy.routing.types import (
     SelectionWeights,
     Tier,
 )
-
-# ---------------------------------------------------------------------------
-# Virtual model IDs — proxy-facing names for routing modes
-# ---------------------------------------------------------------------------
 
 VIRTUAL_MODEL_IDS: frozendict[RoutingMode, str] = frozendict(
     {
@@ -33,15 +24,6 @@ def routing_mode_from_model(model_id: str) -> RoutingMode | None:
             return mode
     return None
 
-
-# ---------------------------------------------------------------------------
-# Helper: build default tier configs
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Default routing config
-# ---------------------------------------------------------------------------
 
 DEFAULT_CONFIG = RoutingConfig(
     version="5.0",
@@ -113,20 +95,13 @@ DEFAULT_CONFIG = RoutingConfig(
 )
 
 
-# ---------------------------------------------------------------------------
-# Config access helpers
-# ---------------------------------------------------------------------------
-
-
 def _get_mode_config(config: RoutingConfig, mode: RoutingMode) -> ModeConfig:
     return config.modes.get(mode, config.modes.get(RoutingMode.AUTO, ModeConfig()))
 
 
 def get_selection_weights(config: RoutingConfig, mode: RoutingMode) -> SelectionWeights:
-    """Return the selection weights for a routing mode."""
     return _get_mode_config(config, mode).selection
 
 
 def get_bandit_config(config: RoutingConfig, mode: RoutingMode) -> BanditConfig:
-    """Return the bandit config for a routing mode."""
     return _get_mode_config(config, mode).bandit

@@ -1,4 +1,3 @@
-# src/llm_proxy/models/params.py
 """Generation parameters for unified protocol format."""
 
 from dataclasses import dataclass, field
@@ -9,8 +8,6 @@ from llm_proxy.models.types import ResponseFormat, ThinkingConfig
 
 @dataclass
 class CommonParams:
-    """Parameters shared across all providers."""
-
     temperature: float | None = None
     top_p: float | None = None
     max_tokens: int | None = None
@@ -24,8 +21,6 @@ class CommonParams:
 
 @dataclass
 class OpenAISpecificParams:
-    """OpenAI-specific parameters."""
-
     max_completion_tokens: int | None = None
     logprobs: bool | None = None
     top_logprobs: int | None = None
@@ -47,8 +42,6 @@ class OpenAISpecificParams:
 
 @dataclass
 class AnthropicSpecificParams:
-    """Anthropic-specific parameters."""
-
     top_k: int | None = None
     metadata: dict[str, Any] | None = None
     stop_sequences: list[str] | None = None
@@ -63,8 +56,6 @@ class AnthropicSpecificParams:
 
 @dataclass
 class GeminiSpecificParams:
-    """Gemini-specific parameters."""
-
     top_k: int | None = None
     safety_settings: list[dict[str, Any]] | None = None
     generation_config: dict[str, Any] | None = None
@@ -73,23 +64,16 @@ class GeminiSpecificParams:
     cached_content: str | None = None
     response_mime_type: str | None = None
     response_schema: dict[str, Any] | None = None
-    # Official SpeechConfig object for TTS models, e.g.
-    # {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Kore"}}}
+    # Gemini ``SpeechConfig`` for TTS, e.g.
+    # {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Kore"}}}.
     # https://ai.google.dev/api/generate-content#SpeechConfig
     speech_config: dict[str, Any] | None = None
 
 
 @dataclass
 class GenerationParams:
-    """Unified generation parameters.
-
-    Uses composition to organize parameters:
-    - common: Parameters shared across all providers
-    - openai: OpenAI-specific parameters
-    - anthropic: Anthropic-specific parameters
-    - gemini: Gemini-specific parameters
-    - thinking: Unified thinking/reasoning configuration
-    """
+    """Unified generation parameters, composition-backed with flat constructor
+    kwargs for the common fields."""
 
     common: CommonParams = field(default_factory=CommonParams)
     openai: OpenAISpecificParams | None = None

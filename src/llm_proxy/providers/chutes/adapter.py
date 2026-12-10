@@ -1,14 +1,8 @@
 """Chutes provider adapter.
 
-Chutes provides OpenAI-compatible chat completions and model-specific embeddings
-and image generation endpoints. This adapter routes:
-- Chat completions: https://llm.chutes.ai/v1/chat/completions
-- Embeddings (model-specific):
-  - Qwen/Qwen3-Embedding-8B -> https://chutes-qwen-qwen3-embedding-8b.chutes.ai/v1/embeddings
-  - Qwen/Qwen3-Embedding-0.6B -> https://chutes-qwen-qwen3-embedding-0-6b.chutes.ai/v1/embeddings
-- Image generation (model-specific):
-  - z-image-turbo: model_in_url pattern -> https://chutes-z-image-turbo.chutes.ai/generate
-  - Qwen-Image-2512: model_in_body pattern -> https://image.chutes.ai/generate
+Chat completions are OpenAI-compatible; embeddings and image generation hang off
+model-specific hosts (``chutes-<model>.chutes.ai`` for the ``model_in_url``
+pattern, ``image.chutes.ai`` for ``model_in_body``).
 """
 
 # pyright: reportCallIssue=false, reportAttributeAccessIssue=false
@@ -62,14 +56,7 @@ _IMAGE_MODEL_CONFIGS: frozendict[str, frozendict[str, Any]] = frozendict(
 
 @register_adapter("chutes")
 class ChutesAdapter(OpenAICompatibleBase):
-    """Chutes provider adapter extending OpenAIAdapter.
-
-    This adapter handles Chutes-specific features:
-    - Chat completions at https://llm.chutes.ai/v1
-    - Model-specific embedding endpoints
-    - Model name normalization (strips chutes/ and openai/ prefixes)
-    - Base64-encoded embedding response decoding
-    """
+    """Strips the ``chutes/`` and ``openai/`` model-name prefixes before dispatch."""
 
     _DEFAULT_PROVIDER_NAME = "chutes"
 
@@ -88,7 +75,6 @@ class ChutesAdapter(OpenAICompatibleBase):
         return model
 
     def _build_chat_raw(self, request: Any, context: Any) -> dict[str, Any]:
-        """Normalize model name before building the chat body."""
         body = super()._build_chat_raw(request, context)
         if isinstance(body, dict) and "model" in body:
             body["model"] = self._normalize_model_name(body["model"])
@@ -96,7 +82,6 @@ class ChutesAdapter(OpenAICompatibleBase):
 
     def _get_image_model_config(self, model: str) -> Mapping[str, Any]:
         normalized = self._normalize_model_name(model)
-        # Return known config or default to model_in_body pattern
         return _IMAGE_MODEL_CONFIGS.get(normalized, {"url_pattern": "model_in_body"})
 
     def _resolve_image_url(self, model: str, config: Mapping[str, Any]) -> str:
@@ -109,16 +94,13 @@ class ChutesAdapter(OpenAICompatibleBase):
             normalized = self._normalize_model_name(model)
             return f"https://chutes-{normalized}.chutes.ai/generate"
         else:
-            # model_in_body pattern
             return "https://image.chutes.ai/generate"
 
     def _build_chutes_image_request_body(
         self, request: InternalImageRequest, config: Mapping[str, Any]
     ) -> dict[str, Any]:
-        """Build raw chutes image body without extra merge (for testing/legacy).
-
-        The dispatch's _finalize_body handles merging request.extra and
-        applying the configured field policy.
+        """Build the raw image body; the dispatch's ``_finalize_body`` merges
+        ``request.extra`` and applies the configured field policy.
         """
         body: dict[str, Any] = {
             "prompt": request.prompt,
@@ -126,11 +108,9 @@ class ChutesAdapter(OpenAICompatibleBase):
 
         url_pattern = config.get("url_pattern", "model_in_body")
 
-        # Only include model for model_in_body pattern
         if url_pattern == "model_in_body" and request.model:
             body["model"] = self._normalize_model_name(request.model)
 
-        # Convert size to width/height
         if request.size:
             body["width"] = request.size.width
             body["height"] = request.size.height
@@ -138,7 +118,6 @@ class ChutesAdapter(OpenAICompatibleBase):
             body["width"] = 1024
             body["height"] = 1024
 
-        # Apply default params from config
         default_params = config.get("default_params", {})
         for key, value in default_params.items():
             if key not in body:
@@ -147,7 +126,6 @@ class ChutesAdapter(OpenAICompatibleBase):
         return body
 
     def _build_image_raw(self, request: InternalImageRequest) -> dict[str, Any]:
-        """Dispatch hook: build raw chutes image body via config-driven builder."""
         model = request.model or ""
         config = self._get_image_model_config(model)
         return self._build_chutes_image_request_body(request, config)

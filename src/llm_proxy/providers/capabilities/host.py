@@ -1,18 +1,12 @@
 """Structural host contract for the capability mixins.
 
-The mixins in this package (chat/embedding/image/audio) call back into the
-hosting adapter for HTTP transport, retries, endpoint resolution, and body
-finalization. ``CapabilityHost`` declares that contract so the mixins
-type-check without importing :class:`BaseHttpProvider` concretely (which
-would be circular — ``providers/base.py``'s ``__init_subclass__`` inspects
-this package's classes by module name).
-
-Each mixin annotates its methods' ``self`` with a per-mixin ``*Self``
-protocol below: the shared host contract plus the mixin's own hook surface
-(members the mixin defines and calls through ``self``, with defaults a host
-may override). ``BaseHttpProvider`` satisfies ``CapabilityHost``
-structurally — see the conformance check at the bottom, which the type
-checker validates.
+The mixins call back into the hosting adapter for HTTP transport, retries, endpoint
+resolution and body finalization. ``CapabilityHost`` declares that contract so they
+type-check without importing :class:`BaseHttpProvider` concretely (circular:
+``providers/base.py``'s ``__init_subclass__`` inspects this package by module name).
+Each mixin annotates ``self`` with a ``*Self`` protocol: the host contract plus its own
+hook surface. ``BaseHttpProvider`` satisfies ``CapabilityHost`` structurally; see the
+conformance check at the end.
 """
 
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -158,10 +152,8 @@ class RerankSelf(CapabilityHost, Protocol):
 class BatchSelf(CapabilityHost, Protocol):
     """Self-type for ``BatchCapabilityMixin``.
 
-    Batch transport is the host contract plus the mixin's own declaration of
-    which side of the translation seam the adapter sits on. The mixin's shared
-    HTTP helpers are declared here too, because the mixin calls them through
-    ``self`` and a dialect module overrides nothing but their arguments.
+    Host contract plus the mixin's declaration of which side of the translation
+    seam the adapter sits on, and the shared HTTP helpers it calls through ``self``.
     """
 
     BATCH_FORWARDS_CHAT_BODY: ClassVar[bool]
@@ -232,9 +224,8 @@ class BatchSelf(CapabilityHost, Protocol):
 class SystemOneSelf(CapabilityHost, Protocol):
     """Self-type for ``SystemOneCapabilityMixin``.
 
-    ``DecisionsOverSystemOneMixin`` also annotates its ``self`` with this: the
-    decisions direction it adds asks the System One transport for its route and
-    its image channel, and posts through it.
+    ``DecisionsOverSystemOneMixin`` also annotates its ``self`` with this: it asks
+    the System One transport for its route and image channel, and posts through it.
     """
 
     SYSTEMONE_ENDPOINT: str
@@ -257,8 +248,7 @@ class DecisionsSelf(CapabilityHost, Protocol):
     """Self-type for ``DecisionsCapabilityMixin``.
 
     ``SystemOneOverDecisionsMixin`` also annotates its ``self`` with this: the
-    ``systemone`` direction it adds borrows the decisions endpoint and headers
-    rather than declaring its own.
+    ``systemone`` direction borrows the decisions endpoint and headers.
     """
 
     DECISIONS_ENDPOINT: str
@@ -337,8 +327,8 @@ if TYPE_CHECKING:
         """Static conformance check — never called at runtime.
 
         The annotated return type forces the type checker to verify that
-        ``BaseHttpProvider`` structurally satisfies ``CapabilityHost``; a
-        missing or mistyped host member fails ``ty check`` here.
+        ``BaseHttpProvider`` structurally satisfies ``CapabilityHost``; a missing
+        or mistyped member fails ``ty check`` here.
         """
         return provider
 

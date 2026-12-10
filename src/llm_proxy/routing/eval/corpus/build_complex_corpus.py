@@ -1,41 +1,21 @@
-"""Build the multi-scenario complex routing eval corpus (complex-situations-98.jsonl).
+"""Build the complex routing eval corpus (complex-situations-98.jsonl), extending
+``open-source-103.jsonl`` where it is sparse: long multi-hop context, multi-turn
+follow-ups and long tool loops. Labels follow ``TIER_RUBRICS`` (v2): SIMPLE
+means one step, MEDIUM routine bounded work (determinate chains), COMPLEX an
+open plan.
 
-Extends ``open-source-103.jsonl`` where it is deliberately sparse: long multi-hop
-context, multi-turn follow-ups, and long tool loops. Labels follow
-``llm_proxy.routing.judge.TIER_RUBRICS`` (v2 boundary reading):
+Sources (HuggingFace datasets-server): hermes-function-calling-v1 (real multi-
+turn tool dialogs with ``<tool_call>`` calls), openai/mrcr (two-needle verbatim recall over
+hundreds of kB), hotpot_qa ``distractor`` hard pairs, LongBench-v2 (author
+difficulty labels: hard -> COMPLEX, easy -> SIMPLE), multichallenge (adversarial
+multi-turn comprehension), MATH-500 / aimo-validation-aime (competition
+derivations).
 
-- SIMPLE: one step from model knowledge or user-supplied text.
-- MEDIUM: routine, bounded-scope work (determinate chains, bounded tool calls).
-- COMPLEX: open plan (competition-level derivations, multi-hop searches that
-  need a search strategy, long dependent tool loops).
-
-Sources (HuggingFace datasets-server API):
-- NousResearch/hermes-function-calling-v1 (``func_calling`` config) — real
-  multi-turn tool tasks with actual ``<tool_call>`` calls and tool responses.
-- openai/mrcr — two-needle verbatim recall over a synthetic conversation in
-  the hundreds of kilobytes (bounded long-context retrieval).
-- hotpotqa/hotpot_qa (``distractor``, validation split — the "hard" pairs) —
-  bridge questions over ten short paragraphs with distractors (boundary).
-- zai-org/LongBench-v2 — long-context multiple-choice with the source
-  authors' difficulty labels (hard → COMPLEX, easy → SIMPLE).
-- nmayorga7/multichallenge — adversarial multi-turn comprehension
-  (the MultiChallenge axis suite) as the conversation-history subset.
-- HuggingFaceH4/MATH-500 and AI-MO/aimo-validation-aime — competition
-  derivations for the short COMPLEX / boundary rows.
-
-Honesty caveats (inherited, plus two new ones):
-- **One rater.** Labels were authored in one pass against the rubric; no
-  independent review. Read every number with the bootstrap CI.
-- **The MATH/AIME strata are public competition items** — widely crawled
-  training data — so an ensemble trained on anything similar may score
-  artificially well there. The judge sees the ask the same way the ensemble
-  does, so it is the same caveat for both, but do not read short-COMPLEX
-  numbers as representative of novel COMPLEX traffic.
-- **The tool-context rows replay real tool dialogs but the corpus shape only
-  carries user-visible text and the tool results' content** — the rig judge
-  never sees assistant/tool content by design (ADR-0018), so what is actually
-  measured is how the *ask shape* (a chain of dependent calls) reads to a
-  classifier that only sees user turns.
+Honesty caveats: labels are one-rater, one-pass against the rubric (read
+numbers with the bootstrap CI); the MATH/AIME rows are public competition items
+widely present in crawled training data; tool-context rows replay real dialogs
+but only user-visible text survives, so what is measured is how the ask shape
+reads to a classifier that only sees user turns (ADR-0018).
 """
 
 import collections
@@ -63,19 +43,12 @@ def records(name: str) -> list[dict[str, Any]]:
 
 cases: list[dict[str, Any]] = []
 
-# ── tool-context, from Hermes full tool dialogs ──────────────────────────────
-# Each row: source (markers say which fetch file), task texts from the human
-# turn, published tool names, and the row's real tool responses between calls.
-# Given a loop shape with real calls and real results. Labels against the
-# shipped v2 rubric (a determinate chain of steps is medium however long the
-# chain is — ADR-0028):
-#   1 call       → SIMPLE (one bounded step, args from the user text)
-#   2–5 calls    → MEDIUM (a determinate bounded chain; length is not complexity)
-#   ≥6 dependent calls → boundary (the enumerated plan is still readable, but a
-#                  flow this long interleaves enough that an open-plan reading
-#                  gives COMPLEX a defensible claim)
-# No case is authored COMPLEX: the recorded Hermes flows enumerate their calls
-# up front, so the plan is readable in the ask.
+# Hermes full tool dialogs, tool-context subset. Labels against the v2 rubric
+# (a determinate chain is medium however long the chain is, ADR-0028): 1 call
+# -> SIMPLE, 2-5 calls -> MEDIUM, >=6 dependent calls -> boundary (still
+# readable as an enumerated plan, but long enough for an open-plan COMPLEX
+# reading). No case is authored COMPLEX: the recorded Hermes flows enumerate
+# their calls up front, so the plan is readable in the ask.
 hermes = rows("hermes_tool_a") + rows("hermes_tool_b")
 taken: dict[str, int] = collections.Counter()
 
@@ -157,11 +130,10 @@ for record in hermes:
             )
         )
 
-# ── boundary × MEDIUM: MRCR two-needle verbatim recall ───────────────────────────
-# The prompt is a JSON-encoded chat conversation; needles sit in embedded
-# messages. Two needles with an order constraint. The shipped rubric reads a
-# lookup in user-supplied text as SIMPLE and bounded extraction as MEDIUM —
-# genuinely defensible both, so this family sits in boundary.
+# MRCR two-needle verbatim recall, boundary x MEDIUM: the prompt is a
+# JSON-encoded chat conversation with two needles under an order constraint.
+# The rubric reads a lookup in user-supplied text as SIMPLE and bounded
+# extraction as MEDIUM -- defensible both ways, so boundary.
 taken_mrcr = 0
 for record in sorted(rows("mrcr_a"), key=lambda r: r["n_chars"]):
     if taken_mrcr >= 6:
@@ -192,12 +164,9 @@ for record in sorted(rows("mrcr_a"), key=lambda r: r["n_chars"]):
         }
     )
 
-# ── long × COMPLEX / boundary × MEDIUM: HotpotQA hard pairs over supplied
-# paragraphs. distractor validation is the "hard" half of dev: bridge and
-# comparison. Labels: a bridge whose supporting chain runs through 3+ source
-# documents needs a wrongly-named-paragraph-aware plan (which of the ten
-# paragraphs is reachable from the question, which is a distractor) — authored
-# COMPLEX; two-source bridges and bounded comparisons are extraction chains
+# HotpotQA hard pairs over supplied paragraphs. A bridge whose supporting
+# chain runs through 3+ source documents needs a wrongly-named-paragraph-aware
+# plan; two-source bridges and bounded comparisons are extraction chains
 # (MEDIUM, boundary).
 hotpot = rows("hotpot_a") + rows("hotpot_b")
 taken_pair = 0
@@ -230,13 +199,10 @@ for record in hotpot:
             }
         )
 
-# ── long × COMPLEX / long × SIMPLE, from LongBench-v2 ──────────────────────────
-# LongBench-v2 labels each multi-document multiple-choice ask with the source
-# benchmark authors' difficulty (easy/medium/hard). We map their difficulty
-# onto the tier rubric rather than re-rating:  hard → COMPLEX (multi-document
-# reasoning whose reading order must be chosen),  easy → SIMPLE (one-step
-# lookup over a big user-supplied context).  `medium` rows would map to
-# boundary MEDIUM but none surfaced under the size bound.
+# LongBench-v2: map the benchmark authors' difficulty onto the rubric rather
+# than re-rating. hard -> COMPLEX (choosing what to read and in what order is
+# the plan); easy -> SIMPLE (one-step lookup over a big user-supplied context).
+# `medium` rows would map to boundary MEDIUM but none surfaced under the bound.
 taken_hard = 0
 for record in records("lbv2_hard"):
     if taken_hard >= 8:
@@ -285,14 +251,11 @@ for record in records("lbv2_easy"):
         }
     )
 
-# ── followup × COMPLEX/MEDIUM/boundary: MultiChallenge conversations ─────────
-# Adversarial multi-turn comprehension. The target question rides at the end of
-# the recorded conversation, exactly the rig's follow-up shape. By axis:
-#   INFERENCE_MEMORY / SELF_COHERENCE / RELIABLE_VERSION_EDITING with
-#     ≥8 turns → COMPLEX (open plan over reconciled history)
-#   INSTRUCTION_RETENTION, no confusion axis, 5–8 turns → MEDIUM (bounded:
-#     hold one constraint)
-#   short conversations (3–5 turns), bounded axis → boundary
+# MultiChallenge conversations, followup subset: adversarial multi-turn
+# comprehension with the target question riding at the end, the rig's
+# follow-up shape. Confusion-axis histories of >= 8 turns are COMPLEX (open
+# plan over reconciled history); bounded INSTRUCTION_RETENTION of 5-8 turns is
+# MEDIUM; short bounded conversations are boundary.
 multichallenge = rows("multichallenge_a") + rows("multichallenge_b")
 tier_by_axis_long: frozendict[str, str] = frozendict(
     {
@@ -360,10 +323,9 @@ for record in multichallenge:
             }
         )
 
-# ── short × COMPLEX / MEDIUM / boundary: MATH-500 + AIME ─────────────────────
-# Released competition derivations. Per the v2 rubric, what makes COMPLEX is an
-# open plan, not chain length; AIME problems and MATH-500 level 5 are authored
-# COMPLEX here, level 3 MEDIUM, level 4 boundary.
+# MATH-500 + AIME released competition derivations. Per the v2 rubric COMPLEX
+# is an open plan, not chain length: AIME and MATH-500 level 5 are COMPLEX,
+# level 3 MEDIUM, level 4 boundary.
 taken_math: collections.Counter[str] = collections.Counter()
 for record in rows("math500_a"):
     level = record["level"]

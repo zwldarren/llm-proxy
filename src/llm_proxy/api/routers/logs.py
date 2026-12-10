@@ -1,5 +1,3 @@
-"""Request logs API endpoints (admin-only)."""
-
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
@@ -52,16 +50,12 @@ from llm_proxy.services import runtime_services
 
 
 class UserRole(StrEnum):
-    """User role constants."""
-
     ADMIN = "admin"
     VIEWER = "viewer"
 
 
-# Simple in-memory TTL cache for user-to-role mapping.
-# The role rarely changes, so a short-lived cache significantly reduces
-# latency for the logs page auto-refresh.
-# Entries: username -> (role, user_id, is_active, monotonic_ts)
+# In-memory TTL cache for the username -> (role, user_id, is_active, monotonic) map.
+# Roles rarely change, so a short TTL keeps the logs auto-refresh cheap.
 _user_role_cache: dict[str, tuple[str | None, int | None, bool, float]] = {}
 _USER_ROLE_CACHE_TTL = 60  # seconds
 
@@ -69,9 +63,8 @@ _USER_ROLE_CACHE_TTL = 60  # seconds
 def invalidate_user_role_cache(*usernames: str) -> None:
     """Drop cached role entries for the given usernames.
 
-    Must be called after a username rename: the cache is keyed by username,
-    so without invalidation a recycled username could inherit the previous
-    owner's cached role/user_id for up to the TTL.
+    The cache is keyed by username, so a rename without invalidation would let a
+    recycled username inherit the previous owner's cached role and user_id.
     """
     for username in usernames:
         _user_role_cache.pop(username, None)
@@ -80,15 +73,13 @@ def invalidate_user_role_cache(*usernames: str) -> None:
 def clear_user_role_cache() -> None:
     """Drop the entire role cache.
 
-    Used by the config reload listener: a role or activation change made on a
-    peer worker cannot name the affected usernames here, so the whole cache is
-    dropped when this worker adopts the new generation.
+    A config reload from a peer worker cannot name the affected usernames, so the
+    whole cache goes when this worker adopts the new generation.
     """
     _user_role_cache.clear()
 
 
 def _evict_expired_cache_entries() -> None:
-    """Remove expired entries from the user role cache."""
     now = time.monotonic()
     expired = [k for k, v in _user_role_cache.items() if now - v[3] >= _USER_ROLE_CACHE_TTL]
     for k in expired:
@@ -98,12 +89,7 @@ def _evict_expired_cache_entries() -> None:
 async def _get_user_role_cached(
     username: str, session: AsyncSession
 ) -> tuple[str | None, int | None, bool]:
-    """Get user role, user_id and active flag with TTL cache.
-
-    Returns:
-        Tuple of (role, user_id, is_active). role/user_id are None when the
-        user is not found.
-    """
+    """Cached role, user_id and active flag; role/user_id are ``None`` if unknown."""
     now = time.monotonic()
     cached = _user_role_cache.get(username)
     if cached is not None and now - cached[3] < _USER_ROLE_CACHE_TTL:
@@ -144,9 +130,8 @@ async def _get_user_filter(request: Request, session: AsyncSession) -> int | Non
 def _parse_log_type_filter(raw: str | None) -> str | tuple[str, ...] | None:
     """Turn the ``log_type`` query value into the filter the repositories take.
 
-    One name stays a string (the repositories' exact-match path); several —
-    ``endpoint,judge,batch``, which the usage views send so a spend figure spans
-    every row kind that carries cost — become a tuple, which they compile to ``IN``.
+    One name stays a string (the exact-match path); several, for example
+    ``endpoint,judge,batch``, become a tuple that compiles to ``IN``.
     """
     if not raw:
         return None
@@ -157,13 +142,9 @@ def _parse_log_type_filter(raw: str | None) -> str | tuple[str, ...] | None:
 
 
 def _parse_iso_datetime_to_ts(value: str | None, is_end_date: bool = False) -> float | None:
-    """Parse ISO datetime string to Unix timestamp.
+    """Parse an ISO8601 datetime or date-only string to a Unix timestamp.
 
-    Handles both full ISO8601 datetime (e.g., "2026-01-06T10:30:00")
-    and date-only format (e.g., "2026-01-06").
-
-    For date-only format, treats it as start of day.
-    If is_end_date is True for date-only format, uses end of day (23:59:59).
+    Date-only means the start of that UTC day, or its end when ``is_end_date``.
     """
     if not value:
         return None
@@ -243,7 +224,6 @@ async def list_logs(
         status_code_min = status_code_from
         status_code_max = status_code_to
 
-    # Use cursor-based pagination when cursor is provided; otherwise fall back to offset-based.
     if cursor is not None or before_cursor is not None:
         include_count = cursor is None and before_cursor is None
 
@@ -278,7 +258,6 @@ async def list_logs(
             has_more=has_more,
         )
 
-    # Offset-based pagination (default for page-based UIs)
     items, total = await repo.get_logs_for_api(
         page=page,
         page_size=page_size,
@@ -316,7 +295,7 @@ async def get_log_stats(
     end_date: str | None = Query(None),
     log_type: str | None = Query(None, description="Filter by log type (audit, endpoint)"),
 ) -> dict:
-    """Lightweight stats for auto-refresh - returns latest timestamp and total count."""
+    """Latest timestamp and total count, for the auto-refreshing logs view."""
     user_filter = await _get_user_filter(request, session)
     repo = LogRepository(session)
     start_ts = _parse_iso_datetime_to_ts(start_date)
@@ -337,8 +316,8 @@ async def _on_own_session(
 ) -> Any:
     """Run one repository query on a short-lived session of its own.
 
-    Concurrent aggregations cannot share a session: an AsyncSession proxies a
-    single underlying connection and therefore cannot interleave statements.
+    An AsyncSession proxies a single connection, so concurrent aggregations cannot
+    share one.
     """
     async with get_session_factory()() as session:
         return await query(repo_cls(session))
@@ -353,7 +332,7 @@ async def _fetch_usage_from_repo(
     user_id: int | None,
     model: str | None = None,
 ) -> tuple[dict, list[dict], list[dict], list[dict]]:
-    """Fetch usage summary, by_provider, by_model, and daily_usage from a repository.
+    """Fetch the usage summary, by-provider, by-model and daily aggregates.
 
     The four aggregations are independent, so they run concurrently.
     """
@@ -375,11 +354,10 @@ async def _fetch_usage_from_repo(
 
 
 def _usage_summary_is_empty(summary: dict) -> bool:
-    """Whether a usage aggregate contains no cost or token evidence at all.
+    """Whether a usage aggregate carries no cost or token evidence at all.
 
-    ``total_requests`` alone is not enough: on a spend view it is intentionally
-    zero when the window contains only batch or judge rows, which still carry
-    billable cost and tokens.
+    ``total_requests`` alone is not enough: on a spend view it is zero when the
+    window holds only batch or judge rows, which still carry billable cost.
     """
     return (
         all(
@@ -398,11 +376,6 @@ def _usage_summary_is_empty(summary: dict) -> bool:
 
 
 def _token_breakdown(item: dict) -> dict[str, int]:
-    """The cache-token quintet shared by every usage row shape in this module.
-
-    Extracted so the five fields travel as one value instead of being
-    re-listed, field by field, at each response builder.
-    """
     return {
         "input_tokens": safe_int(item.get("input_tokens", 0)),
         "output_tokens": safe_int(item.get("output_tokens", 0)),
@@ -429,14 +402,10 @@ async def get_usage_stats(
     ),
     model: str | None = Query(None, description="Filter by model name"),
 ) -> UsageStatsResponse:
-    """Get aggregated usage statistics including totals, costs, and token usage.
+    """Aggregated usage statistics: totals, costs and token usage.
 
-    Usage data is sourced from the usage_records table, which persists
-    independently from request logs. This ensures usage stats remain
-    available even when logs are deleted or logging is disabled.
-
-    Daily and hourly buckets are UTC: a date-only `start_date`/`end_date` names a
-    UTC day, and the `daily_usage` keys are UTC days whatever the server's zone.
+    Data comes from ``usage_records``, which persists independently of request
+    logs, so the stats survive log deletion or disabled logging. Buckets are UTC.
     """
     user_filter = await _get_user_filter(request, session)
     start_ts = _parse_iso_datetime_to_ts(start_date)
@@ -451,10 +420,8 @@ async def get_usage_stats(
         "model": model,
     }
 
-    # The four usage aggregations and the request_logs count summary are
-    # independent queries. They run concurrently on their own short-lived
-    # sessions (see the helpers above), which roughly quarters the endpoint's
-    # latency; the request-scoped `session` above only resolves the user filter.
+    # The four usage aggregations and the request_logs summary are independent; they
+    # run concurrently on short-lived sessions, which roughly quarters latency.
     (
         (summary_dict, by_provider_dicts, by_model_dicts, daily_usage_dicts),
         log_summary,
@@ -468,23 +435,20 @@ async def get_usage_stats(
         ),
     )
 
-    # request_logs captures every HTTP request (including failures), whereas
-    # usage_records is written asynchronously and may miss error rows when
-    # the background writer drops them. We therefore pull the authoritative
-    # request count and success rate from request_logs and keep the cost /
-    # token metrics from usage_records.
+    # request_logs sees every HTTP request including failures, while usage_records is
+    # written asynchronously and can miss error rows: take counts and success rate
+    # from request_logs, cost and token metrics from usage_records.
 
-    # If request_logs has more rows, trust it for counts and success rate.
+    # Trust request_logs for counts and success rate when it has more rows.
     if safe_int(log_summary.get("total_requests", 0)) >= safe_int(
         summary_dict.get("total_requests", 0)
     ):
         summary_dict["total_requests"] = log_summary["total_requests"]
         summary_dict["success_rate"] = log_summary["success_rate"]
 
-    # Backward compatibility: if usage_records has no cost or token evidence for
-    # the window, fall back to request_logs so historical stats remain visible.
-    # A zero request count alone is not empty: batch/judge spend carries no
-    # request, and request_logs cannot reproduce that cost.
+    # Fall back to request_logs when usage_records holds no cost or token evidence
+    # for the window. A zero request count alone is not empty: batch and judge
+    # spend carries no request, and request_logs cannot reproduce that cost.
     if _usage_summary_is_empty(summary_dict):
         (
             summary_dict,
@@ -567,11 +531,10 @@ async def get_hourly_usage_stats(
     ),
     model: str | None = Query(None, description="Filter by model name"),
 ) -> HourlyUsageResponse:
-    """Get usage statistics bucketed by hour, with cache token breakdown.
+    """Usage statistics bucketed by hour, with the cache token breakdown.
 
-    Powers the token breakdown chart (cache hit / cache miss / output per
-    hour). Buckets inside [start_date, end_date] with no rows are zero-filled
-    so the chart axis is continuous.
+    Powers the token breakdown chart. Buckets inside the range with no rows are
+    zero-filled so the chart axis is continuous.
     """
     user_filter = await _get_user_filter(request, session)
     start_ts = _parse_iso_datetime_to_ts(start_date)
@@ -586,8 +549,7 @@ async def get_hourly_usage_stats(
 
     buckets = await UsageRepository(session).get_hourly_usage(**filters)
 
-    # Backward compatibility: fall back to request_logs when usage_records
-    # has no rows for the query window (mirrors /usage-stats).
+    # Mirror /usage-stats: fall back to request_logs when usage_records has no rows.
     if sum(safe_int(b.get("requests", 0)) for b in buckets) == 0:
         buckets = await LogRepository(session).get_hourly_usage(**filters)
 
@@ -620,20 +582,12 @@ async def verify_audit_integrity(
     start_sequence: int | None = Query(None, description="Starting sequence number"),
     end_sequence: int | None = Query(None, description="Ending sequence number"),
 ) -> dict[str, object]:
-    """Verify integrity of audit log hash chain.
+    """Verify the audit log hash chain.
 
-    This endpoint verifies that all audit logs with sequence numbers
-    have valid hash chains - each log's previous_hash should match the
-    chain hash of the previous entry, and the content_hash should match
-    the actual content of the log.
-
-    Returns:
-        Dictionary with:
-        - valid: True if no integrity violations found
-        - verified_count: Number of logs verified
-        - errors: List of any integrity violations found
+    Each row's ``previous_hash`` must match the previous row's chain hash, and its
+    ``content_hash`` must match its content. Returns ``valid``, ``verified_count``
+    and the violations found.
     """
-    # Get audit logs ordered by sequence
     stmt = (
         select(RequestLog)
         .where(RequestLog.log_type == LogType.AUDIT)
@@ -665,15 +619,11 @@ async def verify_audit_integrity(
             )
             continue
 
-        # Verify hash chain:
-        # - For sequence_number=1, previous_hash should equal "GENESIS"
-        # - For subsequent records, previous_hash should equal the previous log's chain hash
-        # - For ranged queries (start_sequence > 1), skip chain verification for the first row
-        #   since we don't have the previous chain hash in the result set
+        # Sequence 1 chains from "GENESIS". A filtered range starts without the
+        # previous chain hash, so its first row skips the chain check.
         if log.sequence_number == 1:
             expected_previous_hash = "GENESIS"
         elif previous_chain_hash is None:
-            # First row of a filtered range (not starting at 1) - skip chain check
             expected_previous_hash = None
         else:
             expected_previous_hash = previous_chain_hash
@@ -688,7 +638,6 @@ async def verify_audit_integrity(
                 }
             )
 
-        # Verify content hash
         expected_content_hash = compute_content_hash(_build_audit_content_hash_data(log))
 
         if log.content_hash != expected_content_hash:
@@ -699,7 +648,7 @@ async def verify_audit_integrity(
                 }
             )
 
-        # Compute this log's chain hash for the next iteration.
+        # This log's chain hash feeds the next iteration.
         previous_chain_hash = compute_chain_hash(
             log.sequence_number,
             log.content_hash,
@@ -744,24 +693,15 @@ async def delete_old_logs(
 ) -> dict[str, int]:
     """Delete request logs and usage records outside the retention window. Admin-only.
 
-    Both tables share one window (ADR-0016), so the manual answer to the daily
-    sweep prunes them together: deleting only ``request_logs`` left the usage
-    dashboard and ``usage_records`` holding history the operator had just asked
-    to drop. ``usage_records`` is what budgets sum, so a purge also resets the
-    spend those windows report.
-
-    ``delete_all`` is the escape hatch for history written before a settings
-    change (e.g. bodies logged before the switch was turned off): the age filter
-    cannot reach today's rows, and retention cannot reach anything inside the
-    window.
-
-    Restricted to admins so that members cannot destroy their own usage and
-    request evidence (e.g. to dispute billing or cover abuse).
+    Both tables share one window (ADR-0016), so a manual purge prunes them together;
+    since budgets sum ``usage_records``, a purge also resets the spend they report.
+    ``delete_all`` reaches rows the age filter cannot, today's included. Admin-only so
+    members cannot destroy their own usage evidence.
     """
     logging_config = resolve_logging_config(runtime_services(request).config_manager_or_none())
     if delete_all:
-        # No row can carry a timestamp past ``now``, so this cutoff matches
-        # everything while reusing the retention sweep's ``timestamp <`` query.
+        # No row can carry a timestamp past ``now``, so this cutoff matches everything
+        # while reusing the retention sweep's ``timestamp <`` query.
         cutoff = time.time() + 1.0
     else:
         retention_days = (

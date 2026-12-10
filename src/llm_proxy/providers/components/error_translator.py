@@ -9,10 +9,8 @@ from llm_proxy.core.exceptions import ProviderError
 class ErrorTranslator:
     """Translate transport and HTTP errors into ProviderError.
 
-    Consolidates error mapping logic from:
-    - BaseProvider._parse_error_response (provider-specific error body parsing)
-    - BaseProvider._handle_http_error (delegates to ErrorHandler)
-    - Error mapping in _with_retry and _with_retry_generator except blocks
+    Covers provider-specific error body parsing, the ErrorHandler delegation, and
+    the mapping the retry helpers used to inline in their except blocks.
     """
 
     def __init__(

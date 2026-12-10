@@ -26,16 +26,13 @@ DEFAULT_BASE_URL = "https://api.openai.com/v1"
 # Realtime URL overrides (mirrors the adapter convention, e.g. "responses").
 REALTIME_ENDPOINT_KEY = "realtime"
 
-# The Realtime protocol subprotocol. OpenAI's server selects it when offered;
-# openai-compatible servers that do not negotiate subprotocols still accept
-# the connection (the negotiated subprotocol is simply None).
+# The Realtime protocol subprotocol. openai-compatible servers that do not
+# negotiate subprotocols still accept the connection (negotiated value is None).
 REALTIME_SUBPROTOCOL = "realtime"
 
-# Legacy beta header value. Pre-GA Realtime models
-# (gpt-4o-realtime-preview-*, gpt-4o-mini-realtime-preview-*) required it;
-# the official Beta→GA migration guidance says to remove it for GA models
-# (gpt-realtime*), so it is sent only to OpenAI itself and only for legacy
-# preview model names.
+# Legacy beta header. Pre-GA preview models required it; the Beta→GA migration
+# guidance says to drop it for GA models (gpt-realtime*), so it is sent only to
+# OpenAI itself and only for legacy preview model names.
 OPENAI_BETA_HEADER_VALUE = "realtime=v1"
 
 # Handshake budget. Provider timeouts default to 600s which is far too long
@@ -53,21 +50,12 @@ def build_realtime_url(
 ) -> str:
     """Build the upstream Realtime WebSocket URL for a provider selection.
 
-    Resolution order mirrors the adapter convention
-    (``_resolve_endpoint_url``): ``endpoint_base_urls["realtime"]`` first,
-    then the provider ``base_url``, then OpenAI's default. The URL may carry
-    a ``{model}`` placeholder (e.g. Azure-style ``?deployment={model}``),
-    which is substituted with the upstream model name. The scheme is
-    normalized to ``wss://``/``ws://`` and ``/realtime`` is appended unless
-    the path already ends with it. A ``model`` query parameter is appended
-    only when neither ``model`` nor ``deployment`` is already present.
-
-    Args:
-        provider_config: The selected provider configuration
-        provider_model_name: The upstream model name to connect with
-
-    Returns:
-        The upstream WebSocket URL
+    Resolution order mirrors ``_resolve_endpoint_url``:
+    ``endpoint_base_urls["realtime"]``, then ``base_url``, then OpenAI's default.
+    A ``{model}`` placeholder is substituted, the scheme normalized to
+    ``wss://``/``ws://``, ``/realtime`` appended unless already there, and a
+    ``model`` query parameter added only when neither ``model`` nor ``deployment``
+    is present.
     """
     base = (
         provider_config.endpoint_base_urls.get(REALTIME_ENDPOINT_KEY)
@@ -96,12 +84,9 @@ def build_realtime_url(
 
 
 def _is_legacy_preview_model(model_name: str) -> bool:
-    """True for pre-GA Realtime models that still require the beta header.
+    """True for pre-GA Realtime models, the only ones that require the beta header.
 
-    The GA interface (``gpt-realtime``, ``gpt-realtime-2.1``, ...) must not
-    receive ``OpenAI-Beta: realtime=v1`` per the official Beta→GA migration
-    guidance; only legacy preview models (``gpt-4o-realtime-preview-*``,
-    ``gpt-4o-mini-realtime-preview-*``) required it.
+    GA models (``gpt-realtime*``) must not receive ``OpenAI-Beta: realtime=v1``.
     """
     return "realtime-preview" in model_name
 
@@ -114,22 +99,10 @@ def build_upstream_headers(
 ) -> dict[str, str]:
     """Build the upstream WebSocket handshake headers.
 
-    The provider API key is injected as ``Authorization: Bearer``; provider
-    ``custom_headers`` are merged on top (they win on conflicts). The legacy
-    ``OpenAI-Beta: realtime=v1`` header is sent only to OpenAI itself, and
-    only for legacy preview model names (never to GA models or
-    openai-compatible endpoints).
-
-    Args:
-        provider_config: The selected provider configuration
-        model_name: Upstream model name; gates the legacy ``OpenAI-Beta``
-            header (sent only for pre-GA ``*-realtime-preview`` models)
-        safety_identifier: Optional end-user safety identifier forwarded as
-            ``OpenAI-Safety-Identifier`` (official docs recommend passing it
-            on the connection request)
-
-    Returns:
-        Headers for the upstream WebSocket handshake
+    The provider API key is injected as ``Authorization: Bearer`` and provider
+    ``custom_headers`` are merged on top (they win). The legacy
+    ``OpenAI-Beta: realtime=v1`` header goes only to OpenAI itself and only for
+    pre-GA ``*-realtime-preview`` model names, never to GA models.
     """
     headers: dict[str, str] = {
         "Authorization": f"Bearer {provider_config.get_api_key()}",
@@ -155,18 +128,9 @@ async def connect_upstream(
 ) -> ClientConnection:
     """Open the upstream Realtime WebSocket connection.
 
-    Args:
-        url: The upstream WebSocket URL
-        headers: Handshake headers (see :func:`build_upstream_headers`)
-        timeout: Connect (handshake) timeout in seconds
-        subprotocols: Subprotocols to offer; defaults to ``["realtime"]``
-
-    Returns:
-        The connected WebSocket client connection
-
-    Raises:
-        websockets exceptions (InvalidStatus, InvalidHandshake, ...) on
-        connection failure; the caller maps them to a Realtime error event.
+    ``subprotocols`` defaults to ``["realtime"]``. websockets exceptions
+    (``InvalidStatus``, ``InvalidHandshake``) propagate; the caller maps them to
+    a Realtime error event.
     """
     if subprotocols is None:
         subprotocols = [Subprotocol(REALTIME_SUBPROTOCOL)]

@@ -1,5 +1,3 @@
-"""Database connection management."""
-
 import asyncio
 import os
 from collections.abc import AsyncGenerator, AsyncIterator
@@ -33,9 +31,8 @@ _DB_CONNECTION_BUDGET = 80
 def _get_worker_count() -> int:
     """Number of uvicorn worker processes sharing this database.
 
-    Propagated via the LLM_PROXY_WORKER_COUNT env var by ``__main__`` before
-    uvicorn forks workers; defaults to 1 for direct ``uvicorn`` launches and
-    tests. Never below 1.
+    Propagated via the ``LLM_PROXY_WORKER_COUNT`` env var by ``__main__``;
+    defaults to 1 for direct ``uvicorn`` launches and tests, never below 1.
     """
     try:
         return max(1, int(os.environ.get("LLM_PROXY_WORKER_COUNT", "1")))
@@ -47,28 +44,20 @@ def _calculate_writer_pool_size() -> int:
     """Per-worker connection count reserved for the background writers.
 
     Log and usage writers have their own engine so a full batch cannot starve
-    request-path reads. Their pool is part of the same global connection
-    budget; the request pool gets what is left.
+    request-path reads; theirs is part of the same global budget, and the
+    request pool gets what is left.
     """
     budget_per_worker = _DB_CONNECTION_BUDGET // (2 * _get_worker_count())
     return max(1, min(3, budget_per_worker // 2))
 
 
 def _calculate_pool_size() -> int:
-    """Calculate the per-worker database pool size.
+    """Per-worker request-pool size: the smaller of two bounds.
 
-    Two bounds are computed and the smaller one wins:
-
-    * CPU-derived — ``(cpu_cores * 2 + 1) / workers``: scales concurrency
-      with the machine, but because every worker builds its own pool the
-      *total* grows with the CPU count.
-    * Budget-derived — ``_DB_CONNECTION_BUDGET / (2 * workers)`` minus the
-      writer pool (overflow doubles each pool): caps the total connection
-      count regardless of host size, so a many-core host cannot overrun
-      PostgreSQL's ``max_connections``.
-
-    Returns:
-        Recommended per-worker pool size (never below 1).
+    ``(cpu*2 + 1) / workers`` scales with the machine, but every worker builds
+    its own pool so the total grows with CPU count; the budget bound
+    (``_DB_CONNECTION_BUDGET / (2 * workers)`` minus the writer pool, overflow
+    doubles each pool) caps the total under PostgreSQL's ``max_connections``.
     """
     try:
         cpu_count = os.cpu_count() or 4
@@ -134,10 +123,9 @@ def get_engine():
             def set_sqlite_pragma(dbapi_connection, _connection_record):
                 cursor = dbapi_connection.cursor()
                 # Must precede ``journal_mode``: once WAL has initialized the
-                # file, SQLite refuses the change without a full VACUUM, so the
-                # incremental reclaim would never engage on a new database.
-                # It only applies to a file created with it — an existing
-                # database keeps its mode and needs a one-time VACUUM.
+                # file, SQLite refuses the change without a full VACUUM. Only
+                # applies to a file created with it; an existing database
+                # keeps its mode and needs a one-time VACUUM.
                 cursor.execute("PRAGMA auto_vacuum=INCREMENTAL")
                 cursor.execute("PRAGMA journal_mode=WAL")
                 cursor.execute("PRAGMA synchronous=NORMAL")
@@ -150,10 +138,10 @@ def get_engine():
 def get_writer_engine():
     """Engine for the background log/usage writers.
 
-    The writers batch rows asynchronously, but each batch still holds a pool
-    connection while SQLAlchemy builds and sends the INSERT. Sharing the
-    request pool let a busy writer starve request-path reads at saturation.
-    SQLite keeps one engine (its connection is a single file handle anyway).
+    Writers batch rows asynchronously but each batch still holds a pool
+    connection while SQLAlchemy builds and sends the INSERT; sharing the
+    request pool let a busy writer starve request-path reads. SQLite keeps one
+    engine (its connection is a single file handle anyway).
     """
     global _writer_engine
     if is_sqlite():
@@ -167,7 +155,6 @@ def get_writer_engine():
 
 
 def get_session_factory():
-    """Get or create the async session factory."""
     global _async_session_factory
     if _async_session_factory is None:
         _async_session_factory = async_sessionmaker(
@@ -179,7 +166,6 @@ def get_session_factory():
 
 
 def get_writer_session_factory():
-    """Get or create the session factory for background writers."""
     global _writer_session_factory
     if _writer_session_factory is None:
         _writer_session_factory = async_sessionmaker(
@@ -193,7 +179,6 @@ def get_writer_session_factory():
 async def _session_generator(
     factory_getter: Any = get_session_factory,
 ) -> AsyncIterator[AsyncSession]:
-    """Common session generator logic."""
     factory = factory_getter()
     session = factory()
     try:
@@ -209,31 +194,9 @@ async def _session_generator(
 
 
 async def get_async_session() -> AsyncIterator[AsyncSession]:
-    """Get an async database session for FastAPI dependency injection.
-
-    This function is designed to be used with FastAPI's Depends() mechanism.
-    FastAPI handles the generator lifecycle automatically, ensuring proper
-    cleanup even if exceptions occur.
-
-    **When to use**: For FastAPI route handlers and dependencies.
-
-    **When NOT to use**: In background tasks, scheduled jobs, or any code
-    outside the FastAPI request lifecycle. Use get_async_session_context() instead.
-
-    Example::
-
-        from fastapi import Depends
-        from llm_proxy.database import get_async_session
-
-        @router.get("/items")
-        async def get_items(session: AsyncSession = Depends(get_async_session)):
-            # session is automatically managed by FastAPI
-            result = await session.execute(select(Item))
-            return result.scalars().all()
-
-    Yields:
-        AsyncSession: An async SQLAlchemy session that auto-commits on success
-            or rolls back on exception.
+    """Async session for FastAPI ``Depends()``: commits on success, rolls back
+    on exception. For code outside the request lifecycle use
+    ``get_async_session_context()``.
     """
     async for session in _session_generator():
         yield session
@@ -241,9 +204,8 @@ async def get_async_session() -> AsyncIterator[AsyncSession]:
 
 @asynccontextmanager
 async def get_writer_session_context() -> AsyncGenerator[AsyncSession]:
-    """Session context for background writers, with its own connection pool.
-
-    Uses the same commit/rollback/close semantics as the request-path context.
+    """Background-writer session context, same commit/rollback/close semantics
+    as the request-path context.
     """
     async for session in _session_generator(get_writer_session_factory):
         yield session
@@ -251,42 +213,11 @@ async def get_writer_session_context() -> AsyncGenerator[AsyncSession]:
 
 @asynccontextmanager
 async def get_async_session_context() -> AsyncGenerator[AsyncSession]:
-    """Get an async database session as a context manager.
+    """Session context manager for code outside FastAPI's dependency injection.
 
-    This function provides a session for use outside FastAPI's dependency
-    injection system. You MUST use it with `async with` to ensure proper
-    cleanup and connection release.
-
-    **When to use**: For background tasks, scheduled jobs, startup/shutdown
-    events, or any code outside FastAPI route handlers.
-
-    **When NOT to use**: In FastAPI route handlers where Depends() is available.
-    Use get_async_session() with Depends() instead.
-
-    Example::
-
-        from llm_proxy.database import get_async_session_context
-
-        async def background_log_writer():
-            \"\"\"Background task that writes logs to database.\"\"\"
-            async with get_async_session_context() as session:
-                repo = LogRepository(session)
-                await repo.save_log(log_entry)
-                # Session auto-commits on successful exit
-
-        async def startup_initialization():
-            \"\"\"Code that runs during app startup.\"\"\"
-            async with get_async_session_context() as session:
-                repo = ConfigRepository(session)
-                await repo.initialize_defaults()
-
-    Note:
-        Failure to use this as a context manager will leak database connections
-        and may cause connection pool exhaustion. Always use `async with`.
-
-    Yields:
-        AsyncSession: An async SQLAlchemy session that auto-commits on success
-            or rolls back on exception.
+    Must be used with ``async with`` or connections leak and the pool can
+    exhaust. Prefer ``get_async_session()`` with ``Depends()`` in route
+    handlers.
     """
     async for session in _session_generator():
         yield session
@@ -301,13 +232,10 @@ _SQLITE_RECLAIM_PAGES = 50_000
 async def reclaim_sqlite_space(session: AsyncSession) -> None:
     """Hand pages freed by a retention sweep back to the filesystem (SQLite only).
 
-    ``DELETE`` alone never shrinks a SQLite file: the pages stay on the freelist
-    and are only reused by later writes, so a store that grew to tens of GB
-    before retention was tightened keeps its size forever. This runs a bounded
-    ``incremental_vacuum`` (a no-op unless the file was created with
-    ``auto_vacuum=INCREMENTAL``) and truncates the WAL, which is where the freed
-    pages of a large delete accumulate. PostgreSQL needs none of this: its
-    autovacuum reclaims on its own.
+    ``DELETE`` alone never shrinks a SQLite file: the pages stay on the
+    freelist until WAL checkpointing and a bounded ``incremental_vacuum``
+    (a no-op unless the file was created with ``auto_vacuum=INCREMENTAL``)
+    release them. PostgreSQL's autovacuum needs none of this.
     """
     if not is_sqlite():
         return
@@ -318,12 +246,10 @@ async def reclaim_sqlite_space(session: AsyncSession) -> None:
 
 
 def run_migrations() -> None:
-    """Run database migrations synchronously.
+    """Run Alembic migrations synchronously, via ``asyncio.to_thread()``.
 
-    Called via asyncio.to_thread() to avoid blocking the event loop.
-    Alembic's env.py internally uses asyncio.run() for async engine support —
-    this is safe because to_thread() runs in a separate OS thread with no
-    running event loop.
+    Alembic's ``env.py`` uses ``asyncio.run()`` internally, which is safe here
+    because the thread has no running event loop.
     """
     from pathlib import Path
 
@@ -355,19 +281,18 @@ def run_migrations() -> None:
 def _migrations_done_by_launcher() -> bool:
     """True when the launching process already migrated the schema.
 
-    ``__main__`` runs the migrations before ``uvicorn.run()`` starts worker
-    processes; uvicorn spawns those as fresh interpreters (not forks), so
-    without this flag every worker would re-run Alembic concurrently.
+    ``__main__`` runs migrations before ``uvicorn.run()``; uvicorn spawns
+    workers as fresh interpreters (not forks), so without this flag every
+    worker would re-run Alembic concurrently.
     """
     return os.environ.get("LLM_PROXY_MIGRATIONS_DONE") == "1"
 
 
 async def init_db() -> None:
-    """Initialize the database by running Alembic migrations.
+    """Run Alembic migrations; the schema has a single source of truth.
 
-    Migrations are the single source of truth for the database schema.
-    There is no create_all fallback — if migrations fail, startup fails
-    loudly so the problem can be diagnosed and fixed.
+    There is no ``create_all`` fallback: migration failure fails startup
+    loudly so the problem can be diagnosed.
     """
     global _db_initialized, _migrations_run
     if _db_initialized:
@@ -405,7 +330,6 @@ def _restrict_sqlite_permissions() -> None:
 
 
 async def close_db() -> None:
-    """Close the database connection."""
     global _engine, _async_session_factory, _writer_engine, _writer_session_factory, _db_initialized
     if _engine is not None:
         await _engine.dispose()

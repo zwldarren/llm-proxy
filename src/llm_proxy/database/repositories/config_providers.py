@@ -1,5 +1,3 @@
-"""Provider configuration repository operations."""
-
 from typing import Any
 
 from sqlalchemy.orm import selectinload
@@ -24,14 +22,9 @@ def _set_decrypted_key(provider: ProviderRecord, decrypted: str) -> None:
 
 
 class ProviderRepository(BaseRepository):
-    """Repository for provider configuration operations."""
-
     def _prepare_provider_data(self, **kwargs: Any) -> dict[str, Any]:
-        """Prepare provider data for database storage.
-
-        Moves parameter_overrides, endpoint_base_urls, native_web_search,
-        app_attribution into provider_metadata.
-        """
+        """Moves parameter_overrides, endpoint_base_urls, native_web_search and
+        app_attribution into provider_metadata."""
         data = kwargs.copy()
         endpoint_base_urls = data.pop("endpoint_base_urls", {})
         native_web_search = data.pop("native_web_search", None)
@@ -82,10 +75,7 @@ class ProviderRepository(BaseRepository):
         api_key: str,
         **kwargs: Any,
     ) -> ProviderRecord:
-        """Create a new provider configuration.
-
-        The API key is encrypted before storage if encryption is enabled.
-        """
+        """The API key is encrypted before storage if encryption is enabled."""
         data = self._prepare_provider_data(**kwargs)
         encrypted_api_key = encrypt_api_key(api_key)
         provider = ProviderRecord(
@@ -100,12 +90,6 @@ class ProviderRepository(BaseRepository):
         return provider
 
     async def get_provider(self, name: str, decrypt: bool = True) -> ProviderRecord | None:
-        """Get a provider by name.
-
-        Args:
-            name: The provider name to look up.
-            decrypt: If True, decrypt the API key before returning.
-        """
         stmt = (
             select(ProviderRecord)
             .options(selectinload(ProviderRecord.oauth_credential))
@@ -120,12 +104,7 @@ class ProviderRepository(BaseRepository):
     async def get_provider_with_models(
         self, name: str, decrypt: bool = True
     ) -> ProviderRecord | None:
-        """Get a provider with its models loaded via provider mappings.
-
-        Args:
-            name: The provider name to look up.
-            decrypt: If True, decrypt the API key before returning.
-        """
+        """Provider with its models loaded via provider mappings."""
         stmt = (
             select(ProviderRecord)
             .options(
@@ -141,11 +120,6 @@ class ProviderRepository(BaseRepository):
         return provider
 
     async def get_all_providers(self, decrypt: bool = True) -> list[ProviderRecord]:
-        """Get all providers.
-
-        Args:
-            decrypt: If True, decrypt API keys before returning.
-        """
         stmt = (
             select(ProviderRecord)
             .options(selectinload(ProviderRecord.oauth_credential))
@@ -160,18 +134,7 @@ class ProviderRepository(BaseRepository):
     async def get_providers_by_names(
         self, names: list[str], decrypt: bool = True
     ) -> dict[str, ProviderRecord]:
-        """Get multiple providers by name in a single query.
-
-        This is more efficient than calling get_provider() multiple times
-        as it fetches all providers in one database round-trip.
-
-        Args:
-            names: List of provider names to look up.
-            decrypt: If True, decrypt API keys before returning.
-
-        Returns:
-            Dict mapping provider name to ProviderRecord.
-        """
+        """Multiple providers in one database round-trip; returns a name-keyed dict."""
         if not names:
             return {}
 
@@ -193,10 +156,7 @@ class ProviderRepository(BaseRepository):
         name: str,
         **kwargs: Any,
     ) -> ProviderRecord | None:
-        """Update a provider configuration.
-
-        If api_key is provided, it will be encrypted before storage.
-        """
+        """Encrypts ``api_key`` before storage when provided."""
         provider = await self.get_provider(name, decrypt=False)
         if not provider:
             return None
@@ -235,7 +195,6 @@ class ProviderRepository(BaseRepository):
         return provider
 
     async def delete_provider(self, name: str) -> bool:
-        """Delete a provider configuration."""
         provider = await self.get_provider(name)
         if not provider:
             return False

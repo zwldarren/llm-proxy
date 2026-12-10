@@ -1,5 +1,3 @@
-"""Middleware module."""
-
 from llm_proxy.api.middleware.api_key_cache import (
     get_api_key_cache,
     invalidate_api_key_cache,

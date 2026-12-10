@@ -1,5 +1,3 @@
-"""Pydantic schemas for model metadata/capability sync from models.dev API."""
-
 from pydantic import BaseModel, Field, field_validator
 
 from llm_proxy.api.schemas.models import ModelStatus, normalize_model_status
@@ -8,11 +6,9 @@ from llm_proxy.api.schemas.models import ModelStatus, normalize_model_status
 class ModelMetadataOption(BaseModel):
     """models.dev metadata snapshot for one catalog (provider, model) entry.
 
-    Field names mirror the ``ModelRecord`` columns they would be written to.
-    ``None`` means the catalog entry carries no value for the field — diffs
-    never propose clearing a stored value down to ``None`` from missing data.
-
-    The stored-side snapshot uses ``source=""``.
+    ``None`` means the catalog carries no value for the field, so diffs never
+    clear a stored value from missing data. The stored-side snapshot uses
+    ``source=""``.
     """
 
     source: str = Field(..., description="models.dev provider key ('' for stored values)")
@@ -30,14 +26,11 @@ class ModelMetadataOption(BaseModel):
     max_output_tokens: int | None = Field(
         None, description="Maximum output tokens in a single response"
     )
-    # Derived from modalities.input: True/False when modalities are published,
-    # None when the entry carries no modalities information at all.
+    # Derived from ``modalities.input``; ``None`` when the entry publishes none.
     supports_images: bool | None = Field(None, description="Accepts image input (vision)")
 
 
 class SyncMetadataResult(BaseModel):
-    """Result schema for a single model's metadata preview."""
-
     model_name: str = Field(..., description="Model name in proxy")
     old: ModelMetadataOption = Field(..., description="Currently stored metadata values")
     available_sources: list[ModelMetadataOption] = Field(
@@ -50,8 +43,6 @@ class SyncMetadataResult(BaseModel):
 
 
 class SyncMetadataResponse(BaseModel):
-    """Response schema for the metadata sync preview."""
-
     success: bool = Field(..., description="Whether the preview was built successfully")
     total_models: int = Field(..., description="Total number of models checked")
     changed_count: int = Field(..., description="Models with metadata changes")
@@ -66,12 +57,8 @@ class SyncMetadataResponse(BaseModel):
 class MetadataUpdateItem(BaseModel):
     """Explicit metadata update for a single model.
 
-    Only fields explicitly provided are written (a provided ``null`` clears
-    the field); omitted fields are left untouched.
-
-    Note: the consumer must use ``model_dump(exclude_unset=True)`` to honor
-    the partial-update contract; plain attribute access will return ``None``
-    for both omitted and explicitly-null fields.
+    Only fields explicitly provided are written; a provided ``null`` clears the
+    field. The consumer must read with ``model_dump(exclude_unset=True)``.
     """
 
     model_name: str = Field(..., description="Model name in proxy to update")
@@ -99,24 +86,18 @@ class MetadataUpdateItem(BaseModel):
 
 
 class ApplyMetadataRequest(BaseModel):
-    """Request schema for applying reviewed metadata updates."""
-
     updates: list[MetadataUpdateItem] = Field(
         ..., description="Explicit per-model metadata updates to apply"
     )
 
 
 class ApplyMetadataResult(BaseModel):
-    """Result for a single applied metadata update."""
-
     model_name: str = Field(..., description="Model name in proxy")
     applied: bool = Field(..., description="Whether the update was applied")
     message: str = Field(..., description="Status message")
 
 
 class ApplyMetadataResponse(BaseModel):
-    """Response schema for applying metadata updates."""
-
     success: bool = Field(..., description="Whether all updates were applied")
     applied_count: int = Field(..., description="Number of models updated")
     failed_count: int = Field(..., description="Number of models that failed")

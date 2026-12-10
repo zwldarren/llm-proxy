@@ -31,7 +31,7 @@ _STRATEGIES: frozendict[RequestType, type[ProcessingStrategy]] = frozendict(
 
 
 def get_strategy(request_type: RequestType | str) -> ProcessingStrategy | None:
-    """Get the processing strategy for a request type."""
+    """Return a fresh strategy instance, or ``None`` for an unknown request type."""
     try:
         key = RequestType(request_type) if isinstance(request_type, str) else request_type
     except ValueError:

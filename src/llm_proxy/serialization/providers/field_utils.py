@@ -1,58 +1,34 @@
-"""Shared field extraction utilities for provider serializers.
-
-Consolidates the ``_known_*_fields`` / ``_extract_extra_fields`` pattern that was
-duplicated across mixins and serializers into a single place.
-"""
-
 from typing import Any
 
-#: Keys that protocol parsers place in ``InternalRequest.extra`` purely as a
-#: cross-protocol translation channel. They are read *from the request* by the
-#: target provider serializer (the Anthropic serializer folds
-#: ``disable_parallel_tool_use`` into ``tool_choice.disable_parallel_tool_use``)
-#: and have no meaning on any provider's wire API, so they are dropped at the
-#: outbound chokepoint (``BaseHttpProvider._finalize_body``).
-#:
-#: ``disable_parallel_tool_use`` is synthesized by the OpenAI protocol parser
-#: when the client sends ``parallel_tool_calls: false`` (the client's own field
-#: already lives in ``params.openai.parallel_tool_calls``), so dropping the
-#: marker loses nothing for an OpenAI-shaped destination.
-#:
-#: ``parallel_tool_calls`` is NOT internal: the Anthropic protocol parser
-#: synthesizes it as the channel for Anthropic's
-#: ``tool_choice.disable_parallel_tool_use``, a real field of the OpenAI Chat
-#: Completions and Responses APIs.
+#: Keys placed in ``InternalRequest.extra`` only as a cross-protocol translation
+#: channel; dropped at the outbound chokepoint (``BaseHttpProvider._finalize_body``).
+#: The Anthropic serializer folds ``disable_parallel_tool_use`` into ``tool_choice``,
+#: and OpenAI-shaped destinations read the client's ``parallel_tool_calls`` param,
+#: so dropping the marker loses nothing. (``parallel_tool_calls`` itself is NOT
+#: internal: the Anthropic protocol parser synthesizes it as the channel for
+#: Anthropic's ``tool_choice.disable_parallel_tool_use``, a real chat/Responses
+#: field.)
 INTERNAL_EXTRA_KEYS: frozenset[str] = frozenset({"disable_parallel_tool_use"})
 
 
 def extract_extra_fields(data: dict[str, Any], known_fields: set[str]) -> dict[str, Any]:
-    """Return fields from *data* that are not in *known_fields*.
-
-    Fields not explicitly handled by a serializer are candidates for passthrough
-    and are stored in ``InternalRequest.extra``.
-    """
+    """Fields of *data* not in *known_fields*: candidates for ``InternalRequest.extra``."""
     return {k: v for k, v in data.items() if k not in known_fields}
 
 
 def is_int(value: Any) -> bool:
-    """Whether ``value`` is a real int.
-
-    ``bool`` is an ``int`` subclass, so a wire field carrying ``true`` would
-    otherwise be read as the count ``1``. Shared by the provider serializers
-    that read counters off a usage block.
-    """
+    """Whether ``value`` is a real int (``bool`` is an ``int`` subclass and would
+    otherwise read a ``true`` wire field as the count ``1``)."""
     return isinstance(value, int) and not isinstance(value, bool)
 
 
 def as_count(value: Any) -> int | None:
-    """A wire-reported count as an int, or ``None`` when it is not one.
+    """A wire-reported count as an int, or None.
 
-    Cohere declares its ``ApiMeta`` counters as *doubles*
-    (``tokens.input_tokens``, ``billed_units.search_units``), so a JSON body may
-    carry ``192.0`` where every other provider sends ``192``. A whole float is
-    the same count and is accepted; a fractional one is not a token count and is
-    rejected, as is a ``bool`` (an ``int`` subclass that would otherwise read as
-    ``1``).
+    Cohere declares its ``ApiMeta`` counters as doubles (``tokens.input_tokens``,
+    ``billed_units.search_units``), so a body may carry ``192.0``; a whole float
+    is the same count and accepted, while a fractional one or a ``bool`` is not a
+    token count and rejected.
     """
     if isinstance(value, bool):
         return None
@@ -64,16 +40,13 @@ def as_count(value: Any) -> int | None:
 
 
 def reported_cost(usage: Any) -> float | None:
-    """Return the billed cost reported in an OpenRouter-style ``usage`` object.
+    """The billed cost reported in an OpenRouter-style ``usage.cost``.
 
-    OpenRouter prices every endpoint itself and reports the charge in
-    ``usage.cost``; the billing pipeline reads it from
-    ``provider_info["openrouter_cost"]`` in preference to a local estimate.
-    ``bool`` is rejected explicitly: it is an ``int`` subclass, so ``cost:
-    true`` would otherwise be read as a 1.0 USD charge.
-
-    Shared by the OpenRouter adapter's hand-written parse paths and the
-    ``ProviderSerializer`` defaults so both apply the same predicate.
+    The billing pipeline reads it from ``provider_info["openrouter_cost"]`` in
+    preference to a local estimate. ``bool`` is rejected explicitly (an ``int``
+    subclass; ``cost: true`` would otherwise read as a 1.0 USD charge). Shared by
+    the OpenRouter adapter's parse paths and the ``ProviderSerializer`` defaults
+    so both apply the same predicate.
     """
     if not isinstance(usage, dict):
         return None
@@ -86,12 +59,8 @@ def reported_cost(usage: Any) -> float | None:
 def extract_unknown_response_fields(
     response: dict[str, Any], known_fields: set[str]
 ) -> dict[str, Any]:
-    """Return fields from *response* that are not in *known_fields*.
-
-    Unknown fields are preserved in ``InternalResponse.provider_info`` so
-    provider-specific metadata (e.g. OpenRouter *id_provider*, *cost*) is not
-    silently dropped.
-    """
+    """Fields of *response* not in *known_fields*, kept in ``provider_info`` so
+    provider-specific metadata is not silently dropped."""
     if not known_fields:
         return {}
     return {k: v for k, v in response.items() if k not in known_fields}

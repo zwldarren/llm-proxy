@@ -1,35 +1,17 @@
 """Decisions capability mixins.
 
-Three mixins, because the Decisions endpoint and the System One endpoint are two
-envelopes over the same evaluation primitives (:mod:`llm_proxy.models.decisions_bridge`)
-and an adapter speaks exactly one of them natively:
+Decisions and System One are two envelopes over the same evaluation primitives
+(:mod:`llm_proxy.models.decisions_bridge`), and an adapter speaks exactly one of
+them natively. ``DecisionsCapabilityMixin`` serves ``POST /v1/decisions`` through
+the provider serializer. ``DecisionsOverSystemOneMixin`` converts
+``/v1/decisions`` traffic into a System One request served by the adapter's own
+transport, inheriting that path's retries, usage echo and rate-limit capture, then
+converts the answer back. ``SystemOneOverDecisionsMixin`` is the mirror: it serves
+``/v1/systemone`` over a Decisions upstream and requires
+``DecisionsCapabilityMixin``.
 
-``DecisionsCapabilityMixin``
-    The adapter's upstream serves ``POST /v1/decisions`` (the ``openai``
-    adapter). Body building and response parsing go through the provider
-    serializer, like every other capability.
-
-``DecisionsOverSystemOneMixin``
-    The adapter's upstream serves ``POST /v1/systemone`` instead (``typesafe``,
-    ``openrouter``, ``ollama``, ``opencode``). ``/v1/decisions`` traffic is
-    converted into a System One request and served by the adapter's own System
-    One transport — so it inherits that path's retries, usage echo and
-    rate-limit capture — and the answers are converted back, with images routed
-    through the adapter's ``SYSTEMONE_IMAGE_CHANNEL``. A provider whose upstream
-    serves that envelope under a Decisions route (OpenRouter's
-    ``/api/alpha/decisions``) overrides ``_systemone_decisions_url`` there;
-    otherwise the two endpoints share one route.
-
-``SystemOneOverDecisionsMixin``
-    The adapter's upstream serves Decisions while a client asked
-    ``/v1/systemone`` (the ``openai`` adapter). The mirror of the previous one:
-    convert, delegate to ``decisions()``, convert back. Requires
-    ``DecisionsCapabilityMixin`` for ``decisions()``, ``DECISIONS_ENDPOINT``
-    and ``_decisions_headers()``.
-
-An adapter inherits one of the two bridge mixins, never both: each defines
-``decisions()`` (or ``systemone()``) and the last one in the MRO would silently
-win.
+An adapter inherits one bridge mixin, never both: each defines ``decisions()`` or
+``systemone()`` and the last one in the MRO would silently win.
 """
 
 import dataclasses
@@ -62,7 +44,6 @@ class DecisionsCapabilityMixin:
     DECISIONS_ENDPOINT: str = "/decisions"
 
     def _build_decisions_raw(self: DecisionsSelf, request: Any) -> dict[str, Any]:
-        """Build the raw Decisions body via the provider serializer."""
         return self._get_serializer().build_provider_decisions_request(request)
 
     def _decisions_url(self: DecisionsSelf, request: InternalDecisionRequest) -> str:
@@ -96,11 +77,9 @@ class DecisionsCapabilityMixin:
 class DecisionsOverSystemOneMixin:
     """Mixin for adapters whose upstream serves System One, not Decisions.
 
-    Declared a disjoint base (PEP 800): an adapter inherits exactly one of the
-    two bridge mixins, and combining this one with
-    :class:`SystemOneOverDecisionsMixin` would silently shadow ``decisions()``
-    / ``systemone()`` by MRO order. The type checker now rejects that shape
-    instead of leaving it to this docstring.
+    Declared a disjoint base (PEP 800): an adapter inherits exactly one bridge
+    mixin, and combining this one with :class:`SystemOneOverDecisionsMixin` would
+    silently shadow ``decisions()`` / ``systemone()`` by MRO order.
     """
 
     """Serve ``/v1/decisions`` on an adapter that speaks System One.
@@ -130,8 +109,8 @@ class DecisionsOverSystemOneMixin:
 class SystemOneOverDecisionsMixin:
     """Mixin for adapters that serve System One traffic over a Decisions upstream.
 
-    Disjoint with :class:`DecisionsOverSystemOneMixin` for the reason given
-    there: the two bridges define the same methods in opposite directions.
+    Disjoint with :class:`DecisionsOverSystemOneMixin`: the two bridges define the
+    same methods in opposite directions.
     """
 
     """Serve ``/v1/systemone`` on an adapter that speaks Decisions.
@@ -166,7 +145,7 @@ def _hosted_image_urls(value: Any) -> list[str]:
 def _hosted_image_occurrences(value: Any) -> list[str]:
     """Every public HTTP(S) image URL, one entry per reference.
 
-    The budget bounds what the request *retains*, and a URL named twice is
+    The download budget bounds what the request *retains*, and a URL named twice is
     inlined twice, so the caller needs the count as well as the distinct set.
     """
     urls: list[str] = []
@@ -178,8 +157,7 @@ def _hosted_image_occurrences(value: Any) -> list[str]:
         elif isinstance(node, dict):
             if node.get("type") == "input_json":
                 # JSON evidence is text the model reads, not an image part: an
-                # ``input_image``-shaped object inside it is data, not a
-                # reference the proxy resolves or rewrites.
+                # ``input_image``-shaped object inside it is data, not a reference.
                 return
             url = node.get("image_url")
             if (
@@ -216,18 +194,16 @@ async def _inline_hosted_images(
 ) -> InternalDecisionRequest:
     """Download a request's hosted image URLs so the bridge can carry them.
 
-    A Decisions client may point at a public HTTP(S) image and let the upstream
-    fetch it, which is what a native Decisions endpoint does. No System One
-    upstream fetches: OpenRouter documents that remote URLs are not fetched,
-    Ollama takes raw base64 and TypeSafe takes base64 assets. The proxy therefore
-    downloads each image once and inlines it, so the same request keeps its
-    pictures on every provider instead of silently losing them.
+    A native Decisions endpoint fetches a public HTTP(S) image itself; no System One
+    upstream does (OpenRouter documents that remote URLs are not fetched, Ollama
+    takes raw base64, TypeSafe takes base64 assets). The proxy downloads each image
+    once and inlines it, so the request keeps its pictures on every provider instead
+    of silently losing them.
     """
     urls = [*_hosted_image_urls(request.input), *_hosted_image_urls(request.questions)]
     if not urls or host.SYSTEMONE_IMAGE_CHANNEL is None:
-        # Nothing to inline when the upstream documents no image channel: the
-        # images would be dropped a moment later, so neither download them nor
-        # fail the request over one that cannot be carried.
+        # Nothing to inline when the upstream documents no image channel: the images
+        # would be dropped a moment later, so neither download them nor fail over one.
         return request
     client = await host._get_client()
     downloads = RequestDownloads()
@@ -236,8 +212,8 @@ async def _inline_hosted_images(
     replacements: dict[str, str] = {}
     for url, outcome in outcomes.items():
         if isinstance(outcome, BaseException):
-            # The upstreams below cannot fetch, and dropping the image would
-            # answer a question about evidence the model never saw.
+            # These upstreams cannot fetch, and dropping the image would answer a
+            # question about evidence the model never saw.
             raise ValidationError(
                 message=f"Could not download the image at '{url}': {outcome}",
                 code="invalid_request_error",
@@ -252,8 +228,7 @@ async def _inline_hosted_images(
         replacements[url] = outcome[0]
 
     # The budget bounds what the request retains: a URL named twice is inlined
-    # twice, so the extra copies are charged here (``gather`` charged the
-    # download itself).
+    # twice, so the extra copies are charged here (``gather`` charged the download).
     occurrences = Counter(
         [*_hosted_image_occurrences(request.input), *_hosted_image_occurrences(request.questions)]
     )

@@ -1,30 +1,10 @@
 """Terminal finish-reason capture for the request log.
 
-The client's last frame is not the same fact as the upstream's reason for
-ending the turn, and the difference is the whole diagnosis: a turn that stops
-after a preamble, a truncated turn and a filtered turn all look identical in
-the row's token counts. The proxy therefore records the terminal stop reason
-on the row's ``log_metadata``, from whichever tier served the request.
-
-The tiers report the reason differently — and legitimately so:
-
-- **Converted tiers** carry the client-protocol vocabulary, because the
-  transformer already normalized the upstream's reason for the client
-  (``stop`` / ``length`` / ``tool_calls`` on OpenAI, ``end_turn`` /
-  ``max_tokens`` / ``tool_use`` on Anthropic). The transformer is the source.
-- **Native passthrough tiers** forward the upstream's own frames, so the
-  reason is read off the frame that carries it (see
-  :func:`record_native_frame_finish_reason`). No normalization happens twice.
-- **Non-streaming responses** carry it on the response object
-  (``InternalResponse.finish_reason``) or, for the raw-body tiers, inside the
-  upstream body (:func:`record_response_finish_reason`).
-
-``native_finish_reason`` is recorded only when the upstream reports a second,
-provider-specific reason alongside the normalized one — OpenRouter's
-``native_finish_reason`` (a Gemini ``MALFORMED_RESPONSE`` surfaces as a plain
-``stop`` without it), or a Responses ``incomplete_details.reason``
-(``max_output_tokens``). That is the field that separates "the model finished"
-from "the gateway cut it".
+The client's last frame is not the upstream's reason for ending the turn. Each
+tier reports it in its own vocabulary: converted tiers read the transformer,
+native tiers read the wire frame, and non-streaming responses read the response
+or raw body. ``native_finish_reason`` is recorded when the upstream reports a
+second, provider-specific reason alongside the normalized one.
 """
 
 from typing import Any
@@ -41,10 +21,7 @@ def record_response_finish_reason(
     """Record the terminal reason of a non-streaming response.
 
     Reads the parsed response first, then the verbatim upstream body the
-    passthrough tiers keep in ``provider_info`` (those never build parsed
-    blocks, so ``finish_reason`` stays ``None`` there). ``protocol_name`` names
-    the wire that body is written in; without it only the parsed response is
-    read.
+    passthrough tiers keep in ``provider_info``.
     """
     finish_reason = getattr(response, "finish_reason", None)
     provider_info = getattr(response, "provider_info", None) or {}
@@ -107,11 +84,9 @@ def record_native_frame_finish_reason(
 ) -> None:
     """Record a terminal reason observed on a native passthrough frame.
 
-    Guards before parsing, so the verbatim fast path pays a few substring checks
-    rather than a JSON parse per frame: a chat delta carries
-    ``"finish_reason": null`` on *every* chunk, and a Responses delta carries a
-    status the same way. Only a frame that actually carries a value (or a
-    terminal Responses event) is parsed.
+    Guards before parsing so the verbatim fast path pays substring checks rather
+    than a JSON parse per frame: chat deltas carry a null ``finish_reason`` on
+    every chunk, and a Responses delta carries a status the same way.
     """
     if not isinstance(chunk, str):
         return
@@ -146,8 +121,7 @@ def record_native_frame_finish_reason(
         return
 
     if protocol_name == "openresponses":
-        # Terminal events only: every Responses event carries a ``status``, so a
-        # status guard would parse the whole stream to read the last value.
+        # Terminal events only: every Responses event carries a ``status``.
         if not _is_terminal_responses_event(chunk):
             return
         for _event_type, parsed in iter_sse_data_events(chunk):
@@ -170,9 +144,7 @@ def record_native_frame_finish_reason(
 def _carries_value(chunk: str, key: str) -> bool:
     """Whether a frame sets ``key`` to something other than null.
 
-    Chat delta frames carry ``"finish_reason": null`` on every chunk; matching
-    the key alone would parse the whole stream. Both compact and spaced
-    spellings of the null value are rejected.
+    Both compact and spaced spellings of the null value are rejected.
     """
     if f'"{key}"' not in chunk:
         return False

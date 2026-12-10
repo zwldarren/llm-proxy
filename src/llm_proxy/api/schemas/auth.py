@@ -1,6 +1,5 @@
-"""Schemas for the authentication endpoints (``api/routers/auth.py``).
-
-Login, logout, the first-run setup wizard and its status probe.
+"""Schemas for the authentication endpoints (``api/routers/auth.py``): login, logout, the
+first-run setup wizard and its status probe.
 """
 
 from pydantic import BaseModel, Field, field_validator
@@ -10,8 +9,6 @@ from llm_proxy.security.passwords import validate_password_strength
 
 
 class LoginRequest(BaseModel):
-    """Schema for admin login request."""
-
     username: str = Field(
         ...,
         min_length=1,
@@ -22,8 +19,6 @@ class LoginRequest(BaseModel):
 
 
 class LoginResponse(BaseModel):
-    """Schema for admin login response."""
-
     access_token: str | None = Field(default=None, description="JWT access token")
     token_type: str = Field(default="bearer", description="Token type")
     session_api_key: str = Field(default="", description="Session API key for /v1/* access")
@@ -46,8 +41,6 @@ class LoginResponse(BaseModel):
 
 
 class SetupRequest(BaseModel):
-    """Schema for first-run admin account creation."""
-
     username: str = Field(
         ..., min_length=1, max_length=64, description="Username for the admin account"
     )
@@ -72,8 +65,6 @@ class SessionStatusResponse(BaseModel):
 
 
 class SetupStatusResponse(BaseModel):
-    """Schema indicating whether first-run setup is required."""
-
     needs_setup: bool = Field(
         ..., description="True if no admin account exists yet and setup is required"
     )

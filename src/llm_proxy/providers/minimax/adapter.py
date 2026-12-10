@@ -1,23 +1,14 @@
 """MiniMax provider adapter — Chat Completions + native Anthropic/Responses passthrough.
 
-MiniMax serves three wire protocols (platform.minimax.io/docs/api-reference):
-
-- Chat Completions: ``{base_url}/chat/completions`` (translated default)
-- Anthropic Messages: ``https://api.minimax.io/anthropic/v1/messages``
-  (M-series models only: MiniMax-M3/M2.x; also ``/count_tokens``)
-- OpenAI Responses: ``{base_url}/responses`` — stateless (``store: false``)
-
-When the client protocol is Anthropic or OpenResponses, the raw request body
-and SSE stream are forwarded verbatim to the matching native endpoint (see
-llm_proxy.core.conversion, ADR-0002). The Responses URL derives from the
-configured base URL; the Anthropic endpoint lives on a separate root and uses
-the ``ANTHROPIC_MESSAGES_URL`` constant. ``endpoint_base_urls`` overrides win.
-
-MiniMax's ``service_tier`` values are ``standard``/``priority`` (translated from
-OpenAI/Anthropic spellings via ``providers.minimax.wire``), while thinking and
-reasoning parameters pass through unchanged (ADR-0063). The Chat Completions
-endpoint also reports failures in the body (``base_resp``) instead of the
-status line — see ``providers.minimax.errors``.
+MiniMax serves Chat Completions at ``{base_url}/chat/completions``, Anthropic
+Messages (M-series models only, plus ``/count_tokens``) at
+``https://api.minimax.io/anthropic/v1/messages``, and stateless Responses at
+``{base_url}/responses``. Anthropic and OpenResponses clients forward verbatim
+(ADR-0002); the Anthropic root differs from the chat base, hence
+``ANTHROPIC_MESSAGES_URL``. ``service_tier`` uses MiniMax's
+``standard``/``priority`` (see ``providers.minimax.wire``), thinking parameters
+pass through (ADR-0063), and Chat Completions reports failures in the body
+(``base_resp``) rather than the status line (see ``providers.minimax.errors``).
 """
 
 from typing import Any
@@ -28,10 +19,9 @@ from llm_proxy.providers.minimax.errors import base_resp_error
 from llm_proxy.providers.minimax.wire import normalize_service_tier
 from llm_proxy.providers.openai_compatible._native import NativePassthroughChatBase
 
-#: Fields MiniMax's token counter accepts — the counting-relevant part of the
-#: Messages request. The Anthropic beta fields the proxy forwards on the
-#: Messages endpoint (``context_management``, ``compaction``, ``mcp_servers``,
-#: ``speed``) are not part of it and would be rejected.
+#: Fields MiniMax's token counter accepts. The Anthropic beta fields the proxy
+#: forwards on Messages (``context_management``, ``compaction``, ``mcp_servers``,
+#: ``speed``) would be rejected.
 _COUNT_TOKENS_FIELDS = (
     "model",
     "messages",
@@ -59,14 +49,13 @@ class MiniMaxAdapter(NativePassthroughChatBase):
 
     ANTHROPIC_MESSAGES_URL = "https://api.minimax.io/anthropic/v1/messages"
 
-    #: The Anthropic-compatible token counter, which lives next to the
-    #: Messages endpoint (the chat base URL does not serve it).
+    #: The Anthropic-compatible token counter, next to the Messages endpoint that
+    #: the chat base URL does not serve.
     COUNT_TOKENS_URL = "https://api.minimax.io/anthropic/v1/messages/count_tokens"
 
-    #: ``reasoning_split`` is MiniMax's own output switch: with it off, the
-    #: thinking content stays inside ``content`` wrapped in ``<think>`` tags
-    #: instead of moving to ``reasoning_content``. Declared as exempt so it
-    #: survives even when ``unknown_fields_policy`` is set to ``ignore`` or ``error``.
+    #: ``reasoning_split`` is MiniMax's own output switch: with it off, thinking
+    #: stays inside ``content`` wrapped in ``<think>`` tags rather than moving to
+    #: ``reasoning_content``. Exempt so it survives ``unknown_fields_policy``.
     EXEMPT_EXTRA_KEYS = {
         RequestType.CHAT: frozenset({"reasoning_split"}),
     }
@@ -78,7 +67,6 @@ class MiniMaxAdapter(NativePassthroughChatBase):
         return body
 
     def _build_request_body(self, request: Any) -> dict[str, Any]:
-        """Build the chat body and normalize ``service_tier`` for MiniMax."""
         body = super()._build_request_body(request)
         self._apply_anthropic_service_tier(body, request)
         normalize_service_tier(body)
@@ -86,12 +74,11 @@ class MiniMaxAdapter(NativePassthroughChatBase):
 
     @staticmethod
     def _apply_anthropic_service_tier(body: dict[str, Any], request: Any) -> None:
-        """Carry an Anthropic client's service tier onto the chat wire.
+        """Carry an Anthropic client's ``standard_only`` onto the chat wire.
 
-        The chat wire's ``service_tier`` is the OpenAI field, and only an
-        OpenAI client's tier rides into it. An Anthropic client asking for
-        ``standard_only`` means the same thing as MiniMax's ``standard``, so
-        its tier is translated here instead of being dropped.
+        Only an OpenAI client's tier rides into ``service_tier`` otherwise;
+        ``standard_only`` means MiniMax's ``standard``, so it is translated
+        rather than dropped.
         """
         if body.get("service_tier") is not None:
             return
@@ -102,11 +89,8 @@ class MiniMaxAdapter(NativePassthroughChatBase):
             body["service_tier"] = tier
 
     def _check_upstream_body_error(self, body: dict[str, Any]) -> None:
-        """Turn MiniMax's in-body error into a real error.
-
-        The Chat Completions endpoint answers HTTP 200 and carries the failure
-        in ``base_resp``; without this, a rate limit or an authentication
-        failure would reach the client as an empty success.
+        """Chat Completions answers HTTP 200 with the failure in ``base_resp``;
+        without this a rate limit or auth failure would look like an empty success.
         """
         error = base_resp_error(body)
         if error is not None:
@@ -115,14 +99,9 @@ class MiniMaxAdapter(NativePassthroughChatBase):
     async def count_tokens(self, body: dict[str, Any]) -> dict[str, Any]:
         """Forward a token count to MiniMax's Anthropic-compatible endpoint.
 
-        Returns the raw upstream response (``{"input_tokens": N}``) so the
-        protocol endpoint can report the provider's real tokenizer count
-        instead of a local heuristic estimate. Only defined on adapters whose
-        upstream actually implements a count endpoint — callers duck-type on
-        ``hasattr(adapter, "count_tokens")``.
-
-        The body is trimmed to the fields MiniMax's Messages endpoint
-        documents while leaving thinking parameters untouched.
+        Returns the raw upstream ``{"input_tokens": N}`` so the protocol endpoint
+        reports the provider's real tokenizer count; the body is trimmed to the
+        documented fields. Callers duck-type on ``hasattr(adapter, "count_tokens")``.
         """
         payload = {k: v for k, v in body.items() if k in _COUNT_TOKENS_FIELDS}
         url = self._count_tokens_url()
@@ -136,11 +115,8 @@ class MiniMaxAdapter(NativePassthroughChatBase):
         return self.COUNT_TOKENS_URL
 
     async def input_tokens(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Forward an input-token estimate to MiniMax's Responses endpoint.
-
-        MiniMax serves ``POST /v1/responses/input_tokens`` next to its
-        Responses endpoint; the returned ``{"input_tokens": N}`` is the
-        provider's own count, which a local heuristic can only approximate.
+        """MiniMax serves ``POST /v1/responses/input_tokens`` next to Responses;
+        its ``{"input_tokens": N}`` is the provider's own count.
         """
         url = f"{self._responses_url().rstrip('/')}/input_tokens"
         return await self._post_json_with_retry(url, self._build_headers(), body)

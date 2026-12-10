@@ -1,11 +1,7 @@
-"""Server configuration API endpoints.
+"""Server configuration API, generated from the server settings registry.
 
-Every route is generated from the server settings registry
-(``llm_proxy.config.server_settings``): one descriptor per UI-managed
-``server_config`` key declares its path, verbs, request model, write merge
-mode, and response shape, so the handler logic exists once instead of being
-copied per key. Paths, verbs, and payloads are byte-identical to the
-hand-written endpoints this replaces (ADR-0026).
+One descriptor per UI-managed ``server_config`` key declares its path, verbs,
+request model, write merge mode, and response shape (ADR-0026).
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -41,8 +37,6 @@ limiter = get_rate_limiter()
 
 
 class TestEmailRequest(BaseModel):
-    """Recipient of an admin-triggered delivery test."""
-
     to: str = Field(..., max_length=320, description="Address that receives the test message")
 
     _validate_email = field_validator("to")(validate_email)
@@ -53,7 +47,6 @@ def _make_get_handler(setting: ServerSetting):
         request: Request,
         session: AsyncSession = get_async_session_dep,
     ) -> dict:
-        """Return the stored value rendered per the setting's response mode."""
         repo = get_config_repository(session)
         row = await repo.get_server_config(setting.key)
         return build_response(setting, row.value if row else None)
@@ -71,7 +64,6 @@ def _make_put_handler(setting: ServerSetting):
         request: Request,
         session: AsyncSession = get_async_session_dep,
     ) -> dict:
-        """Validate, store per the setting's write mode, reload, then respond."""
         if setting.validate is not None:
             try:
                 setting.validate(config_data)
@@ -95,7 +87,6 @@ def _make_delete_handler(setting: ServerSetting):
         request: Request,
         session: AsyncSession = get_async_session_dep,
     ) -> dict:
-        """Delete the stored row and reload."""
         repo = get_config_repository(session)
         await repo.delete_server_config(setting.key)
         await commit_and_reload(session, request)
@@ -141,13 +132,9 @@ for _setting in SERVER_SETTINGS:
 async def send_console_auth_test_email(payload: TestEmailRequest, request: Request) -> dict:
     """Send one message through the configured email transport.
 
-    Reads the live runtime config, so the test exercises exactly what
-    invitations, email verification and password resets use. The response
-    names the transport that delivered it, which is how an operator finds out
-    whether the Resend block or the SMTP block was selected.
-
-    Sending exercises the stored Resend key or SMTP password, so it takes the
-    same step-up window as the ``PUT`` that stores them.
+    Reads live runtime config, so the test exercises exactly what invitations,
+    verification and password resets use. Step-up is required because sending
+    uses the stored Resend key or SMTP password.
     """
     console_auth = (await get_config_from_state(request)).server_params.console_auth
     transport = console_auth.email_transport()

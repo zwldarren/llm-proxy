@@ -26,8 +26,6 @@ UnsupportedBlockPolicySelection = Literal["default", UnsupportedBlockPolicy]
 
 
 class CircuitBreakerParams(BaseModel):
-    """Circuit breaker configuration for provider fallback protection."""
-
     enabled: bool = Field(
         default=True,
         description="Enable circuit breaker to skip failing providers temporarily",
@@ -45,11 +43,9 @@ class CircuitBreakerParams(BaseModel):
 
 
 class SecurityParams(BaseModel):
-    """Security / rate-limiting parameters (UI-managed, server_config ``security``).
-
-    Hot-reloaded via the config manager: consumers read these from the cached
-    ``ProxyConfig`` on every request, so changes take effect immediately.
-    """
+    """Security / rate-limiting parameters (UI-managed, server_config ``security``);
+    hot-reloaded via the config manager, so consumers reading the cached
+    ``ProxyConfig`` see changes immediately."""
 
     login_lockout_enabled: bool = Field(
         default=False,
@@ -120,21 +116,15 @@ class SecurityParams(BaseModel):
 class KeepaliveParams(BaseModel):
     """Non-streaming response keepalive (heartbeat) parameters.
 
-    CDNs such as Cloudflare (free/pro plans) terminate proxied HTTP requests
-    that produce no bytes for ~100 seconds (error 524). Slow non-streaming
-    LLM requests (e.g. long-reasoning models) can exceed that. When enabled,
-    a non-streaming JSON response that outlasts the grace period is started
-    early and kept alive with RFC 8259-insignificant whitespace heartbeats
-    until the real JSON body is ready. Note: in heartbeat mode the status is
-    committed to 200 early, so errors surfacing afterwards are delivered as
-    a 200 + error JSON body.
-
-    ``interval_seconds`` also drives the SSE comment heartbeats emitted on
-    silent upstream gaps in streaming responses (": keep-alive" frames, which
-    SSE parsers ignore by definition) — the same CDN budget, streaming side.
-    Both behaviors are safe without a CDN, so default-enabled; disable here
-    if a client cannot tolerate them.
-    """
+    CDNs (Cloudflare free/pro) terminate HTTP requests producing no bytes for
+    ~100 seconds (error 524), which long non-streaming requests can exceed.
+    Enabled: a response outlasting the grace period commits a 200 early and pads
+    with RFC 8259-insignificant whitespace until the real body is ready, so
+    errors surfacing afterwards arrive as a 200 + error JSON body.
+    ``interval_seconds`` also drives the ": keep-alive" SSE comment heartbeats
+    emitted on silent upstream gaps (which SSE parsers ignore by definition).
+    Both behaviors are safe without a CDN, so default-enabled; disable here if a
+    client cannot tolerate them."""
 
     enabled: bool = Field(default=True, description="Enable non-streaming keepalive heartbeats")
     grace_seconds: float = Field(
@@ -151,11 +141,9 @@ class KeepaliveParams(BaseModel):
 
 
 class CorsConfig(BaseModel):
-    """Allowed CORS origins (server_config ``cors_origins`` key).
-
-    An empty list disables CORS (same-origin deployment). Origins should be
-    full scheme+host(+port) values, e.g. "https://admin.example.com".
-    """
+    """Allowed CORS origins (server_config ``cors_origins``); an empty list
+    disables CORS (same-origin deployment). Origins are full
+    scheme+host(+port), e.g. "https://admin.example.com"."""
 
     origins: list[str] = Field(
         default_factory=list,
@@ -164,12 +152,9 @@ class CorsConfig(BaseModel):
 
 
 class RequestPolicyConfig(BaseModel):
-    """Global request policy (server_config ``request_policy`` key).
-
-    ``"default"`` is stored verbatim and resolves to "not configured" at
-    runtime, letting each provider apply its own default. Concrete values
-    override every provider.
-    """
+    """Global request policy (server_config ``request_policy``); ``"default"`` is
+    stored verbatim and resolves to "not configured" at runtime, letting each
+    provider apply its own default. Concrete values override every provider."""
 
     unknown_fields_policy: UnknownFieldsPolicySelection = Field(
         default="default",
@@ -194,8 +179,6 @@ class RequestPolicyConfig(BaseModel):
 
 
 class ResilienceConfig(BaseModel):
-    """Global resilience configuration (server_config ``resilience`` key)."""
-
     max_retries: int = Field(
         default=3,
         ge=0,
@@ -218,8 +201,6 @@ class ResilienceConfig(BaseModel):
 
 
 class ServerParams(BaseModel):
-    """Server configuration parameters."""
-
     max_fallback_attempts: int = Field(
         default=10,
         ge=0,

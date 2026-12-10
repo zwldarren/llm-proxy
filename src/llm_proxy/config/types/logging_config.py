@@ -8,45 +8,37 @@ if TYPE_CHECKING:
     from llm_proxy.observability.types import LogType
 
 
-#: Default retention window (days) for request logs, for audit logs that inherit
-#: it, and for usage records. ``0`` keeps rows indefinitely.
-#:
-#: Keep this at or above the longest budget window (monthly budgets aggregate
-#: ``usage_records`` from the 1st of the month, i.e. up to 31 days back):
-#: a shorter window silently under-counts spend and stops enforcing budgets.
+#: Default retention window (days) for request logs, audit logs that inherit
+#: it, and usage records. ``0`` keeps rows indefinitely. Keep at or above the
+#: longest budget window (monthly budgets aggregate ``usage_records`` from the
+#: 1st of the month): a shorter window silently under-counts spend and stops
+#: enforcing budgets.
 DEFAULT_RETENTION_DAYS = 30
 
-#: Default window (days) for the proxy's own copies of batch files and job rows.
-#: Independent of the log window: an uploaded JSONL and its results are far larger
-#: than a log row, and a batch is a one-shot artefact nobody re-reads weeks later.
-#: ``0`` keeps them indefinitely.
+#: Default window (days) for the proxy's own copies of batch files and job rows;
+#: independent of the log window (an uploaded JSONL and its results are far
+#: larger than a log row, and a batch is a one-shot artefact). ``0`` keeps them
+#: indefinitely.
 DEFAULT_BATCH_RETENTION_DAYS = 30
 
-#: Default cap (bytes) on the serialized size of a stored request/response body.
-#: Larger bodies are replaced by a ``{"_truncated": true, "size": N}`` marker so
-#: one oversized payload (a huge context, a base64 image) cannot dominate the
-#: log store. ``0`` disables the cap. Matches ``max_response_body_bytes``, the
-#: existing 1 MiB ceiling on buffered raw SSE.
+#: Default cap (bytes) on the serialized size of a stored request/response body;
+#: larger bodies are replaced by a ``{"_truncated": true, "size": N}`` marker so
+#: one oversized payload cannot dominate the log store. ``0`` disables the cap.
 DEFAULT_MAX_LOGGED_BODY_BYTES = 1024 * 1024
 
 
 class LoggingWireConfig(BaseModel):
     """Wire dialect of :class:`LoggingConfig` for the admin server-settings endpoint.
 
-    Stored rows and API payloads use these field names and types; the runtime
-    model is the truth the proxy runs on. Two fields differ deliberately:
-
-    - ``log_retention_days`` on the wire vs ``retention_days`` at runtime
-      (the wire name predates the UI-managed key).
-    - ``sensitive_keys`` is a comma-separated string on the wire; at runtime
-      it is ``list[str]``, where the built-in base keys are always kept and
-      wire extras are appended.
-
-    ``log_level`` is runtime-only (env-driven, startup-time logging pipeline).
-    Legacy stored rows may carry junk: reads merge them over these defaults
-    without validation and echo the raw dict, so the wire shape is preserved
-    exactly; the tolerant parse happens on the runtime read.
-    """
+    Stored rows and API payloads use these field names; the runtime model is
+    the truth the proxy runs on. Two fields differ deliberately:
+    ``log_retention_days`` here vs ``retention_days`` at runtime (the wire name
+    predates the UI-managed key), and ``sensitive_keys`` is comma-separated
+    here vs ``list[str]`` at runtime (built-in base keys always kept, wire
+    extras appended). ``log_level`` is runtime-only (env-driven startup
+    pipeline). Legacy rows may carry junk: reads merge them over these defaults
+    without validation and echo the raw dict so the wire shape is preserved;
+    the tolerant parse happens on the runtime read."""
 
     log_input_output: bool = Field(
         default=False,

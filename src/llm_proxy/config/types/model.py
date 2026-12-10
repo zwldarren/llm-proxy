@@ -12,9 +12,9 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from llm_proxy.core.exceptions import ValidationError
 from llm_proxy.core.utils import read_field
 
-#: Shared description for the ``supports_systemone`` capability flag. The config
-#: model and both admin schemas declare the same field, so the copy lives here
-#: once instead of drifting across three ``Field(description=...)`` sites.
+#: Shared description for the ``supports_systemone`` capability flag, declared by
+#: the config model and both admin schemas: one copy instead of three drifting
+#: ``Field(description=...)`` sites.
 SUPPORTS_SYSTEMONE_DESCRIPTION = (
     "Whether this model serves evaluation requests — System One "
     "(/v1/systemone) and Decisions (/v1/decisions), which the provider bridges "
@@ -25,25 +25,17 @@ SUPPORTS_SYSTEMONE_DESCRIPTION = (
 
 
 class ProviderSelectionStrategy(StrEnum):
-    """Strategy for picking among same-priority providers of a model.
+    """Strategy for picking among same-priority providers of a model; per-request
+    fallback walks the same ordering skipping providers already tried, and
+    higher-priority groups are always tried first regardless of strategy.
 
-    Strategies only order candidates *within* the highest available priority
-    group; higher-priority groups are always tried first. Per-request fallback
-    walks the same ordering, skipping providers already tried.
-
-    Attributes:
-        RANDOM: Pick uniformly at random — keeps the provider of a conversation
-            rotating, so prompt caches are re-warmed on every turn.
-        SESSION_STICKY: Pin a conversation to one provider (cache affinity):
-            same session keeps hitting the same provider so prompt caches stay
-            warm. Uses Redis when available, rendezvous hashing otherwise.
-        COST_OPTIMIZED: Pick the cheapest provider (per-mapping pricing with
-            model-level fallback). Deterministic, so also cache-friendly.
-        BALANCED: Score = 0.5 * normalized cost + 0.5 * normalized observed
-            latency (in-memory EWMA); picks the best trade-off with a small
-            exploration share so no candidate's samples go stale. Degrades to
-            COST_OPTIMIZED while no latency samples exist.
-    """
+    RANDOM rotates uniformly (prompt caches re-warm every turn); SESSION_STICKY
+    pins a conversation to one provider for cache affinity, via Redis when
+    available and rendezvous hashing otherwise; COST_OPTIMIZED deterministically
+    picks the cheapest mapping (per-mapping pricing, model-level fallback);
+    BALANCED scores 0.5 * normalized cost + 0.5 * normalized observed latency
+    (in-memory EWMA) with a small exploration share, degrading to COST_OPTIMIZED
+    without latency samples."""
 
     RANDOM = "random"
     SESSION_STICKY = "session_sticky"
@@ -52,22 +44,20 @@ class ProviderSelectionStrategy(StrEnum):
 
 
 #: The strategy every deployment starts with and the fallback for a missing or
-#: unparseable ``server_config.provider_selection`` row. Session sticky is the
-#: default because most traffic is multi-turn agent work, where re-warming a
-#: prompt cache on a different provider every turn costs more than the even load
-#: spread ``random`` buys; a request without a usable conversation key degrades
-#: to the random ordering anyway.
+#: unparseable ``server_config.provider_selection`` row. Session sticky wins
+#: because most traffic is multi-turn agent work, where re-warming a prompt
+#: cache on a different provider every turn costs more than the even load
+#: ``random`` buys; requests without a usable conversation key degrade to the
+#: random ordering anyway.
 DEFAULT_PROVIDER_SELECTION_STRATEGY = ProviderSelectionStrategy.SESSION_STICKY
 
 
 class TokenRateOverrides(BaseModel):
     """Per-1M token rates an overlay (tier, time window, service tier) may replace.
 
-    Every dimension is optional: an unset rate inherits the effective base rate
-    of the same dimension, so an overlay only states what it actually changes.
-    Unit-based prices (per image, per minute, per character, per search) are not
-    overlayable — no upstream tiers them.
-    """
+    An unset rate inherits the effective base rate of the same dimension.
+    Unit-based prices (image, minute, character, search) are not overlayable:
+    no upstream tiers them."""
 
     input_cost_per_1m: float | None = Field(
         default=None, ge=0, description="Cost per 1M input tokens in USD"
@@ -105,12 +95,8 @@ class TokenRateOverrides(BaseModel):
 
 
 class PricingTierConfig(TokenRateOverrides):
-    """Context-based pricing tier.
-
-    Applies when a request's input token count reaches ``threshold``. Any rate
-    left unset falls back to the model/provider base rate it overrides, so a
-    tier can change only the input/output price and inherit cache pricing.
-    """
+    """Context-based pricing tier, applying when a request's input token count
+    reaches ``threshold``; unset rates fall back to the base rate they overlap."""
 
     threshold: int = Field(
         ..., ge=0, description="Input token count at which this tier starts applying"
@@ -122,12 +108,8 @@ _TIME_OF_DAY_RE = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
 
 
 def minutes_of_day(value: Any) -> int | None:
-    """Read a ``HH:MM`` wall-clock time as minutes since midnight.
-
-    Returns ``None`` for anything else — a config validator reports the
-    offending value, and the billing path can then ignore a malformed stored
-    window instead of raising mid-request.
-    """
+    """Read a ``HH:MM`` wall-clock time as minutes since midnight; ``None`` for
+    anything else, so the billing path can ignore a malformed stored window."""
     if not isinstance(value, str):
         return None
     match = _TIME_OF_DAY_RE.fullmatch(value)
@@ -137,19 +119,15 @@ def minutes_of_day(value: Any) -> int | None:
 
 
 class PricingTimeWindowConfig(TokenRateOverrides):
-    """A time-of-day price band — peak or off-peak pricing.
+    """A time-of-day price band: peak or off-peak pricing.
 
     Several upstreams price by the wall clock (Volcengine Ark's peak/off-peak
-    rates, DeepSeek's former off-peak discount), which models.dev cannot express:
-    its cost schema has a single tier type, ``context``. A window therefore lives
-    on the model/provider mapping and overlays the token rates of any request
-    that **started** inside it; requests outside every window bill at the base
-    rates, which is how a deployment states "standard rate, discounted overnight".
-
-    ``end <= start`` means the window crosses midnight (``22:00``–``08:00``).
-    ``days`` names the day the window *starts* on, so a Friday 22:00–08:00 window
-    also covers Saturday's small hours.
-    """
+    rates, DeepSeek's former off-peak discount), which models.dev cannot express
+    (its cost schema has a single ``context`` tier type). A window overlays the
+    token rates of any request that started inside it; requests outside every
+    window bill at the base rates. ``end <= start`` crosses midnight and ``days``
+    names the day the window starts on, so a Friday 22:00-08:00 band also covers
+    Saturday's small hours."""
 
     start: str = Field(..., description="Window start, HH:MM in `timezone` (inclusive)")
     end: str = Field(
@@ -239,13 +217,11 @@ def _offset_minutes(moment: datetime, zone: ZoneInfo) -> int:
 def _coexisting_offsets(left_zone: str, right_zone: str) -> frozenset[tuple[int, int]]:
     """The UTC-offset pairs the two zones had at the same instant, over a year.
 
-    Comparing windows across timezones in UTC needs each zone's offset, but a
-    zone with DST has two. Testing every combination would invent pairings that
-    never happen — London 09:00-10:00 and Berlin 09:00-10:00 would collide under a
-    phantom (UTC+1, UTC+1) pairing that no date produces. Sampling the same
-    instants keeps only the offsets that really coexisted, so the check rejects a
-    genuine collision without rejecting disjoint regional bands.
-    """
+    A DST zone has two offsets, and testing every combination invents pairings
+    no date produces (two same-instant bands would collide under a phantom
+    pairing). Sampling the same instants keeps only offsets that really
+    coexisted, so the check rejects a genuine collision without rejecting
+    disjoint regional bands."""
     left, right = ZoneInfo(left_zone), ZoneInfo(right_zone)
     moment = datetime(_OFFSET_REFERENCE_YEAR, 1, 1, tzinfo=UTC)
     end = datetime(_OFFSET_REFERENCE_YEAR + 1, 1, 1, tzinfo=UTC)
@@ -259,11 +235,9 @@ def _coexisting_offsets(left_zone: str, right_zone: str) -> frozenset[tuple[int,
 def _windows_overlap(left: Any, right: Any) -> bool:
     """Whether two windows cover the same real instant (UTC).
 
-    Windows in the same timezone are compared as they are written. Otherwise each
-    span is shifted by its zone's offset into UTC, for every offset pair the two
-    zones actually shared, which is what makes a Sunday 22:00-08:00 band in one
-    zone collide with a Monday 00:00-02:00 band in another when they really do.
-    """
+    Windows in the same timezone are compared as written; otherwise each span
+    is shifted by its zone's offset into UTC, for every offset pair the two
+    zones actually shared."""
     left_zone = _window_timezone(left)
     right_zone = _window_timezone(right)
     offset_pairs = (
@@ -285,13 +259,11 @@ def _windows_overlap(left: Any, right: Any) -> bool:
 def _window_intervals(window: Any) -> list[tuple[int, int]]:
     """Every absolute-minute span ``window`` covers, Monday 00:00 of week 0 = 0.
 
-    A window is anchored on the weekday it *starts* on but may run past
-    midnight, so two windows can collide even when their start-day sets are
-    disjoint: a Sunday 22:00-08:00 band covers Monday 01:00, which a Monday
-    00:00-02:00 band also covers. Enumerating each start day over two
-    consecutive weeks turns that into an ordinary interval overlap and also
-    covers a band that wraps past the week boundary.
-    """
+    A window is anchored on the weekday it starts on but may run past midnight,
+    so two windows can collide even with disjoint start-day sets (a Sunday
+    22:00-08:00 band covers Monday 01:00). Enumerating each start day over two
+    consecutive weeks turns that into an ordinary interval overlap and covers a
+    band wrapping past the week boundary."""
     days = read_field(window, "days")
     start_days = sorted(set(days)) if days else list(range(7))
     return [_window_span(window, anchor) for day in start_days for anchor in (day, day + 7)]
@@ -300,20 +272,15 @@ def _window_intervals(window: Any) -> list[tuple[int, int]]:
 def normalize_pricing_time_windows(windows: Any) -> Any:
     """Validate and order the time windows of one price list.
 
-    Windows are evaluated first-match-wins, so their order is the price list's
-    own (sorted by timezone and start) and an overlap would make billing
-    depend on list order — ambiguous, so it fails loudly. Overlaps are checked
-    in UTC, over the spans each window actually covers: a window that crosses
-    midnight also covers the next weekday's small hours, and two windows in
-    different timezones can cover the same real instant even when their local
-    clocks differ (a Sunday 22:00-08:00 band in one zone and a Monday
-    00:00-02:00 band in another), so comparing only shared start days or shared
-    timezones would miss it.
+    Windows are evaluated first-match-wins, so their order is the list's own
+    (sorted by timezone and start) and an overlap would make billing depend on
+    list order; it fails loudly. Overlaps are checked in UTC over the spans
+    each window actually covers, since a midnight-crossing window also covers
+    the next weekday's small hours and two windows in different timezones can
+    cover the same real instant.
 
-    A falsy value is returned unchanged — ``None`` keeps meaning "clear the
-    field" — and a payload whose fields cannot be read is likewise returned
-    unchanged, for field validation to report the offending path.
-    """
+    A falsy value, or a payload whose fields cannot be read, is returned
+    unchanged so field validation reports the offending path."""
     if not windows:
         return windows
 
@@ -349,11 +316,9 @@ def normalize_pricing_time_windows(windows: Any) -> Any:
 def normalize_service_tier_pricing(tiers: Any) -> Any:
     """Lowercase the service-tier keys so a lookup never misses on case.
 
-    Keys are the mode names a provider publishes (``flex``, ``priority``,
-    ``fast``); the request's ``service_tier`` is matched case-insensitively, so
-    storing one spelling makes that contract hold for every writer — config load,
-    the admin schemas and the models.dev sync alike.
-    """
+    The request's ``service_tier`` is matched case-insensitively, so storing one
+    spelling makes that contract hold for every writer (config load, admin
+    schemas, models.dev sync)."""
     if not tiers:
         return tiers
     if not isinstance(tiers, dict):
@@ -367,18 +332,13 @@ def _tier_threshold(tier: Any) -> int | None:
 
 
 def normalize_pricing_tiers(tiers: Any) -> Any:
-    """Order tier bands ascending by threshold, rejecting duplicate thresholds.
+    """Order tier bands ascending by threshold, rejecting duplicate thresholds
+    (ambiguous, and would make billing order-dependent).
 
-    Duplicate thresholds are ambiguous (which band applies?) and would make
-    billing order-dependent, so they fail loudly. Every boundary that accepts
-    tiers runs this: config load validates models, the admin schemas validate
-    raw payloads, and the pricing-apply schema validates its own tier options,
-    so both shapes are accepted here.
-
-    A falsy value is returned unchanged — ``None`` keeps meaning "clear the
-    field" — and a payload whose thresholds cannot be read is likewise
-    returned unchanged, for field validation to report the offending path.
-    """
+    Every boundary that accepts tiers runs this (config load, admin schemas,
+    pricing-apply schema), so both shapes are accepted. A falsy value, or a
+    payload whose thresholds cannot be read, is returned unchanged so field
+    validation reports the offending path."""
     if not tiers:
         return tiers
 
@@ -398,8 +358,6 @@ def normalize_pricing_tiers(tiers: Any) -> Any:
 
 
 class ModelProviderConfig(BaseModel):
-    """Configuration for a provider associated with a model."""
-
     provider: str = Field(..., description="Provider name")
     priority: int = Field(
         default=0,
@@ -541,8 +499,6 @@ class ModelProviderConfig(BaseModel):
 
 
 class ModelConfig(BaseModel):
-    """Configuration for a single model with multi-provider support."""
-
     providers: list[ModelProviderConfig] = Field(
         ...,
         description="List of providers with priorities for fallback support",

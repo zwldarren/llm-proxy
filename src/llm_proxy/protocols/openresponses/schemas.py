@@ -8,10 +8,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 #: compact endpoint so all three accept the same tier set).
 type ServiceTier = Literal["auto", "default", "flex", "scale", "priority", "fast", "ultrafast"]
 
-# =============================================================================
-# Content Types (Input)
-# =============================================================================
-
 
 class InputTextContent(BaseModel):
     """Text input content."""
@@ -27,9 +23,7 @@ class InputTextContent(BaseModel):
 class InputImageContent(BaseModel):
     """Image input content.
 
-    Per the Responses spec one of ``image_url`` or ``file_id`` is required:
-    the image may be sent inline/as a URL, or referenced by the ID of an
-    uploaded file.
+    Per the Responses spec one of ``image_url`` or ``file_id`` is required.
     """
 
     type: Literal["input_image"] = "input_image"
@@ -81,12 +75,7 @@ class InputAudioContent(BaseModel):
 
 
 class EncryptedContentItem(BaseModel):
-    """Encrypted content item.
-
-    Used inside ``function_call_output.output`` arrays (and reasoning content)
-    to carry opaque, round-trippable encrypted blobs (e.g. Codex reasoning
-    continuity with ``store=false``).
-    """
+    """Opaque encrypted blob inside ``function_call_output.output`` (e.g. Codex reasoning)."""
 
     model_config = ConfigDict(extra="allow")
     type: Literal["encrypted_content"] = "encrypted_content"
@@ -96,11 +85,6 @@ class EncryptedContentItem(BaseModel):
 InputContent = (
     InputTextContent | InputImageContent | InputFileContent | InputVideoContent | InputAudioContent
 )
-
-
-# =============================================================================
-# Content Types (Output)
-# =============================================================================
 
 
 class UrlCitation(BaseModel):
@@ -168,11 +152,6 @@ class ReasoningTextContent(BaseModel):
 
 
 OutputContent = OutputTextContent | RefusalContent
-
-
-# =============================================================================
-# Item Types (Input/Request)
-# =============================================================================
 
 
 class UserMessageItemParam(BaseModel):
@@ -247,12 +226,9 @@ where each element is a typed content item or (permissively) an arbitrary dict.
 class FunctionCallOutputItemParam(BaseModel):
     """Function call output item for request.
 
-    ``output`` may be a plain string (the common case) OR an array of
-    structured content items (``input_text`` / ``input_image`` /
-    ``encrypted_content``). The array form is what Codex sends for tool results
-    packaged as content items; rejecting it caused 422 ``Input should be a
-    valid string`` errors at the /v1/responses endpoint. See OpenAI Responses
-    API ``function_call_output.output`` and Codex ``FunctionCallOutputBody``.
+    ``output`` may be a plain string or an array of content items
+    (``input_text`` / ``input_image`` / ``encrypted_content``); Codex sends the
+    array form for tool results packaged as content items.
     """
 
     type: Literal["function_call_output"] = "function_call_output"
@@ -303,8 +279,8 @@ class LocalShellCallItemParam(BaseModel):
 class CustomToolCallItemParam(BaseModel):
     """Custom (freeform) tool call item.
 
-    Analog of ``function_call`` but carries ``input`` (a JSON string) instead of
-    ``arguments``. Codex uses this for freeform/custom tools such as apply_patch.
+    Like ``function_call`` but carries ``input`` (a JSON string) instead of
+    ``arguments``; Codex uses it for custom tools such as apply_patch.
     """
 
     type: Literal["custom_tool_call"] = "custom_tool_call"
@@ -317,11 +293,7 @@ class CustomToolCallItemParam(BaseModel):
 
 
 class CustomToolCallOutputItemParam(BaseModel):
-    """Custom (freeform) tool call output item.
-
-    ``output`` uses the same wire encoding as ``function_call_output.output``
-    (plain string or array of content items).
-    """
+    """Custom tool call output; ``output`` uses the ``function_call_output`` encoding."""
 
     type: Literal["custom_tool_call_output"] = "custom_tool_call_output"
     id: str | None = Field(None, description="Unique item ID")
@@ -333,12 +305,10 @@ class CustomToolCallOutputItemParam(BaseModel):
 
 
 class LocalShellCallOutputItemParam(BaseModel):
-    """Hosted Responses API local-shell tool output item (Codex native shell tool).
+    """Local-shell tool output item, companion to :class:`LocalShellCallItemParam`.
 
-    Companion to :class:`LocalShellCallItemParam`. ``output`` uses the same
-    wire encoding as ``function_call_output.output`` (plain string or array of
-    content items) — Codex emits it as a JSON string carrying the shell
-    execution result (stdout/stderr/exit_code).
+    Codex sends ``output`` as a JSON string carrying stdout/stderr/exit_code, or as
+    an array of content items.
     """
 
     type: Literal["local_shell_call_output"] = "local_shell_call_output"
@@ -410,10 +380,10 @@ class AdditionalToolsItemParam(BaseModel):
 
 
 class CompactionItemParam(BaseModel):
-    """Context compaction summary item. Carries encrypted reasoning content.
+    """Context compaction summary item carrying encrypted reasoning content.
 
-    Codex serializes this with ``type: "compaction"`` and accepts
-    ``"compaction_summary"`` as a deserialization alias.
+    Codex serializes ``type: "compaction"`` and accepts ``"compaction_summary"`` as
+    a deserialization alias.
     """
 
     type: Literal["compaction", "compaction_summary"] = "compaction"
@@ -460,17 +430,11 @@ ItemParam = (
     | CompactionItemParam
     | CompactionTriggerItemParam
     | ContextCompactionItemParam
-    # Forward-compatible catch-all: accept unknown/future item types as raw
-    # dicts so the proxy never 422s on a valid Codex item it doesn't model yet
-    # (mirrors Codex's own #[serde(other)] Other variant). Unknown items are
-    # skipped by the parser.
+    # Forward-compatible catch-all: accept unknown or future item types as raw
+    # dicts so the proxy never 422s on a valid Codex item it does not model yet
+    # (Codex's own ``#[serde(other)]`` variant). The parser skips them.
     | dict[str, Any]
 )
-
-
-# =============================================================================
-# Item Types (Output/Response)
-# =============================================================================
 
 
 class Message(BaseModel):
@@ -553,18 +517,11 @@ ItemField = (
     | FunctionCallOutput
     | ReasoningBody
     | CompactionBody
-    # Forward-compatible catch-all: stored responses may carry output items the
-    # proxy itself emitted but does not model here (custom_tool_call,
-    # web_search_call, tool_search_call/output, local_shell_call, ...). Without
-    # this, GET /v1/responses/{id} 500s on ResponsesResponse(**stored) for any
-    # such response (ItemParam already has the same catch-all on the input side).
+    # Catch-all for output items the proxy emits but does not model here
+    # (custom_tool_call, web_search_call, local_shell_call, ...): without it,
+    # GET /v1/responses/{id} 500s on ResponsesResponse(**stored).
     | dict[str, Any]
 )
-
-
-# =============================================================================
-# Tool Types
-# =============================================================================
 
 
 class FunctionToolParam(BaseModel):
@@ -582,10 +539,9 @@ class WebSearchToolParam(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    #: ``web_search`` / ``web_search_preview`` are OpenAI's own spellings;
-    #: ``web_search_2025_08_26`` is the dated variant DeepSeek documents. Any
-    #: other dated spelling still validates through ``ToolParam``'s raw-dict
-    #: fallback and is recognized by the converter's ``web_search`` prefix rule.
+    #: ``web_search``/``web_search_preview`` are OpenAI's spellings;
+    #: ``web_search_2025_08_26`` is DeepSeek's dated variant. Other dated spellings
+    #: validate through ``ToolParam``'s raw-dict fallback.
     type: Literal["web_search", "web_search_preview", "web_search_2025_08_26"] = "web_search"
     search_context_size: Literal["low", "medium", "high"] | None = Field(
         None, description="Controls how much context from web search results is made available"
@@ -667,12 +623,10 @@ class FunctionToolChoice(BaseModel):
 class TypedToolChoice(BaseModel):
     """Object-form tool choice keyed by a ``type`` discriminator.
 
-    Covers the hosted-tool choices (``{"type": "web_search_preview"}``,
-    ``file_search``, ``code_interpreter``, ``image_generation``, computer use)
-    and the remaining object shapes (``mcp``, ``custom``, ``shell``,
-    ``apply_patch``). One open object rather than a closed union: the variants
-    differ only by discriminator and fields the proxy never reads, so a type
-    the API adds later is accepted without a proxy change (ADR-0067).
+    Covers hosted-tool choices and the remaining shapes (``mcp``, ``custom``,
+    ``shell``, ``apply_patch``). One open object rather than a closed union: the
+    variants differ only by discriminator and fields the proxy never reads, so a
+    type the API adds later needs no proxy change (ADR-0067).
     """
 
     model_config = ConfigDict(extra="allow")
@@ -716,19 +670,8 @@ ToolChoiceParam = (
 )
 
 
-# =============================================================================
-# Configuration Parameters
-# =============================================================================
-
-
 class ReasoningParam(BaseModel):
-    """Reasoning configuration.
-
-    Effort values (model-dependent): none, minimal, low, medium, high, xhigh, max.
-    Mode values: standard (default), pro (GPT-5.6).
-    Context values: auto, current_turn, all_turns.
-    Summary values: auto, concise, detailed.
-    """
+    """Reasoning configuration. Effort is model-dependent (none … xhigh, max)."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -833,18 +776,11 @@ class Error(BaseModel):
     param: str | None = Field(None, description="Parameter that caused error")
 
 
-# =============================================================================
-# Main Request/Response Models
-# =============================================================================
-
-
 class BackgroundOptionsParam(BaseModel):
-    """Options for background execution on HTTP requests.
+    """Options for background execution, mirroring OpenAI's ``background_options``.
 
-    Mirrors OpenAI's ``background_options``: the ``2h`` / ``8h`` completion
-    windows select discounted background execution upstream (they require
-    ``background: true`` and a non-streaming request) and ``continuation_id``
-    lets a client group related jobs.
+    The ``2h``/``8h`` windows select discounted background execution upstream and
+    require ``background: true`` with a non-streaming request.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -862,11 +798,9 @@ class ResponsesRequest(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    # Required fields
     model: str = Field(..., description="Model to use")
     input: str | list[ItemParam] = Field(..., description="Input text or array of items")
 
-    # Optional fields
     previous_response_id: str | None = Field(
         None, description="ID of previous response to continue"
     )
@@ -949,7 +883,6 @@ class ResponsesResponse(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    # Required fields
     id: str = Field(..., description="Unique response ID")
     object: Literal["response"] = "response"
     created_at: int = Field(..., description="Unix timestamp of creation")
@@ -958,7 +891,6 @@ class ResponsesResponse(BaseModel):
     )
     model: str = Field(..., description="Model used")
 
-    # Optional fields
     completed_at: int | None = Field(None, description="Unix timestamp of completion")
     incomplete_details: IncompleteDetails | None = Field(None, description="Incomplete details")
     output: list[ItemField] = Field(default_factory=list, description="Output items")
@@ -989,12 +921,9 @@ class ResponsesResponse(BaseModel):
 
 
 class InputTokensRequest(BaseModel):
-    """Request model for the input-token estimate (/v1/responses/input_tokens).
+    """Request model for ``/v1/responses/input_tokens``: the fields that change the prompt size.
 
-    The counting-relevant subset of the Responses request: the conversation,
-    the instructions, the tools and the reasoning control. Everything else a
-    generation request carries (sampling, streaming, response storage) does
-    not change the prompt size.
+    Sampling, streaming and storage settings do not affect the count.
     """
 
     model_config = ConfigDict(extra="allow")

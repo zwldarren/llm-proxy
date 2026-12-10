@@ -21,9 +21,8 @@ from llm_proxy.observability.service import (
 )
 from llm_proxy.services import runtime_services
 
-# The function-level imports further down are deliberately not hoisted into
-# module-scope `lazy` imports: tests patch the source modules and rely on the
-# per-call late binding.
+# The function-level imports further down are deliberately not hoisted into module-scope
+# `lazy` imports: tests patch the source modules and rely on the per-call late binding.
 lazy from llm_proxy.database import close_db, init_db
 lazy from llm_proxy.database.redis_client import close_redis_client, get_redis_client
 lazy from llm_proxy.mcp import MCPProxyManager
@@ -57,7 +56,6 @@ async def startup_config(app: FastAPI) -> DatabaseConfigManager:
 
     await ensure_secrets()
 
-    # Initialize encryption module with the resolved key
     init_encryption(get_encryption_key())
 
     # Repair plaintext provider keys written by the old read-then-commit path.
@@ -67,8 +65,8 @@ async def startup_config(app: FastAPI) -> DatabaseConfigManager:
     await config_manager.load()
     runtime_services(app).install_config_manager(config_manager)
 
-    # Let the global lockout managers (created lazily outside request
-    # context) resolve UI-managed security parameters from this manager.
+    # The global lockout managers are created lazily outside request context and
+    # resolve UI-managed security parameters from this manager.
     from llm_proxy.api.middleware.security import set_security_config_manager
 
     set_security_config_manager(config_manager)
@@ -105,10 +103,9 @@ async def startup_protocols(app: FastAPI, config_manager: DatabaseConfigManager)
 async def startup_url_validation(app: FastAPI) -> None:
     """Install the bounded pool that keeps blocking DNS off the event loop.
 
-    ``validate_server_url`` resolves a hostname, which blocks. A viewer-reachable
-    route (a self-service tracing collector) must not be able to occupy every
-    default-executor thread that API-key verification also uses, so the pool is
-    small, owned by the lifespan, and joined at shutdown.
+    ``validate_server_url`` resolves a hostname, which blocks. A viewer-reachable route
+    (a self-service tracing collector) must not occupy every default-executor thread
+    that API-key verification also uses, so the pool is small and joined at shutdown.
     """
     runtime_services(app).install_url_validation_executor(
         ThreadPoolExecutor(max_workers=2, thread_name_prefix="tracing-url-check")
@@ -124,40 +121,35 @@ async def startup_tracing(app: FastAPI, config_manager: DatabaseConfigManager) -
     )
     from llm_proxy.observability.user_tracing import get_user_tracing_manager
 
-    # ── One-time migration: system-level tracing → admin's personal config ──
-    # Tracing used to be a single system-wide config shared by every request.
-    # It is now strictly per-user: each user's tracing applies only to their own
-    # requests. Migrate any legacy global config into each admin user's personal
-    # config (preserving their existing setup) and delete the system-level key.
+    # One-time migration of legacy system-level tracing into each admin's personal
+    # config (see ``_migrate_global_tracing_to_admins``).
     await _migrate_global_tracing_to_admins()
 
-    # The global tracing registry now holds only the always-on internal handlers
-    # (console logging + database audit). No user's tracing backends are
-    # registered here, so a user without a personal config falls back to this
-    # registry and is *not* traced by anyone else's (e.g. admin's) Langfuse.
+    # The global tracing registry holds only the always-on internal handlers (console
+    # logging + database audit). A user without a personal config falls back to it and
+    # is therefore never traced by an admin's Langfuse.
     logging_handler = LoggingHandler(enabled=True)
     register_tracing_handler(logging_handler)
     logger.debug("LoggingHandler registered for console logging")
 
-    # Log intake owns log-row construction and resolves the live logging config
-    # from the manager on every write (body switch, masking, retention).
+    # Log intake owns log-row construction and resolves the live logging config from
+    # the manager on every write (body switch, masking, retention).
     configure_log_intake(config_manager=config_manager)
     audit_handler = AuditLogHandler(enabled=True)
     register_tracing_handler(audit_handler)
     logger.debug("AuditLogHandler registered for database logging")
 
-    # Share the always-on system handlers with the per-user tracing manager so
-    # that a user's personal tracing registry includes console logging and
-    # database audit alongside their own tracing backends.
+    # A user's personal registry includes these always-on system handlers alongside
+    # their own tracing backends.
     get_user_tracing_manager().set_system_handlers([logging_handler, audit_handler])
 
 
 async def _migrate_global_tracing_to_admins() -> None:
     """Copy any legacy system-level tracing config into admin users' personal config.
 
-    Idempotent: only runs when ``server_config.tracing_config`` still exists. Each
-    admin without a personal config inherits the legacy global config, then the
-    system-level key is removed so tracing becomes strictly per-user.
+    Idempotent: only runs when ``server_config.tracing_config`` still exists. Each admin
+    without a personal config inherits the legacy global config, then the system-level
+    key is removed so tracing becomes strictly per-user.
     """
     from llm_proxy.database import ConfigRepository, UserRepository, get_async_session_context
 
@@ -194,25 +186,22 @@ async def startup_redis(app: FastAPI, config_manager: DatabaseConfigManager) -> 
 
         from llm_proxy.cache.redis_cache import RedisCache
 
-        # The generation channel is a change *signal* for process-local state
-        # (web search, circuit breaker, MCP processes, API-key/role caches), so
-        # it is enabled whenever Redis is connected. Config caching additionally
-        # turns on the provider/model cache and is opt-in via REDIS_CACHE_ENABLED.
+        # The generation channel is a change *signal* for process-local state (web
+        # search, circuit breaker, MCP processes, API-key/role caches), so it is enabled
+        # whenever Redis is connected. Config caching is opt-in via REDIS_CACHE_ENABLED.
         generation_cache = RedisCache(redis_client=connection, config=config.redis.cache)
         if config.redis.cache.enabled:
             config_manager.enable_cache(generation_cache)
         else:
             config_manager.set_generation_channel(generation_cache)
-        # Adopt the shared generation the snapshot was loaded from so a peer
-        # worker's earlier mutation does not force a redundant reload on this
-        # process's first request.
+        # Adopt the shared generation the snapshot was loaded from, so a peer worker's
+        # earlier mutation does not force a redundant reload on the first request.
         await config_manager.sync_generation()
     else:
         services.install_redis(None)
 
-    # Give the per-user tracing manager a shared client so a personal tracing
-    # config change made on one worker invalidates the cached registry on every
-    # other worker (falls back to local-only invalidation without Redis).
+    # A shared client lets a personal tracing config change made on one worker
+    # invalidate the cached registry on every other worker.
     from llm_proxy.observability.user_tracing import get_user_tracing_manager
 
     redis_client = services.redis_client()
@@ -220,8 +209,7 @@ async def startup_redis(app: FastAPI, config_manager: DatabaseConfigManager) -> 
 
     # Same for the ChatGPT OAuth token manager: its refresh lock has to cover the
     # request path, where an adapter calls it without request services at hand.
-    # Without a client here two workers can rotate one refresh token at every
-    # access-token expiry.
+    # Without a client, two workers can rotate one refresh token at every expiry.
     from llm_proxy.providers.openai_chatgpt.token_manager import get_oauth_token_manager
 
     get_oauth_token_manager().set_redis_client(redis_client)
@@ -230,11 +218,10 @@ async def startup_redis(app: FastAPI, config_manager: DatabaseConfigManager) -> 
 async def startup_derived_caches(config_manager: DatabaseConfigManager) -> None:
     """Register reload listeners for caches derived from non-ProxyConfig tables.
 
-    The API-key, user-role and MCP security-policy caches are process-local and
-    built from database rows outside :class:`ProxyConfig`. A peer's mutation
-    publishes a generation; when this worker adopts it these listeners drop the
-    caches, so a key revocation or role change takes effect in about a second on
-    every worker instead of waiting out the per-cache TTL.
+    The API-key, user-role and MCP security-policy caches are built from database rows
+    outside :class:`ProxyConfig`. When this worker adopts a generation published by a
+    peer's mutation these listeners drop them, so a key revocation or role change takes
+    effect in about a second on every worker instead of waiting out the cache TTL.
     """
     from llm_proxy.api.middleware.api_key_cache import invalidate_api_key_cache
     from llm_proxy.api.routers.logs import clear_user_role_cache
@@ -278,10 +265,10 @@ async def _reconcile_mcp_servers(app: FastAPI) -> None:
     """Start/stop/restart MCP server processes to match the persisted state.
 
     MCP servers are child processes owned per worker, and their enable/disable
-    mutations live outside :class:`ProxyConfig`, so a worker that did not handle
-    the admin request must reconcile them when it adopts a new generation. A
-    definition edit (command/args/env/base_url/type) does not change the enabled
-    set, so it is detected by fingerprint and restarted.
+    mutations live outside :class:`ProxyConfig`, so a worker that did not handle the
+    admin request must reconcile them when it adopts a new generation. A definition
+    edit (command/args/env/base_url/type) keeps the enabled set but changes the
+    fingerprint, which restarts the process.
     """
     from llm_proxy.database import ConfigRepository, get_async_session_context
     from llm_proxy.mcp.manager import MCPProxyManager
@@ -343,10 +330,9 @@ async def startup_mcp_servers(app: FastAPI, config_manager: DatabaseConfigManage
 
 
 async def startup_background_services(app: FastAPI) -> None:
-    # Use the config manager's cached config so UI-managed logging settings
-    # (retention, masking, sampling, the body switch) apply to the background
-    # writers too. The writers keep the manager and re-resolve per batch, so
-    # later settings changes also apply without a restart.
+    # Use the config manager's cached config so UI-managed logging settings (retention,
+    # masking, sampling, the body switch) apply to the background writers too; they keep
+    # the manager and re-resolve per batch, so later changes apply without a restart.
     config_manager = runtime_services(app).config_manager_or_none()
     logging_config = resolve_logging_config(config_manager)
 
@@ -354,8 +340,8 @@ async def startup_background_services(app: FastAPI) -> None:
     # Usage records follow the same UI-managed retention window as the logs.
     start_background_usage_writer(logging_config.retention_days, config_manager)
 
-    # Batch storage has its own window: the sweeper owns the files and job rows,
-    # not the log writer, and re-reads the setting per sweep like the writers do.
+    # Batch storage has its own window: the sweeper owns the files and job rows, not the
+    # log writer, and re-reads the setting per sweep like the writers do.
     from llm_proxy.batch.retention import BatchRetentionSweeper
 
     services = runtime_services(app)
@@ -364,9 +350,9 @@ async def startup_background_services(app: FastAPI) -> None:
     sweeper.start()
 
     if config_manager is not None:
-        # The writers re-read the window on every sweep, but their next tick is
-        # up to a day away. Prune on the settings change itself, so shortening
-        # retention visibly takes effect instead of looking like it did nothing.
+        # The writers re-read the window on every sweep, but their next tick is up to a
+        # day away. Prune on the settings change itself, so shortening retention visibly
+        # takes effect.
         config_manager.add_reload_listener(_retention_sweep_listener(app, logging_config))
 
 
@@ -375,10 +361,8 @@ def _retention_sweep_listener(
 ) -> Callable[[ProxyConfig], Awaitable[None]]:
     """Build the reload listener that sweeps when a retention window changes.
 
-    The windows are compared against the last seen values, so an unrelated
-    settings save (auth, models, tracing…) does not run three delete passes it
-    has no reason to run. The writers keep their own window check as well: a
-    sweep with nothing to prune is one indexed count per log type.
+    The windows are compared against the last seen values, so an unrelated settings save
+    (auth, models, tracing...) does not run three delete passes it has no reason to run.
     """
 
     def _windows(logging_config: LoggingConfig) -> tuple[int, int, int]:
@@ -405,7 +389,6 @@ def _retention_sweep_listener(
 
 
 async def _sync_circuit_breaker_config(app: FastAPI, config: ProxyConfig) -> None:
-    """Apply UI-managed circuit-breaker thresholds to this worker's store."""
     from llm_proxy.core.circuit_breaker import CircuitBreakerConfig
 
     store = runtime_services(app).circuit_breaker()
@@ -423,12 +406,11 @@ async def _sync_circuit_breaker_config(app: FastAPI, config: ProxyConfig) -> Non
 
 
 async def startup_circuit_breaker(app: FastAPI) -> None:
-    """Initialize the circuit breaker store on app state."""
     from llm_proxy.core.circuit_breaker import CircuitBreakerConfig, CircuitBreakerStore
 
     # Startup order guarantees the config manager: this step runs after
-    # ``startup_config``, so the store gets the operator's thresholds rather than
-    # the defaults of a breaker built before the settings were read.
+    # ``startup_config``, so the store gets the operator's thresholds rather than the
+    # defaults of a breaker built before the settings were read.
     config_manager = runtime_services(app).config_manager()
     config = await config_manager.get_config()
     cb = config.server_params.circuit_breaker
@@ -444,17 +426,16 @@ async def startup_circuit_breaker(app: FastAPI) -> None:
     async def _sync_circuit_breaker(config: ProxyConfig) -> None:
         await _sync_circuit_breaker_config(app, config)
 
-    # A peer's resilience edit must retune every worker, not just the one
-    # that served the admin request.
+    # A peer's resilience edit must retune every worker, not just the one that served
+    # the admin request.
     config_manager.add_reload_listener(_sync_circuit_breaker)
 
 
 async def startup_provider_stats(app: FastAPI) -> None:
     """Initialize the per-provider EWMA latency stats store on app state.
 
-    Feeds the ``balanced`` provider-selection strategy. Stats are
-    process-local and lost on restart; the strategy degrades to cost ordering
-    while the store is cold.
+    Feeds the ``balanced`` selection strategy. Stats are process-local and lost on
+    restart; the strategy degrades to cost ordering while the store is cold.
     """
     from llm_proxy.core.provider_stats import ProviderStatsStore
 
@@ -465,12 +446,9 @@ async def startup_provider_stats(app: FastAPI) -> None:
 async def startup_experience_store(app: FastAPI) -> None:
     """Hydrate the routing experience store once, after migrations.
 
-    The store is the process-lifetime cache the routing read path reads
-    (``RuntimeServices.experience_store``); hydrating it at startup is what
-    turns the per-model EWMAs the proxy persists into a signal selection
-    actually consumes. Runs after ``startup_database`` so the migrations that
-    create the table have already run. A hydration failure starts the cache
-    cold rather than failing startup — observations re-create the rows.
+    The store is the process-lifetime cache the routing read path reads. Runs after
+    ``startup_database`` so the table exists. A hydration failure starts the cache cold
+    rather than failing startup; observations re-create the rows.
     """
     from llm_proxy.routing.model_experience import ModelExperienceStore
 
@@ -496,16 +474,13 @@ async def shutdown_services(app: FastAPI) -> None:
     tracing_registry = get_tracing_registry()
     await tracing_registry.shutdown()
 
-    # Shut down any cached per-user tracing registries (user-owned handlers).
     from llm_proxy.observability.user_tracing import get_user_tracing_manager
 
     await get_user_tracing_manager().shutdown_all()
 
-    # The database sinks are the stores' own writers, so the bus closes before
-    # the writers stop: a sink added later gets its teardown here. Flush first, as
-    # the sink contract (`ObservationSink.flush`) promises for shutdown — the two
-    # current database sinks no-op it, but a buffering sink would lose its tail
-    # otherwise.
+    # The database sinks are the stores' own writers, so the bus closes before the
+    # writers stop: flush first, as the sink contract (`ObservationSink.flush`) promises
+    # for shutdown — a buffering sink would lose its tail otherwise.
     await database_bus().flush()
     await database_bus().close()
 
@@ -532,10 +507,9 @@ async def shutdown_services(app: FastAPI) -> None:
         await web_search_interceptor.close()
         logger.info("Web search interceptor closed")
 
-    # MCP server shutdown needs database sessions (McpServerRepository), so it
-    # must run before the engine is disposed. close_db() stays last: any
-    # component that lazily recreates the engine (get_session_factory) would
-    # otherwise leak an undisposed engine.
+    # MCP shutdown needs database sessions (McpServerRepository), so it must run before
+    # the engine is disposed. close_db() stays last: any component that lazily recreates
+    # the engine (get_session_factory) would otherwise leak an undisposed engine.
     if mcp_manager := services.mcp_manager():
         await mcp_manager.shutdown_all(session_factory=get_async_session_context)
 

@@ -48,26 +48,11 @@ class ProviderSelectionResult:
 
 
 def _get_provider_mapping_key(provider: ModelProviderConfig, index: int) -> str:
-    """Generate a unique key for a provider mapping.
+    """Unique key for a provider mapping: provider, upstream model, canonical index.
 
-    This allows the same provider to be used multiple times with different
-    model names. The key combines provider name, model name, and index
-    to ensure uniqueness.
-
-    The index is a position in the *canonical* enumeration built by
-    :meth:`ProviderSelector._get_providers_by_priority_with_keys` (priority
-    descending, then content order), never in whatever order the provider list
-    happened to arrive in — see :func:`_mapping_order_key` for why. The format
-    itself is read by ``api/routers/config/circuit_breaker.py``
-    (``_parse_provider_key``) and rendered in the console, so it is a contract:
-    keep the three colon-separated parts.
-
-    Args:
-        provider: The provider configuration
-        index: Position in the canonical enumeration (for uniqueness)
-
-    Returns:
-        A unique string key for this provider mapping
+    The index is the position in the canonical enumeration built by
+    ``_get_providers_by_priority_with_keys``, never in arrival order. The
+    three colon-separated parts are a contract read by the circuit-breaker router.
     """
     return f"{provider.provider}:{provider.provider_model_name or ''}:{index}"
 
@@ -75,9 +60,8 @@ def _get_provider_mapping_key(provider: ModelProviderConfig, index: int) -> str:
 def _overrides_fingerprint(overrides: dict[str, Any] | None) -> str:
     """Short, order-independent digest of a mapping's parameter overrides.
 
-    Two mappings of one provider and upstream model can differ only by their
-    overrides, so the overrides are part of a mapping's identity. JSON with
-    sorted keys makes the digest independent of dict insertion order.
+    Overrides are part of a mapping's identity; sorted JSON makes the digest
+    independent of dict insertion order.
     """
     if not overrides:
         return ""
@@ -88,17 +72,10 @@ def _overrides_fingerprint(overrides: dict[str, Any] | None) -> str:
 def _mapping_order_key(provider: ModelProviderConfig) -> tuple[str, str, str]:
     """Canonical ordering key for the mappings of one priority group.
 
-    Provider mapping keys carry a positional index, and that index is what the
-    circuit breaker, the latency store and the Redis sticky mapping are keyed
-    by. Enumeration therefore must depend on *which* mappings exist, never on
-    the order rows came back from the database or a config was submitted in:
-    a mapping that shifts position would otherwise inherit another mapping's
-    breaker state and sticky pins, and every conversation would be re-hashed
-    onto a new provider after an unrelated edit.
-
-    Mappings that compare equal here are indistinguishable upstream (same
-    provider, upstream model and overrides), so the stable sort keeps their
-    relative order and swapping them is harmless.
+    Mapping keys carry a positional index that the circuit breaker, latency
+    store, and sticky pins are keyed by, so enumeration must depend on which
+    mappings exist, never on database or submission order. Mappings that
+    compare equal are indistinguishable upstream, so their order is harmless.
     """
     return (
         provider.provider,
@@ -109,35 +86,11 @@ def _mapping_order_key(provider: ModelProviderConfig) -> tuple[str, str, str]:
 
 @dataclass
 class ProviderSelector:
-    """Handles priority-based provider selection with fallback support.
+    """Priority-based provider selection with fallback.
 
-    This class manages the selection of providers for a model based on their
-    configured priorities. The same provider can be configured multiple times
-    with different model names.
-
-    State management is delegated to SelectionState, which holds per-request
-    mutable state (attempt tracking, exhaustion, timing, etc.). Each request
-    should use a fresh SelectionState created via create_state().
-
-    Attributes:
-        model_config: The model configuration containing provider priorities
-        provider_configs: Dictionary mapping provider names to their configurations
-        max_fallback_attempts: Maximum number of fallback provider switches.
-            Configurable via ServerParams.max_fallback_attempts. Default: 10
-        default_max_retries: Default retry count per provider (from global config);
-            can be overridden per-model via ModelConfig.max_retries.
-        state: The SelectionState tracking per-request mutable state.
-        circuit_breaker: Optional shared circuit breaker store.
-        strategy: Selection strategy applied within the highest available
-            priority group (default: the global default,
-            :data:`DEFAULT_PROVIDER_SELECTION_STRATEGY`).
-        model_name: Proxy-facing model name (namespaces the sticky mapping).
-        conversation_key: Stable conversation identifier for session_sticky.
-        redis: Optional async Redis client for the sticky provider mapping.
-        stats_store: Optional EWMA latency stats for the balanced strategy.
-        latency_kind: Which latency bucket this request's measurement (and the
-            balanced strategy's comparison) belongs to — time-to-first-token for
-            a streaming request, total duration otherwise.
+    Per-request mutable state lives in ``SelectionState``; create a fresh one
+    per request. ``strategy`` orders candidates within the highest available
+    priority group.
     """
 
     model_config: ModelConfig
@@ -161,24 +114,16 @@ class ProviderSelector:
     def _get_providers_by_priority_with_keys(
         self,
     ) -> list[list[tuple[ModelProviderConfig, str]]]:
-        """Group providers by priority level with their unique keys.
+        """Group providers by priority, with keys in canonical enumeration order.
 
-        The enumeration is canonical (see :func:`_mapping_order_key`): priority
-        groups descending, and inside a group the mappings in content order.
-        That is what makes a mapping key's positional index reproducible, so
-        breaker state, latency samples and sticky pins stay attached to the
-        same mapping across reloads and workers.
-
-        Returns:
-            List of provider groups, sorted by priority (highest first).
-            Each group contains tuples of (provider_config, unique_key).
+        Reproducible indices keep breaker state, latency samples, and sticky
+        pins attached to the same mapping across reloads and workers.
         """
         grouped: dict[int, list[ModelProviderConfig]] = {}
         for prov in self.model_config.get_providers_by_priority():
             grouped.setdefault(prov.priority, []).append(prov)
 
-        # Sort by priority descending, then by mapping content inside a group,
-        # and hand out indices in that single canonical order.
+        # Sort by priority descending, then by mapping content inside a group.
         ordered: list[ModelProviderConfig] = []
         for priority in sorted(grouped, reverse=True):
             ordered.extend(sorted(grouped[priority], key=_mapping_order_key))
@@ -217,12 +162,9 @@ class ProviderSelector:
     async def prepare(self) -> None:
         """Resolve per-request async selection inputs before the first pick.
 
-        For the ``session_sticky`` strategy with Redis configured, resolves
-        and pins this conversation's provider mapping key. No-op for other
-        strategies, when sticky resolution is unavailable (the ordering then
-        degrades to stateless rendezvous hashing at pick time), and when the
-        highest priority group holds a single candidate — there is nothing to
-        choose, so a Redis round trip would only add latency.
+        For ``session_sticky`` with Redis, resolves and pins the conversation's
+        mapping key. Skips a single-candidate group: a Redis round trip would
+        only add latency.
         """
         if self.strategy is not ProviderSelectionStrategy.SESSION_STICKY:
             return
@@ -234,11 +176,7 @@ class ProviderSelector:
         self.state.sticky_key = await resolve_sticky_key(available, self._strategy_context())
 
     def select_next_provider(self) -> ProviderSelectionResult | None:
-        """Select the next provider to try.
-
-        Returns:
-            ProviderSelectionResult if a provider is available, None if exhausted
-        """
+        """Select the next provider to try, or ``None`` when exhausted."""
         if self.state.exhausted:
             return None
 
@@ -275,8 +213,7 @@ class ProviderSelector:
                     continue
                 provider_model_name = selected.provider_model_name or self.model_config.model_name
 
-                # Merge overrides from least-specific to most-specific:
-                # provider config -> model config -> per-model provider mapping
+                # Merge overrides from least to most specific: provider, model, mapping.
                 provider_overrides = getattr(provider_config, "parameter_overrides", {}) or {}
                 merged_overrides = {
                     **provider_overrides,
@@ -307,32 +244,19 @@ class ProviderSelector:
         error: Exception | None = None,
         status_code: int | None = None,
     ) -> bool:
-        """Determine if we should retry with another provider.
+        """Whether to retry with another provider.
 
-        Any error is eligible for fallback as long as another provider mapping
-        remains. Error classification is only used to detect the
-        developer->system role transform and to enrich the log message -- it
-        never blocks a fallback. Upstreams routinely return a generic status
-        (e.g. a context-window rejection as a plain 400, or an error type we do
-        not recognize), so trusting the classification would surface errors that
-        a lower-priority provider could have served.
-
-        Args:
-            error: The exception that occurred
-            status_code: The HTTP status code
-
-        Returns:
-            True if we should try another provider, False otherwise
+        Any error is eligible while another mapping remains; classification
+        only detects the developer-to-system role transform and enriches the
+        log, because upstreams often return misleading generic statuses.
         """
         if self.state.exhausted:
             return False
 
         error_category = classify_error(error, status_code)
 
-        # A role rejection is the one case worth handling on the *same*
-        # provider first: normalize ``developer`` -> ``system`` and retry before
-        # spending a fallback. Once transformed, role errors fall through to
-        # normal fallback handling like any other error.
+        # A role rejection is handled on the same provider first: normalize and
+        # retry before spending a fallback.
         if error_category == ErrorCategory.ROLE_ERROR and not self.state.role_transformed:
             logger.info("Unsupported role detected, will retry with role transformation")
             return True
@@ -353,8 +277,8 @@ class ProviderSelector:
     def _has_available_candidate(self) -> bool:
         """Whether another provider mapping can still be tried.
 
-        Mirrors the availability filter used by ``select_next_provider`` so the
-        retry decision agrees with the selection that follows it.
+        Mirrors the filter in ``select_next_provider`` so the retry decision
+        agrees with the selection that follows it.
         """
         for group in self._get_providers_by_priority_with_keys():
             for _provider, key in group:
@@ -375,14 +299,7 @@ class ProviderSelector:
         duration_ms: float | None = None,
         kind: LatencyKind = DEFAULT_LATENCY_KIND,
     ) -> None:
-        """Record a success for the last selected provider.
-
-        Resets the circuit breaker and, when a latency measurement is
-        provided, feeds the EWMA stats store used by the ``balanced``
-        strategy. The measurement goes into the bucket named by *kind*
-        (streaming requests pass TTFT, non-streaming pass total response
-        time) so the two are never averaged together.
-        """
+        """Record a success for the last selected provider and observe its latency."""
         key = self.state.last_selected_key
         if key is None:
             return
@@ -392,14 +309,7 @@ class ProviderSelector:
             self.stats_store.observe(key, duration_ms, kind)
 
     def needs_role_transform(self, error: Exception | None = None) -> bool:
-        """Check if the request needs role transformation (developer to system).
-
-        Args:
-            error: The exception that occurred
-
-        Returns:
-            True if role transformation is needed
-        """
+        """Whether the request needs the developer-to-system role transform."""
         if self.state.role_transformed:
             return False
         return classify_error(error) == ErrorCategory.ROLE_ERROR
@@ -438,26 +348,7 @@ def create_provider_selector(
     stats_store: ProviderStatsStore | None = None,
     latency_kind: LatencyKind = DEFAULT_LATENCY_KIND,
 ) -> ProviderSelector:
-    """Create a ProviderSelector for a model.
-
-    Args:
-        model_config: The model configuration
-        provider_configs: Dictionary of provider configurations
-        max_fallback_attempts: Maximum number of fallback provider switches
-        default_max_retries: Default retry count per provider
-        circuit_breaker: Optional shared circuit breaker store
-        strategy: Selection strategy within same-priority groups
-            (defaults to the global default, ``session_sticky``)
-        model_name: Proxy-facing model name (sticky mapping namespace)
-        conversation_key: Stable conversation id for session_sticky
-        redis: Optional async Redis client for the sticky mapping
-        stats_store: Optional EWMA latency stats for the balanced strategy
-        latency_kind: Latency bucket this request is measured in (streaming:
-            time-to-first-token, otherwise total duration)
-
-    Returns:
-        A configured ProviderSelector instance
-    """
+    """Create a ProviderSelector for a model."""
     return ProviderSelector(
         model_config=model_config,
         provider_configs=provider_configs,

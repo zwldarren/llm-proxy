@@ -1,35 +1,24 @@
 """Hand-authored OpenAPI fragments for the ``/v1`` wire contract.
 
-Request schemas for model-validated endpoints are generated from the same
-Pydantic models the server validates with (see :mod:`llm_proxy.api.openapi_docs`).
-Everything the generator cannot know — multipart form bodies, response
-envelopes, per-endpoint notes — is authored here as plain OpenAPI 3.1 fragments.
-
-Response schemas describe the documented fields of each wire format. The proxy
-passes upstream bodies through, so they stay permissive (extra provider fields
-are allowed); they exist to make the contract reviewable, not to reject
-responses.
+Request schemas for model-validated endpoints are generated from the Pydantic models
+the server validates with (see :mod:`llm_proxy.api.openapi_docs`). Multipart form
+bodies, response envelopes and per-endpoint notes are authored here. Response schemas
+stay permissive because the proxy passes upstream bodies through; they exist to make
+the contract reviewable, not to reject responses.
 """
 
 from typing import Any
 
-# --------------------------------------------------------------------------- #
-# helpers
-# --------------------------------------------------------------------------- #
-
 
 def ref(name: str) -> dict[str, Any]:
-    """Reference a component schema by name."""
     return {"$ref": f"#/components/schemas/{name}"}
 
 
 def json_response(description: str, schema: dict[str, Any]) -> dict[str, Any]:
-    """A JSON body response."""
     return {"description": description, "content": {"application/json": {"schema": schema}}}
 
 
 def binary_response(description: str, media_type: str) -> dict[str, Any]:
-    """A binary body response."""
     return {
         "description": description,
         "content": {media_type: {"schema": {"type": "string", "format": "binary"}}},
@@ -97,10 +86,6 @@ def _passthrough(
     return schema
 
 
-# --------------------------------------------------------------------------- #
-# security
-# --------------------------------------------------------------------------- #
-
 SECURITY_SCHEMES: dict[str, Any] = {
     "ApiKeyBearer": {
         "type": "http",
@@ -153,10 +138,6 @@ TAGS: list[dict[str, str]] = [
     {"name": "models", "description": "The model catalogue visible to the calling API key."},
     {"name": "protocols", "description": "Protocol introspection."},
 ]
-
-# --------------------------------------------------------------------------- #
-# components
-# --------------------------------------------------------------------------- #
 
 _OPENAI_ERROR_ENVELOPE = _passthrough(
     {
@@ -552,10 +533,6 @@ COMPONENTS: frozendict[str, Any] = frozendict(
     }
 )
 
-# --------------------------------------------------------------------------- #
-# request bodies the generator cannot derive
-# --------------------------------------------------------------------------- #
-
 _TRANSCRIPTION_FORM = _passthrough(
     {
         "file": _str("Audio file to transcribe. **Required.**"),
@@ -642,10 +619,6 @@ MULTIPART_REQUEST_BODIES: frozendict[tuple[str, str], dict[str, Any]] = frozendi
     }
 )
 
-# --------------------------------------------------------------------------- #
-# per-operation overlays
-# --------------------------------------------------------------------------- #
-
 _OPENAI_STREAM_NOTE = (
     "Set `stream: true` for `text/event-stream` frames; the stream ends with "
     "`data: [DONE]`. See [Streaming](/api/streaming)."
@@ -653,7 +626,6 @@ _OPENAI_STREAM_NOTE = (
 
 OPERATION_OVERLAYS: frozendict[tuple[str, str], dict[str, Any]] = frozendict(
     {
-        # ── batch mode ────────────────────────────────────────────────
         ("/v1/files", "post"): {
             "summary": "Upload a batch file",
             "tags": ["batch"],

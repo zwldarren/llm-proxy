@@ -1,5 +1,3 @@
-"""Pydantic schemas for model pricing sync from models.dev API."""
-
 from pydantic import BaseModel, Field, field_validator
 
 from llm_proxy.api.schemas.models import PricingTier, PricingTimeWindow, ServiceTierRates
@@ -10,19 +8,15 @@ from llm_proxy.config.types.model import (
     normalize_service_tier_pricing,
 )
 
-# The three overlay shapes are admin schemas of the models resource, so they live
-# with it (ADR-0023) and are reused here: one shape per overlay, at every boundary
-# that accepts one. The base-rate schemas below inherit ``TokenRateOverrides`` for
-# the same reason — a new rate dimension is declared once and reaches every
-# sync/apply shape instead of drifting across four copies of the same eight fields.
+# The three overlay shapes are admin schemas of the models resource, so they
+# live with it (ADR-0023). The base-rate schemas inherit ``TokenRateOverrides``
+# so a new rate dimension is declared once.
 PricingTierOption = PricingTier
 PricingTimeWindowOption = PricingTimeWindow
 ServiceTierRatesOption = ServiceTierRates
 
 
 class ModelPricingInfo(TokenRateOverrides):
-    """Schema for model pricing information from models.dev."""
-
     model_id: str = Field(..., description="Model ID")
     provider: str = Field(..., description="Provider name")
     tiers: list[PricingTierOption] = Field(
@@ -35,15 +29,11 @@ class ModelPricingInfo(TokenRateOverrides):
 
 
 class PricingSourceSelection(BaseModel):
-    """Schema for selecting a pricing source for a model."""
-
     model_name: str = Field(..., description="Model name in proxy")
     pricing_source: str = Field(..., description="Pricing source key (models.dev provider key)")
 
 
 class SyncPricingRequest(BaseModel):
-    """Request schema for syncing model pricing."""
-
     dry_run: bool = Field(
         default=False,
         description="If true, only return what would be updated without making changes",
@@ -59,8 +49,6 @@ class SyncPricingRequest(BaseModel):
 
 
 class PricingOption(TokenRateOverrides):
-    """Schema for an available pricing option."""
-
     source: str = Field(..., description="Pricing source (models.dev provider key)")
     tiers: list[PricingTierOption] = Field(
         default_factory=list, description="Context-based pricing tiers"
@@ -71,8 +59,6 @@ class PricingOption(TokenRateOverrides):
 
 
 class SyncPricingResult(BaseModel):
-    """Result schema for a single model pricing update."""
-
     mapping_id: int = Field(..., description="ModelProviderRecord ID (used to apply updates)")
     model_name: str = Field(..., description="Model name in proxy")
     provider_model_name: str = Field(..., description="Provider's model name")
@@ -139,12 +125,9 @@ class SyncPricingResult(BaseModel):
 class PricingUpdateItem(TokenRateOverrides):
     """Explicit pricing update for a single model-provider mapping.
 
-    Only fields explicitly provided are written; a provided ``null`` clears
-    the field. Omitted fields are left untouched.
-
-    Note: the consumer must use ``model_dump(exclude_unset=True)`` to honor
-    the partial-update contract; plain attribute access will return ``None``
-    for both omitted and explicitly-null fields.
+    Only fields explicitly provided are written; a provided ``null`` clears the
+    field. The consumer must read with ``model_dump(exclude_unset=True)``, since
+    plain attribute access returns ``None`` for both omitted and null fields.
     """
 
     mapping_id: int = Field(..., description="ModelProviderRecord ID to update")
@@ -185,24 +168,18 @@ class PricingUpdateItem(TokenRateOverrides):
 
 
 class ApplyPricingRequest(BaseModel):
-    """Request schema for applying reviewed pricing updates."""
-
     updates: list[PricingUpdateItem] = Field(
         ..., description="Explicit per-mapping pricing updates to apply"
     )
 
 
 class ApplyPricingResult(BaseModel):
-    """Result for a single applied pricing update."""
-
     mapping_id: int = Field(..., description="ModelProviderRecord ID")
     applied: bool = Field(..., description="Whether the update was applied")
     message: str = Field(..., description="Status message")
 
 
 class ApplyPricingResponse(BaseModel):
-    """Response schema for applying pricing updates."""
-
     success: bool = Field(..., description="Whether all updates were applied")
     applied_count: int = Field(..., description="Number of mappings updated")
     failed_count: int = Field(..., description="Number of mappings that failed")
@@ -212,8 +189,6 @@ class ApplyPricingResponse(BaseModel):
 
 
 class SyncPricingResponse(BaseModel):
-    """Response schema for syncing model pricing."""
-
     success: bool = Field(..., description="Whether the sync was successful")
     dry_run: bool = Field(..., description="Whether this was a dry run")
     total_models: int = Field(..., description="Total number of unique models checked")

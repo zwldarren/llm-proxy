@@ -1,5 +1,3 @@
-"""Shared Redis utility functions for common operations across the codebase."""
-
 from typing import TYPE_CHECKING
 
 from llm_proxy.observability.logger import get_logger
@@ -15,19 +13,7 @@ async def scan_keys(
     pattern: str,
     count: int = 100,
 ) -> list[str]:
-    """Scan Redis keys matching a pattern.
-
-    This is a shared utility used by both RedisCache and RedisRateLimiter
-    to avoid code duplication.
-
-    Args:
-        redis_client: Redis client instance
-        pattern: Key pattern to match
-        count: Number of keys to return per scan iteration
-
-    Returns:
-        List of matching keys
-    """
+    """Scan keys matching ``pattern``; shared by RedisCache and RedisRateLimiter."""
     all_keys: list[str] = []
     cursor = 0
     while True:
@@ -47,18 +33,7 @@ async def delete_keys_pipeline(
     keys: list[str],
     batch_size: int = 100,
 ) -> int:
-    """Delete keys using pipeline for better performance.
-
-    Uses pipeline to batch delete operations, reducing round-trips.
-
-    Args:
-        redis_client: Redis client instance
-        keys: List of keys to delete
-        batch_size: Number of keys per pipeline batch
-
-    Returns:
-        Total number of keys deleted
-    """
+    """Delete keys in pipeline batches to reduce round-trips; returns the number deleted."""
     if not keys:
         return 0
 

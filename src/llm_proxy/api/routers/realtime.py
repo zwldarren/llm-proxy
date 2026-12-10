@@ -1,10 +1,9 @@
-"""FastAPI WebSocket router for the OpenAI Realtime API relay.
+"""WebSocket router for the OpenAI Realtime API relay.
 
-Clients connect to ``WS /v1/realtime?model=<proxy model>`` and authenticate
-with a proxy API key. The proxy resolves the model to a provider, opens a
-WebSocket to the provider's native Realtime endpoint, and relays messages
-verbatim in both directions while observing ``response.done`` events for
-per-turn usage logging (see :mod:`llm_proxy.realtime`).
+Clients connect to ``WS /v1/realtime?model=<proxy model>`` with a proxy API key;
+the proxy resolves the model to a provider, opens a WebSocket to that provider's
+native Realtime endpoint, and relays messages verbatim while observing
+``response.done`` events for per-turn usage logging (see :mod:`llm_proxy.realtime`).
 """
 
 import time
@@ -51,9 +50,9 @@ _REALTIME_PROVIDER_TYPES = frozenset({"openai", "openai-compatible"})
 # (openai-insecure-api-key.<key>).
 _INSECURE_KEY_SUBPROTOCOL_PREFIX = "openai-insecure-api-key."
 
-#: The Realtime transport's gate policy: budget only. The handshake carries
-#: no lockout accounting and no per-key rate limit (a long-lived socket is
-#: not a request rate), and accepts the WebSocket key sources.
+#: The Realtime transport's gate policy: budget only. A long-lived socket is not
+#: a request rate (no per-key rate limit) and the handshake carries no lockout
+#: accounting; the WebSocket key sources are accepted.
 REALTIME_GATE_POLICY = GatePolicy(
     extraction=KeyExtraction.WEBSOCKET,
     ws_subprotocol_prefix=_INSECURE_KEY_SUBPROTOCOL_PREFIX,
@@ -62,25 +61,18 @@ REALTIME_GATE_POLICY = GatePolicy(
     rate_limit=False,
 )
 
-# WebSocket close codes used by this endpoint. Two codes follow the official
-# OpenAI Realtime close-code scheme (4000-4009 client errors, 4100-4108
-# server errors) where a semantic match exists (4004 invalid model, 4007
-# rate limited); the rest are the proxy-wide close-code language shared with
-# the OpenResponses WebSocket transport (see :mod:`llm_proxy.core.ws_common`)
-# — the official 4005 invalid-authentication and 4100-4108 server-error
-# codes are intentionally not used so both proxy WS transports speak one
-# close-code language. See the "Realtime relay" entry in CONTEXT.md for the
-# full table.
+# Close codes follow OpenAI's official scheme where a match exists (4004 invalid
+# model, 4007 rate limited); the rest reuse the proxy-wide language shared with the
+# OpenResponses WebSocket transport (:mod:`llm_proxy.core.ws_common`), so both proxy
+# WS transports speak one close-code language. See the "Realtime relay" entry in
+# CONTEXT.md for the full table.
 _CLOSE_INVALID_MODEL = 4004  # official: invalid model
 _CLOSE_RATE_LIMITED = 4007  # official: rate limited (budget cap reached)
 
-#: How each gate rejection kind maps onto this transport's close code,
-#: error-event type, and error code. Budget rejections close with the
-#: official OpenAI rate-limited code (4007); an unconfirmable budget fails
-#: closed with the proxy-wide upstream-failure code (1011). Only the kinds
-#: :data:`REALTIME_GATE_POLICY` can produce have rows: the handshake runs no
-#: lockout accounting and no per-key rate limit, so LOCKED_OUT/RATE_LIMITED
-#: never reach this renderer.
+#: Gate rejection -> (close code, error type, error code). Budget rejections close
+#: with OpenAI's rate-limited code (4007); an unconfirmable budget fails closed with
+#: the proxy-wide upstream-failure code (1011). Only kinds :data:`REALTIME_GATE_POLICY`
+#: can produce have rows here (no lockout, no per-key rate limit).
 _WS_REJECTION_CLOSE: frozendict[GateRejectionKind, tuple[int, str, str]] = frozendict(
     {
         GateRejectionKind.AUTH_FAILED: (
@@ -111,9 +103,8 @@ def _realtime_error_event(
 ) -> dict[str, Any]:
     """Build a Realtime-shaped error event (``{"type": "error", ...}``).
 
-    The top-level ``event_id`` is a required non-nullable string in the
-    official error-event schema, so one is generated per event (mirroring
-    OpenAI's own ``event_...`` ids).
+    ``event_id`` is required by the official error-event schema, so one is
+    generated per event.
     """
     error: dict[str, Any] = {"type": error_type, "message": message}
     if code is not None:
@@ -127,7 +118,6 @@ async def _ws_send_error(
     error_type: str = "invalid_request_error",
     code: str | None = None,
 ) -> None:
-    """Send a Realtime error event, swallowing send failures."""
     with suppress(Exception):
         await websocket.send_json(_realtime_error_event(message, error_type, code))
 
@@ -140,25 +130,18 @@ async def _ws_fail(
     error_type: str = "invalid_request_error",
     code: str | None = None,
 ) -> None:
-    """Send a Realtime error event, then close the socket.
-
-    Both steps are best-effort: the client may already be gone (e.g. it
-    disconnected while the endpoint was authenticating), and neither a
-    failed send nor a failed close may raise out of the endpoint.
-    """
+    """Send a Realtime error event, then close; both best-effort, neither may raise."""
     await _ws_send_error(websocket, message, error_type, code)
     with suppress(Exception):
         await websocket.close(code=close_code)
 
 
 def _negotiated_subprotocol(websocket: WebSocket) -> str | None:
-    """Select the ``realtime`` subprotocol when the client offered it."""
     offered = websocket.scope.get("subprotocols") or []
     return REALTIME_SUBPROTOCOL if REALTIME_SUBPROTOCOL in offered else None
 
 
 async def _render_gate_rejection(websocket: WebSocket, rejection: GateRejection) -> None:
-    """Render a gate rejection as a Realtime error event, then close the socket."""
     close_code, error_type, code = _WS_REJECTION_CLOSE[rejection.kind]
     await _ws_fail(
         websocket, rejection.message, close_code=close_code, error_type=error_type, code=code
@@ -169,19 +152,15 @@ async def _render_gate_rejection(websocket: WebSocket, rejection: GateRejection)
 async def realtime_websocket(websocket: WebSocket) -> None:
     """OpenAI Realtime API transparent relay.
 
-    Clients connect with ``?model=<proxy model>`` and authenticate with a
-    proxy API key (``Authorization`` header, ``x-api-key`` header, the
-    ``openai-insecure-api-key.<key>`` subprotocol for browser clients, or the
-    ``api_key`` query parameter). The model must be explicitly marked as
-    Realtime-capable and routed to an ``openai`` / ``openai-compatible``
-    provider. Messages are relayed verbatim to the selected provider's
-    native Realtime endpoint; ``response.done`` events are observed for
-    per-turn usage logging.
+    Clients connect with ``?model=<proxy model>`` and a proxy API key (header,
+    ``openai-insecure-api-key.<key>`` subprotocol, or query parameter). The model
+    must be Realtime-capable and route to an ``openai``/``openai-compatible``
+    provider; messages relay verbatim, with ``response.done`` observed for usage.
     """
     await websocket.accept(subprotocol=_negotiated_subprotocol(websocket))
 
-    # Build the synthetic HTTP request first: the gate stamps the verified
-    # identity into its facts, and everything downstream reads from there.
+    # Build the synthetic HTTP request first: the gate stamps the verified identity
+    # into its facts, and everything downstream reads from there.
     request = build_ws_request(websocket)
     rejection = await gate.gate_request(request, REALTIME_GATE_POLICY)
     if rejection is not None:
@@ -325,19 +304,17 @@ async def realtime_websocket(websocket: WebSocket) -> None:
         rejection = await gate.gate_request(request, REALTIME_GATE_POLICY)
         if rejection is None:
             return False
-        # Render the same kind→code contract as the handshake. Budget
-        # exhaustion must not switch to rate_limit semantics just because it
-        # was observed after a turn.
+        # Render the same kind->code contract as the handshake: budget exhaustion must
+        # not switch to rate_limit semantics just because it was seen after a turn.
         await _render_gate_rejection(websocket, rejection)
         return True
 
     async def _authorize_client_message(kind: Literal["text", "binary"], data: str | bytes) -> bool:
         """Gate a client ``response.create`` before it reaches the provider.
 
-        The post-turn check alone cannot prevent a pipelined next turn: the
-        client pump runs independently and may forward the message while the
-        gate is still querying spend. Authorizing here makes every billable
-        turn pay the same check the handshake does.
+        The post-turn check alone cannot prevent a pipelined next turn: the client
+        pump runs independently and may forward the message while the gate is still
+        querying spend, so every billable turn pays the handshake's check here.
         """
         if kind != "text" or not isinstance(data, str):
             return True
@@ -357,9 +334,8 @@ async def realtime_websocket(websocket: WebSocket) -> None:
         client=StarletteWebSocketAdapter(websocket),
         upstream=WebsocketsClientAdapter(upstream_conn),
         on_upstream_message=_on_upstream,
-        # Observation only: this stamps the turn's start instant (peak/off-peak
-        # rates) and its requested service tier, both of which come from the
-        # client's own events rather than the provider's answer.
+        # Observation only: stamps the turn's start instant (peak/off-peak rates)
+        # and requested service tier, both taken from the client's own events.
         on_client_message=observer.on_client_message,
         on_client_error=lambda code, message: _ws_send_error(websocket, message, code=code),
         should_stop=_should_stop,
@@ -373,9 +349,8 @@ async def realtime_websocket(websocket: WebSocket) -> None:
     except Exception as exc:
         logger.warning(f"Realtime relay error: {exc}")
     finally:
-        # Teardown metadata: record the session duration, turn count, and
-        # upstream session id so operators can correlate closed sessions with
-        # their request logs.
+        # Teardown metadata: session duration and turn count, so operators can
+        # correlate closed sessions with their request logs.
         logger.debug(
             "Realtime session closed",
             extra={

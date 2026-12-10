@@ -1,5 +1,3 @@
-"""MCP server management API endpoints."""
-
 import time
 
 import orjson
@@ -31,10 +29,9 @@ router = APIRouter(
 )
 
 
-# Public, read-only endpoint accessible to any authenticated user (admin or
-# viewer). It exposes only MCP server names so non-admin users can populate
-# the API-key MCP allowlist dropdown without seeing sensitive config (env,
-# command, base_url, etc.).
+# Public read-only endpoint for any authenticated user, exposing names only so
+# non-admins can populate the API-key MCP allowlist without seeing config (env,
+# command, base_url).
 public_router = APIRouter(
     prefix="/api/mcp", tags=["MCP Servers"], dependencies=[Depends(require_authenticated)]
 )
@@ -44,11 +41,7 @@ public_router = APIRouter(
 async def list_server_names(
     session: AsyncSession = Depends(get_async_session),
 ) -> list[str]:
-    """List all MCP server names for API-key configuration.
-
-    Accessible to any authenticated user. Returns names only (no config), so
-    non-admin members can configure ``allowed_mcp_servers`` on their own keys.
-    """
+    """MCP server names for API-key configuration; names only, no config."""
     repo = get_config_repository(session)
     servers = await repo.get_all_mcp_servers()
     return [server.name for server in servers]
@@ -61,11 +54,10 @@ async def _validate_mcp_security_async(
     env: dict[str, str] | None,
     base_url: str | None,
 ) -> dict[str, str]:
-    """Validate MCP server configuration against the DB-backed security policy.
+    """Validate against the DB-backed security policy; returns the filtered env.
 
-    Returns the filtered env dict (blocked keys removed).
-    Raises HTTPException(422) on policy violation so the API surfaces the
-    same status code as the previous Pydantic model validator.
+    Raises ``HTTPException(422)`` on a policy violation, matching the status the
+    former Pydantic validator produced.
     """
     policy = await McpSecurityPolicy.from_config()
     validator = McpSecurityValidator(policy)
@@ -80,7 +72,6 @@ async def _validate_mcp_security_async(
 
 
 def _build_server_read(server, status: str) -> McpServerRead:
-    """Build an McpServerRead response from a database model and runtime status."""
     return McpServerRead.model_validate(
         {
             "id": server.id,
@@ -103,11 +94,10 @@ def _build_server_read(server, status: str) -> McpServerRead:
 def _server_access_allowed(
     server_name: str, policy: McpSecurityPolicy, allowed_mcp_servers: list[str] | None
 ) -> bool:
-    """Check whether the authenticated principal can access the given MCP server.
+    """Whether the principal may access the given MCP server.
 
-    An unconfigured key (``allowed_mcp_servers is None``) is permissive and
-    may access any server, mirroring the ``allowed_models`` default. An empty
-    list means deny-all; a non-empty list restricts to those servers.
+    An unconfigured key (``None``) is permissive, mirroring ``allowed_models``; an
+    empty list means deny-all and a non-empty list restricts to those servers.
     """
     if not policy.require_key_mcp_permissions:
         return True
@@ -117,10 +107,10 @@ def _server_access_allowed(
 
 
 class MCPProxyApp:
-    """ASGI app that routes MCP requests to the appropriate session manager.
+    """ASGI app routing MCP requests to the right session manager.
 
-    This is a pure ASGI app that bypasses FastAPI middleware, which is required
-    because StreamableHTTPSessionManager sends ASGI messages directly.
+    Pure ASGI, bypassing FastAPI middleware, because StreamableHTTPSessionManager
+    sends ASGI messages directly.
     """
 
     _POLICY_TTL_SECONDS: float = 60.0
@@ -131,7 +121,6 @@ class MCPProxyApp:
         self._policy_ts: float = 0.0
 
     def _get_mcp_manager(self, scope: Scope):
-        """Get this app's MCP manager, cached after the first successful read."""
         if self._mcp_manager is None:
             app = scope.get("app")
             if app is not None:
@@ -139,7 +128,6 @@ class MCPProxyApp:
         return self._mcp_manager
 
     async def _get_policy(self) -> McpSecurityPolicy:
-        """Get the current security policy, cached with TTL."""
         now = time.time()
         if self._policy is not None and (now - self._policy_ts) < self._POLICY_TTL_SECONDS:
             return self._policy
@@ -148,18 +136,16 @@ class MCPProxyApp:
         return self._policy
 
     def reset_policy_cache(self) -> None:
-        """Drop the cached security policy so the next request reloads it.
+        """Drop the cached policy so the next request reloads it.
 
-        Called by the config reload listener when this worker adopts a peer's
-        ``mcp_security_policy`` edit: the TTL alone would let the old policy
-        (including the ``require_key_mcp_permissions`` gate) survive for up to
-        a minute. Process-local, so each worker resets its own.
+        The config reload listener calls this when this worker adopts a peer's
+        ``mcp_security_policy`` edit: the TTL alone would keep the old policy
+        (the ``require_key_mcp_permissions`` gate included) for up to a minute.
         """
         self._policy = None
         self._policy_ts = 0.0
 
     async def _send_json(self, send: Send, status: int, body: dict) -> None:
-        """Send a JSON response using ASGI send."""
         await send(
             {
                 "type": "http.response.start",
@@ -175,28 +161,22 @@ class MCPProxyApp:
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Handle ASGI request."""
         if scope["type"] != "http":
             await self._send_json(send, 400, {"error": "Expected HTTP request"})
             return
 
-        # Parse path to get server name
-        # Path format: /servers/{server_name}/mcp or /servers/{server_name}/mcp/{path}
-        # Note: server_name may contain slashes, so we find the first '/mcp' occurrence
+        # Path is /servers/{server_name}/mcp[/...]; the name may contain slashes.
         path = scope["path"]
 
-        # Find '/mcp' to split server name from sub-path
         mcp_index = path.find("/mcp")
         if mcp_index == -1 or not path.startswith("/servers/"):
             await self._send_json(send, 404, {"error": "Not found"})
             return
 
-        # Extract server name between '/servers/' and '/mcp'
         server_name = path[len("/servers/") : mcp_index]
 
-        # The key gate stamps the verified identity and the MCP-server
-        # allowlist into the request's facts (carried on the shared scope
-        # state) — there is no separate scope dict to read.
+        # The key gate stamps identity and the MCP allowlist into the request's
+        # facts (on the shared scope state); there is no separate scope dict.
         facts = facts_from_scope(scope)
         if not facts.identity.is_authenticated:
             await self._send_json(send, 401, {"error": "Authentication required"})
@@ -226,16 +206,13 @@ class MCPProxyApp:
             )
             return
 
-        # Forward request to session manager
         await session_manager.handle_request(scope, receive, send)
 
 
-# Create the ASGI app instance for MCP proxy
 mcp_proxy_app = MCPProxyApp()
 
 
 def get_config_repository(session: AsyncSession) -> ConfigRepository:
-    """Get config repository dependency."""
     return ConfigRepository(session)
 
 
@@ -250,7 +227,6 @@ async def list_servers(
     session: AsyncSession = Depends(get_async_session),
     mcp_manager=Depends(get_mcp_manager),
 ) -> list[McpServerRead]:
-    """List all MCP servers."""
     repo = get_config_repository(session)
     servers = await repo.get_all_mcp_servers(enabled_only=enabled_only)
 
@@ -271,14 +247,12 @@ async def create_server(
     session: AsyncSession = Depends(get_async_session),
     mcp_manager=Depends(get_mcp_manager),
 ) -> McpServerRead:
-    """Create a new MCP server configuration."""
     repo = get_config_repository(session)
 
     existing = await repo.get_mcp_server(data.name)
     if existing:
         raise ConflictError(message=f"MCP server '{data.name}' already exists")
 
-    # Validate against the DB-backed security policy before saving.
     data.env = await _validate_mcp_security_async(
         data.type, data.command, data.args, data.env, data.base_url
     )
@@ -300,10 +274,9 @@ async def create_server(
         await mcp_manager.start_server(mcp_repo, server.name)
         await session.refresh(server)
 
-    # Commit before publishing: a peer that adopts the new generation must see
-    # the persisted row. The session dependency's commit runs only after this
-    # handler returns, so relying on it would let a peer reconcile stale state
-    # and then never revisit this mutation.
+    # Commit before publishing: a peer adopting the new generation must see the row.
+    # The session dependency's commit runs only after this handler returns, so a
+    # peer could otherwise reconcile stale state and never revisit this mutation.
     await session.commit()
 
     # Wake peer workers so their reload listener starts the new server too.
@@ -320,7 +293,6 @@ async def get_server_status(
     mcp_manager=Depends(get_mcp_manager),
     name: str = Path(...),
 ) -> McpServerStatus:
-    """Get the runtime status of an MCP server."""
     status_info = await mcp_manager.get_server_status(name)
 
     if status_info:
@@ -353,7 +325,6 @@ async def get_server(
     mcp_manager=Depends(get_mcp_manager),
     name: str = Path(...),
 ) -> McpServerRead:
-    """Get an MCP server by name."""
     repo = get_config_repository(session)
     server = await repo.get_mcp_server(name)
 
@@ -376,11 +347,9 @@ async def update_server(
     mcp_manager=Depends(get_mcp_manager),
     name: str = Path(...),
 ) -> McpServerRead:
-    """Update an MCP server configuration."""
     repo = get_config_repository(session)
 
-    # Validate transport/env changes against the DB-backed security policy.
-    # Any field that affects the effective server config triggers validation.
+    # Any field affecting the effective server config triggers validation.
     transport_keys = {"type", "command", "args", "env", "base_url"}
     update_data = data.model_dump(exclude_unset=True)
     if transport_keys & update_data.keys():
@@ -412,10 +381,9 @@ async def update_server(
     if not server:
         raise MCPServerNotFoundError(server_name=name)
 
-    # Apply the persisted state to this worker *after* persisting: a definition
-    # edit of a running server must restart the child process, and starting or
-    # stopping before the update would build it from the pre-edit record. The
-    # reload listener does the same on peer workers.
+    # Apply the persisted state to this worker after persisting: a definition edit
+    # of a running server must restart the child, and doing it earlier would build
+    # it from the pre-edit record. The reload listener does the same on peers.
     from llm_proxy.database.repositories.config_mcp import McpServerRepository
     from llm_proxy.mcp.manager import MCPProxyManager
 
@@ -433,9 +401,8 @@ async def update_server(
         await mcp_manager.stop_server(mcp_repo, name)
 
     if update_data:
-        # Commit before publishing so peers observe the persisted change (the
-        # dependency's commit runs only after this handler returns). A no-op
-        # update must not wake every peer for nothing.
+        # Commit before publishing so peers observe the change (the dependency's
+        # commit runs after this handler returns). A no-op update wakes no one.
         await session.commit()
 
         # Wake peer workers so their reload listener mirrors the update.
@@ -456,7 +423,6 @@ async def delete_server(
     mcp_manager=Depends(get_mcp_manager),
     name: str = Path(...),
 ) -> dict[str, str]:
-    """Delete an MCP server configuration."""
     repo = get_config_repository(session)
 
     from llm_proxy.database.repositories.config_mcp import McpServerRepository

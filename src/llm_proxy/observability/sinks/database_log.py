@@ -1,21 +1,14 @@
 """Request-log sink: the observation projected into a ``request_logs`` row.
 
-This is the database-facing sink. It owns what belongs to *this* store and to no
-other: audit classification (``event_type`` …), the body markers that explain why
-a payload is absent, and the routing of the row into the shared assembler.
-Everything it needs beyond that — the facts, the masking, the size cap — arrives
-already decided on the observation.
+This sink owns what belongs to *this* store and to no other: audit classification,
+the body markers that explain why a payload is absent, and the routing of the row
+into the shared assembler. Everything else (facts, masking, size cap) arrives
+already decided on the observation, so every situation produces one row shape
+(ADR-0044).
 
-The assembly goes through :func:`llm_proxy.observability.store.assemble_row` and
-its metadata builder, so every situation — the endpoint lifecycle and the
-middleware/tool verbs alike — produces one row shape. The endpoint lifecycle *is*
-this sink now. See ADR-0044.
-
-Size: the store applies the deployment's body cap with the *live* config (see
-``service._request_log_from_create``), which is why this sink registers a policy
-with ``max_bytes=0`` — a static policy cannot follow a settings change, and
-capping twice would only move the marker earlier. A sink that is not backed by
-that store supplies its own cap through its ``SinkPolicy``.
+Size: the store applies the deployment's body cap from *live* config, which is why
+this sink registers a policy with ``max_bytes=0``; a static policy cannot follow a
+settings change, and capping twice would only move the marker earlier.
 """
 
 from collections.abc import Callable
@@ -52,9 +45,8 @@ def _response_body(content: ContentFacts) -> Any:
     """The body to store for a finished stream, mirroring the lifecycle's rule.
 
     ``content.response_body`` is deliberately not consulted: for a stream the
-    buffered raw frames or the reassembled body are the row's body (the pre-seam
-    lifecycle overwrote ``response_body`` with exactly that), so a stale value
-    there is not the stream's body.
+    buffered raw frames or the reassembled body are the row's body, so a stale
+    value there is not the stream's body.
     """
     return stream_body(content)
 
@@ -75,7 +67,6 @@ class DatabaseLogSink:
         self._dispatch = dispatch or (lambda row: dispatch_row(row, None))
 
     def build_row(self, observation: RequestObservation) -> RequestLogCreate:
-        """Project the observation into the store's row shape."""
         config = self._config_provider()
         content = observation.content
         mode = observation.policy.mode
@@ -109,8 +100,6 @@ class DatabaseLogSink:
             response_body = {"error": True, "message": "Request failed"}
 
         if failed:
-            # The error row explains the failure and deliberately stores no
-            # upstream response body (only the outcome), matching the lifecycle.
             extra: dict[str, Any] = {"error_details": dict(observation.outcome.error_details)}
         else:
             extra = {"streaming": streaming}
@@ -196,7 +185,7 @@ class DatabaseLogSink:
         self._dispatch(self.build_row(observation))
 
     async def flush(self) -> None:
-        """Nothing to flush: the log store's background writer owns buffering."""
+        """Nothing to flush: the store's background writer owns buffering."""
 
     async def close(self) -> None:
         """Nothing to close: the writer is process-lifetime (see the service)."""

@@ -1,4 +1,4 @@
-"""Security utilities."""
+"""Password and API-key hashing plus log redaction."""
 
 import hashlib
 import hmac
@@ -13,12 +13,10 @@ lazy import bcrypt
 
 from llm_proxy.observability.logger import get_logger
 
-# Password strength policy: at least 8 characters, at most 72 UTF-8 bytes,
-# with at least one uppercase letter, one lowercase letter, one digit, and one
-# special character. The byte cap is bcrypt's truncation limit, kept while
-# legacy bcrypt hashes remain in the database (no bcrypt credential can be
-# longer, so a longer password is guaranteed to mismatch) and as a cheap bound
-# on request size.
+# Password strength policy: at least 8 characters, at most 72 UTF-8 bytes, one
+# uppercase, one lowercase, one digit, one special character. The byte cap is
+# bcrypt's truncation limit, kept while legacy bcrypt hashes remain in the
+# database.
 PASSWORD_MIN_LENGTH = 8
 PASSWORD_MAX_BYTES = 72
 _RE_UPPERCASE = re.compile(r"[A-Z]")
@@ -28,11 +26,10 @@ _RE_SPECIAL = re.compile(r"[!@#$%^&*(),.?\":{}|<>_~`\-+=;'\\\[\]/]")
 
 
 def validate_password_strength(password: str) -> str:
-    """Validate that *password* meets the strength policy.
+    """Validate the strength policy; returns the password or raises ``ValueError``.
 
-    Returns the password unchanged on success and raises ``ValueError`` with a
-    descriptive message on failure. Raising ``ValueError`` lets this be used
-    directly as a Pydantic ``field_validator``.
+    Raising ``ValueError`` lets this be used directly as a Pydantic
+    ``field_validator``.
     """
     if len(password) < PASSWORD_MIN_LENGTH:
         raise ValueError("Password must be at least 8 characters long")
@@ -69,18 +66,16 @@ SENSITIVE_KEYS: frozenset[str] = frozenset(
         "credentials",
         "private_key",
         # Session/CSRF credentials ride in Cookie / Set-Cookie. Headers are kept
-        # on body-less rows now, so leaving these unmasked would persist the
-        # session token on every default-config log row.
+        # on body-less rows, so leaving these unmasked would persist the session
+        # token on every default-config log row.
         "cookie",
     }
 )
 
-#: Equivalent to ``any(pattern in key.lower() for pattern in SENSITIVE_KEYS)``
-#: but evaluated as one case-insensitive substring scan per header instead of a
-#: membership check per key. Header masking runs on every logged request
-#: (request and response headers), so this is a measurable hot-path saving.
-#: Substring matching is deliberate: it catches ``Set-Cookie`` and
-#: ``proxy-authorization`` too.
+#: Equivalent to a membership check per sensitive key, but one case-insensitive
+#: substring scan per header. Header masking runs on every logged request, so
+#: this is a measurable hot-path saving. Substring matching catches
+#: ``Set-Cookie`` and ``proxy-authorization`` too.
 _SENSITIVE_HEADER_RE = re.compile(
     "|".join(re.escape(pattern) for pattern in sorted(SENSITIVE_KEYS)),
     re.IGNORECASE,
@@ -88,9 +83,7 @@ _SENSITIVE_HEADER_RE = re.compile(
 
 # Payload keys are matched exactly for the set above (so benign fields such as
 # ``prompt_tokens`` stay readable) plus these suffixes, which catch prefixed
-# credentials like ``current_password``, ``new_password`` and
-# ``OPENAI_API_KEY`` without masking usage counters (``token_count``,
-# ``max_tokens``).
+# credentials like ``OPENAI_API_KEY`` without masking usage counters.
 _SENSITIVE_KEY_SUFFIXES: tuple[str, ...] = (
     "_password",
     "_passwd",
@@ -133,7 +126,6 @@ def _mask_value(value: Any) -> Any:
 
 
 def _set_result(value: Any, parent: Any, key_or_idx: Any) -> Any:
-    """Attach a processed value to its parent or return it as the root result."""
     if parent is None:
         return value
     parent[key_or_idx] = value
@@ -141,10 +133,10 @@ def _set_result(value: Any, parent: Any, key_or_idx: Any) -> Any:
 
 
 def mask_sensitive(data: Any, sensitive_keys: frozenset[str]) -> Any:
-    """Mask sensitive fields in dict/list payloads using an iterative approach.
+    """Mask sensitive fields in dict/list payloads, iteratively.
 
-    Uses a stack instead of recursion to avoid Python's recursion limit on
-    deeply nested structures (e.g., large RAG context, tool outputs).
+    A stack instead of recursion avoids Python's recursion limit on deeply nested
+    structures (large RAG context, tool outputs).
     """
     if not sensitive_keys or not isinstance(data, (dict, list)) or not data:
         return data
@@ -192,22 +184,12 @@ def mask_sensitive(data: Any, sensitive_keys: frozenset[str]) -> Any:
 
 
 def generate_api_key() -> str:
-    """Generate a new API key with sk- prefix.
-
-    Returns:
-        A new API key string starting with 'sk-' followed by 64 hex characters.
-    """
     return f"sk-{token_hex(32)}"
 
 
-# ── API keys ────────────────────────────────────────────────────────────
-#
-# An API key is 256 bits of randomness (``sk-`` + 32 random bytes), so there is
-# no low-entropy secret for an offline attacker to search: a fast digest is as
-# safe as a slow one here, and unlike bcrypt it can be looked up by index. The
-# gate resolves a key by its digest in one step; bcrypt had to be checked
-# against every stored key on a cache miss. Rows written before this change
-# still hold bcrypt hashes and are upgraded on first successful verification.
+# An API key is 256 bits of randomness, so a fast digest is as safe as a slow
+# password hash and can be looked up by index in one step. Rows written before
+# this change still hold bcrypt hashes and are upgraded on first verification.
 
 
 def hash_api_key(key: str) -> str:
@@ -233,12 +215,9 @@ def api_key_matches_hash(key: str, key_hash: str) -> bool:
     return hmac.compare_digest(hash_api_key(key), key_hash)
 
 
-# ── Passwords ───────────────────────────────────────────────────────────
-#
-# Argon2id, at the OWASP baseline (19 MiB, two passes, one lane). The memory
-# cost bounds a login flood; the parameters are recorded inside each hash, so
-# raising them later rehashes on the next successful verification instead of
-# invalidating stored credentials.
+# Argon2id at the OWASP baseline (19 MiB, two passes, one lane). The memory cost
+# bounds a login flood; parameters are recorded inside each hash, so raising them
+# later rehashes on the next successful verification.
 
 _ARGON2_TIME_COST = 2
 _ARGON2_MEMORY_COST_KIB = 19_456
@@ -261,16 +240,13 @@ def _password_hasher() -> argon2.PasswordHasher:
 
 
 def hash_password(password: str) -> str:
-    """Hash a password using Argon2id."""
     return _password_hasher().hash(password)
 
 
 def has_password_hash(password_hash: str | None) -> bool:
-    """Whether *password_hash* is a supported password hash.
+    """Whether a password factor exists on this account.
 
-    Accounts without a password (passkey-only, OIDC-only) store an empty
-    string. Callers use this to decide whether a password factor exists, not
-    to tell one hash format from another.
+    Passkey-only and OIDC-only accounts store an empty string.
     """
     if not isinstance(password_hash, str) or not password_hash:
         return False
@@ -290,10 +266,9 @@ def password_needs_rehash(password_hash: str) -> bool:
 
 
 def verify_password(password: str, password_hash: str) -> bool:
-    """Verify a password against its Argon2id hash, or a legacy bcrypt hash.
+    """Verify a password against Argon2id, or a legacy bcrypt hash.
 
-    A malformed or non-hash value indicates data corruption or tampering and
-    never results in a successful authentication.
+    A malformed or non-hash value never results in successful authentication.
     """
     if not isinstance(password_hash, str) or not password_hash:
         get_logger(__name__).warning("Password is stored without a password hash.")

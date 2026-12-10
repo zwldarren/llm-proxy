@@ -2,19 +2,12 @@
 
 ADR-0044 keeps the Langfuse-style architecture for backends that need a live
 event: a span must be open before the response headers are written (the trace id
-they echo), TTFT must be recorded while the stream runs, and a per-request
-content render is only available from the typed request/response. The handler is
-therefore a thin adapter over an exporter object, and every backend's adapter is
-the same sequence of calls:
-
-    on_request_start -> open
-    on_request_end   -> finish
-    on_error         -> fail
-    on_stream_*      -> stream_opened / stream_progress / finish | fail
-
-The exporter (``observability/sinks/``) owns every SDK call and the payload
-shaping. Subclasses only declare their provider metadata and build their
-exporter in ``create_handler``.
+they echo), TTFT must be recorded while the stream runs, and a per-request content
+render is only available from the typed request/response. So the handler is a thin
+adapter over an exporter, called as ``open`` / ``finish`` / ``fail`` /
+``stream_opened`` / ``stream_progress``. The exporter (``observability/sinks/``)
+owns every SDK call and the payload shaping; subclasses only declare provider
+metadata and build their exporter in ``create_handler``.
 """
 
 import asyncio
@@ -80,9 +73,9 @@ class ExporterBackedHandler(TracingHandler):
         chunk: str,
         context: EventContext,
     ) -> None:
-        # The snapshot is taken at most once per stream: ``needs_ttft`` is false
-        # as soon as the first-token update landed, so the per-chunk hook pays
-        # only a dict lookup after that.
+        # The snapshot is taken at most once per stream: ``needs_ttft`` is false as
+        # soon as the first-token update landed, so the per-chunk hook pays only a
+        # dict lookup after that.
         if not self._exporter.needs_ttft(context.request_id):
             return
         self._exporter.stream_progress(collect(context))
@@ -102,8 +95,6 @@ class ExporterBackedHandler(TracingHandler):
         else:
             self._exporter.finish(record, request=request)
 
-    # -- trace identity ---------------------------------------------------
-
     def get_trace_id(self) -> str | None:
         return self._exporter.get_trace_id()
 
@@ -113,17 +104,14 @@ class ExporterBackedHandler(TracingHandler):
     def get_trace_header_name(self) -> str:
         return "x-trace-id"
 
-    # -- lifetime ---------------------------------------------------------
-
     async def release(self) -> None:
         """Flush now, then tear the backend down once in-flight requests drain.
 
-        Called when the owning registry is dropped (the user changed their
-        tracing config, or a peer worker did). Requests already in flight still
-        hold this handler and must be able to end the span they opened, so the
-        close is deferred by :data:`RELEASE_GRACE_SECONDS` instead of running
-        here; without it every config change would strand the provider's
-        batching thread and export client for the process lifetime.
+        Called when the owning registry is dropped (the user changed their tracing
+        config, or a peer worker did). Requests already in flight still hold this
+        handler and must be able to end the span they opened, so the close is
+        deferred by :data:`RELEASE_GRACE_SECONDS`; without that every config change
+        would strand the provider's batching thread and export client.
         """
         await self._exporter.flush()
         asyncio.get_running_loop().call_later(RELEASE_GRACE_SECONDS, self._close_after_release)

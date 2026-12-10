@@ -1,14 +1,11 @@
 """Download-and-inline for Chat Completions document/file URL sources.
 
-Some Chat Completions upstreams accept only inline base64 on their ``file``
-part — OpenAI and the generic ``openai-compatible`` adapter — so an external URL
-cannot be forwarded as-is. The provider body builder is synchronous, so this
-async pass runs in the adapter *before* the body is built and rewrites the
-internal request's URL sources into base64 in place.
-
-Only providers flagged by :func:`chat_document_url_needs_download` are touched;
-providers with a native URL field keep the URL and providers with no document
-part at all cannot be helped by inlining. Downloads go through
+Some Chat Completions upstreams (OpenAI, the generic ``openai-compatible``
+adapter) accept only inline base64 on their ``file`` part. The provider body
+builder is synchronous, so this async pass runs in the adapter before the body
+is built and rewrites the request's URL sources into base64 in place. Only
+providers flagged by :func:`chat_document_url_needs_download` are touched (those
+with a native URL field keep it). Downloads go through
 :class:`~llm_proxy.http.media.RequestDownloads`, which SSRF-validates every hop
 and bounds the request's download count, concurrency and total size.
 """
@@ -57,12 +54,12 @@ async def inline_chat_document_urls(
     provider_type: str,
     client: Any,
 ) -> int:
-    """Inline URL document/file sources for *provider_type* in place.
+    """Inline URL document/file sources for ``provider_type`` in place.
 
     Returns the number of sources replaced. A source is left untouched when its
     host has no document part, its file part takes a URL natively, the download
-    fails, or the upstream does not accept the downloaded media type — the
-    converter then degrades that block as before.
+    fails, or the upstream does not accept the downloaded media type (the
+    converter then degrades that block as before).
     """
     if not chat_document_url_needs_download(provider_type):
         return 0

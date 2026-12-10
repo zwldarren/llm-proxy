@@ -1,17 +1,11 @@
 """xAI (Grok) provider adapter — Chat Completions + native Responses passthrough.
 
-xAI serves two wire protocols from the same root (docs.x.ai REST reference):
-
-- Chat Completions: ``{base_url}/chat/completions`` (translated default)
-- OpenAI Responses: ``{base_url}/responses`` — stateful (``store`` defaults
-  to true, responses retained 30 days, retrievable via
-  ``GET /v1/responses/{id}``); supports ``previous_response_id`` continuation.
-
-When the client protocol is OpenResponses, the raw request body and SSE
-stream are forwarded verbatim to ``/v1/responses`` (see
-llm_proxy.core.conversion, ADR-0002). The Responses URL derives from the
-configured base URL so relays work; ``endpoint_base_urls["responses"]``
-overrides it.
+xAI serves Chat Completions at ``{base_url}/chat/completions`` and OpenAI Responses
+at ``{base_url}/responses``, stateful by default (``store`` true, responses kept 30
+days and retrievable via ``GET /v1/responses/{id}``, ``previous_response_id``
+continuation supported). OpenResponses clients forward verbatim (ADR-0002). The
+Responses URL derives from the configured base URL so relays work;
+``endpoint_base_urls["responses"]`` overrides it.
 """
 
 from llm_proxy.core.adapter import register_adapter
@@ -30,8 +24,8 @@ class XAIAdapter(NativePassthroughChatBase):
 
     DEFAULT_BASE_URL = "https://api.x.ai/v1"
 
-    #: xAI speaks the Responses API natively from the same root as Chat
-    #: Completions (no separate URL constant needed — derived from base_url).
+    #: xAI speaks the Responses API natively from the same root as Chat Completions,
+    #: so the URL derives from base_url and needs no constant.
     native_protocols = frozenset({"openresponses"})
 
 

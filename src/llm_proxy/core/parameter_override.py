@@ -4,7 +4,7 @@ import copy
 import re
 from typing import Any
 
-# Pattern to match variable placeholders like {model}, {original_model}
+# Placeholders such as ``{model}`` / ``{original_model}``.
 VARIABLE_PATTERN = re.compile(r"\{(\w+)\}")
 
 
@@ -13,15 +13,10 @@ def apply_parameter_overrides(
     overrides: dict[str, Any],
     variables: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Apply simple key-value parameter overrides to raw request data.
+    """Return a copy of ``request_data`` with overrides applied.
 
-    Args:
-        request_data: Raw request body as dict
-        overrides: Parameter overrides as key-value pairs
-        variables: Built-in variables (model, upstream_model, original_model)
-
-    Returns:
-        Modified request data
+    String values have ``{model}``-style placeholders substituted from
+    ``variables``; unknown names are left as written.
     """
     if not overrides:
         return request_data
@@ -49,16 +44,7 @@ def create_variables(
     provider_model_name: str | None = None,
     original_model: str | None = None,
 ) -> dict[str, str]:
-    """Create variables dict for parameter overrides.
-
-    Args:
-        model: The model name (after redirection)
-        provider_model_name: The provider-specific model name
-        original_model: The original model name from request
-
-    Returns:
-        Dict with model, upstream_model, original_model variables
-    """
+    """Build the ``model`` / ``upstream_model`` / ``original_model`` substitution map."""
     return {
         "model": provider_model_name or model,
         "upstream_model": provider_model_name or model,

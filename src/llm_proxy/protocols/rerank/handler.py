@@ -6,9 +6,8 @@ from llm_proxy.protocols.rerank.serializer import RerankProtocolSerializer  # no
 
 rerank_protocol = ProtocolEndpoint(
     name="rerank",
-    # ``/v2/rerank`` is an alias, not a second wire: Cohere's official SDK
-    # (``ClientV2.rerank``) targets that path while the shared rerank shape is
-    # the ``/v1/rerank`` one OpenRouter and vLLM/SGLang serve.
+    # ``/v2/rerank`` is an alias, not a second wire: Cohere's SDK targets it,
+    # while the shared shape is the ``/v1/rerank`` one OpenRouter and vLLM serve.
     paths=["/v1/rerank", "/v2/rerank"],
     request_model=RerankRequestSchema,
     tags=["rerank"],

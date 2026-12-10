@@ -8,9 +8,8 @@ from llm_proxy.protocols.openai_decisions.serializer import (  # noqa: F401
 
 openai_decisions_protocol = ProtocolEndpoint(
     name="openai_decisions",
-    # Path aliases: clients whose base_url is missing /v1 or double-writes it
-    # ("{base}/v1" + "/v1/decisions") still reach the endpoint, matching the
-    # openai and openresponses protocols.
+    # Aliases for base_urls that omit /v1 or double-write it ("{base}/v1" +
+    # "/v1/decisions"), matching the openai and openresponses protocols.
     paths=["/v1/decisions", "/decisions", "/v1/v1/decisions"],
     request_model=DecisionsRequestSchema,
     tags=["decisions"],

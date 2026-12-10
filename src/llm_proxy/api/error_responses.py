@@ -1,7 +1,7 @@
 """Error response builders and protocol types for API error formatting.
 
-Extracted from core.exceptions to remove FastAPI coupling from core.
-This module owns all HTTP/API response building for errors.
+Owns all HTTP/API response building for errors, keeping FastAPI coupling out of
+``core``.
 """
 
 from typing import Any
@@ -13,14 +13,11 @@ from llm_proxy.core.errors.utils import extract_error_details
 from llm_proxy.core.exceptions import ProviderError
 
 # Re-exported for backward compatibility; the canonical home is
-# llm_proxy.core.errors.utils (observability and other lower layers import
-# it from there to avoid depending on the api package).
+# llm_proxy.core.errors.utils, which lower layers import to avoid depending on api.
 
 
 # The Anthropic wire error vocabulary (platform.claude.com/docs/en/api/errors):
-# 11 official ``error.type`` values. Proxy-internal types that have no official
-# value are normalized to the closest official one, and anything unknown falls
-# back to "api_error" so official SDKs can still dispatch a typed exception.
+# 11 official ``error.type`` values, so official SDKs can dispatch a typed exception.
 _ANTHROPIC_WIRE_ERROR_TYPES: frozenset[str] = frozenset(
     {
         "invalid_request_error",
@@ -55,13 +52,10 @@ def _normalize_anthropic_error_type(error_type: str) -> str:
 
 
 class ErrorResponseBuilder(ErrorFormatter):
-    """Unified error response builder supporting multiple protocols.
+    """Error responses in each supported client protocol (OpenAI, Anthropic).
 
-    This class provides a centralized way to create error responses in
-    different formats (OpenAI, Anthropic) with consistent structure.
-
-    Implements ErrorFormatter for dependency inversion: core layer depends
-    on the ErrorFormatter interface, this class provides the concrete implementation.
+    Implements the core ``ErrorFormatter`` interface, so the core layer can build
+    error bodies without importing FastAPI.
     """
 
     def from_provider_error(
@@ -165,9 +159,9 @@ class ErrorResponseBuilder(ErrorFormatter):
             error_body = ErrorResponseBuilder._create_anthropic_error(
                 message=message,
                 error_type=error_type,
-                # Official error bodies carry the request id for support
-                # tracing (docs/en/api/errors#request-id); the OpenAI branch
-                # embeds the same value as error.error_id.
+                # Official error bodies carry the request id for support tracing
+                # (docs/en/api/errors#request-id); the OpenAI branch embeds the same
+                # value as error.error_id.
                 request_id=error_id,
             )
         else:
@@ -181,17 +175,12 @@ class ErrorResponseBuilder(ErrorFormatter):
         return JSONResponse(status_code=status_code, content=error_body)
 
 
-# --- Middleware-level error bodies (client-API authentication/quotas) -------
-#
 # Shared OpenAI-envelope bodies for the /v1/* and /servers/* authentication
-# middlewares. Both middlewares must reject in the same shape so SDKs parse
-# the responses natively; keeping the bodies here (built on
-# ErrorResponseBuilder) prevents each middleware from hand-rolling its own
-# envelope.
+# middlewares. Both must reject in the same shape so SDKs parse the responses
+# natively, and building them on ErrorResponseBuilder keeps that shape in one place.
 
 
 def budget_exceeded_error_body(key_name: str) -> dict[str, Any]:
-    """Build the OpenAI-style 429 error body for a key that hit its budget."""
     return ErrorResponseBuilder.create_openai_error(
         message=(
             f"API key '{key_name}' has exceeded its budget. "
@@ -203,7 +192,6 @@ def budget_exceeded_error_body(key_name: str) -> dict[str, Any]:
 
 
 def budget_check_unavailable_error_body() -> dict[str, Any]:
-    """Build the OpenAI-style 503 body for a temporarily unenforceable budget."""
     return ErrorResponseBuilder.create_openai_error(
         message=(
             "Budget enforcement is temporarily unavailable. Please retry your request shortly."
@@ -214,7 +202,6 @@ def budget_check_unavailable_error_body() -> dict[str, Any]:
 
 
 def user_budget_exceeded_error_body() -> dict[str, Any]:
-    """Build the OpenAI-style 429 error body for an account over its budget."""
     return ErrorResponseBuilder.create_openai_error(
         message=(
             "This account has exceeded its spending budget. Contact your administrator "
@@ -226,7 +213,6 @@ def user_budget_exceeded_error_body() -> dict[str, Any]:
 
 
 def rate_limit_exceeded_error_body(limit_rpm: int, retry_after: int) -> dict[str, Any]:
-    """Build the OpenAI-style 429 body for a key over its per-minute cap."""
     return ErrorResponseBuilder.create_openai_error(
         message=(
             f"Rate limit exceeded for this API key ({limit_rpm} requests/minute). "
@@ -238,7 +224,6 @@ def rate_limit_exceeded_error_body(limit_rpm: int, retry_after: int) -> dict[str
 
 
 def lockout_error_body(remaining_seconds: int) -> dict[str, Any]:
-    """Build the 429 body for a client IP locked out after repeated auth failures."""
     return ErrorResponseBuilder.create_openai_error(
         message=(
             f"Too many failed authentication attempts. Try again in {remaining_seconds} seconds."
@@ -251,8 +236,8 @@ def lockout_error_body(remaining_seconds: int) -> dict[str, Any]:
 def auth_error_body(message: str, protocol: ErrorProtocol = "openai") -> dict[str, Any]:
     """Build the body for an API-key auth failure, shaped per client protocol.
 
-    The OpenAI envelope by default; the Anthropic envelope on the Anthropic
-    Messages path, so SDKs parse the rejection natively.
+    The OpenAI envelope by default; the Anthropic envelope on the Anthropic Messages
+    path, so SDKs parse the rejection natively.
     """
     if protocol == "anthropic":
         return ErrorResponseBuilder.create_anthropic_error(

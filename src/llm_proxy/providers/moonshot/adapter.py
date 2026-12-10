@@ -1,22 +1,13 @@
 """Moonshot AI (Kimi) provider adapter — Chat Completions + native Anthropic passthrough.
 
-Moonshot serves two wire protocols (platform.kimi.ai/docs):
-
-- Chat Completions: ``{base_url}/chat/completions`` (translated default;
-  international base ``https://api.moonshot.ai/v1``, China site
-  ``https://api.moonshot.cn/v1`` via base_url override)
-- Anthropic Messages: ``https://api.moonshot.ai/anthropic/v1/messages``
-  (Bearer auth; used by the Claude Code integration)
-
-When the client protocol is Anthropic, the raw request body and SSE stream
-are forwarded verbatim to the native endpoint (see
-llm_proxy.core.conversion, ADR-0002). The Chat Completions path never takes
-the native tier: ``kimi`` models are already covered by
-``REASONING_ECHO_MODEL_MARKERS`` for the thinking-mode reasoning-echo
-guarantee.
-
-Kimi Code (subscription) keys use a separate endpoint layout — use the
-``kimi-code`` provider type for those.
+Moonshot serves Chat Completions at ``{base_url}/chat/completions``
+(``https://api.moonshot.ai/v1`` by default; ``https://api.moonshot.cn/v1`` via a
+base_url override) and native Anthropic Messages at
+``https://api.moonshot.ai/anthropic/v1/messages`` with Bearer auth, used by the
+Claude Code integration. Anthropic clients forward verbatim (ADR-0002); Chat
+Completions never does, since ``kimi`` models already match
+``REASONING_ECHO_MODEL_MARKERS``. Kimi Code subscription keys use a separate
+endpoint layout: use the ``kimi-code`` provider type.
 """
 
 from llm_proxy.core.adapter import register_adapter

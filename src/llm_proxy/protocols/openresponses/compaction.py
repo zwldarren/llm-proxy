@@ -1,14 +1,9 @@
-"""Conversation compaction for the OpenResponses /v1/responses/compact endpoint.
+"""Conversation compaction for ``/v1/responses/compact`` (spec 2026-04-24).
 
-The compaction endpoint returns a compacted conversation state object that can
-be used to preserve long-running context without asserting provider-specific
-compression behavior (spec 2026-04-24).
-
-The proxy compacts by serializing the full item list (previous input + previous
-output + new input) into an opaque blob carried by a ``compaction`` item. The
-blob is prefixed with a marker so the proxy can recognize and rehydrate its own
-compaction items on a follow-up request, while foreign (e.g. Codex) compaction
-blobs keep passing through as opaque encrypted content.
+The proxy serializes the full item list (previous input + previous output + new
+input) into an opaque blob carried by a ``compaction`` item, marked so it can
+rehydrate its own blobs on a follow-up request; foreign (e.g. Codex) blobs keep
+passing through as opaque encrypted content.
 """
 
 import json
@@ -28,12 +23,7 @@ def encode_compaction_blob(items: list[dict[str, Any]]) -> str:
 
 
 def decode_compaction_blob(blob: str) -> list[dict[str, Any]] | None:
-    """Decode a proxy-produced compaction blob back into conversation items.
-
-    Returns None when the blob is not a proxy-produced compaction blob (e.g. a
-    Codex encrypted compaction payload), so callers can fall back to treating
-    it as opaque encrypted content.
-    """
+    """Decode a proxy-produced blob, or None for a foreign (Codex) payload."""
     if not isinstance(blob, str) or not blob.startswith(_COMPACTION_MARKER):
         return None
     try:
@@ -51,17 +41,7 @@ def build_compaction_response(
     response_id: str | None = None,
     created_at: int | None = None,
 ) -> dict[str, Any]:
-    """Build a ``response.compaction`` response body.
-
-    Args:
-        model: The model the compaction is for.
-        items: The full conversation item list to compact.
-        response_id: Optional response id (generated when omitted).
-        created_at: Optional Unix timestamp (generated when omitted).
-
-    Returns:
-        The response.compaction object per the OpenResponses reference.
-    """
+    """Build a ``response.compaction`` body, generating id and timestamp when omitted."""
     compaction_item: dict[str, Any] = {
         "type": "compaction",
         "id": f"comp_{secrets.token_hex(12)}",

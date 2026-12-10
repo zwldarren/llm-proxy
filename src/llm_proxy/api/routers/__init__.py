@@ -1,13 +1,11 @@
 """Server routers package."""
 
-# Import the protocol router factory for dynamic protocol registration
 from llm_proxy.api.routers.protocol import (
     create_all_protocol_routers,
     create_protocol_list_router,
     import_registered_protocol_modules,
 )
 
-# Import routers
 from .api_keys import router as api_keys_router
 from .auth import router as auth_router
 from .batches import router as batches_router
@@ -37,11 +35,9 @@ from .team import router as team_router
 from .two_factor import router as two_factor_router
 
 __all__ = [
-    # Dynamic protocol registration utilities
     "create_all_protocol_routers",
     "create_protocol_list_router",
     "import_registered_protocol_modules",
-    # Router exports
     "api_keys_router",
     "auth_router",
     "batches_router",

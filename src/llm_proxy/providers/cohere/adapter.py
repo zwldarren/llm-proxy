@@ -1,26 +1,16 @@
 """Cohere provider adapter — the native v2 API.
 
-Cohere serves one native surface for every capability, all from the API root
-``https://api.cohere.com``:
+One surface per capability from ``https://api.cohere.com``: Chat at
+``POST /v2/chat`` (one chronological ``messages`` array, JSON-Schema function
+tools, ``thinking``/``documents``/``citation_options``, named-event SSE),
+Embeddings at ``POST /v2/embed``, Rerank at ``POST /v2/rerank``, and multipart
+transcription at ``POST /v2/audio/transcriptions``. None of it is OpenAI-shaped, so
+the Cohere serializer translates both directions; there is no native Anthropic
+Messages or Responses endpoint, so no passthrough protocols are declared.
 
-- **Chat** ``POST /v2/chat`` — one chronological ``messages`` array, function
-  tools in JSON Schema, ``thinking``/``documents``/``citation_options`` fields
-  and a named-event SSE stream (docs.cohere.com/reference/chat). Not
-  OpenAI-shaped, so the Cohere serializer translates both directions.
-- **Embeddings** ``POST /v2/embed`` (docs.cohere.com/reference/embed).
-- **Rerank** ``POST /v2/rerank`` (docs.cohere.com/reference/rerank).
-- **Audio transcription** ``POST /v2/audio/transcriptions`` — multipart with
-  ``model``, ``language`` and ``file`` required, answering ``{"text": ...}``
-  (docs.cohere.com/reference/create-audio-transcription).
-
-Cohere publishes no native Anthropic Messages or OpenAI Responses endpoint, so
-no native passthrough protocols are declared: every turn is translated.
-
-Cohere's *compatibility* surface (``https://api.cohere.ai/compatibility/v1``) is
-deliberately not used. It is an OpenAI-shaped projection that drops the fields
-this adapter exists to keep (``documents``, ``citation_options``, a
-``thinking.token_budget``) and rejects OpenAI fields the proxy would otherwise
-forward, so it would be a second, lossier wire on the same provider.
+The *compatibility* surface (``/compatibility/v1``) is deliberately unused: it is
+an OpenAI-shaped projection that drops the fields this adapter exists to keep
+(``documents``, ``citation_options``, ``thinking.token_budget``).
 """
 
 from collections.abc import AsyncIterator
@@ -56,8 +46,7 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-#: Cohere-only rerank fields a client may send through ``extra``; v2 documents
-#: all three (docs.cohere.com/reference/rerank).
+#: Cohere-only rerank fields a client may send through ``extra``.
 COHERE_RERANK_EXTRA_KEYS: frozenset[str] = frozenset(
     {"max_tokens_per_doc", "relevant_spans", "priority"}
 )
@@ -71,8 +60,6 @@ class CohereAdapter(
     AudioCapabilityMixin,
     BaseHttpProvider,
 ):
-    """Provider adapter for Cohere's native v2 API."""
-
     _DEFAULT_PROVIDER_NAME = "cohere"
 
     #: Branding for the admin provider catalog (GET /api/config/provider-types).
@@ -87,16 +74,13 @@ class CohereAdapter(
     EMBEDDINGS_ENDPOINT = "/v2/embed"
     RERANK_ENDPOINT = "/v2/rerank"
     TRANSCRIPTION_ENDPOINT = "/v2/audio/transcriptions"
-    #: Cohere's native API has no speech-synthesis and no audio-translation
-    #: endpoint; leaving the constants empty keeps the capability mixin's
-    #: ``NotImplementedError`` as the honest answer.
+    #: No speech-synthesis and no audio-translation endpoint: empty constants keep
+    #: the capability mixin's ``NotImplementedError`` as the honest answer.
     SPEECH_ENDPOINT = ""
     TRANSLATION_ENDPOINT = ""
 
-    #: Model listing stays on the v1 route even under the v2 API: Cohere
-    #: documents ``GET /v1/models`` (docs.cohere.com/reference/list-models) and
-    #: serves no ``/v2/models``. Its catalog paginates with ``page_size`` /
-    #: ``page_token`` and answers ``models`` + ``next_page_token``.
+    #: Model listing stays on the v1 route: Cohere serves no ``/v2/models``, and its
+    #: catalog paginates with ``page_size``/``page_token``.
     _models_endpoint = "/v1/models"
     _models_data_key = "models"
     _MODELS_PAGE_SIZE = 1000
@@ -105,15 +89,11 @@ class CohereAdapter(
     #: from the unknown-fields policy so they survive the merge onto the body.
     EXEMPT_EXTRA_KEYS = {
         RequestType.CHAT: COHERE_CHAT_EXTRA_KEYS,
-        # ``input_type`` is required by Cohere and has no OpenAI embeddings
-        # equivalent, so a client states it through ``extra``.
+        # ``input_type`` is required by Cohere and has no OpenAI equivalent, so a
+        # client states it through ``extra``.
         RequestType.EMBEDDING: frozenset({"input_type"}),
         RequestType.RERANK: COHERE_RERANK_EXTRA_KEYS,
     }
-
-    # ------------------------------------------------------------------
-    # Chat
-    # ------------------------------------------------------------------
 
     def _build_request_body(self, request: InternalRequest) -> dict[str, Any]:
         outbound = self._build_outbound_body(request, request_type="chat")
@@ -150,9 +130,8 @@ class CohereAdapter(
     ) -> AsyncIterator[str | dict[str, Any]]:
         """Stream a chat completion, converting Cohere's events to canonical chunks.
 
-        Cohere streams named events rather than OpenAI chunks and never sends
-        ``[DONE]`` (docs.cohere.com/docs/streaming): the stream ends after the
-        single ``message-end`` event, so the terminal chunk is flushed and
+        Cohere streams named events and never sends ``[DONE]``: the stream ends after
+        the single ``message-end`` event, so the terminal chunk is flushed and
         ``[DONE]`` appended here instead of by the shared template.
         """
         url = self._resolve_endpoint_url("chat_completion", self.CHAT_ENDPOINT, model=request.model)
@@ -162,8 +141,8 @@ class CohereAdapter(
         stream_timeout = self._get_stream_timeout()
 
         async def _stream_generator():
-            # Fresh per attempt: the converter carries the turn's usage and
-            # terminal state, which must not leak across a retry.
+            # Fresh per attempt: the converter carries the turn's usage and terminal
+            # state, which must not leak across a retry.
             converter = self._get_serializer().get_chunk_converter(
                 model=request.model, request_id=request.request_id or ""
             )
@@ -206,17 +185,12 @@ class CohereAdapter(
 
         return self._with_retry_generator(_stream_generator, cancel_token=cancel_token)
 
-    # ------------------------------------------------------------------
-    # Errors
-    # ------------------------------------------------------------------
-
     def _parse_error_response(self, status_code: int, error_body: dict[str, Any]) -> ProviderError:
         """Parse Cohere's error body.
 
-        Cohere answers ``{"message": ..., "id": ...}`` at the top level rather
-        than OpenAI's ``{"error": {...}}`` envelope (docs.cohere.com/reference/
-        chat, "Errors"), so the shared parser would hand the client a stringified
-        dict as the message.
+        Cohere answers ``{"message": ..., "id": ...}`` at the top level rather than
+        OpenAI's ``{"error": {...}}`` envelope, so the shared parser would hand the
+        client a stringified dict as the message.
         """
         body = error_body.get("error")
         container = body if isinstance(body, dict) else error_body
@@ -229,24 +203,19 @@ class CohereAdapter(
             original_error=error_body,
         )
 
-    # ------------------------------------------------------------------
-    # Rerank
-    # ------------------------------------------------------------------
-
     async def rerank(
         self, request: InternalRerankRequest, **_kwargs: Any
     ) -> InternalRerankResponse:
         """Rerank, re-attaching the documents v2 does not echo.
 
-        v2 answers ranked indexes and scores only, while the proxy's rerank
-        protocol reports each ranked document back to the client (the v1 behaviour
-        every other upstream in this family keeps). The request's own documents are
-        the same texts the upstream scored, so they are projected back by index.
+        v2 answers ranked indexes and scores only, while the proxy's rerank protocol
+        reports each ranked document back; the request's own documents are the texts
+        the upstream scored, so they are projected back by index.
         """
         result = await super().rerank(request)
         if request.return_documents is False:
-            # The client asked for ranked indexes and scores only; the mixin has
-            # already dropped the documents, so nothing is projected back.
+            # The client asked for indexes and scores only; the mixin already dropped
+            # the documents, so nothing is projected back.
             return result
         for ranked in result.results:
             if ranked.document is not None:
@@ -259,20 +228,15 @@ class CohereAdapter(
             )
         return result
 
-    # ------------------------------------------------------------------
-    # Audio
-    # ------------------------------------------------------------------
-
     def _build_transcription_data(
         self, request: Any, stream: bool = False
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Build Cohere's transcription multipart form.
 
-        Cohere requires ``model``, ``language`` (ISO-639-1) and ``file``, and
-        documents no other OpenAI transcription field: ``prompt``,
-        ``response_format``, ``timestamp_granularities`` and ``include`` are
-        dropped, so the client's own response format is honoured by the protocol
-        formatter instead of being promised upstream.
+        Cohere requires ``model``, ``language`` (ISO-639-1) and ``file`` and documents
+        no other OpenAI transcription field, so ``prompt``/``response_format``/
+        ``timestamp_granularities`` are dropped and the client's own response format
+        is honoured by the protocol formatter instead.
         """
         if not request.language:
             raise ProviderError(
@@ -289,9 +253,8 @@ class CohereAdapter(
         }
         if request.temperature:
             data["temperature"] = str(request.temperature)
-        # ``file`` must be the last part of the multipart body (Cohere's
-        # compatibility docs state the same for the OpenAI envelope); the
-        # transport sends data fields before files, so this stays last.
+        # ``file`` must be the last part of the multipart body; the transport sends
+        # data fields before files, so this stays last.
         files = {"file": (request.filename, request.file)}
         return data, files
 
@@ -302,10 +265,6 @@ class CohereAdapter(
             error_type="invalid_request_error",
             provider_name=self.provider_name,
         )
-
-    # ------------------------------------------------------------------
-    # Models
-    # ------------------------------------------------------------------
 
     async def list_models(self, client: Any = None) -> list[ProviderModelInfo]:
         """List Cohere's catalog, following its own pagination vocabulary."""
@@ -337,8 +296,8 @@ class CohereAdapter(
         return ProviderModelInfo(
             id=model_id,
             name=model_id,
-            # Cohere's catalog describes its models by endpoint family and context
-            # window, not by a display name.
+            # Cohere's catalog describes models by endpoint family and context window,
+            # not by a display name.
             context_length=(
                 context_length
                 if isinstance(context_length, int) and not isinstance(context_length, bool)

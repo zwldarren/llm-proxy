@@ -1,31 +1,17 @@
-"""Log intake — the verbs that turn a request situation into stored records.
+"""Log intake: the verbs that turn a request situation into stored records.
 
-One verb per situation: a caller supplies the facts its situation actually has
-(an :class:`EventContext`, the raw request and an exception, an explicit audit
-action, a tool-call entry) and the verb owns classification, attribution, the
-server/service stamps, which records the situation produces (an early failure
-writes a usage row too), and the ``audit_log_written`` deduplication flag.
+One verb per situation, owning classification, attribution, the server/service
+stamps, which records the situation produces (an early failure writes a usage row
+too), and the ``audit_log_written`` deduplication flag. The verbs are idempotent
+through that flag, so the pipeline, the exception handler and the admin middleware
+never write two rows for one request.
 
-The three endpoint-lifecycle verbs (``record_request_end`` and friends) do not
-assemble a row themselves any more: they finalize the capture, then emit one
-observation to the database bus, where the request-log and usage sinks project it
-(ADR-0044). The remaining situations build their row through the shared
-assembler (:func:`llm_proxy.observability.store.assemble_row`) and dispatch
-directly.
-
-That last point is why the verbs are idempotent: the flag exists so the pipeline,
-the exception handler and the admin middleware never write two rows for one
-request, and the correct ordering of "check then set" used to be spread across
-five modules. Here it is private state of the verb. ``RequestLogCreate`` is the
-store's assembly detail (:mod:`llm_proxy.observability.store`) — no call site
-builds one, and no verb owns the row shape.
-
-The module is configured once at startup (:func:`configure`, re-exported from the
-store) with the config manager that resolves the live UI-managed
-:class:`LoggingConfig`; tests may pass a config directly or configure nothing and
-fall back to the on-disk defaults.
-
-See ADR-0020.
+The endpoint-lifecycle verbs finalize the capture and emit one observation to the
+database bus, where the request-log and usage sinks project it (ADR-0044). The
+remaining situations build their row through ``store.assemble_row`` and dispatch
+directly. No call site builds a ``RequestLogCreate``: that shape belongs to the
+store. Configuration comes from :func:`configure` (re-exported from the store) and
+resolves the live UI-managed :class:`LoggingConfig` (ADR-0020).
 """
 
 import asyncio
@@ -92,14 +78,9 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Situation inputs
-#
-# The entry-shaped situations (tool calls, internal calls, realtime turns) pass
-# their own record. Declared structurally so the owning package keeps its type
-# and this module does not import it back — the verb documents exactly which
-# fields it reads.
-# ---------------------------------------------------------------------------
+# The entry-shaped situations (tool calls, internal calls, realtime turns) pass their
+# own record, declared structurally so the owning package keeps its type and this
+# module does not import it back.
 
 
 @dataclass(frozen=True)
@@ -187,11 +168,6 @@ class CostBreakdown(Protocol):
     audio_output_tokens: int | None
 
 
-# ---------------------------------------------------------------------------
-# Classification
-# ---------------------------------------------------------------------------
-
-
 def _tool_outcome(status_code: int) -> str:
     """Tool rows keep the binary success/failure outcome the tool writers used."""
     return Outcome.SUCCESS if 200 <= status_code < 300 else Outcome.FAILURE
@@ -207,14 +183,9 @@ def mask_for_storage(payload: Any) -> Any:
     return mask_payload(payload, sensitive_keys_for(logging_config()))
 
 
-# ---------------------------------------------------------------------------
-# Rejection dedupe
-#
-# Rejections are the one path a client can trigger on every retry, so the row
-# itself must be bounded per (key, status) window. Process-local: N workers
-# collapse to at most N rows per window.
-# ---------------------------------------------------------------------------
-
+# Rejections are the one path a client can trigger on every retry, so the row itself
+# must be bounded per (key, status) window. Process-local: N workers collapse to at
+# most N rows per window.
 REJECTION_LOG_DEDUPE_WINDOW_S = 10.0
 _MAX_DEDUPE_ENTRIES = 1024
 
@@ -264,9 +235,7 @@ def reset_rejection_log_dedupe() -> None:
         _recent_rejections.clear()
 
 
-# ---------------------------------------------------------------------------
-# The audit_log_written flag — private dedup state
-# ---------------------------------------------------------------------------
+# The ``audit_log_written`` flag: private dedup state for the verbs above.
 
 
 def _already_logged(request: Any) -> bool:
@@ -280,10 +249,8 @@ def _mark_logged(request: Any) -> None:
 def _request_facts(request: Request, *, client_ip: str | None = None) -> dict[str, Any]:
     """Mechanical request facts shared by every request-bound row.
 
-    ``client_ip`` overrides the peer-address derivation when the situation
-    carries a more specific one. The row id stays with the caller: it has three
-    provenances (a caller-supplied id, the request's minted id, a generated tool
-    id), and each situation knows which one it has.
+    The row id stays with the caller: it has three provenances (caller-supplied, the
+    request's minted id, a generated tool id) and each situation knows which it has.
     """
     return {
         "endpoint": request.url.path,
@@ -294,7 +261,6 @@ def _request_facts(request: Request, *, client_ip: str | None = None) -> dict[st
 
 
 def _identity_fields(request: Request) -> dict[str, Any]:
-    """Attribution fields derived from the request's identity."""
     identity = get_request_identity(request)
     return {
         "user_identity": identity.display_name,
@@ -311,8 +277,8 @@ def _dispatch_request_row(
 ) -> bool:
     """Dispatch a request-bound row, marking the request logged when it lands.
 
-    The mark is what makes the request-bound situations idempotent: whichever
-    one gets there first owns the row, and later ones are dropped.
+    The mark makes the request-bound situations idempotent: whichever gets there
+    first owns the row.
     """
     written = dispatch_row(log_data, usage_record)
     if written:
@@ -331,9 +297,8 @@ async def _emit_database(observation: RequestObservation) -> None:
     """Hand one observation to the database sinks (ADR-0044).
 
     Shielded because this runs in the response task's teardown, which a client
-    disconnect cancels: cancellation may abort the *await* (the caller's cleanup
-    swallows it) but must not abort the fan-out, or the 499 row disappears. Before
-    the seam, the row was enqueued synchronously at this point.
+    disconnect cancels: cancellation may abort the *await* but must not abort the
+    fan-out, or the 499 row disappears.
     """
     await asyncio.shield(database_bus().emit(observation))
 
@@ -345,8 +310,8 @@ async def record_request_end(
 ) -> None:
     """Record a completed non-streaming request: one row and one usage record.
 
-    Preparation moved to the capture side (ADR-0044); the row and the usage
-    record are written by the two database sinks of the observation bus.
+    Preparation happens on the capture side (ADR-0044); the two database sinks write
+    the row and the usage record.
     """
     observation = await capture_request_end(
         context,
@@ -385,11 +350,6 @@ async def record_stream_end(
     await _emit_database(observation)
 
 
-# ---------------------------------------------------------------------------
-# Middleware situations (requests the pipeline never reached)
-# ---------------------------------------------------------------------------
-
-
 def record_early_failure(
     request: Request,
     error: Exception,
@@ -400,10 +360,10 @@ def record_early_failure(
 ) -> None:
     """Record a request that failed before the pipeline could capture it.
 
-    The unified capture layer only runs inside ``UnifiedProcessor.process``, so
-    headers and body are backfilled here from the request's facts (stashed by the
-    protocol handler) and masked. Writes the log row *and* the usage record so
-    usage metrics count the failure. Idempotent.
+    The unified capture layer only runs inside ``UnifiedProcessor.process``, so headers
+    and body are backfilled here from the request's facts (stashed by the protocol
+    handler) and masked. Writes the log row *and* the usage record so usage metrics
+    count the failure. Idempotent.
     """
     if _already_logged(request):
         return
@@ -459,9 +419,8 @@ def record_early_failure(
 def _backfill_request_data(request: Request, config: LoggingConfig) -> tuple[dict[str, Any], Any]:
     """Best-effort headers/body from the request's facts. Never raises.
 
-    The body goes through the same :class:`ContentPolicy` the sinks obey, so an
-    early failure masks the configured keys (not only the built-in ones) and
-    returns ``None`` — the caller's "bodies are off" marker — in ``none`` mode.
+    The body goes through the same :class:`ContentPolicy` the sinks obey, so an early
+    failure masks the configured keys and returns ``None`` in ``none`` mode.
     """
     try:
         facts = facts_for(request)
@@ -529,11 +488,9 @@ def record_admin_request(
 ) -> None:
     """Record an admin API request audited by the HTTP logging middleware.
 
-    The middleware's ASGI body-teeing captured and masked the bodies onto the
-    request's facts before calling this. The resource id is derived from the
-    real body *before* the body switch scrubs it, so the row still identifies
-    what was touched. Idempotent: it never writes a second row for a request
-    some other situation already logged.
+    The middleware's ASGI body-teeing captured and masked the bodies onto the request's
+    facts. The resource id is derived from the real body *before* the body switch
+    scrubs it, so the row still identifies what was touched. Idempotent.
     """
     if _already_logged(request):
         return
@@ -551,7 +508,7 @@ def record_admin_request(
         request_headers = facts.request_headers
         response_headers = facts.response_headers
         # Admin payloads carry credentials, so this row masks them even when the
-        # deployment stores bodies verbatim (``full``); it never widens.
+        # deployment stores bodies verbatim; it never widens.
         policy = ContentPolicy.resolve(config)
         if policy.mode == "none":
             request_body = body_marker(bodies_enabled=False)
@@ -590,11 +547,6 @@ def record_admin_request(
         _dispatch_request_row(request, log_data)
     except Exception:
         logger.debug("Failed to write admin audit log", exc_info=True)
-
-
-# ---------------------------------------------------------------------------
-# Explicit audit actions (admin operations, auth events)
-# ---------------------------------------------------------------------------
 
 
 def _record_audit_action(
@@ -640,9 +592,8 @@ def _record_audit_action(
             resource_id=resource_id,
             outcome=outcome,
             log_metadata=metadata,
-            # Headers are metadata, not content: the row keeps them (masked)
-            # even when body logging is off, so a rejected or failed sign-in
-            # still says which client/proxy produced it.
+            # Headers are metadata, not content: the row keeps them (masked) even with
+            # body logging off, so a failed sign-in still says which client produced it.
             request_headers=mask_headers(request.headers),
         )
         _dispatch_request_row(request, log_data)
@@ -662,8 +613,8 @@ def record_member_action(
 ) -> None:
     """Record a team member-management operation.
 
-    Records the operating admin as the actor and the target member as the
-    resource — detail path-based classification cannot recover.
+    The operating admin is the actor and the target member the resource, detail that
+    path-based classification cannot recover.
     """
     metadata: dict[str, Any] = {"member_operation": True}
     if extra:
@@ -746,9 +697,8 @@ def record_failed_auth(
 ) -> None:
     """Record a failed authentication attempt.
 
-    Deliberately not deduplicated: failed auth is a security signal, and
-    collapsing repeats would hide a credential-stuffing attempt. The client IP
-    stands in as the identity because no key was verified.
+    Deliberately not deduplicated: collapsing repeats would hide credential stuffing.
+    The client IP stands in as the identity because no key was verified.
     """
     _record_audit_action(
         request,
@@ -779,12 +729,11 @@ def record_rejection(
 ) -> None:
     """Record a request rejected before processing (rate limit, budget, model ACL).
 
-    These short-circuit in middleware, so no endpoint row would otherwise exist.
-    The row records the status, the reason and the masked request headers — never
-    the request body, because this is the path a client can trigger cheaply and
-    it must not become a write amplifier. Rows are deduplicated per (API key,
-    status) within the window; collapsed attempts are reported in metadata.
-    Idempotent, never raises.
+    These short-circuit in middleware, so no endpoint row would otherwise exist. The row
+    records the status, the reason and the masked headers, never the body: this is the
+    path a client can trigger cheaply and it must not become a write amplifier. Rows are
+    deduplicated per (API key, status) within the window, and collapsed attempts are
+    reported in metadata. Idempotent, never raises.
     """
     if _already_logged(request):
         return
@@ -818,9 +767,8 @@ def record_rejection(
             resource_id=resource_id or identity.api_key_name,
             outcome=determine_outcome(status_code),
             log_metadata=metadata,
-            # The request body is deliberately never stored here (this is the
-            # cheap-to-trigger path), but headers are diagnostic metadata and
-            # the operator needs them to tell which client hit the limit.
+            # The body is deliberately never stored here, but the operator needs the
+            # headers to tell which client hit the limit.
             request_headers=mask_headers(request.headers),
         )
         written = _dispatch_request_row(request, log_data)
@@ -830,14 +778,9 @@ def record_rejection(
     if written:
         _mark_logged(request)
     else:
-        # The row never reached the writer; do not let this reservation swallow
-        # the attempts that follow it.
+        # The row never reached the writer; do not let this reservation swallow the
+        # attempts that follow it.
         _release_rejection(dedupe_key, now)
-
-
-# ---------------------------------------------------------------------------
-# Tool, internal and realtime calls
-# ---------------------------------------------------------------------------
 
 
 def _tool_request_id() -> str:
@@ -937,8 +880,8 @@ def record_internal_call(
 ) -> None:
     """Record one internal model call (the routing judge, ADR-0018).
 
-    The row and the usage record are both this call's; attribution belongs to
-    the request that triggered it, because the spend is that request's.
+    The row and the usage record are both this call's, but attribution belongs to the
+    request that triggered it, because the spend is that request's.
     """
     metadata = dict(entry.log_metadata)
     if entry.provider_model_name:
@@ -982,9 +925,9 @@ def record_realtime_turn(
 ) -> None:
     """Record one completed Realtime turn (ADR: one row per ``response.done``).
 
-    Writes the row and the usage record — budgets and the spend dashboard read
-    ``usage_records``, so without the second write realtime spend would not
-    count toward key/user caps.
+    Writes the row and the usage record: budgets and the spend dashboard read
+    ``usage_records``, so without the second write realtime spend would not count
+    toward key/user caps.
     """
     metadata: dict[str, Any] = {
         "realtime": True,

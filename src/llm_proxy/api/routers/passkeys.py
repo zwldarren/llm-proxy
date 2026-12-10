@@ -77,7 +77,6 @@ def _webauthn():
 
 
 def _webauthn_module():
-    """The py_webauthn module alone, for the two verify-response calls."""
     return _webauthn()[0]
 
 
@@ -123,10 +122,9 @@ _MAX_TRANSPORT_LEN = 32
 def _credential_transports(credential: dict[str, Any]) -> list[str] | None:
     """Coerce the client-supplied ``transports`` into the stored shape.
 
-    ``credential`` is an opaque dict, so pydantic never validates this field.
-    Persisting something that is not a list of strings makes every later
-    ``GET /api/me/passkeys`` fail response-model validation, which would take
-    the whole listing (and this account's passkey management) down with it.
+    ``credential`` is an opaque dict that pydantic never validates; persisting a
+    non-list-of-strings would make every later ``GET /api/me/passkeys`` fail
+    response-model validation.
     """
     raw = credential.get("transports")
     if not isinstance(raw, list):
@@ -280,9 +278,8 @@ async def delete_passkey(
     record = await repo.get_by_id(credential_row_id)
     if record is None or record.user_id != user.id:
         raise NotFoundError(message="Passkey not found")
-    # Lock the account row so the "is this the last factor?" check and the
-    # delete below cannot interleave with a concurrent removal of the other
-    # passkey; without it both requests observe two credentials and both win.
+    # Lock the account row so the "is this the last factor?" check and the delete
+    # cannot interleave with a concurrent removal of the other passkey.
     locked = await UserRepository(session).get_for_update(user.id)
     if locked is None or not locked.is_active:
         raise AuthenticationFailedError(message="Account is disabled")
@@ -360,10 +357,10 @@ async def _verify_login_credential(
     credential: dict[str, Any],
     purpose: str,
 ) -> tuple[UserRecord, Any, dict[str, Any]]:
-    """Verify a WebAuthn assertion and return the user, the credential and the claims.
+    """Verify a WebAuthn assertion; returns the user, the credential and the claims.
 
     Every rejection is audited: these endpoints are public, so a success-only
-    trail leaves credential probing against the passkey flow invisible.
+    trail would leave credential probing against the passkey flow invisible.
     """
     try:
         return await _verify_login_credential_impl(
@@ -377,8 +374,8 @@ async def _verify_login_credential(
         client_ip = get_client_ip(request)
         record_auth_event(
             request,
-            # No account is proven on a failed public login, so the client IP
-            # stands in as the actor (the same convention as record_failed_auth).
+            # No account is proven on a failed public login, so the client IP stands
+            # in as the actor (the same convention as record_failed_auth).
             username=client_ip,
             client_ip=client_ip,
             outcome=Outcome.FAILURE,
@@ -469,8 +466,8 @@ async def finish_login(
         client_ip=get_client_ip(request),
         outcome=Outcome.SUCCESS,
         auth_method="passkey",
-        # The passkey satisfied both factors, so this event names the second
-        # factor explicitly instead of leaving it to be inferred from the flow.
+        # The passkey satisfied both factors, so name the second factor explicitly
+        # rather than leaving it to be inferred from the flow.
         metadata_extra={"operation": "passkey_login", "second_factor": "none"},
     )
     return await issue_login_response(request, response, session, user, auth_method="passkey")
@@ -540,9 +537,9 @@ async def finish_step_up(
     identity = get_request_identity(request)
     if not identity.console_session_id:
         raise AuthenticationFailedError(message="Session not found")
-    # The challenge token was minted for one console session; refusing it in
-    # any other one keeps a captured challenge+assertion pair from being
-    # replayed against a different login of the same account.
+    # The challenge token was minted for one console session; refusing it elsewhere
+    # keeps a captured challenge+assertion pair from being replayed against
+    # another login of the same account.
     if claims.get("sid") != identity.console_session_id:
         raise AuthenticationFailedError(message="Invalid passkey challenge")
     repo = UserSessionRepository(session)

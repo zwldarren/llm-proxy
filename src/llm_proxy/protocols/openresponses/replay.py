@@ -1,10 +1,8 @@
 """Replay stored Responses items back into the unified conversation.
 
-The inverse of materialize (``conversation_to_input_items``): converts the
-input/output items of a stored response into unified messages and prepends
-them to the live conversation. Used for ``previous_response_id`` continuations
-and for resolving ``item_reference`` entries that point at items stored with
-the previous response.
+The inverse of materialize (``conversation_to_input_items``). Used for
+``previous_response_id`` continuations and for ``item_reference`` entries that
+point at items stored with the previous response.
 """
 
 from types import SimpleNamespace
@@ -27,32 +25,18 @@ def replay_stored_response(
     unresolved_refs: list[tuple[int, str]] | None = None,
     request: Any | None = None,
 ) -> int:
-    """Prepend a stored response's items to the conversation.
+    """Prepend a stored response's items to the conversation; returns how many.
 
-    Both item lists go through the same dispatch logic used at request-parse
-    time, so every item type (custom_tool_call, local_shell_call,
-    tool_search_call/output, web_search_call, agent_message, compaction,
-    item_reference, ...) round-trips exactly as it would in a request body —
-    including rehydration of proxy-produced compaction blobs and preservation
-    of the assistant ``phase`` label.
-
-    When ``unresolved_refs`` (``(message_index, ref_id)`` pairs recorded at
-    parse time) is given, the referenced items are spliced into the
-    conversation at their recorded positions after the prepend.
-
-    When ``request`` is given, tools discovered by ``tool_search_output`` items in
-    the stored turn are attached to it (via ``attach_discovered_tools``) so they
-    stay callable for providers that bridge ``tool_search`` to a function tool.
-
-    Returns the number of messages prepended.
-    """
+    Both item lists go through the request-parse dispatch, so every item type round-trips as
+    it would in a request body, rehydrated compaction blobs and the assistant ``phase``
+    included. ``unresolved_refs`` are spliced in at their recorded positions; ``request``
+    receives the tools that ``tool_search_output`` items discovered in the stored turn."""
     prev_messages: list[Message] = []
     prev_system: list[SystemMessage] = []
 
-    # A live turn's ``instructions`` replaces the stored turn's instead of
-    # stacking with it, so inherit the stored value only when the live turn has
-    # none, and skip it if an identical system message is already present.
-    # Duplicate system messages would break prompt-cache prefix matching.
+    # A live turn's ``instructions`` replaces the stored turn's rather than
+    # stacking, so inherit the stored value only when the live turn has none; skip
+    # an identical message, since duplicates break prompt-cache prefix matching.
     client_supplied_instructions = bool(
         request is not None
         and isinstance(getattr(request, "_raw_protocol_data", None), dict)
@@ -70,10 +54,8 @@ def replay_stored_response(
     # item_reference entries resolve against items seen earlier in the
     # stored input/output.
     seen_items: dict[str, dict[str, Any]] = {}
-    # additional_tools items inside a stored turn are turn-scoped
-    # injections; absorb them into a throwaway holder (the current request
-    # re-declares its own tools) instead of polluting InternalRequest.tools
-    # with raw dicts.
+    # ``additional_tools`` inside a stored turn is a turn-scoped injection; absorb
+    # it into a throwaway holder instead of polluting ``InternalRequest.tools``.
     tools_sink = SimpleNamespace(tools=None)
     discovered = DiscoveredToolsCollector()
 
@@ -108,10 +90,9 @@ def replay_stored_response(
         discovered.attach_to(request)
 
     if prev_system:
-        # Deduplicate replayed system messages against the live turn's system
-        # messages (and within prev_system itself) so multi-turn chains where an
-        # intermediate turn inherited instructions into stored ``input`` do not
-        # stack duplicate system messages when a later turn re-sends them.
+        # Deduplicate against the live system messages and within prev_system, so a
+        # chain whose intermediate turn inherited instructions into stored ``input``
+        # does not stack duplicates.
         existing_texts = {m.text_content for m in conversation.system_messages}
         deduped_prev: list[SystemMessage] = []
         seen_prev: set[str] = set()
@@ -123,7 +104,6 @@ def replay_stored_response(
             deduped_prev.append(sys_msg)
         if deduped_prev:
             conversation.system_messages = [*deduped_prev, *conversation.system_messages]
-    # Prepend previous messages before current messages
     conversation.messages = prev_messages + conversation.messages
 
     prepended_count = len(prev_messages)
@@ -139,15 +119,12 @@ def _splice_item_references(
     prepended_count: int,
     request: Any | None = None,
 ) -> None:
-    """Splice item_reference targets from a stored response into the conversation.
+    """Splice stored ``item_reference`` targets into the conversation.
 
-    Parse-time resolution of ``item_reference`` only sees items within the
-    current request body; references to items stored with a previous response
-    are recorded as ``(message_index, ref_id)`` pairs (the message boundary
-    where the reference appeared in the new input). The referenced items are
-    converted through the same dispatch logic used at parse time and inserted
-    at their recorded positions (shifted by the number of prepended messages
-    and by earlier insertions).
+    Parse time only sees the current body, so references to a previous response's
+    items are recorded as ``(message_index, ref_id)``; each resolves through the
+    parse-time dispatch and lands at its recorded position, shifted by the
+    prepended messages and by earlier insertions.
     """
     catalog: dict[str, dict[str, Any]] = {}
     for source in (stored.get("input"), stored.get("output")):
@@ -168,11 +145,8 @@ def _splice_item_references(
         pending_blocks: list = []
         pending_ws: list = []
         pending_phase: list = [None]
-        # additional_tools items inside a resolved reference are turn-scoped
-        # injections from the *previous* turn; absorb them into a throwaway
-        # holder (the current request declares its own tools) instead of
-        # polluting InternalRequest.tools with raw dicts — same treatment as
-        # replay_stored_response's tools_sink.
+        # ``additional_tools`` in a resolved reference is a turn-scoped injection
+        # from the previous turn; absorb it like replay_stored_response's sink.
         tools_sink = SimpleNamespace(tools=None)
         discovered = DiscoveredToolsCollector()
         try:

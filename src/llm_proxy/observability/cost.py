@@ -1,14 +1,10 @@
 """Shared event-cost finalization for tracing handlers.
 
-Cost calculation used to live entirely inside ``AuditLogHandler``, which meant
-that tracing backends registered *before* the audit handler (e.g. Langfuse) ran
-their ``on_request_end`` / ``on_stream_end`` with ``context.cost_usd`` still
-``None`` — so they never recorded the proxy-computed cost.
-
-These helpers let the processing pipeline finalize usage + cost *before*
-dispatching the end events, so every tracing backend observes the same
-populated ``EventContext``. ``AuditLogHandler`` keeps its existing guards and
-simply skips re-calculation when the cost is already set.
+Backends registered before the audit handler (e.g. Langfuse) ran their end hooks
+with ``context.cost_usd`` still ``None``, so they never recorded the
+proxy-computed cost. These helpers let the pipeline finalize usage + cost *before*
+dispatching the end events, so every backend observes the same populated
+``EventContext``.
 """
 
 from datetime import UTC, datetime
@@ -29,13 +25,10 @@ logger = get_logger(__name__)
 async def extract_streaming_usage(context: EventContext) -> None:
     """Pull accumulated usage off a streaming transformer into the context.
 
-    No-op for non-streaming requests (``context.transformer`` is ``None``) and
-    safe to call multiple times: ``EventContext.update_usage`` folds each
-    observation monotonically (``merge_latest``), so a repeated or partial report
-    never withdraws a fact the turn already reported.
-
-    Args:
-        context: Event context whose transformer may carry final usage
+    No-op for non-streaming requests (``context.transformer`` is ``None``) and safe
+    to call multiple times: ``update_usage`` folds monotonically (``merge_latest``),
+    so a repeated or partial report never withdraws a fact the turn already
+    reported.
     """
     transformer = getattr(context, "transformer", None)
     if transformer is None:
@@ -56,9 +49,8 @@ def proxy_dimensions(context: EventContext) -> ProxyBillableDimensions:
     """What the proxy itself produced, for billing to price beside the record.
 
     The record holds the provider's facts; these are the proxy's own (generated
-    images, synthesized characters, executed searches). Assembled here rather than
-    asked of the context so observability's capture object stays free of billing's
-    read-model types.
+    images, synthesized characters, executed searches). Assembled here so the
+    capture object stays free of billing's read-model types.
     """
     return ProxyBillableDimensions(
         images_generated=context.images_generated,
@@ -73,12 +65,7 @@ async def calculate_event_cost(
 ) -> None:
     """Compute and set ``context.cost_usd`` if it has not been set yet.
 
-    Mirrors the precedence used by ``AuditLogHandler._calculate_cost``:
-    provider-reported cost wins, otherwise the proxy's pricing DB is used.
-
-    Args:
-        context: Event context with token / provider-reported cost data
-        config_manager: Config manager providing model pricing (may be None)
+    Provider-reported cost wins, otherwise the proxy's pricing DB is used.
     """
     if context.cost_usd is not None:
         return
@@ -91,13 +78,12 @@ async def calculate_event_cost(
     if config_manager is None:
         return
 
-    # Token-estimation fallback: when the provider reported no billable usage
-    # at all (e.g. stream_options.include_usage=false or a usage-less
-    # OpenAI-compatible response), estimate prompt tokens from the request
-    # messages and completion tokens from the generated text so the cost is
-    # not silently dropped. Chat-only: non-chat request types carry their own
-    # billable dimensions (images, audio duration) and their ``input`` field
-    # is not a conversation.
+    # Token-estimation fallback: when the provider reported no billable usage at all
+    # (e.g. stream_options.include_usage=false or a usage-less OpenAI-compatible
+    # response), estimate prompt tokens from the request messages and completion
+    # tokens from the generated text so the cost is not silently dropped. Chat-only:
+    # other request types carry their own billable dimensions (images, audio
+    # duration) and their ``input`` field is not a conversation.
     messages: list[dict[str, Any]] | None = None
     completion_text: str | None = None
     if not context.has_billable_data():
@@ -134,11 +120,8 @@ async def calculate_event_cost(
 def _extract_request_messages(body: dict[str, Any]) -> list[dict[str, Any]] | None:
     """Extract the conversation from a raw request body for token estimation.
 
-    Handles the OpenAI/Anthropic/Ollama ``messages`` field and the
-    OpenResponses ``input`` field (a plain string or a list of items).
-
-    Returns:
-        The conversation as message dicts, or None when nothing is found.
+    Handles the OpenAI/Anthropic/Ollama ``messages`` field and the OpenResponses
+    ``input`` field (a plain string or a list of items).
     """
     messages = body.get("messages")
     if isinstance(messages, list):
@@ -154,13 +137,8 @@ def _extract_request_messages(body: dict[str, Any]) -> list[dict[str, Any]] | No
 def _extract_completion_text(context: EventContext) -> str | None:
     """Best-effort extraction of the generated text for token estimation.
 
-    Sources, in order of preference:
-    1. Streaming: the accumulated output blocks on the protocol transformer
-    2. Non-streaming: the formatted response body (OpenAI/Anthropic/Gemini/
-       OpenResponses shapes)
-
-    Returns:
-        The joined generated text, or None when nothing can be extracted.
+    Sources, in order: the accumulated output blocks on a streaming transformer,
+    then the formatted response body (OpenAI/Anthropic/Gemini/OpenResponses shapes).
     """
     transformer = getattr(context, "transformer", None)
     if transformer is not None:
@@ -220,12 +198,7 @@ async def finalize_event_cost(
     context: EventContext,
     config_manager: DatabaseConfigManager | None,
 ) -> None:
-    """Extract streaming usage then compute cost (pre-dispatch helper).
-
-    Args:
-        context: Event context to finalize
-        config_manager: Config manager providing model pricing (may be None)
-    """
+    """Extract streaming usage, then compute cost (pre-dispatch helper)."""
     await extract_streaming_usage(context)
     await calculate_event_cost(context, config_manager)
 

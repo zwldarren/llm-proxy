@@ -4,12 +4,11 @@ from collections.abc import Mapping
 
 
 def merge_passthrough_headers(headers: dict[str, str], client_headers: Mapping[str, str]) -> None:
-    """Merge captured client headers into outbound headers, in place.
+    """Merge captured client headers into ``headers`` in place, first writer wins.
 
-    Existing keys are never overridden (the adapter's own defaults win);
-    matching is case-insensitive, mirroring HTTP header semantics. Callers
-    with explicit override semantics (e.g. ``anthropic-version``) re-apply
-    them after this merge.
+    Matching is case-insensitive, mirroring HTTP header semantics; callers with
+    explicit override semantics (e.g. ``anthropic-version``) re-apply them after
+    this merge.
     """
     existing = {k.lower() for k in headers}
     for key, value in client_headers.items():

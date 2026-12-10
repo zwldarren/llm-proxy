@@ -1,8 +1,3 @@
-"""Core type definitions for the smart routing engine.
-
-Ported from UncommonRoute with adaptations for llm-proxy.
-"""
-
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -295,7 +290,6 @@ class CandidateScorecard:
     feedback_preference: float = 0.0
 
     def as_dict(self) -> dict[str, Any]:
-        """Return a JSON-serializable dict."""
         return {
             "model": self.model,
             "total": self.total,
@@ -318,8 +312,6 @@ class CandidateScorecard:
 
 @dataclass
 class RoutingDecision:
-    """Result of a routing decision: which model to use and why."""
-
     model: str
     tier: Tier
     complexity: float = 0.33
@@ -418,10 +410,9 @@ class RoutingInfeasibleError(RuntimeError):
 class ModelExperience:
     """Per-model EWMA stats read by Thompson sampling.
 
-    ``preference_ewma`` (in [-1, 1]) accumulates explicit user feedback
-    deltas; ``feedback`` (in [0, 1]) is its DB-persisted projection. The two
-    are linked by ``feedback = 0.5 + preference_ewma * 0.5`` so the DB row
-    only needs the single ``feedback`` column.
+    ``preference_ewma`` ([-1, 1]) accumulates explicit user feedback deltas;
+    ``feedback`` ([0, 1]) is its DB-persisted projection, linked by
+    ``feedback = 0.5 + preference_ewma * 0.5`` so the row needs one column.
     """
 
     name: str
@@ -432,11 +423,6 @@ class ModelExperience:
     cache_affinity: float = 0.0
     preference_ewma: float = 0.0
     feedback: float = 0.5
-
-
-# ---------------------------------------------------------------------------
-# Routing configuration dataclasses
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)

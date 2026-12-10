@@ -11,8 +11,6 @@ from .logs import DailyUsage, UsageByModel, UsageSummary
 
 
 class ApiKeyCreate(BaseModel):
-    """Schema for creating a new API key."""
-
     name: str = Field(..., min_length=1, max_length=255, description="Unique name for the API key")
     allowed_models: list[str] | None = Field(
         None, description="List of allowed model names. Empty/null means all models allowed."
@@ -96,7 +94,7 @@ class ApiKeyRead(BaseModel):
 
 
 class ApiKeyResponse(BaseModel):
-    """Schema for API key creation response (includes plain text key, shown once)."""
+    """Creation response carrying the plaintext key, which is shown once."""
 
     name: str = Field(..., description="Unique name for the API key")
     key: str = Field(..., description="The API key (only shown once on creation)")
@@ -122,8 +120,6 @@ class ApiKeyResponse(BaseModel):
 
 
 class ApiKeyUpdateModels(BaseModel):
-    """Schema for updating API key model restrictions."""
-
     allowed_models: list[str] | None = Field(
         None, description="List of allowed model names. Empty/null means all models allowed."
     )
@@ -135,11 +131,10 @@ class ApiKeyUpdateModels(BaseModel):
 
 
 class ApiKeyUpdate(BaseModel):
-    """Schema for updating an API key's name, restrictions, status, expiry, or budget.
+    """Rename, re-restrict, enable/disable, re-expire or re-budget an existing key.
 
-    Only explicitly provided fields are changed (see ``exclude_unset`` usage in
-    the router). Explicitly passing ``null`` for ``expires_at`` or ``budget_usd``
-    clears the expiry / budget.
+    Only explicitly provided fields are changed (see ``exclude_unset`` in the router).
+    Explicitly passing ``null`` for ``expires_at`` or ``budget_usd`` clears it.
     """
 
     name: str | None = Field(
@@ -188,12 +183,11 @@ class ApiKeyUpdate(BaseModel):
     def validate_budget_fields(self) -> ApiKeyUpdate:
         """Reject contradictory budget fields within a single request.
 
-        Clearing the cap while setting a window (or reset day) is contradictory.
-        A reset day requires the effective window to be monthly: when the period
-        is provided in the same request that is checked here, otherwise the
-        router checks the stored period. Likewise, a non-null period without a
-        cap in the same request is only valid when the stored key already has a
-        cap — the router enforces that against the stored record.
+        Clearing the cap while setting a window (or reset day) is contradictory. A reset day
+        requires the effective window to be monthly: when the period is in the same request
+        that is checked here, otherwise the router checks the stored period. Likewise a
+        non-null period without a cap is only valid when the stored key already has a cap —
+        the router enforces that against the stored record.
         """
         provided = self.model_fields_set
         usd_cleared = "budget_usd" in provided and self.budget_usd is None
@@ -207,8 +201,6 @@ class ApiKeyUpdate(BaseModel):
 
 
 class ApiKeyDeleteResponse(BaseModel):
-    """Schema for API key deletion response."""
-
     name: str = Field(..., description="Name of the deleted API key")
     message: str = Field(..., description="Human-readable message about the deletion")
 
@@ -216,8 +208,8 @@ class ApiKeyDeleteResponse(BaseModel):
 class ApiKeySpendSummary(BaseModel):
     """Per-key spend summary for the API key list view.
 
-    ``period_spend_usd`` / ``period_start`` are only present when the key has a
-    budget configured (they describe the current budget window).
+    ``period_spend_usd`` / ``period_start`` are only present when the key has a budget
+    configured; they describe the current budget window.
     """
 
     name: str = Field(..., description="API key name")

@@ -1,25 +1,19 @@
 """OTLP exporter: one span per request, exported through the OpenTelemetry SDK.
 
-Two tracing backends share this exporter:
+Two tracing backends share it: ``otel`` (any OTLP collector over HTTP/protobuf or
+gRPC) and ``langsmith`` (LangSmith's OTLP/HTTP ingest, which accepts traces only and
+reads the same ``gen_ai.*`` attributes plus a few ``langsmith.*`` ones of its own).
 
-- ``otel`` — any OTLP collector (Tempo, Jaeger, Phoenix, Grafana, …), over
-  HTTP/protobuf or gRPC;
-- ``langsmith`` — LangSmith's OTLP/HTTP ingest gateway, which accepts traces
-  only and reads the same ``gen_ai.*`` attributes plus a few ``langsmith.*``
-  ones of its own.
+The request lifecycle lives in ``tracing/handlers/providers/{otel,langsmith}/``;
+everything that talks to the SDK lives here. The exporter reads no ``EventContext``:
+it receives the immutable :class:`RequestObservation` plus the typed wire
+request/response, exactly like the Langfuse exporter (ADR-0044).
 
-The request lifecycle lives in
-``tracing/handlers/providers/{otel,langsmith}/handler.py``; everything that
-talks to the SDK lives here. The exporter reads no ``EventContext``: it receives
-the immutable :class:`RequestObservation` plus the typed wire request/response
-(the latter rendered by ``observability/content/registry.py``), exactly like the
-Langfuse exporter (ADR-0044).
-
-It is a *live* exporter, not a one-call sink: a span must be open before the
-response headers are written (they echo its trace id) and TTFT is recorded while
-the stream still runs. Per-request state is keyed by request id on the instance
-rather than kept in a ``ContextVar``, because streaming hooks run in a different
-asyncio task than the pipeline that opened the span.
+It is a *live* exporter: a span must be open before the response headers are written
+(they echo its trace id) and TTFT is recorded while the stream still runs.
+Per-request state is keyed by request id on the instance rather than kept in a
+``ContextVar``, because streaming hooks run in a different asyncio task than the
+pipeline that opened the span.
 """
 
 import asyncio
@@ -224,9 +218,8 @@ def _legacy_content(prefix: str, value: Any, *, role: str) -> dict[str, Any]:
 
     LangSmith's OTLP ingest reads the pre-semconv ``gen_ai.prompt.{n}.role`` /
     ``gen_ai.prompt.{n}.content`` spellings and renders them as the run's
-    ``inputs.messages`` / ``outputs.messages``. A payload that is not a message
-    list (rerank documents, an embedding batch, image URLs) is one JSON string
-    under the prefix instead.
+    ``inputs.messages`` / ``outputs.messages``. A payload that is not a message list
+    (rerank documents, an embedding batch, image URLs) is one JSON string.
     """
     messages: Any = value
     if isinstance(value, Mapping):
@@ -250,9 +243,9 @@ def _legacy_content(prefix: str, value: Any, *, role: str) -> dict[str, Any]:
 def _context_facts(record: RequestObservation) -> dict[str, Any]:
     """Facts every trace backend shows beside the GenAI attributes.
 
-    One mapping, then each exporter namespaces it (``llm_proxy.*`` attributes,
-    ``langsmith.metadata.*``): the decision of *which* facts describe a request
-    is made once, in ``RequestObservation``.
+    One mapping, which each exporter namespaces (``llm_proxy.*``,
+    ``langsmith.metadata.*``): which facts describe a request is decided once, in
+    ``RequestObservation``.
     """
     streaming = record.content is not None and record.content.streaming
     facts: dict[str, Any] = {
@@ -289,10 +282,9 @@ def _context_facts(record: RequestObservation) -> dict[str, Any]:
 def _usage_attributes(record: RequestObservation) -> dict[str, Any]:
     """``gen_ai.usage.*`` attributes from the canonical usage record.
 
-    The GenAI conventions define the input/output counters as *inclusive* (the
-    input count already contains cached tokens), unlike Langfuse's exclusive
-    buckets, so the counters are emitted as reported and the detail dimensions
-    sit beside them.
+    The GenAI conventions define the input/output counters as *inclusive* (the input
+    count already contains cached tokens), unlike Langfuse's exclusive buckets, so the
+    counters are emitted as reported with the detail dimensions beside them.
     """
     usage = record.usage.usage
     if usage is None:
@@ -318,10 +310,10 @@ def _usage_attributes(record: RequestObservation) -> dict[str, Any]:
 
 
 def _provider_top_k(params: Any) -> int | None:
-    """``top_k`` from whichever provider-specific parameter group sets it.
+    """``top_k`` from whichever provider group sets it.
 
-    ``top_k`` is not part of ``CommonParams``: only the Anthropic and Gemini
-    dialects carry it, and the semconv spelling is the same for both.
+    ``top_k`` is not part of ``CommonParams``; only the Anthropic and Gemini dialects
+    carry it.
     """
     for group in _TOP_K_PARAM_GROUPS:
         group_params = getattr(params, group, None)
@@ -332,7 +324,6 @@ def _provider_top_k(params: Any) -> int | None:
 
 
 def _model_parameter_attributes(params: Any) -> dict[str, Any]:
-    """``gen_ai.request.*`` attributes from the request's generation parameters."""
     common = getattr(params, "common", None)
     if common is None:
         return {}
@@ -357,7 +348,6 @@ def _model_parameter_attributes(params: Any) -> dict[str, Any]:
 
 
 def _request_attributes(record: RequestObservation, request: Any) -> dict[str, Any]:
-    """Everything known about the call before it finishes."""
     model = record.routing.model or getattr(request, "model", None)
     attributes: dict[str, Any] = {
         "gen_ai.operation.name": operation_name(
@@ -376,7 +366,6 @@ def _result_attributes(
     request: Any,
     response: Any | None,
 ) -> dict[str, Any]:
-    """Everything the finished call adds: response model, usage, cost."""
     attributes: dict[str, Any] = {}
     response_model = getattr(response, "model", None) or record.routing.provider_model_name
     if response_model:
@@ -391,10 +380,9 @@ def _result_attributes(
 def _parent_context(trace_id: str | None) -> Any:
     """A parent context that continues a caller-supplied trace, when usable.
 
-    The proxy accepts ``x-trace-id`` (and ``x-langfuse-trace-id``) so a caller can
-    nest this request's span inside the trace it already started. Only a
-    canonical 32-hex id can be continued; anything else would be silently
-    replaced by the SDK with a new trace anyway, so it is ignored here.
+    The proxy accepts ``x-trace-id`` (and ``x-langfuse-trace-id``) so a caller can nest
+    this request's span inside the trace it already started. Only a canonical 32-hex id
+    can be continued; the SDK would silently replace anything else with a new trace.
     """
     if not trace_id or not _TRACE_ID_RE.prefixmatch(trace_id):
         return None
@@ -414,16 +402,14 @@ def _parent_context(trace_id: str | None) -> Any:
 def _span_parent_context(backend: OtlpBackend, trace_id: str | None) -> Any:
     """The parent context this backend's span is started under (``None`` = root).
 
-    A generic OTLP collector accepts an orphan span: Tempo and Jaeger keep it and
-    show it as its own trace, so a caller-supplied trace id is continued there.
+    A generic OTLP collector accepts an orphan span: Tempo and Jaeger keep it and show
+    it as its own trace, so a caller-supplied trace id is continued there.
 
     LangSmith does not. Its ingest only materializes a trace whose root span is
-    present, so a span whose ``parent_span_id`` names a run that never arrives is
-    accepted (HTTP 200, and 409 on a retry) and then dropped without a trace in
-    the project — the whole export silently disappears behind a healthy-looking
-    gateway. Every request therefore leaves as its own root run, and the caller's
-    correlation id is still carried as ``llm_proxy.correlation_id`` /
-    ``langsmith.metadata.correlation_id``.
+    present: a span whose ``parent_span_id`` names a run that never arrives is accepted
+    (HTTP 200, 409 on retry) and then dropped, so the export silently disappears behind
+    a healthy gateway. Every request therefore leaves as its own root run, with the
+    caller's id still carried as ``llm_proxy.correlation_id``.
     """
     if backend == "langsmith":
         return None
@@ -454,18 +440,15 @@ class OtlpExporter(SendContentProjector):
         self.send_content = send_content
         self._provider: TracerProvider | None = provider
         self._tracer: Tracer = provider.get_tracer("llm-proxy")
-        # The id of the request the *current* context opened is needed by the
-        # header-writing seam, which asks this handler for a trace id without
-        # passing one. It runs in the same task that opened the span, so a
-        # ContextVar is the right key there; the per-request span and ids maps
-        # below are ordinary dicts because streaming hooks run in another task.
+        # The header-writing seam asks for a trace id without passing one, in the same
+        # task that opened the span, so a ContextVar is the right key there. The
+        # per-request span and ids maps below are ordinary dicts because streaming
+        # hooks run in another task.
         self._active_request_id: ContextVar[str | None] = ContextVar(
             f"otlp_active_request_id_{id(self)}", default=None
         )
         self._request_states: dict[str, _RequestState] = {}
         self._request_trace_ids: OrderedDict[str, tuple[str, str]] = OrderedDict()
-
-    # -- per-request state ------------------------------------------------
 
     def _set_trace_ids(self, request_id: str, trace_id: str, span_id: str) -> None:
         self._request_trace_ids[request_id] = (trace_id, span_id)
@@ -486,8 +469,6 @@ class OtlpExporter(SendContentProjector):
             return None
         ids = self._request_trace_ids.get(request_id)
         return ids[1] if ids is not None else None
-
-    # -- attributes -------------------------------------------------------
 
     @staticmethod
     def _set_attributes(span: Span, attributes: Mapping[str, Any]) -> None:
@@ -561,8 +542,6 @@ class OtlpExporter(SendContentProjector):
                     _legacy_content("gen_ai.completion", output_value, role="assistant")
                 )
         return attributes
-
-    # -- lifecycle --------------------------------------------------------
 
     def open(self, record: RequestObservation, request: Any) -> None:
         """Open the request's span before the response headers are written."""
@@ -687,8 +666,6 @@ class OtlpExporter(SendContentProjector):
             logger.error(f"{self.name} exporter failed to record error: {e}", exc_info=True)
         finally:
             state.span.end()
-
-    # -- client lifetime --------------------------------------------------
 
     async def flush(self) -> None:
         provider = self._provider

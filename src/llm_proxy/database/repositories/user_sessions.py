@@ -1,5 +1,3 @@
-"""User session repository for admin UI session API keys."""
-
 import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -17,33 +15,22 @@ def _hash_token(token: str) -> str:
 
 
 def generate_session_token() -> tuple[str, str]:
-    """Generate a session API key.
-
-    Returns:
-        tuple of (plaintext_token, sha256_hash)
-    """
+    """Return ``(plaintext_token, sha256_hash)``."""
     raw = uuid.uuid4().hex + uuid.uuid4().hex  # 64 hex chars
     token = f"sk-ui-{raw}"
     return token, _hash_token(token)
 
 
 class UserSessionRepository(BaseRepository):
-    """Repository for user session API keys."""
-
     async def create_session(
         self,
         user_id: int,
         *,
         auth_method: str = "password",
     ) -> tuple[UserSessionRecord, str]:
-        """Create a new session API key for a user.
-
-        Deactivates any existing active sessions for this user first.
-
-        Returns:
-            tuple of (UserSessionRecord, plaintext_token)
+        """Deactivates the user's existing active sessions first; returns
+        ``(record, plaintext_token)``.
         """
-        # Deactivate old sessions
         await self.deactivate_user_sessions(user_id)
 
         token, token_hash = generate_session_token()
@@ -62,7 +49,6 @@ class UserSessionRepository(BaseRepository):
         return session, token
 
     async def get_session_by_token(self, token: str) -> UserSessionRecord | None:
-        """Look up a session by its SHA-256 hash."""
         token_hash = _hash_token(token)
         stmt = select(UserSessionRecord).where(
             UserSessionRecord.token_hash == token_hash,
@@ -110,10 +96,9 @@ class UserSessionRepository(BaseRepository):
     async def deactivate_session(self, session_id: str, user_id: int) -> bool:
         """Deactivate one session, scoped to its owning user.
 
-        Returns whether a live session was revoked. The ``user_id`` predicate
-        is not decoration: it pins the write to the caller's own session, so a
-        session id can never end somebody else's. Signing out of one browser
-        must leave a session another device is holding alone.
+        The ``user_id`` predicate pins the write to the caller's own session, so
+        a session id can never end somebody else's; signing out of one browser
+        leaves a session another device is holding alone.
         """
         stmt = (
             update(UserSessionRecord)
@@ -131,7 +116,7 @@ class UserSessionRepository(BaseRepository):
         """Deactivate every active session for a user.
 
         The account-wide revoke: forced password changes, admin resets and
-        membership changes use it. A plain sign-out must not — it ends only the
+        membership changes use it. A plain sign-out must not, it ends only the
         session the caller's own token is bound to (:meth:`deactivate_session`).
         """
         stmt = (

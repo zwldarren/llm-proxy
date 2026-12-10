@@ -1,11 +1,7 @@
-"""Language-agnostic structural feature extractors.
-
-Every function here works on raw text regardless of language.
-No keyword lists, no hardcoded patterns.  All signals come from:
-  - Unicode character categories (unicodedata module)
-  - Character-class density (brackets, punctuation)
-  - Information-theoretic measures (entropy, compression)
-  - Structural statistics (length, nesting, vocabulary diversity)
+"""Language-agnostic structural feature extractors over raw text: no keyword
+lists, no hardcoded patterns. Signals come from Unicode categories,
+character-class density, information-theoretic measures and structural
+statistics.
 """
 
 import math
@@ -14,20 +10,12 @@ import unicodedata
 
 from llm_proxy.routing.types import DimensionScore
 
-# ─── Script-Aware Token Estimation ───
-
 
 def _char_density_class(ch: str) -> str:
-    """Classify character information density via Unicode category.
-
-    Uses unicodedata.category() — no hardcoded script lists:
-      - 'Lo' (Letter, other) = logographic/syllabic → ~1.5 chars/token
-      - 'Mn'/'Mc' (Mark) following 'Lo' base = part of logographic cluster
-      - All other letters = alphabetic → ~4 chars/token
-
-    This heuristic works because Unicode 'Lo' covers CJK ideographs,
-    Hangul syllables, Hiragana, Katakana, Thai, Lao, Tibetan, Yi, etc.
-    — all scripts with high information density per character.
+    """Classify character information density via Unicode category (no hardcoded
+    script lists): ``Lo`` (logographic/syllabic: CJK, Kana, Hangul, Thai, ...)
+    is dense at ~1.5 chars/token; all other characters are alphabetic-classed
+    at ~4 chars/token.
     """
     cat = unicodedata.category(ch)
     if cat == "Lo":
@@ -36,12 +24,8 @@ def _char_density_class(ch: str) -> str:
 
 
 def estimate_tokens(text: str) -> int:
-    """Script-aware token estimation using Unicode categories.
-
-    Dense scripts (Lo category: CJK, Kana, Hangul, Thai, ...): ~1.5 chars/token
-    Alphabetic scripts (all other letters): ~4 chars/token
-    Non-letter characters: ~4 chars/token
-    """
+    """Script-aware token estimation: dense (``Lo``) scripts ~1.5 chars/token,
+    all other characters ~4 chars/token."""
     if not text:
         return 0
 
@@ -57,8 +41,6 @@ def estimate_tokens(text: str) -> int:
     tokens = dense / 1.5 + other / 4.0
     return max(1, math.ceil(tokens))
 
-
-# ─── Structural Features ───
 
 _ENUM_CHARS = frozenset(",;，；、：:·•–—،؛")
 
@@ -256,16 +238,9 @@ def score_requirement_phrases(text: str) -> DimensionScore:
     return DimensionScore("requirement_phrases", score, signal)
 
 
-# ─── Unicode Block Features ───
-
-
 def _extract_script_name(ch: str) -> str:
-    """Extract script family from Unicode character name.
-
-    The first word of ``unicodedata.name()`` is the script identifier
-    for most characters.  This auto-discovers scripts without a
-    hardcoded list — Bengali, Tamil, Georgian, etc. are all handled.
-    """
+    """Script family from the first word of ``unicodedata.name()``; auto-discovers
+    scripts (Bengali, Tamil, Georgian, ...) without a hardcoded list."""
     name = unicodedata.name(ch, "")
     if not name:
         return "other"
@@ -273,13 +248,8 @@ def _extract_script_name(ch: str) -> str:
 
 
 def extract_unicode_block_features(text: str) -> dict[str, float]:
-    """Extract script distribution using auto-discovered script names.
-
-    Classifies each character by its Unicode category and script name.
-    Script names are extracted from ``unicodedata.name()`` — no hardcoded
-    script list.  The classifier learns which script proportions predict
-    difficulty from training data.
-    """
+    """Script distribution from auto-discovered ``unicodedata.name()`` script
+    names; the classifier learns which script proportions predict difficulty."""
     if len(text) < 2:
         return {"digits": 0.0, "punctuation": 0.0, "symbols_math": 0.0, "other": 0.0}
 
@@ -325,9 +295,6 @@ def extract_structural_features(text: str) -> list[DimensionScore]:
         score_unique_concept_density(text),
         score_requirement_phrases(text),
     ]
-
-
-# ─── Output Budget Estimation ───
 
 
 class OutputBudget:

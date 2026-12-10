@@ -1,21 +1,13 @@
-"""Offline routing evaluation rig — development only, not a product surface.
+"""Offline routing evaluation rig: development only, not a product surface.
 
 Runs a labeled corpus through the smart-routing entry point and reports how
-often each decision path reproduces the authored tier: the ensemble alone, the
-judge alone, and the gated combination the judge will ship behind (ADR-0018).
-
-It lives inside the package rather than under ``tools/`` so ``ty`` checks it and
-``pytest`` covers it, which is what keeps a rig from rotting; it exposes no API
-route, no CLI entry point and no documented promise.
-
-Protocol (mirrors LiteLLM's published Jev benchmark so numbers stay comparable):
-authored cases across short / long / follow-up / tool-context / boundary
-subsets, one expected tier per case with a rationale, three seeded repeats
-(``--repeats``), and percentile bootstrap intervals of every reported match
-rate over whole cases. An
-*ambiguous* judge answer is counted as an abstention, never as a wrong answer:
-the escape hatch is a designed outcome, and folding it into the mismatch column
-would penalise the judge for using it.
+often each decision path reproduces the authored tier. Lives inside the
+package so ``ty`` checks it and ``pytest`` covers it; exposes no API route or
+CLI. Protocol mirrors LiteLLM's published Jev benchmark: authored cases
+across subsets, one expected tier with rationale, seeded repeats, and
+percentile bootstrap intervals over whole cases. An *ambiguous* judge answer
+counts as an abstention, never a wrong answer: the escape hatch is a designed
+outcome, and folding it into the mismatch column would penalize it.
 """
 
 import json
@@ -56,17 +48,15 @@ _UNDER_TIER_QUALITY: frozendict[int, float] = frozendict({1: 0.5, 2: 0.0})
 DEFAULT_CASES_PATH = Path(__file__).resolve().parent / "cases.jsonl"
 
 #: Provisional confidence gate; the shipped value comes from configuration
-#: (ADR-0018). The rig reports the corpus' confidence distribution alongside the
-#: gate because a threshold chosen before that distribution is known is a guess —
-#: this ensemble's confidence clusters well above 0.55 on real cases, so the
-#: threshold must be swept (`--gate-threshold`) rather than assumed.
+#: (ADR-0018). The rig reports the corpus' confidence distribution beside the
+#: gate because a threshold chosen before that distribution is known is a guess;
+#: sweep with ``--gate-threshold`` rather than assume.
 DEFAULT_GATE_THRESHOLD = 0.55
 
-#: The MEDIUM band of the public tier mapping, as a half-open ``[low, high)``
-#: interval (``_derive_tier``: <0.33 SIMPLE, <0.67 MEDIUM, so MEDIUM is exactly
-#: ``[0.33, 0.67)``). The rig reports a band-triggered gate next to the
-#: confidence-triggered one: a route whose complexity lands in the middle band is
-#: ambiguous by construction, whatever the ensemble's confidence says.
+#: The MEDIUM band of the public tier mapping as half-open ``[low, high)``
+#: (``_derive_tier`` places MEDIUM in ``[0.33, 0.67)``). Reported next to the
+#: confidence-triggered gate: a middle-band complexity is ambiguous by
+#: construction whatever the confidence says.
 BAND_GATE_RANGE = (0.33, 0.67)
 
 

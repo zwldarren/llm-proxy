@@ -1,14 +1,11 @@
 """Request-context assembly for the unified processing pipeline.
 
-Extracted from ``llm_proxy.api.dependencies``. Builds the per-request
-:class:`RequestContext` from the incoming FastAPI request: resolves virtual
-models via :mod:`llm_proxy.routing.orchestrator`, re-checks per-API-key model
-restrictions against the resolved concrete model, wires the provider selector,
-response store, web-search interceptor, and per-user tracing registry.
-
-Pure FastAPI dependency providers (HTTP clients, config manager, auth, adapter
-factory) remain in :mod:`llm_proxy.api.dependencies`; this module imports them
-one-directionally to avoid import cycles.
+Builds the per-request :class:`RequestContext`: resolves virtual models via
+:mod:`llm_proxy.routing.orchestrator`, re-checks per-API-key model restrictions
+against the resolved concrete model, and wires the provider selector, response
+store, web-search interceptor and per-user tracing registry. Pure FastAPI
+dependency providers stay in :mod:`llm_proxy.api.dependencies`, which this
+module imports one-directionally to avoid import cycles.
 """
 
 import time
@@ -44,11 +41,7 @@ logger = get_logger(__name__)
 
 
 def _peer_is_trusted_proxy(request: Request) -> bool:
-    """Check whether the immediate TCP peer is in TRUSTED_PROXIES.
-
-    Thin wrapper over :func:`llm_proxy.core.request_utils.peer_is_trusted_proxy`
-    kept for call-site readability in this module.
-    """
+    """Thin wrapper over :func:`peer_is_trusted_proxy`, for call-site readability."""
     return peer_is_trusted_proxy(request)
 
 
@@ -67,9 +60,8 @@ def _get_model(request: Any) -> str:
 def _optional_number(value: Any) -> float | None:
     """Return ``value`` as a float, or None when it is not a real number.
 
-    Booleans are excluded deliberately: they are ints in Python, and routing
-    telemetry is JSON that may round-trip through the log store before it is read
-    back. None means "not reported", which is not the same fact as 0.
+    Booleans are excluded deliberately (they are ints in Python), and None means
+    "not reported", which is not the same fact as 0.
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -86,14 +78,10 @@ def _log_judge_call(
 ) -> None:
     """Record a routing judge consultation as its own log row and usage record.
 
-    Called as soon as routing returns, before the request is served: the call has
-    already happened and been billed, so its record must not depend on the parent
-    request succeeding (a 403 on the resolved model, for instance). The judge's
-    spend is attributed to the request that caused it, but stays out of that
-    request's own cost; the row is the single accounting source (ADR-0018).
-
-    A consultation without a provider never reached an upstream: nothing was
-    billed, and its diagnostic stays on the parent's routing metadata.
+    The call was made and billed while routing ran, so its record must not depend
+    on the parent request succeeding; the judge's spend stays out of that request's
+    own cost (ADR-0018). A consultation without a provider never reached an
+    upstream: nothing was billed.
     """
     judge = getattr(decision, "judge", None)
     if not isinstance(judge, dict) or not judge.get("provider"):
@@ -114,8 +102,7 @@ def _log_judge_call(
 
     identity = get_request_identity(req)
     entry = InternalCallLogEntry(
-        # Deterministic child id: the same parent can never write two judge rows,
-        # and the pair stays greppable next to each other.
+        # Deterministic child id: the same parent can never write two judge rows.
         request_id=f"{request_id}:judge",
         timestamp=started_at if started_at is not None else time.time(),
         model=str(judge.get("model") or ""),
@@ -168,22 +155,18 @@ async def _build_request_context(
     config_manager = get_config_manager(req)
     config = await config_manager.get_config()
 
-    # Fetch once at the top for reuse throughout
     peer_trusted = _peer_is_trusted_proxy(req)
     session_id = extract_session_id(req) if peer_trusted else None
     services = runtime_services(req)
     redis = services.redis_client()
 
-    # The request id has to exist before routing: a judge call made during
-    # routing is logged as its own row and must name the request it belongs to.
-    # The record already has one — the logging middleware creates it outside
-    # every auth gate — so this is a read, and only a request that reached the
-    # pipeline without any middleware mints here.
+    # The request id must exist before routing: a judge call made during routing
+    # is logged as its own row and must name the request it belongs to. The logging
+    # middleware normally mints it outside every auth gate.
     facts = facts_for(req)
     request_id = facts.request_id
     facts.session_id = session_id
 
-    # Intercept virtual models (auto/fast/best) and resolve to real models.
     routing_decision = None
     requested_model = None
     routing_result = await orchestrate_smart_routing(
@@ -202,8 +185,7 @@ async def _build_request_context(
         requested_model = routing_result.requested_model
         model_name = routing_result.resolved_model
 
-        # Record the judge call before any later failure can discard it: the call
-        # was made and billed while routing ran.
+        # Record the judge call before any later failure can discard it.
         _log_judge_call(
             req,
             routing_decision,
@@ -212,9 +194,8 @@ async def _build_request_context(
             session_id=session_id,
         )
 
-        # Enforce per-API-key model restrictions against the resolved concrete
-        # model. The middleware only validates the virtual model name requested
-        # by the client, so we must re-check after smart routing resolves it.
+        # The middleware only validates the virtual model name the client asked for,
+        # so the per-API-key restriction is re-checked against the resolved model.
         allowed_models: list[str] | None = facts.allowed_models
         if isinstance(allowed_models, list):
             api_key_name: str = get_request_identity(req).api_key_name or "unknown"
@@ -235,13 +216,9 @@ async def _build_request_context(
         raise ModelNotFoundError(model_name)
 
     # System One and Decisions are evaluation endpoints, not chat: only models
-    # explicitly marked as decision models may serve them. One flag gates both —
-    # they are two envelopes over the same primitives — so a decision model on a
-    # System One upstream answers /v1/decisions and one on OpenAI answers
-    # /v1/systemone, each bridged by the provider (see
-    # ``llm_proxy.models.decisions_bridge``). Without this check a chat model
-    # would resolve to an adapter that does not implement the endpoint and fail
-    # with an opaque 500 instead of a clear 400.
+    # marked ``supports_systemone`` may serve them, otherwise a chat model would
+    # resolve to an adapter that does not implement the endpoint and fail with an
+    # opaque 500 instead of a clear 400.
     if (
         request_type in (RequestType.SYSTEMONE, RequestType.DECISIONS)
         and not model_config.supports_systemone
@@ -256,10 +233,9 @@ async def _build_request_context(
             status_code=400,
         )
 
-    # Rerank is a retrieval capability, not chat: only models explicitly marked
-    # as rerankers may serve /v1/rerank. Without this check a chat model would
-    # resolve to an adapter whose upstream has no rerank route and fail with an
-    # opaque 404/500 instead of a clear 400.
+    # Rerank is a retrieval capability: only models marked as rerankers may serve
+    # /v1/rerank, otherwise the upstream has no rerank route and the client would
+    # see an opaque 404/500 instead of a clear 400.
     if request_type is RequestType.RERANK and not model_config.supports_rerank:
         raise ValidationError(
             message=(
@@ -271,19 +247,16 @@ async def _build_request_context(
             status_code=400,
         )
 
-    # ``get_model_config`` may have refreshed the snapshot when a peer worker
-    # added the model (multi-worker deployments). Re-read it so the provider
-    # configs and selection/retry settings below match the resolved model.
+    # ``get_model_config`` may have refreshed the snapshot when a peer worker added
+    # the model (multi-worker deployments); re-read it so the provider configs and
+    # selection/retry settings match the resolved model.
     config = await config_manager.get_config()
 
     circuit_breaker = services.circuit_breaker()
 
-    # Resolve per-request inputs for the provider-selection strategy. The
-    # strategy itself is a single global setting (server_config:
-    # provider_selection); the conversation key is only needed by
-    # session_sticky, and prefers the client's own session header (the same
-    # handle the OpenCode lane forwards upstream, ADR-0052) over a hash of the
-    # first user message.
+    # The strategy is one global setting (server_config: provider_selection). The
+    # conversation key is only needed by session_sticky, and prefers the client's own
+    # session header (ADR-0052) over a hash of the first user message.
     strategy = config.provider_selection.strategy
     conv_key: str | None = None
     if strategy is ProviderSelectionStrategy.SESSION_STICKY:
@@ -308,13 +281,12 @@ async def _build_request_context(
         conversation_key=conv_key,
         redis=redis,
         stats_store=services.provider_stats(),
-        # The balanced strategy must compare like with like: a streamed request
-        # is judged by its time to first token, everything else by its total
-        # duration (core/provider_stats.py).
+        # A balanced comparison needs like with like: a streamed request is judged
+        # by time to first token, everything else by total duration.
         latency_kind=KIND_TTFT if getattr(request, "stream", False) else KIND_TOTAL,
     )
     # Resolve async per-request selection inputs (the session_sticky provider
-    # mapping) before the pipeline starts. No-op for other strategies.
+    # mapping) before the pipeline starts; a no-op for other strategies.
     await orchestrator.prepare()
 
     trace_id = extract_trace_id(req) if peer_trusted else None
@@ -342,14 +314,12 @@ async def _build_request_context(
         logging_config=config.server_params.logging,
     )
 
-    # Set routing decision fields if virtual model was resolved
     if routing_decision is not None:
         ctx.routing_decision = routing_decision
-        # Post-request EWMA observation lives in the routing package; wire it
-        # here as a callback so core never imports routing (keeps the
-        # dependency direction routing -> core only). The store is the
-        # process-lifetime one, captured now: its warm cache is what makes the
-        # next selection see this request's outcome.
+        # Post-request EWMA observation lives in the routing package, wired here as
+        # a callback so core never imports routing. The process-lifetime store is
+        # captured now: its warm cache is what feeds this request's outcome back
+        # into the next selection.
         from llm_proxy.routing.model_experience import (
             ModelExperienceStore,
             observe_model_experience,
@@ -361,15 +331,13 @@ async def _build_request_context(
         )
     if requested_model is not None:
         ctx.requested_model = requested_model
-        # Preserve original virtual model on the record so early-failure
-        # error logs record the user-facing model even before ProviderSelectionStage.
+        # Preserve the user-facing virtual model so early-failure error logs record
+        # it even before ProviderSelectionStage.
         facts.model = requested_model
 
-    # The interceptor is process-local, so resolve it from the runtime against
-    # the snapshot fetched above instead of reading app state directly: a reload
-    # listener may still be swapping it, and the runtime rebuilds under its own
-    # lock. In steady state this is a single equality check that returns the
-    # cached interceptor.
+    # The interceptor is process-local: resolve it from the runtime against the
+    # snapshot fetched above, since a reload listener may still be swapping it and
+    # the runtime rebuilds under its own lock.
     from llm_proxy.web_search.runtime import ensure_web_search_interceptor
 
     web_search_interceptor = await ensure_web_search_interceptor(
@@ -385,12 +353,9 @@ async def _build_request_context(
                     request.tools
                 )
 
-    # Resolve a per-user tracing registry for the authenticated owner. When the
-    # owner has a personal tracing config, their requests are traced through a
-    # dedicated registry (their backends + the shared internal handlers); otherwise
-    # ctx.tracing_registry stays None and the request falls back to the global
-    # registry, which holds only internal handlers (no tracing backends) — so a
-    # user without personal config is never traced by anyone else's Langfuse.
+    # A user with a personal tracing config gets a dedicated registry (their
+    # backends plus the shared internal handlers). Without one the request uses the
+    # global registry, so it is never traced by another user's Langfuse.
     owner_user_id = get_request_identity(req).user_id
     if owner_user_id is not None:
         from llm_proxy.observability.user_tracing import get_user_tracing_manager
@@ -410,7 +375,6 @@ async def build_embeddings_request_context(
     request: HasModel,
     req: Request,
 ) -> RequestContext:
-    """Build RequestContext for embeddings request processing."""
     return await _build_request_context(request, req, request_type=RequestType.EMBEDDING)
 
 
@@ -418,7 +382,6 @@ async def build_rerank_request_context(
     request: HasModel,
     req: Request,
 ) -> RequestContext:
-    """Build RequestContext for rerank request processing."""
     return await _build_request_context(request, req, request_type=RequestType.RERANK)
 
 
@@ -428,7 +391,6 @@ async def build_images_request_context(
     *,
     request_type: RequestType = RequestType.IMAGE_GENERATION,
 ) -> RequestContext:
-    """Build RequestContext for image request processing."""
     return await _build_request_context(request, req, request_type=request_type)
 
 
@@ -436,7 +398,6 @@ async def build_speech_request_context(
     request: HasModel,
     req: Request,
 ) -> RequestContext:
-    """Build RequestContext for speech request processing."""
     return await _build_request_context(
         request, req, request_type=RequestType.SPEECH, protocol_name="speech"
     )
@@ -446,7 +407,6 @@ async def build_transcription_request_context(
     request: HasModel,
     req: Request,
 ) -> RequestContext:
-    """Build RequestContext for transcription request processing."""
     return await _build_request_context(
         request, req, request_type=RequestType.TRANSCRIPTION, protocol_name="transcription"
     )
@@ -456,7 +416,6 @@ async def build_translation_request_context(
     request: HasModel,
     req: Request,
 ) -> RequestContext:
-    """Build RequestContext for translation request processing."""
     return await _build_request_context(
         request, req, request_type=RequestType.TRANSLATION, protocol_name="translation"
     )
@@ -466,7 +425,6 @@ async def build_systemone_request_context(
     request: HasModel,
     req: Request,
 ) -> RequestContext:
-    """Build RequestContext for System One evaluation request processing."""
     return await _build_request_context(
         request, req, request_type=RequestType.SYSTEMONE, protocol_name="systemone"
     )
@@ -476,7 +434,6 @@ async def build_decisions_request_context(
     request: HasModel,
     req: Request,
 ) -> RequestContext:
-    """Build RequestContext for Decisions evaluation request processing."""
     return await _build_request_context(
         request, req, request_type=RequestType.DECISIONS, protocol_name="openai_decisions"
     )
@@ -487,7 +444,6 @@ async def build_request_context(
     req: Request,
     protocol_name: str | None = None,
 ) -> RequestContext:
-    """Build RequestContext for regular request processing."""
     return await _build_request_context(
         request, req, request_type=RequestType.CHAT, protocol_name=protocol_name
     )

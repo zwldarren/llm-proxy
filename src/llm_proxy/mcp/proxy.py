@@ -28,21 +28,19 @@ from llm_proxy.observability.types import McpOperationType, McpResourceType
 logger = get_logger(__name__)
 
 # The SDK defaults (10 000 sessions, 30 min idle) let one key holder exhaust a
-# worker's MCP slots with a trivial initialize loop. Keep the limits generous
-# enough for normal multi-client use while bounding the per-worker footprint.
+# worker's MCP slots with an initialize loop; these bound the footprint.
 MCP_MAX_SESSIONS = 1000
 MCP_SESSION_IDLE_TIMEOUT_SECONDS = 600.0
 
-#: Largest result the proxy forwards from an MCP server in one answer, summed over
-#: its content blocks. A tool call is model-driven and can repeat, so an unbounded
+#: Largest result forwarded from an MCP server in one answer, summed over its
+#: content blocks. A tool call is model-driven and can repeat, so an unbounded
 #: result lets a loose or hostile server hand the worker hundreds of megabytes per
-#: turn — memory the proxy holds and then re-sends upstream. The cut is marked in
+#: turn, memory the proxy holds and then re-sends upstream. The cut is marked in
 #: the payload so the model can tell a complete answer from a truncated one.
 MCP_MAX_RESULT_BYTES = 8 * 1024 * 1024
 
-#: Fields that carry the payload of an MCP content block (text, base64 image/audio,
-#: binary resource). Only these are truncated: the surrounding ``type``, ``uri``
-#: and ``mimeType`` members must stay intact for the result to remain parseable.
+#: Fields carrying an MCP content block's payload. Only these are truncated: the
+#: ``type``, ``uri`` and ``mimeType`` members must stay intact to remain parseable.
 _MCP_CAPPABLE_FIELDS: frozenset[str] = frozenset({"text", "data", "blob"})
 _TRUNCATION_MARK = "\n[llm-proxy: truncated at the MCP result size limit]"
 
@@ -50,16 +48,15 @@ _TRUNCATION_MARK = "\n[llm-proxy: truncated at the MCP result size limit]"
 def _cap_payload(value: Any, remaining: list[int]) -> tuple[Any, bool]:
     """Cut an MCP result's payload fields down to ``remaining`` bytes.
 
-    Walks the result's pydantic models and lists, truncating only the fields that
-    carry a payload (text, base64 image/audio, binary resource) and leaving the
-    rest — ``type``, ``uri``, ``mimeType`` — untouched so the result stays a valid
-    MCP value. Returns the value and whether anything was cut.
+    Walks pydantic models and lists, truncating only payload fields and leaving
+    ``type``/``uri``/``mimeType`` intact so the result stays a valid MCP value.
+    Returns the value and whether anything was cut.
     """
     if isinstance(value, str):
         # The cap is a byte budget (``MCP_MAX_RESULT_BYTES``), so measure the
-        # encoded form: a CJK text block is three bytes per character and would
-        # pass a character check at three times the limit. ``errors="ignore"``
-        # drops the partial codepoint the slice can cut in half.
+        # encoded form: a CJK text block is three bytes per character and would pass
+        # a character check at three times the limit. ``errors="ignore"`` drops the
+        # partial codepoint the slice can cut in half.
         encoded = value.encode("utf-8")
         if len(encoded) <= remaining[0]:
             remaining[0] -= len(encoded)
@@ -92,35 +89,23 @@ def _cap_payload(value: Any, remaining: list[int]) -> tuple[Any, bool]:
 
 
 class MCPServerProxy:
-    """MCP server proxy that forwards requests to a backend connection.
-
-    This class creates an MCP Server instance that handles incoming requests
-    and forwards them to a backend MCP server via the BackendConnection.
-    """
+    """MCP server proxy forwarding requests to a backend connection."""
 
     def __init__(
         self,
         backend: BackendConnection,
         name: str,
     ):
-        """Initialize the proxy.
-
-        Args:
-            backend: The backend connection to forward requests to.
-            name: Name of the server (used in MCP protocol).
-        """
         self._backend = backend
         self._name = name
         self._server = self._create_server()
         self._session_manager: StreamableHTTPSessionManager | None = None
-        # The backend connection (stdio/HTTP transport + ClientSession) creates
-        # anyio task groups whose cancel scopes are bound to the task that
-        # enters them. The connection lifecycle is owned by a dedicated
-        # background task so those scopes never leak onto a request task (which
-        # would corrupt Starlette's BaseHTTPMiddleware task group on exit) and
-        # so __aenter__ (connect) and __aexit__ (disconnect) run in the same
-        # task. See: "Attempted to exit a cancel scope that isn't the current
-        # task's current cancel scope".
+        # The backend connection (stdio/HTTP transport + ClientSession) creates anyio
+        # task groups whose cancel scopes are bound to the task that enters them, so
+        # the connection lifecycle is owned by a dedicated background task: the scopes
+        # never leak onto a request task (which would corrupt Starlette's
+        # BaseHTTPMiddleware task group on exit), and connect and disconnect run in
+        # the same task.
         self._backend_task: asyncio.Task[None] | None = None
         self._backend_stop: asyncio.Event = asyncio.Event()
         self._backend_ready: asyncio.Event = asyncio.Event()
@@ -183,9 +168,9 @@ class MCPServerProxy:
             result, truncated = _cap_payload(result, [MCP_MAX_RESULT_BYTES])
             # Summarize result (don't log full content)
             result_summary = {
-                # pydantic exposes the field as ``is_error``; the camelCase
-                # wire alias is not an attribute, so ``hasattr(result, "isError")``
-                # was always False and every call was logged as successful.
+                # pydantic exposes the field as ``is_error``; the camelCase wire
+                # alias is not an attribute, so ``hasattr(result, "isError")`` was
+                # always False and every call was logged as successful.
                 "is_error": bool(getattr(result, "is_error", False)),
                 "content_count": len(result.content) if result.content else 0,
             }
@@ -360,13 +345,10 @@ class MCPServerProxy:
     async def start(self) -> None:
         """Start the proxy by connecting to the backend.
 
-        The backend connection is established in a dedicated background task
-        (see ``_run_backend``) so the anyio task-group cancel scopes created by
-        the stdio/HTTP transports and ``ClientSession`` are owned by that task
-        rather than the caller's task. This is required because those cancel
-        scopes remain active for the lifetime of the connection; if they were
-        entered on a request task, Starlette's ``BaseHTTPMiddleware`` task
-        group could no longer exit cleanly once the request finished.
+        The connection is established in a dedicated background task (see
+        ``_run_backend``) so the anyio cancel scopes created by the transports and
+        ``ClientSession`` are owned by it, not by the request task whose
+        ``BaseHTTPMiddleware`` task group must still exit cleanly.
         """
         logger.debug(f"[{self._name}] Starting MCP proxy")
         # Fresh events so start() can be called again after stop().
@@ -384,11 +366,9 @@ class MCPServerProxy:
     async def _run_backend(self) -> None:
         """Own the backend connection lifecycle in a dedicated task.
 
-        ``connect`` (which enters the transport + ``ClientSession`` async
-        contexts) and ``disconnect`` (which exits them) both run here, in the
-        same task, satisfying anyio's requirement that a cancel scope be exited
-        by the task that entered it. Once connected, the task idles until
-        ``stop`` signals it to disconnect.
+        ``connect`` (entering the transport and ``ClientSession`` contexts) and
+        ``disconnect`` (exiting them) both run here, in one task, as anyio
+        requires; once connected the task idles until ``stop`` signals it.
         """
         try:
             await self._backend.connect()
@@ -408,9 +388,8 @@ class MCPServerProxy:
     async def stop(self) -> None:
         """Stop the proxy and disconnect from the backend.
 
-        Signals the background task to disconnect and waits for it to finish so
-        the transport/``ClientSession`` cancel scopes are exited in the same task
-        that entered them.
+        Signals the background task and waits, so the transport/``ClientSession``
+        cancel scopes are exited by the task that entered them.
         """
         logger.info(f"[{self._name}] Stopping MCP proxy")
         self._backend_stop.set()
@@ -422,11 +401,7 @@ class MCPServerProxy:
         logger.info(f"[{self._name}] MCP proxy stopped")
 
     def create_session_manager(self) -> StreamableHTTPSessionManager:
-        """Create HTTP session manager for this proxy.
-
-        Returns:
-            StreamableHTTPSessionManager instance for handling HTTP requests.
-        """
+        """Create the streamable-HTTP session manager for this proxy."""
         self._session_manager = StreamableHTTPSessionManager(
             self._server,
             json_response=True,
@@ -437,11 +412,9 @@ class MCPServerProxy:
 
     @property
     def server(self) -> Server:
-        """Get the underlying MCP server instance."""
         return self._server
 
     async def get_raw_capabilities(self) -> dict[str, list[dict[str, str | None]]]:
-        """Get capabilities directly from the backend."""
         tools: list[dict[str, str | None]] = []
         prompts: list[dict[str, str | None]] = []
         resources: list[dict[str, str | None]] = []

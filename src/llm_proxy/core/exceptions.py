@@ -1,6 +1,3 @@
-"""Custom exceptions for LLM Proxy."""
-
-
 class LLMProxyError(Exception):
     """Base exception for all LLM Proxy errors."""
 
@@ -23,11 +20,11 @@ class AdapterNotFoundError(LLMProxyError):
 class ClientDisconnectedError(LLMProxyError):
     """Raised (or recorded) when the client goes away before the response.
 
-    Behind CDNs such as Cloudflare this is how a 524 surfaces server-side: the
-    CDN abandons the request after its time-to-first-byte budget expires and
-    closes the connection while the origin keeps generating. Status 499 follows
-    the nginx "client closed request" convention so it lands in the 4xx error
-    bucket of the logs UI instead of looking like a success.
+    Behind a CDN such as Cloudflare this is how a 524 surfaces server-side: the
+    CDN abandons the request after its time-to-first-byte budget expires while
+    the origin keeps generating. Status 499 follows the nginx "client closed
+    request" convention so it lands in the 4xx error bucket of the logs UI
+    instead of looking like a success.
     """
 
     def __init__(self, message: str | None = None):
@@ -104,9 +101,9 @@ class ProviderError(RequestError):
 class ValidationError(LLMProxyError, ValueError):
     """Raised when request/response validation fails.
 
-    Client-input validation is a 4xx, so the default code must not be the
-    base class's ``internal_error`` (that made self-action guards such as
-    "cannot delete your own account" look like a server fault).
+    Client-input validation is a 4xx, so the default code must not be the base
+    class's ``internal_error`` (self-action guards such as "cannot delete your own
+    account" otherwise look like a server fault).
     """
 
     def __init__(

@@ -92,9 +92,9 @@ class MeBudget(BaseModel):
 class MeFeedback(BaseModel):
     """Explicit feedback on a smart-routed request.
 
-    ``signal`` semantics: "ok" = routing was adequate; "weak" = the response
-    was unsatisfactory (route higher next time); "strong" = the request
-    deserved a stronger tier than routed to.
+    ``signal`` semantics: "ok" = routing was adequate; "weak" = the response was
+    unsatisfactory (route higher next time); "strong" = the request deserved a stronger
+    tier than routed to.
     """
 
     request_id: str = Field(..., min_length=1, max_length=64)

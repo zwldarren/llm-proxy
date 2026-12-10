@@ -1,7 +1,5 @@
-"""Ollama tool call normalization utilities.
-
-Standalone functions shared by OllamaStreamingMixin and OllamaResponseParserMixin.
-Extracted to eliminate fragile MRO dependency between the two mixins.
+"""Ollama tool-call and logprob normalization, shared as standalone functions by
+the streaming mixin and the response parser mixin.
 """
 
 import time
@@ -18,15 +16,9 @@ def normalize_tool_calls(
     include_index: bool,
     created_at: str | None = None,
 ) -> list[dict[str, Any]] | None:
-    """Normalize Ollama tool calls to OpenAI-compatible format.
+    """Normalize Ollama tool calls to the OpenAI shape, or ``None`` when empty.
 
-    Args:
-        tool_calls: Raw tool calls from Ollama response
-        include_index: Whether to include the index field in output
-        created_at: Optional timestamp for generating call IDs
-
-    Returns:
-        List of normalized tool call dicts, or None if input is empty/invalid
+    ``include_index`` adds ``index``; ``created_at`` seeds generated call ids.
     """
     if not isinstance(tool_calls, list) or not tool_calls:
         return None
@@ -112,16 +104,8 @@ def _normalize_logprob_entry(item: dict[str, Any]) -> TokenLogprob:
 def normalize_logprob_entries(ollama_logprobs: list[Any] | None) -> list[TokenLogprob]:
     """Normalize raw Ollama logprob entries to typed ``TokenLogprob`` models.
 
-    Single source of truth for entry normalization (token/logprob/bytes/
-    top_logprobs defaults): ``convert_logprobs`` serializes the typed
-    entries to the OpenAI wire dict, and the non-streaming response parser
-    consumes them directly.
-
-    Args:
-        ollama_logprobs: Raw logprobs from Ollama response
-
-    Returns:
-        List of normalized entries; empty for empty/invalid input
+    Single source of truth for entry normalization: ``convert_logprobs``
+    serializes these to the OpenAI wire dict and the parser consumes them.
     """
     if not ollama_logprobs or not isinstance(ollama_logprobs, list):
         return []
@@ -139,15 +123,6 @@ def _logprob_to_wire(entry: TokenLogprob) -> dict[str, Any]:
 
 
 def convert_logprobs(ollama_logprobs: list[Any] | None) -> dict[str, Any] | None:
-    """Convert Ollama logprobs to OpenAI-compatible format.
-
-    Thin wrapper over ``normalize_logprob_entries`` producing the wire dict.
-
-    Args:
-        ollama_logprobs: Raw logprobs from Ollama response
-
-    Returns:
-        Dict with "content" key containing normalized logprob entries, or None
-    """
+    """Convert Ollama logprobs to OpenAI's ``{"content": [...]}`` wire shape."""
     entries = normalize_logprob_entries(ollama_logprobs)
     return {"content": [_logprob_to_wire(e) for e in entries]} if entries else None

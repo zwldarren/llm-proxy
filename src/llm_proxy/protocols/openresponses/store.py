@@ -7,12 +7,10 @@ lazy import redis.asyncio as redis
 
 
 class ResponseStore:
-    """Redis-backed storage for OpenResponses responses.
+    """Redis-backed storage for stored responses, expired by TTL.
 
-    Stores complete responses for retrieval and conversation continuity.
-    Uses Redis with TTL for automatic expiration. Responses are namespaced
-    by ``api_key_name`` so one tenant cannot read or delete another tenant's
-    stored responses.
+    Keys are namespaced by ``api_key_name`` so one tenant cannot read or delete
+    another tenant's responses.
     """
 
     def __init__(self, redis_client: redis.Redis, ttl: int = 86400) -> None:

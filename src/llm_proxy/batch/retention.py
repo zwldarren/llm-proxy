@@ -1,22 +1,15 @@
 """Batch retention: the sweep that prunes the proxy's own copies of batches.
 
 Batch storage is the one place the proxy keeps client payloads at rest without a
-request log's retention clock: an uploaded JSONL, and the results it materializes,
-stay until someone deletes them. ``DELETE /v1/files/{id}`` is the manual answer;
-this module is the automatic one — a process-lifetime sweeper started by the
-lifespan, with three properties:
-
-- the window lives in the UI-managed logging config (``batch_retention_days``) and
-  is re-read on every sweep, so a settings change applies without a restart;
-- ``0`` keeps rows indefinitely;
-- jobs go first, then the files no remaining job references, so a pruned job never
-  leaves a live row pointing at a deleted file;
-- every sweep is bounded and idempotent (see ``BaseRepository.delete_in_batches``),
-  and one per worker is safe: the delete claims rows with ``SKIP LOCKED``.
-
-The upstream copy is never touched. OpenAI keeps the uploaded input file and the
-result files it produced, Gemini and OpenRouter keep the batch itself; cleaning
-those is the provider's tooling's job (ADR-0058).
+request log's retention clock; ``DELETE /v1/files/{id}`` is the manual answer,
+this process-lifetime sweeper (started by the lifespan) the automatic one. The
+window lives in the logging config (``batch_retention_days``), re-read on every
+sweep so a change applies without restart; ``0`` keeps rows indefinitely. Jobs
+are pruned first, then the files no remaining job references, so a pruned job
+never dangles on a deleted file. Sweeps are bounded and idempotent
+(``BaseRepository.delete_in_batches``), and one sweeper per worker is safe
+(delete claims rows with ``SKIP LOCKED``). The upstream copy is never touched
+(ADR-0058).
 """
 
 import asyncio
@@ -41,9 +34,9 @@ SWEEP_INTERVAL_SECONDS: float = 6 * 60 * 60
 class BatchRetentionSweeper:
     """Prune batch jobs and files past the configured window.
 
-    ``retention_days`` is only the fallback used when no config manager is
-    available (embedded callers, tests); with a manager the effective window is
-    re-resolved from the live config on every sweep.
+    ``retention_days`` is only the fallback for when no config manager exists
+    (embedded callers, tests); with one, the window re-resolves from the live
+    config on every sweep.
     """
 
     def __init__(self, retention_days: int, config_manager: Any = None) -> None:
@@ -80,10 +73,9 @@ class BatchRetentionSweeper:
     async def _reclaim_free_space(self) -> None:
         """Give pages freed by the sweep back to the filesystem (SQLite only).
 
-        A plain ``DELETE`` never shrinks the database file, and batch rows are the
-        largest the proxy stores, so the sweep is the one place this matters most.
-        Failures are non-fatal: a later sweep or a manual ``VACUUM`` recovers.
-        """
+        A plain ``DELETE`` never shrinks the database file and batch rows are the
+        largest stored; failures are non-fatal (a later sweep or a manual
+        ``VACUUM`` recovers)."""
         try:
             async with get_async_session_context() as session:
                 await reclaim_sqlite_space(session)
@@ -91,11 +83,8 @@ class BatchRetentionSweeper:
             logger.warning(f"Batch retention: failed to reclaim freed space: {exc}")
 
     def request_sweep(self) -> None:
-        """Run the next sweep immediately (a retention window change).
-
-        The flag is sticky, so a request made while a sweep is running is
-        honored by the following iteration.
-        """
+        """The flag is sticky: a request made while a sweep is running is
+        honored by the following iteration."""
         self._sweep_event.set()
 
     async def _loop(self) -> None:

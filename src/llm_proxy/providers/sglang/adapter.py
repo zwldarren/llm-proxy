@@ -1,69 +1,14 @@
-"""SGLang provider adapter — OpenAI-compatible Chat Completions.
+"""SGLang provider adapter — OpenAI-compatible Chat Completions with opt-in native
+Anthropic/Responses passthrough.
 
-SGLang's server (``python -m sglang.launch_server``) speaks the canonical Chat
-Completions wire format under ``/v1`` (default port 30000; see
-https://docs.sglang.io/docs/basic_usage/openai_api_completions). No custom
-serializer is needed: the shared chat-completions serializer covers the wire
-format, and SGLang's reasoning field is ``reasoning_content`` (DeepSeek style)
-— already the codebase default for OpenAI-compatible providers. The same
-server also serves ``/v1/messages`` (Anthropic Messages, registered
-unconditionally since v0.5.8/0.5.9) and ``/v1/responses`` (OpenAI Responses) —
-the native protocols this adapter can forward verbatim (see below).
-
-Reasoning conventions:
-
-- Thinking is controlled by the standard ``reasoning_effort`` tiers the shared
-  builder already emits; SGLang accepts them top-level (plus its own float
-  0.0–0.99 extension) and maps ``none`` to both ``thinking`` and
-  ``enable_thinking`` false. Clients may instead send explicit
-  ``chat_template_kwargs`` — the per-family key differs (``enable_thinking``
-  for Qwen3, ``thinking`` for DeepSeek-V3.1 and other families) — and the
-  proxy forwards it untouched.
-- ``separate_reasoning`` (default true) keeps the reasoning parser's output in
-  ``reasoning_content`` instead of ``content``; ``stream_reasoning`` and
-  ``--reasoning-parser`` are engine-side switches.
-- Usage reports ``reasoning_tokens`` as a TOP-LEVEL ``usage`` field on both the
-  non-streaming response and the streaming terminal usage chunk. The shared
-  response parser folds it into the OpenAI-nested
-  ``completion_tokens_details`` for the non-streaming path, and
-  ``OpenAICompatibleBase._stream_transform_chunk`` folds the streaming chunk,
-  so billing sees the split either way.
-
-Engine-specific request parameters (``top_k``, ``min_p``,
-``repetition_penalty``, ``stop_regex``, ``regex``, ``ebnf``,
-``chat_template_kwargs``, ``separate_reasoning``, ``stream_reasoning``,
-``return_hidden_states``, ``lora_path``, ...) arrive in
-``InternalRequest.extra``; this adapter defaults ``unknown_fields_policy`` to
-``passthrough`` so they reach the engine unchanged — unless the operator sets a
-global request policy (Settings → Request Policy), which always wins. The
-native ``/generate``-only logprob
-parameters (``return_logprob``, ``logprob_start_len``, ...) are silently
-ignored by the chat endpoint — pass them only for native-API workflows.
-
-Native passthrough (``anthropic`` / ``openresponses``) is **opt-in**: set the
-provider metadata flag ``native_passthrough: true``. The proxy's conversion
-path stays the default because the engine's native endpoints are a newer and
-narrower surface than it is:
-
-- ``/v1/messages`` only exists from v0.5.8/0.5.9, so an older engine (or an
-  image that predates it) would 404 instead of answering — the proxy does not
-  fall back automatically;
-- it accepts but does not enforce ``thinking.budget_tokens``, drops
-  ``tool_choice.disable_parallel_tool_use``, and ignores ``cache_control``,
-  whereas the conversion path maps thinking to ``reasoning_effort`` and applies
-  the field policy;
-- ``/v1/responses`` exists, but tool coverage there is narrower than the
-  translated path's, so it is worth opting into only for a specific need.
-
-Authenticate the native endpoints the same way as chat: SGLang's auth
-middleware reads only ``Authorization: Bearer`` (an Anthropic-SDK client
-sending just ``x-api-key`` is rejected by the engine itself). Client
-fingerprint headers (``anthropic-version``, ``anthropic-beta``, ...) are
-forwarded by the passthrough base. Note that the native tier deliberately
-skips the proxy's field policy and block degradation (see
-``BaseAdapter.native_protocols``); proxy-side features that rewrite the request
-(web search interception, role normalization, local ``previous_response_id``
-materialization) disable it per request on their own.
+The engine (``python -m sglang.launch_server``, default port 30000) speaks Chat
+Completions under ``/v1`` with ``reasoning_content``, the codebase default, so the
+shared serializer covers it; it also serves ``/v1/messages`` (v0.5.8/0.5.9+) and
+``/v1/responses``. Both are opt-in (see ``NATIVE_PASSTHROUGH_DEFAULT``), and native
+auth is Bearer only: the engine rejects ``x-api-key`` on its own. ``reasoning_tokens``
+arrives as a top-level ``usage`` field and is folded into
+``completion_tokens_details`` for billing on both paths; engine-specific parameters
+ride ``InternalRequest.extra`` (see ``DEFAULT_UNKNOWN_FIELDS_POLICY``).
 """
 
 from llm_proxy.core.adapter import register_adapter
@@ -72,8 +17,6 @@ from llm_proxy.providers.openai_compatible._native import NativePassthroughChatB
 
 @register_adapter("sglang")
 class SGLangAdapter(NativePassthroughChatBase):
-    """SGLang adapter with the engine's default serve URL."""
-
     _DEFAULT_PROVIDER_NAME = "sglang"
 
     #: Branding for the admin provider catalog (GET /api/config/provider-types).

@@ -1,14 +1,7 @@
 """CLI for the label flywheel: ``python -m llm_proxy.routing.flywheel``.
 
-Subcommands:
-
-* ``sample`` — collect prompts into a prompts JSONL (from eval corpora and/or
-  the request-log store).
-* ``label``  — generate per-role answers through a proxy deployment, pairwise-
-  judge them, and stream label records to a labels JSONL.
-* ``train``  — train the classifier on labeled records, evaluate against the
-  shipped model on a seeded holdout, and write the hot-swap artifact only when
-  the gate passes.
+Subcommands ``sample``, ``label`` and ``train`` mirror the pipeline stages
+described in the package docstring; run ``--help`` per subcommand for flags.
 """
 
 import argparse
@@ -33,18 +26,16 @@ def _default_db_path() -> Path:
     from llm_proxy.database.db_config import DEFAULT_DB_PATH
 
     database_url = os.environ.get("DATABASE_URL")
-    # Mirror get_db_url(): DATABASE_URL wins over LLM_PROXY_DB_PATH, and a
-    # sqlite DATABASE_URL carries the store path. Checking LLM_PROXY_DB_PATH
-    # first (as this once did) silently sampled the default database whenever
-    # both were set, or whenever a custom sqlite URL path was configured.
+    # Mirrors get_db_url(): DATABASE_URL wins over LLM_PROXY_DB_PATH. Checking
+    # LLM_PROXY_DB_PATH first silently sampled the default database whenever
+    # both were set, or a custom sqlite URL path was configured.
     if database_url:
         if not database_url.startswith("sqlite"):
             raise SystemExit(
                 "--from-logs supports the SQLite log store only; "
                 f"DATABASE_URL is {database_url.split(':')[0]} — pass --db explicitly."
             )
-        # ``sqlite+aiosqlite:///<path>`` / ``sqlite:///<path>``: the three
-        # slashes precede an absolute path.
+        # Both sqlite URL forms put the absolute path after the three slashes.
         path = database_url.split("///", 1)[-1]
         if path:
             return Path(path)

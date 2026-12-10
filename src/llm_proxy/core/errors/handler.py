@@ -1,5 +1,3 @@
-"""Unified error handling service."""
-
 from collections.abc import Callable
 from typing import Any
 
@@ -21,12 +19,10 @@ logger = get_logger(__name__)
 def _upstream_body_matches_protocol(body: dict[str, Any], protocol: ErrorProtocol) -> bool:
     """Whether a stashed upstream error body already speaks the client's dialect.
 
-    Both major dialects put the detail under an ``error`` object, so the
-    discriminator is the Anthropic envelope's top-level ``"type": "error"``
-    member (docs/en/api/errors), which the OpenAI dialect never carries. A
-    body in the *other* dialect must not be forwarded verbatim: an official
-    SDK dispatches typed exceptions off the envelope shape, and a mismatched
-    one breaks that dispatch — so the caller re-shapes it instead.
+    The Anthropic envelope's top-level ``"type": "error"`` member
+    (docs/en/api/errors) is the discriminator; the OpenAI dialect never carries it.
+    Forwarding the other dialect verbatim breaks an official SDK's typed dispatch
+    off the envelope shape, so the caller re-shapes it instead.
     """
     if protocol == "anthropic":
         return body.get("type") == "error"
@@ -37,21 +33,16 @@ _formatter_factory: Callable[[], ErrorFormatter] | None = None
 
 
 def register_formatter_factory(factory: Callable[[], ErrorFormatter]) -> None:
-    """Register a factory that creates the ErrorFormatter implementation.
+    """Register the factory that creates the ErrorFormatter implementation.
 
-    Called once at app startup by the api layer to wire up the concrete
-    ErrorResponseBuilder without core importing from api.
+    Called once at app startup so core does not have to import from api.
     """
     global _formatter_factory
     _formatter_factory = factory
 
 
 class ErrorHandler:
-    """Unified error handling service.
-
-    Consolidates error classification, formatting, and response creation
-    into a single service, eliminating scattered error handling logic.
-    """
+    """Classify provider/transport errors and render them for the client protocol."""
 
     def __init__(self, formatter: ErrorFormatter | None = None):
         self._formatter = formatter
@@ -75,14 +66,11 @@ class ErrorHandler:
     ) -> Response:
         """Format an error as a protocol-specific response.
 
-        When the error carries an upstream response body that is already
-        protocol-shaped (``original_error`` with an ``error`` object, as
-        captured by ``handle_http_error``), the upstream body is passed
-        through verbatim — preserving the provider's own ``error.type`` and
-        ``request_id`` instead of re-encoding them. Otherwise the error is
-        rebuilt in the protocol shape. An upstream ``Retry-After`` (stashed
-        into ``original_error`` by ``handle_http_error``) is surfaced as a
-        response header so clients like Claude Code can pace their retries.
+        When the error carries an upstream body already shaped for the client's
+        protocol (``original_error`` with an ``error`` object, captured by
+        ``handle_http_error``), it is forwarded verbatim so the provider's own
+        ``error.type`` and ``request_id`` survive. Otherwise the error is rebuilt
+        in the protocol shape. An upstream ``Retry-After`` becomes a header.
         """
         import orjson
 
@@ -93,15 +81,11 @@ class ErrorHandler:
             and isinstance(original.get("error"), dict)
             and _upstream_body_matches_protocol(original, protocol)
         ):
-            # The official error body has exactly three top-level members
-            # (type, error, request_id); the proxy's own ``retry_after``
-            # bookkeeping rides the same dict and is surfaced as a response
-            # header below, so copy and strip it rather than leaking the
-            # extra key to clients.
+            # The official envelope has exactly three top-level members (type,
+            # error, request_id). The proxy's own ``retry_after`` bookkeeping
+            # rides the same dict, so strip it rather than leak the extra key.
             error_dict = {k: v for k, v in original.items() if k != "retry_after"}
-        # A body in another dialect is re-shaped for the client protocol: the
-        # rebuild path keeps the extracted message and the upstream
-        # ``request_id`` where the official envelope has a slot for it.
+        # Another dialect is re-shaped for the client protocol.
         if error_dict is None:
             error_dict = self.formatter.from_provider_error(error, protocol=protocol)
         headers = {}
@@ -175,8 +159,6 @@ class ErrorHandler:
         error: Exception,
         provider_name: str,
     ) -> ProviderError:
-        """Convert HTTP/transport errors to ProviderError."""
-
         if isinstance(error, httpx2.TimeoutException):
             return self.create_provider_error(
                 message=f"{provider_name} request timed out: {error}",
@@ -255,7 +237,6 @@ class ErrorHandler:
         )
 
     def _extract_message(self, error_body: dict[str, Any]) -> str:
-        """Extract error message from provider response."""
         error_data = error_body.get("error", {})
         if isinstance(error_data, dict):
             return error_data.get("message", str(error_body))
@@ -266,7 +247,6 @@ _global_handler: ErrorHandler | None = None
 
 
 def get_error_handler() -> ErrorHandler:
-    """Get the global ErrorHandler instance."""
     global _global_handler
     if _global_handler is None:
         _global_handler = ErrorHandler()

@@ -1,11 +1,7 @@
-"""Security middleware for rate limiting and security headers.
+"""Security middleware for rate limiting, security headers and auth lockout.
 
-This module provides:
-- Rate limiting to prevent brute force and DoS attacks
-- Security headers to protect against common web vulnerabilities
-- Account / client-IP lockout for repeated authentication failures
-- :func:`throttling_disabled` and :func:`apply_auth_failure_delay`, the policy
-  every throttle in the authentication path consults
+Also home of :func:`throttling_disabled` and :func:`apply_auth_failure_delay`, the policy
+every throttle in the authentication path consults.
 """
 
 import asyncio
@@ -31,9 +27,9 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-# Config manager registered at startup so the global lockout managers (which
-# are created lazily outside request context) can resolve the current
-# UI-managed security parameters. Falls back to code defaults in tests.
+# Config manager registered at startup so the global lockout managers (created lazily
+# outside request context) resolve the current UI-managed security parameters. Falls back
+# to code defaults in tests.
 _config_manager: DatabaseConfigManager | None = None
 
 
@@ -51,13 +47,12 @@ def get_security_params() -> SecurityParams:
 
 
 def throttling_disabled() -> bool:
-    """Whether the operator turned request throttling off (`rate_limit_disabled`).
+    """Whether the operator turned request throttling off (``rate_limit_disabled``).
 
-    The single gate every throttle in the authentication path consults: the
-    rate-limit buckets and per-key caps (see
-    :mod:`llm_proxy.api.middleware.rate_limiting`), both failure lockouts, and
-    the auth failure delay. Budget caps and the body-size limit are separate
-    protections (spend and memory, not bandwidth) and stay in force.
+    The single gate every throttle in the authentication path consults: the rate-limit
+    buckets and per-key caps, both failure lockouts, and the auth failure delay. Budget caps
+    and the body-size limit are separate protections (spend and memory, not bandwidth) and
+    stay in force.
     """
     return get_security_params().rate_limit_disabled
 
@@ -65,8 +60,8 @@ def throttling_disabled() -> bool:
 async def apply_auth_failure_delay() -> None:
     """Sleep briefly after an authentication failure, to slow down brute force.
 
-    Skipped entirely when throttling is disabled, so a disabled switch really
-    means no added latency on a failing local test client.
+    Skipped entirely when throttling is disabled, so a disabled switch really means no
+    added latency on a failing local test client.
     """
     security = get_security_params()
     if security.rate_limit_disabled:
@@ -80,20 +75,15 @@ async def apply_auth_failure_delay() -> None:
 
 
 class BaseLockoutManager:
-    """Base class for managing lockout state for failed authentication attempts.
+    """Lockout state for failed authentication attempts, kept in memory per process.
 
-    Thread-safe with background cleanup to avoid per-request cleanup overhead.
+    Thread-safe, with background cleanup to avoid per-request overhead. Lockout state is
+    not shared across workers and is reset on restart; deployments that need durable or
+    shared state must back this with a shared store (e.g. Redis).
 
-    In-memory only: lockout state lives in this process, so it is not shared
-    across workers and is reset on restart. Deployments that need durable or
-    shared lockout state must back this with a shared store (e.g. Redis).
-
-    ``max_attempts``/``lockout_duration`` are resolved dynamically when a
-    ``params_getter`` is provided (the production singletons use this so
-    UI-managed changes apply immediately); otherwise the static constructor
-    arguments / class defaults are used. Lockout can be turned off entirely by
-    an ``enabled_getter`` (checked per call, so the toggle is hot-reloadable);
-    when disabled the manager records nothing and never reports a lockout.
+    ``max_attempts``/``lockout_duration`` are resolved dynamically when a ``params_getter``
+    is provided (the production singletons do, so UI-managed changes apply immediately).
+    An ``enabled_getter`` can turn lockout off entirely, checked per call.
     """
 
     default_max_attempts: int = 5
@@ -141,7 +131,6 @@ class BaseLockoutManager:
         return self.default_lockout_duration
 
     def _should_cleanup(self) -> bool:
-        """Check if it's time for periodic cleanup."""
         self._cleanup_counter += 1
         return (
             self._cleanup_counter % 100 == 0
@@ -149,7 +138,6 @@ class BaseLockoutManager:
         )
 
     def _cleanup_expired(self) -> None:
-        """Remove expired entries from all identifiers."""
         current_time = time.time()
         to_remove = []
         for identifier, attempts in list(self._failed_attempts.items()):
@@ -166,7 +154,6 @@ class BaseLockoutManager:
             logger.debug(f"Cleaned up {len(to_remove)} expired {prefix} lockout entries")
 
     def record_failed_attempt(self, identifier: str) -> None:
-        """Record a failed authentication attempt for the given identifier."""
         if not self.enabled:
             return
         with self._lock:
@@ -185,7 +172,6 @@ class BaseLockoutManager:
             )
 
     def is_locked_out(self, identifier: str) -> bool:
-        """Check if the identifier is currently locked out"""
         if not self.enabled:
             return False
         with self._lock:
@@ -199,7 +185,6 @@ class BaseLockoutManager:
             return valid_count >= self.max_attempts
 
     def get_lockout_remaining(self, identifier: str) -> int:
-        """Get remaining lockout time in seconds."""
         if not self.enabled:
             return 0
         with self._lock:
@@ -209,14 +194,11 @@ class BaseLockoutManager:
             return max(0, int(self.lockout_duration - (time.time() - oldest_attempt)))
 
     def clear_failed_attempts(self, identifier: str) -> None:
-        """Clear failed attempts after successful authentication."""
         with self._lock:
             self._failed_attempts.pop(identifier, None)
 
 
 class AccountLockoutManager(BaseLockoutManager):
-    """Manages account lockout state for failed login attempts."""
-
     def __init__(self):
         super().__init__(
             params_getter=lambda: (
@@ -236,7 +218,6 @@ _lockout_manager_lock = Lock()
 
 
 def get_lockout_manager() -> AccountLockoutManager:
-    """Get the global account lockout manager instance for login attempts."""
     global _lockout_manager
     if _lockout_manager is None:
         with _lockout_manager_lock:
@@ -247,17 +228,15 @@ def get_lockout_manager() -> AccountLockoutManager:
 
 
 class APIKeyLockoutManager(BaseLockoutManager):
-    """Manages lockout state for failed API key authentication attempts."""
-
     def __init__(self):
         super().__init__(
             params_getter=lambda: (
                 get_security_params().max_failed_api_key_attempts,
                 get_security_params().api_key_lockout_duration_seconds,
             ),
-            # Off by default (an IP-keyed ban punishes every client sharing the
-            # address, including a developer's own loopback), and always off
-            # when throttling is disabled.
+            # Off by default (an IP-keyed ban punishes every client sharing the address,
+            # including a developer's own loopback), and always off when throttling is
+            # disabled.
             enabled_getter=lambda: (
                 get_security_params().api_key_lockout_enabled and not throttling_disabled()
             ),
@@ -270,7 +249,6 @@ _api_key_lockout_manager_lock = Lock()
 
 
 def get_api_key_lockout_manager() -> APIKeyLockoutManager:
-    """Get the global API key lockout manager instance."""
     global _api_key_lockout_manager
     if _api_key_lockout_manager is None:
         with _api_key_lockout_manager_lock:
@@ -303,9 +281,9 @@ _SECURITY_HEADERS: frozendict[str, str] = frozendict(
 def build_security_headers(config_manager: DatabaseConfigManager | None = None) -> dict[str, str]:
     """Build the security header set, including HSTS when enabled.
 
-    Shared by the security-headers middleware and by pure-ASGI layers that
-    short-circuit before the middleware stack (MCP proxy auth responses) so
-    every response carries the same header set.
+    Shared by the security-headers middleware and by pure-ASGI layers that short-circuit
+    before the middleware stack (MCP proxy auth responses), so every response carries the
+    same header set.
     """
     headers = dict(_SECURITY_HEADERS)
     from llm_proxy.config.manager import resolve_security_params
@@ -319,10 +297,9 @@ def build_security_headers(config_manager: DatabaseConfigManager | None = None) 
 class SecurityHeadersMiddleware:
     """Pure-ASGI middleware adding security headers to every response.
 
-    A plain ASGI callable instead of ``BaseHTTPMiddleware``: it only touches
-    the ``http.response.start`` message and never re-pumps the body, which
-    matters because this layer wraps short-circuited responses (401/413/429)
-    on every request.
+    Plain ASGI rather than ``BaseHTTPMiddleware``: it only touches the ``http.response.start``
+    message and never re-pumps the body, which matters because this layer wraps
+    short-circuited responses (401/413/429) on every request.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -349,7 +326,6 @@ async def rate_limit_exceeded_handler(
     request: Request,
     exc: Exception,
 ) -> Response:
-    """Handle rate limit exceeded errors with a proper JSON response."""
     retry_after = getattr(exc, "retry_after", None)
     detail = getattr(exc, "detail", "Too many requests")
 

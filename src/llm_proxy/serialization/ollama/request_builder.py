@@ -1,5 +1,3 @@
-"""Ollama request builder mixin."""
-
 import functools
 import logging
 from typing import Any
@@ -19,8 +17,7 @@ from llm_proxy.serialization.context import BuildContext
 logger = logging.getLogger(__name__)
 
 
-# ``tool_choice`` is surfaced, not silent — but once per process, not on
-# every request carrying it.
+# ``tool_choice`` is surfaced once per process rather than on every request.
 @functools.cache
 def _warn_tool_choice_ignored() -> None:
     logger.warning("tool_choice is not supported by the Ollama provider and will be ignored")
@@ -46,11 +43,10 @@ OLLAMA_NATIVE_OPTIONS: frozenset[str] = frozenset(
     }
 )
 
-#: Ollama native top-level request parameters (not options.*) that clients
-#: may pass via extra. They are exempt from the unknown-fields policy so they
-#: survive to the body. ``think`` controls Ollama reasoning output directly;
-#: ``truncate``/``shift`` control context-overflow behavior (Ollama >= 0.8);
-#: ``keep_alive`` controls model unload timing.
+#: Ollama native top-level request parameters (not ``options.*``) that clients
+#: may pass via extra: exempt from the unknown-fields policy so they reach the
+#: body. ``think`` drives reasoning output, ``truncate``/``shift`` context
+#: overflow (Ollama >= 0.8), ``keep_alive`` model unload timing.
 OLLAMA_NATIVE_TOP_LEVEL_KEYS: frozenset[str] = frozenset(
     {
         "keep_alive",
@@ -60,9 +56,8 @@ OLLAMA_NATIVE_TOP_LEVEL_KEYS: frozenset[str] = frozenset(
     }
 )
 
-# Responses-API-only extra keys with no Ollama equivalent. They must never
-# leak into the Ollama body as top-level keys (Ollama ignores unknown keys,
-# but leaking them is silent and confusing).
+# Responses-API-only extra keys with no Ollama equivalent: never leaked as
+# top-level keys (Ollama ignores them silently, which only confuses).
 OLLAMA_RESPONSES_ONLY_KEYS: frozenset[str] = frozenset(
     {
         "previous_response_id",
@@ -84,10 +79,8 @@ OLLAMA_RESPONSES_ONLY_KEYS: frozenset[str] = frozenset(
     }
 )
 
-# Ollama option keys removed from the request API (Modelfile-only since
-# Ollama 0.8): the server ignores them both in ``options.*`` and at top
-# level, so they are dropped outright instead of leaking into the body as
-# ignored top-level keys.
+# Ollama option keys removed from the request API (Modelfile-only since 0.8):
+# ignored in ``options.*`` and at top level, so they are dropped outright.
 OLLAMA_STALE_OPTION_KEYS: frozenset[str] = frozenset(
     {
         "tfs_z",
@@ -101,8 +94,6 @@ OLLAMA_STALE_OPTION_KEYS: frozenset[str] = frozenset(
 
 
 class OllamaRequestBuilderMixin:
-    """Build Ollama native API request bodies from InternalRequest."""
-
     def _build_provider_request(
         self, request: InternalRequest, context: BuildContext
     ) -> dict[str, Any]:
@@ -120,8 +111,8 @@ class OllamaRequestBuilderMixin:
             if tools_list:
                 body["tools"] = tools_list
 
-        # Ollama has no tool_choice parameter; surface the drop instead of
-        # silently ignoring a client's explicit tool-selection request.
+        # Ollama has no tool_choice parameter; surface the drop rather than
+        # ignoring a client's explicit tool selection.
         if request.tool_choice is not None:
             _warn_tool_choice_ignored()
 
@@ -145,17 +136,16 @@ class OllamaRequestBuilderMixin:
                 if isinstance(request.params.stop, list)
                 else [request.params.stop]
             )
-        # Ollama supports these common sampling params natively; the OpenAI
-        # protocol parses them into params (they never reach request.extra),
-        # so they must be mapped here or they are silently dropped.
+        # These sampling params are parsed into params (never into extra), so
+        # they must be mapped here or they are silently dropped.
         if request.params.presence_penalty is not None:
             options["presence_penalty"] = request.params.presence_penalty
         if request.params.frequency_penalty is not None:
             options["frequency_penalty"] = request.params.frequency_penalty
         if request.params.seed is not None:
             options["seed"] = request.params.seed
-        # Anthropic-protocol clients carry top_k in params.anthropic; Ollama
-        # has a native options.top_k equivalent.
+        # Anthropic clients carry top_k in params.anthropic; Ollama has a native
+        # options.top_k equivalent.
         if request.params.anthropic is not None and request.params.anthropic.top_k is not None:
             options["top_k"] = request.params.anthropic.top_k
 
@@ -172,9 +162,8 @@ class OllamaRequestBuilderMixin:
                 body["top_logprobs"] = request.params.openai.top_logprobs
 
         if request.extra:
-            # OpenResponses truncation=disabled maps to Ollama's native
-            # top-level truncate: false (context overflow then errors instead
-            # of silently truncating).
+            # OpenResponses truncation=disabled maps to the native top-level
+            # truncate: false, so context overflow errors instead of truncating.
             if request.extra.get("truncation") == "disabled":
                 body["truncate"] = False
 
@@ -200,12 +189,10 @@ class OllamaRequestBuilderMixin:
         return body
 
     def build_provider_embedding_request(self, request: InternalEmbeddingRequest) -> dict[str, Any]:
-        """Build an Ollama /api/embed request body.
+        """Build an Ollama ``/api/embed`` body.
 
-        Ollama supports ``model``/``input``/``dimensions`` natively (plus
-        ``options``/``keep_alive``/``truncate``, which arrive via the extra
-        merge path). OpenAI-only fields such as ``encoding_format`` are not
-        sent — Ollama would silently ignore them.
+        ``options``/``keep_alive``/``truncate`` arrive through the extra merge
+        path; OpenAI-only fields such as ``encoding_format`` are not sent.
         """
         body: dict[str, Any] = {
             "model": request.model,
@@ -219,8 +206,7 @@ class OllamaRequestBuilderMixin:
         tools_list: list[dict[str, Any]] = []
         for tool in tools:
             if isinstance(tool, OpenAIToolSearchTool):
-                # Convert OpenAI Responses tool_search to a standard function
-                # tool so Ollama models can recognize and invoke it.
+                # Responses tool_search as a plain function tool Ollama can invoke.
                 function_def: dict[str, Any] = {
                     "name": "tool_search",
                     "description": (
@@ -252,13 +238,11 @@ class OllamaRequestBuilderMixin:
                 )
             elif isinstance(tool, (CustomTool, FunctionTool)):
                 if isinstance(tool, CustomTool):
-                    # Convert CustomTool to a function tool for Ollama.
-                    # Custom (freeform) tools are not natively supported, so we
-                    # wrap them as function tools with a simple "content" string
-                    # parameter, with the grammar carried in the description (see
-                    # ``custom_tool_bridge_description``). The OpenResponses
-                    # serializer unwraps the {"content": "..."} wrapper on the
-                    # response side.
+                    # Custom tools are not native here, so they become function
+                    # tools with a "content" string parameter and the grammar in
+                    # the description (see ``custom_tool_bridge_description``); the
+                    # OpenResponses serializer unwraps {"content": ...} on the way
+                    # back.
                     description = custom_tool_bridge_description(tool)
                     function_def: dict[str, Any] = {
                         "name": tool.name,

@@ -1,12 +1,10 @@
 """Conversation conversion for the Gemini Interactions API.
 
-The Interactions API replaces the legacy ``contents[]`` array with a single
-``input`` field accepting a string, a list of Content items, or a list of
-typed Steps. The proxy runs stateless (``store=false``), so multi-turn
-history is replayed as a Step array: user turns → ``user_input`` steps,
-mid-conversation system/developer messages → ``system_input`` steps,
-assistant turns → ``model_output`` steps, tool calls → ``function_call``
-steps, tool results → ``function_result`` steps. The built-in tool steps cached
+The API replaces ``contents[]`` with one ``input`` field taking a string, Content
+items or typed Steps. The proxy runs stateless (``store=false``), so history
+replays as Steps: user turns → ``user_input``, mid-conversation system messages
+→ ``system_input``, assistant turns → ``model_output``, tool calls →
+``function_call``, tool results → ``function_result``. Built-in tool steps cached
 on a call (``extra.gemini_tool_parts``) are emitted right before its
 ``function_call`` so tool context circulation survives stateless replay.
 """
@@ -51,8 +49,6 @@ logger = logging.getLogger(__name__)
 
 
 class GeminiInteractionsConversationMixin:
-    """Convert ConversationContext to Interactions ``input`` Steps."""
-
     provider_name: str = "gemini-interactions"
     supported_content_blocks: frozenset[type[ContentBlock]] = frozenset(
         {
@@ -68,22 +64,17 @@ class GeminiInteractionsConversationMixin:
         }
     )
 
-    # ── Content item builders ─────────────────────────────────────────
-
-    # Dialect-independent helpers shared with the legacy generateContent
-    # dialect (see serialization/gemini/conversation.py).
+    # Dialect-independent helpers shared with the legacy generateContent dialect
+    # (see serialization/gemini/conversation.py).
     _decode_data_uri = staticmethod(GeminiConversationMixin._decode_data_uri)
 
-    # Regex for markdown image syntax: ![alt](data:image/<type>;base64,<data>)
-    # Only data: URIs are matched — HTTP URLs are never treated as images.
+    # Markdown images as ![alt](data:image/<type>;base64,<data>); HTTP URLs are
+    # never treated as images.
     _MARKDOWN_IMAGE_RE: re.Pattern[str] = GeminiConversationMixin._MARKDOWN_IMAGE_RE
 
     def _parse_gemini_markdown_images(self, text: str) -> list[dict[str, Any]]:
-        """Parse ``![alt](data:image/…;base64,…)`` into image content items.
-
-        Mirrors the legacy nano-banana markdown handling so image-generation
-        models keep working through the chat endpoint under the Interactions
-        variant.
+        """Parse ``![alt](data:image/…;base64,…)`` into image content items, as the
+        legacy dialect does, so image-generation models keep working here.
         """
         items: list[dict[str, Any]] = []
         last_end = 0
@@ -115,7 +106,6 @@ class GeminiInteractionsConversationMixin:
         block: ContentBlock,
         context: BuildContext | None,
     ) -> list[dict[str, Any]]:
-        """Convert a content block into one or more Interactions Content items."""
         converted = try_convert_block(block)
         if converted is not None:
             block = converted
@@ -137,8 +127,8 @@ class GeminiInteractionsConversationMixin:
                     }
                 ]
             if block.source.type in ("url", "file_id") and block.source.data:
-                # HTTP(S) URLs are downloaded by the adapter before sending;
-                # file_ids (Files API URIs) are passed through as uri.
+                # HTTP(S) URLs are downloaded by the adapter; file_ids (Files API
+                # URIs) are passed through as uri.
                 return [{"type": "image", "uri": block.source.data}]
             return []
         if isinstance(block, AudioBlock):
@@ -162,7 +152,7 @@ class GeminiInteractionsConversationMixin:
                         "mime_type": block.source.media_type or "video/mp4",
                     }
                 ]
-            # Video URLs/file ids are fetched server-side; pass through as uri.
+            # Video URLs and file ids are fetched server-side; pass as uri.
             if block.source.type in ("url", "file_id") and block.source.data:
                 return [{"type": "video", "uri": block.source.data}]
             return []
@@ -190,8 +180,8 @@ class GeminiInteractionsConversationMixin:
                     return [{"type": "document", "mime_type": mime_type, "data": b64}]
                 return [{"type": "document", "uri": block.file_data}]
             if block.file_url:
-                # Responses ``input_file.file_url``: a remote URL. The adapter
-                # downloads HTTP(S) URIs before the request is sent.
+                # Responses ``input_file.file_url``: a remote URL, downloaded by
+                # the adapter before the request is sent.
                 return [{"type": "document", "uri": block.file_url}]
             if block.file_id:
                 return [{"type": "document", "uri": block.file_id}]
@@ -202,9 +192,8 @@ class GeminiInteractionsConversationMixin:
         if isinstance(block, ToolResultBlock):
             return []
         if isinstance(block, ThinkingBlock):
-            # Old thoughts are not replayed to the model (no supported step
-            # type for them); only the signature cache matters, which lives
-            # on ToolUseBlocks.
+            # Old thoughts are not replayed here; only the signature cache
+            # matters, which lives on ToolUseBlocks.
             return []
 
         is_supported = (
@@ -221,17 +210,14 @@ class GeminiInteractionsConversationMixin:
         degraded = degrade_block_to_text(block)
         return [{"type": "text", "text": degraded}] if degraded else []
 
-    # ── Tool call / result step helpers ───────────────────────────────
-
     @staticmethod
     def _cached_builtin_steps(block: Any) -> list[dict[str, Any]]:
-        """Built-in tool steps cached for this function call, replay-ready.
+        """The built-in tool steps cached for this function call, replay-ready.
 
-        The adapter caches the server-side steps that preceded a call (keyed by
-        the call id) because the client's OpenAI/Anthropic turn has no field for
-        them. The legacy dialect stores ``toolCall``/``toolResponse`` parts under
-        the same key; :func:`replay_step` accepts only the Interactions step
-        types, so a shared cache entry can never leak the wrong dialect.
+        The adapter caches the server-side steps that preceded a call, keyed by
+        its id. The legacy dialect stores parts under the same key, and
+        :func:`replay_step` accepts only Interactions step types, so a shared
+        cache entry cannot leak the wrong dialect.
         """
         cached = block.extra.get("gemini_tool_parts") if isinstance(block.extra, dict) else None
         if not isinstance(cached, list):
@@ -241,11 +227,9 @@ class GeminiInteractionsConversationMixin:
     def _tool_result_content(self, content: Any, context: BuildContext | None = None) -> Any:
         """Normalize ToolResultBlock.content into an Interactions result.
 
-        Accepted forms per the API reference: array of Content, object, or
-        string. JSON strings that parse to an object are kept as objects;
-        plain text becomes a Content array. Multimodal blocks (``function_result``
-        accepts image/audio/video/document Content items) are preserved instead
-        of being flattened away.
+        The wire takes a Content array, an object or a string: JSON objects are
+        kept, plain text becomes a Content array, and multimodal blocks are
+        preserved rather than flattened away.
         """
         if isinstance(content, str):
             try:
@@ -266,25 +250,21 @@ class GeminiInteractionsConversationMixin:
                 if converted:
                     items.extend(converted)
                     continue
-                # A block the Interactions dialect cannot carry is kept as a
-                # text placeholder rather than silently dropped.
+                # A block this dialect cannot carry becomes a text placeholder
+                # rather than being silently dropped.
                 degraded = degrade_block_to_text(sub)
                 if degraded:
                     items.append({"type": "text", "text": degraded})
             return items or [{"type": "text", "text": ""}]
         return [{"type": "text", "text": str(content)}]
 
-    # ── Conversation → input ──────────────────────────────────────────
-
     def _conversation_to_steps(
         self, conversation: ConversationContext, context: BuildContext | None
     ) -> list[dict[str, Any]]:
-        """Convert a ConversationContext into an Interactions Step array."""
         steps: list[dict[str, Any]] = []
 
-        # Map tool call ids to their (flattened) tool names so function_result
-        # steps can reference the matching function_call by name; the call id
-        # is not a valid name on the openresponses path.
+        # Map tool call ids to their (flattened) names so function_result steps
+        # can name the matching function_call; the call id is not a name.
         call_id_to_name: dict[str, str] = {}
         for msg in conversation.messages:
             if msg.role != "assistant":
@@ -298,8 +278,7 @@ class GeminiInteractionsConversationMixin:
         for msg in conversation.messages:
             if msg.role == "system":
                 # ``system_input`` is the dialect's mid-conversation developer
-                # instruction step; wrapping the text as a user turn would make
-                # the model read it as user-authored content.
+                # step; as a user turn the model would read it as user content.
                 sys_text = msg.text_content
                 if sys_text:
                     steps.append(
@@ -314,17 +293,14 @@ class GeminiInteractionsConversationMixin:
                 continue
 
             if msg.role == "assistant":
-                # Order matters: thought/model_output/function_call steps must
-                # stay in their original chronological order, and consecutive
-                # content blocks merge into a single model_output step.
+                # Order matters: thought/model_output/function_call steps keep
+                # their chronological order, and consecutive content blocks merge
+                # into one model_output step.
                 #
-                # Stateless replay: the live API requires a thought step
-                # (with a valid signature) before a model_output step when the
-                # turn ends with a tool call. Clients like codex strip
-                # thoughts from history, so reconstruct the thought from the
-                # tool call's cached signature (the same one the original
-                # thought carried) unless the message already has a
-                # ThinkingBlock of its own.
+                # Stateless replay needs a signed thought step before a
+                # model_output step when the turn ends with a tool call. Clients
+                # strip thoughts from history, so the thought is reconstructed from
+                # the call's cached signature unless a ThinkingBlock exists.
                 replay_signature: str | None = None
                 if not any(isinstance(b, ThinkingBlock) for b in msg.content):
                     replay_signature = next(
@@ -353,9 +329,8 @@ class GeminiInteractionsConversationMixin:
                 for block in msg.content:
                     if isinstance(block, (ToolUseBlock, CustomToolUseBlock)):
                         _flush_model_output()
-                        # Tool context circulation: the built-in tools' own
-                        # call/result steps must precede the function_call they
-                        # belong to, verbatim and signatures included.
+                        # Tool context circulation: cached call/result steps must
+                        # precede their function_call, verbatim and signed.
                         steps.extend(self._cached_builtin_steps(block))
                         if isinstance(block, CustomToolUseBlock):
                             arguments: Any = {"content": block.input}
@@ -369,10 +344,8 @@ class GeminiInteractionsConversationMixin:
                             ),
                             "arguments": arguments,
                         }
-                        # Stateless replay REQUIRES the thought signature on
-                        # function_call steps (the live API rejects steps
-                        # without it); the adapter re-attaches cached
-                        # signatures via block.extra before building.
+                        # Stateless replay REQUIRES the thought signature here; the
+                        # adapter re-attaches cached ones via block.extra.
                         signature = block.extra.get("thought_signature")
                         if signature:
                             step["signature"] = signature
@@ -380,9 +353,9 @@ class GeminiInteractionsConversationMixin:
                         continue
                     if isinstance(block, ThinkingBlock):
                         _flush_model_output()
-                        # Stateless replay REQUIRES resending thought blocks
-                        # exactly as received (they carry the signatures the
-                        # model needs to continue its reasoning).
+                        # Stateless replay REQUIRES thought blocks resent as
+                        # received: they carry the signatures reasoning continues
+                        # from.
                         thought_step: dict[str, Any] = {"type": "thought"}
                         if block.signature is not None:
                             thought_step["signature"] = block.signature
@@ -419,17 +392,13 @@ class GeminiInteractionsConversationMixin:
                         }
                     )
 
-        # Stateless replay: the live API validates only the CURRENT turn (the
-        # steps after the last user_input) and requires its FIRST
-        # function_call to carry a thought signature; an unsigned one is
-        # rejected ("Function call is missing a thought_signature"). Clients
-        # like codex strip thoughts and regenerate call ids on resume/rewind,
-        # so the adapter's signature cache cannot always be hit. Degrade the
-        # trailing unsigned tool turn to a user_input step (tool calls +
-        # results as text) so the request still succeeds — the model loses
-        # the structured tool-call history but keeps the information. Only
-        # Gemini 3 series enforces the signature (2.5 treats it as optional),
-        # so the fallback is gated on the model.
+        # Stateless replay: the API validates only the current turn (steps after
+        # the last user_input) and requires its first function_call to be signed.
+        # Clients that strip thoughts and regenerate call ids miss the adapter's
+        # signature cache, so the trailing unsigned tool turn degrades to a
+        # user_input step: the model keeps the information but loses the
+        # structured calls. Gemini 2.5 treats the signature as optional, so the
+        # fallback is gated on the model.
         if steps and steps[-1].get("type") == "function_result":
             turn_start = next(
                 (
@@ -452,10 +421,9 @@ class GeminiInteractionsConversationMixin:
                 and "signature" not in steps[first_fc]
                 and self._is_gemini_3_series(context.model if context else None)
             ):
-                # Render every function_call/function_result pair of the
-                # current turn to text; model_output/thought steps are kept
-                # (once the turn no longer ends with a tool call they are
-                # valid without a preceding thought).
+                # Render the current turn's call/result pairs to text, keeping
+                # model_output/thought steps: a turn that no longer ends with a
+                # tool call needs no preceding thought.
                 fr_by_call_id: dict[str, dict[str, Any]] = {}
                 for s in steps[turn_start:]:
                     if s.get("type") == "function_result" and s.get("call_id"):
@@ -491,18 +459,13 @@ class GeminiInteractionsConversationMixin:
 
     @staticmethod
     def _is_gemini_3_series(model: str | None) -> bool:
-        """Whether the target model enforces thought signatures on function_call steps.
-
-        Gemini 3 and Gemini 4 strictly require a thought signature on the first
-        function_call of the current turn; Gemini 2.5 treats it as optional
-        (per the thought-signatures docs), so the degradation fallback is
-        gated on 3+ series models.
+        """Whether the target model requires a signature on function_call steps:
+        Gemini 3 and 4 do strictly, Gemini 2.5 treats it as optional.
         """
         return bool(model) and ("gemini-3" in model or "gemini-4" in model)
 
     @staticmethod
     def _tool_turn_to_text(fc: dict[str, Any], fr: dict[str, Any]) -> str:
-        """Render a function_call + function_result pair as plain text."""
         name = fc.get("name", "")
         arguments = fc.get("arguments")
         if isinstance(arguments, dict):
@@ -528,7 +491,6 @@ class GeminiInteractionsConversationMixin:
     def _blocks_to_content_items(
         self, blocks: list[ContentBlock], context: BuildContext | None
     ) -> list[dict[str, Any]]:
-        """Convert a block list into Interactions Content items."""
         items: list[dict[str, Any]] = []
         for block in blocks:
             items.extend(self._block_to_content_item(block, context))
@@ -541,17 +503,13 @@ class GeminiInteractionsConversationMixin:
         conversation: ConversationContext,
         context: BuildContext | None = None,
     ) -> list[dict[str, Any]]:
-        """Build the ``input`` field of an Interactions request.
-
-        Returns a Step array (user_input/model_output/function_call/
-        function_result); a bare string is only used for single text turns by
-        callers that prefer it.
+        """Build the ``input`` field of an Interactions request: a Step array,
+        never empty (a blank ``user_input`` stands in for an empty turn).
         """
         steps = self._conversation_to_steps(conversation, context)
         return steps or [{"type": "user_input", "content": [{"type": "text", "text": ""}]}]
 
     def _system_instruction_text(self, conversation: ConversationContext) -> str | None:
-        """Join system message text into the top-level ``system_instruction``."""
         parts: list[str] = []
         for sys_msg in conversation.system_messages:
             if sys_msg.content:

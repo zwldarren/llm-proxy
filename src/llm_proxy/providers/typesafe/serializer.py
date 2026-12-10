@@ -1,5 +1,3 @@
-"""TypeSafe (Jev) provider serializer."""
-
 from typing import Any
 
 from llm_proxy.models import InternalRequest, InternalResponse
@@ -9,10 +7,9 @@ from llm_proxy.serialization.providers.base import ProviderSerializer
 from llm_proxy.serialization.providers.registry import register_provider_serializer
 from llm_proxy.streaming.transformer import StreamingTransformer
 
-#: OpenRouter maps bare Jev model ids onto the ``typesafe/`` namespace (and
-#: returns namespaced ids). A client echoing such an id against TypeSafe direct
-#: would upstream an invalid model, so the prefix is stripped here; bare ids
-#: such as ``jev-latest`` pass through unchanged.
+#: OpenRouter namespaces bare Jev ids as ``typesafe/`` and returns them namespaced;
+#: TypeSafe direct would reject such an id, so the prefix is stripped here
+#: (``jev-latest`` passes through unchanged).
 _TYPESAFE_NAMESPACE = "typesafe/"
 
 _UNSUPPORTED = (
@@ -23,23 +20,18 @@ _UNSUPPORTED = (
 
 @register_provider_serializer("typesafe")
 class TypeSafeProviderSerializer(ProviderSerializer):
-    """Provider serializer for TypeSafe's System One API.
+    """Serializer for TypeSafe's System One API.
 
-    TypeSafe serves only the System One evaluation endpoint, so the shared
-    System One request-builder/response-parser defaults in
-    :class:`ProviderSerializer` apply unchanged. The chat methods are required
-    by the ABC but never reached: the adapter rejects chat before any body is
-    built.
+    The shared System One builder/parser defaults apply unchanged; the chat methods
+    are required by the ABC but never reached, because the adapter rejects chat
+    before any body is built.
     """
 
     _DEFAULT_PROVIDER_NAME = "typesafe"
 
     def build_provider_systemone_request(self, request: InternalSystemOneRequest) -> dict[str, Any]:
-        """Build the TypeSafe System One body, stripping the ``typesafe/`` prefix.
-
-        The shared default is the whole body; TypeSafe itself only understands
-        bare Jev ids, so an OpenRouter-namespaced model id is unnamespaced
-        before it leaves the proxy.
+        """The shared body, with an OpenRouter-namespaced model id unnamespaced
+        (TypeSafe itself only understands bare Jev ids).
         """
         body = super().build_provider_systemone_request(request)
         model = body.get("model")

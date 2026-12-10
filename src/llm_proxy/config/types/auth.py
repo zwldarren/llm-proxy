@@ -4,8 +4,6 @@ from pydantic import BaseModel, Field, model_validator
 
 
 class ProxyAuthConfig(BaseModel):
-    """Authentication configuration for the proxy."""
-
     jwt_secret: str = Field(default="", description="JWT secret for signing admin tokens")
 
     @model_validator(mode="after")

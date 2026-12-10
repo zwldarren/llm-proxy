@@ -1,11 +1,9 @@
 """Request body size limit middleware.
 
 Prevents memory exhaustion from unbounded request bodies. A trustworthy
-``Content-Length`` is checked from the header before the body is read; a body
-that does not declare one (chunked transfer encoding, or a compressed body
-whose decompressed size is unknown) is measured as it streams and abandoned
-the moment it crosses the cap, so the proxy never buffers an oversized body
-just to reject it.
+``Content-Length`` is checked from the header before the body is read; a body without
+one (chunked transfer encoding, or a compressed body of unknown decompressed size) is
+measured as it streams and abandoned the moment it crosses the cap.
 """
 
 from fastapi import Request
@@ -24,7 +22,6 @@ logger = get_logger(__name__)
 
 
 def _get_content_length(request: Request) -> int | None:
-    """Parse Content-Length header, returning None if absent or invalid."""
     value = request.headers.get("content-length")
     if value is None:
         return None
@@ -37,9 +34,8 @@ def _get_content_length(request: Request) -> int | None:
 def _is_chunked(request: Request) -> bool:
     """Whether the request declares ``Transfer-Encoding: chunked``.
 
-    A chunked body carries no trustworthy length — and per RFC 9112 a
-    ``Content-Length`` sent alongside it must be ignored — so its size can only
-    be enforced while it is read.
+    Per RFC 9112 a ``Content-Length`` sent alongside chunked encoding must be ignored,
+    so the size can only be enforced while the body is read.
     """
     return "chunked" in request.headers.get("transfer-encoding", "").lower()
 
@@ -60,14 +56,10 @@ def _too_large_response(max_size: int) -> JSONResponse:
 async def _dispatch(request: Request, body: BodyReader) -> JSONResponse | None:
     """Reject a request body that exceeds the configured limit.
 
-    A trustworthy ``Content-Length`` is decided from the header alone, without
-    touching the body. Otherwise — chunked transfer encoding, HTTP/2 without a
-    declared length, or a body whose decompressed size is unknown — the bytes
-    are measured as they arrive, so an oversized stream is abandoned mid-read
-    rather than buffered in full.
-
-    The limit is UI-managed (server_config ``security`` key) and hot-reloaded.
-    A value of 0 disables the limit.
+    A trustworthy ``Content-Length`` is decided from the header alone, without touching
+    the body. Otherwise the bytes are measured as they arrive, so an oversized stream is
+    abandoned mid-read rather than buffered in full. The limit is UI-managed
+    (server_config ``security`` key) and hot-reloaded; 0 disables it.
     """
     from llm_proxy.config.manager import resolve_security_params
 

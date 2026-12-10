@@ -1,8 +1,7 @@
-"""Rerank protocol package.
+"""Rerank protocol package: the ``/v1/rerank`` endpoint and its serializer.
 
-Registers the ``/v1/rerank`` endpoint and its protocol serializer. The wire
-format is Cohere's, which OpenRouter's ``/api/v1/rerank`` and the
-``openai-compatible`` family's ``/rerank`` route also speak.
+The wire format is Cohere's, which OpenRouter and the ``openai-compatible``
+family also speak.
 """
 
 from llm_proxy.protocols.registry import register_protocol

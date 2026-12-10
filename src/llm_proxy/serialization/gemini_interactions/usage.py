@@ -1,28 +1,13 @@
 """Shared Interactions-API usage → billable token-count mapping.
 
-The Interactions API reports usage with a fresh field vocabulary (unlike the
-legacy ``usageMetadata``):
+The vocabulary differs from the legacy ``usageMetadata``: ``total_input_tokens``,
+``total_output_tokens`` (excluding thinking), ``total_thought_tokens``,
+``total_cached_tokens``, ``total_tool_use_tokens`` (reported separately) and
+``grounding_tool_count`` (per-tool search counts).
 
-- ``total_input_tokens`` — prompt/context tokens.
-- ``total_tool_use_tokens`` — tool-use prompt tokens, reported SEPARATELY.
-- ``total_output_tokens`` — generated response tokens (excludes thinking).
-- ``total_thought_tokens`` — thinking tokens.
-- ``total_cached_tokens`` — cached-content tokens.
-- ``total_tokens`` — prompt + responses + other internal tokens (per the
-  reference, tool-use tokens are NOT part of the sum).
-- ``grounding_tool_count`` — per-tool counts for server-side grounding tools
-  (``google_search`` etc.).
-
-Billing conventions (mirroring the legacy heuristic in
-``serialization/gemini/usage.py``):
-
-- Tool-use prompt tokens are billed at the input rate, EXCEPT when they came
-  from Google Search grounding (Google bills those via the per-request search
-  fee instead), so search-grounded calls exclude them.
-- Thinking tokens are billed at the output rate, so they fold into output.
-
-Both the non-streaming response parser and the streaming converter use this
-so streaming and non-streaming billing agree.
+Tool-use prompt tokens bill at the input rate unless they came from Google
+Search grounding, which Google charges per request; thinking tokens bill at the
+output rate. The parser and the stream converter share this so both bill alike.
 """
 
 from typing import Any
@@ -31,11 +16,9 @@ from typing import Any
 def interactions_normalize_usage(usage: dict[str, Any]) -> dict[str, Any]:
     """Normalize OpenAI-style usage aliases to the Interactions vocabulary.
 
-    The migration guide's streaming examples show OpenAI-style field names
-    (``prompt_tokens`` / ``completion_tokens``) on ``interaction.completed``
-    events while the API reference documents the new vocabulary
-    (``total_input_tokens`` / ``total_output_tokens`` / ...). Accept both
-    shapes; the new vocabulary wins when both are present.
+    The migration guide shows ``prompt_tokens``/``completion_tokens`` on
+    ``interaction.completed`` while the reference documents the new names; both
+    are accepted, and the new vocabulary wins when both are present.
     """
     normalized = dict(usage)
     if "total_input_tokens" not in normalized and "prompt_tokens" in normalized:
@@ -46,11 +29,8 @@ def interactions_normalize_usage(usage: dict[str, Any]) -> dict[str, Any]:
 
 
 def interactions_input_tokens_by_modality(usage: dict[str, Any]) -> dict[str, int]:
-    """Return ``{modality: tokens}`` from ``input_tokens_by_modality``.
-
-    The usage resource reports a per-modality breakdown of input tokens
-    (``text`` / ``image`` / ``audio`` / ...); used to fill the OpenAI Images
-    ``input_tokens_details`` shape with real numbers instead of zeros.
+    """Return ``{modality: tokens}`` from ``input_tokens_by_modality``, which fills
+    the OpenAI Images ``input_tokens_details`` shape with real numbers.
     """
     result: dict[str, int] = {}
     for item in usage.get("input_tokens_by_modality") or []:
@@ -60,10 +40,8 @@ def interactions_input_tokens_by_modality(usage: dict[str, Any]) -> dict[str, in
 
 
 def interactions_web_search_requests(usage: dict[str, Any] | None) -> int:
-    """Return the number of Google Search grounding requests in *usage*.
-
-    ``grounding_tool_count`` lists the server-side grounding tools that ran,
-    with per-tool counts (Google Search may issue multiple searches).
+    """The number of Google Search grounding requests in *usage*; one call may
+    issue several searches.
     """
     if not isinstance(usage, dict):
         return 0
@@ -78,20 +56,11 @@ def interactions_web_search_requests(usage: dict[str, Any] | None) -> int:
 def interactions_billable_token_counts(
     usage: dict[str, Any], *, has_search_grounding: bool
 ) -> tuple[int, int]:
-    """Return (input_tokens, output_tokens) from an Interactions usage dict.
+    """Return ``(input_tokens, output_tokens)`` from an Interactions usage dict.
 
-    Args:
-        usage: The ``usage`` dict from an Interaction resource / stream event.
-        has_search_grounding: Whether the response used Google Search
-            grounding. Search-grounded tool-use tokens are excluded from input
-            billing (Google charges the search fee instead). Note: the API
-            reports tool-use tokens as one aggregate, so when search
-            grounding is combined with function calling, all tool-use tokens
-            are excluded and input is undercounted — the same documented
-            limitation as the legacy usageMetadata mapping.
-
-    Returns:
-        Tuple of (input_tokens, output_tokens).
+    Search-grounded tool-use tokens are excluded from input billing. The API
+    reports them as one aggregate, so grounding combined with function calling
+    undercounts input, the same limitation as the legacy usageMetadata mapping.
     """
     usage = interactions_normalize_usage(usage)
     input_tokens = usage.get("total_input_tokens", 0) or 0

@@ -1,5 +1,3 @@
-"""Gemini response parser mixin."""
-
 from typing import Any
 
 from llm_proxy.core.utils import generate_response_id
@@ -29,7 +27,6 @@ def _part_field(part_data: Any, camel: str, snake: str) -> str:
 
 
 def _mime_of(part_data: Any) -> str:
-    """Return the MIME type of an inlineData/fileData part."""
     return _part_field(part_data, "mimeType", "mime_type")
 
 
@@ -39,8 +36,6 @@ def _uri_of(part_data: Any) -> str:
 
 
 class GeminiResponseParserMixin:
-    """Parse Gemini API responses into InternalResponse."""
-
     def parse_provider_response(
         self, response: dict[str, Any], model: str | None = None, **kwargs: Any
     ) -> InternalResponse:
@@ -55,13 +50,11 @@ class GeminiResponseParserMixin:
             parts = content.get("parts", [])
 
             text_parts: list[str] = []
-            # A thoughtSignature on a text part belongs to the response as a
-            # whole (it rides the last part); the internal model keeps it on the
-            # TextBlock so history can return it where it arrived.
+            # A text-part thoughtSignature belongs to the response as a whole (it
+            # rides the last part); the TextBlock keeps it for history replay.
             text_signature: str | None = None
-            # ``toolCall`` / ``toolResponse`` parts are the built-in tools' own
-            # invocation log (Gemini 3 tool context circulation); they precede
-            # the functionCall they belong to and must be replayed verbatim.
+            # ``toolCall``/``toolResponse`` parts are the built-in tools' invocation
+            # log; they precede their functionCall and replay verbatim.
             pending_tool_parts: list[dict[str, Any]] = []
             for part in parts:
                 if not isinstance(part, dict):
@@ -88,8 +81,8 @@ class GeminiResponseParserMixin:
                             pending_tool_parts.clear()
                         output.append(
                             ToolUseBlock(
-                                # FunctionCall.id is the correlation id the
-                                # client must echo back in FunctionResponse.
+                                # The correlation id the client echoes back in
+                                # FunctionResponse.
                                 id=fc.get("id") or f"{fc.get('name', '')}_call",
                                 name=fc.get("name", ""),
                                 input=fc.get("args", {}),
@@ -181,9 +174,8 @@ class GeminiResponseParserMixin:
 
             gemini_reason = candidate.get("finishReason")
             finish_reason = map_finish_reason(gemini_reason, "gemini", "openai")
-            # Gemini ends function-call turns with STOP (no distinct finish
-            # reason); promote to the OpenAI convention when tool calls were
-            # produced, mirroring the gemini_interactions parser.
+            # Gemini ends function-call turns with STOP; promote to the OpenAI
+            # convention, mirroring the gemini_interactions parser.
             if finish_reason == "stop" and any(isinstance(b, ToolUseBlock) for b in output):
                 finish_reason = "tool_calls"
 
@@ -197,9 +189,8 @@ class GeminiResponseParserMixin:
             if candidate.get("finishMessage"):
                 provider_info["finishMessage"] = candidate["finishMessage"]
             if pending_tool_parts:
-                # Built-in tool invocations with no function call after them
-                # (a grounding-only turn) have no tool-call id to key a replay
-                # on; they are kept for the log only.
+                # Invocations with no function call after them (a grounding-only
+                # turn) have no id to key a replay on; they are log-only.
                 provider_info["toolParts"] = pending_tool_parts
 
             if "citationMetadata" in candidate:
@@ -221,16 +212,14 @@ class GeminiResponseParserMixin:
         if "modelVersion" in response:
             provider_info["modelVersion"] = response["modelVersion"]
 
-        # One parse of the whole GenerateContentResponse through the intake seam
-        # (ADR-0025): it reads ``usageMetadata`` for the counters and the
-        # candidates for the native-search grounding, which changes how the
+        # One parse through the intake seam (ADR-0025): it reads ``usageMetadata``
+        # and the candidates for native-search grounding, which changes how
         # tool-use prompt tokens are billed.
         usage = parse_wire_usage("gemini", response)
 
         return InternalResponse(
-            # GenerateContentResponse carries the correlation id as
-            # ``responseId`` (there is no ``id`` field); keep ``id`` as a
-            # defensive fallback for fixtures.
+            # The correlation id is ``responseId`` (no ``id`` field); ``id`` stays
+            # a defensive fallback for fixtures.
             id=response.get("responseId") or response.get("id") or generate_response_id(),
             model=model or "unknown",
             output=output,

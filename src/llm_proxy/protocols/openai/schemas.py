@@ -1,5 +1,4 @@
-# src/llm_proxy/protocols/openai/schemas.py
-"""Pydantic schemas for OpenAI protocol."""
+"""Pydantic schemas for the OpenAI protocol."""
 
 from typing import Any, Literal
 
@@ -62,13 +61,11 @@ class EmbeddingRequestSchema(BaseModel):
 
 
 class ImageGenerationRequestSchema(BaseModel):
-    """Request model for OpenAI-compatible image generation.
+    """Unknown keys forward to the provider as ``InternalImageRequest.extra``.
 
-    Unknown keys are accepted and forwarded to the provider as
-    ``InternalImageRequest.extra``: OpenAI-compatible image upstreams document
-    vendor extension fields at the request-body top level (DashScope's
-    ``image``, ``prompt_extend``, ``negative_prompt``, ``seed``, ``watermark``,
-    ...), and the OpenAI SDK has no `extra_body` for images.
+    Image upstreams document vendor extensions (DashScope's ``image``,
+    ``prompt_extend``, ``seed``, ...) at the body top level, and the OpenAI SDK
+    has no ``extra_body`` for images.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -79,7 +76,6 @@ class ImageGenerationRequestSchema(BaseModel):
         description="Model to use for image generation (defaults to dall-e-2)",
     )
     n: int | None = Field(None, ge=1, le=12, description="Number of images to generate (1-12)")
-    # GPT Image 2.5 models add the "xhigh" and "max" quality tiers.
     quality: Literal["standard", "hd", "low", "medium", "high", "xhigh", "max", "auto"] | None = (
         Field(
             None,
@@ -92,8 +88,8 @@ class ImageGenerationRequestSchema(BaseModel):
     response_format: Literal["url", "b64_json"] | None = Field(
         None, description="Format for returned images (url or b64_json)"
     )
-    # GPT Image 2/2.5 support arbitrary WIDTHxHEIGHT resolutions (both edges
-    # divisible by 16); deeper constraints are enforced by the serializer.
+    # Custom WIDTHxHEIGHT is accepted here; deeper constraints (both edges
+    # divisible by 16) live in the serializer.
     size: str | None = Field(
         None,
         description=(
@@ -113,9 +109,8 @@ class ImageGenerationRequestSchema(BaseModel):
     moderation: Literal["low", "auto"] | None = Field(
         None, description="Content moderation level (e.g., low, auto)"
     )
-    # GPT Image 2.6 adds animated GIF and vector SVG output on top of the
-    # still-image formats. Cross-field rules (SVG needs n == 1; GIF/SVG reject
-    # streaming, partial images and compression) live in the serializer.
+    # Cross-field rules (SVG needs n == 1; GIF/SVG reject streaming, partial
+    # images and compression) live in the serializer.
     output_format: Literal["png", "jpeg", "webp", "gif", "svg"] | None = Field(
         None, description="Output format (png, jpeg, webp, gif, or svg)"
     )
@@ -132,7 +127,7 @@ class ImageGenerationRequestSchema(BaseModel):
         le=2000,
         description="Animated GIF per-frame duration in milliseconds (20-2000, default 200)",
     )
-    #: GPT Image 2.6 planning effort before rendering.
+    #: GPT Image 2.6 only.
     complexity: Literal["low", "medium", "high"] | None = Field(
         None, description="How much planning the model does before rendering"
     )
@@ -143,12 +138,7 @@ class ImageGenerationRequestSchema(BaseModel):
 
 
 class ImageEditRequestSchema(BaseModel):
-    """Request model for OpenAI-compatible image edits.
-
-    Unknown keys are accepted and forwarded to the provider as
-    ``InternalImageEditRequest.extra`` (see
-    ``ImageGenerationRequestSchema`` for the rationale).
-    """
+    """Unknown keys forward to the provider as ``InternalImageEditRequest.extra``."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -175,7 +165,6 @@ class ImageEditRequestSchema(BaseModel):
     partial_images: int | None = Field(
         None, ge=0, le=3, description="Number of partial images for streaming"
     )
-    # GPT Image 2.5 models add the "xhigh" and "max" quality tiers.
     quality: Literal["standard", "low", "medium", "high", "xhigh", "max", "auto"] | None = Field(
         None,
         description=(

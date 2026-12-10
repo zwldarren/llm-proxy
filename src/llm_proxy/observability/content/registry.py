@@ -1,22 +1,18 @@
 """What a request type carries, rendered for an observability backend.
 
-Every request type the pipeline serves has its own input/output pair here: a
-``conversation`` request renders its messages, an embedding renders its texts,
-and the non-conversation types (rerank, images, audio, systemone, decisions)
-render the fields that actually identify the call. Binary payloads — audio,
-image bytes, base64 vectors — never reach a trace; they are summarized by size,
-URL or a bounded preview. ``OBSERVATION_PROFILES`` maps each type to the pair
-and to the observation type a billed backend records it as.
+Every request type the pipeline serves has its input/output pair here: a conversation
+renders its messages, an embedding its texts, and the non-conversation types (rerank,
+images, audio, systemone, decisions) the fields that identify the call. Binary
+payloads (audio, image bytes, base64 vectors) never reach a trace; they are
+summarized by size, URL or a bounded preview. ``OBSERVATION_PROFILES`` maps each type
+to its pair and to the observation type a billed backend records it as.
 
-This module owns request-type *semantics*, not a backend's wire shape: the
-Langfuse exporter (``observability/sinks/langfuse.py``) turns the rendered value
-into SDK payloads, applies the content policy, and owns ``usage_details`` /
-``cost_details`` / metadata. The split is ADR-0044's: one place decides what a
-request *is*, another decides where it goes.
+This module owns request-type *semantics*, not a backend's wire shape: the exporters
+turn the rendered value into SDK payloads and apply the content policy (ADR-0044).
 
-The renderers take the typed internal request/response (not the observation's
-captured bodies) because they answer per-type questions — rerank documents,
-attachment summaries, tool-call extraction — that the raw JSON does not model.
+The renderers take the typed internal request/response rather than the observation's
+captured bodies, because they answer per-type questions (rerank documents, attachment
+summaries, tool-call extraction) that the raw JSON does not model.
 """
 
 import re
@@ -54,17 +50,14 @@ if TYPE_CHECKING:
 from llm_proxy.observability.logger import get_logger
 
 #: How many vectors of an embedding response the trace keeps. One vector is
-#: ``dimensions`` floats (768-3072 for the current Gemini/OpenAI embedding
-#: models) and a request may carry an unbounded batch, so exporting the vectors
-#: whole would push a single span past the OTLP export batch limit — for a
-#: payload no UI renders usefully. The trace keeps the response *shape* plus a
-#: preview of the leading vectors instead.
+#: ``dimensions`` floats and a request may carry an unbounded batch, so exporting them
+#: whole would push a single span past the OTLP export batch limit for a payload no UI
+#: renders usefully. The trace keeps the response *shape* plus a vector preview.
 _MAX_EMBEDDING_VECTOR_PREVIEWS = 5
 _EMBEDDING_PREVIEW_DIMENSIONS = 8
 
-#: Characters kept per text field in a trace payload. Content is what an operator
-#: reads in the UI; a document, transcript or TTS script past this length is
-#: noise in a span (the full body is in the request log, not here).
+#: Characters kept per text field in a trace payload. A document, transcript or TTS
+#: script past this length is noise in a span; the full body is in the request log.
 _MAX_TEXT_PREVIEW_CHARS = 2000
 
 #: Items kept from an unbounded list (rerank documents/results). A client may
@@ -78,18 +71,9 @@ _VERSION_PREFIX = re.compile(r"v\d+/")
 def endpoint_display_name(endpoint: str | None) -> str | None:
     """Convert an HTTP endpoint path to a human-readable display name.
 
-    Every leading version segment is dropped, so an operation has one name
-    whatever path alias reached it (``/v1/rerank`` and ``/v2/rerank`` are both
-    ``rerank``; the double-version aliases registered for clients that append a
-    version themselves collapse too).
-
-    Examples:
-        "/v1/chat/completions" -> "chat completions"
-        "/v1/messages" -> "messages"
-        "/v1/responses" -> "responses"
-        "/v1/embeddings" -> "embeddings"
-        "/v2/rerank" -> "rerank"
-        "/v1/v1/decisions" -> "decisions"
+    Every leading version segment is dropped, so an operation has one name whatever
+    alias reached it: ``/v1/rerank`` and ``/v2/rerank`` are both ``rerank``, and
+    ``/v1/chat/completions`` becomes ``chat completions``.
     """
     if not endpoint:
         return None
@@ -100,7 +84,6 @@ def endpoint_display_name(endpoint: str | None) -> str | None:
 
 
 def _serialize_value(value: Any, depth: int = 3) -> Any:
-    """Recursively serialize a value into something JSON-safe."""
     if depth <= 0:
         return str(value) if not isinstance(value, str | int | float | bool | type(None)) else value
     if value is None:
@@ -117,12 +100,11 @@ def _serialize_value(value: Any, depth: int = 3) -> Any:
 
 
 def _truncate_text(value: Any, limit: int = _MAX_TEXT_PREVIEW_CHARS) -> Any:
-    """Return a JSON-safe copy of ``value`` with long strings cut at ``limit``.
+    """A JSON-safe copy of ``value`` with long strings cut at ``limit``.
 
-    Non-string values (dicts, lists, a decisions ``input`` that may be either) go
-    through ``_serialize_value`` untouched: their own builders decide what to
-    keep. Use ``_render_bounded`` for client-supplied JSON, where every leaf has
-    to be bounded.
+    Non-strings go through ``_serialize_value`` untouched: their own builders decide
+    what to keep. Use ``_render_bounded`` for client-supplied JSON, where every leaf
+    has to be bounded.
     """
     if not isinstance(value, str):
         return _serialize_value(value)
@@ -134,13 +116,11 @@ def _truncate_text(value: Any, limit: int = _MAX_TEXT_PREVIEW_CHARS) -> Any:
 def _render_bounded(value: Any, depth: int = 8) -> Any:
     """Render arbitrary client JSON for a trace, bounding every leaf.
 
-    The non-conversation request types carry raw JSON whose shape the proxy does
-    not model (a decisions ``input``, a System One ``state``, a rerank document's
-    extra keys). ``_serialize_value`` keeps such payload whole — including an
-    inline base64 image or a document-scale text — so anything client-supplied
-    is walked here instead: strings are truncated at ``_MAX_TEXT_PREVIEW_CHARS``,
-    inline data URIs collapse to a size marker, bytes keep only their length, and
-    a long list keeps its head plus a truncation marker.
+    The non-conversation types carry raw JSON whose shape the proxy does not model (a
+    decisions ``input``, a System One ``state``, a rerank document's extra keys).
+    Strings are truncated at ``_MAX_TEXT_PREVIEW_CHARS``, inline data URIs collapse to
+    a size marker, bytes keep only their length, and a long list keeps its head plus a
+    truncation marker.
     """
     if isinstance(value, bool | int | float | type(None)):
         return value
@@ -163,7 +143,6 @@ def _render_bounded(value: Any, depth: int = 8) -> Any:
 
 
 def _message_to_dict(msg: Any) -> dict[str, Any]:
-    """Convert an internal message-like object to a JSON-safe dict."""
     role = getattr(msg, "role", None)
     result: dict[str, Any] = {
         "role": role,
@@ -200,12 +179,7 @@ def _message_to_dict(msg: Any) -> dict[str, Any]:
 
 
 def _tool_to_dict(tool: Any) -> dict[str, Any] | None:
-    """Convert a ToolDefinition-like object to an OpenAI-style tool dict.
-
-    Produces ``{"type": "function", "function": {"name", "description", "parameters"}}``
-    which is the shape the Langfuse UI renders as a tool definition.
-    Returns ``None`` if the tool has no name.
-    """
+    """Convert a ToolDefinition-like object to the OpenAI-style tool dict the UI renders."""
     name = getattr(tool, "name", None) or ""
     if not name:
         get_logger(__name__).warning("Tool definition with missing name skipped for Langfuse")
@@ -226,13 +200,11 @@ def _tool_to_dict(tool: Any) -> dict[str, Any] | None:
 def build_request_input_data(
     request: InternalRequest,
 ) -> list[dict[str, Any]] | dict[str, Any] | None:
-    """Build the native input payload for a Langfuse generation.
+    """Build the native input payload for a generation observation.
 
-    Matches the Langfuse OpenAI integration: when tools are present, returns a
-    dict ``{"tools": [...], "messages": [...]}`` so the Langfuse UI can render
-    the available tool definitions alongside the conversation. Without tools,
-    returns just the conversation messages as a list. Returns ``None`` when no
-    messages exist.
+    Matches the Langfuse OpenAI integration: with tools it returns
+    ``{"tools": [...], "messages": [...]}`` so the UI renders the tool definitions
+    beside the conversation, otherwise the message list alone.
     """
     conversation = getattr(request, "conversation", None)
     if conversation is None:
@@ -256,14 +228,11 @@ def build_request_input_data(
 
 
 def build_embedding_input_data(request: InternalEmbeddingRequest) -> str | list[str] | None:
-    """Build the Langfuse input for an embedding observation.
+    """Build the input for an embedding observation.
 
-    Embedding requests carry no conversation: the input *is* the text being
-    embedded, or the list of texts for a batch. It is kept because seeing which
-    text produced which vector is the reason to look at the trace at all — but
-    bounded, since a retrieval batch is as unbounded as a rerank document list:
-    each text is truncated at ``_MAX_TEXT_PREVIEW_CHARS`` and the list keeps its
-    ``_MAX_LIST_PREVIEW_ITEMS`` head plus a truncation marker.
+    The input *is* the text being embedded, or the batch of texts. It is kept but
+    bounded: a retrieval batch is as unbounded as a rerank document list, so each
+    text is truncated and the list keeps its ``_MAX_LIST_PREVIEW_ITEMS`` head.
     """
     value = getattr(request, "input", None)
     if isinstance(value, str):
@@ -281,10 +250,8 @@ def build_embedding_input_data(request: InternalEmbeddingRequest) -> str | list[
 
 
 def extract_tool_uses(output: list[Any] | None) -> list[dict[str, Any]]:
-    """Extract tool-call invocations from response output blocks.
-
-    Returns a list of ``{"id", "name", "input"}`` dicts for each ``tool_use``
-    block so the handler can emit one Langfuse ``tool`` observation per call.
+    """Extract ``{"id", "name", "input"}`` for each ``tool_use`` block, so the handler
+    can emit one Langfuse ``tool`` observation per call.
     """
     if not output:
         return []
@@ -308,9 +275,9 @@ def extract_tool_uses(output: list[Any] | None) -> list[dict[str, Any]]:
 def format_output_blocks(output_blocks: list[Any]) -> dict[str, Any]:
     """Render accumulated output blocks as one assistant message.
 
-    Tool calls are kept in their own field instead of being embedded in
-    ``content``: that is the OpenAI-compatible response shape every trace UI
-    (Langfuse, LangSmith, Phoenix) renders as a tool call rather than as text.
+    Tool calls keep their own field rather than being embedded in ``content``: that is
+    the OpenAI-compatible shape every trace UI (Langfuse, LangSmith, Phoenix) renders
+    as a tool call rather than as text.
     """
     content_parts: list[Any] = []
     tool_calls: list[dict[str, Any]] = []
@@ -364,13 +331,10 @@ def format_output_blocks(output_blocks: list[Any]) -> dict[str, Any]:
 def _passthrough_output(response: Any) -> dict[str, Any] | None:
     """The answer of a native-passthrough response, taken from its raw body.
 
-    ``BaseAdapter._build_passthrough_response`` keeps the upstream body verbatim
-    and leaves ``output`` empty so that path never materializes content blocks.
-    A trace would then show a prompt and no answer, so the body is exported with
-    the registry's bounded renderer: the wire JSON's shape is preserved, while
-    long text, inline binary data and unbounded lists get the same summaries as
-    every other trace payload. The body is copied, never mutated — it is still
-    the response the client receives.
+    ``BaseAdapter._build_passthrough_response`` keeps the upstream body verbatim and
+    leaves ``output`` empty, so a trace would otherwise show a prompt and no answer.
+    The body goes through the bounded renderer. It is copied, never mutated: it is
+    still the response the client receives.
     """
     info = getattr(response, "provider_info", None)
     if not isinstance(info, Mapping):
@@ -380,11 +344,7 @@ def _passthrough_output(response: Any) -> dict[str, Any] | None:
 
 
 def build_response_output_data(response: InternalResponse) -> dict[str, Any] | None:
-    """Build the native output payload for a generation observation.
-
-    Returns an OpenAI-compatible assistant message dict, or ``None`` when there
-    is no output to record.
-    """
+    """Build the OpenAI-compatible assistant message for a generation observation."""
     output = getattr(response, "output", None)
     if not output:
         return _passthrough_output(response)
@@ -402,12 +362,8 @@ def build_response_output_data(response: InternalResponse) -> dict[str, Any] | N
 
 
 def build_embedding_output_data(response: InternalEmbeddingResponse) -> dict[str, Any] | None:
-    """Build the Langfuse output for an embedding observation.
-
-    Reports the shape of the response (count, dimensions, model) and a bounded
-    preview of the leading vectors — see ``_MAX_EMBEDDING_VECTOR_PREVIEWS`` for
-    why the vectors are not exported whole. Returns ``None`` when the response
-    carries no embeddings.
+    """Build the output for an embedding observation: shape (count, dimensions, model)
+    plus a bounded preview of the leading vectors, never the vectors whole.
     """
     data = getattr(response, "data", None)
     if not data:
@@ -442,7 +398,6 @@ def build_embedding_output_data(response: InternalEmbeddingResponse) -> dict[str
 
 
 def _summarize_image_reference(value: str) -> str:
-    """Return an image URL as-is, or a size marker for an inline data URI."""
     if value.startswith("data:"):
         return f"<data-uri {len(value)} chars>"
     return value
@@ -471,7 +426,7 @@ def _summarize_image_source(source: Any) -> Any:
 
 
 def _render_document(document: Any) -> Any:
-    """Render a rerank document (plain string or structured) with text truncated."""
+    """Render a rerank document (plain string or structured), text truncated."""
     if isinstance(document, str):
         return _truncate_text(document)
     to_wire = getattr(document, "to_wire", None)
@@ -484,12 +439,10 @@ def _render_document(document: Any) -> Any:
 
 
 def build_rerank_input_data(request: InternalRerankRequest) -> dict[str, Any] | None:
-    """Build the Langfuse input for a rerank observation.
+    """Build the input for a rerank observation: one query scored against documents.
 
-    A rerank call has no conversation: it scores ``documents`` against one
-    ``query``. The document list is capped at ``_MAX_LIST_PREVIEW_ITEMS`` with
-    the true count reported alongside it, because a client may send thousands
-    of chunks to rerank in one call.
+    The document list is capped at ``_MAX_LIST_PREVIEW_ITEMS`` with the true count
+    reported beside it, because a client may send thousands of chunks.
     """
     query = getattr(request, "query", None)
     documents = getattr(request, "documents", None) or []
@@ -509,10 +462,8 @@ def build_rerank_input_data(request: InternalRerankRequest) -> dict[str, Any] | 
 
 
 def build_rerank_output_data(response: InternalRerankResponse) -> dict[str, Any] | None:
-    """Build the Langfuse output for a rerank observation.
-
-    Keeps the ranking (index + score, the reason to read this trace) and the
-    echoed documents when the upstream returned them, capped like the input.
+    """Build the output for a rerank observation: the ranking (index + score) and the
+    echoed documents, capped like the input.
     """
     results = getattr(response, "results", None)
     if not results:
@@ -545,11 +496,10 @@ def build_rerank_output_data(response: InternalRerankResponse) -> dict[str, Any]
 def build_image_input_data(
     request: InternalImageRequest | InternalImageEditRequest,
 ) -> dict[str, Any] | None:
-    """Build the Langfuse input for an image generation/edit observation.
+    """Build the input for an image generation/edit observation.
 
-    An edit's source images and mask are summarized (filename, content type,
-    byte count, or URL): the bytes themselves are the client's image and have no
-    place in a trace.
+    Source images and mask are summarized (filename, content type, byte count or URL):
+    the bytes are the client's image and have no place in a trace.
     """
     prompt = getattr(request, "prompt", None)
     if prompt is None:
@@ -585,10 +535,8 @@ def build_image_input_data(
 
 
 def build_image_output_data(response: InternalImageResponse) -> dict[str, Any] | None:
-    """Build the Langfuse output for an image generation/edit observation.
-
-    Keeps the URL the UI can render, or the size of base64 data rather than the
-    data itself.
+    """Build the output for an image generation/edit observation: the URL the UI can
+    render, or the size of base64 data rather than the data itself.
     """
     data = getattr(response, "data", None)
     if not data:
@@ -617,7 +565,6 @@ def build_image_output_data(response: InternalImageResponse) -> dict[str, Any] |
 
 
 def build_speech_input_data(request: InternalSpeechRequest) -> dict[str, Any] | None:
-    """Build the Langfuse input for a text-to-speech observation."""
     text = getattr(request, "input", None)
     if text is None:
         return None
@@ -634,10 +581,9 @@ def build_speech_input_data(request: InternalSpeechRequest) -> dict[str, Any] | 
 
 
 def build_speech_output_data(response: InternalSpeechResponse) -> dict[str, Any] | None:
-    """Build the Langfuse output for a text-to-speech observation.
+    """Build the output for a text-to-speech observation.
 
-    The audio never reaches the trace: it is binary, unbounded, and already
-    delivered to the client.
+    The audio never reaches the trace: it is binary, unbounded and already delivered.
     """
     content = getattr(response, "content", None)
     if not content:
@@ -651,10 +597,9 @@ def build_speech_output_data(response: InternalSpeechResponse) -> dict[str, Any]
 def build_audio_transcript_input_data(
     request: InternalTranscriptionRequest | InternalTranslationRequest,
 ) -> dict[str, Any] | None:
-    """Build the Langfuse input for a transcription/translation observation.
+    """Build the input for a transcription/translation observation.
 
-    Both operations upload one audio file: the trace identifies it by filename
-    and size, never by its bytes.
+    Both upload one audio file, which the trace identifies by filename and size.
     """
     payload: dict[str, Any] = {}
     filename = getattr(request, "filename", None)
@@ -676,10 +621,10 @@ def build_audio_transcript_input_data(
 def build_audio_transcript_output_data(
     response: InternalTranscriptionResponse | InternalTranslationResponse,
 ) -> dict[str, Any] | None:
-    """Build the Langfuse output for a transcription/translation observation.
+    """Build the output for a transcription/translation observation.
 
-    The text is the result an operator reads; segments and words are summarized
-    by count (they repeat the same text with timestamps).
+    The text is the result an operator reads; segments and words are summarized by
+    count, since they repeat the same text with timestamps.
     """
     text = getattr(response, "text", None)
     if text is None:
@@ -700,7 +645,6 @@ def build_audio_transcript_output_data(
 
 
 def build_systemone_input_data(request: InternalSystemOneRequest) -> dict[str, Any] | None:
-    """Build the Langfuse input for a System One evaluation observation."""
     state = getattr(request, "state", None)
     questions = getattr(request, "questions", None)
     if state is None and not questions:
@@ -709,7 +653,6 @@ def build_systemone_input_data(request: InternalSystemOneRequest) -> dict[str, A
 
 
 def build_systemone_output_data(response: InternalSystemOneResponse) -> dict[str, Any] | None:
-    """Build the Langfuse output for a System One evaluation observation."""
     answers = getattr(response, "answers", None)
     if answers is None:
         return None
@@ -722,7 +665,6 @@ def build_systemone_output_data(response: InternalSystemOneResponse) -> dict[str
 
 
 def build_decisions_input_data(request: InternalDecisionRequest) -> dict[str, Any] | None:
-    """Build the Langfuse input for a decisions observation."""
     evidence = getattr(request, "input", None)
     questions = getattr(request, "questions", None)
     if evidence is None and not questions:
@@ -731,7 +673,6 @@ def build_decisions_input_data(request: InternalDecisionRequest) -> dict[str, An
 
 
 def build_decisions_output_data(response: InternalDecisionResponse) -> dict[str, Any] | None:
-    """Build the Langfuse output for a decisions observation."""
     answers = getattr(response, "answers", None)
     if not answers:
         return None
@@ -747,14 +688,12 @@ def build_decisions_output_data(response: InternalDecisionResponse) -> dict[str,
 class ObservationProfile:
     """How one request type is shaped into a Langfuse observation.
 
-    Langfuse records usage and cost on ``generation`` and ``embedding``
-    observations only (see its token & cost tracking contract), and every call
-    this proxy serves is billed — so only the embedding call gets its own
-    observation type, with its own token semantics. Rerank, image and audio
-    calls stay ``generation`` so their usage keeps a priced home.
-
-    Usage details are not part of the profile: the bucket arithmetic is
-    Langfuse's contract and lives with the exporter.
+    Langfuse records usage and cost on ``generation`` and ``embedding`` observations
+    only (see its token & cost tracking contract), so only the embedding call gets its
+    own type, with its own token semantics; rerank, image and audio calls stay
+    ``generation`` so their usage keeps a priced home. Usage details are not part of
+    the profile: the bucket arithmetic is Langfuse's contract and lives with the
+    exporter.
     """
 
     build_input: Callable[[Any], Any]
@@ -763,12 +702,10 @@ class ObservationProfile:
 
 
 def _no_input(request: Any) -> None:
-    """Input builder for a request type that carries nothing readable."""
     return None
 
 
 def _no_output(response: Any) -> None:
-    """Output builder for a response type that carries nothing readable."""
     return None
 
 
@@ -776,10 +713,9 @@ def _no_output(response: Any) -> None:
 #: with model, usage and metadata, and simply carries no input/output.
 _GENERATION_DEFAULT = ObservationProfile(build_input=_no_input, build_output=_no_output)
 
-#: One row per request type the pipeline serves: which observation type to open,
-#: and how to render its input, output and usage. Declared as a ``Mapping``
-#: because the ``frozendict`` stub's parameterized ``get`` rejects the
-#: ``RequestType | None`` key read below (ty).
+#: One row per request type the pipeline serves: which observation type to open and how
+#: to render its input and output. Declared as a ``Mapping`` because the ``frozendict``
+#: stub's parameterized ``get`` rejects the ``RequestType | None`` key (ty).
 OBSERVATION_PROFILES: Final[Mapping[RequestType, ObservationProfile]] = frozendict(
     {
         RequestType.CHAT: ObservationProfile(
@@ -828,10 +764,10 @@ OBSERVATION_PROFILES: Final[Mapping[RequestType, ObservationProfile]] = frozendi
 
 
 def observation_profile(request_type: object) -> ObservationProfile:
-    """Return the observation profile for a request type.
+    """The observation profile for a request type.
 
-    An unknown or missing request type falls back to the metadata-only
-    ``generation`` profile rather than failing the trace.
+    An unknown or missing type falls back to the metadata-only ``generation`` profile
+    rather than failing the trace.
     """
     coerced = coerce_request_type(request_type)
     if coerced is None:

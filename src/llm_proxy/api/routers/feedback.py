@@ -1,10 +1,7 @@
 """Explicit user feedback on smart-routing decisions.
 
-Closes the feedback loop: a user rates a routed request (ok/weak/strong) and
-the signal is applied to the model's experience (Thompson sampling picks it up
-on the next routing decision). The stored row is the audit trail of that
-rating; nothing re-fits the router's calibration from it, and no such
-calibration machinery exists (ADR-0018).
+A rating (ok/weak/strong) is applied to the model's experience, which Thompson
+sampling reads on the next decision, and stored as an audit row (ADR-0018).
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -39,11 +36,9 @@ async def list_feedback(
     session: AsyncSession = get_async_session_dep,
     user: UserRecord = Depends(get_current_user),
 ) -> dict[str, str]:
-    """Return recorded feedback signals for a batch of request IDs.
+    """Recorded feedback signals for a batch of request IDs, for the logs UI.
 
-    Powers the logs UI, which marks rows that already received feedback.
-    Only IDs with recorded feedback appear in the response; non-admin users
-    only see their own submissions.
+    Only IDs with feedback appear; non-admins see only their own submissions.
     """
     ids = [rid.strip() for rid in request_ids.split(",") if rid.strip()][:_MAX_BATCH_IDS]
     if not ids:
@@ -66,12 +61,12 @@ async def submit_feedback(
 ) -> None:
     """Record explicit feedback for a routed request.
 
-    - 404: unknown request_id (or owned by another user, for non-admins)
-    - 409: feedback already recorded for this request (one per request)
-    - 422: the request was not smart-routed (no resolved model to credit)
+    404 when the request_id is unknown (or owned by another user, for
+    non-admins); 409 when feedback exists already; 422 when the request was not
+    smart-routed, so there is no resolved model to credit.
     """
-    # Non-admin users may only rate their own requests; admins are unscoped,
-    # matching the logs endpoints.
+    # Non-admins may only rate their own requests; admins are unscoped, matching
+    # the logs endpoints.
     user_filter = None if user.role == "admin" else user.id
     repo = LogRepository(session)
     log = await repo.get_log_by_request_id_for_api(body.request_id, user_id=user_filter)
@@ -91,8 +86,8 @@ async def submit_feedback(
     if existing.scalar_one_or_none() is not None:
         raise ConflictError(message="Feedback already recorded for this request")
 
-    # The shared store's cache is hydrated at startup, so the feedback lands on
-    # live EWMA state; persistence rides the request's own session.
+    # The shared store's cache is hydrated at startup, so feedback lands on live
+    # EWMA state; persistence rides the request's own session.
     store = runtime_services(request).experience_store() or ModelExperienceStore()
     await store.record_feedback_async(resolved_model, body.signal, session=session)
     session.add(

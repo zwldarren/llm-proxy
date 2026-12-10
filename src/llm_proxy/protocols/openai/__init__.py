@@ -1,5 +1,4 @@
-# src/llm_proxy/protocols/openai/__init__.py
-"""OpenAI protocol endpoints using unified format."""
+"""OpenAI protocol endpoints: chat, embeddings, images, speech, transcription."""
 
 from llm_proxy.protocols.openai.audio_speech_handler import speech_protocol
 from llm_proxy.protocols.openai.audio_transcription_handler import transcription_protocol

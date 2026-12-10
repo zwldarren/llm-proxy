@@ -15,7 +15,7 @@ from llm_proxy.protocols.openai.schemas import ImageGenerationRequestSchema
 
 
 def _validate_image_schema[T: BaseModel](schema: type[T], data: Any) -> T:
-    """Validate an image request and expose OpenAI-style HTTP 400 errors."""
+    """Validate an image request, raising OpenAI-style HTTP 400 errors."""
     try:
         return schema.model_validate(data)
     except PydanticValidationError as exc:
@@ -29,7 +29,6 @@ def _validate_image_schema[T: BaseModel](schema: type[T], data: Any) -> T:
 
 
 async def parse_image_generation_request(fastapi_request: Request) -> ImageGenerationRequestSchema:
-    """Parse and validate the JSON generations request."""
     try:
         data = await fastapi_request.json()
     except (TypeError, ValueError) as exc:

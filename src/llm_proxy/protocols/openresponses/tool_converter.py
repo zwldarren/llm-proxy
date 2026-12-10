@@ -1,8 +1,4 @@
-"""Tool converter for OpenResponses protocol.
-
-Converts raw Responses API tool dictionaries into protocol-agnostic
-``ToolDefinition`` objects, handling namespace flattening.
-"""
+"""Convert raw Responses API tool dicts into protocol-neutral ``ToolDefinition`` objects."""
 
 import logging
 from dataclasses import replace
@@ -63,14 +59,12 @@ def _build_web_search_tool(tool_dict: dict[str, Any]) -> WebSearchTool:
 
 
 def _build_custom_tool(tool_dict: dict[str, Any]) -> CustomTool:
-    """Build a CustomTool from a custom-type tool dict."""
     name = tool_dict.get("name", "")
     description = tool_dict.get("description")
     format_info = tool_dict.get("format", {}) or {}
     is_grammar = format_info.get("type") == "grammar"
-    # Accept both the flat Responses shape ({"type": "grammar",
-    # "definition": ..., "syntax": ...}) and the legacy wrapped shape
-    # ({"type": "grammar", "grammar": {...}}).
+    # Accept both the flat shape ({"type": "grammar", "definition": ...}) and the
+    # legacy wrapped one ({"type": "grammar", "grammar": {...}}).
     grammar_info = format_info.get("grammar") or format_info if is_grammar else {}
     return CustomTool(
         name=name,
@@ -82,10 +76,9 @@ def _build_custom_tool(tool_dict: dict[str, Any]) -> CustomTool:
     )
 
 
-# Responses API built-in tool types that have no protocol-agnostic ToolDefinition
-# equivalent. They are preserved verbatim in InternalRequest.extra so that a
-# native Responses provider (e.g. OpenAI) can forward them as-is, while other
-# providers can decide to drop them with an explicit warning.
+# Built-in Responses tool types with no protocol-neutral ToolDefinition. They are
+# preserved verbatim in ``InternalRequest.extra`` so a native Responses provider can
+# forward them; other providers drop them with an explicit warning.
 _RESPONSES_BUILTIN_PASSTHROUGH_TYPES: frozenset[str] = frozenset(
     {"file_search", "code_interpreter"}
 )
@@ -94,26 +87,12 @@ _RESPONSES_BUILTIN_PASSTHROUGH_TYPES: frozenset[str] = frozenset(
 def convert_responses_tools(
     raw_tools: list[dict[str, Any]],
 ) -> tuple[list[ToolDefinition], NamespaceMapping | None, list[dict[str, Any]]]:
-    """Convert raw Responses API tool dicts into ToolDefinition objects.
+    """Convert raw Responses tool dicts into definitions, a namespace map and leftovers.
 
-    Handles:
-    - ``function`` → ``FunctionTool``
-    - ``tool_search`` → ``OpenAIToolSearchTool``
-    - ``web_search`` / ``web_search_preview`` / dated ``web_search*`` variants
-      → ``OpenAIWebSearchTool``
-    - ``custom`` → ``CustomTool``
-    - ``namespace`` → child tools are flattened and a ``NamespaceMapping`` is returned
-    - ``file_search`` / ``code_interpreter`` and any other Responses-only or
-      unknown tool type (``computer_use`` / ``mcp`` / future types) are NOT
-      silently dropped: they have no protocol-agnostic ``ToolDefinition``
-      equivalent, so they are preserved verbatim in the returned
-      ``preserved_tools`` list so a native Responses provider can forward them.
-      A warning is logged for types that are not universally supported.
-
-    Returns:
-        A tuple of (list of ToolDefinition, NamespaceMapping or None,
-        list of preserved raw tool dicts).
-    """
+    ``namespace`` children are flattened into the ``NamespaceMapping``. Types with no
+    protocol-neutral equivalent (``file_search``, ``code_interpreter``, ``computer_use``,
+    ``mcp``, future built-ins) stay verbatim in the preserved list so a native Responses
+    provider can forward them."""
     tools: list[ToolDefinition] = []
     namespace_mapping: NamespaceMapping | None = None
     preserved_tools: list[dict[str, Any]] = []
@@ -123,10 +102,9 @@ def convert_responses_tools(
         tool_type = tool_dict.get("type")
 
         if tool_type in _RESPONSES_BUILTIN_PASSTHROUGH_TYPES:
-            # file_search / code_interpreter are valid Responses API built-in
-            # tools but have no protocol-agnostic ToolDefinition. Preserve the
-            # raw definition so a native Responses provider (OpenAI) can forward
-            # it; non-native providers will drop it (with their own warning).
+            # Valid Responses built-ins without a protocol-neutral definition:
+            # preserve the raw dict for a native provider, which non-native ones
+            # drop with their own warning.
             logger.debug(
                 "Preserving Responses built-in tool %r in extra for native "
                 "provider forwarding; non-Responses providers will drop it.",
@@ -190,20 +168,16 @@ def convert_responses_tools(
                         child_type,
                     )
         else:
-            # Provider-hosted tools (google_search, x_search, web_extractor,
-            # retrieval, Kimi's builtin_function, ...) are executed by an
-            # upstream. Carrying them as ``HostedTool`` lets the provider dialect
-            # decide (``serialization.hosted_tools``) instead of the raw-dict
-            # carrier, which only a native Responses wire can forward.
+            # Provider-hosted tools (google_search, x_search, web_extractor, ...)
+            # run upstream, so ``HostedTool`` lets the provider dialect decide
+            # (``serialization.hosted_tools``) instead of the raw-dict carrier.
             if is_provider_hosted_tool_type(tool_type):
                 if (reason := DEPRECATED_HOSTED_TOOL_TYPES.get(str(tool_type))) is not None:
                     logger.warning("Tool type %r is deprecated upstream: %s", tool_type, reason)
                 tools.append(HostedTool.from_wire(tool_dict))
                 continue
-            # Unknown / Responses-only tool type (e.g. computer_use, mcp,
-            # future built-ins). Preserve the raw definition so a native
-            # Responses provider can still forward it, but warn that
-            # non-OpenAI providers cannot execute it and will drop it.
+            # Unknown or Responses-only type (computer_use, mcp, future built-ins):
+            # keep the raw definition for a native provider, warn that others drop it.
             logger.warning(
                 "Preserving Responses API tool of type %r in extra; it has no "
                 "Chat Completions equivalent and non-OpenAI providers will drop it.",

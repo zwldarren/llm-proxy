@@ -1,9 +1,7 @@
 """Shared access to the models.dev upstream model catalog.
 
-The pricing sync endpoint (``api/routers/config/pricing.py``) reads from
-https://models.dev/api.json. The payload is several MB, so the parsed catalog
-is cached in-process for a short TTL; concurrent callers share a single
-in-flight request via an asyncio lock.
+The payload is several MB, so the parsed catalog is cached in-process for a short
+TTL and concurrent callers share a single in-flight request via a lock.
 """
 
 import asyncio
@@ -19,9 +17,8 @@ logger = get_logger(__name__)
 
 MODELS_DEV_API_URL = "https://models.dev/api.json"
 
-# Freshness window for the cached catalog. models.dev updates roughly daily,
-# so one hour keeps pricing/metadata current without re-downloading MBs on
-# every admin action.
+# models.dev updates roughly daily; one hour keeps pricing/metadata current
+# without re-downloading MBs on every admin action.
 _CACHE_TTL_SECONDS = 3600.0
 
 # When the upstream is unreachable but a stale copy exists, serve it for a
@@ -37,11 +34,10 @@ def build_model_index(data: dict[str, Any]) -> dict[str, list[tuple[str, dict[st
     """Index catalog model entries by model id (plus ``/``-suffix alias).
 
     models.dev nests entries under provider keys (``data[provider]["models"]``);
-    the index inverts that to ``model_id -> [(provider_key, entry), ...]`` so a
-    configured provider model name resolves to every catalog entry claiming
-    that id, regardless of which provider published it. IDs containing ``/``
-    are additionally indexed by their suffix, mirroring the pricing sync
-    aliasing (``org/gpt-4o`` also resolves as ``gpt-4o``).
+    this inverts that to ``model_id -> [(provider_key, entry), ...]``, so a
+    configured model name resolves to every catalog entry claiming that id. IDs
+    containing ``/`` are also indexed by suffix (``org/gpt-4o`` as ``gpt-4o``),
+    mirroring the pricing sync aliasing.
     """
     index: dict[str, list[tuple[str, dict[str, Any]]]] = {}
     for provider_key, provider_data in data.items():
@@ -63,9 +59,8 @@ def build_model_index(data: dict[str, Any]) -> dict[str, list[tuple[str, dict[st
 async def fetch_models_dev_data(client: AsyncSession) -> dict[str, Any]:
     """Return the parsed models.dev catalog, using the in-process cache.
 
-    On fetch failure, stale cached data is served when available (with a
-    short grace extension so a flapping upstream is not hammered); otherwise
-    the exception propagates to the caller.
+    On fetch failure a stale copy is served with a short grace extension so a
+    flapping upstream is not hammered; otherwise the exception propagates.
     """
     global _cache_data, _cache_expires_at
 

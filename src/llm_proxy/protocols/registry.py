@@ -1,16 +1,8 @@
-"""Protocol registry: protocol endpoints and protocol serializers.
+"""Protocol registry: endpoints and protocol serializers.
 
-Both protocol concepts register here:
-
-- ``register_protocol`` — ProtocolEndpoint instances (HTTP route shapes),
-  registered from ``protocols/<name>/__init__.py``.
-- ``register_protocol_serializer`` — ProtocolSerializer classes (wire-format
-  conversion), registered from ``protocols/<name>/serializer.py``.
-
-Endpoints are stored on a plain ThreadSafeRegistry (objects, not classes);
-serializer classes go through CachedRegistry which owns the class store,
-singleton instance cache and double-checked locking (see
-``core/registry_base``). Serializers are stateless, so instance reuse is safe.
+Endpoints are stored on a plain ThreadSafeRegistry; serializer classes go
+through CachedRegistry, whose instance cache and double-checked locking are
+safe because serializers are stateless.
 """
 
 import warnings
@@ -77,14 +69,9 @@ def list_protocols() -> list[str]:
 def protocol_name_for_path(path: str) -> str | None:
     """Resolve a request path to the protocol endpoint that serves it.
 
-    Matches the endpoint's canonical path and every base_url-tolerant alias
-    declared in ``ProtocolEndpoint.paths``, plus its additional routes (e.g.
-    ``/v1/messages/count_tokens``). Sub-paths of a declared route match that
-    route, so ``/v1/messages/count_tokens`` resolves to ``anthropic``.
-
-    Path-gated middleware uses this so alias paths (``/messages``,
-    ``/chat/completions``, ``/v1/v1/...``) receive the same authentication,
-    model restriction, and error envelope as the canonical path.
+    Matches canonical paths, base_url-tolerant aliases and additional routes,
+    so path-gated middleware gives alias paths the same auth, model restriction
+    and error envelope as the canonical path.
     """
     for name, endpoint in _protocols.get_all().items():
         route_paths = (
@@ -113,10 +100,6 @@ def get_protocols_info() -> list[dict[str, str]]:
     return sorted(info, key=lambda x: x["name"])
 
 
-# ---------------------------------------------------------------------------
-# Protocol serializer registry
-# ---------------------------------------------------------------------------
-
 ProtocolSerializerClass = type["ProtocolSerializer"]
 
 _serializers = CachedRegistry["ProtocolSerializer"](label="protocol serializer")
@@ -140,17 +123,7 @@ def register_protocol_serializer(
     name: str,
     serializer_cls: ProtocolSerializerClass | None = None,
 ) -> Callable[[ProtocolSerializerClass], ProtocolSerializerClass] | ProtocolSerializerClass:
-    """Decorator to register a protocol serializer class.
-
-    Args:
-        name: Protocol name (e.g., "openai", "anthropic", "openai_responses")
-        serializer_cls: The serializer class to register (optional)
-
-    Example:
-        @register_protocol_serializer("openai")
-        class OpenAIProtocolSerializer(ProtocolSerializer):
-            ...
-    """
+    """Decorator to register a protocol serializer class under ``name``."""
 
     def decorator(cls: ProtocolSerializerClass) -> ProtocolSerializerClass:
         _serializers.register(name, cls)
@@ -166,19 +139,9 @@ def register_protocol_serializer(
 
 
 def get_protocol_serializer(name: str) -> ProtocolSerializer:
-    """Get a protocol serializer instance by name.
+    """Get a cached serializer instance; names are case-insensitive.
 
-    Instances are cached — serializers are stateless so reuse is safe.
-    Protocol names are case-insensitive; the canonical lowercase form is used.
-
-    Args:
-        name: Protocol name (e.g., "openai", "anthropic", "openai_responses")
-
-    Returns:
-        ProtocolSerializer instance
-
-    Raises:
-        ConfigurationError: If no serializer is registered for the protocol
+    Raises ``ConfigurationError`` when no serializer is registered.
     """
     return _serializers.get(name)
 

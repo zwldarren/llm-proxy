@@ -1,5 +1,3 @@
-"""Admin OAuth management and callback endpoints for OAuth-backed providers."""
-
 import html
 import json
 import secrets

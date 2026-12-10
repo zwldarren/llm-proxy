@@ -1,5 +1,3 @@
-"""Logging handler for request tracing."""
-
 from typing import TYPE_CHECKING
 
 from llm_proxy.observability.logger import get_logger
@@ -13,8 +11,6 @@ logger = get_logger(__name__)
 
 
 class LoggingHandler(TracingHandler):
-    """Handler that logs request lifecycle events."""
-
     def __init__(self, enabled: bool = True) -> None:
         super().__init__(enabled=enabled)
 

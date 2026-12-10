@@ -1,19 +1,13 @@
-"""MCP security policy model for the admin server-settings endpoint.
+"""Canonical model for the ``mcp_security_policy`` server_config key.
 
-Canonical model for the ``mcp_security_policy`` server_config key: the
-UI-managed list-based policy fields (allowed/blocked commands, env keys, URL
-rules) plus the permission switch. The runtime policy object
-(``llm_proxy.mcp.security.policy.McpSecurityPolicy``) subclasses this model to
-add runtime-only fields (e.g. ``allowed_url_schemes``), so the shared fields
-have exactly one source of defaults (see ADR-0026).
-"""
+The runtime policy (``llm_proxy.mcp.security.policy.McpSecurityPolicy``)
+subclasses this model to add runtime-only fields (e.g. ``allowed_url_schemes``),
+so the shared fields have exactly one source of defaults (ADR-0026)."""
 
 from pydantic import BaseModel, Field
 
 
 class McpSecurityPolicyConfig(BaseModel):
-    """MCP security policy configuration stored in the database."""
-
     require_key_mcp_permissions: bool = Field(
         default=True,
         description="Require explicit MCP permissions on API keys for MCP access",

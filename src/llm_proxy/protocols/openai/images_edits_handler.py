@@ -33,7 +33,7 @@ async def _read_image_upload(upload: UploadFile) -> dict[str, Any]:
 async def parse_image_edit_request(
     fastapi_request: Request,
 ) -> ImageEditRequestSchema:
-    """Parse JSON edits and the official multipart ``image[]`` form."""
+    """Accept both JSON and the official multipart ``image[]`` form."""
     content_type = fastapi_request.headers.get("content-type", "").split(";", 1)[0].lower()
     if content_type != "multipart/form-data":
         try:
@@ -57,8 +57,7 @@ async def parse_image_edit_request(
     images: list[dict[str, Any]] = []
     for key, value in form.multi_items():
         if key in {"image", "image[]"}:
-            # Only file uploads are meaningful for these fields; the JSON
-            # body form uses the ``images`` array instead.
+            # Only uploads are meaningful here; JSON bodies use ``images``.
             if isinstance(value, UploadFile):
                 images.append(await _read_image_upload(value))
             continue

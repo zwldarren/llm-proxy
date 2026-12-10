@@ -1,5 +1,3 @@
-"""Audio processing strategies: speech, transcription, and translation."""
-
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
@@ -24,8 +22,6 @@ from llm_proxy.models import (
 
 
 class SpeechStrategy(ProcessingStrategy):
-    """Strategy for text-to-speech requests."""
-
     request_type = RequestType.SPEECH
     trace_name = "llm-proxy-speech-request"
 
@@ -49,8 +45,6 @@ class SpeechStrategy(ProcessingStrategy):
 
 
 class TranscriptionStrategy(ProcessingStrategy):
-    """Strategy for audio transcription requests."""
-
     request_type = RequestType.TRANSCRIPTION
     trace_name = "llm-proxy-transcription-request"
 
@@ -75,7 +69,6 @@ class TranscriptionStrategy(ProcessingStrategy):
                 media_type="text/plain",
             )
 
-        # Use serializer's transcription-specific method
         audio_serializer = cast("BaseOpenAIAudioSerializer", serializer)
         result = audio_serializer.format_transcription_response(transcription_response, format_type)
         if isinstance(result, str):
@@ -84,8 +77,6 @@ class TranscriptionStrategy(ProcessingStrategy):
 
 
 class TranslationStrategy(ProcessingStrategy):
-    """Strategy for audio translation requests."""
-
     request_type = RequestType.TRANSLATION
     trace_name = "llm-proxy-translation-request"
 
@@ -106,7 +97,6 @@ class TranslationStrategy(ProcessingStrategy):
                 media_type="text/plain",
             )
 
-        # Use serializer's translation-specific method
         audio_serializer = cast("BaseOpenAIAudioSerializer", serializer)
         result = audio_serializer.format_translation_response(translation_response, format_type)
         if isinstance(result, str):

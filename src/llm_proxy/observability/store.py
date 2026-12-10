@@ -1,18 +1,13 @@
 """The record stores' shared plumbing: row assembly, metadata and dispatch.
 
-Both the request-log sink and the intake's remaining situation verbs build their
-rows through this module, so a ``RequestLogCreate`` still has exactly one
-construction point and one place resolves the live logging config and hands a
-finished record to the background writers (ADR-0020, ADR-0044).
+Both the request-log sink and the intake's situation verbs build their rows here, so
+a ``RequestLogCreate`` has one construction point and one place that resolves the
+live logging config and hands a finished record to the background writers
+(ADR-0020, ADR-0044).
 
-It sits *below* both callers on purpose: :mod:`llm_proxy.observability.log_intake`
-and the sinks import from here, never the other way round. That is what keeps the
-observation seam acyclic — before this module existed, the sinks had to reach
-into the intake's private helpers, and the intake had to import the bus lazily to
-hide the resulting cycle.
-
-Nothing here reads ``EventContext``: these are the shapes a *store* needs, built
-from primitive facts (the sink projects them from a ``RequestObservation``).
+It sits *below* both callers on purpose: the intake and the sinks import from here,
+never the other way round, which keeps the observation seam acyclic. Nothing here
+reads ``EventContext``; these are store shapes built from primitive facts.
 """
 
 import base64
@@ -42,10 +37,6 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Configuration
-# ---------------------------------------------------------------------------
-
 _config_manager: DatabaseConfigManager | None = None
 _config: LoggingConfig | None = None
 _config_lock = threading.RLock()
@@ -58,8 +49,7 @@ def configure(
     """Install the config sources the stores resolve their logging config from.
 
     Called once at startup with the config manager (re-exported as
-    ``log_intake.configure``). Tests may call it with a :class:`LoggingConfig`
-    directly, or with nothing and a config manager to exercise the refresh path.
+    ``log_intake.configure``); tests may pass a :class:`LoggingConfig` directly.
     """
     global _config_manager, _config
     with _config_lock:
@@ -70,10 +60,10 @@ def configure(
 def logging_config() -> LoggingConfig:
     """Resolve the live logging config for one write.
 
-    With a manager, the UI-managed config is re-read from the manager's cache on
-    every call, so the body switch, body cap, masking keys and retention apply
-    without a restart. The directly-configured config, then the on-disk config,
-    are the fallbacks for tests and embedded callers.
+    With a manager, the UI-managed config is re-read from the manager's cache on every
+    call, so the body switch, body cap, masking keys and retention apply without a
+    restart. The directly-configured and on-disk configs serve tests and embedded
+    callers.
     """
     from llm_proxy.config.manager import load_logging_config, resolve_logging_config
 
@@ -101,11 +91,6 @@ def usage_service() -> UsageService:
     return UsageService()
 
 
-# ---------------------------------------------------------------------------
-# Dispatch
-# ---------------------------------------------------------------------------
-
-
 def dispatch_row(
     log_data: RequestLogCreate | None,
     usage_record: UsageRecordCreate | None,
@@ -131,25 +116,19 @@ def dispatch_row(
         return False
 
 
-# ---------------------------------------------------------------------------
-# Row assembly
-# ---------------------------------------------------------------------------
-
 #: Marker for "the situation did not pass this field at all", so the row keeps the
-#: record's own default. Distinct from passing ``None``, which is a value: the
-#: endpoint lifecycle stores ``None`` for a body it did not capture. PEP 661
-#: builtin; the name matches the module attribute so pickle round-trips
-#: preserve identity.
+#: record's own default. Distinct from passing ``None``, which is a value: the endpoint
+#: lifecycle stores ``None`` for a body it did not capture. PEP 661 builtin; the name
+#: matches the module attribute so pickle round-trips preserve identity.
 _UNSET = sentinel("_UNSET")
 
 
 def _truncate(value: str | None, limit: int) -> str | None:
     """Clip a client-controlled string to its database column width.
 
-    PostgreSQL enforces ``VARCHAR(n)``; one overlong value would fail the
-    whole executemany batch (including unrelated tenants' rows) and trip the
-    writer circuit breaker. SQLite ignores the width, so clipping is invisible
-    there and harmless everywhere.
+    PostgreSQL enforces ``VARCHAR(n)``: one overlong value would fail the whole
+    executemany batch (including unrelated tenants' rows) and trip the writer circuit
+    breaker. SQLite ignores the width, so clipping is harmless everywhere.
     """
     if isinstance(value, str) and len(value) > limit:
         return value[:limit]
@@ -191,10 +170,9 @@ def assemble_row(
     cost_usd: float | None = None,
     cache_savings_usd: float | None = None,
     ttft_ms: int | None = None,
-    #: Provider switches (fallbacks) this request needed. The assembler defaults
-    #: to 0 — every situation it assembles either cannot fall back (tool,
-    #: judge, middleware rows) or declares the count — while ``None`` is
-    #: reserved for rows written before the column existed (unknown).
+    #: Provider switches (fallbacks) this request needed. Defaults to 0 because every
+    #: assembled situation either cannot fall back (tool, judge, middleware rows) or
+    #: declares the count; ``None`` means a row written before the column existed.
     fallback_count: int | None = 0,
     error_message: str | None = None,
     error_stack_trace: str | None = None,
@@ -204,18 +182,12 @@ def assemble_row(
     response_headers: Any = _UNSET,
     response_body: Any = _UNSET,
 ) -> RequestLogCreate:
-    """Assemble one audit row: the row's identity, constants and defaults in one place.
+    """Assemble one audit row: identity, constants and defaults in one place.
 
-    Every situation — the endpoint lifecycle's sink and the standalone verbs
-    alike — builds its row here and declares only what it knows. Classification
-    stays unset when the situation has none to declare; the deployment constants
-    (``server_hostname``, ``service_name``) and the timestamp default are filled
-    once instead of by each caller, and :func:`dispatch_row` is the only
-    consumer.
-
-    The payload fields default to :data:`_UNSET` rather than ``None``: a situation
-    that passes nothing keeps the record's own default, while one that passes
-    ``None`` means it captured nothing — the two are distinct on the row.
+    A situation declares only what it knows; classification stays unset when there is
+    none, and the deployment constants (``server_hostname``, ``service_name``) plus the
+    timestamp default are filled once. The payload fields default to :data:`_UNSET`
+    rather than ``None``, so "did not pass this" and "captured nothing" stay distinct.
     """
     fields: dict[str, Any] = {
         "request_id": request_id,
@@ -268,10 +240,6 @@ def assemble_row(
             fields[name] = payload
     return RequestLogCreate(**fields)
 
-
-# ---------------------------------------------------------------------------
-# Metadata and stream body
-# ---------------------------------------------------------------------------
 
 _VERBOSE_ROUTING_KEYS: frozenset[str] = frozenset(
     {
@@ -353,17 +321,12 @@ def build_log_metadata(
 def stream_body(content: ContentFacts) -> Any:
     """The body to store for a finished stream: the row's own rule.
 
-    Raw capture wins when it exists; otherwise the lifecycle's reassembled
-    non-streaming body is stored. A stream that could not be reassembled is
-    marked explicitly, and "raw capture was on but no frame ever arrived" is
-    ``None`` (the pre-seam lifecycle stored no body at all rather than a
-    fabricated "unassembled" marker).
+    Raw capture wins when it exists, otherwise the lifecycle's reassembled body. A
+    stream that could not be reassembled is marked explicitly, and "raw capture was on
+    but no frame ever arrived" is ``None``.
 
-    This deliberately reads *only* the observation's content, never
-    ``response_body``: for a stream, the lifecycle's body is the buffered or
-    reassembled one (``record_stream_end`` used to overwrite ``response_body``
-    with exactly this value), so a stale non-``None`` ``response_body`` on a
-    streaming capture is not the stream's body.
+    Reads *only* the observation's content, never ``response_body``: for a stream a
+    stale ``response_body`` is not the stream's body.
     """
     if content.raw_stream:
         try:
@@ -378,11 +341,6 @@ def stream_body(content: ContentFacts) -> Any:
     if content.assembled_response_body is not None:
         return content.assembled_response_body
     return {"streaming": True, "_assembled": False}
-
-
-# ---------------------------------------------------------------------------
-# Usage record
-# ---------------------------------------------------------------------------
 
 
 def token_column(value: int, usage: Usage | None) -> int | None:

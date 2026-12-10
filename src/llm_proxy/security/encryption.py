@@ -1,19 +1,9 @@
 """API key encryption utilities for secure storage.
 
-This module provides encryption/decryption functionality for API keys
-stored in the database using Fernet symmetric encryption.
-
-SECURITY NOTE: The encryption key is derived from the ENCRYPTION_KEY environment
-variable. This key must be kept secret and should be at least 32 characters.
-
-Usage:
-    # At startup:
-    from llm_proxy.security.encryption import init_encryption
-    init_encryption(encryption_key)
-
-    # Then use the encryption functions:
-    encrypted = encrypt_api_key(api_key)
-    decrypted = decrypt_api_key(encrypted)
+API keys are encrypted at rest with Fernet. The key is derived from the
+``ENCRYPTION_KEY`` environment variable, which must be at least 32 characters;
+when it is unset or empty encryption is disabled and keys are stored in plaintext
+(deliberately, with a startup warning).
 """
 
 import base64
@@ -26,30 +16,19 @@ from llm_proxy.observability.logger import get_logger
 
 logger = get_logger(__name__)
 
-# Minimum key length required
 _MIN_KEY_LENGTH = 32
 
-# Cache the Fernet instance
 _fernet_instance: Fernet | None = None
 _encryption_enabled: bool | None = None
 
 
 def _derive_key(encryption_key: str) -> bytes:
-    """Derive a valid Fernet key from the given encryption key."""
     derived_key = hashlib.sha256(encryption_key.encode()).digest()
     return base64.urlsafe_b64encode(derived_key)
 
 
 def init_encryption(encryption_key: str | None = None) -> None:
-    """Initialize the encryption module with the given key.
-
-    Must be called at startup before any encryption/decryption operations.
-    If encryption_key is None or empty, encryption is disabled and API keys
-    will be stored in plaintext.
-
-    Args:
-        encryption_key: The encryption key (at least 32 characters).
-    """
+    """Initialize encryption at startup; an empty key disables it (plaintext storage)."""
     global _fernet_instance, _encryption_enabled
 
     _fernet_instance = None
@@ -79,41 +58,24 @@ def init_encryption(encryption_key: str | None = None) -> None:
 
 
 def _get_fernet() -> Fernet | None:
-    """Get the Fernet instance for encryption/decryption.
-
-    Requires init_encryption() to have been called at startup.
-    """
+    """The live Fernet instance; requires ``init_encryption`` at startup."""
     return _fernet_instance if _encryption_enabled else None
 
 
 def is_encryption_enabled() -> bool:
-    """Whether API-key encryption is active for this process."""
     return bool(_encryption_enabled and _fernet_instance is not None)
 
 
 def encrypt_api_key(api_key: str | None) -> str | None:
-    """Encrypt an API key for secure storage.
+    """Encrypt an API key for storage, or return it unchanged when encryption is off.
 
-    Fail-closed: if encryption is enabled but the encryption primitive fails,
-    an :class:`EncryptionError` is raised and the plaintext key is never
-    returned for storage. The only path that stores plaintext is the
-    deliberate "encryption disabled" configuration state.
-
-    Args:
-        api_key: The plaintext API key to encrypt.
-
-    Returns:
-        The encrypted API key as a base64 string, prefixed with 'enc:'.
-        If encryption is not enabled, returns the original key.
-        Returns None if api_key is None.
-
-    Raises:
-        EncryptionError: If encryption fails while encryption is enabled.
+    Fail-closed: when encryption is enabled and the primitive fails, this raises
+    :class:`EncryptionError` and never returns the plaintext key.
     """
     if not api_key:
         return api_key
 
-    # Already encrypted
+    # Already encrypted.
     if api_key.startswith("enc:"):
         return api_key
 
@@ -132,19 +94,9 @@ def encrypt_api_key(api_key: str | None) -> str | None:
 
 
 def decrypt_api_key(encrypted_key: str | None) -> str | None:
-    """Decrypt an encrypted API key.
+    """Decrypt an encrypted API key, or return an unencrypted value as-is.
 
-    Args:
-        encrypted_key: The encrypted API key (prefixed with 'enc:').
-
-    Returns:
-        The decrypted plaintext API key.
-        If the key is not encrypted (no 'enc:' prefix), returns as-is.
-        Returns None if encrypted_key is None.
-
-    Raises:
-        EncryptionError: If the key cannot be decrypted (invalid token,
-            encryption not enabled, or any other decryption failure).
+    Raises :class:`EncryptionError` when an ``enc:`` value cannot be decrypted.
     """
     if not encrypted_key:
         return encrypted_key
@@ -156,16 +108,15 @@ def decrypt_api_key(encrypted_key: str | None) -> str | None:
 
     fernet = _get_fernet()
     if fernet is None:
-        # Fail closed: an 'enc:'-prefixed value cannot be decrypted without
-        # the encryption key. Returning the ciphertext would only defer the
-        # failure to the provider call with a confusing error.
+        # Fail closed: an 'enc:'-prefixed value cannot be decrypted without the
+        # key, and returning ciphertext would only fail later at the provider.
         raise EncryptionError(
             "Cannot decrypt API key: encryption not enabled. "
             "Set ENCRYPTION_KEY environment variable."
         )
 
     try:
-        encrypted_data = encrypted_key[4:]  # Remove 'enc:' prefix
+        encrypted_data = encrypted_key[4:]
         decrypted = fernet.decrypt(encrypted_data.encode())
         return decrypted.decode()
     except InvalidToken as e:
@@ -179,17 +130,6 @@ def decrypt_api_key(encrypted_key: str | None) -> str | None:
 
 
 def decrypt_api_keys(encrypted_keys: list[str | None]) -> list[str | None]:
-    """Batch decrypt a list of encrypted API keys.
-
-    This is more efficient than calling decrypt_api_key() multiple times
-    as it retrieves the Fernet instance once.
-
-    Args:
-        encrypted_keys: List of encrypted API keys.
-
-    Returns:
-        List of decrypted plaintext API keys in the same order.
-    """
     if not encrypted_keys:
         return []
     return [decrypt_api_key(key) for key in encrypted_keys]

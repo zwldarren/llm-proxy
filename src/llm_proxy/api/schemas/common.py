@@ -1,7 +1,6 @@
-"""Field validators shared by more than one admin write schema.
+"""Field validators shared by the admin write schemas of more than one resource.
 
-Used by the model, provider and MCP server write schemas. Kept out of any
-single resource module so that reusing a validator never means importing
+Kept out of any single resource module so that reusing a validator never means importing
 another resource's schemas.
 """
 
@@ -9,9 +8,8 @@ import re
 
 from pydantic import field_validator
 
-# ``\Z`` rather than ``$``: with prefix-match semantics ``$`` also matches just
-# before a trailing newline, so ``"name\n"`` would pass a validator whose whole
-# purpose is to reject it.
+# ``\Z`` rather than ``$``: with prefix-match semantics ``$`` also matches just before a
+# trailing newline, so ``"name\n"`` would pass a validator whose whole purpose is to reject it.
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+\Z")
 _USERNAME_RE = re.compile(r"^[a-zA-Z0-9_-]+\Z")
 
@@ -34,10 +32,9 @@ def validate_username_format(username: str) -> str:
 class ValidatorMixin:
     """Optional-field coercion for the admin write schemas.
 
-    The config types want an empty dict or list where the UI sends ``None`` for
-    an unset section, and ``None`` where the UI clears ``base_url`` to ``""``.
-    The validators name their fields (``check_fields=False``), so a schema
-    applies only the coercions it declares.
+    The config types want an empty dict or list where the UI sends ``None`` for an unset
+    section, and ``None`` where the UI clears ``base_url`` to ``""``. The validators name
+    their fields (``check_fields=False``), so a schema applies only the coercions it declares.
     """
 
     @field_validator(

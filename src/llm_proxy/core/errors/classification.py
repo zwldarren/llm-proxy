@@ -1,5 +1,3 @@
-"""Error classification utilities."""
-
 from enum import Enum
 from typing import Any
 
@@ -35,12 +33,11 @@ RETRYABLE_STREAM_FINISH_REASONS = frozenset(
     }
 )
 
-# Status codes that trigger a fallback to the *next* provider. They are client
-# (4xx) or server (5xx) errors that a different provider may be able to satisfy,
-# so we fall back rather than fail. These codes are intentionally NOT retried on
-# the *same* provider -- the only same-provider retry in the system is the
-# developer->system role transform, which is detected separately via ROLE_ERROR
-# below (and is preserved even for these status codes).
+# Status codes that fall back to the *next* provider: client (4xx) or server
+# (5xx) errors a different provider may satisfy. They are intentionally not
+# retried on the *same* provider; the one same-provider retry is the
+# developer->system role transform, detected separately via ROLE_ERROR below and
+# preserved even for these codes.
 RETRYABLE_STATUS_CODES = frozenset(
     {
         401,
@@ -56,16 +53,13 @@ RETRYABLE_STATUS_CODES = frozenset(
     }
 )
 
-# Status codes that justify retrying the *same* provider (transient / self-healing
-# errors). This is narrower than RETRYABLE_STATUS_CODES: client errors such as
-# 401/403/400/422 are excluded because retrying the same provider cannot fix a
-# bad key or a malformed request -- those go straight to fallback. 429 (rate
-# limit), 408 (request timeout) and 5xx (server errors) may resolve on their own
-# and are therefore retried in place before spending a fallback attempt.
+# Status codes that justify retrying the *same* provider: transient or
+# self-healing errors. Client errors (400/401/403/404/422) are excluded because a
+# retry cannot fix a bad key or a malformed request, so those go straight to
+# fallback.
 SAME_PROVIDER_RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
 
-# Error types that are always retryable on the same provider regardless of
-# status code (transport-level transients).
+# Transport-level transients, retryable on the same provider at any status.
 SAME_PROVIDER_RETRYABLE_ERROR_TYPES = frozenset(
     {"rate_limit_error", "timeout_error", "network_error"}
 )
@@ -82,7 +76,7 @@ class ErrorCategory(Enum):
 
 
 def _is_unsupported_role_error(error: Exception | None) -> bool:
-    """Check if the error is due to an unsupported role (e.g., developer)."""
+    """Whether the error reports an unsupported role (e.g. ``developer``)."""
     if error is None:
         return False
 
@@ -105,7 +99,6 @@ def _is_unsupported_role_error(error: Exception | None) -> bool:
 
 
 def is_context_length_finish_reason(finish_reason: str | None) -> bool:
-    """Check if a finish_reason indicates context length exceeded."""
     if not finish_reason:
         return False
     return finish_reason.lower() in CONTEXT_LENGTH_FINISH_REASONS
@@ -115,15 +108,7 @@ def classify_error(
     error: Exception | None = None,
     status_code: int | None = None,
 ) -> ErrorCategory:
-    """Classify an error for retry decision.
-
-    Args:
-        error: The exception to classify
-        status_code: HTTP status code if available
-
-    Returns:
-        ErrorCategory indicating how the error should be handled
-    """
+    """Classify an error and/or status code for the retry decision."""
     if isinstance(error, ProviderError) and error.error_type == "context_length_error":
         return ErrorCategory.CONTEXT_LENGTH_ERROR
 
@@ -163,10 +148,8 @@ def is_same_provider_retryable(
     """Whether the *same* provider should be retried after this error.
 
     True for transient transport errors (rate-limit / timeout / network) and
-    for self-healing server errors (408, 429, 5xx). False for client errors
-    such as 400/401/403/404/422 -- retrying the same provider cannot fix those,
-    so they go straight to fallback. This is the single source of truth for
-    RetryPolicy's same-provider retry decision.
+    self-healing server errors (408, 429, 5xx); false for client errors, which
+    retrying cannot fix. Single source of truth for RetryPolicy's decision.
     """
     if isinstance(error, ProviderError):
         if error.error_type in SAME_PROVIDER_RETRYABLE_ERROR_TYPES:
@@ -179,14 +162,12 @@ def is_same_provider_retryable(
 
 
 def is_retryable_stream_finish_reason(finish_reason: Any) -> bool:
-    """Check if a stream finish_reason indicates a retryable error."""
     if not isinstance(finish_reason, str):
         return False
     return finish_reason.lower() in RETRYABLE_STREAM_FINISH_REASONS
 
 
 def error_type_from_stream_finish_reason(finish_reason: str) -> str:
-    """Map a stream finish_reason to an error type string."""
     reason = finish_reason.lower()
     if "network" in reason:
         return "network_error"

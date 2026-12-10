@@ -1,13 +1,11 @@
 """Capability mixins for provider adapters.
 
-Each mixin provides a specific capability (chat, embeddings, images, audio,
-evaluation). Adapters inherit only the mixins they support, instead of a
-monolithic BaseProvider.
-
-Evaluation has two envelopes — Decisions and System One — over the same
-primitives. ``DecisionsOverSystemOneMixin`` and ``SystemOneOverDecisionsMixin``
-let an adapter that speaks one of them serve the other endpoint; see
-``llm_proxy.models.decisions_bridge`` for the conversions.
+Each mixin provides one capability (chat, embeddings, images, audio,
+evaluation, batch); adapters inherit only what they support instead of a
+monolithic base class. Evaluation has two envelopes over the same primitives,
+Decisions and System One: ``DecisionsOverSystemOneMixin`` and
+``SystemOneOverDecisionsMixin`` let an adapter speaking one serve the other
+endpoint (see ``llm_proxy.models.decisions_bridge``).
 """
 
 from llm_proxy.providers.capabilities.audio import AudioCapabilityMixin

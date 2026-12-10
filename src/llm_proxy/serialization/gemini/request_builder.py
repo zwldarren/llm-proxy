@@ -1,5 +1,3 @@
-"""Gemini request builder mixin."""
-
 import logging
 from abc import abstractmethod
 from collections.abc import Mapping
@@ -77,24 +75,20 @@ _GEMINI_UNSUPPORTED_SCHEMA_KEYS = frozenset(
     }
 )
 
-#: ``generateContent`` built-in tools whose object cannot be empty: the key is
-#: the Gemini field name, the value the field that must carry configuration.
-#: A bare ``{"file_search": {}}`` is rejected by the API, so the tool is dropped
-#: (with a warning) when the client supplied no store names.
+#: ``generateContent`` built-in tools whose object cannot be empty: key is the
+#: Gemini field name, value the field that must carry configuration. A bare
+#: ``{"file_search": {}}`` is rejected, so the tool is dropped with a warning.
 _HOSTED_TOOL_REQUIRED_FIELDS: frozendict[str, str] = frozendict(
     {"file_search": "fileSearchStoreNames"}
 )
 
-#: ``ComputerUse.environment`` is required by the API reference and every
-#: documented example sets it (browser / mobile / desktop); the enum comment
-#: says the unspecified value defaults to browser, but the proxy supplies the
-#: documented browser default instead of an object the reference calls
-#: incomplete. A client-supplied ``environment`` wins.
+#: ``ComputerUse.environment`` is required by the API reference, so the
+#: documented browser default is supplied rather than an object the reference
+#: calls incomplete. A client-supplied ``environment`` wins.
 _COMPUTER_USE_DEFAULT_ENVIRONMENT = "ENVIRONMENT_BROWSER"
 
 #: OpenAI ``service_tier`` → Gemini ``serviceTier``. ``auto`` means "let Google
-#: pick", which is the absence of the field. Gemini spells OpenAI's ``default``
-#: as ``standard``.
+#: pick", i.e. no field; Gemini spells OpenAI's ``default`` as ``standard``.
 _GEMINI_SERVICE_TIERS: frozendict[str, str | None] = frozendict(
     {
         "auto": None,
@@ -113,10 +107,8 @@ _IGNORED_SAMPLING_PARAMS: frozenset[str] = frozenset({"temperature", "top_p", "t
 def sanitize_gemini_schema(schema: dict[str, Any] | None) -> dict[str, Any]:
     """Recursively remove unsupported JSON Schema keywords from a schema dict.
 
-    Only needed for the deprecated ``responseSchema`` / ``parameters`` pair,
-    which accepts a subset of OpenAPI 3.0 schema. Gemini 3+ takes plain JSON
-    Schema through ``responseFormat`` / ``parametersJsonSchema``, where nothing
-    is stripped (see :func:`supports_json_schema_fields`).
+    Only the deprecated ``responseSchema``/``parameters`` pair needs this (it
+    takes an OpenAPI 3.0 subset); Gemini 3+ strips nothing.
     """
     if schema is None:
         return {}
@@ -141,8 +133,6 @@ def sanitize_gemini_schema(schema: dict[str, Any] | None) -> dict[str, Any]:
 
 
 class GeminiRequestBuilderMixin:
-    """Build Gemini API request bodies from InternalRequest."""
-
     def _build_provider_request(
         self, request: InternalRequest, context: BuildContext
     ) -> dict[str, Any]:
@@ -163,9 +153,8 @@ class GeminiRequestBuilderMixin:
         if gen_config:
             body["generationConfig"] = gen_config
 
-        # ``web_search_options`` is a Chat Completions field with no Gemini
-        # equivalent; the grounding tool it stands for is ``google_search``
-        # (see ``with_web_search_options``).
+        # ``web_search_options`` has no Gemini equivalent; the grounding tool it
+        # stands for is ``google_search`` (see ``with_web_search_options``).
         tools_for_body = with_web_search_options(
             request.tools,
             request.chat_web_search_options,
@@ -211,10 +200,8 @@ class GeminiRequestBuilderMixin:
                 )
 
         if request.extra:
-            # Fields that are NOT valid Gemini top-level API fields.
-            # They should never reach the provider even when field policy is
-            # "passthrough".  reasoning is handled via thinkingConfig inside
-            # generationConfig; the rest have no Gemini equivalent.
+            # Not valid Gemini top-level fields: never sent, not even under
+            # "passthrough". Reasoning goes through ``thinkingConfig``.
             _GEMINI_INVALID_EXTRA_KEYS = frozenset(
                 {
                     "reasoning",
@@ -227,16 +214,13 @@ class GeminiRequestBuilderMixin:
                     "responses_tools",
                     "text",
                     "responses_raw_fields",
-                    # Synthesized by the Anthropic protocol parser from
-                    # ``tool_choice.disable_parallel_tool_use``; generateContent
-                    # has no parallel-tool-call control and rejects unknown
-                    # top-level fields.
+                    # Synthesized by the Anthropic protocol parser; generateContent
+                    # has no parallel-tool-call control and rejects unknown fields.
                     "parallel_tool_calls",
                 }
             )
-            # Warn about reasoning fields that are silently dropped because
-            # Gemini only supports thinking effort (via thinkingConfig), not
-            # OpenAI's richer reasoning (mode, context, summary).
+            # Gemini supports thinking effort only, so richer reasoning fields
+            # would otherwise be dropped silently.
             reasoning_extra = request.extra.get("reasoning")
             if isinstance(reasoning_extra, dict):
                 for key in ("mode", "context", "summary"):
@@ -247,7 +231,6 @@ class GeminiRequestBuilderMixin:
                             "effort via generationConfig.thinkingConfig.",
                             key,
                         )
-            # Responses-API-only tools have no Gemini equivalent.
             if request.extra.get("responses_tools") is not None:
                 logger.warning(
                     "responses_tools is not supported by Gemini provider and will be ignored."
@@ -266,14 +249,9 @@ class GeminiRequestBuilderMixin:
     def _warn_unsupported_params(request: InternalRequest, model: str | None) -> None:
         """Say out loud which requested parameters generateContent drops.
 
-        ``n > 1`` would be ``candidateCount`` and ``logprobs`` /
-        ``top_logprobs`` would be ``responseLogprobs`` / ``logprobs``, but the API
-        answers both with a bare 400 on every model reachable today ("Multiple
-        candidates is not enabled for this model", "Logprobs is not enabled for
-        this model"), so the fields are dropped instead of sent. A client that
-        asked for them otherwise gets no trace of the request it made.
-        ``params.n`` stays authoritative: a programmatic caller that sets it
-        still reaches ``candidateCount``.
+        ``candidateCount`` and logprobs answer with a bare 400 on every model
+        reachable today, so those fields are dropped instead of sent.
+        ``params.n`` stays authoritative for programmatic callers.
         """
         params = request.params
         dropped: list[str] = []
@@ -295,11 +273,8 @@ class GeminiRequestBuilderMixin:
 
     @staticmethod
     def _is_gemini_image_model(model: str | None) -> bool:
-        """Check if the model name indicates a Gemini image generation model.
-
-        Covers both spellings Google ships: the ``…-image`` family
-        (``gemini-2.5-flash-image``, ``gemini-3-pro-image``) and the
-        ``gemini-nano-banana-*`` ids.
+        """Whether *model* is a Gemini image model, covering both spellings Google
+        ships: the ``…-image`` family and the ``gemini-nano-banana-*`` ids.
         """
         if model is None:
             return False
@@ -389,14 +364,12 @@ class GeminiRequestBuilderMixin:
                 if value is not None:
                     config[key] = value
             if params.gemini.response_schema is not None and "responseFormat" not in config:
-                # The gemini-native escape hatch: emit the schema on the shape
-                # this family understands. The modern shape takes plain JSON
-                # Schema, the legacy one the sanitized OpenAPI subset.
+                # The gemini-native escape hatch: emit the schema on the shape this
+                # family understands, plain JSON Schema or the sanitized subset.
                 if supports_json_schema_fields(effective_model, model_family_overrides):
-                    # The enum slot only accepts APPLICATION_JSON: the API
-                    # answers `application/json` with a bare 400 ("Invalid
-                    # value at ...TextResponseFormat.MimeType"), and omitting
-                    # the member is rejected as an invalid argument.
+                    # The enum slot accepts APPLICATION_JSON only: the API answers
+                    # `application/json` with a bare 400, and omitting the member
+                    # is rejected as an invalid argument.
                     config["responseFormat"] = {
                         "text": {
                             "mimeType": "APPLICATION_JSON",
@@ -408,11 +381,9 @@ class GeminiRequestBuilderMixin:
             if params.gemini.generation_config:
                 config.update(params.gemini.generation_config)
 
-        # Speech handling (Gemini TTS):
-        # https://ai.google.dev/gemini-api/docs/speech-generation
-        # Priority: explicit speech_config/response_modalities (set above via
-        # params.gemini) > OpenAI audio modalities translation > TTS model
-        # defaults. Gaps are only filled, never overwritten.
+        # Speech handling: explicit speech_config/response_modalities (set above
+        # via params.gemini) beats the OpenAI audio-modality translation, which
+        # beats TTS model defaults. Gaps are filled, never overwritten.
         openai_params = params.openai
         wants_openai_audio = bool(
             openai_params
@@ -423,14 +394,13 @@ class GeminiRequestBuilderMixin:
 
         if "responseModalities" not in config:
             if tts_model:
-                # TTS models only produce audio output.
+                # TTS models produce audio output only.
                 config["responseModalities"] = ["AUDIO"]
             elif wants_openai_audio:
                 config["responseModalities"] = ["TEXT", "AUDIO"]
             elif self._is_gemini_image_model(effective_model):
-                # Image models are documented with TEXT + IMAGE: the text part
-                # carries the model's commentary (the OpenAI image response's
-                # ``revised_prompt``), which an IMAGE-only request would lose.
+                # Image models are documented with TEXT + IMAGE: the text carries
+                # the commentary that becomes ``revised_prompt``.
                 config["responseModalities"] = ["TEXT", "IMAGE"]
 
         if (tts_model or wants_openai_audio) and "speechConfig" not in config:
@@ -450,28 +420,24 @@ class GeminiRequestBuilderMixin:
     ) -> None:
         """Emit the structured-output request on the shape *model* understands.
 
-        ``responseFormat.text`` (plain JSON Schema) supercedes the deprecated
-        ``responseMimeType`` + ``responseSchema`` pair from the Gemini 3 series
-        on; older families keep the legacy pair, where the schema has to be
-        reduced to the OpenAPI subset Gemini accepts.
+        Gemini 3+ takes ``responseFormat.text`` with plain JSON Schema; older
+        families keep the ``responseMimeType``/``responseSchema`` pair.
         """
         if response_format is None:
             return
         schema: dict[str, Any] | None = None
         if response_format.type == "json_schema" and response_format.json_schema:
             # Protocol serializers store the full OpenAI wrapper
-            # {name, description, schema, strict}: both Gemini shapes want the
+            # {name, description, schema, strict}; both Gemini shapes want the
             # plain JSON Schema.
             schema = unwrap_json_schema_wrapper(response_format.json_schema)
         elif response_format.type != "json_object":
             return
 
         if supports_json_schema_fields(model):
-            # ``TextResponseFormat.mime_type`` is a string enum, not a MIME
-            # string: generateContent rejects ``application/json`` with a bare
-            # 400 ("Invalid value at ...TextResponseFormat.MimeType") and
-            # rejects a member-less text object as an invalid argument. The
-            # plain string form lives on the legacy ``responseMimeType``.
+            # ``TextResponseFormat.mime_type`` is a string enum, not a MIME string:
+            # ``application/json`` is a bare 400 and a member-less text object is
+            # rejected. The plain string form lives on legacy ``responseMimeType``.
             text_format: dict[str, Any] = {"mimeType": "APPLICATION_JSON"}
             if schema is not None:
                 text_format["schema"] = schema
@@ -483,7 +449,6 @@ class GeminiRequestBuilderMixin:
 
     @staticmethod
     def _has_builtin_tools(tool_entries: list[dict[str, Any]] | None) -> bool:
-        """Whether the emitted ``tools`` carry a Google-hosted (built-in) tool."""
         if not tool_entries:
             return False
         return any(key != "function_declarations" for entry in tool_entries for key in entry)
@@ -492,12 +457,8 @@ class GeminiRequestBuilderMixin:
     def _render_hosted_tool(key: str, tool: HostedTool) -> dict[str, Any] | None:
         """Render one built-in tool entry, or ``None`` when it cannot be built.
 
-        Most Gemini built-in tools are field-less objects. Three are not:
-        ``file_search`` is rejected without ``fileSearchStoreNames`` (a client
-        declaration that carries no store names is dropped instead of sent),
-        ``computer_use`` requires ``environment`` (the documented browser
-        default is supplied unless the client named one), and ``mcp_server`` is
-        an array entry on ``mcpServers`` whose transport holds the URL.
+        Most are field-less objects; ``file_search``, ``computer_use`` and
+        ``mcp_server`` each carry configuration.
         """
         params = tool.params if isinstance(tool.params, dict) else {}
         if key == "mcp_server":
@@ -527,10 +488,9 @@ class GeminiRequestBuilderMixin:
     def _render_mcp_server_tool(tool: HostedTool, params: dict[str, Any]) -> dict[str, Any] | None:
         """Render ``mcp_server`` as generateContent's ``mcpServers`` array.
 
-        The Interactions dialect spells this tool ``{"type": "mcp_server",
-        "name", "url"}``; ``generateContent`` takes ``mcpServers:
-        [{name, streamableHttpTransport: {url, headers}}]``. A declaration that
-        already carries the native transport shape passes through.
+        The Interactions spelling is ``{"type", "name", "url"}``; here it becomes
+        ``{name, streamableHttpTransport: {url, headers}}``, and a declaration
+        already carrying the native transport passes through.
         """
         name = params.get("name") or tool.name or "mcp_server"
         transport = params.get("streamableHttpTransport")
@@ -557,14 +517,10 @@ class GeminiRequestBuilderMixin:
     ) -> list[dict[str, Any]] | None:
         """Convert tool definitions to the Gemini ``tools`` array.
 
-        ``GenerateContentRequest.tools`` is ``array<Tool>`` (a bare object is
-        rejected by protojson); function declarations and the Google Search
-        grounding tool live on a single Tool entry.
-
-        *model* selects the declaration shape: Gemini 3+ takes plain JSON Schema
-        through ``parametersJsonSchema`` (``anyOf``, ``$ref`` and
-        ``additionalProperties`` survive), older families the sanitized
-        OpenAPI-subset ``parameters``.
+        ``tools`` is ``array<Tool>`` (protojson rejects a bare object), with
+        declarations and the grounding tool on one entry. *model* selects the
+        declaration shape: ``parametersJsonSchema`` on Gemini 3+, the sanitized
+        OpenAPI-subset ``parameters`` before that.
         """
         declarations: list[dict[str, Any]] = []
         has_google_search = False
@@ -577,15 +533,15 @@ class GeminiRequestBuilderMixin:
                 if tool.description:
                     decl["description"] = tool.description
                 if json_schema_params:
-                    # Mutually exclusive with ``parameters``; passes the client
-                    # schema through untouched.
+                    # Mutually exclusive with ``parameters``; the client schema
+                    # passes through untouched.
                     decl["parametersJsonSchema"] = tool.parameters or {"type": "object"}
                 else:
                     decl["parameters"] = sanitize_gemini_schema(tool.parameters)
                 declarations.append(decl)
             elif isinstance(tool, OpenAIToolSearchTool):
-                # Convert OpenAI Responses tool_search to a standard function
-                # declaration so Gemini models can recognize and invoke it.
+                # Responses tool_search as a plain function declaration Gemini
+                # can recognize and invoke.
                 decl = {
                     "name": "tool_search",
                     "description": (
@@ -613,16 +569,13 @@ class GeminiRequestBuilderMixin:
             elif isinstance(tool, (WebSearchTool, OpenAIWebSearchTool)):
                 has_google_search = True
             elif isinstance(tool, (CodeExecutionTool, CodeInterpreterTool)):
-                # Anthropic's ``code_execution_*`` and OpenAI's
-                # ``code_interpreter``: generateContent runs generated code
-                # itself through the field-less ``CodeExecution`` tool.
+                # Anthropic ``code_execution_*`` and OpenAI ``code_interpreter``:
+                # generateContent runs code itself via field-less ``CodeExecution``.
                 hosted_entries.append({"code_execution": {}})
             elif isinstance(tool, HostedTool):
-                # Provider-hosted tool from either protocol. Gemini consumes a
-                # subset as bare tool keys (``{"google_search": {}}``); the rest
-                # (``x_search``, ``web_extractor``, ...) have no Gemini
-                # equivalent and are dropped here rather than reaching the
-                # upstream as an unknown field.
+                # Gemini consumes a subset of hosted tools as bare keys
+                # (``{"google_search": {}}``); the rest are dropped here rather
+                # than reaching the upstream as unknown fields.
                 key = GEMINI_HOSTED_TYPES.get(tool.type)
                 if key == "google_search":
                     has_google_search = True
@@ -637,11 +590,9 @@ class GeminiRequestBuilderMixin:
                         tool.type,
                     )
             elif isinstance(tool, CustomTool):
-                # Convert CustomTool to a function declaration for Gemini.
-                # Custom tools are not natively supported by Gemini API, so we
-                # wrap them as function tools with a simple "content" string
-                # parameter. The OpenResponses serializer unwraps the
-                # {"content": "..."} wrapper on the response side.
+                # Custom tools are not native here, so they become function
+                # declarations with a "content" string; the OpenResponses
+                # serializer unwraps {"content": ...} on the response side.
                 decl: dict[str, Any] = {
                     "name": tool.name,
                     "parameters": {
@@ -690,12 +641,10 @@ class GeminiRequestBuilderMixin:
     ) -> dict[str, Any] | None:
         """Build ``toolConfig``: the calling mode plus tool-context circulation.
 
-        ``includeServerSideToolInvocations`` is what makes Gemini 3+ share the
-        built-in tools' calls and results (``toolCall`` / ``toolResponse``
-        parts) with the conversation, which is what a built-in + function
-        combination needs. The API documents that AUTO is not supported
-        alongside it and that VALIDATED becomes the default, so an AUTO request
-        omits ``functionCallingConfig`` entirely instead of naming a mode.
+        ``includeServerSideToolInvocations`` makes Gemini 3+ share built-in tool
+        calls and results (``toolCall``/``toolResponse`` parts) with the
+        conversation. AUTO is not supported alongside it and VALIDATED becomes
+        the default, so an AUTO request omits ``functionCallingConfig`` entirely.
         """
         tool_choice = request.tool_choice
         include_server_side = (
@@ -735,9 +684,8 @@ class GeminiRequestBuilderMixin:
                 # Gemini cannot force an OpenAI hosted tool; let the model choose.
                 mode = "AUTO"
 
-            # Gemini's FunctionCallingConfig only permits ``allowedFunctionNames``
-            # when ``mode`` is ``ANY`` (or ``VALIDATED``); sending it with
-            # ``AUTO`` or ``NONE`` triggers HTTP 400.
+            # ``allowedFunctionNames`` is only permitted with mode ANY (or
+            # VALIDATED); sending it with AUTO or NONE is a 400.
             effective_allowed = allowed_names if mode == "ANY" else None
             if not (include_server_side and mode == "AUTO" and not effective_allowed):
                 function_calling: dict[str, Any] = {"mode": mode}

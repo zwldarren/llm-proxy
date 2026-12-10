@@ -29,11 +29,8 @@ from llm_proxy.serialization.providers.registry import register_provider_seriali
 @register_provider_serializer("openrouter")
 @register_provider_serializer("deepseek")
 class OpenAIProviderSerializer(ProviderSerializer):
-    """OpenAI provider serializer.
-
-    Converts between InternalRequest/InternalResponse and OpenAI Chat Completions API format.
-    Uses composition: delegates request building and response parsing to dedicated components.
-    """
+    """OpenAI Chat Completions provider serializer, composing the shared request
+    builder and response parser."""
 
     _DEFAULT_PROVIDER_NAME = "openai"
     supported_content_blocks = frozenset(
@@ -69,12 +66,8 @@ class OpenAIProviderSerializer(ProviderSerializer):
         return self._response_parser.parse(response, model=model, **kwargs)
 
     def get_chunk_converter(self, model: str = "", request_id: str = "") -> IdentityChunkConverter:
-        """Return an identity converter — OpenAI-compatible chunks are already canonical.
-
-        Providers that speak the Chat Completions API (DeepSeek, OpenRouter, etc.)
-        already emit chunks in canonical OpenAI ``chat.completion.chunk`` format.
-        No provider-native → canonical conversion is needed.
-        """
+        """Identity converter: OpenAI-compatible providers already emit canonical
+        ``chat.completion.chunk`` dicts."""
         return IdentityChunkConverter()
 
     @staticmethod

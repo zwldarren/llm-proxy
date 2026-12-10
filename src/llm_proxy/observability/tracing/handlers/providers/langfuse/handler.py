@@ -1,14 +1,11 @@
 """Langfuse tracing handler: the lifecycle adapter for the Langfuse exporter.
 
-The handler owns only what the request lifecycle requires — creating the client
-from user settings, being told when a request starts/streams/ends, and answering
-the trace-id questions the response-header seam asks. Everything that reads facts
-or talks to the SDK lives in
-``llm_proxy.observability.sinks.langfuse.LangfuseExporter`` (ADR-0044).
-
-The handler never reads ``EventContext`` fields itself: it snapshots the capture
-through the observation collector and hands the exporter an immutable
-``RequestObservation``.
+The handler owns only what the request lifecycle requires: building the client from
+user settings, being told when a request starts/streams/ends, and answering the
+trace-id questions the response-header seam asks. Everything that reads facts or
+talks to the SDK lives in ``observability/sinks/langfuse.py``. The handler never
+reads ``EventContext`` fields itself: it snapshots the capture through the
+collector and hands the exporter an immutable ``RequestObservation`` (ADR-0044).
 """
 
 from typing import TYPE_CHECKING, Any
@@ -34,10 +31,9 @@ if TYPE_CHECKING:
 class LangfuseTracingHandler(ExporterBackedHandler):
     """Tracing handler that exports request traces to Langfuse.
 
-    Uses the official Langfuse Python SDK. A request is represented as a single
-    ``generation`` observation (``embedding`` for embedding calls). Streaming
-    requests accumulate output and usage on the same observation. Self-hosted
-    Langfuse is supported by providing a custom ``base_url``.
+    A request is one ``generation`` observation (``embedding`` for embedding calls);
+    streaming requests accumulate output and usage on the same observation.
+    Self-hosted Langfuse works through a custom ``base_url``.
     """
 
     provider_name = "langfuse"
@@ -115,18 +111,6 @@ class LangfuseTracingHandler(ExporterBackedHandler):
         settings: dict[str, Any],
         config_manager: DatabaseConfigManager | None = None,
     ) -> LangfuseTracingHandler:
-        """Create a Langfuse handler from configuration.
-
-        Args:
-            settings: Provider-specific settings dictionary
-            config_manager: Optional config manager (unused, kept for API compatibility)
-
-        Returns:
-            Configured LangfuseTracingHandler instance
-
-        Raises:
-            ValueError: If public_key or secret_key is missing or empty
-        """
         public_key = settings.get("public_key")
         secret_key = settings.get("secret_key")
         if not isinstance(public_key, str) or not public_key:

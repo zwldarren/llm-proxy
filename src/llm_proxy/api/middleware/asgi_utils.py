@@ -1,21 +1,13 @@
 """Helpers for writing pure-ASGI middleware.
 
-Starlette's ``BaseHTTPMiddleware`` allocates a memory object stream, two task
-groups and several wrapper objects on *every* request, even for a middleware
-that only inspects a header and passes the request through. LiteLLM measured a
-74% throughput gain (and 38% lower p50) from replacing a single such middleware
-with a plain ASGI callable, so the proxy's function middlewares are written as
-plain ASGI callables and registered with ``app.add_middleware``.
-
-A middleware is implemented once as a ``dispatch(request, body)`` coroutine that
-returns either a ``Response`` (to short-circuit) or ``None`` (to continue):
-
-- :class:`CoreASGIMiddleware` drives it from ``__call__`` with a
-  :class:`BodyBuffer` as the receive channel.
-- :func:`adapt_http_middleware` exposes the same dispatch in the
-  ``(request, call_next)`` shape used by existing call sites and tests.
-
-Both share the dispatch function, so there is a single implementation.
+Starlette's ``BaseHTTPMiddleware`` allocates a memory object stream, two task groups and
+several wrapper objects on *every* request, even for a middleware that only inspects a
+header; LiteLLM measured a 74% throughput gain from replacing one such middleware with
+a plain ASGI callable. Middleware is implemented once as a
+``dispatch(request, body) -> Response | None`` coroutine: :class:`CoreASGIMiddleware`
+drives it from ``__call__`` with a :class:`BodyBuffer` as the receive channel, and
+:func:`adapt_http_middleware` exposes the same dispatch in the ``(request, call_next)``
+shape used by existing call sites and tests.
 """
 
 from collections.abc import Awaitable, Callable
@@ -31,8 +23,8 @@ NextHandler = Callable[[Request], Awaitable[Response]]
 class BodyTooLargeError(Exception):
     """The request body crossed a caller's byte cap while it was being read.
 
-    Raised by :meth:`BodyReader.read_limited` so a middleware can reject an
-    oversized stream *without* first buffering it in full.
+    Raised by :meth:`BodyReader.read_limited` so a middleware can reject an oversized
+    stream without first buffering it in full.
     """
 
     def __init__(self, max_bytes: int) -> None:
@@ -53,8 +45,8 @@ class BodyReader(Protocol):
 class FunctionalBodyReader:
     """Body access for a ``BaseHTTPMiddleware``-style handler.
 
-    ``BaseHTTPMiddleware`` replays the body cached on the request object, so
-    replacing the body only means overwriting that cache.
+    ``BaseHTTPMiddleware`` replays the body cached on the request object, so replacing
+    the body only means overwriting that cache.
     """
 
     def __init__(self, request: Request) -> None:
@@ -78,10 +70,8 @@ class FunctionalBodyReader:
 class BodyBuffer:
     """ASGI receive wrapper that buffers the request body on demand.
 
-    The buffer stays transparent until ``read``/``read_limited``/``replace`` is
-    used, so a streaming request body is never materialised for requests that
-    do not need it. Each middleware buffers only on its own narrow predicate
-    (e.g. a ``Content-Encoding`` header, or an audited admin path).
+    The buffer stays transparent until ``read``/``read_limited``/``replace`` is used, so
+    a streaming request body is never materialised for requests that do not need it.
     """
 
     def __init__(self, receive: Receive) -> None:
@@ -93,8 +83,8 @@ class BodyBuffer:
     async def _drain(self, max_bytes: int | None = None) -> bytes:
         """Pull the body off the receive channel, enforcing ``max_bytes`` if set.
 
-        Raises :class:`BodyTooLargeError` as soon as the accumulated body
-        crosses the cap, so the remainder is never pulled off the channel.
+        Raises :class:`BodyTooLargeError` as soon as the accumulated body crosses the
+        cap, so the remainder is never pulled off the channel.
         """
         chunks: list[bytes] = []
         total = 0
@@ -116,11 +106,10 @@ class BodyBuffer:
     async def read(self) -> bytes:
         """Drain the body from the receive channel and cache it for replay.
 
-        Unlike :meth:`read_limited` and :meth:`__call__`, this ignores
-        :meth:`replace` and always returns the bytes the client actually sent,
-        so a middleware inspecting the body (logging, model restriction, form
-        parsing) sees the original. Callers that must observe the effective
-        body should use :meth:`read_limited`.
+        This ignores :meth:`replace` and always returns the bytes the client actually
+        sent, so a middleware inspecting the body (logging, model restriction, form
+        parsing) sees the original. Callers that must observe the effective body should
+        use :meth:`read_limited`.
         """
         if self._body is None:
             self._body = await self._drain()
@@ -129,15 +118,12 @@ class BodyBuffer:
     async def read_limited(self, max_bytes: int) -> bytes:
         """Drain the body, abandoning it as soon as it exceeds ``max_bytes``.
 
-        Unlike :meth:`read`, this never accumulates more than ``max_bytes`` of
-        body before raising :class:`BodyTooLargeError`, so a caller can put a
-        hard memory bound on an untrusted stream. This matters for bodies
-        whose size is not declared up front (chunked transfer encoding) or not
-        trustworthy (a compressed body whose decompressed size is unknown).
-
-        Once the body is already buffered, the cap is checked after the fact —
-        those bytes are in memory by then — and a pending :meth:`replace` is
-        preferred over the buffered body, since it is what downstream receives.
+        This never accumulates more than ``max_bytes`` before raising
+        :class:`BodyTooLargeError`, so a caller can put a hard memory bound on an
+        untrusted stream (chunked transfer encoding, or a compressed body whose
+        decompressed size is unknown). Once the body is already buffered the cap is
+        checked after the fact, and a pending :meth:`replace` is preferred over the
+        buffered body, since it is what downstream receives.
         """
         if self._body is not None:
             body = self._replacement if self._replacement is not None else self._body
@@ -149,7 +135,6 @@ class BodyBuffer:
         return self._body
 
     def replace(self, body: bytes) -> None:
-        """Set the body that downstream receives."""
         self._replacement = body
 
     async def __call__(self) -> Message:
@@ -164,19 +149,16 @@ class BodyBuffer:
 
 
 class CoreASGIMiddleware:
-    """Drive a ``dispatch(request, body) -> Response | None`` as plain ASGI."""
-
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     def should_handle(self, scope: Scope) -> bool:
         """Cheap precondition checked before building a ``Request``.
 
-        Subclasses override this to skip request construction and dispatch on
-        scopes they can never affect (path/method/header gates). It must be a
-        pure check over the raw scope — no body reads, no config lookups — so
-        that bypassing is strictly cheaper than dispatching. Defaults to
-        ``True``, preserving the always-run behaviour.
+        Subclasses override this to skip request construction and dispatch on scopes they
+        can never affect (path/method/header gates). It must be a pure check over the raw
+        scope — no body reads, no config lookups — so bypassing is strictly cheaper than
+        dispatching.
         """
         return True
 
@@ -235,8 +217,7 @@ def get_response_header(message: Message, name: str) -> str | None:
 def get_scope_header(scope: Scope, name: str) -> str | None:
     """Return a request header value from a raw ASGI scope (case-insensitive).
 
-    Used by ``should_handle`` gates to inspect a header without constructing a
-    ``Request``.
+    Used by ``should_handle`` gates to inspect a header without constructing a ``Request``.
     """
     wanted = name.lower().encode("latin-1")
     for key, value in scope.get("headers", ()):

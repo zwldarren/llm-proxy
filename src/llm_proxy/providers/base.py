@@ -75,14 +75,7 @@ _PASSTHROUGH_RESPONSE_HEADER_PREFIXES = (
 
 
 def extract_rate_limit_headers(headers) -> dict[str, str]:
-    """Capture upstream rate-limit and informational headers for passthrough.
-
-    Preserves the ``x-ratelimit-*``/``RateLimit-*``/``anthropic-ratelimit-*``
-    families, the ``x-openrouter-cache-*`` family, ``Retry-After`` and a small
-    set of end-to-end informational headers (``x-request-id``, ``request-id``,
-    ``x-generation-id``, ``openai-version``, ``openai-processing-ms``) so the
-    API layer can forward them to the caller.
-    """
+    """Capture upstream rate-limit and informational headers for passthrough."""
     if not headers:
         return {}
     captured: dict[str, str] = {}
@@ -100,10 +93,10 @@ T = TypeVar("T")
 
 @dataclass
 class OutboundBody:
-    """Holds the final outbound body for a provider request.
+    """The final outbound body for a provider request.
 
-    Exactly one of json_body or form_data should be set, depending on
-    the endpoint type. files holds multipart file uploads when present.
+    Exactly one of ``json_body`` or ``form_data`` is set, depending on the
+    endpoint type; ``files`` holds multipart uploads when present.
     """
 
     json_body: dict[str, Any] | None = None
@@ -124,10 +117,8 @@ class BaseHttpProvider(BaseAdapter, ABC):
 
     Streaming uses the template method pattern via ``stream_chat_completion``
     with hooks: _stream_url, _stream_headers, _stream_body,
-    _stream_filter_line, _stream_transform_chunk, _stream_finalize.
-
-    Adapters using the template method: OpenAI, OpenRouter, Anthropic.
-    Adapters with custom streaming: Gemini, Ollama, NanoGPT, OpenAI Responses.
+    _stream_filter_line, _stream_transform_chunk, _stream_finalize. Gemini,
+    Ollama, NanoGPT and OpenAI Responses implement streaming themselves.
     """
 
     _DEFAULT_PROVIDER_NAME: str = ""
@@ -141,19 +132,16 @@ class BaseHttpProvider(BaseAdapter, ABC):
 
     _api_key: str | None = None
 
-    #: Request fields this upstream documents as supported even though they
-    #: arrive through ``InternalRequest.extra``, keyed by ``RequestType``.
-    #: When an operator sets ``unknown_fields_policy`` to ``ignore`` or
-    #: ``error``, declared keys remain exempt so documented fields still reach
-    #: the upstream. Declared per adapter, empty by default; adapters that
-    #: document nothing for a request type simply omit the key.
+    #: Request fields this upstream documents as supported even though they arrive
+    #: through ``InternalRequest.extra``, keyed by ``RequestType``. Declared keys stay
+    #: exempt under the ``ignore`` and ``error`` unknown-fields policies; empty by
+    #: default, and an adapter that documents nothing for a type omits the key.
     EXEMPT_EXTRA_KEYS: dict[RequestType, frozenset[str]] = {}
 
-    #: Value used when the operator configured no global policy. The global
-    #: value (``server_params.unknown_fields_policy``) is an explicit choice and
-    #: always wins; ``None``/absent means "not configured", so this default
-    #: applies. Defaults to ``passthrough`` (ADR-0063) so chat thinking keys
-    #: and provider extensions pass through unless narrowed by policy.
+    #: Value used when the operator configured no global policy. An explicit
+    #: ``server_params.unknown_fields_policy`` always wins; this defaults to
+    #: ``passthrough`` (ADR-0063) so chat thinking keys and provider extensions pass
+    #: through unless narrowed by policy.
     DEFAULT_UNKNOWN_FIELDS_POLICY: ClassVar[str] = "passthrough"
     #: Default policy for non-chat endpoints (System One, Decisions, Rerank,
     #: Embeddings, Images, Audio), which merge ``extra`` over multi-provider
@@ -167,10 +155,8 @@ class BaseHttpProvider(BaseAdapter, ABC):
 
         Adapters need no ``__init__`` boilerplate: with keyword construction
         (``config is None``), ``provider_name`` defaults to the adapter's
-        declared ``_DEFAULT_PROVIDER_NAME`` and ``base_url`` falls back to
-        ``DEFAULT_BASE_URL`` below — both overridable via kwargs. The
-        ``get_adapter`` factory always injects ``provider_name`` and passes
-        ``config=``.
+        declared ``_DEFAULT_PROVIDER_NAME`` and ``base_url`` to
+        ``DEFAULT_BASE_URL``, both overridable via kwargs.
         """
         if config is None:
             kwargs.setdefault("provider_name", self._DEFAULT_PROVIDER_NAME)
@@ -187,7 +173,7 @@ class BaseHttpProvider(BaseAdapter, ABC):
         extra = config.extra
 
         # Preserve the class-level _provider_name (set by @register_adapter)
-        # before the instance attribute overrides it.  This is the adapter type
+        # before the instance attribute overrides it: it is the adapter type
         # name used for serializer lookup.
         class_level_name = type(self)._provider_name
         if class_level_name:
@@ -201,8 +187,7 @@ class BaseHttpProvider(BaseAdapter, ABC):
         if resolved_base_url:
             normalized_base_url = resolved_base_url.rstrip("/")
             # Tolerate provider configs that double-write /v1 ("{base}/v1"
-            # combined with endpoint paths that already carry /v1) by
-            # collapsing the trailing "/v1/v1" loop.
+            # combined with endpoint paths that already carry /v1).
             while normalized_base_url.endswith("/v1/v1"):
                 normalized_base_url = normalized_base_url[: -len("/v1")]
             self._base_url = normalized_base_url
@@ -215,9 +200,8 @@ class BaseHttpProvider(BaseAdapter, ABC):
         self._endpoint_base_urls = extra.get("endpoint_base_urls", {})
         self._extra_config = extra
         # Informational/rate-limit headers from the most recent streaming
-        # upstream response, stashed so the API layer can forward them to
-        # the client once the StreamingResponse is created (upstream response
-        # headers pass through minus hop-by-hop headers).
+        # upstream response, for the API layer to forward once the
+        # StreamingResponse exists.
         self._stream_response_headers: dict[str, str] = {}
 
         self._transport = HttpTransport(
@@ -244,8 +228,7 @@ class BaseHttpProvider(BaseAdapter, ABC):
         Adapter correctness depends on base-class order
         ``(*CapabilityMixins, BaseHttpProvider)``: a mixin placed after
         ``BaseHttpProvider`` is silently shadowed by ``BaseAdapter``'s
-        ``NotImplementedError`` interface stubs. Detect the misordering at
-        class-creation time instead of at first call.
+        ``NotImplementedError`` stubs.
         """
         super().__init_subclass__(**kwargs)
         mro = cls.__mro__
@@ -326,10 +309,6 @@ class BaseHttpProvider(BaseAdapter, ABC):
 
     async def _handle_http_error(self, error: Exception) -> ProviderError:
         return await self._error_translator.translate_error(error)
-
-    # ------------------------------------------------------------------
-    # Shared HTTP helpers (Items 1, 3, 6)
-    # ------------------------------------------------------------------
 
     async def _post_json(
         self, url: str, headers: dict[str, str], body: dict[str, Any]
@@ -415,9 +394,8 @@ class BaseHttpProvider(BaseAdapter, ABC):
             await quiet_aclose(lines)
 
     def _stash_stream_response_headers(self, response) -> None:
-        # Stash upstream response headers so the API layer can forward them
-        # (request-id, ratelimit-*, ...) once the client StreamingResponse
-        # is created.
+        # Stash upstream response headers (request-id, ratelimit-*, ...) so the
+        # API layer can forward them once the StreamingResponse exists.
         self._stream_response_headers = extract_rate_limit_headers(
             getattr(response, "headers", None)
         )
@@ -435,9 +413,8 @@ class BaseHttpProvider(BaseAdapter, ABC):
     ) -> AsyncIterator[str]:
         """Forward upstream SSE blocks verbatim (one complete block per yield).
 
-        Uses ``response.iter_lines()`` directly to preserve the empty-line
-        delimiter that terminates each SSE block (the shared framing loop for
-        native passthrough streams; see llm_proxy.core.conversion).
+        Reads ``response.iter_lines()`` directly to preserve the empty-line
+        delimiter that terminates each SSE block (see llm_proxy.core.conversion).
         """
         headers = self._build_headers()
         stream_timeout = self._get_stream_timeout()
@@ -481,10 +458,6 @@ class BaseHttpProvider(BaseAdapter, ABC):
 
         return _generator()
 
-    # ------------------------------------------------------------------
-    # Shared response parsing helper (Item 2)
-    # ------------------------------------------------------------------
-
     def _parse_response(
         self,
         serializer,
@@ -508,39 +481,26 @@ class BaseHttpProvider(BaseAdapter, ABC):
             result.request_id = request_id
         return result
 
-    # ------------------------------------------------------------------
-    # Chat context builder (minimal – refined in Task 5)
-    # ------------------------------------------------------------------
-
     def _check_upstream_body_error(self, body: dict[str, Any]) -> None:
         """Raise when the upstream answered HTTP 200 with an in-body error.
 
-        Some upstreams report failures in the body instead of the status
-        line — MiniMax's Chat Completions endpoint carries the error code in
-        ``base_resp``. The default is a no-op; an adapter that knows the
-        shape raises a :class:`ProviderError` here so the failure reaches the
-        client as an error instead of an empty success.
-
-        Called on the non-streaming response body and on every converted
-        stream chunk.
+        Some upstreams report failures in the body instead of the status line
+        (MiniMax carries the error code in ``base_resp``). Called on the
+        non-streaming body and on every converted stream chunk.
         """
         return None
 
     def _get_serializer(self):
         """Return the serializer for this provider.
 
-        Uses ``_adapter_type`` (the @register_adapter name, e.g. "ollama")
-        instead of ``provider_name`` which may be a display label like
-        "Ollama Cloud".  Subclasses may override for provider-specific
-        serializer selection (e.g. OpenAICompatibleBase returns the
-        openrouter serializer).
+        Keyed by ``_adapter_type`` (the @register_adapter name, e.g. "ollama"),
+        not ``provider_name``, which may be a display label like "Ollama Cloud".
         """
         from llm_proxy.serialization.providers import get_provider_serializer
 
         return get_provider_serializer(self._adapter_type)
 
     def _build_chat_context(self, request: Any) -> Any:
-        """Build a BuildContext with policies for provider request construction."""
         from llm_proxy.serialization.context import BuildContext
 
         serializer = self._get_serializer()
@@ -561,62 +521,50 @@ class BaseHttpProvider(BaseAdapter, ABC):
             reasoning_object=self.REASONING_OBJECT,
         )
 
-    # ------------------------------------------------------------------
-    # Raw builder hooks (overridable)
-    # ------------------------------------------------------------------
-    # Default implementations raise so the dispatch below fails loudly with a
-    # clear message when an adapter reaches an endpoint without the matching
-    # capability mixin. Mixins (ChatCapabilityMixin etc.) provide the real
-    # implementations and must precede this class in the adapter's base list
-    # (enforced by __init_subclass__).
+    # Defaults raise so the dispatch below fails loudly when an adapter reaches
+    # an endpoint without the matching capability mixin. The mixins
+    # (ChatCapabilityMixin etc.) provide the real implementations and must
+    # precede this class in the adapter's base list (see __init_subclass__).
 
     def _build_chat_raw(self, request: Any, context: Any) -> dict[str, Any]:
-        """Build the raw chat body. Provided by ``ChatCapabilityMixin``."""
         raise NotImplementedError(
             f"{type(self).__name__}: include ChatCapabilityMixin or override _build_chat_raw"
         )
 
     def _build_embedding_raw(self, request: Any) -> dict[str, Any]:
-        """Build the raw embedding body. Provided by ``EmbeddingCapabilityMixin``."""
         raise NotImplementedError(
             f"{type(self).__name__}: include EmbeddingCapabilityMixin "
             "or override _build_embedding_raw"
         )
 
     def _build_rerank_raw(self, request: Any) -> dict[str, Any]:
-        """Build the raw rerank body. Provided by ``RerankCapabilityMixin``."""
         raise NotImplementedError(
             f"{type(self).__name__}: include RerankCapabilityMixin or override _build_rerank_raw"
         )
 
     def _build_systemone_raw(self, request: Any) -> dict[str, Any]:
-        """Build the raw System One body. Provided by ``SystemOneCapabilityMixin``."""
         raise NotImplementedError(
             f"{type(self).__name__}: include SystemOneCapabilityMixin "
             "or override _build_systemone_raw"
         )
 
     def _build_decisions_raw(self, request: Any) -> dict[str, Any]:
-        """Build the raw Decisions body. Provided by ``DecisionsCapabilityMixin``."""
         raise NotImplementedError(
             f"{type(self).__name__}: include DecisionsCapabilityMixin "
             "or override _build_decisions_raw"
         )
 
     def _build_speech_raw(self, request: Any) -> dict[str, Any]:
-        """Build the raw speech body. Provided by ``AudioCapabilityMixin``."""
         raise NotImplementedError(
             f"{type(self).__name__}: include AudioCapabilityMixin or override _build_speech_raw"
         )
 
     def _build_image_raw(self, request: Any) -> dict[str, Any]:
-        """Build the raw image-generation body. Provided by ``ImageCapabilityMixin``."""
         raise NotImplementedError(
             f"{type(self).__name__}: include ImageCapabilityMixin or override _build_image_raw"
         )
 
     def _build_image_edit_raw(self, request: Any) -> tuple[dict[str, Any], Any]:
-        """Build the raw image-edit body (+ files). Provided by ``ImageCapabilityMixin``."""
         raise NotImplementedError(
             f"{type(self).__name__}: include ImageCapabilityMixin or override _build_image_edit_raw"
         )
@@ -624,22 +572,16 @@ class BaseHttpProvider(BaseAdapter, ABC):
     def _build_transcription_raw(
         self, request: Any, stream: bool = False
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Build raw transcription data + files. Provided by ``AudioCapabilityMixin``."""
         raise NotImplementedError(
             f"{type(self).__name__}: include AudioCapabilityMixin "
             "or override _build_transcription_raw"
         )
 
     def _build_translation_raw(self, request: Any) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Build raw translation data + files. Provided by ``AudioCapabilityMixin``."""
         raise NotImplementedError(
             f"{type(self).__name__}: include AudioCapabilityMixin "
             "or override _build_translation_raw"
         )
-
-    # ------------------------------------------------------------------
-    # Outbound body dispatch chokepoint
-    # ------------------------------------------------------------------
 
     def _build_outbound_body(
         self,
@@ -649,20 +591,15 @@ class BaseHttpProvider(BaseAdapter, ABC):
         exempt_keys: set[str] | None = None,
         stream: bool = False,
     ) -> OutboundBody:
-        """Single chokepoint: build raw body -> merge extra -> apply field policy.
+        """The single chokepoint: build raw body, merge extra, apply field policy.
 
-        Every endpoint should route through this method, calling the appropriate
-        raw builder hook then running _finalize_body to merge extra keys and
-        enforce the configured field policy.
-
-        Chat uses merge_extra=False because chat serializers already merge
-        request.extra.  All other branches merge_extra=True.
+        Chat passes ``merge_extra=False`` because chat serializers already merge
+        ``request.extra``; every other branch merges here.
         """
 
         rt = RequestType(request_type)
-        # Fields this upstream documents as supported must not be stripped by
-        # the unknown-fields policy just because the client supplied them
-        # through ``extra`` (see EXEMPT_EXTRA_KEYS).
+        # Fields this upstream documents as supported must not be stripped just
+        # because the client supplied them through ``extra`` (see EXEMPT_EXTRA_KEYS).
         exempt = self._exempt_keys_for(rt, exempt_keys)
 
         def _finalize(body: dict[str, Any], merge_extra: bool = True) -> dict[str, Any]:
@@ -680,7 +617,7 @@ class BaseHttpProvider(BaseAdapter, ABC):
             if self.REASONING_OBJECT:
                 # The unified reasoning object is emitted deliberately by the
                 # builder; the client's original ``reasoning`` dict rides
-                # ``extra`` and would otherwise be removed as "unknown".
+                # ``extra`` and would be removed as "unknown".
                 chat_exempt.add("reasoning")
 
             def _finalize_chat(body: dict[str, Any], merge_extra: bool = False) -> dict[str, Any]:
@@ -692,14 +629,10 @@ class BaseHttpProvider(BaseAdapter, ABC):
                     request_type=RequestType.CHAT,
                 )
 
-            # The conversion seam decides the tier. Native passthrough
-            # forwards the stashed raw body verbatim: it already carries
-            # parameter overrides (ParameterOverrideStage re-parses and
-            # stores it) and must not be filtered by the field policy (its
-            # fields are all protocol-valid). Wire reuse prepares a detached
-            # copy of the stash in the seam, then gets the same field-policy
-            # treatment as a rebuilt body. Anything else is a full
-            # conversion via the provider serializer.
+            # Native passthrough forwards the stashed raw body verbatim: it
+            # already carries parameter overrides and must not be filtered by
+            # the field policy. Wire reuse gets a detached copy of the stash in
+            # the seam, then the same field-policy treatment as a rebuilt body.
             plan = plan_conversion(self, request, context=ctx)
             if plan.request_tier == ConversionTier.NATIVE_PASSTHROUGH:
                 return OutboundBody(json_body=prepare_native_body(self, request))
@@ -734,10 +667,6 @@ class BaseHttpProvider(BaseAdapter, ABC):
 
         raise ValueError(f"Unsupported request_type for outbound body: {request_type}")
 
-    # ------------------------------------------------------------------
-    # Native passthrough response helpers
-    # ------------------------------------------------------------------
-
     def _build_passthrough_response(
         self,
         body: Any,
@@ -748,17 +677,10 @@ class BaseHttpProvider(BaseAdapter, ABC):
         """Build a minimal InternalResponse carrying the raw upstream body.
 
         The body is stashed in ``provider_info["_raw_response_body"]`` so the
-        protocol formatter emits it verbatim instead of re-serializing parsed
-        blocks. Only usage is extracted (for billing); content blocks are not
-        parsed at all.
-
-        The upstream body's ``model`` field is rewritten to the
-        client-requested name (``user_facing_model``) so the verbatim
-        passthrough response echoes the same alias as the parsed and
-        streaming paths — set even when the upstream omits the field,
-        mirroring the streaming transformer's unconditional aliasing. The
-        resolved provider model name remains visible in
-        ``event_context.internal_model`` / ``provider_model_name``.
+        protocol formatter emits it verbatim; only usage is extracted, content
+        blocks are never parsed. The body's ``model`` is rewritten to
+        ``user_facing_model`` so the passthrough echoes the same alias as the
+        parsed and streaming paths, even when the upstream omits the field.
         """
         usage = None
         extras: dict[str, Any] = {}
@@ -782,22 +704,18 @@ class BaseHttpProvider(BaseAdapter, ABC):
     ) -> tuple[Usage | None, dict[str, Any]]:
         """Extract usage and billing extras from a raw passthrough body.
 
-        Default: OpenAI-style usage parsing. Anthropic-family providers
-        override to add cache-token folding and billing extras.
+        Default: OpenAI-style usage parsing. Anthropic-family providers override
+        to add cache-token folding and billing extras.
         """
         return parse_usage_from_response(body), {}
-
-    # ------------------------------------------------------------------
-    # Policy resolution helpers
-    # ------------------------------------------------------------------
 
     def _resolve_field_policy(self, request_type: RequestType | None = None) -> str:
         """Resolve the effective unknown-fields policy for this adapter.
 
-        An explicitly configured global policy always wins; otherwise chat
-        requests use :attr:`DEFAULT_UNKNOWN_FIELDS_POLICY` and non-chat
-        union-schema endpoints use :attr:`DEFAULT_NONCHAT_UNKNOWN_FIELDS_POLICY`.
-        Values outside the valid set fall back to the resolved default.
+        An explicitly configured ``server_params.unknown_fields_policy`` always
+        wins; otherwise chat uses :attr:`DEFAULT_UNKNOWN_FIELDS_POLICY` and
+        non-chat union-schema endpoints use
+        :attr:`DEFAULT_NONCHAT_UNKNOWN_FIELDS_POLICY`.
         """
         value = self._extra_config.get("unknown_fields_policy")
         if value in ("ignore", "passthrough", "error"):
@@ -807,7 +725,6 @@ class BaseHttpProvider(BaseAdapter, ABC):
         return self.DEFAULT_UNKNOWN_FIELDS_POLICY
 
     def _resolve_block_policy(self) -> str:
-        """Resolve the effective unsupported-block policy for this adapter."""
         value = self._extra_config.get("unsupported_block_policy")
         if value in ("drop", "degrade", "error"):
             return value
@@ -816,9 +733,9 @@ class BaseHttpProvider(BaseAdapter, ABC):
     def _target_endpoint(self) -> str:
         """Return the target upstream endpoint type for chat requests.
 
-        Adapters that talk to the OpenAI Responses API should override this
-        to 'responses'. The default 'chat_completions' is used by all Chat
-        Completions API providers (openai-compatible, openrouter, deepseek, etc.).
+        Adapters talking to the OpenAI Responses API override this with
+        'responses'; the default 'chat_completions' fits every Chat Completions
+        provider (openai-compatible, openrouter, deepseek, ...).
         """
         return "chat_completions"
 
@@ -827,16 +744,11 @@ class BaseHttpProvider(BaseAdapter, ABC):
         """Whether this adapter talks to the upstream's native Responses API.
 
         Derived from ``_target_endpoint`` so the endpoint stays the single source
-        of truth. Pipeline stages that must branch on native-Responses semantics
-        (e.g. whether a hosted ``tool_search`` is executed upstream or bridged)
-        read this public predicate instead of probing ``_target_endpoint``
-        themselves.
+        of truth. Stages that must branch on native-Responses semantics (e.g.
+        whether a hosted ``tool_search`` runs upstream or is bridged) read this
+        predicate instead of probing ``_target_endpoint``.
         """
         return self._target_endpoint() == "responses"
-
-    # ------------------------------------------------------------------
-    # Body merge & policy helpers
-    # ------------------------------------------------------------------
 
     def _merge_extra(self, body: dict[str, Any], extra: dict[str, Any] | None) -> dict[str, Any]:
         if not extra:
@@ -911,17 +823,15 @@ class BaseHttpProvider(BaseAdapter, ABC):
             # Proxy-internal translation markers (see INTERNAL_EXTRA_KEYS) ride
             # ``request.extra`` to the serializer that consumes them; they are
             # never provider fields, so drop them from the body and from the
-            # policy's view of extra. This chokepoint covers every endpoint,
-            # dialect and policy: "passthrough" would forward the marker
+            # policy's view of extra. "passthrough" would forward the marker
             # verbatim and "error" would reject a field the client never sent.
             body = {k: v for k, v in body.items() if k not in internal_keys}
             extra = {k: v for k, v in extra.items() if k not in internal_keys}
         if merge_extra:
             body = self._merge_extra(body, extra)
-        # Automatically exempt keys injected by parameter overrides so they
-        # are not silently stripped (or rejected) by unknown_fields_policy.
-        # getattr is deliberate: request is Any-typed here (chat/audio/image
-        # models), and non-chat models do not declare this field.
+        # Exempt keys injected by parameter overrides so they are not silently
+        # stripped (or rejected) by unknown_fields_policy. getattr is deliberate:
+        # request is Any-typed here and non-chat models do not declare the field.
         override_keys = getattr(request, "_override_injected_keys", None)
         if override_keys:
             exempt_keys = (exempt_keys or set()) | override_keys
@@ -934,7 +844,6 @@ class BaseHttpProvider(BaseAdapter, ABC):
         return self._error_translator.parse_error_response(status_code, error_body)
 
     async def _check_response_status(self, response) -> None:
-        """Check response status and raise ProviderError for error responses."""
         await self._transport.check_response_status(
             response, self.provider_name, self._parse_error_response
         )
@@ -980,9 +889,8 @@ class BaseHttpProvider(BaseAdapter, ABC):
     def _models_params(self) -> dict[str, Any]:
         """Extra query parameters for the model-list request.
 
-        Empty for the providers whose ``/models`` returns its whole catalog;
-        overridden where upstream filters by default (OpenRouter's
-        ``output_modalities`` defaults to ``text``).
+        Empty where ``/models`` returns the whole catalog; overridden where the
+        upstream filters by default (OpenRouter's ``output_modalities``).
         """
         return {}
 
@@ -1053,10 +961,10 @@ class BaseHttpProvider(BaseAdapter, ABC):
     ) -> str:
         """Resolve a provider endpoint URL, preferring an explicit override.
 
-        ``default_path`` is appended to the endpoint's base URL
-        (:meth:`_endpoint_base`). An ``endpoint_base_urls`` override wins and
-        is used as-is, which is how an endpoint reached on another host — or
-        outside the base URL's versioned prefix — is configured.
+        ``default_path`` is appended to :meth:`_endpoint_base`. An
+        ``endpoint_base_urls`` override wins and is used as-is, which is how an
+        endpoint on another host or outside the base URL's versioned prefix is
+        configured.
         """
         if self._endpoint_base_urls and endpoint_type in self._endpoint_base_urls:
             url = self._endpoint_base_urls[endpoint_type].rstrip("/")
@@ -1077,10 +985,9 @@ def _as_str_list(value: Any) -> list[str]:
 def _parse_model_pricing(raw: Any) -> ProviderModelPricing | None:
     """Build a ``ProviderModelPricing`` from an upstream pricing block.
 
-    Upstream sends USD amounts as strings (``"0.000003"``). A value that is not
-    a number at all is left null; sentinels such as ``"-1"`` (dynamic pricing
-    on some catalogs) are passed through, since only the catalog knows how to
-    read them.
+    Upstream sends USD amounts as strings (``"0.000003"``). A non-numeric value
+    is left null; sentinels such as ``"-1"`` (dynamic pricing) pass through,
+    since only the catalog knows how to read them.
     """
     from llm_proxy.models.provider import ProviderModelPricing
 

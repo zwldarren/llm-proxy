@@ -2,7 +2,7 @@
 
 The provider-facing :class:`AsyncSession` dispatches to one of two backends:
 httpx2 (default) or aiohttp, selected by ``HTTP_CLIENT_BACKEND``. See
-:mod:`llm_proxy.http.aiohttp_backend` for the faster implementation.
+:mod:`llm_proxy.http.aiohttp_backend`.
 """
 
 import asyncio
@@ -36,8 +36,8 @@ from llm_proxy.observability.logger import get_logger
 logger = get_logger(__name__)
 
 # Identify ourselves to upstreams instead of leaking the httpx default UA.
-# Request-level headers (e.g. a client fingerprint UA merged on the native
-# passthrough path) override this client-level default per httpx semantics.
+# Request-level headers (e.g. a client fingerprint UA) override this per httpx
+# semantics.
 try:
     _LLM_PROXY_VERSION = _distribution_version("llm-proxy")
 except Exception:
@@ -99,8 +99,8 @@ _BANNED_HOSTS: Final[frozenset[str]] = frozenset(
 def _is_banned_host(host: str) -> bool:
     """Check whether a URL host is banned from server-side fetching.
 
-    Bans include loopback/private/link-local IPs, test networks, common
-    cloud metadata endpoints, and the literal host ``localhost``.
+    Covers loopback/private/link-local IPs, test networks, cloud metadata hosts
+    and the literal host ``localhost``.
     """
     if not host:
         return True
@@ -113,22 +113,19 @@ def _is_banned_host(host: str) -> bool:
             if addr in network:
                 return True
     except ValueError:
-        # Not an IP address; hostname. We do not resolve DNS here, so hostnames
-        # that map to private IPs can only be blocked by an allowlist. For now,
-        # permit public hostnames and let the application's egress firewall
-        # enforce network-level restrictions.
+        # Not an IP address; we do not resolve DNS here, so a hostname that maps
+        # to a private IP can only be blocked by an allowlist. Public hostnames
+        # pass and the egress firewall enforces network-level restrictions.
         pass
 
     return False
 
 
 def validate_url_format(url: str, label: str = "URL") -> None:
-    """Validate that a URL has an allowed scheme, a host, and no credentials.
+    """Validate scheme, host and absence of credentials; no SSRF ban.
 
-    This is intentionally lighter than the full SSRF check used for
-    user-supplied download URLs. It is suitable for admin-controlled
-    outbound endpoints such as tracing provider base URLs, where private or
-    self-hosted hosts are valid.
+    Lighter than the full check, for admin-controlled outbound endpoints such as
+    tracing provider base URLs, where private or self-hosted hosts are valid.
     """
     if not url or not isinstance(url, str):
         raise ValidationError(message=f"Invalid {label}: empty or non-string value")
@@ -149,10 +146,7 @@ def validate_url_format(url: str, label: str = "URL") -> None:
 
 
 def _validate_url_common(url: str, label: str = "URL") -> tuple[str, str]:
-    """Common URL validation: parse, scheme, credentials, literal host ban.
-
-    Returns the normalized URL and the hostname for further checks.
-    """
+    """Parse, check scheme/credentials, and reject a literally banned host."""
     validate_url_format(url, label=label)
 
     parsed = urlparse(url)
@@ -166,12 +160,9 @@ def _validate_url_common(url: str, label: str = "URL") -> tuple[str, str]:
 def _is_banned_resolved_ip(host: str, *, fail_closed: bool = False) -> bool:
     """Resolve a hostname and check whether any resolved IP is banned.
 
-    This is synchronous DNS resolution intended for infrequent configuration
-    validation, not for the hot request path. Returns True if any A/AAAA record
-    falls into a banned network. When resolution fails, admin configuration
-    validation stays fail-open (DNS can be transiently unavailable), while
-    user-supplied download URLs pass ``fail_closed=True``: their fetch would
-    fail anyway, so allowing them only widens the SSRF window.
+    Synchronous DNS, so for configuration-time validation only. Resolution
+    failure stays fail-open for admin config (DNS can be transiently down) but
+    fails closed for user-supplied download URLs, whose fetch would fail anyway.
     """
     import socket
 
@@ -210,19 +201,11 @@ def validate_server_url(
 ) -> None:
     """Validate a server-side outbound URL before storing or fetching.
 
-    Rejects non-http(s) schemes, URLs containing credentials, literal banned
-    hosts/IPs, and (by default) hostnames that resolve to banned networks. This
-    prevents SSRF via base_url configurations such as cloud metadata endpoints or
-    private services. Hosts listed in ``HTTP_ALLOWED_HOSTS`` skip the ban checks
-    (scheme/credential rules still apply) so self-hosted providers on private
-    networks can be configured explicitly.
-
-    Args:
-        url: The URL to validate.
-        label: Human-readable label for error messages.
-        resolve_dns: If True, resolve the hostname and reject private/internal
-            resolved IPs. Disable only when DNS is unavailable or the URL is
-            already known to be safe.
+    Rejects non-http(s) schemes, URLs with credentials, literal banned hosts/IPs
+    and, by default, hostnames that resolve to banned networks: the SSRF guard
+    for ``base_url`` configuration. Hosts in ``HTTP_ALLOWED_HOSTS`` skip the ban
+    checks (scheme and credential rules still apply) so self-hosted providers on
+    private networks can be configured explicitly.
     """
     if isinstance(url, str):
         parsed_host = urlparse(url).hostname
@@ -325,9 +308,9 @@ class Response:
     async def iter_lines(self):
         """Yield response lines as bytes without the line terminator.
 
-        Lines are split on CR, LF and CRLF (the SSE rule) from the byte stream, so
-        the pending line can be length-checked: a stream that never sends a
-        newline would otherwise grow this buffer until the worker died.
+        Lines are split on CR, LF and CRLF (the SSE rule) from the byte stream,
+        and the pending tail is length-checked so a stream that never sends a
+        newline cannot grow it until the worker dies.
         """
         pending = b""
         async for chunk in self.aiter_bytes():
@@ -368,9 +351,9 @@ async def _on_redirect(response: httpx2.Response) -> None:
     """Validate redirect targets to prevent SSRF via Location headers.
 
     The target's hostname is resolved, not just pattern-matched: a redirect to a
-    public name that maps to a private address is the same SSRF as one to a
-    literal IP, and the OS resolver runs a moment later for the real connection.
-    ``getaddrinfo`` blocks, so it runs in a worker thread.
+    public name that maps to a private address is the same SSRF, and the OS
+    resolver runs again a moment later. ``getaddrinfo`` blocks, so it runs in a
+    worker thread.
     """
     if not response.has_redirect_location:
         return
@@ -380,9 +363,8 @@ async def _on_redirect(response: httpx2.Response) -> None:
     target = urljoin(str(response.request.url), location)
     await asyncio.to_thread(validate_server_url, target, label="redirect target", fail_closed=True)
     # The response hook runs before httpx2 builds the next request, so replacing
-    # the headers here changes what the redirect hop sends. httpx2's own rule
-    # only drops Authorization; providers also authenticate with x-api-key and
-    # x-goog-api-key, so the shared policy strips those too.
+    # the headers here changes what the redirect hop sends. httpx2 only drops
+    # Authorization; the shared policy also strips x-api-key and x-goog-api-key.
     response.request.headers = redirect_request_headers(
         response.request.headers, str(response.request.url), target
     )
@@ -444,8 +426,8 @@ class _HttpxSession:
                 resp = await ctx.__aenter__()
                 return Response(resp, context_manager=ctx, url=str(url))
             # A buffered read goes through the streaming API so the body can be
-            # measured while it arrives; httpx2's own buffering would already
-            # have the whole thing in memory before a cap could apply.
+            # measured while it arrives; httpx2's own buffering would hold it all
+            # in memory before a cap could apply.
             async with self._client.stream(method, url, timeout=timeout, **kwargs) as response:
                 content = await read_capped(response, max_response_bytes(), str(url))
                 status_code = response.status_code
@@ -485,11 +467,11 @@ class _HttpxSession:
 class AsyncSession:
     """Outbound HTTP session that dispatches to the configured backend.
 
-    ``HTTP_CLIENT_BACKEND`` selects the implementation: ``auto`` (default),
-    ``httpx2`` or ``aiohttp``. ``auto`` picks aiohttp unless an outbound proxy
-    is configured (see ``HTTPSettings.effective_client_backend``). Both expose
-    the same surface, and the aiohttp backend translates transport failures
-    into httpx2 exceptions so retry and error classification are unchanged.
+    ``HTTP_CLIENT_BACKEND`` selects ``auto`` (default), ``httpx2`` or
+    ``aiohttp``; ``auto`` picks aiohttp unless an outbound proxy is configured.
+    Both expose the same surface, and the aiohttp backend translates transport
+    failures into httpx2 exceptions so retry and error classification are
+    unchanged.
     """
 
     def __init__(
@@ -539,8 +521,6 @@ class AsyncSession:
 
 
 class HTTPClient:
-    """HTTP client with connection pool management."""
-
     def __init__(
         self,
         max_keepalive_connections: int | None = None,
@@ -595,7 +575,7 @@ class HTTPClient:
 
 
 class _ProviderClientSession:
-    """Internal wrapper that tracks health for a single provider's HTTP session."""
+    """Internal wrapper holding one provider's HTTP session."""
 
     def __init__(
         self,
@@ -698,8 +678,8 @@ async def _read_capped_body(response: Any, url: str, limit: int) -> bytes:
     """Read a response body, refusing to buffer more than ``limit`` bytes.
 
     A declared ``Content-Length`` over the limit fails before the body travels;
-    the streaming check catches a chunked response or a lying length header, so
-    a URL pointing at an arbitrarily large file cannot exhaust proxy memory.
+    the streaming check catches a chunked response or a lying length header, so a
+    huge file cannot exhaust proxy memory.
     """
     declared = response.headers.get("content-length")
     if declared is not None and declared.isdigit() and int(declared) > limit:
@@ -727,18 +707,12 @@ async def download_image_as_base64(
 ) -> tuple[str, str] | None:
     """Download a file from ``url`` and return it as a base64 data URL.
 
-    Each hop is validated before it is fetched to prevent server-side request
-    forgery (SSRF) via user-supplied image/file URLs — the URL itself, and every
-    redirect target with the same rules, since a redirect the client follows is
-    just as attacker-controlled as the URL that started it.
-
-    Redirects are followed here rather than by the HTTP client so that a
-    redirecting image host — an http→https upgrade, a CDN's signing hop, a link
-    shortener — is served like any other image instead of failing the request.
-
-    The body is read as a stream and capped at ``max_bytes`` (default:
-    ``HTTP_MAX_DOWNLOAD_BYTES``), so a URL pointing at a huge file costs a
-    rejected request instead of the proxy's memory.
+    Every hop is SSRF-validated before it is fetched, the URL itself and each
+    redirect target, since a followed redirect is as attacker-controlled as the
+    original URL. Redirects are followed here rather than by the HTTP client so a
+    redirecting image host (http→https upgrade, CDN signing hop, link shortener)
+    is served like any other image. The body is streamed and capped at
+    ``max_bytes`` (default ``HTTP_MAX_DOWNLOAD_BYTES``).
     """
     limit = max_download_bytes() if max_bytes is None else max_bytes
     response = None
@@ -782,7 +756,7 @@ async def download_image_as_base64(
     if ";" in content_type:
         content_type = content_type.split(";")[0].strip()
     if not content_type or "/" not in content_type:
-        # A redirected URL may point at a path with no extension; the URL that
+        # A redirected URL may point at a path with no extension, so the URL that
         # was finally fetched is the one whose name is meaningful.
         path = current.split("?")[0].split("#")[0]
         extension = path.rsplit(".", 1)[-1].lower() if "." in path else ""

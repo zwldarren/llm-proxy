@@ -1,10 +1,9 @@
 """Credential policy for redirect hops, shared by the two outbound backends.
 
-httpx2 follows redirects itself and strips ``Authorization`` on a cross-origin
-hop; aiohttp is driven hop by hop by :mod:`llm_proxy.http.aiohttp_backend`. The
-provider adapters authenticate with more than ``Authorization`` (Anthropic's
-``x-api-key``, Gemini's ``x-goog-api-key``), so the rule lives here and both
-backends apply the same one instead of inheriting httpx2's narrower default.
+httpx2 strips ``Authorization`` on a cross-origin hop; aiohttp is driven hop by
+hop. Provider adapters authenticate with more than ``Authorization``
+(Anthropic's ``x-api-key``, Gemini's ``x-goog-api-key``), so both backends apply
+this rule instead of inheriting httpx2's narrower default.
 """
 
 from typing import Any, Final
@@ -28,9 +27,8 @@ SENSITIVE_REDIRECT_HEADERS: Final = frozenset(
 def redirect_request_headers(headers: Any, source: str, target: str) -> Any:
     """Return the request headers a redirect hop may carry.
 
-    Credentials are kept for a same-origin hop and for an ``http`` -> ``https``
-    upgrade of the same host, mirroring httpx2's redirect rule; any other hop
-    drops the headers in :data:`SENSITIVE_REDIRECT_HEADERS`.
+    Credentials survive a same-origin hop and an ``http`` -> ``https`` upgrade
+    of the same host; any other hop drops :data:`SENSITIVE_REDIRECT_HEADERS`.
     """
     if not headers:
         return headers

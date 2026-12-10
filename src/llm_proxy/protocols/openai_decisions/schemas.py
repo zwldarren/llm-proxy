@@ -1,16 +1,11 @@
-"""Pydantic request schemas for the OpenAI Decisions protocol.
+"""Pydantic request schemas for the OpenAI Decisions API (``POST /v1/decisions``).
 
-The wire format is OpenAI's Decisions API (``POST /v1/decisions``, model
-``gpt-6-luna``): shared evidence — a string, or an ordered list of conversation
-items holding text, images, JSON, tool calls and their outputs — plus a list of
-typed questions. It is the second wire format for the evaluation primitives
-System One serves first (see :mod:`llm_proxy.protocols.systemone.schemas`).
-
-Only ``predicate``, ``choice`` and ``score`` questions are modelled; unknown
-question keys are allowed through so a future upstream field is not rejected
-client-side. Conversation items are validated by role and type, because the
-proxy forwards ``input`` verbatim to a native Decisions upstream and flattens it
-for a System One one — a shape neither can use is worth naming at the edge.
+Shared evidence — a string or an ordered list of conversation items holding
+text, images, JSON, tool calls and their outputs — plus typed ``predicate``,
+``choice`` and ``score`` questions. Unknown question keys pass through, but
+conversation items are validated by role and type: the proxy forwards ``input``
+verbatim to a native Decisions upstream and flattens it for a System One one, so
+a shape neither can use is named at the edge.
 """
 
 from collections import Counter
@@ -20,34 +15,28 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from llm_proxy.models.decisions_bridge import UNNAMED_KEY_PREFIX, choice_key
 
-#: Decisions choice values are typed: a string and a boolean with the same text
-#: are distinct options. The bridge keys System One's ``criteria`` map by
-#: string, so two options that collapse to the same key would lose one of them.
+#: Choice values are typed: a string and a boolean with the same text are distinct
+#: options, and the bridge keys System One's ``criteria`` by string, so two options
+#: collapsing to one key would lose one.
 ChoiceValue = str | bool
 
-#: Upstream-documented limits, mirrored here so an invalid request fails at the
-#: proxy with a 422 naming the offending question instead of at the upstream
-#: with a 400. This schema runs before a provider is selected, so it enforces
-#: the union across every upstream that can answer — a native Decisions
-#: endpoint, or a System One upstream reached through the bridge (Ollama
-#: accepts up to 26 score levels where TypeSafe and OpenRouter stop at 10). A
-#: request above a given upstream's own ceiling is still rejected there, with
-#: that upstream's error.
+#: Upstream limits, enforced here as a 422 naming the offending question. The schema
+#: runs before provider selection, so it uses the union across upstreams (Ollama allows
+#: 26 score levels where TypeSafe and OpenRouter stop at 10).
 MAX_QUESTIONS = 400
 MIN_CHOICE_OPTIONS = 2
 MAX_CHOICE_OPTIONS = 255
 MIN_SCORE_LEVELS = 2
 MAX_SCORE_LEVELS = 26
-#: OpenAI documents at most 128 image parts across one request. Question
-#: instructions draw on the same budget.
+#: At most 128 image parts per request; question instructions share the budget.
 MAX_IMAGE_PARTS = 128
 
 #: Conversation item types that carry no ``content``: tool calls and outputs.
 TOOL_ITEM_TYPES: frozenset[str] = frozenset(
     {"function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output"}
 )
-#: Required fields per tool item type. The output items carry ``output``, the
-#: call items the arguments or input the model produced.
+#: Required fields per tool item type: output items carry ``output``, call items
+#: the arguments or input the model produced.
 _TOOL_ITEM_FIELDS: frozendict[str, tuple[str, ...]] = frozendict(
     {
         "function_call": ("call_id", "name", "arguments"),
@@ -138,8 +127,8 @@ class DecisionInputImageSchema(BaseModel):
     @field_validator("image_url")
     @classmethod
     def _validate_image_url(cls, value: str) -> str:
-        # The endpoint fetches a public HTTP(S) URL and accepts an inline
-        # base64 data URL; a file id is not an input it supports at all.
+        # A public HTTP(S) URL or an inline base64 data URL; file ids are not
+        # accepted at all.
         if value.startswith(("http://", "https://")):
             return value
         if value.startswith("data:") and ";base64," in value:
@@ -190,12 +179,10 @@ DecisionOutputPart = Annotated[
 
 
 class DecisionQuestionSchema(BaseModel):
-    """A typed Decisions question.
+    """A typed question: ``predicate``, ``choice`` among options, or ``score`` on a rubric.
 
-    ``predicate`` asks whether a condition holds, ``choice`` picks one of the
-    supplied options, and ``score`` rates the evidence across an ordered
-    ``levels`` rubric. ``instructions`` may also be a list of content parts, so a
-    question can carry its own image next to text.
+    ``instructions`` may be a list of content parts, so a question can carry its
+    own image next to text.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -219,10 +206,8 @@ class DecisionQuestionSchema(BaseModel):
     @field_validator("name", mode="before")
     @classmethod
     def _validate_name(cls, value: Any) -> Any:
-        # The upstream takes an optional string: absent, or a string — never
-        # null. Explicit null would be rejected there as a type error, so name
-        # the mistake here instead (an omitted key keeps the field's None
-        # default and does not reach this validator).
+        # The upstream takes an optional string, never null; name the mistake
+        # here (an omitted key keeps the default and never reaches this validator).
         if value is None:
             raise ValueError("name must be a string or omitted, not null")
         return value
@@ -262,13 +247,10 @@ class DecisionQuestionSchema(BaseModel):
 
 
 class DecisionInputItemSchema(BaseModel):
-    """One conversation item: a message, or a tool call/output.
+    """One conversation item: a message with ``role``/``content``, or a tool call/output.
 
-    A message carries a ``role`` and ``content``; a tool item carries a ``type``,
-    a ``call_id`` and the fields that type requires. The two shapes are mutually
-    exclusive, and a message's content parts have to match its role — an
-    assistant message holds ``output_text``/``refusal`` parts, while a user
-    message holds text, image and JSON parts.
+    The two shapes are mutually exclusive, and a message's parts must match its
+    role (assistant: ``output_text``/``refusal``; user: text, image, JSON).
     """
 
     model_config = ConfigDict(extra="allow")
@@ -331,7 +313,6 @@ class DecisionInputItemSchema(BaseModel):
         return self
 
     def image_parts(self) -> int:
-        """Count the inline images this item carries."""
         return _count_images(self.content) + _count_images(self.output)
 
 
@@ -400,9 +381,8 @@ class DecisionsRequestSchema(BaseModel):
         names = [question.name for question in self.questions if question.name]
         reserved = sorted(name for name in names if name.startswith(UNNAMED_KEY_PREFIX))
         if reserved:
-            # A name under this prefix would collide with the synthetic key the
-            # bridge gives an unnamed question at that index, silently merging
-            # two questions into one answer — rejected at the edge instead.
+            # Such a name collides with the synthetic key the bridge gives an
+            # unnamed question at that index, merging two answers into one.
             raise ValueError(
                 f"question names starting with '{UNNAMED_KEY_PREFIX}' are reserved "
                 "for unnamed questions"

@@ -1,4 +1,4 @@
-"""FastAPI server for LLM Proxy"""
+"""CLI entry point for the LLM Proxy server."""
 
 import argparse
 import asyncio
@@ -23,13 +23,12 @@ load_dotenv()
 FRONTEND_DIR = Path(__file__).parent.parent.parent / "frontend"
 LOGGER = get_logger(__name__)
 
-# Bind address defaults; overridable via --host/--port CLI flags.
+# Bind address defaults; overridable via --host/--port.
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8080
 
 
 def ensure_frontend_deps() -> bool:
-    """Ensure frontend dependencies are installed."""
     if not FRONTEND_DIR.exists():
         LOGGER.warning("Frontend directory not found")
         return False
@@ -54,10 +53,8 @@ def ensure_frontend_deps() -> bool:
 def _proxy_header_kwargs() -> dict:
     """Trust X-Forwarded-* headers from the configured trusted proxies.
 
-    Keeps uvicorn's access log client IP consistent with the application's
-    own get_client_ip(): behind a reverse proxy (e.g. Traefik/Dokploy or
-    Cloudflare) the raw peer is the proxy, so without this the access log
-    shows the proxy IP (e.g. 10.0.1.10) instead of the real client.
+    Keeps uvicorn's access log client IP consistent with get_client_ip(): behind a
+    reverse proxy the raw peer is the proxy, not the client.
     """
     return {
         "proxy_headers": True,
@@ -66,7 +63,6 @@ def _proxy_header_kwargs() -> dict:
 
 
 def build_frontend() -> None:
-    """Build the frontend for production."""
     if not ensure_frontend_deps():
         sys.exit(1)
 
@@ -79,8 +75,6 @@ def build_frontend() -> None:
 
 
 async def main() -> None:
-    """Main entry point for the LLM Proxy server."""
-    # Parse command line arguments
     parser = argparse.ArgumentParser(description="LLM Proxy Server")
     parser.add_argument(
         "--config",
@@ -144,34 +138,28 @@ async def main() -> None:
     from llm_proxy.security.encryption import init_encryption
 
     await ensure_secrets()
-    # The fail-fast load below decrypts provider API keys. It runs in this
-    # launching process, before any worker's lifespan reaches
-    # init_encryption(), so the module must be initialized here as well.
+    # The fail-fast load below decrypts provider API keys, before any worker's
+    # lifespan reaches init_encryption(), so initialize the module here too.
     init_encryption(get_encryption_key())
 
     config_manager = DatabaseConfigManager()
-    # Load once to fail fast on invalid database configuration (providers,
-    # models, auth) before binding the port.
+    # Load once to fail fast on invalid database configuration before binding
+    # the port.
     await config_manager.load()
 
     await close_db()
 
     host = args.host or DEFAULT_HOST
     port = args.port or DEFAULT_PORT
-    # Single log-level channel: --log-level CLI flag overrides the LOG_LEVEL
-    # env var (LoggingSettings.level), which defaults to INFO.
+    # Single log-level channel: --log-level overrides LOG_LEVEL (config default INFO).
     log_level = args.log_level or get_settings().logging.level
 
-    # Propagate log level to the application's logging system.
-    # LLM_PROXY_LOG_LEVEL is an INTERNAL propagation mechanism, not a
-    # user-facing config entry: it must be set as an env var BEFORE
-    # uvicorn.run() so that worker processes (uvicorn --reload) inherit it —
-    # they import the app directly and never go through main().
+    # LLM_PROXY_LOG_LEVEL is internal propagation, not a user-facing config
+    # entry: it must be set before uvicorn.run() so that worker processes
+    # (uvicorn --reload) inherit it, since they never go through main().
     os.environ["LLM_PROXY_LOG_LEVEL"] = log_level
-    # Propagate the worker count so each worker process can size its database
-    # connection pool against the host total (see
-    # database/connection.py::_calculate_pool_size). Internal propagation,
-    # like LLM_PROXY_LOG_LEVEL — not a user-facing config entry.
+    # Same for the worker count, so each worker can size its database pool
+    # against the host total (see database/connection.py::_calculate_pool_size).
     workers = resolve_workers(args.workers, reload=args.reload)
     os.environ["LLM_PROXY_WORKER_COUNT"] = str(workers)
     from llm_proxy.observability.logger import get_logging_manager
@@ -180,8 +168,8 @@ async def main() -> None:
     if workers > 1 and not (
         get_settings().redis.enabled and get_settings().redis.rate_limit_enabled
     ):
-        # Per-worker windows/counters multiply with the worker count; Redis
-        # keeps them exact across processes.
+        # Per-worker windows/counters multiply with the worker count; Redis keeps
+        # them exact across processes.
         LOGGER.warning(
             f"Running {workers} uvicorn workers without Redis rate limiting: "
             "rate limits, account lockout and circuit-breaker state are per worker. "
@@ -204,7 +192,7 @@ async def main() -> None:
             port=port,
             log_level=log_level.lower(),
             reload=True,
-            # `__main__.py` sits in the package directory, so this is the same
+            # ``__main__.py`` sits in the package directory, so this is the same
             # tree the imported module's ``__file__`` reported.
             reload_dirs=[str(Path(__file__).parent)],
             timeout_keep_alive=timeout_keep_alive,
@@ -238,13 +226,9 @@ async def main() -> None:
 def main_wrapper() -> None:
     """Sync wrapper to run the async main function.
 
-    The loop factory is passed explicitly because ``uvicorn.run()``
-    (:mod:`uvicorn.main`) only installs it in the ``--reload``/``--workers``
-    branches; ``uvicorn.Server.run()`` does it via ``Config.get_loop_factory``,
-    but the single-worker branch below awaits ``Server.serve()`` inside our own
-    ``asyncio.run()``, where the loop already exists by the time uvicorn is
-    involved. Without this, uvloop would silently be ignored for the default
-    one-worker deployment.
+    The loop factory is passed explicitly because the single-worker branch awaits
+    ``Server.serve()`` inside our own ``asyncio.run()``, where uvicorn never
+    installs it; without this, uvloop would be silently ignored.
     """
     asyncio.run(main(), loop_factory=_loop_factory())
 
@@ -259,7 +243,6 @@ def _loop_factory() -> Callable[[], asyncio.AbstractEventLoop] | None:
 
 
 def main_wrapper_dev() -> None:
-    """Development wrapper with live frontend HMR."""
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--port", type=int, default=9911)
     parser.add_argument("--host", type=str, default="localhost")

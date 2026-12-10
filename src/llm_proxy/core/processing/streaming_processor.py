@@ -1,4 +1,4 @@
-"""Streaming request processor with provider fallback support."""
+"""Streaming request processing: chat-completion SSE with provider fallback."""
 
 import asyncio
 import inspect
@@ -61,10 +61,8 @@ from llm_proxy.streaming.handler import StreamingHandler
 
 logger = get_logger(__name__)
 
-#: Prefix of the stream ids the proxy mints for itself, per client protocol. An
-#: Anthropic client expects ``msg_…`` (Claude Code and the SDK's own tooling key
-#: on the prefix), an OpenAI client ``chatcmpl-…``. The proxy never rewrites an
-#: upstream's own response id; this only names the id it generates.
+#: Stream-id prefixes the proxy mints for itself, per client protocol. An
+#: Anthropic client keys on ``msg_``; upstream ids are never rewritten.
 _STREAM_ID_PREFIX: frozendict[str, str] = frozendict({"anthropic": "msg_"})
 _DEFAULT_STREAM_ID_PREFIX = "chatcmpl-"
 
@@ -77,23 +75,16 @@ def stream_response_id(protocol_name: str | None) -> str:
 
 @lru_cache(maxsize=64)
 def _transformer_init_params(transformer_cls: type[Any]) -> frozenset[str]:
-    """Constructor parameters of a streaming transformer class.
+    """Constructor parameters of a streaming transformer class, cached.
 
-    ``inspect.signature`` walks annotations and defaults on every call, which
-    is measurable at saturation; transformer classes are fixed after import.
+    ``inspect.signature`` is measurable at saturation and transformer classes
+    are fixed after import.
     """
     return frozenset(inspect.signature(transformer_cls.__init__).parameters)
 
 
-# ------------------------------------------------------------------
-# Stream usage trackers (image/transcription billing) live in
-# ``llm_proxy.billing`` as public modules; the processor only wires them
-# into the generic stream loop.
-# ------------------------------------------------------------------
-
-
 class StreamingProcessor:
-    """Process streaming chat completion requests with provider fallback support."""
+    """Owns the chat-completion SSE attempt loop and the generic stream paths."""
 
     def __init__(
         self,
@@ -108,8 +99,7 @@ class StreamingProcessor:
         self.streaming_handler = streaming_handler
         self._error_handler = error_handler
         # Precomputed once: streaming-path errors must be shaped for the
-        # protocol the client speaks (Anthropic Messages clients get the
-        # Anthropic error envelope, not the OpenAI default).
+        # protocol the client speaks, not the OpenAI default.
         self._error_protocol = protocol_for_name(protocol_endpoint.name)
         self._param_override_service = param_override_service
         self._chunk_parser = chunk_parser or OpenAIStreamChunkParser()
@@ -128,24 +118,11 @@ class StreamingProcessor:
         event_context: EventContext | None = None,
         exit_stack: AsyncExitStack | None = None,
     ) -> Response:
-        """Process a streaming chat completion request with provider fallback support.
+        """Process a streaming chat completion request with provider fallback.
 
-        This method handles streaming requests with automatic fallback to other providers
-        when the current provider fails during stream initialization or returns empty
-        responses. Once streaming starts (first chunk received), we commit to that
-        provider since streaming is stateful and cannot be safely retried mid-stream.
-
-        Args:
-            streaming_marker: The streaming response marker with request and adapter
-            raw_request_data: Raw request data dict for parameter overrides
-            req: The FastAPI request
-            context: Request context containing orchestrator and dependencies
-            trace_id: The trace ID for request tracking and cleanup
-            event_context: Optional EventContext for unified data capture
-            exit_stack: AsyncExitStack managing adapter lifecycle
-
-        Returns:
-            StreamingResponse with appropriate headers
+        Fallback is available during initialization and until the first chunk
+        arrives; after that the proxy is committed to the provider, because
+        streaming is stateful and cannot be retried mid-stream.
         """
         unified_request = streaming_marker.request
         current_adapter = streaming_marker.adapter
@@ -166,9 +143,8 @@ class StreamingProcessor:
         _exit_stack = exit_stack or AsyncExitStack()
         protocol_name = context.protocol_name
         response_id = stream_response_id(protocol_name)
-        # The client-visible model name echoed in stream chunks: the
-        # client-requested alias (event_context.model, set by
-        # ProviderSelectionStage), never the resolved provider model name.
+        # The client-visible model echoed in stream chunks: the client-requested
+        # alias, never the resolved provider model name.
         model = (
             event_context.model if event_context and event_context.model else unified_request.model
         )
@@ -191,26 +167,20 @@ class StreamingProcessor:
                         f"Protocol {self.protocol_endpoint.name} does not support streaming"
                     )
 
-                # Read the interception flag fresh on every attempt: provider
-                # fallback re-runs WebSearchStage, which recomputes it per
-                # provider (native_web_search).
+                # Re-read on every attempt: provider fallback re-runs
+                # WebSearchStage, which recomputes the flag per provider.
                 proxy_web_search_active = context.proxy_web_search_active
 
                 stream_plan = plan_conversion(current_adapter, unified_request)
-                # Server-side web search interception needs the streaming
-                # transformer to observe every chunk (tool-call interception
-                # plus the accumulated output continuations are built from),
-                # so it pins the attempt to the converted path even when the
-                # plan allows native passthrough.
+                # Server-side web-search interception needs the transformer to see
+                # every chunk, so it pins the attempt to the converted path even
+                # when the plan allows native passthrough.
                 native = (
                     stream_plan.stream_mode == ConversionTier.NATIVE_PASSTHROUGH
                     and not proxy_web_search_active
                 )
-                # Stamp the response-side tier for observability: streaming
-                # responses never pass through _parse_response /
-                # _build_passthrough_response (the non-stream chokepoints),
-                # so mirror_conversion_tier below reads the stream mode
-                # instead. Re-stamped per attempt like conversion_tier.
+                # Streaming responses miss the non-stream chokepoints, so
+                # mirror_conversion_tier reads the tier stamped here.
                 unified_request.response_tier = (
                     stream_plan.stream_mode if native else ConversionTier.FULL_CONVERSION
                 )
@@ -227,17 +197,15 @@ class StreamingProcessor:
                 if include_obfuscation is not None and "include_obfuscation" in init_params:
                     transformer_kwargs["include_obfuscation"] = include_obfuscation
 
-                # Pass web_search interceptor presence so the streaming transformer
-                # knows whether to intercept (server-side) or emit to client.
+                # Tells the transformer to intercept server-side or emit to the client.
                 if "intercept_web_search" in init_params:
                     transformer_kwargs["intercept_web_search"] = proxy_web_search_active
 
                 # The Anthropic wire reports the prompt count in its FIRST event
-                # (``message_start.usage``), which the converted tier emits before
-                # the upstream has told us its own count. Ask the protocol for its
-                # estimate — never on the native tier, where the transformer does
-                # not render the wire and the count would be paid for nothing. The
-                # estimate is a tokenizer pass, so it runs off the event loop.
+                # (``message_start.usage``), before the upstream count is known, so
+                # the converted tier emits an estimate. Never on the native tier,
+                # where the tokenizer pass would be paid for nothing; it runs off
+                # the event loop.
                 estimator = self.protocol_endpoint.estimate_input_tokens
                 if estimator is not None and not native and "estimated_input_tokens" in init_params:
                     transformer_kwargs["estimated_input_tokens"] = await asyncio.to_thread(
@@ -253,23 +221,17 @@ class StreamingProcessor:
                             unified_request, cancel_token=stream_cancel_token
                         )
                         if protocol_name == "openai":
-                            # Prefetch the leading blocks (the role block and
-                            # the first content block) so upstream failures —
-                            # HTTP errors raised when the generator starts,
-                            # context-length/retryable finish reasons, empty
-                            # streams including 200-with-error-payload bodies
-                            # that never yield meaningful content — still
-                            # trigger the provider-fallback handlers below,
-                            # before any byte reaches the client. Only the
-                            # leading blocks are parsed; the rest of the
-                            # stream flows through verbatim.
+                            # Prefetch the leading blocks so upstream failures (HTTP
+                            # errors on generator start, retryable finish reasons,
+                            # empty or error-payload streams) still trigger the
+                            # fallback handlers before any byte reaches the client.
+                            # The rest of the stream flows through verbatim.
                             prefetch = await prefetch_stream(
                                 stream, decoder=NATIVE_BLOCKS, policy=self._prefetch_policy
                             )
                         else:
-                            # Anthropic/Responses native tiers keep their
-                            # established semantics: no pre-response prefetch
-                            # (their failures are framed in-band).
+                            # Anthropic/Responses native tiers frame failures in-band
+                            # and do not prefetch.
                             prefetch = PrefetchResult.without_prefetch()
                     else:
                         stream = await current_adapter.stream_chat_completion(
@@ -371,8 +333,7 @@ class StreamingProcessor:
                     should_clean_exit_stack = False
 
                     # Mirror the serving attempt's conversion tier into the
-                    # EventContext for logs/audit (stamped when the adapter
-                    # built the outbound body just above).
+                    # EventContext for logs and audit.
                     mirror_conversion_tier(
                         unified_request,
                         event_context,
@@ -380,9 +341,8 @@ class StreamingProcessor:
                         stream=True,
                     )
 
-                    # At this point the first chunks just arrived, so the
-                    # elapsed time ≈ TTFT — feed it to the latency stats store
-                    # in the TTFT bucket, never mixed with total durations.
+                    # The first chunks just arrived, so elapsed time is TTFT:
+                    # feed the TTFT bucket, never the total-duration one.
                     context.orchestrator.record_last_success(
                         event_context.ttft_ms if event_context is not None else None,
                         kind=KIND_TTFT,
@@ -484,9 +444,8 @@ class StreamingProcessor:
                 cast(InternalImageRequest, unified_request)
             )
 
-        # Parse provider SSE chunks to capture actual image counts and token usage
-        # during streaming. The request-side n-based fallback is set first and the
-        # tracker overwrites with actual counts as completed events arrive.
+        # Parse provider SSE chunks to capture actual image counts and token usage;
+        # the n-based fallback is set first, the tracker overwrites it.
         tracker = ImageStreamUsageTracker()
         ctx = context.event_context
         n_fallback = getattr(unified_request, "n", 1) or 1
@@ -556,7 +515,6 @@ class StreamingProcessor:
         async def stream_coro():
             return await adapter.stream_transcription(unified_request)
 
-        # Parse provider SSE chunks for usage data (tokens / duration).
         tracker = TranscriptionStreamUsageTracker()
         ctx = context.event_context
 
@@ -650,12 +608,9 @@ class StreamingProcessor:
     ) -> Response:
         _should_intercept_web_search = proxy_web_search_active
 
-        # Streaming-side of the CDN keepalive: while the upstream stream
-        # falls silent (model thinking, slow provider), emit SSE comment
-        # frames so the CDN's time budget does not expire mid-stream.
-        # Comments are ignored by SSE parsers by definition, so this is safe
-        # for every protocol and not gated on the non-streaming keepalive
-        # toggle. Interval follows the same operator-facing knob.
+        # CDN keepalive on the streaming side: while the upstream is silent, emit
+        # SSE comment frames. Parsers ignore comments by definition, so this is
+        # safe for every protocol and not gated on the non-streaming toggle.
         heartbeat_interval = DEFAULT_HEARTBEAT_INTERVAL_SECONDS
         if config_manager is not None:
             try:
@@ -702,9 +657,8 @@ class StreamingProcessor:
 
         response = self.streaming_handler.create_response(lifecycle.events())
 
-        # Forward upstream response headers captured by the adapter when the
-        # stream started (x-request-id, openai-version, rate-limit headers).
-        # setdefault so the proxy's own headers (Cache-Control, ...) win.
+        # Forward headers the adapter captured at stream start (x-request-id,
+        # rate-limit headers); setdefault lets the proxy's own headers win.
         upstream_headers = current_adapter.pop_stream_response_headers()
         if upstream_headers:
             for key, value in upstream_headers.items():

@@ -1,12 +1,8 @@
 """Usage sink: the observation projected into a ``usage_records`` row.
 
 Usage is accounting, not a log: it is written for every billable request,
-independently of body sampling and of whether the request log was kept. That is
-exactly what a sink policy says — ``SinkPolicy(record=True, content="none",
-sample_record=1.0)`` — so the rule lives in one declaration instead of a guard in
-the writer.
-
-See ADR-0044.
+independently of body sampling and of whether the request log was kept. That rule
+is one ``SinkPolicy`` declaration rather than a guard in the writer (ADR-0044).
 """
 
 from collections.abc import Callable
@@ -34,7 +30,6 @@ class DatabaseUsageSink:
         )
 
     def build_record(self, observation: RequestObservation) -> UsageRecordCreate:
-        """Project the observation into the store's usage-row shape."""
         content = observation.content
         return build_usage_record(
             timestamp=observation.core.started_at,
@@ -67,7 +62,7 @@ class DatabaseUsageSink:
         self._dispatch(self.build_record(observation))
 
     async def flush(self) -> None:
-        """Nothing to flush: the usage store's background writer owns buffering."""
+        """Nothing to flush: the store's background writer owns buffering."""
 
     async def close(self) -> None:
         """Nothing to close: the writer is process-lifetime (see the service)."""

@@ -1,31 +1,18 @@
 """Batch capability mixin.
 
-Batch is the one capability whose *client* surface is not the request/response
-pipeline: a job outlives the request that created it, and status is pulled from
-the upstream rather than produced by a call. So the seam is deliberately narrow
-and state-free — submit, fetch, fetch results, cancel — and every method returns
-the proxy-normalized types from :mod:`llm_proxy.batch.types`. An adapter owns
-its own dialect and nothing else: upload format, status names, result shapes. The
-batch service (``llm_proxy.batch.service``) owns persistence, translation of
-client lines, and the OpenAI wire objects.
+Batch is the one capability whose client surface is not the request/response
+pipeline: a job outlives the request that created it and status is pulled from the
+upstream. The seam is narrow and state-free (submit, fetch, fetch results, cancel)
+and every method returns the proxy-normalized types from
+:mod:`llm_proxy.batch.types`; ``llm_proxy.batch.service`` owns persistence, client
+line translation and the OpenAI wire objects, and an adapter owns its dialect only.
+Adapters including the mixin declare ``SUPPORTS_BATCH = True``.
 
-Adapters that include this mixin declare ``SUPPORTS_BATCH = True`` in their
-concrete mixin (``providers/openai/batch.py`` etc.); providers with no batch API
-simply do not include it and are refused by name at batch creation.
-
-Two sides of the seam:
-
-- ``BATCH_FORWARDS_CHAT_BODY = True`` — the upstream's batch entry *is* an
-  OpenAI chat-completions body, so the client's line reaches the adapter
-  verbatim (only ``model`` rewritten) and results come back already in the
-  output-file shape.
-- ``BATCH_FORWARDS_CHAT_BODY = False`` — the line is parsed into an
-  ``InternalRequest`` and the adapter builds the provider body through
-  ``build_batch_request``; results are parsed back with ``parse_batch_result``.
-
-URL shapes differ only in their paths, so the path fragments are class
-attributes here and the dialect modules set them; the helpers below resolve them
-against the provider base URL (including ``endpoint_base_urls`` overrides).
+Two sides of the seam: ``BATCH_FORWARDS_CHAT_BODY = True`` means the upstream's batch
+entry *is* an OpenAI chat-completions body, so the client's line reaches the adapter
+verbatim (only ``model`` rewritten); ``False`` means the line is parsed into an
+``InternalRequest`` and rebuilt via ``build_batch_request``. URL shapes differ only in
+paths, which the dialect modules set as class attributes.
 """
 
 from typing import Any, ClassVar
@@ -56,9 +43,9 @@ def request_counts(raw: Any) -> dict[str, int]:
 class BatchCapabilityMixin:
     """Mixin for provider adapters that can run a batch.
 
-    Implementations live next to their adapters (``providers/*/batch.py``) so
-    each dialect's wire quirks stay in one file; this class fixes the contract,
-    the URL shape and the shared HTTP helpers all three use.
+    Implementations live next to their adapters (``providers/*/batch.py``) so each
+    dialect's wire quirks stay in one file; this class fixes the contract, the URL
+    shape and the shared HTTP helpers.
     """
 
     #: Whether this adapter can run a batch at all. Concrete mixins set it.
@@ -96,8 +83,8 @@ class BatchCapabilityMixin:
     ) -> list[BatchResultItem] | None:
         """Read the finished results, or ``None`` when the upstream has none.
 
-        The default is right for upstreams that return results with the status
-        (OpenRouter, Gemini); OpenAI overrides it to download result files.
+        Right for upstreams that return results with the status (OpenRouter, Gemini);
+        OpenAI overrides it to download result files.
         """
         return snapshot.results
 
@@ -108,8 +95,8 @@ class BatchCapabilityMixin:
     def build_batch_request(self: BatchSelf, request: Any) -> dict[str, Any]:
         """Build one provider request body from a parsed ``InternalRequest``.
 
-        Only used on the translating side of the seam (``BATCH_FORWARDS_CHAT_BODY
-        = False``); the verbatim side never calls it.
+        Only used on the translating side of the seam
+        (``BATCH_FORWARDS_CHAT_BODY = False``).
         """
         return self._get_serializer().build_provider_request(request)
 
@@ -120,8 +107,6 @@ class BatchCapabilityMixin:
         chat-completion bodies.
         """
         return self._get_serializer().parse_provider_response(payload, model=model)
-
-    # ── URLs ──────────────────────────────────────────────────────────────
 
     def _files_url(self: BatchSelf, suffix: str = "") -> str:
         return self._resolve_endpoint_url("files", self.FILES_ENDPOINT) + suffix
@@ -137,15 +122,13 @@ class BatchCapabilityMixin:
     def _upload_headers(self: BatchSelf) -> dict[str, str]:
         """Headers for a multipart upload.
 
-        The shared header builder sets ``Content-Type: application/json``, which
-        would make the upstream parse the multipart body as JSON; the client sets
-        the boundary-bearing content type itself when ``files=`` is passed.
+        The shared header builder sets ``Content-Type: application/json``, which would
+        make the upstream parse the multipart body as JSON; the client sets the
+        boundary-bearing content type itself when ``files=`` is passed.
         """
         headers = self._build_headers()
         headers.pop("Content-Type", None)
         return headers
-
-    # ── Shared HTTP helpers ───────────────────────────────────────────────
 
     async def _batch_request(
         self: BatchSelf,

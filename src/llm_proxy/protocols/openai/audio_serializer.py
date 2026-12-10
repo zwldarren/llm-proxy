@@ -1,8 +1,4 @@
-"""OpenAI Audio protocol serializer.
-
-Converts between OpenAI Audio wire format and InternalSpeechRequest/
-InternalTranscriptionRequest/InternalTranslationRequest models.
-"""
+"""OpenAI Audio wire format ↔ InternalSpeech/Transcription/Translation models."""
 
 from typing import Any, cast
 
@@ -19,27 +15,22 @@ from llm_proxy.protocols.serializer_base import ProtocolSerializer
 
 
 class BaseOpenAIAudioSerializer(ProtocolSerializer):
-    """Shared logic for OpenAI Audio protocol serializers."""
+    """Shared dispatch for the speech, transcription and translation serializers."""
 
     @property
     def protocol_name(self) -> str:
         return "audio"
 
     def parse_request(self, data: dict[str, Any]) -> Any:
-        """Dispatch to the appropriate parse method based on request fields.
-
-        Speech requests have 'input' and 'voice' fields.
-        Transcription/translation requests may include 'file' and 'filename'.
-        """
+        """Dispatch on request shape: speech has ``input``+``voice``, the rest carry file bytes."""
         if "input" in data and "voice" in data:
             return self.parse_speech_request(data)
 
-        # For transcription/translation, check if file bytes are present
-        # (from wrapper's model_dump during fallback reparse)
+        # File bytes only arrive here from the fallback reparse, which passes
+        # the wrapper's model_dump.
         file = data.get("file")
         filename = data.get("filename", "audio.mp3")
         if file is not None and isinstance(file, (bytes, bytearray)):
-            # Determine which type based on context clues
             if "timestamp_granularities" in data or "language" in data or "include" in data:
                 return self.parse_transcription_request(data, file, filename)
             return self.parse_translation_request(data, file, filename)
@@ -51,12 +42,7 @@ class BaseOpenAIAudioSerializer(ProtocolSerializer):
         raise NotImplementedError(msg)
 
     def format_response(self, response: object, context=None) -> dict[str, Any]:
-        """Format audio response by dispatching to the appropriate method.
-
-        Determines the response type and delegates to the specific
-        format method (format_speech_response, format_transcription_response,
-        or format_translation_response).
-        """
+        """Dispatch on response type; text-shaped transcription output becomes ``{"text": ...}``."""
         from llm_proxy.models import (
             InternalSpeechResponse,
             InternalTranscriptionResponse,
@@ -82,7 +68,6 @@ class BaseOpenAIAudioSerializer(ProtocolSerializer):
         return {"error": "Invalid response type"}
 
     def parse_speech_request(self, data: dict[str, Any]) -> InternalSpeechRequest:
-        """Parse speech request from wire format dict."""
         return InternalSpeechRequest(
             model=data["model"],
             input=data["input"],
@@ -110,7 +95,6 @@ class BaseOpenAIAudioSerializer(ProtocolSerializer):
         )
 
     def format_speech_response(self, response: InternalSpeechResponse) -> dict[str, Any]:
-        """Format speech response to wire format dict."""
         return {
             "content": response.content,
             "content_type": response.content_type,
@@ -118,11 +102,7 @@ class BaseOpenAIAudioSerializer(ProtocolSerializer):
 
     @staticmethod
     def _build_audio_usage(usage) -> dict[str, Any]:
-        """Build the OpenAI Audio usage dict from a Usage object.
-
-        Preserves token counts, input token details, and duration-based billing
-        metadata (``audio_duration_seconds`` / ``type``) for STT responses.
-        """
+        """Build the OpenAI Audio usage dict, including duration-based STT billing fields."""
         result: dict[str, Any] = {
             "input_tokens": usage.input_tokens,
             "output_tokens": usage.output_tokens,
@@ -164,8 +144,8 @@ class BaseOpenAIAudioSerializer(ProtocolSerializer):
                 value = getattr(ctd, key, None) if ctd is not None else None
                 if value is not None:
                     details[key] = value
-            # Thinking tokens are the canonical flat field on the record; the client
-            # reads them under the Realtime dialect's own key (ADR-0025).
+            # Thinking tokens are canonical on the record; clients read them under
+            # the Realtime dialect's own key (ADR-0025).
             if usage.reasoning_tokens is not None:
                 details["reasoning_tokens"] = usage.reasoning_tokens
             if details:
@@ -179,7 +159,6 @@ class BaseOpenAIAudioSerializer(ProtocolSerializer):
         file: bytes,
         filename: str,
     ) -> InternalTranscriptionRequest:
-        """Parse transcription request from wire format dict and file."""
         return InternalTranscriptionRequest(
             model=data["model"],
             file=file,
@@ -214,10 +193,7 @@ class BaseOpenAIAudioSerializer(ProtocolSerializer):
         response: InternalTranscriptionResponse,
         format_type: str = "json",
     ) -> dict[str, Any] | str:
-        """Format transcription response to wire format.
-
-        Supports json, verbose_json, text, srt, vtt, and diarized_json formats.
-        """
+        """Format for json, verbose_json, text, srt, vtt or diarized_json output."""
         if format_type == "text":
             return response.text
 
@@ -256,7 +232,6 @@ class BaseOpenAIAudioSerializer(ProtocolSerializer):
         file: bytes,
         filename: str,
     ) -> InternalTranslationRequest:
-        """Parse translation request from wire format dict and file."""
         return InternalTranslationRequest(
             model=data["model"],
             file=file,
@@ -276,10 +251,7 @@ class BaseOpenAIAudioSerializer(ProtocolSerializer):
         response: InternalTranslationResponse,
         format_type: str = "json",
     ) -> dict[str, Any] | str:
-        """Format translation response to wire format.
-
-        Supports json, verbose_json, text, srt, and vtt formats.
-        """
+        """Format for json, verbose_json, text, srt or vtt output."""
         if format_type == "text":
             return response.text
 
@@ -305,7 +277,7 @@ class BaseOpenAIAudioSerializer(ProtocolSerializer):
 @register_protocol_serializer("transcription")
 @register_protocol_serializer("translation")
 class OpenAIAudioSerializer(BaseOpenAIAudioSerializer):
-    """Protocol serializer for OpenAI Audio endpoints."""
+    """Registered for the speech, transcription and translation endpoints."""
 
 
 __all__ = ["OpenAIAudioSerializer"]

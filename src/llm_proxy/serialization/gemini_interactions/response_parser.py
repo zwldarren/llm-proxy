@@ -1,21 +1,11 @@
 """Response parser for the Gemini Interactions API serializer.
 
-Parses an Interaction resource (``steps[]`` timeline) into
-``InternalResponse``:
-
-- ``model_output`` steps → text (with inline annotations), image, audio,
-  video blocks. Generated ``document`` items have no internal block and are
-  dropped (the whole proxy has no output-side document block).
-- ``thought`` steps → ThinkingBlock (summary text + signature).
-- ``function_call`` steps → ToolUseBlock; the built-in tool steps that
-  preceded it ride its ``extra`` for stateless replay.
-- ``google_search_call`` steps → counted as web search requests (billed per
-  search).
-
-Finish reasons derive from ``interaction.status``: completed→stop,
-requires_action→tool_calls, incomplete/budget_exceeded→length,
-requires_continuation→length (the proxy does not chain Long Decode hops);
-failed/cancelled raise a ProviderError (error propagation).
+Parses an Interaction resource (``steps[]``) into ``InternalResponse``:
+``model_output`` items become text/image/audio/video blocks, ``thought`` steps
+ThinkingBlocks, ``function_call`` steps ToolUseBlocks that carry the built-in
+steps preceding them in ``extra``, and ``google_search_call`` steps web-search
+counts. Generated ``document`` items have no internal block and are dropped.
+Finish reasons derive from ``interaction.status``; failures raise ``ProviderError``.
 """
 
 import logging
@@ -57,7 +47,6 @@ logger = logging.getLogger(__name__)
 
 
 def _item_annotations_to_openai(item: dict[str, Any], text: str) -> list[dict[str, Any]] | None:
-    """Convert inline content annotations to OpenAI-style annotation dicts."""
     raw_annotations = item.get("annotations") or []
     if not raw_annotations:
         return None
@@ -65,15 +54,11 @@ def _item_annotations_to_openai(item: dict[str, Any], text: str) -> list[dict[st
 
 
 class GeminiInteractionsResponseParserMixin:
-    """Parse Interactions API responses into InternalResponse."""
-
     def parse_provider_response(
         self, response: dict[str, Any], model: str | None = None, **kwargs: Any
     ) -> InternalResponse:
         status = response.get("status")
         if status in FAILED_STATUSES:
-            # The Interaction resource carries failure details in ``error``
-            # (singular, per the SDK docs); ``errors`` is a defensive fallback.
             message = interaction_error_message(response)
             raise ProviderError(
                 message=message or f"Gemini interaction ended with status={status!r}",
@@ -85,17 +70,14 @@ class GeminiInteractionsResponseParserMixin:
 
         output: list[ContentBlock] = []
         web_search_requests = 0
-        # Built-in tool steps that precede the next function_call. The docs
-        # require stateless clients to replay them verbatim for tool context
-        # circulation, so they ride the call's ``extra`` and the adapter caches
-        # them for the next turn.
+        # Built-in tool steps that precede the next function_call: stateless
+        # replay needs them verbatim, so they ride the call's ``extra`` and the
+        # adapter caches them for the next turn.
         builtin_steps: list[dict[str, Any]] = []
-        # The Interactions API requires the thought signature to be replayed
-        # with a function_call step in stateless multi-turn tool conversations
-        # (the live API rejects function_call steps without it). The signature
-        # lives on the preceding ``thought`` step, so track the most recent one
-        # and attach it to subsequent function_call steps; the adapter caches it
-        # keyed by tool call id and re-attaches on the next request.
+        # The API rejects a function_call step without a thought signature, and
+        # the signature lives on the preceding ``thought`` step: track the latest
+        # and attach it to the calls that follow. The adapter caches it by tool
+        # call id for the next request.
         last_thought_signature: str | None = None
 
         for step in response.get("steps", []) or []:
@@ -203,7 +185,6 @@ class GeminiInteractionsResponseParserMixin:
 
     @staticmethod
     def _content_item_to_block(item: dict[str, Any]) -> ContentBlock | None:
-        """Convert a Content item into an internal ContentBlock."""
         if not isinstance(item, dict):
             return None
         item_type = item.get("type")

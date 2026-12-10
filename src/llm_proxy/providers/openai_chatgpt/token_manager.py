@@ -53,8 +53,8 @@ class OpenAIChatGPTOAuthManager:
 
         The refresh lock has to reach the request path, where the adapter calls
         :meth:`get_access_token` without request services at hand; without a
-        client here, expiry-driven refreshes on the hot path are serialized only
-        per process and every worker can race the same rotation.
+        client here, expiry-driven refreshes are serialized only per process and
+        every worker can race the same rotation.
         """
         self._redis_client = redis_client
 
@@ -166,8 +166,8 @@ class OpenAIChatGPTOAuthManager:
                     )
 
                 # The values this attempt decides on. The poll below commits (to
-                # open a fresh transaction) which expires the ORM instance, so
-                # read them once as plain strings while they are still loaded.
+                # open a fresh transaction) which expires the ORM instance, so read
+                # them once as plain strings while they are still loaded.
                 baseline_token = cred.access_token
                 baseline_scope = cred.scope
                 refresh_token_value = cred.refresh_token
@@ -176,7 +176,7 @@ class OpenAIChatGPTOAuthManager:
                 provider_id_value = cred.provider_id
 
                 # Coordinate across peer workers when Redis is enabled so rotated
-                # refresh tokens do not race each other.
+                # refresh tokens do not race.
                 redis_lock_key = f"{_REDIS_REFRESH_LOCK_PREFIX}{provider_name}"
                 redis_lock_token: str | None = None
                 if redis_client is not None:
@@ -188,12 +188,12 @@ class OpenAIChatGPTOAuthManager:
                         ex=_REDIS_REFRESH_LOCK_TTL_SECONDS,
                     )
                     if not acquired:
-                        # Another worker is refreshing; wait briefly and re-read
-                        # the row it is about to commit.
+                        # Another worker is refreshing; wait briefly and re-read the
+                        # row it is about to commit.
                         for _ in range(10):
                             await asyncio.sleep(0.15)
-                            # Close the read transaction so the next SELECT opens
-                            # a fresh one and can see the peer's commit.
+                            # Commit so the next SELECT opens a fresh transaction
+                            # and can see the peer's commit.
                             await session.commit()
                             refreshed_row = await repo.get_by_provider_name(
                                 provider_name, decrypt=True
@@ -212,8 +212,8 @@ class OpenAIChatGPTOAuthManager:
                                     )
                                     return refreshed_row.access_token
                         # Nobody committed a usable token in time. Re-read once so
-                        # the attempt below uses the newest refresh token rather
-                        # than one a peer may already have consumed.
+                        # the attempt uses the newest refresh token, not one a peer
+                        # may already have consumed.
                         latest = await repo.get_by_provider_name(provider_name, decrypt=True)
                         if latest is not None and latest.refresh_token:
                             refresh_token_value = latest.refresh_token
@@ -235,9 +235,9 @@ class OpenAIChatGPTOAuthManager:
                     )
                     new_scope = payload.scope or baseline_scope
                     # Persist before the lock is released below: a waiter that
-                    # finds the lock free reads the rotated refresh token only
-                    # if it is already committed, and otherwise retries with the
-                    # one this exchange just invalidated.
+                    # finds the lock free reads the rotated refresh token only if
+                    # it is already committed, and otherwise retries with the one
+                    # this exchange just invalidated.
                     await repo.update_tokens(
                         provider_id_value,
                         access_token=payload.access_token,

@@ -1,14 +1,11 @@
 """Console authentication settings stored in ``server_config``.
 
-The JWT signing secret stays in the secrets holder (``ProxyAuthConfig``).
-This model owns the operator-facing settings that the admin UI manages:
-the public base URL used for WebAuthn and OAuth callbacks, optional email
-delivery (SMTP or Resend), and optional OIDC providers.
-
-Secrets (SMTP password, Resend API key, OIDC client secrets) are encrypted
-at rest by the server-settings write transform and masked in the admin
-response. Runtime reads decrypt them for the auth services.
-"""
+The JWT signing secret stays in the secrets holder (``ProxyAuthConfig``); this
+model owns the operator-facing settings: the public base URL for WebAuthn and
+OAuth callbacks, optional email delivery (SMTP or Resend), and optional OIDC
+providers. Secrets are encrypted at rest by the server-settings write transform
+and masked in the admin response; runtime reads decrypt them for the auth
+services."""
 
 from typing import ClassVar, Literal
 
@@ -19,8 +16,7 @@ class SmtpSettings(BaseModel):
     """Optional SMTP delivery for invitations, email verification and password resets."""
 
     #: Name this transport goes by in logs, the test-email response and
-    #: ``users.email_verified_by``. Each block answers for itself so no consumer
-    #: has to re-derive the kind from the class.
+    #: ``users.email_verified_by``; each block answers for itself.
     kind: ClassVar[Literal["smtp"]] = "smtp"
 
     enabled: bool = Field(
@@ -40,7 +36,6 @@ class SmtpSettings(BaseModel):
         return value.strip()
 
     def is_deliverable(self) -> bool:
-        """Whether this block carries every detail a delivery attempt needs."""
         return bool(self.enabled and self.host and self.from_address)
 
 
@@ -62,7 +57,6 @@ class ResendSettings(BaseModel):
         return value.strip()
 
     def is_deliverable(self) -> bool:
-        """Whether this block carries every detail a delivery attempt needs."""
         return bool(self.enabled and self.api_key and self.from_address)
 
 
@@ -71,8 +65,6 @@ type EmailTransport = SmtpSettings | ResendSettings
 
 
 class OidcProviderSettings(BaseModel):
-    """One configurable OpenID Connect provider."""
-
     id: str = Field(..., min_length=1, max_length=50, pattern=r"^[a-z0-9][a-z0-9_-]*$")
     name: str = Field(..., min_length=1, max_length=100)
     issuer: str = Field(..., min_length=1, max_length=500)
@@ -123,20 +115,14 @@ class ConsoleAuthSettings(BaseModel):
     def email_transport(self) -> EmailTransport | None:
         """The one transport outbound mail goes through, or ``None`` when unconfigured.
 
-        Both blocks stay stored and independently editable, so an operator can
-        switch between them without retyping the other block's credentials, but
-        only one of them is ever used. An enabled block is the operator's
-        choice: when Resend is enabled it is the transport, and if it is
-        incomplete the answer is ``None`` rather than SMTP. Falling back would
-        hide a broken Resend setup behind mail that quietly left by another
-        route, and the operator would only learn about it from a delivery
-        report for a transport they had turned off.
-        """
+        Both blocks stay stored and independently editable, but only one is ever
+        used: an enabled Resend is the operator's choice, and if it is
+        incomplete the answer is ``None`` rather than SMTP (falling back would
+        hide a broken Resend setup behind mail that left by another route)."""
         if self.resend.enabled:
             return self.resend if self.resend.is_deliverable() else None
         return self.smtp if self.smtp.is_deliverable() else None
 
     @property
     def email_enabled(self) -> bool:
-        """Whether a transport is configured well enough to deliver mail."""
         return self.email_transport() is not None

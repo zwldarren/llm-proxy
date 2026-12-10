@@ -1,20 +1,13 @@
 """Provider model information types.
 
-These types are used by both the providers layer and the API layer,
-so they live in the models layer to avoid reverse dependencies
-(providers importing from api).
+Shared by the providers and API layers so providers never import from api.
 """
 
 from pydantic import BaseModel, Field
 
 
 class ProviderModelArchitecture(BaseModel):
-    """Modalities a model accepts and produces.
-
-    Upstream ``/models`` endpoints describe this as
-    ``architecture.input_modalities`` / ``architecture.output_modalities``
-    (OpenRouter, vLLM); providers without the block leave it ``None``.
-    """
+    """Modalities a model accepts and produces."""
 
     input_modalities: list[str] = Field(
         default_factory=list, description="Modalities the model accepts (text, image, audio, ...)"
@@ -27,10 +20,8 @@ class ProviderModelArchitecture(BaseModel):
 class ProviderModelPricing(BaseModel):
     """Upstream-reported price per unit, verbatim.
 
-    Values are USD strings upstream and are surfaced as floats in the unit the
-    upstream declares — per token for the text dimensions, per image/audio unit
-    for the rest — so no conversion happens here. Display code that needs a
-    per-1M figure converts at render time.
+    Values stay in the unit the upstream declares (per token for text, per
+    image/audio unit otherwise); no conversion happens here.
     """
 
     prompt: float | None = Field(None, description="Price per input token (USD)")
@@ -39,8 +30,6 @@ class ProviderModelPricing(BaseModel):
 
 
 class ProviderModelInfo(BaseModel):
-    """Schema for a model available from a provider."""
-
     id: str = Field(..., description="Model ID to use in API requests")
     name: str = Field(..., description="Human-readable model name")
     description: str | None = Field(None, description="Model description")

@@ -1,20 +1,14 @@
 """The API-key gate: one sequence every protected transport passes through.
 
-Key extraction, verification (a digest lookup in the cached key snapshot,
-with a legacy-hash scan and a session-key fallback), client-IP lockout
-accounting,
-the auth-failure penalty, the per-key rate limit, the key and user budget
-(fail-closed), and the throttled last-used claim — one module owns the whole
-sequence (:func:`gate_request`). A transport declares a :class:`GatePolicy`
-(which checks apply, how strictly a key is extracted) and renders the returned
-:class:`GateRejection` in its own wire form; the gate itself logs every
-rejection, so "a rejection leaves a row" is an invariant of this module, not a
-courtesy of whichever transport remembered it.
+Key extraction, verification (digest lookup in the cached snapshot, with a
+legacy-hash scan and a session-key fallback), client-IP lockout, the auth-failure
+penalty, the per-key rate limit, the key and user budget (fail-closed) and the
+throttled last-used claim. A transport declares a :class:`GatePolicy` and renders
+the returned :class:`GateRejection` in its own wire form; the gate logs every
+rejection, so "a rejection leaves a row" is this module's invariant.
 
-The verified principal is a fact of the request, not a return value to carry
-around: identity is stamped into the request facts (``RequestIdentity``) here,
-and the allowlists travel as facts too. See the "Key gate" entry in
-``CONTEXT.md``.
+The verified principal is a fact of the request, stamped into the request facts
+(``RequestIdentity``) here. See the "Key gate" entry in ``CONTEXT.md``.
 """
 
 import asyncio
@@ -79,11 +73,10 @@ logger = get_logger(__name__)
 class KeyExtraction(Enum):
     """How strictly a transport reads the API key from the request.
 
-    The three transports legitimately disagree on what a non-Bearer
-    ``Authorization`` header means: the /v1/* middleware calls it an invalid
-    format (an auth failure), the /servers/* MCP middleware treats it as "no
-    key supplied", and the WebSocket transports accept a raw (non-Bearer)
-    header because browser clients cannot always set headers.
+    The transports disagree on what a non-Bearer ``Authorization`` header means:
+    the /v1/* middleware calls it an invalid format (an auth failure), the /servers/*
+    MCP middleware treats it as "no key supplied", and the WebSocket transports
+    accept a raw header because browser clients cannot always set headers.
     """
 
     #: ``Authorization: Bearer <key>`` or ``x-api-key``; a non-Bearer
@@ -102,10 +95,9 @@ class KeyExtraction(Enum):
 class GatePolicy:
     """Which checks one transport's gate run declares, as data.
 
-    Declared next to the transport that speaks that wire (the provider
-    declaration pattern): adding a transport means adding a row here, in the
-    transport's own module, not editing the gate. The booleans name checks;
-    absence of a check is a declaration, not an accident.
+    Declared next to the transport that speaks that wire (the provider declaration
+    pattern): adding a transport means adding a row in the transport's own module,
+    not editing the gate. Absence of a check is a declaration, not an accident.
     """
 
     #: How the request's key is read (see :class:`KeyExtraction`).
@@ -118,9 +110,8 @@ class GatePolicy:
     allow_session_cookie: bool = False
     #: Client-IP lockout: check on entry, clear failed attempts on success.
     lockout: bool = True
-    #: On a missing/invalid key: record a failed attempt and pay the
-    #: auth-failure delay. WebSocket transports do neither (their handshake
-    #: has no lockout accounting).
+    #: On a missing/invalid key: record a failed attempt and pay the auth-failure
+    #: delay. WebSocket transports do neither (their handshake has no lockout).
     auth_failure_penalty: bool = True
     #: Per-key requests/minute cap from the cached key snapshot.
     rate_limit: bool = True
@@ -133,8 +124,8 @@ class GatePolicy:
 class GateRejectionKind(Enum):
     """What kind of gate outcome the rejection is, for non-HTTP transports.
 
-    The HTTP body already speaks for JSON transports; a WebSocket renderer
-    needs the kind to pick its close code and error-event shape.
+    The HTTP body speaks for JSON transports; a WebSocket renderer needs the kind to
+    pick its close code and error-event shape.
     """
 
     AUTH_FAILED = "auth_failed"  #: 401 — missing, malformed, or invalid key
@@ -148,9 +139,8 @@ class GateRejectionKind(Enum):
 class GateRejection:
     """A structured gate rejection: everything a transport needs to render it.
 
-    ``body`` is the protocol-shaped HTTP error body (OpenAI envelope, or the
-    Anthropic envelope on the Anthropic Messages path). ``message`` is the
-    human-readable line for transports that do not speak the HTTP envelope.
+    ``body`` is the protocol-shaped HTTP error body. ``message`` is the human-readable
+    line for transports that do not speak the HTTP envelope.
     """
 
     kind: GateRejectionKind
@@ -160,18 +150,14 @@ class GateRejection:
     headers: dict[str, str] = field(default_factory=dict)
 
 
-# ── Verification ─────────────────────────────────────────────────────────
-
-
 @dataclass(frozen=True)
 class VerifiedKeyAuth:
     """The verified key's enforcement facts, as one typed record.
 
-    Returned by :func:`verify_api_key`; the gate's quota checks read it by
-    attribute instead of reaching into a string-keyed dict. This is the
-    gate's own plumbing, not a principal carrier: the verified principal
-    itself travels only as the request facts' identity (the second identity
-    channel ADR-0032 rejected).
+    Returned by :func:`verify_api_key` so the gate's quota checks read attributes
+    instead of a string-keyed dict. Not a principal carrier: the principal travels
+    only as the request facts' identity (the second identity channel ADR-0032
+    rejected).
     """
 
     #: The key's name, or ``session:<id>`` for a session key.
@@ -187,20 +173,18 @@ class VerifiedKeyAuth:
     rate_limit_rpm: int | None = None
     #: Admin-set account-level rpm cap for the key's owner (None = unlimited).
     user_rate_limit_rpm: int | None = None
-    #: Session keys (``sk-ui-``) authenticate through the session store: they
-    #: carry no key-level budget or rate limit, and their identity includes
-    #: the owning user's name.
+    #: Session keys (``sk-ui-``) authenticate through the session store: they carry
+    #: no key-level budget or rate limit, and their identity includes the owner's name.
     is_session: bool = False
-    #: The owning user's name, resolved in the same DB pass that verified a
-    #: session key — the identity is built from it without a second lookup.
+    #: The owner's name, resolved in the same DB pass that verified a session key.
     username: str | None = None
 
 
 async def _verify_session_api_key(api_key: str) -> VerifiedKeyAuth | None:
     """Verify a session API key (``sk-ui-`` prefix) against the session store.
 
-    One DB pass resolves both the enforcement facts and the owning user's
-    name, so the caller builds the full identity without re-querying.
+    One DB pass resolves both the enforcement facts and the owner's name, so the
+    caller builds the full identity without re-querying.
     """
     if not api_key.startswith("sk-ui-"):
         return None
@@ -228,12 +212,10 @@ async def _verify_session_api_key(api_key: str) -> VerifiedKeyAuth | None:
                 principal_id=f"session:{session_record.id}",
                 # Session keys inherit the owning user's model constraint.
                 allowed_models=user.allowed_models,
-                # None means all MCP servers allowed (permissive default).
                 allowed_mcp_servers=None,
                 user_id=user.id,
-                # Session keys are subject to the account-level budget too —
-                # otherwise it would be trivially bypassable via the UI
-                # session key.
+                # Session keys are subject to the account-level budget too, otherwise
+                # it would be trivially bypassable via the UI session key.
                 user_budget=BudgetEnvelope.from_orm_fields(user),
                 # The UI session key must not bypass the account-level cap.
                 user_rate_limit_rpm=user.rate_limit_rpm,
@@ -258,7 +240,6 @@ def _is_key_expired(expires_at: Any) -> bool:
 def _verified_auth_from_key_record(
     key_record: CachedApiKey | VerifiedKeyInfo, effective_models: list[str] | None
 ) -> VerifiedKeyAuth:
-    """Build the verified record for a key resolved from a snapshot or cache."""
     return VerifiedKeyAuth(
         principal_id=key_record.name,
         allowed_models=effective_models,
@@ -280,9 +261,8 @@ def _cache_verified_key(
 ) -> None:
     """Store a freshly (re)verified key in the verified cache.
 
-    The revalidation and full-verification paths below resolve the same
-    record shape, so they share one call site instead of duplicating the
-    ten-argument invocation.
+    The revalidation and full-verification paths resolve the same record shape, so
+    they share one call site instead of duplicating the ten-argument invocation.
     """
     cache.set_verified_key(
         api_key_sha256,
@@ -303,8 +283,8 @@ def _cache_verified_key(
 def _key_usable(key_record: CachedApiKey) -> bool:
     """Whether a snapshot record may authenticate a request right now.
 
-    Keys owned by a disabled user are rejected alongside inactive keys;
-    expired keys and owners who must change their password are rejected too.
+    Keys owned by a disabled user, expired keys, and owners who must change their
+    password are all rejected.
     """
     return (
         key_record.is_active
@@ -319,10 +299,9 @@ def _split_snapshot(
 ) -> tuple[dict[str, CachedApiKey], list[CachedApiKey]]:
     """Split the snapshot into digest-addressed keys and legacy bcrypt rows.
 
-    ``key_hash`` holds a SHA-256 digest of the key for everything created
-    since the digest migration, which makes the digest itself the lookup key;
-    only pre-migration rows still hold one of the bcrypt formats and need the
-    slow comparison path.
+    ``key_hash`` holds a SHA-256 digest for everything created since the digest
+    migration, which makes the digest the lookup key; only pre-migration rows still
+    hold a bcrypt format and need the slow comparison path.
     """
     by_digest: dict[str, CachedApiKey] = {}
     legacy: list[CachedApiKey] = []
@@ -337,9 +316,9 @@ def _split_snapshot(
 async def _upgrade_key_hash(key_record: CachedApiKey, api_key_sha256: str) -> None:
     """Replace a legacy bcrypt ``key_hash`` with the key's digest.
 
-    The plaintext is only available here, at verification time, so this is the
-    one moment the digest can be derived. Best effort: a failed write leaves
-    the row on the bcrypt path and is retried on the key's next cache miss.
+    The plaintext is only available here, at verification time, so this is the one
+    moment the digest can be derived. Best effort: a failed write leaves the row on
+    the bcrypt path and is retried on the key's next cache miss.
     """
     try:
         from llm_proxy.database import ApiKeyRepository
@@ -357,8 +336,8 @@ async def _upgrade_key_hash(key_record: CachedApiKey, api_key_sha256: str) -> No
         )
         return
     if not updated:
-        # The row was rotated, deleted, or recreated after this snapshot was
-        # read. Keep the snapshot truthful and let the next verification reload it.
+        # The row was rotated, deleted, or recreated after this snapshot was read;
+        # keep the snapshot truthful and let the next verification reload it.
         return
     # The snapshot list is shared with the cache: mutating the record keeps it
     # consistent without dropping (and refetching) every other key.
@@ -368,16 +347,15 @@ async def _upgrade_key_hash(key_record: CachedApiKey, api_key_sha256: str) -> No
 async def _resolve_verified_key(api_key: str, api_key_sha256: str) -> VerifiedKeyAuth | None:
     """Resolve *api_key* from the verified cache, or verify it against the DB.
 
-    Must be called with the key-verification lock held when the verified
-    cache is cold, so a TTL rollover cannot start one legacy-hash scan per
-    in-flight request.
+    Must be called with the key-verification lock held when the verified cache is
+    cold, so a TTL rollover cannot start one legacy-hash scan per in-flight request.
     """
     cache = get_api_key_cache()
     entry = cache.get_verified_key(api_key_sha256, allow_stale=True)
 
     if entry is not None:
-        # Expiry is re-checked on every request: a key may pass its expiry
-        # time while its verified-cache entry is still fresh.
+        # Expiry is re-checked on every request: a key may pass its expiry time while
+        # its verified-cache entry is still fresh.
         if _is_key_expired(entry.expires_at):
             cache.evict_verified_key(api_key_sha256)
             return None
@@ -390,16 +368,14 @@ async def _resolve_verified_key(api_key: str, api_key_sha256: str) -> VerifiedKe
     cached_keys = await get_cached_api_keys()
     by_digest, legacy_keys = _split_snapshot(cached_keys)
 
-    # One indexed lookup resolves a migrated key: the digest of the presented
-    # string *is* the stored value, so no hashing comparison is needed. A
-    # lapsed verified entry is revalidated the same way, which is why a TTL
-    # rollover no longer stalls the worker.
+    # One indexed lookup resolves a migrated key: the digest of the presented string
+    # *is* the stored value, so no hashing comparison is needed. A lapsed verified
+    # entry is revalidated the same way, which is why a TTL rollover no longer stalls.
     match = by_digest.get(api_key_sha256)
 
-    # A legacy row can still be revalidated without bcrypt while its recorded
-    # hash is in the refreshed snapshot: the key string cannot have changed
-    # (same digest) and the record is the same one, so the prior verification
-    # still holds.
+    # A legacy row can be revalidated without bcrypt while its recorded hash is in
+    # the refreshed snapshot: the key string cannot have changed (same digest) and the
+    # record is the same one, so the prior verification still holds.
     if match is None and entry is not None and entry.key_hash is not None:
         match = next((k for k in legacy_keys if k.key_hash == entry.key_hash), None)
 
@@ -419,8 +395,8 @@ async def _resolve_verified_key(api_key: str, api_key_sha256: str) -> VerifiedKe
         return None
 
     if legacy_keys:
-        # bcrypt is CPU-bound and deliberately slow: run the scan off the event
-        # loop so an unknown key cannot stall every other request on the worker.
+        # bcrypt is CPU-bound and deliberately slow: run the scan off the event loop so
+        # an unknown key cannot stall every other request on the worker.
         legacy_match = await asyncio.to_thread(_find_legacy_match)
         if legacy_match is not None:
             await _upgrade_key_hash(legacy_match, api_key_sha256)
@@ -440,10 +416,9 @@ async def _resolve_verified_key(api_key: str, api_key_sha256: str) -> VerifiedKe
 def _consume_verify_task_exception(task: asyncio.Task[VerifiedKeyAuth | None]) -> None:
     """Retrieve a detached verification task's exception.
 
-    The task is shielded so cancellation of the request cannot release the
-    verification lock while a worker thread is still scanning. If the request
-    was cancelled, nobody awaits the task; retrieving the exception here keeps
-    asyncio from logging an unhandled task error.
+    The task is shielded so cancellation of the request cannot release the verification
+    lock while a worker thread is still scanning. If the request was cancelled nobody
+    awaits the task, so retrieving the exception keeps asyncio from logging it.
     """
     if not task.cancelled():
         task.exception()
@@ -452,11 +427,9 @@ def _consume_verify_task_exception(task: asyncio.Task[VerifiedKeyAuth | None]) -
 async def _verify_locked(api_key: str, api_key_sha256: str) -> VerifiedKeyAuth | None:
     """Resolve a key under the process-wide verification lock.
 
-    The negative cache is re-checked *after* acquiring the lock: concurrent
-    requests for the same bogus key all pass the lock-free check before the
-    first one records the failure, so without this re-check each waiter would
-    still run a full legacy-hash scan. The failure is recorded before the lock
-    is released, making the cache useful to every subsequent waiter.
+    The negative cache is re-checked *after* acquiring the lock: concurrent requests
+    for the same bogus key all pass the lock-free check before the first one records
+    the failure, so without this re-check each waiter would still run a full scan.
     """
     cache = get_api_key_cache()
     async with get_key_verification_lock():
@@ -471,35 +444,28 @@ async def _verify_locked(api_key: str, api_key_sha256: str) -> VerifiedKeyAuth |
 async def verify_api_key(api_key: str) -> VerifiedKeyAuth | None:
     """Verify an API key string and return the verified key's record.
 
-    Returns ``None`` when the key is invalid, inactive, expired, or belongs to
-    a user who must change their password. The returned
-    :class:`VerifiedKeyAuth` carries the key's allowlists, owner, expiry,
-    budget envelopes, and rate-limit configuration so the caller can enforce
-    them.
+    Returns ``None`` when the key is invalid, inactive, expired, or belongs to a user
+    who must change their password. The returned :class:`VerifiedKeyAuth` carries the
+    key's allowlists, owner, expiry, budget envelopes and rate-limit configuration.
 
-    Verification is single-flight: a *fresh* verified-cache entry is served
-    without locking; everything else (stale, missing, or invalid) is resolved
-    under one lock so a burst of concurrent requests cannot multiply the
-    verification + DB cost by the concurrency level.
-
-    The locked work runs in a shielded task. A request cancellation therefore
-    cannot release the lock while a legacy-hash scan continues in its worker
-    thread; later requests still serialize behind that scan instead of
-    starting overlapping ones.
+    Verification is single-flight: a fresh verified-cache entry is served without
+    locking, everything else is resolved under one lock, and that locked work runs in
+    a shielded task so cancellation cannot release the lock while a legacy-hash scan
+    continues in its worker thread.
     """
     if not api_key:
         return None
     api_key_sha256 = hash_api_key(api_key)
     cache = get_api_key_cache()
 
-    # Cheap rejection for a key that just failed: an auth flood that repeats
-    # the same string must not pay a full scan every time.
+    # Cheap rejection for a key that just failed: an auth flood that repeats the same
+    # string must not pay a full scan every time.
     if cache.is_negative_key(api_key_sha256):
         return None
 
-    # Lock-free fast path, but only for an entry that is still fresh and
-    # usable. Expired and forced-password-change entries fall through to the
-    # locked path, which owns the negative-cache bookkeeping.
+    # Lock-free fast path, but only for an entry that is still fresh and usable. Expired
+    # and forced-password-change entries fall through to the locked path, which owns the
+    # negative-cache bookkeeping.
     entry = cache.get_verified_key(api_key_sha256, allow_stale=True)
     if entry is not None and time.time() - entry.verified_at <= cache.ttl:
         if _is_key_expired(entry.expires_at):
@@ -512,16 +478,11 @@ async def verify_api_key(api_key: str) -> VerifiedKeyAuth | None:
     return await asyncio.shield(task)
 
 
-# ── Budget ───────────────────────────────────────────────────────────────
-
-
 class BudgetCheckUnavailableError(Exception):
     """A budgeted principal's current spend could not be confirmed (stats DB error).
 
-    Raised by :func:`is_key_budget_exceeded` and :func:`is_user_budget_exceeded`
-    instead of silently allowing the request, so budget enforcement fails
-    closed: while the spend cannot be confirmed, the cap cannot be enforced
-    and the request must be rejected.
+    Budget enforcement fails closed: while the spend cannot be confirmed the cap
+    cannot be enforced, so the request must be rejected.
     """
 
     def __init__(self, subject: str):
@@ -538,24 +499,17 @@ async def _spend_exceeds(
 ) -> bool:
     """Whether the current-period spend under ``envelope`` reached its cap.
 
-    ``cache_key`` is the namespaced spend-cache key ("key:<name>" or
-    "user:<id>"); ``query`` fetches the spend from the usage repository for
-    the window starting at the given timestamp. Results are cached for a
-    short TTL so budget-limited principals cost at most one indexed SUM
-    query per TTL window.
-
-    Fails closed: when the spend cannot be confirmed (stats-DB error),
-    raises :class:`BudgetCheckUnavailableError` instead of silently allowing
-    unbounded spend. Note: usage is written asynchronously after requests
-    complete, so this is a best-effort limit — spend may slightly overshoot
-    the cap.
+    ``cache_key`` is the namespaced spend-cache key ("key:<name>" or "user:<id>").
+    Results are cached for a short TTL so budget-limited principals cost at most one
+    indexed SUM query per TTL window. Fails closed by raising
+    :class:`BudgetCheckUnavailableError`; usage is written asynchronously after
+    requests complete, so the cap can be slightly overshot.
     """
     if envelope.budget_usd is None:
         return False
-    # The window the enforced spend counts from. Computed before the cache
-    # lookup so a spend cached for a *previous* window (a calendar rollover
-    # or a manual reset since it was cached) is never enforced against the
-    # current window.
+    # The window the enforced spend counts from. Computed before the cache lookup so a
+    # spend cached for a *previous* window (calendar rollover or manual reset) is never
+    # enforced against the current one.
     since_ts = envelope.effective_start_ts()
     spend_cache = get_budget_spend_cache()
     spend = spend_cache.get(cache_key, window_start=since_ts)
@@ -566,11 +520,9 @@ async def _spend_exceeds(
             async with get_async_session_context() as session:
                 spend = await query(UsageRepository(session), since_ts)
         except Exception as e:
-            # Fail closed: a budget exists, and while the spend cannot be
-            # confirmed the cap cannot be enforced. Rejecting here turns a
-            # stats-DB outage into a 503 for budgeted principals instead of
-            # silently unbounded spend; principals without a budget are
-            # unaffected.
+            # Fail closed: a budget exists, and while the spend cannot be confirmed the
+            # cap cannot be enforced. A stats-DB outage becomes a 503 for budgeted
+            # principals instead of silently unbounded spend.
             logger.error(f"Budget spend lookup failed for {subject}: {e}")
             raise BudgetCheckUnavailableError(subject=subject) from e
         spend_cache.set(cache_key, spend, window_start=since_ts)
@@ -581,18 +533,15 @@ async def _spend_exceeds(
 async def is_key_budget_exceeded(auth: VerifiedKeyAuth) -> bool:
     """Check whether the verified key has reached its current-period budget.
 
-    Queries the usage table for the key's spend since the start of the
-    current budget window (UTC calendar boundary, possibly truncated by a
-    manual reset). See :func:`_spend_exceeds` for the shared enforcement.
+    Queries the usage table for the key's spend since the start of the current budget
+    window (UTC calendar boundary, possibly truncated by a manual reset).
     """
     # Session keys carry no key-level budget configuration.
     if auth.is_session or not auth.principal_id:
         return False
     key_name = auth.principal_id
-    # Key names are user-controlled strings, so the cache key is namespaced
-    # ("key:") — a key named e.g. "user:7" must not alias the account-level
-    # spend entry for user 7, or the two checks would read each other's
-    # spend (bypassing a cap or producing a false 429).
+    # Key names are user-controlled, so the cache key is namespaced ("key:"): a key
+    # named e.g. "user:7" must not alias the account-level spend entry for user 7.
     return await _spend_exceeds(
         auth.budget or BudgetEnvelope(),
         cache_key=f"key:{key_name}",
@@ -606,16 +555,15 @@ async def is_key_budget_exceeded(auth: VerifiedKeyAuth) -> bool:
 async def is_user_budget_exceeded(auth: VerifiedKeyAuth) -> bool:
     """Check whether the key owner's account-level budget has been reached.
 
-    Aggregates the owner's spend across all of their keys over the account
-    budget window (UTC calendar boundary, possibly truncated by a manual
-    reset). Applies to session keys as well as regular API keys. See
-    :func:`_spend_exceeds` for the shared enforcement.
+    Aggregates the owner's spend across all their keys over the account budget window
+    (UTC calendar boundary, possibly truncated by a manual reset). Applies to session
+    keys as well as regular API keys.
     """
     user_id = auth.user_id
     if user_id is None:
         return False
-    # Distinct namespace from the key-level entries ("key:<name>"): the two
-    # checks share one spend cache, so their key spaces must be disjoint.
+    # Distinct namespace from the key-level entries ("key:<name>"): the two checks
+    # share one spend cache, so their key spaces must be disjoint.
     return await _spend_exceeds(
         auth.user_budget or BudgetEnvelope(),
         cache_key=f"user:{user_id}",
@@ -627,9 +575,8 @@ async def is_user_budget_exceeded(auth: VerifiedKeyAuth) -> bool:
 class BudgetCheckStatus(Enum):
     """Outcome of a budget check for a verified API key.
 
-    Encodes the states the gate acts on: under the caps (proceed), the key's
-    own cap reached (429), the owner account's cap reached (429), or spend
-    unconfirmable (fail closed with 503).
+    Under the caps (proceed), the key's own cap reached (429), the owner account's cap
+    reached (429), or spend unconfirmable (fail closed with 503).
     """
 
     OK = "ok"
@@ -641,11 +588,9 @@ class BudgetCheckStatus(Enum):
 async def check_key_budget(auth: VerifiedKeyAuth) -> BudgetCheckStatus:
     """Check a verified key's budget caps; returns a :class:`BudgetCheckStatus`.
 
-    Checks the key-level cap first, then the owner account's admin-set
-    envelope, so the fail-closed behaviour is defined in one place. When the
-    current spend cannot be confirmed (stats-DB error), the check reports
-    ``UNAVAILABLE`` and the caller must reject with 503 instead of allowing
-    unbounded spend.
+    Checks the key-level cap first, then the owner account's admin-set envelope, so
+    the fail-closed behaviour lives in one place. An unconfirmable spend reports
+    ``UNAVAILABLE`` and the caller must reject with 503.
     """
     try:
         if await is_key_budget_exceeded(auth):
@@ -659,8 +604,6 @@ async def check_key_budget(auth: VerifiedKeyAuth) -> BudgetCheckStatus:
 
 @dataclass(frozen=True)
 class BudgetRejection:
-    """A budget-check rejection: the HTTP status, error body, and log line."""
-
     status_code: int
     error_body: dict[str, Any]
     log_message: str
@@ -674,9 +617,8 @@ def budget_status_rejection(
 ) -> BudgetRejection | None:
     """Map a budget-check outcome to a rejection, or None to proceed.
 
-    Returns a :class:`BudgetRejection` for the states the gate acts on: the
-    key's own cap reached (429), the owner account's cap reached (429), or
-    spend unconfirmable (fail closed with 503).
+    Returns a :class:`BudgetRejection` for the states the gate acts on: a cap reached
+    (429) or spend unconfirmable (fail closed with 503).
     """
     if status is BudgetCheckStatus.OK:
         return None
@@ -699,16 +641,12 @@ def budget_status_rejection(
     )
 
 
-# ── Rate limit ───────────────────────────────────────────────────────────
-
-
 async def check_key_rate_limit(auth: VerifiedKeyAuth) -> tuple[int, int] | None:
     """Check the key-level and account-level per-minute caps.
 
-    The per-key cap is admin-only and settable only on the admin's own keys;
-    the account cap is admin-managed in the Team view and spans every key the
-    member owns (including the UI session key). Both are sliding 60-second
-    windows and either can reject.
+    The per-key cap is admin-only and settable only on the admin's own keys; the
+    account cap is admin-managed in the Team view and spans every key the member owns
+    (including the UI session key). Both are sliding 60-second windows.
     Returns ``(limit_rpm, retry_after)`` for the first cap exceeded.
     """
     checks: list[tuple[str, int]] = []
@@ -729,14 +667,11 @@ async def check_key_rate_limit(auth: VerifiedKeyAuth) -> tuple[int, int] | None:
     return None
 
 
-# ── The gate sequence ────────────────────────────────────────────────────
-
-
 def _extract_key(request: Request, policy: GatePolicy) -> str | None:
     """Read the API key from the request, per the transport's extraction rule.
 
-    Returns ``None`` when no key is present under the transport's rules; the
-    caller turns that into the transport's own "no key" failure message.
+    ``None`` means no key is present under the transport's rules; the caller turns
+    that into the transport's own "no key" failure message.
     """
     auth_header = request.headers.get("Authorization")
     x_api_key = request.headers.get("x-api-key")
@@ -791,9 +726,8 @@ async def _auth_failure(
 ) -> GateRejection:
     """Record the auth-failure penalty, log the audit row, build the rejection.
 
-    The body is shaped per client protocol (OpenAI envelope by default,
-    Anthropic envelope on /v1/messages) so SDKs parse it natively, matching
-    the exception-handler output for downstream errors.
+    The body is shaped per client protocol so SDKs parse it natively, matching the
+    exception-handler output for downstream errors.
     """
     if policy.auth_failure_penalty:
         get_api_key_lockout_manager().record_failed_attempt(client_ip)
@@ -810,9 +744,9 @@ async def _auth_failure(
 async def gate_request(request: Request, policy: GatePolicy) -> GateRejection | None:
     """Run the gate sequence for one request; ``None`` means allowed.
 
-    Any client disconnect while the gate is running is recorded as a 499
-    before the cancellation propagates: the endpoint never runs for such a
-    request, so this is the only place its abandonment can be logged.
+    A client disconnect while the gate runs is recorded as a 499 before the
+    cancellation propagates: the endpoint never runs for such a request, so this is
+    the only place its abandonment can be logged.
     """
     try:
         return await _gate_request_impl(request, policy)
@@ -831,15 +765,11 @@ async def gate_request(request: Request, policy: GatePolicy) -> GateRejection | 
 async def _gate_request_impl(request: Request, policy: GatePolicy) -> GateRejection | None:
     """Run the gate sequence for one request; ``None`` means allowed.
 
-    The transport declares its :class:`GatePolicy` and renders the returned
-    :class:`GateRejection` in its own wire form. Everything else — lockout
-    accounting, verification, identity stamping, quota checks, the rejection
-    log rows, the last-used claim — is this module's implementation, so the
-    sequence and its observability cannot drift between transports.
-
-    On success the request's facts carry the verified identity and the key's
-    allowlists; quota rejections are stamped with the key's identity first, so
-    the rows are attributable.
+    Lockout accounting, verification, identity stamping, quota checks, the rejection
+    log rows and the last-used claim all live here, so the sequence and its
+    observability cannot drift between transports. On success the request's facts
+    carry the verified identity and the key's allowlists; quota rejections are
+    stamped with the key's identity first, so the rows are attributable.
     """
     client_ip = get_client_ip(request)
     lockout_manager = get_api_key_lockout_manager()
@@ -848,8 +778,7 @@ async def _gate_request_impl(request: Request, policy: GatePolicy) -> GateReject
         remaining = lockout_manager.get_lockout_remaining(client_ip)
         message = f"Too many failed authentication attempts. Try again in {remaining} seconds."
         # Deliberately no auth-failure delay: the lockout is itself the brake
-        # (ADR-0032), and Retry-After already states the wait. The delay
-        # applies only to the missing/invalid-key paths in ``_auth_failure``.
+        # (ADR-0032), and Retry-After already states the wait.
         _log_auth_failure(
             request, 429, "IP locked out due to too many failed auth attempts", client_ip
         )
@@ -871,10 +800,8 @@ async def _gate_request_impl(request: Request, policy: GatePolicy) -> GateReject
     if auth is None:
         return await _auth_failure(request, client_ip, "Invalid API key", policy)
 
-    # Stamp the identity before the quota checks: a rate-limit/budget
-    # rejection must still be attributable to the key in its log row. Session
-    # keys were verified in the same DB pass that resolved the owning user's
-    # name, so their identity is built from the record — no second lookup.
+    # Stamp the identity before the quota checks so a rate-limit or budget rejection is
+    # still attributable to the key in its log row.
     set_request_identity(
         request,
         RequestIdentity(
@@ -909,11 +836,8 @@ async def _gate_request_impl(request: Request, policy: GatePolicy) -> GateReject
             )
 
     if policy.budget:
-        # Budget-limited keys that reached their cap are rejected with 429,
-        # as are keys whose owner's account-level budget is exhausted. This
-        # is not an auth failure: no lockout penalty, no failure delay. When
-        # the budget cannot be checked (stats DB error), enforcement fails
-        # closed with 503 instead of silently allowing unbounded spend.
+        # Not an auth failure: no lockout penalty, no failure delay. An unconfirmable
+        # budget fails closed with 503 instead of silently allowing unbounded spend.
         budget_status = await check_key_budget(auth)
         rejection = budget_status_rejection(
             budget_status,
@@ -942,18 +866,18 @@ async def _gate_request_impl(request: Request, policy: GatePolicy) -> GateReject
             )
 
     # Claim the throttle slot synchronously so throttled requests never pay
-    # asyncio task-creation cost on the hot path; then clear the failed
-    # attempts so a successful request forgives the IP's earlier failures.
+    # task-creation cost; then clear the failed attempts so a successful request
+    # forgives the IP's earlier failures.
     if policy.claim_last_used and claim_last_used_update(auth.principal_id):
         asyncio.create_task(_update_key_last_used(auth.principal_id))
     if policy.lockout:
         lockout_manager.clear_failed_attempts(client_ip)
 
-    # The allowlists are facts of the request, read by the model-restriction
-    # middleware, the post-routing re-check, and the mounted MCP app.
-    # Overwrite unconditionally: a long-lived WebSocket re-runs this gate, and
-    # an administrator may have *removed* a restriction since the previous
-    # turn. An empty list is a valid (deny-all) restriction and is kept.
+    # The allowlists are facts of the request, read by the model-restriction middleware,
+    # the post-routing re-check and the mounted MCP app. Overwrite unconditionally: a
+    # long-lived WebSocket re-runs this gate, and an administrator may have *removed* a
+    # restriction since the previous turn. An empty list is a valid (deny-all)
+    # restriction and is kept.
     facts_for(request).allowed_models = auth.allowed_models
     facts_for(request).allowed_mcp_servers = auth.allowed_mcp_servers
 
@@ -968,10 +892,9 @@ def _log_auth_failure(
 ) -> None:
     """Write an audit row for a failed authentication attempt.
 
-    Deliberately not routed through :func:`record_rejection`'s dedupe: failed
-    auth is a security signal, and collapsing repeats would hide a
-    credential-stuffing attempt. The client IP stands in as the identity
-    because no key was verified.
+    Deliberately not routed through :func:`record_rejection`'s dedupe: failed auth is
+    a security signal, and collapsing repeats would hide a credential-stuffing attempt.
+    The client IP stands in as the identity because no key was verified.
     """
     record_failed_auth(
         request,

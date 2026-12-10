@@ -1,9 +1,7 @@
 """Model allowlist helpers shared by auth middleware and API-key management.
 
-Semantics:
-* ``None`` — unrestricted (all models allowed).
-* ``[]`` — explicit deny-all (no model is allowed).
-* non-empty list — only the listed models are allowed.
+``None`` means unrestricted, ``[]`` deny-all, a non-empty list allows only those
+models.
 """
 
 __all__ = ["intersect_model_lists"]
@@ -15,9 +13,7 @@ def intersect_model_lists(
 ) -> list[str] | None:
     """Intersect an API key's allowlist with its owner's user-level allowlist.
 
-    The user-level constraint always wins: a key can never exceed what its
-    owning user is permitted to use. Returns ``[]`` (deny-all) when both sides
-    are restricted but disjoint.
+    The user-level constraint always wins; disjoint lists yield ``[]`` (deny-all).
     """
     if user_models is None:
         return key_models

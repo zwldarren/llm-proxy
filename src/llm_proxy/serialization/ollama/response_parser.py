@@ -1,5 +1,3 @@
-"""Ollama response parser mixin."""
-
 from typing import Any
 
 import orjson
@@ -27,8 +25,6 @@ from llm_proxy.serialization.usage import parse_usage as parse_wire_usage
 
 
 class OllamaResponseParserMixin:
-    """Parse Ollama native API responses into InternalResponse."""
-
     def parse_provider_response(
         self,
         response: dict[str, Any],
@@ -43,10 +39,9 @@ class OllamaResponseParserMixin:
 
         output: list[ContentBlock] = []
 
-        # Thinking must precede answer text: Anthropic-protocol rendering
-        # preserves block order (thinking blocks are only valid before text
-        # blocks), and streaming emits thinking deltas first — non-streaming
-        # must match that order.
+        # Thinking precedes answer text: Anthropic rendering preserves block
+        # order (thinking is only valid before text) and streaming emits it
+        # first, so non-streaming must match.
         if thinking and isinstance(thinking, str) and thinking.strip():
             output.append(ThinkingBlock(thinking=thinking))
 
@@ -80,30 +75,25 @@ class OllamaResponseParserMixin:
         done_reason = response.get("done_reason", "stop")
         valid_reasons = ("stop", "length", "tool_calls")
         finish_reason = done_reason if done_reason in valid_reasons else "stop"
-        # Ollama ends a function-call turn with done_reason "stop" (it has no
-        # distinct tool-call reason), which makes spec-strict agent clients
-        # treat the turn as finished and never execute the tool. Promote to the
-        # OpenAI convention when the message carried tool calls, mirroring the
-        # Gemini parsers and the streaming converter.
+        # Ollama ends a function-call turn with done_reason "stop", which makes
+        # spec-strict agent clients never execute the tool; promote to the OpenAI
+        # convention, as the streaming converter and Gemini parsers do.
         if finish_reason == "stop" and any(isinstance(b, ToolUseBlock) for b in output):
             finish_reason = "tool_calls"
 
-        # Ollama also reports "load" (empty messages load the model) and
-        # "unload" (keep_alive=0) as done_reason; neither maps to an OpenAI
-        # finish_reason, so the wire value falls back to "stop" while the
-        # raw reason is preserved for observability.
+        # Ollama also reports "load" and "unload" as done_reason; neither maps to
+        # an OpenAI finish_reason, so the wire value falls back to "stop" while the
+        # raw reason is preserved.
         provider_info: dict[str, Any] = {"provider": "ollama"}
         if done_reason:
             provider_info["done_reason"] = done_reason
 
-        # One parse for the turn's counters (ADR-0025): Ollama's
-        # prompt_eval_count/eval_count are the ollama dialect's, and the cache
-        # count is a subset of the input total, which the seam clamps.
+        # One parse for the turn's counters (ADR-0025): the cache count is a
+        # subset of the input total, which the seam clamps.
         usage = parse_wire_usage("ollama", response)
 
         response_id = response.get("id") or generate_response_id()
 
-        # Preserve Ollama native duration metrics (nanoseconds) for observability.
         duration_metrics = extract_ollama_metrics(response)
         if duration_metrics:
             provider_info["ollama_metrics"] = duration_metrics
@@ -146,9 +136,8 @@ class OllamaResponseParserMixin:
         for index, embedding in enumerate(embeddings):
             data_list.append(EmbeddingData(embedding=embedding, index=index))
 
-        # /api/embed reports prompt_eval_count (no output tokens); the same
-        # dialect parser surfaces it as usage so billing/observability can
-        # account for it.
+        # /api/embed reports prompt_eval_count only (no output tokens); the
+        # dialect parser surfaces it as usage.
         usage = parse_wire_usage("ollama", response)
 
         return InternalEmbeddingResponse(
@@ -157,5 +146,5 @@ class OllamaResponseParserMixin:
             usage=usage,
         )
 
-    # _normalize_tool_calls and convert_logprobs are provided by
-    # OllamaStreamingMixin via MRO - defined in serialization/ollama/streaming.py
+    # Tool-call and logprob normalization come from OllamaStreamingMixin via MRO
+    # (serialization/ollama/streaming.py).

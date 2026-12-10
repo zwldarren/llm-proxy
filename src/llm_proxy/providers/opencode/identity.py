@@ -1,27 +1,18 @@
 """The client-identity headers the OpenCode edge expects from a coding agent.
 
-Beyond authentication, the OpenCode edge identifies the calling client:
-``User-Agent``, ``x-opencode-client``, ``x-opencode-project``, plus a
-conversation-scoped ``x-opencode-session`` and a per-request
-``x-opencode-request`` id. Requests for the free-tier models are rejected
-with ``403 FreeTierError`` ("OpenCode's free tier can only be used from
-within OpenCode") when the identity set is missing, and the Zen edge has
-also been observed rejecting default-library User-Agents outright. The Zen
-lane therefore keeps the CLI's ``opencode/<version>`` stamp, while the Go
-lane identifies the proxy itself (``llm-proxy/<version>``), as the Go docs
-ask clients to do. ``custom_headers`` overrides any of it per provider.
+Beyond authentication the edge identifies the caller: ``User-Agent``,
+``x-opencode-client``, ``x-opencode-project``, a conversation-scoped
+``x-opencode-session`` and a per-request ``x-opencode-request``. Free-tier models
+answer ``403 FreeTierError`` when the identity set is missing, and the Zen edge also
+rejects default-library User-Agents, so Zen keeps the CLI's ``opencode/<version>``
+stamp while Go identifies the proxy itself (``llm-proxy/<version>``) as the Go docs
+ask. ``custom_headers`` overrides any of it.
 
-The session/request ids are the CLI's snowflake-shaped identifiers:
-``(prefix, 12 hex chars of a millisecond timestamp with a per-ms counter,
-20 base-62 random chars)``. Sessions are minted descending (newest sorts
-first) from a timestamp three seconds in the past; requests ascending from
-now. The format is replicated faithfully from the CLI's generator.
-
-A conversation keeps one stable session id across its turns — that is what
-the gateway's routing and prompt-cache affinity key on. The adapter resolves
-that id from the client's own session header (or the conversation content)
-via :mod:`llm_proxy.providers.opencode.session`; the random mint here is only
-the last-resort fallback for a request that carries no session signal at all.
+The ids replicate the CLI's snowflake shape (12 hex timestamp chars plus 20 base-62
+random chars): sessions are minted descending from a timestamp three seconds in the
+past, requests ascending from now. The session id is resolved per conversation by
+:mod:`llm_proxy.providers.opencode.session`; the random mint here is only the
+last-resort fallback.
 """
 
 import hashlib
@@ -32,10 +23,9 @@ import time
 
 from llm_proxy.version import get_version
 
-#: The opencode CLI's own User-Agent shape, pinned to a known-good CLI
-#: release. The Zen edge checks the ``opencode/`` prefix, not an exact
-#: version; operators who need a different stamp override it via
-#: ``custom_headers``.
+#: The opencode CLI's own User-Agent shape, pinned to a known-good release. The Zen
+#: edge checks the ``opencode/`` prefix, not an exact version; ``custom_headers``
+#: overrides it.
 OPENCODE_USER_AGENT = "opencode/1.18.31 ai-sdk/provider-utils/4.0.40 runtime/bun/1.3.14"
 
 #: Static identity values the CLI sends on every request.
@@ -72,9 +62,8 @@ def _next_timestamp_slot(timestamp_ms: int) -> int:
 def _id(prefix: str, timestamp_ms: int, *, descending: bool) -> str:
     """One ``{prefix}_{time}{random}`` identifier in the CLI's shape.
 
-    The CLI writes the value's low 48 bits as 12 hex chars — byte 5 down to
-    byte 0 of the 64-bit slot — so the descending flavor is two's-complement
-    within those 48 bits, not over the full 64.
+    The CLI writes the slot's low 48 bits as 12 hex chars, so the descending flavor
+    is two's-complement within those 48 bits, not over the full 64.
     """
     current = _next_timestamp_slot(timestamp_ms)
     if descending:
@@ -85,12 +74,8 @@ def _id(prefix: str, timestamp_ms: int, *, descending: bool) -> str:
 
 
 def llm_proxy_user_agent() -> str:
-    """The proxy's own User-Agent stamp for the Go lane.
-
-    The Go docs ask clients to identify themselves with their own agent name
-    instead of a generic SDK or HTTP-library name; ``llm-proxy/<version>``
-    is that stamp. The Zen lane keeps :data:`OPENCODE_USER_AGENT` because its
-    free tier only accepts the CLI identity.
+    """The proxy's own User-Agent stamp for the Go lane: the Go docs ask clients to
+    identify themselves rather than send a generic SDK name.
     """
     return f"llm-proxy/{get_version()}"
 
@@ -102,11 +87,9 @@ def identity_headers(
 ) -> dict[str, str]:
     """The full identity header set for one request.
 
-    ``session_id`` is the conversation's stable upstream id, resolved by the
-    adapter from the client's own session header or the conversation content;
-    when it is absent a fresh CLI-shaped id is minted (the last-resort
-    fallback). ``user_agent`` replaces the lane's default stamp; the
-    per-request ``x-opencode-request`` id is always freshly minted.
+    ``session_id`` is the conversation's stable upstream id; when it is absent a
+    fresh CLI-shaped id is minted. ``user_agent`` replaces the lane's default stamp;
+    the per-request ``x-opencode-request`` id is always freshly minted.
     """
     now_ms = time.time_ns() // 1_000_000
     headers = dict(CLIENT_ID_HEADERS)
@@ -126,11 +109,9 @@ def mint_session_id(*, now_ms: int | None = None) -> str:
 def session_id_from_seed(seed: str) -> str:
     """A deterministic CLI-shaped session id derived from a conversation seed.
 
-    The same seed yields the same id in every worker and process, so a
-    conversation stays pinned to one backend even when the proxy runs
-    multiple workers and the client sends no session header. The digest is
-    placed in the CLI's shape (12 hex timestamp chars + 14 base-62 chars) so
-    the value looks like every other session id on the wire.
+    The same seed yields the same id in every worker and process, so a conversation
+    stays pinned to one backend with no stored state. The digest is placed in the
+    CLI's shape so the value looks like every other session id on the wire.
     """
     digest = hashlib.sha256(seed.encode("utf-8")).digest()
     time_hex = digest[:6].hex()

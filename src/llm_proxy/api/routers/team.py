@@ -60,7 +60,6 @@ logger = get_logger(__name__)
 
 
 async def _get_member_or_404(repo: UserRepository, user_id: int) -> UserRecord:
-    """Resolve a team member by id or raise a 404."""
     user = await repo.get_by_id(user_id)
     if not user:
         raise NotFoundError(message=f"User {user_id} not found")
@@ -68,11 +67,10 @@ async def _get_member_or_404(repo: UserRepository, user_id: int) -> UserRecord:
 
 
 async def _guard_last_active_admin(repo: UserRepository, target: UserRecord, action: str) -> None:
-    """Refuse an operation that would remove the last active admin.
+    """Refuse delete, demote or deactivate of the last active admin.
 
-    Applies to delete / demote / deactivate: any of them may target an admin,
-    but never the final active one, or the deployment would be left without a
-    usable admin account.
+    Any of them may target an admin, but never the final active one, or the
+    deployment is left without a usable admin account.
     """
     if (
         target.role == "admin"
@@ -86,9 +84,7 @@ async def _guard_last_active_admin(repo: UserRepository, target: UserRecord, act
 class MemberOperation:
     """A completed member-management operation, for post-commit bookkeeping.
 
-    Bundles the actor/action/target triple with the optional log, cache
-    invalidation, and audit-status details so the shared commit hook takes
-    one parameter instead of a travelling bundle of keyword arguments.
+    One bundle parameter instead of a travelling list of keyword arguments.
     """
 
     actor: str
@@ -106,19 +102,17 @@ class MemberOperation:
 async def _commit_member_operation(request: Request, op: MemberOperation) -> None:
     """Post-commit bookkeeping shared by member-management endpoints.
 
-    Invalidates the API-key / role caches so the change takes effect without
-    waiting for cache TTLs, logs the operation, and writes the audit entry.
-    Must run after ``session.commit()``.
+    Invalidates the API-key and role caches so changes apply without waiting for a
+    TTL, logs the operation, and writes the audit entry. Must run after commit.
     """
     if op.invalidate_api_keys:
         invalidate_api_key_cache()
     if op.invalidate_role_usernames:
         invalidate_user_role_cache(*op.invalidate_role_usernames)
     if op.invalidate_api_keys or op.invalidate_role_usernames:
-        # Both caches are process-local and built from the users/api_keys tables
-        # (not from ProxyConfig). Wake peer workers so they drop their snapshot
-        # when they adopt the new generation, instead of honouring a demoted
-        # role or a deactivated key until the 60-second TTL.
+        # Both caches are process-local and built from the users/api_keys tables, not
+        # from ProxyConfig. Wake peer workers so they drop their snapshot on adopting
+        # the new generation instead of honouring a demoted role for the 60-second TTL.
         await publish_config_generation(request)
     if op.log_message:
         logger.info(op.log_message, **(op.log_fields or {}))
@@ -158,7 +152,6 @@ async def _with_budget_spend(
 
 
 async def _member_with_spend(session: AsyncSession, user: UserRecord) -> TeamMemberRead:
-    """Attach the member's current-window spend to a single member."""
     return (await _with_budget_spend(session, [user]))[0]
 
 
@@ -194,9 +187,8 @@ async def create_member(
 ):
     repo = UserRepository(session)
     try:
-        # The initial password is chosen by the admin, so it must be treated
-        # as temporary: the member is forced to set their own password on
-        # first login before they can use the rest of the API.
+        # The initial password is chosen by the admin, so it is temporary: the member
+        # must set their own on first login before using the rest of the API.
         user = await repo.create_user(
             data.username, hash_password(data.password), role=data.role, must_change_password=True
         )
@@ -239,19 +231,16 @@ async def delete_member(
         raise ValidationError(message="You cannot delete your own account")
     await _guard_last_active_admin(repo, user, "delete")
 
-    # Delete their API keys using a scoped query rather than loading all keys
-    # into memory and filtering in Python.
+    # Delete their API keys through a scoped query, not by filtering in Python.
     api_key_repo = ApiKeyRepository(session)
     await api_key_repo.delete_api_keys_by_user(user_id)
 
-    # A hard delete is refused while the user still has an active console
-    # session (UserRepository.delete_user guards it). Revoke sessions first:
-    # "delete member" means delete, not "delete after the admin discovers the
-    # two-step deactivate-then-delete workaround".
+    # A hard delete is refused while the user still has an active console session
+    # (UserRepository.delete_user guards it), so revoke sessions first: "delete
+    # member" means delete, not deactivate-then-delete.
     session_repo = UserSessionRepository(session)
     await session_repo.deactivate_user_sessions(user_id)
 
-    # Delete the user (deactivated sessions are cascadingly deleted)
     await repo.delete_user(user_id)
 
     await session.commit()
@@ -284,12 +273,11 @@ async def update_member_role(
     session: AsyncSession = get_async_session_dep,
     admin: UserRecord = Depends(require_admin_role),
 ):
-    """Change a member's role (promote viewer -> admin, demote admin -> viewer).
+    """Change a member's role (viewer -> admin, admin -> viewer).
 
-    The role rides in the JWT ``type`` claim, so on an actual change all of
-    the member's existing tokens and session keys are revoked and they must
-    log in again at the new privilege level. Self-service role changes and
-    demoting the last active admin are refused.
+    The role rides in the JWT ``type`` claim, so an actual change revokes every
+    token and session key and the member logs in again at the new privilege level.
+    Self-role changes and demoting the last active admin are refused.
     """
     repo = UserRepository(session)
     target = await _get_member_or_404(repo, user_id)
@@ -302,9 +290,8 @@ async def update_member_role(
         await _guard_last_active_admin(repo, target, "demote")
 
     # A demoted viewer must obey the public-host tracing rule. Re-running DNS
-    # validation during a role change is slow and can fail on transient
-    # resolution; drop the personal config instead. The user can re-add a
-    # public collector after the demotion.
+    # validation is slow and can fail on transient resolution, so drop the personal
+    # config instead; the user can re-add a public collector after the demotion.
     had_tracing_config = target.tracing_config is not None
     if data.role == "viewer" and had_tracing_config:
         await repo.set_tracing_config(user_id, None)
@@ -354,12 +341,10 @@ async def deactivate_member(
     session: AsyncSession = get_async_session_dep,
     admin: UserRecord = Depends(require_admin_role),
 ):
-    """Deactivate a member without deleting them.
+    """Deactivate a member without deleting them. Idempotent.
 
-    A deactivated member cannot log in and all of their API keys stop
-    authenticating (the key cache snapshots the owner's status). Their keys,
-    usage history, and logs are preserved, and the account can be reactivated
-    later. Idempotent: deactivating an already-inactive member is a no-op.
+    A deactivated member cannot log in and their API keys stop authenticating (the
+    key cache snapshots owner status), while keys, usage history and logs are kept.
     """
     repo = UserRepository(session)
     target = await _get_member_or_404(repo, user_id)
@@ -375,8 +360,8 @@ async def deactivate_member(
         session_repo = UserSessionRepository(session)
         await session_repo.deactivate_user_sessions(user_id)
         await session.commit()
-        # The key cache snapshots user.is_active; drop it so the member's
-        # API keys are rejected without waiting for the cache TTL.
+        # The key cache snapshots user.is_active; drop it so the member's API keys
+        # are rejected without waiting for the cache TTL.
         await _commit_member_operation(
             request,
             MemberOperation(
@@ -407,9 +392,8 @@ async def reactivate_member(
 ):
     """Reactivate a previously deactivated member. Idempotent.
 
-    The member's API keys resume working (subject to their own is_active
-    flags); their JWTs stay revoked (deactivation bumped token_version), so
-    they must log in again.
+    Their API keys resume working; their JWTs stay revoked (deactivation bumped
+    token_version), so they must log in again.
     """
     repo = UserRepository(session)
     target = await _get_member_or_404(repo, user_id)
@@ -447,17 +431,15 @@ async def update_member_models(
 ):
     """Set a member's model allowlist (null = unrestricted, [] = deny all).
 
-    The constraint applies immediately: every request made with the member's
-    API keys is intersected with this list at authentication time, so keys
-    created before a tightening are restricted as well.
+    Applied at authentication time, so keys created before a tightening are
+    restricted as well.
     """
     repo = UserRepository(session)
     user = await _get_member_or_404(repo, user_id)
     await repo.set_allowed_models(user_id, data.allowed_models)
     await session.commit()
     await session.refresh(user)
-    # The key cache snapshots user constraints; drop it so the new allowlist
-    # takes effect without waiting for the cache TTL.
+    # The key cache snapshots user constraints; drop it so the new allowlist applies.
     await _commit_member_operation(
         request,
         MemberOperation(
@@ -479,21 +461,19 @@ async def update_member_budget(
     session: AsyncSession = get_async_session_dep,
     admin: UserRecord = Depends(require_admin_role),
 ):
-    """Set or clear a member's account-level budget (admin-only).
+    """Set or clear a member's account-level budget.
 
-    The cap aggregates spend across all of the member's API keys; when the
-    current-window spend reaches it, all of their keys are rejected (429).
-    Key-level budgets stay purely self-service — this envelope is the
-    admin-controlled guardrail. Explicit ``null`` for ``budget_usd`` clears
-    the budget and its window configuration.
+    The cap aggregates spend across all of the member's API keys; reaching it rejects
+    them with 429. Key-level budgets stay self-service. Explicit ``null`` clears the
+    budget and its window configuration.
     """
     repo = UserRepository(session)
     target = await _get_member_or_404(repo, user_id)
 
     update_fields = data.model_dump(exclude_unset=True)
     clearing_cap = "budget_usd" in update_fields and update_fields["budget_usd"] is None
-    # Clearing the cap implicitly clears the window config as well; setting
-    # window fields in the same request is contradictory.
+    # Clearing the cap implicitly clears the window config, so setting window
+    # fields in the same request is contradictory.
     if clearing_cap and ("budget_period" in update_fields or "budget_reset_day" in update_fields):
         raise ValidationError(
             message="budget_period and budget_reset_day cannot be set while clearing the budget"
@@ -502,12 +482,11 @@ async def update_member_budget(
     new_period = update_fields.get("budget_period", target.budget_period)
     new_reset_day = update_fields.get("budget_reset_day", target.budget_reset_day)
     if not clearing_cap:
-        # A window without any cap is meaningless; a reset day needs a monthly
-        # window. Checked against the effective values (request wins over stored).
+        # A window without any cap is meaningless and a reset day needs a monthly
+        # window; check effective values, where the request wins over stored.
         validate_budget_envelope(new_usd, new_period, new_reset_day)
-    # Clearing the cap clears the window configuration too; the repository
-    # applies the same rule, so the stale stored fields are dropped here to
-    # keep validation and storage consistent (see :func:`effective_budget_window`).
+    # The repository applies the same clearing rule, so drop the stale stored fields
+    # here to keep validation and storage consistent (:func:`effective_budget_window`).
     new_usd, new_period, new_reset_day = effective_budget_window(new_usd, new_period, new_reset_day)
 
     updated = await repo.set_budget(
@@ -518,8 +497,7 @@ async def update_member_budget(
     )
     assert updated is not None  # existence checked above
     await session.commit()
-    # The key cache snapshots user budget config; drop it so the new envelope
-    # takes effect without waiting for the cache TTL.
+    # The key cache snapshots user budget config; drop it so the new envelope applies.
     await _commit_member_operation(
         request,
         MemberOperation(
@@ -553,12 +531,10 @@ async def reset_member_budget(
     session: AsyncSession = get_async_session_dep,
     admin: UserRecord = Depends(require_admin_role),
 ):
-    """Manually reset a member's current budget window (admin-only).
+    """Reset a member's current budget window.
 
-    Stamps ``budget_reset_at=now``; current-period spend then counts only
-    usage at or after this point. Re-enables the member's keys when they were
-    blocked for exceeding the account budget (until the new window's spend
-    reaches the cap again).
+    Stamps ``budget_reset_at=now``, so period spend counts only later usage, which
+    re-enables keys blocked for exceeding the account budget.
     """
     repo = UserRepository(session)
     await _get_member_or_404(repo, user_id)
@@ -592,12 +568,11 @@ async def update_member_rate_limit(
     session: AsyncSession = get_async_session_dep,
     admin: UserRecord = Depends(require_admin_role),
 ):
-    """Set or clear a member's account-level rate limit (admin-only).
+    """Set or clear a member's account-level rate limit.
 
-    The cap applies across every key the member owns, including the UI
-    session key. Per-key limits are owner-scoped and admin-only, so they
-    cannot target a member's key; this is the member-level quota control the
-    Team view can actually apply.
+    The cap applies across every key the member owns, including the UI session key.
+    Per-key limits are owner-scoped and admin-only, so this is the team-level quota
+    control.
     """
     repo = UserRepository(session)
     await _get_member_or_404(repo, user_id)
@@ -637,12 +612,9 @@ async def update_member_username(
 ):
     """Rename a team member.
 
-    When an admin renames their own account, a fresh JWT is returned because
-    the current token's `sub` claim references the old username and would stop
-    resolving. Members' session API keys are keyed by user id and keep working.
-
-    The member's token_version is bumped during a successful rename so any
-    previously issued JWT stops working and cannot be revalidated later.
+    For a self-rename a fresh JWT is returned, since the old token's ``sub`` names
+    the old username; session API keys are keyed by user id and keep working. The
+    token_version bump stops previously issued JWTs from working.
     """
     repo = UserRepository(session)
     target = await _get_member_or_404(repo, user_id)
@@ -666,8 +638,8 @@ async def update_member_username(
         )
         set_console_cookie(response, request, access_token=access_token)
 
-    # The logs router caches role/user_id keyed by username; drop both names
-    # so a recycled username cannot inherit the previous owner's cached entry.
+    # The logs router caches role/user_id by username; drop both names so a
+    # recycled username cannot inherit the previous owner's cached entry.
     await _commit_member_operation(
         request,
         MemberOperation(
@@ -707,9 +679,8 @@ async def set_member_email(
 ):
     """Set an admin-attested email when email verification is unavailable.
 
-    The invite flow and OAuth set a verified email automatically. This route
-    exists for existing password accounts and for operators who deliberately
-    attest the address themselves.
+    The invite flow and OAuth set a verified email automatically; this route covers
+    existing password accounts and operators who attest the address themselves.
     """
     repo = UserRepository(session)
     await _get_member_or_404(repo, user_id)
@@ -806,12 +777,10 @@ async def reset_member_password(
     repo = UserRepository(session)
     target = await _get_member_or_404(repo, user_id)
     await repo.update_password(user_id, hash_password(data.password))
-    # The admin chose the new password, so the member must replace it with
-    # their own on next login.
+    # The admin chose the new password, so the member must replace it on next login.
     await repo.set_must_change_password(user_id, True)
-    # Revoke the member's existing JWTs and session API keys: an admin password
-    # reset is typically a response to a suspected compromise, so stale
-    # credentials must stop working immediately.
+    # Revoke the member's existing JWTs and session API keys: an admin password reset
+    # is typically a response to a suspected compromise.
     await repo.increment_token_version(user_id)
     session_repo = UserSessionRepository(session)
     await session_repo.deactivate_user_sessions(user_id)
@@ -823,8 +792,8 @@ async def reset_member_password(
             action=ActionCategory.UPDATE,
             target_user=target.username,
             extra={"operation": "password_reset"},
-            # The forced-change flag is read from the key-cache snapshot;
-            # drop it so regular API keys are rejected immediately.
+            # The forced-change flag is read from the key-cache snapshot; drop it so
+            # regular API keys are rejected immediately.
             invalidate_api_keys=True,
         ),
     )

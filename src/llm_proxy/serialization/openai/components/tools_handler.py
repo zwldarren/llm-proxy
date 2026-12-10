@@ -1,9 +1,3 @@
-"""OpenAI tools handler component.
-
-Responsible for building OpenAI-format tool definitions and tool_choice values
-from internal tool models.
-"""
-
 import logging
 from typing import Any
 
@@ -31,7 +25,6 @@ def _build_function_tool(
     properties: dict[str, Any],
     required: list[str],
 ) -> dict[str, Any]:
-    """Build a standard OpenAI function-tool definition."""
     return {
         "type": "function",
         "function": {
@@ -47,20 +40,15 @@ def _build_function_tool(
 
 
 class OpenAIToolsHandler:
-    """Builds OpenAI Chat Completions tool formats from internal tool models."""
-
     def build_tools(
         self, tools: list[ToolDefinition], target_endpoint: str = "chat_completions"
     ) -> list[dict[str, Any]]:
-        """Convert internal tool list to OpenAI tools format.
+        """Convert the internal tool list to OpenAI tools format.
 
-        ``target_endpoint`` selects the upstream API shape:
-        - ``"responses"`` (OpenAI Responses API): ``custom`` tools are a native
-          tool type and are forwarded as ``{"type": "custom", ...}``.
-        - ``"chat_completions"``: only ``type: "function"`` tools are valid.
-          ``custom`` tools have no equivalent, so they are dropped (with a
-          warning) — the same treatment ``tool_search`` receives in the protocol
-          converter.
+        ``target_endpoint`` selects the shape: Responses targets forward
+        ``custom`` tools natively; chat targets only accept ``type: "function"``
+        and drop ``custom`` tools with a warning (the same treatment
+        ``tool_search`` receives in the protocol converter).
         """
         result: list[dict[str, Any]] = []
         for tool in tools:
@@ -75,9 +63,8 @@ class OpenAIToolsHandler:
                     func_def["strict"] = tool.strict
                 result.append({"type": "function", "function": func_def})
             elif isinstance(tool, OpenAIToolSearchTool):
-                # Convert OpenAI Responses tool_search to a standard function
-                # tool so that providers only supporting Chat Completions API
-                # can recognize and invoke it — same pattern as web_search below.
+                # Convert Responses tool_search to a standard function tool for
+                # chat-only providers (same pattern as web_search below).
                 result.append(
                     _build_function_tool(
                         name="tool_search",
@@ -101,11 +88,10 @@ class OpenAIToolsHandler:
                     )
                 )
             elif isinstance(tool, OpenAIWebSearchTool):
-                # Convert OpenAI Responses web_search tool to a standard function
-                # tool so that providers only supporting Chat Completions API
-                # (DeepSeek, OpenRouter, etc.) can recognize and invoke it.
-                # When a web search interceptor is configured (e.g. SearXNG),
-                # WebSearchStage replaces this tool before it reaches here.
+                # Convert Responses web_search to a standard function tool for
+                # chat-only providers (DeepSeek, OpenRouter, ...). When a web
+                # search interceptor is configured, WebSearchStage replaces this
+                # tool before it reaches here.
                 result.append(
                     _build_function_tool(
                         name="web_search",
@@ -125,7 +111,7 @@ class OpenAIToolsHandler:
                 )
             elif isinstance(tool, CustomTool):
                 if target_endpoint == "responses":
-                    # OpenAI Responses API supports custom tools natively (flat format).
+                    # Responses targets carry custom tools natively (flat format).
                     tool_def: dict[str, Any] = {"type": "custom", "name": tool.name}
                     if tool.description:
                         tool_def["description"] = tool.description
@@ -141,12 +127,11 @@ class OpenAIToolsHandler:
                         tool_def["format"] = format_dict
                     result.append(tool_def)
                 else:
-                    # Chat Completions: convert custom tool to a function tool with
-                    # a single ``content`` string parameter. Embed grammar in the
-                    # description so the model can produce correctly-formatted output.
-                    # On the response side, the streaming transformer and
-                    # format_response will unwrap the content string back into the
-                    # ``custom_tool_call.input`` field expected by Codex.
+                    # Chat Completions: bridge to a function tool with a single
+                    # ``content`` string parameter, grammar riding the description
+                    # so the model produces correctly-formatted output. The
+                    # response side unwraps the content back into
+                    # ``custom_tool_call.input`` (Codex).
                     result.append(
                         {
                             "type": "function",
@@ -162,7 +147,6 @@ class OpenAIToolsHandler:
         return result
 
     def build_tool_choice(self, tool_choice: Any, target_endpoint: str = "chat_completions") -> Any:
-        """Convert internal tool_choice to OpenAI format."""
         match tool_choice:
             case ToolChoice():
                 # Anthropic uses "any" where OpenAI uses "required".
@@ -174,8 +158,7 @@ class OpenAIToolsHandler:
             case ToolChoiceCustom():
                 if target_endpoint == "responses":
                     return {"type": "custom", "name": tool_choice.name}
-                # Custom tool is converted to a function tool for Chat Completions.
-                # Force the model to call this specific tool by name.
+                # Custom tools become function tools on chat; force the call by name.
                 return {"type": "function", "function": {"name": tool_choice.name}}
             case ToolChoiceHosted():
                 # Chat Completions has no hosted-tool choice, so it degrades to
@@ -190,9 +173,9 @@ class OpenAIToolsHandler:
                         "tools": tool_choice.allowed_tools.tools,
                         "mode": tool_choice.allowed_tools.mode,
                     }
-                # Chat Completions has no allowed_tools concept; the tool set is
-                # filtered to the allowed subset by the request builder, so the
-                # selection mode alone is the correct tool_choice here.
+                # Chat Completions has no allowed_tools concept; the request
+                # builder filters the set to the allowed subset, so the mode
+                # alone is the correct tool_choice here.
                 mode = tool_choice.allowed_tools.mode
                 return "required" if mode == "any" else mode
             case str():
@@ -204,14 +187,11 @@ class OpenAIToolsHandler:
 
     @staticmethod
     def _custom_tool_to_function(tool: Any) -> dict[str, Any]:
-        """Convert a CustomTool to a Chat Completions function-tool definition.
+        """Convert a CustomTool (freeform/grammar) into a function-tool definition.
 
-        Custom tools (freeform/grammar) have no JSON-schema parameters, so we
-        wrap them as a function tool with a single ``content`` string param.
-        Grammar definitions are embedded in the description so the model can
-        produce correctly-formatted output.
-
-        Mirrors LiteLLM's ``convert_custom_tool_to_function_tool``.
+        Custom tools have no JSON-schema parameters, so the freeform input wraps
+        as a single ``content`` string param with the grammar embedded in the
+        description. Mirrors LiteLLM's ``convert_custom_tool_to_function_tool``.
         """
         description = custom_tool_bridge_description(tool)
         return {
@@ -231,7 +211,6 @@ class OpenAIToolsHandler:
 
     @staticmethod
     def _build_tool_choice_from_dict(tc: dict[str, Any]) -> Any:
-        """Build OpenAI tool_choice from a dict value."""
         match tc.get("type"):
             case "auto" | "none" | "required":
                 return tc["type"]

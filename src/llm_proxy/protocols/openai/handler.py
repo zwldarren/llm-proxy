@@ -16,12 +16,11 @@ def _clear_client_headers() -> None:
 
 
 async def _capture_client_headers(request: Any, fastapi_request: Any) -> None:
-    """Protocol middleware: capture client headers for upstream passthrough.
+    """Capture client headers before UnifiedProcessor runs.
 
-    Runs before UnifiedProcessor. The OpenRouter adapter merges the captured
-    per-request control headers (``X-OpenRouter-Metadata``,
-    ``X-OpenRouter-Cache*``) when building upstream requests, so a client's
-    opt-ins are not lost at the proxy hop.
+    The OpenRouter adapter merges the captured control headers
+    (``X-OpenRouter-Metadata``, ``X-OpenRouter-Cache*``), so client opt-ins
+    survive the proxy hop.
     """
     from llm_proxy.providers.openai.client_headers import capture_client_headers
 
@@ -32,9 +31,8 @@ async def _capture_client_headers(request: Any, fastapi_request: Any) -> None:
 
 openai_protocol = ProtocolEndpoint(
     name="openai",
-    # Path aliases: clients whose base_url is missing /v1 or double-writes it
-    # ("{base}/v1" + "/v1/chat/completions") still reach the endpoint. Mirrors
-    # the openresponses protocol's alias set.
+    # Aliases for base_urls that omit /v1 or double-write it ("{base}/v1" +
+    # "/v1/chat/completions"). Mirrors the openresponses alias set.
     paths=["/v1/chat/completions", "/chat/completions", "/v1/v1/chat/completions"],
     request_model=ChatCompletionRequest,
     streaming_transformer=OpenAIStreamingTransformer,

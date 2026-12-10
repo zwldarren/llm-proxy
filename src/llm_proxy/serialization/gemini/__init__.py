@@ -1,7 +1,5 @@
-"""Gemini provider serializer package.
-
-Mixin modules for Gemini API format conversion.
-The GeminiProviderSerializer is registered in .serializer.
+"""Mixin modules for Gemini API format conversion; ``GeminiProviderSerializer``
+is registered in ``.serializer``.
 """
 
 from llm_proxy.serialization.gemini.conversation import GeminiConversationMixin

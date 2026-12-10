@@ -1,18 +1,10 @@
-"""Smart-routing orchestration: virtual-model resolution with continuity.
+"""Smart-routing orchestration: virtual-model resolution with conversation
+continuity for ``auto``/``fast``/``best``.
 
-Extracted from ``llm_proxy.api.dependencies._build_request_context``. Owns the
-application-layer routing workflow that runs when a client requests a virtual
-model (``auto``/``fast``/``best``): conversation-continuity lookup, resolution
-against the candidate pool, and storing the chosen model for the next turn.
-
-The derived conversation key is returned on the decision's ``conversation_key``
-so request logs can stitch turns into conversations; it is computed whether or
-not Redis is configured, because outcome measurement must not depend on the
-continuity cache being available (ADR-0018).
-
-The per-API-key model-restriction re-check intentionally stays in the API
-context layer (``llm_proxy.api.context``) so this module never depends on
-``llm_proxy.api`` and remains a pure routing concern.
+The conversation key is computed even without Redis: outcome measurement must
+not depend on the continuity cache being available (ADR-0018). The per-API-key
+model-restriction re-check stays in ``llm_proxy.api.context`` so this module
+never depends on ``llm_proxy.api``.
 """
 
 import logging
@@ -35,13 +27,6 @@ logger = logging.getLogger("llm-proxy.routing.orchestrator")
 
 @dataclass
 class SmartRoutingResult:
-    """Outcome of resolving a virtual model request.
-
-    ``resolved_model`` is the concrete model chosen by the router;
-    ``requested_model`` is the virtual model name the client asked for;
-    ``routing_decision`` carries the full routing decision for telemetry.
-    """
-
     resolved_model: str
     routing_decision: RoutingDecision
     requested_model: str
@@ -61,10 +46,7 @@ async def orchestrate_smart_routing(
 ) -> SmartRoutingResult | None:
     """Resolve a virtual model request to a concrete model.
 
-    Returns ``None`` when ``model_name`` is not a virtual model (no routing
-    needed). Otherwise performs conversation-continuity lookup, resolves the
-    virtual model, stores the chosen model for
-    the next turn, and returns the resolution result. Raises
+    Returns ``None`` when ``model_name`` is not a virtual model. Raises
     :class:`ConfigurationError` when smart routing is disabled or a non-chat
     request targets a virtual model.
     """
@@ -83,7 +65,6 @@ async def orchestrate_smart_routing(
 
     messages = extract_messages_for_routing(request)
 
-    # ─── Conversation continuity: retrieve previous model ───
     # Derived unconditionally: the key is also the telemetry handle that stitches
     # turns into conversations, and that must not depend on Redis being present.
     conv_key = conversation_key(session_id, messages)
@@ -118,7 +99,6 @@ async def orchestrate_smart_routing(
         conversation_key=conv_key,
     )
 
-    # ─── Store the chosen model for next turn ───
     if redis is not None and conv_key:
         try:
             await redis.setex(

@@ -1,18 +1,10 @@
 """OpenResponses spec error-code mapping.
 
-Shared by the HTTP error middleware (``api/middleware/exceptions.py``) and
-the streaming ``response.failed`` event builder
-(``core/processing/streaming_processor.py``) so both transports emit the same
-spec error code for the same underlying error.
-
-The OpenResponses spec error enum is a superset of the OpenAI Chat
-Completions error types: the common codes (``invalid_request``,
-``not_found``, ``too_many_requests``, ``model_error``, ``server_error``) are
-complemented by more specific ones (``authentication_failed``,
-``permission_denied``, ``context_length_exceeded``, ``content_filter``,
-``previous_response_not_found``). Mapping to the most specific code keeps
-HTTP error bodies, streaming ``error`` events, and the WebSocket error
-envelope consistent for clients.
+Shared by the HTTP error middleware and the streaming ``response.failed`` event
+builder so both transports emit the same spec code for the same error. The spec
+enum is a superset of the OpenAI Chat error types, and mapping to the most
+specific code keeps HTTP bodies, streaming ``error`` events and the WebSocket
+envelope consistent.
 """
 
 # OpenAI-style error types → OpenResponses spec error codes.
@@ -47,12 +39,11 @@ def is_openresponses_path(path: str) -> bool:
 
 
 def openresponses_error_code(error_type: str | None) -> str:
-    """Map an OpenAI-style error type to the OpenResponses spec error code.
+    """Map an error type to the spec code; unknown types pass through unchanged.
 
-    Unknown non-empty types pass through unchanged: they may already be spec
-    codes raised directly (``previous_response_not_found``, ``not_found``),
-    which must not be collapsed to a generic code. Empty/None defaults to
-    ``server_error``.
+    They may already be spec codes raised directly
+    (``previous_response_not_found``), which must not be collapsed. Empty/None
+    defaults to ``server_error``.
     """
     if not error_type:
         return "server_error"
@@ -62,10 +53,8 @@ def openresponses_error_code(error_type: str | None) -> str:
 def client_error_message(exc: Exception, *, fallback: str = "Internal server error") -> str:
     """Return client-safe error text for a 4xx, generic text for a 5xx.
 
-    Validation errors carry actionable text and are safe to echo. Server-side
-    failures may embed upstream URLs, credentials, or stack details, so the
-    streaming ``response.failed`` path and the WebSocket envelope must share
-    one redaction policy instead of each choosing its own.
+    Server-side failures can embed upstream URLs, credentials or stack details,
+    so the streaming and WebSocket paths share one redaction policy.
     """
     status = getattr(exc, "status_code", None) or 500
     if status >= 500:

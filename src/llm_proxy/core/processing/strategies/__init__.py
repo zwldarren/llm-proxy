@@ -1,11 +1,7 @@
 """Request processing strategies.
 
-Concrete strategies live in focused submodules — ``chat``, ``embedding``,
-``image`` (generation + edit), and ``audio`` (speech + transcription +
-translation). The base class and streaming-response marker live in ``base``,
-and the request-type → strategy registry plus :func:`get_strategy` helper live
-in ``registry``. This package init only re-exports the public surface for
-backward compatibility.
+One submodule per strategy family; this package init only re-exports the public
+surface. The request-type → strategy registry lives in ``registry``.
 """
 
 from llm_proxy.core.processing.strategies.audio import (

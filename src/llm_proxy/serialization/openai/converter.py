@@ -1,8 +1,7 @@
-# src/llm_proxy/core/serialization/openai/converter.py
 """OpenAI message and content conversion functions.
 
-Pure functions for converting between Unified models and OpenAI message format.
-These functions have no dependency on a serializer class.
+Pure functions between the unified models and OpenAI message format, shared by
+the provider serializer and the chat-completions request builder.
 """
 
 from dataclasses import dataclass
@@ -61,7 +60,7 @@ from llm_proxy.serialization.responses_toolkit.namespace import (
 
 logger = get_logger(__name__)
 
-# Tuples of tool result block types used in isinstance checks across multiple functions
+# Tool result block types shared by isinstance checks in several functions.
 _TOOL_RESULT_BLOCKS = (
     ToolResultBlock,
     WebSearchToolResultBlock,
@@ -82,13 +81,11 @@ _DEGRADABLE_TOOL_RESULT_BLOCKS = (
 
 
 def _effective_role_for_provider(role: str, context: BuildContext | None = None) -> str:
-    """Return the role to send to the upstream provider.
+    """Role to send upstream, degrading ``developer`` to ``system`` on chat targets.
 
-    The OpenAI Responses API supports the ``developer`` role. OpenAI's own
-    Chat Completions endpoint also accepts it, but many other OpenAI-compatible
-    Chat Completions providers reject it. Degrade ``developer`` to ``system``
-    only when the target endpoint is Chat Completions. The decision is based on
-    the target endpoint, not the provider display name.
+    OpenAI's own Chat Completions endpoint accepts ``developer``, but many other
+    OpenAI-compatible providers reject it, so the decision keys on the target
+    endpoint, not the provider display name.
     """
     if role != "developer":
         return role
@@ -102,10 +99,8 @@ def format_conversation(
 ) -> list[dict[str, Any]]:
     """Convert ConversationContext to OpenAI messages format.
 
-    Note: In OpenAI format, tool_result blocks must be separate messages
-    with role="tool", not embedded in user messages. This function handles
-    the conversion from unified format (where tool_result can be in user messages)
-    to OpenAI format.
+    Tool-result blocks become separate ``role="tool"`` messages: OpenAI format
+    requires that, while the unified format allows them inside user messages.
     """
     result: list[dict[str, Any]] = []
 
@@ -134,10 +129,8 @@ def format_conversation(
 def _context_provider_type(context: BuildContext | None) -> str:
     """Resolve the provider *type* (e.g. ``openrouter``) from a build context.
 
-    ``BuildContext.provider_name`` is the operator-chosen provider label and may
-    differ from the adapter type; ``provider_type`` carries the registered
-    adapter/serializer type that provider-specific wire decisions key on. Direct
-    callers and tests that set only ``provider_name`` still resolve correctly.
+    ``provider_name`` is the operator-chosen label and may be arbitrary;
+    ``provider_type`` carries the registered adapter type wire decisions key on.
     """
     if context is None:
         return "openai"
@@ -163,13 +156,11 @@ def _chat_part_media_class(part: Any) -> str | None:
 def _split_mixed_file_and_media_messages(
     messages: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Split a message that mixes a ``file`` part with image/video parts.
+    """Split user messages mixing a ``file`` part with image/video parts.
 
-    Zhipu / Z.AI GLM reject a ``content`` array carrying a ``file`` part together
-    with ``image_url`` / ``video_url`` ("Not support passing both the ``file``
-    and ``image_url`` or ``video_url`` parameters at the same time"). Text parts
-    are neutral, so they stay with whichever neighbour they were next to and the
-    message is split only at a file↔media boundary, preserving order.
+    Zhipu / Z.AI GLM reject a ``content`` array carrying ``file`` together with
+    ``image_url`` / ``video_url``; text parts are neutral, so the message splits
+    only at a file↔media boundary, preserving order.
     """
     split: list[dict[str, Any]] = []
     for message in messages:
@@ -204,29 +195,23 @@ def _split_mixed_file_and_media_messages(
 
 
 def _is_empty_assistant_message(message: dict[str, Any]) -> bool:
-    """Return True for an assistant message that providers cannot consume.
+    """True for an assistant message chat-completions providers cannot consume.
 
-    Chat-completions providers reject an assistant turn that says nothing and
-    calls nothing (surfaced as "Upstream request failed"). This arises when a
-    Responses-API turn carried only encrypted reasoning — ``encrypted_content``
-    is OpenAI-Responses-specific and is dropped for chat-completions targets, so
-    the message serializes to at most a blank ``reasoning_content`` with no
-    ``content``/``tool_calls``. Dropping such messages here keeps the Chat
-    Completions body valid; the reasoning is still preserved on the internal
-    ``ThinkingBlock`` so a Responses-API provider can round-trip it.
-
-    A message carrying a non-empty ``reasoning_content``/``reasoning`` is kept,
-    since reasoning-capable chat-completions providers (e.g. DeepSeek) accept and
-    use it.
+    Providers reject an assistant turn with no content and no tool calls, which
+    arises when a Responses-API turn carried only encrypted reasoning (dropped
+    for chat targets). Dropping such messages keeps the Chat Completions body
+    valid; the reasoning survives on the internal ``ThinkingBlock`` for
+    Responses round-trips. A non-empty ``reasoning_content``/``reasoning`` is
+    kept (reasoning-capable providers such as DeepSeek accept it).
     """
     if message.get("role") != "assistant":
         return False
     if message.get("content") or message.get("tool_calls"):
         return False
     if message.get("reasoning_details"):
-        # A details-only turn: OpenRouter returns encrypted/summary reasoning
-        # with no plaintext, and a model that produced it requires the array
-        # back on the next turn.
+        # Details-only turn: OpenRouter returns encrypted/summary reasoning with
+        # no plaintext, and the producing model requires the array back on the
+        # next turn.
         return False
     reasoning = message.get("reasoning_content") or message.get("reasoning") or ""
     if reasoning.strip() == "tool call":
@@ -237,12 +222,7 @@ def _is_empty_assistant_message(message: dict[str, Any]) -> bool:
 def _message_to_openai(
     msg: Message, context: BuildContext | None = None
 ) -> dict[str, Any] | list[dict[str, Any]]:
-    """Convert a single Message to OpenAI format.
-
-    Returns:
-        A single message dict, or a list of message dicts if the message
-        contains ToolResultBlock(s) that need to be separated into tool role messages.
-    """
+    """Convert one Message, splitting tool results into separate tool messages."""
     if msg.role == "tool":
         return _tool_message_to_openai(msg)
     if msg.role == "developer":
@@ -255,10 +235,9 @@ def _message_to_openai(
     if msg.role == "assistant":
         return _assistant_message_to_openai(msg, context)
     if msg.role == "system":
-        # Anthropic's mid-conversation system messages (mid_conv_system) are not
-        # supported by most of OpenAI-format providers. Degrade to user message so the
-        # instruction text is still sent without causing provider errors.
-        # Wrap the content in XML tags to preserve semantic intent.
+        # Mid-conversation system messages (Anthropic mid_conv_system) are not
+        # supported by most OpenAI-format providers: degrade to a user message
+        # wrapped in XML tags to preserve semantic intent.
         sys_text = _content_to_string(msg.content)
         if sys_text:
             wrapped = f"<system-prompt>\n{sys_text}\n</system-prompt>"
@@ -270,12 +249,7 @@ def _message_to_openai(
 
 
 def _tool_message_to_openai(msg: Message) -> dict[str, Any]:
-    """Convert a tool message to OpenAI format.
-
-    Tool result content may be a plain string or a list of content blocks
-    (text + images). All text blocks are concatenated and any non-text blocks
-    are degraded to placeholders so nothing is silently dropped.
-    """
+    """Convert a tool message, concatenating text and degrading non-text blocks."""
     tool_msg: dict[str, Any] = {"role": msg.role}
     content_text = ""
     tool_call_id = ""
@@ -295,12 +269,10 @@ def _tool_message_to_openai(msg: Message) -> dict[str, Any]:
 
 
 def _tool_result_content_to_output_text(content: Any) -> str:
-    """Convert tool result content to a single output string.
+    """Convert tool result content to one output string (text joined, non-text degraded).
 
-    Text blocks are concatenated. Non-text blocks (e.g. images) cannot be
-    carried in the string-only ``function_call_output.output`` field, so they
-    are degraded to placeholders. This prevents tool result content from being
-    silently lost when the upstream API only supports string output.
+    The string-only ``function_call_output.output`` field cannot carry images,
+    so they become placeholders instead of being silently lost.
     """
     if isinstance(content, str):
         return content
@@ -323,19 +295,9 @@ def _tool_result_content_to_output_text(content: Any) -> str:
 def _user_message_to_openai(
     msg: Message, context: BuildContext | None = None
 ) -> dict[str, Any] | list[dict[str, Any]]:
-    """Convert a user message to OpenAI format.
-
-    User messages support multimodal content (text + images).
-    If the user message contains ToolResultBlock(s), they must be converted
-    to separate tool role messages per OpenAI format requirements.
-
-    In Anthropic format, tool_result blocks are inside user messages.
-    In OpenAI format, tool results must be separate messages with role="tool".
-
-    Returns:
-        A single user message dict, or a list of [user_message, tool_message, ...]
-        if tool_result blocks are present.
-    """
+    """Convert a user message; embedded tool results become separate ``role="tool"``
+    messages (Anthropic format nests tool results in user messages, OpenAI
+    format requires them split out)."""
     tool_results: list[Any] = []
     other_blocks: list[Any] = []
 
@@ -372,13 +334,6 @@ def _user_message_to_openai(
 
 
 def _tool_result_to_openai_tool_message(block: Any, name: str | None = None) -> dict[str, Any]:
-    """Convert a ToolResultBlock (or compatible result block) to OpenAI tool role message format.
-
-    OpenAI format requires:
-    - role: "tool"
-    - tool_call_id: the ID of the tool call this result is for
-    - content: the result content (must be string)
-    """
     content = getattr(block, "content", "")
     if isinstance(content, list):
         content = _content_to_string(content)
@@ -405,19 +360,8 @@ def _tool_result_to_openai_tool_message(block: Any, name: str | None = None) -> 
 def _assistant_message_to_openai(
     msg: Message, context: BuildContext | None = None
 ) -> dict[str, Any] | list[dict[str, Any]]:
-    """Convert an assistant message to OpenAI format.
-
-    Assistant messages can contain text and tool calls.
-    ThinkingBlock is converted to `reasoning_content` field.
-
-    If the message contains ToolResultBlock or WebSearchToolResultBlock
-    (from Anthropic server_tool_use results), they are converted to
-    separate tool role messages.
-
-    Returns:
-        A single assistant message dict, or a list of
-        [assistant_message, tool_message, ...] if tool result blocks are present.
-    """
+    """Convert an assistant message; ThinkingBlock rides as ``reasoning_content``
+    and tool results become separate tool messages."""
     tool_result_blocks: list[Any] = []
 
     reasoning_parts: list[str] = []
@@ -431,10 +375,10 @@ def _assistant_message_to_openai(
         if isinstance(block, TextBlock):
             content_parts.append({"type": "text", "text": block.text})
         elif isinstance(block, ImageBlock):
-            # An assistant turn carrying an image has no faithful wire shape on
-            # either target (Chat Completions assistant content is text-only;
-            # Responses assistant input content is ``output_text``/``refusal``).
-            # Keep a placeholder instead of dropping the block silently.
+            # Assistant images have no faithful wire shape on either target (chat
+            # assistant content is text-only; Responses assistant input content
+            # is ``output_text``/``refusal``); keep a placeholder instead of
+            # dropping the block silently.
             degraded = degrade_block_to_text(block)
             if degraded:
                 content_parts.append({"type": "text", "text": degraded})
@@ -453,10 +397,9 @@ def _assistant_message_to_openai(
             if isinstance(details, list):
                 reasoning_details.extend(details)
         elif isinstance(block, (ToolUseBlock, ServerToolUseBlock)):
-            # Flatten history call names for Chat Completions targets so they
-            # match the flattened tool definitions sent upstream (models echo
-            # the history name). Native Responses targets keep original names
-            # because their tool definitions are not flattened.
+            # Flatten history call names on chat targets so they match the
+            # flattened tool definitions sent upstream (models echo the history
+            # name); Responses targets keep original names.
             tc_name = block.name
             if context is not None and context.target_endpoint != "responses":
                 tc_name = flatten_history_tool_name(context.namespace_map, tc_name)
@@ -465,10 +408,8 @@ def _assistant_message_to_openai(
                 "type": "function",
                 "function": {
                     "name": tc_name,
-                    # Canonical (key-sorted, compact) arguments: the same
-                    # logical call re-encoded by the client with a different
-                    # key order must stay byte-identical across turns so
-                    # upstream prefix/prompt caches keep hitting.
+                    # Canonical arguments keep a re-encoded call byte-identical
+                    # across turns so upstream prefix/prompt caches keep hitting.
                     "arguments": canonical_json_string(block.input),
                 },
             }
@@ -477,7 +418,7 @@ def _assistant_message_to_openai(
             tool_calls.append(tc)
         elif isinstance(block, CustomToolUseBlock):
             if context is not None and context.target_endpoint == "responses":
-                # The Responses API supports custom tool calls natively.
+                # Responses targets carry custom tool calls natively.
                 tool_calls.append(
                     {
                         "id": block.id,
@@ -489,18 +430,15 @@ def _assistant_message_to_openai(
                     }
                 )
             else:
-                # Chat Completions only accepts ``type: "function"`` tool calls;
-                # strict OpenAI-compatible providers reject ``type: "custom"``
-                # ("unknown variant `custom`, expected `function`"). Re-wrap the
-                # freeform input into the ``{"content": ...}`` envelope used by
-                # the custom-tool function bridge (see
-                # OpenAIToolsHandler._custom_tool_to_function) so the history
-                # matches the converted tool definitions the provider received.
+                # Chat Completions only accepts ``type: "function"`` tool calls
+                # (strict providers reject ``type: "custom"``). Re-wrap the
+                # freeform input in the ``{"content": ...}`` envelope of the
+                # custom-tool function bridge (``OpenAIToolsHandler._custom_tool_to_function``)
+                # so history matches the converted tool definitions upstream.
                 inner = block.input
                 if isinstance(inner, str):
-                    # Freeform custom-tool input usually carries JSON; normalize
-                    # parseable payloads so history calls stay byte-identical
-                    # across turns (same rationale as ``arguments``).
+                    # Normalize parseable freeform input so history calls stay
+                    # byte-identical across turns (same rationale as ``arguments``).
                     inner = canonical_json_string_if_parseable(inner)
                 tool_calls.append(
                     {
@@ -559,10 +497,9 @@ def _assistant_message_to_openai(
     if reasoning_is_redacted:
         result["reasoning_is_redacted"] = True
     if reasoning_details and (context is None or context.target_endpoint != "responses"):
-        # OpenRouter's structured reasoning array, echoed back verbatim. Like
-        # ``reasoning_content`` it is replayed whatever the destination: the
-        # client sent it, and the Chat Completions message schema tolerates the
-        # extra field. Not for Responses targets, whose items have no such key.
+        # OpenRouter's structured reasoning array, echoed verbatim: the client
+        # sent it and the chat message schema tolerates the extra field (Responses
+        # targets' items have no such key, so not for them).
         result["reasoning_details"] = reasoning_details
 
     if msg.name is not None:
@@ -581,7 +518,6 @@ def _assistant_message_to_openai(
 
 
 def _restore_reasoning_from_cache(tool_calls: list[dict[str, Any]]) -> str | None:
-    """Try to restore reasoning from cache for tool calls without explicit reasoning."""
     from llm_proxy.core.reasoning_cache import get as _cache_get
 
     for tc in tool_calls:
@@ -594,10 +530,6 @@ def _restore_reasoning_from_cache(tool_calls: list[dict[str, Any]]) -> str | Non
 
 
 def _content_to_string(content: list[Any]) -> str:
-    """Convert content blocks to a plain string.
-
-    Extracts text from TextBlocks and ToolResultBlocks.
-    """
     result: list[str] = []
     for block in content:
         if isinstance(block, TextBlock):
@@ -613,21 +545,15 @@ def _content_to_string(content: list[Any]) -> str:
 
 
 def _make_media_url(source: Any, default_media_type: str) -> str:
-    """Build a data URL or passthrough URL from a media source.
-
-    For base64 sources, constructs a ``data:`` URL with the given default
-    media type if the source does not specify one. For url and file_id
-    sources, returns the raw data unchanged.
-    """
+    """Build a ``data:`` URL (defaulting the media type) or pass the raw URL/file id."""
     if source.type == "base64":
         media_type = source.media_type or default_media_type
         return f"data:{media_type};base64,{source.data}"
     return source.data
 
 
-# ---------------------------------------------------------------------------
-# Per-provider document/file mapping on the Chat Completions wire
-# ---------------------------------------------------------------------------
+# Per-provider document/file mapping on the Chat Completions wire.
+#
 # Chat Completions has no single ``file`` shape: OpenAI, OpenRouter and Zhipu
 # (Z.AI) nest it under a ``file`` object, DeepSeek uses top-level keys, Mistral
 # spells documents ``document_url``, and only some providers accept an external
@@ -777,10 +703,9 @@ def chat_document_url_needs_download(provider_name: str) -> bool:
     """Whether URL document sources must be downloaded and inlined.
 
     True when the provider has no URL field on its ``file`` part but does accept
-    the inlined form — i.e. Chat Completions OpenAI / the generic
-    ``openai-compatible`` adapter, whose ``file`` part carries base64 data only.
-    Providers that take a URL directly keep it; providers with no document part
-    at all cannot be helped by inlining.
+    the inlined form (OpenAI and the generic ``openai-compatible`` adapter carry
+    base64 only). Providers taking a URL directly keep it; providers with no
+    document part at all cannot be helped by inlining.
     """
     target = _CHAT_FILE_TARGETS.get(provider_name)
     if target is None or target.url_field is not None:
@@ -789,13 +714,11 @@ def chat_document_url_needs_download(provider_name: str) -> bool:
 
 
 def chat_file_media_type_accepted(provider_name: str, media_type: str) -> bool:
-    """Whether *media_type* may be sent inlined to *provider_name*'s file part."""
     target = _CHAT_FILE_TARGETS.get(provider_name)
     return target is not None and _accepts_chat_file_media_type(target, media_type)
 
 
 def _accepts_chat_file_media_type(target: _ChatFileTarget, media_type: str) -> bool:
-    """Whether *target* accepts a file of *media_type* through its file part."""
     normalized = normalize_media_type(media_type)
     if normalized.startswith("image/"):
         return target.accepts_images
@@ -824,8 +747,8 @@ def _render_chat_file_part(
     """Render a document/file part for *target*, or None when unrepresentable.
 
     A URL source is refused when the provider has no URL field, and a
-    ``file_id`` when the provider has no Files API — the caller then degrades
-    the block instead of forwarding a field the upstream rejects.
+    ``file_id`` when the provider has no Files API; the caller then degrades the
+    block instead of forwarding a field the upstream rejects.
     """
     if target.style == "document_url":
         value = url or data_uri
@@ -860,11 +783,8 @@ def _render_chat_file_part(
 
 
 def _block_to_openai_part(block: Any, provider_name: str) -> dict[str, Any] | None:
-    """Convert a single content block to an OpenAI part dict.
-
-    Returns the part dict for recognized block types, or ``None`` if the block
-    type is not directly convertible (caller should handle degradation).
-    """
+    """Convert one content block to an OpenAI part dict, or None when the caller
+    must handle degradation."""
     converted = try_convert_block(block)
     if converted is not None:
         block = converted
@@ -1023,14 +943,10 @@ def _block_to_openai_part(block: Any, provider_name: str) -> dict[str, Any] | No
 
 
 def _block_to_responses_part(block: Any) -> dict[str, Any] | None:
-    """Build an OpenAI Responses content part for a block whose Chat
-    Completions shape cannot carry the information faithfully.
-
-    Chat Completions has no ``file_id`` image source, no ``file_url`` field and
-    no per-file ``detail``; the generic converter flattens those into a single
-    ``image_url``/``file_data`` string. Returns ``None`` for every block the
-    Chat Completions shape represents faithfully (the provider serializer
-    rewrites those part types afterwards).
+    """Responses content part for blocks whose Chat Completions shape loses
+    information (no ``file_id`` image source, no ``file_url`` field, no per-file
+    ``detail``). Returns None for blocks the chat shape represents faithfully;
+    the provider serializer rewrites those part types afterwards.
     """
     if isinstance(block, ImageBlock) and block.source.type == "file_id":
         part: dict[str, Any] = {"type": "input_image", "file_id": block.source.data}
@@ -1072,11 +988,9 @@ def _document_content_to_parts(
 ) -> list[dict[str, Any]]:
     """Convert an Anthropic ``document`` ``content`` source into OpenAI parts.
 
-    ``DocumentSource.data`` for a ``content`` source holds the raw Anthropic
-    payload: a plain string or a list of ``text``/``image`` chunks. The generic
-    ``_block_to_openai_part`` path applied ``str()`` to the list, emitting a
-    Python repr as text and silently dropping any nested image. Parse the
-    chunks into blocks and convert them through the normal path instead.
+    ``DocumentSource.data`` holds a plain string or a list of ``text``/``image``
+    chunks; the generic ``_block_to_openai_part`` path ``str()``-ed the list,
+    dropping nested images, so parse the chunks through the normal path instead.
     """
     data = block.source.data
     if isinstance(data, str):
@@ -1114,11 +1028,7 @@ def _document_content_to_parts(
 def content_to_openai_parts(
     content: list[Any], context: BuildContext | None = None
 ) -> list[dict[str, Any]] | str:
-    """Convert content blocks to OpenAI content parts format.
-
-    Returns:
-        String if only text content, otherwise list of content part dicts.
-    """
+    """Convert content blocks to OpenAI parts (a plain string when text-only)."""
     parts: list[dict[str, Any]] = []
     policy = context.unsupported_block_policy if context else "drop"
     provider_name = _context_provider_type(context)
@@ -1161,7 +1071,6 @@ def content_to_openai_parts(
             attach_prompt_cache_breakpoint(part, block, supported=breakpoint_supported)
             parts.append(part)
         else:
-            # Handle unsupported block types via shared degradation logic.
             is_supported = supported_blocks is not None and type(block) in supported_blocks
             if not is_supported and not should_degrade_block(
                 policy, block, provider_name, supported_blocks=supported_blocks

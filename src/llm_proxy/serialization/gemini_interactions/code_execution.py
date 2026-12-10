@@ -1,9 +1,5 @@
-"""CodeExecution step conversion for the Gemini Interactions API (shared).
-
-Converts Interactions ``code_execution_call`` and ``code_execution_result``
-steps into display text, mirroring ``serialization/gemini/code_execution.py``.
-Used by both the non-streaming response parser and the streaming converter so
-the two paths stay consistent.
+"""Shared ``code_execution_call``/``code_execution_result`` step-to-text conversion
+for the Interactions API, mirroring ``serialization/gemini/code_execution.py``.
 """
 
 from typing import Any

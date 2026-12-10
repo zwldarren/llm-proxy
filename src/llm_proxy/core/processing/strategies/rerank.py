@@ -1,5 +1,3 @@
-"""Rerank processing strategy."""
-
 from typing import Any
 
 from llm_proxy.core.adapter import BaseAdapter
@@ -11,8 +9,8 @@ from llm_proxy.core.request_type import RequestType
 class RerankStrategy(ProcessingStrategy):
     """Strategy for rerank requests.
 
-    Rerank is synchronous and non-streaming: one query is scored against a
-    fixed document list, so there is no streaming marker branch here.
+    Synchronous and non-streaming: one query scored against a fixed document
+    list, so there is no streaming marker branch.
     """
 
     request_type = RequestType.RERANK

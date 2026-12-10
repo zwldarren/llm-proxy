@@ -1,9 +1,6 @@
-"""Provider serializer registry.
+"""Provider serializer registry, separate from the protocol serializer registry.
 
-Separate registry from protocol serializers. Provider adapters use
-get_provider_serializer() to obtain the serializer for their provider.
-
-Thin facade over CachedRegistry (core/registry_base); public API unchanged.
+Thin facade over ``CachedRegistry`` (``core/registry_base``).
 """
 
 from collections.abc import Callable
@@ -61,17 +58,7 @@ def register_provider_serializer(
     name: str,
     serializer_cls: ProviderSerializerClass | None = None,
 ) -> Callable[[ProviderSerializerClass], ProviderSerializerClass] | ProviderSerializerClass:
-    """Decorator to register a provider serializer class.
-
-    Args:
-        name: Provider name (e.g., "openai", "anthropic", "gemini")
-        serializer_cls: The serializer class to register (optional)
-
-    Example:
-        @register_provider_serializer("openai")
-        class OpenAIProviderSerializer(ProviderSerializer):
-            ...
-    """
+    """Register a provider serializer class under *name* (decorator or direct call)."""
 
     def decorator(cls: ProviderSerializerClass) -> ProviderSerializerClass:
         _serializers.register(name, cls)
@@ -87,27 +74,13 @@ def register_provider_serializer(
 
 
 def get_provider_serializer(name: str) -> ProviderSerializer:
-    """Get a provider serializer instance by name.
+    """Provider serializer instance by name; instances are cached and stateless.
 
-    Instances are cached — serializers are stateless so reuse is safe.
-
-    Auto-discovery: if no serializer is registered for *name* yet, the registry
-    imports ``llm_proxy.providers.{name}.serializer`` then
-    ``llm_proxy.serialization.{name}.serializer`` on demand. This runs the
-    ``@register_provider_serializer`` decorator in that module, registering
-    the class before we look it up.
-
-    Provider names are case-insensitive; the canonical lowercase form is used for
-    lookups and imports.
-
-    Args:
-        name: Provider name (e.g., "openai", "anthropic", "gemini", "Gemini")
-
-    Returns:
-        ProviderSerializer instance
-
-    Raises:
-        ConfigurationError: If no serializer is registered for the provider
+    Auto-discovery: with no registration for *name*, the registry imports
+    ``llm_proxy.providers.{name}.serializer`` then
+    ``llm_proxy.serialization.{name}.serializer`` on demand, running their
+    ``@register_provider_serializer`` decorators first. Names are
+    case-insensitive. Raises ``ConfigurationError`` when nothing is registered.
     """
     return _serializers.get(name)
 

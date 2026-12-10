@@ -45,7 +45,6 @@ from llm_proxy.models.tools.openai_builtin import (
 AnthropicWebSearchTool = WebSearchTool
 
 __all__ = [
-    # core
     "AllowedToolsConfig",
     "CustomTool",
     "FunctionTool",
@@ -61,12 +60,10 @@ __all__ = [
     "is_web_search_tool_name",
     "is_web_search_tool_type",
     "declares_web_search_tool",
-    # hosted
     "HostedTool",
     "PROVIDER_HOSTED_TOOL_TYPES",
     "DEPRECATED_HOSTED_TOOL_TYPES",
     "is_provider_hosted_tool_type",
-    # anthropic_builtin
     "BashTool",
     "CodeExecutionTool",
     "MemoryTool",

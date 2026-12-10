@@ -1,16 +1,13 @@
 """Process-local lifecycle for the web search interceptor.
 
-The interceptor owns a provider with HTTP client state, so it lives on
-``app.state`` and is therefore *per worker process*. A worker builds it once at
-startup, but a multi-worker deployment must rebuild it whenever that worker's
-configuration snapshot changes — otherwise a peer worker keeps executing
-searches through the provider it started with (e.g. SearXNG after an operator
-switches to Ollama in the settings UI).
+The interceptor owns a provider with HTTP client state, so it is *per worker
+process*: a multi-worker deployment must rebuild it whenever that worker's
+config snapshot changes, or a peer keeps searching through its old provider
+(SearXNG after an operator switches to Ollama).
 
 ``ensure_web_search_interceptor`` is called from the request path with the
-worker's *current* :class:`WebSearchConfig`. It rebuilds only when that config
-differs from the one the live interceptor was built from, so the steady state is
-a single equality check per request and no rebuild.
+worker's current :class:`WebSearchConfig` and rebuilds only when that config
+differs from the live one, so the steady state is one equality check.
 """
 
 import asyncio
@@ -38,10 +35,8 @@ _SNAPSHOT_ATTR = "web_search_config_snapshot"
 _UNSET = sentinel("_UNSET")
 
 # Lock serializing rebuilds so two concurrent requests cannot both close and
-# replace the live interceptor. Recreated when the running event loop changes
-# (the same loop-aware pattern the config manager uses); it deliberately lives
-# in the module rather than on ``app.state`` so plain test doubles need not be
-# asyncio-aware.
+# replace the live interceptor. Recreated when the running event loop changes;
+# module-level rather than ``app.state`` so plain test doubles need no asyncio.
 _rebuild_lock: asyncio.Lock | None = None
 _rebuild_lock_loop: asyncio.AbstractEventLoop | None = None
 
@@ -64,14 +59,8 @@ async def ensure_web_search_interceptor(
 ) -> WebSearchInterceptor | None:
     """Return the live interceptor, rebuilding it when the config changed.
 
-    Args:
-        app: The FastAPI application holding the process-local interceptor.
-        config: The web search configuration from the caller's current
-            configuration snapshot.
-
-    Returns:
-        The interceptor for ``config``, or ``None`` when web search is off,
-        unconfigured, or the provider could not be built.
+    ``None`` when web search is off, unconfigured, or the provider failed to
+    build.
     """
     services = runtime_services(app)
     snapshot = getattr(app.state, _SNAPSHOT_ATTR, _UNSET)
@@ -103,9 +92,8 @@ async def ensure_web_search_interceptor(
                 logger.error(f"Failed to build web search interceptor: {e}")
 
         # Install the replacement before closing the previous interceptor so a
-        # reader that raced ahead of the listeners never observes a closed
-        # interceptor (the request path resolves through this function, but the
-        # snapshot can swap while a request is in flight).
+        # request already in flight never observes a closed one (the snapshot can
+        # swap while a request runs).
         services.install_web_search_interceptor(interceptor)
         app.state.web_search_config_snapshot = config
 

@@ -1,8 +1,3 @@
-"""Stream chunk parsing strategies.
-
-Provides pluggable chunk parsing for different streaming protocols.
-"""
-
 from typing import Any
 
 import orjson
@@ -13,11 +8,7 @@ logger = get_logger(__name__)
 
 
 class OpenAIStreamChunkParser:
-    """OpenAI-compatible stream chunk parser.
-
-    Parses SSE chunks, checks for meaningful content, and detects
-    non-role output in streaming choices.
-    """
+    """Parse OpenAI-compatible SSE chunks and judge the output they carry."""
 
     def parse_chunk(self, chunk: str | dict[str, Any]) -> dict[str, Any] | None:
         """Parse a raw stream chunk into a dict, or return None if not parseable."""
@@ -38,7 +29,7 @@ class OpenAIStreamChunkParser:
             return None
 
     def chunk_has_meaningful_content(self, parsed: dict[str, Any]) -> bool:
-        """Check if a parsed chunk contains meaningful content beyond metadata."""
+        """Whether a parsed chunk carries anything beyond metadata."""
 
         def _has_value(value: Any) -> bool:
             if value is None:
@@ -90,7 +81,7 @@ class OpenAIStreamChunkParser:
         return False
 
     def choice_has_non_role_output(self, choice: dict[str, Any]) -> bool:
-        """Check if a streaming choice has output beyond just a role field."""
+        """Whether a streaming choice has output beyond just a role field."""
         delta = choice.get("delta", {})
         if not isinstance(delta, dict):
             return False

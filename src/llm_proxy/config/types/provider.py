@@ -121,13 +121,10 @@ class AppAttribution(BaseModel, AppAttributionValidators):
 
 
 class ProviderConfig(BaseModel):
-    """Enhanced configuration for a single provider with extensibility support."""
-
     type: str = Field(..., description="Provider type")
     api_key: SecretStr = Field(default=SecretStr(""), description="API key for the provider.")
 
     def get_api_key(self) -> str:
-        """Return the decrypted provider API key as a plain string."""
         return self.api_key.get_secret_value()
 
     @field_validator("type")

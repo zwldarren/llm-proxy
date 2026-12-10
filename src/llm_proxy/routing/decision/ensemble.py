@@ -11,9 +11,8 @@ class _Calibrator(Protocol):
     def calibrate(self, raw: float) -> float: ...
 
 
-# When the ensemble predicts LOW with confidence below this threshold,
-# escalate to MID. Holdout retune: 0.55 was the best setting once
-# conditional Signal B activation was enabled for longer conversations.
+# Below this LOW-tier confidence, escalate to MID. Holdout retune: 0.55 was
+# best once conditional Signal B activation was enabled for long conversations.
 _LOW_ESCALATION_THRESHOLD = 0.55
 
 
@@ -66,7 +65,6 @@ class Ensemble:
         )
         raw_confidence = normalized[best_tier] * signal_confidence
 
-        # Apply calibration if available
         confidence = raw_confidence
         if self._calibrator is not None:
             confidence = self._calibrator.calibrate(raw_confidence)
@@ -92,13 +90,12 @@ class Ensemble:
             )
 
         safe_tier = min(best_tier + 1, 3)
-        # Below-threshold conservatism escalates by one tier — except when the
-        # cast votes all agree on the tier already. Concordance between two
-        # independent signals is the tier decision; only the confidence is
-        # soft. Measured: the unconditional bump turned every concordant
-        # MEDIUM tool-loop pair into COMPLEX (the recorded corpora's
-        # tool-context and bounded-coding families over-tiered 100%; see
-        # corpus/README.md). At least two cast votes are required so a lone
+        # Below-threshold conservatism escalates one tier, except when the cast
+        # votes all agree on the tier already: concordance between two
+        # independent signals is the tier decision, only the confidence is soft.
+        # Measured: the unconditional bump over-tiered every concordant MEDIUM
+        # tool-loop pair to COMPLEX 100% on the recorded corpora
+        # (corpus/README.md); at least two cast votes are required so a lone
         # low-confidence vote keeps its safety escalation.
         cast = [v for v in votes if v.tier_id is not None]
         if len(cast) >= 2 and all(v.tier_id == best_tier for v in cast):

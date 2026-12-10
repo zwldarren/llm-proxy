@@ -1,29 +1,13 @@
 """Capability gates keyed by the Gemini model family's version.
 
-The generateContent API changed shape between families, and each rule below is
-stated by Google's own documentation for the family it applies to:
+``generateContent`` changed shape between families: 2.5 takes
+``thinkingConfig.thinkingBudget``, 3.x takes ``thinkingLevel`` plus JSON-Schema
+fields and requires thought signatures, and 3.6+/4.x ignore sampling parameters.
 
-- **2.5** — ``thinkingConfig.thinkingBudget`` (a ``thinkingLevel`` there is an
-  error); thought signatures exist but only for function calling.
-- **3.x** — ``thinkingConfig.thinkingLevel``; thought signatures are required
-  for function calling on every turn; ``generationConfig.responseFormat`` and
-  ``FunctionDeclaration.parametersJsonSchema`` accept full JSON Schema, which
-  supersedes the OpenAPI-subset ``responseSchema`` / ``parameters`` pair.
-- **3.6+ / 4.x** — ``temperature``, ``top_p`` and ``top_k`` are ignored (and the
-  API returns deprecation-warning headers; a future release turns them into
-  400s), so the proxy stops sending them.
-
-The family is read from the model id the client asked for, because that is the
-only model identity the proxy has: ``gemini-3.8-flash`` → ``(3, 8)``. A model
-alias the proxy cannot parse (an aggregator's nickname, a fine-tune) yields
-``None``: thinking configuration defaults to ``thinkingLevel`` (the modern
-shape; ADR-0063), while schema/signature/sampling gates fall back to the
-legacy-safe answer and log once per id.
-
-Every gate takes an optional ``model_family_overrides`` mapping (the provider's
-``metadata.model_family_overrides``, exact model id → family version like
-``"4.0"``): the operator's pin wins over the regex, which is how an
-unparseable id gets a family without a code change.
+The family comes from the model id the client asked for; an unparseable id
+yields ``None``, which defaults thinking to ``thinkingLevel`` (ADR-0063) and the
+other gates to the legacy-safe answer. ``model_family_overrides`` pins an id and
+wins over the regex.
 """
 
 import logging
@@ -38,19 +22,15 @@ _FAMILY_RE = re.compile(r"gemini-(\d+)(?:\.(\d+))?")
 
 logger = logging.getLogger(__name__)
 
-#: Model ids whose missing version has already been logged. Process-lifetime
-#: and bounded: the fallback is per-model deterministic, so one line per id is
-#: all an operator needs, and the set stops growing rather than leaking.
+#: Model ids whose missing version has already been logged. Process-lifetime and
+#: bounded: the fallback is per-model deterministic, so one line per id suffices.
 _UNPARSABLE_WARNED: set[str] = set()
 _UNPARSABLE_WARNED_LIMIT = 128
 
 
 def _warn_unparsable_model_once(model: str) -> None:
-    """Log the fallback choices for *model* once per process.
-
-    An id without a ``gemini-X.Y`` version gets ``thinkingLevel`` for thinking
-    and the legacy-safe answer for schemas, signatures, and sampling
-    parameters. The log names the escape hatch that pins the id to a family.
+    """Log the fallback choices for *model* once per process, naming the override
+    that pins the id to a family.
     """
     if model in _UNPARSABLE_WARNED or len(_UNPARSABLE_WARNED) >= _UNPARSABLE_WARNED_LIMIT:
         return
@@ -67,7 +47,7 @@ def _warn_unparsable_model_once(model: str) -> None:
 
 @dataclass(frozen=True, order=True)
 class GeminiFamilyVersion:
-    """A Gemini model family version, comparable with ``(major, minor)`` order."""
+    """A family version, ordered as ``(major, minor)``."""
 
     major: int
     minor: int = 0
@@ -86,11 +66,8 @@ def parse_family_version(value: str | None) -> GeminiFamilyVersion | None:
 def normalize_family_overrides(raw: Any) -> dict[str, str]:
     """Validate a provider's ``model_family_overrides`` metadata value.
 
-    The mapping pins a model id (exact match) to a family version, so a model
-    whose id the proxy cannot parse — an alias like ``gemini-flash-latest``, an
-    aggregator nickname — still gets the family shape its capabilities need.
-    Entries whose value is not a version are warn-and-dropped: guessing a
-    family from a malformed pin would defeat the point of pinning.
+    Entries whose value is not a family version are warn-and-dropped: guessing
+    a family from a malformed pin would defeat the point of pinning.
     """
     if not raw:
         return {}
@@ -120,9 +97,8 @@ def gemini_model_version(
 ) -> GeminiFamilyVersion | None:
     """The family version of *model*, or ``None`` when it cannot be read.
 
-    *model_family_overrides* (the provider's ``metadata.model_family_overrides``)
-    is consulted first, by exact model id: an operator pin wins over the regex,
-    which is how a model the proxy cannot parse gets a family anyway.
+    An exact-id entry in *model_family_overrides* wins over the regex, which is
+    how a model the proxy cannot parse gets a family anyway.
     """
     if not model:
         return None
@@ -140,10 +116,8 @@ def gemini_model_version(
 def supports_thinking_config(
     model: str | None, model_family_overrides: Mapping[str, str] | None = None
 ) -> bool:
-    """Whether the model accepts ``generationConfig.thinkingConfig`` at all.
-
-    ``thinkingConfig`` arrived with the 2.5 series; only explicit pre-2.5
-    models return False, while unparseable aliases default to True (ADR-0063).
+    """Whether the model accepts ``generationConfig.thinkingConfig`` (2.5+, and
+    unparseable aliases; ADR-0063).
     """
     version = gemini_model_version(model, model_family_overrides)
     return version is None or version >= GeminiFamilyVersion(2, 5)
@@ -168,12 +142,10 @@ def uses_thinking_budget(
 def supports_thought_signatures(
     model: str | None, model_family_overrides: Mapping[str, str] | None = None
 ) -> bool:
-    """Whether the model issues (and validates) ``thoughtSignature``.
+    """Whether the model issues and validates ``thoughtSignature`` (2.5+).
 
-    Signatures arrived with the 2.5 series. From Gemini 3 they are *required*
-    for function calling, so foreign history must carry the documented dummy
-    signature; 2.5 validates them too, while 2.0 and earlier reject the field
-    outright.
+    From Gemini 3 they are required for function calling, so foreign history
+    needs the documented dummy signature; 2.0 and earlier reject the field.
     """
     version = gemini_model_version(model, model_family_overrides)
     return version is not None and version >= GeminiFamilyVersion(2, 5)
@@ -182,12 +154,8 @@ def supports_thought_signatures(
 def supports_json_schema_fields(
     model: str | None, model_family_overrides: Mapping[str, str] | None = None
 ) -> bool:
-    """Whether to use ``responseFormat`` / ``parametersJsonSchema``.
-
-    Both fields take plain JSON Schema (``anyOf``, ``$ref``, recursive
-    definitions, ``additionalProperties``) and supersede the deprecated
-    ``responseSchema`` / ``parameters`` OpenAPI subset. They ship with the
-    Gemini 3 series.
+    """Whether to use ``responseFormat``/``parametersJsonSchema`` (Gemini 3+),
+    which take plain JSON Schema and supersede the OpenAPI-subset pair.
     """
     version = gemini_model_version(model, model_family_overrides)
     return version is not None and version >= GeminiFamilyVersion(3, 0)
@@ -196,13 +164,11 @@ def supports_json_schema_fields(
 def ignores_sampling_params(
     model: str | None, model_family_overrides: Mapping[str, str] | None = None
 ) -> bool:
-    """Whether the model ignores ``temperature`` / ``top_p`` / ``top_k``.
+    """Whether the model ignores ``temperature``/``top_p``/``top_k``.
 
-    Gemini 4 and Gemini 3.6+ ignore custom values and answer with deprecation
-    warnings; the API has announced 400s for them in a future release. The
-    deprecation starts with Gemini 3.6 Flash *and Gemini 3.5 Flash-Lite* — the
-    release notes name both — so the Flash-Lite line joins at 3.5, while 3.5
-    Flash proper and 3.1 Flash-Lite still accept the parameters.
+    Gemini 4 and 3.6+ ignore the values and warn of future 400s. The deprecation
+    starts at 3.6 Flash and 3.5 Flash-Lite, so the Flash-Lite line joins at 3.5
+    while 3.5 Flash proper and 3.1 Flash-Lite still accept the parameters.
     """
     version = gemini_model_version(model, model_family_overrides)
     if version is None:

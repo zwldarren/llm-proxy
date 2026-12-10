@@ -1,19 +1,13 @@
 """Capture and forward client headers to native upstreams.
 
-On the native passthrough paths, client fingerprint headers
-(``originator``, ``OpenAI-Beta``, ``conversation_id``, ``session_id``,
-``chatgpt-account-id``, ``user-agent``, ``x-codex-*``, ``x-stainless-*``) are
-forwarded so OAuth-style upstreams can identify the client session and apply
-the right feature flags. OpenRouter's per-request control headers
-(``X-OpenRouter-Metadata``, ``X-OpenRouter-Cache*``) are captured into a
-separate contextvar so a client's opt-ins survive the proxy hop without
-leaking to unrelated upstreams; only ``OpenRouterAdapter`` reads them.
-Headers are captured per-request into a contextvar by the protocol layers and
-merged by the adapters when building upstream headers; auth/entity headers
-are never forwarded, and existing provider headers are never overridden.
-
-The contextvar is per-task: concurrent requests cannot see each other's
-captured headers.
+On the native passthrough paths, client fingerprint headers (``originator``,
+``OpenAI-Beta``, ``conversation_id``, ``session_id``, ``chatgpt-account-id``,
+``user-agent``, ``x-codex-*``, ``x-stainless-*``) are forwarded so OAuth-style
+upstreams can identify the client session and apply the right feature flags.
+OpenRouter's per-request control headers are captured into a separate
+contextvar so a client's opt-ins survive the proxy hop without leaking to
+unrelated upstreams. Capture is per-request and per-task; auth/entity headers
+are never forwarded and provider headers are never overridden.
 """
 
 import contextvars
@@ -32,8 +26,7 @@ _PASSTHROUGH_EXACT = frozenset(
         "conversation_id",
         "session_id",
         "chatgpt-account-id",
-        # Forward the client UA verbatim: the Codex user-agent is part of
-        # the client fingerprint OAuth-style upstreams inspect.
+        # The Codex user-agent is part of the fingerprint upstreams inspect.
         "user-agent",
         "openai-organization",
         "openai-project",
@@ -48,19 +41,17 @@ _PASSTHROUGH_PREFIXES = (
     "x-stainless-",
 )
 
-#: OpenRouter per-request control headers (router metadata, response caching).
-#: Captured into their own contextvar so a client's opt-ins survive the proxy
-#: hop without being forwarded by every other native-passthrough adapter; only
-#: ``OpenRouterAdapter`` reads them (see ``get_openrouter_client_headers``).
+#: OpenRouter per-request control headers (router metadata, response caching),
+#: kept in their own contextvar so a client's opt-ins survive the proxy hop
+#: without every other native-passthrough adapter forwarding them.
 OPENROUTER_HEADER_PREFIX = "x-openrouter-"
 
 #: OpenRouter headers that do not carry the prefix. ``x-session-id`` drives
 #: sticky routing and prompt-cache affinity on chat, and is the only way to
-#: attach a session on the multimodal endpoints (used there for usage
-#: grouping); ``x-anthropic-beta`` opts a Claude
-#: request into Anthropic beta features (interleaved thinking, and the
-#: ``structured-outputs-*`` flag without which OpenRouter strips ``strict``
-#: from tool definitions).
+#: attach a session on the multimodal endpoints; ``x-anthropic-beta`` opts a
+#: Claude request into Anthropic beta features (interleaved thinking, and the
+#: ``structured-outputs-*`` flag without which OpenRouter strips ``strict`` from
+#: tool definitions).
 OPENROUTER_HEADER_NAMES = frozenset({"x-session-id", "x-anthropic-beta"})
 
 # Headers that must never be taken from the client request.
@@ -83,10 +74,9 @@ _client_headers: contextvars.ContextVar[dict[str, str] | None] = contextvars.Con
     "openai_responses_client_headers", default=None
 )
 
-#: OpenRouter control headers are kept in their own contextvar: the generic
+#: OpenRouter control headers live in their own contextvar: the generic
 #: accessor is merged by every native-passthrough adapter (DeepSeek, Qwen, xAI,
-#: ...), and OpenRouter's metadata/cache headers must not leak to those
-#: unrelated upstreams. Only ``OpenRouterAdapter`` reads this contextvar.
+#: ...), and these must not leak there. Only ``OpenRouterAdapter`` reads it.
 _openrouter_headers: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
     "openrouter_client_headers", default=None
 )
@@ -104,8 +94,8 @@ def capture_client_headers(headers: Mapping[str, str]) -> None:
         if lowered in _PASSTHROUGH_EXACT or lowered.startswith(_PASSTHROUGH_PREFIXES):
             selected[key] = value
         elif lowered.startswith(OPENROUTER_HEADER_PREFIX) or lowered in OPENROUTER_HEADER_NAMES:
-            # Kept apart so the generic merge never forwards them to
-            # non-OpenRouter upstreams.
+            # Kept apart so the generic merge never forwards them to non-OpenRouter
+            # upstreams.
             openrouter_selected[key] = value
     _client_headers.set(selected)
     _openrouter_headers.set(openrouter_selected)

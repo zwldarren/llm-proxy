@@ -19,35 +19,16 @@ _HANDLER_TYPES_LOCK = RLock()
 
 
 def register_handler_type(name: str, handler_cls: type[TracingHandler]) -> None:
-    """Register a handler type by provider name.
-
-    Args:
-        name: Provider name (e.g., 'otlp')
-        handler_cls: The handler class to register
-    """
     with _HANDLER_TYPES_LOCK:
         _HANDLER_TYPES[name] = handler_cls
 
 
 def get_handler_type(name: str) -> type[TracingHandler] | None:
-    """Get a handler type by provider name.
-
-    Args:
-        name: Provider name (e.g., 'otlp')
-
-    Returns:
-        The handler class or None if not found
-    """
     with _HANDLER_TYPES_LOCK:
         return _HANDLER_TYPES.get(name)
 
 
 def list_handler_types() -> list[type[TracingHandler]]:
-    """List all registered handler types.
-
-    Returns:
-        List of registered handler classes
-    """
     with _HANDLER_TYPES_LOCK:
         return list(_HANDLER_TYPES.values())
 
@@ -65,7 +46,6 @@ class TracingRegistry:
         self._lock = RLock()
 
     def _get_handler_key(self, handler: TracingHandler) -> str:
-        """Get a unique key for deduplication based on class + config."""
         parts = [type(handler).__name__]
         for attr, value in vars(handler).items():
             if not attr.startswith("_") and isinstance(value, (str, bool, int, float)):
@@ -73,11 +53,6 @@ class TracingRegistry:
         return "-".join(parts)
 
     def register(self, handler: TracingHandler) -> None:
-        """Register a tracing handler with deduplication.
-
-        Args:
-            handler: The tracing handler to register
-        """
         with self._lock:
             if len(self._handlers) >= self.MAX_HANDLERS:
                 logger.warning(f"Max handlers ({self.MAX_HANDLERS}) reached, skipping registration")
@@ -92,13 +67,12 @@ class TracingRegistry:
             self._handlers.append(handler)
 
     def clear(self) -> None:
-        """Remove all registered handlers."""
         with self._lock:
             self._handlers.clear()
 
     @property
     def handlers(self) -> list[TracingHandler]:
-        """Get a copy of registered handlers."""
+        """A copy of the registered handlers."""
         with self._lock:
             return list(self._handlers)
 
@@ -107,12 +81,6 @@ class TracingRegistry:
         request: InternalRequest,
         context: EventContext,
     ) -> None:
-        """Notify all handlers of request start.
-
-        Args:
-            request: The unified request
-            context: Event context with sampling decision and accumulated data
-        """
         for handler in self.handlers:
             try:
                 await handler.on_request_start(request, context)
@@ -128,13 +96,6 @@ class TracingRegistry:
         response: InternalResponse,
         context: EventContext,
     ) -> None:
-        """Notify all handlers of successful request end.
-
-        Args:
-            request: The unified request
-            response: The unified response
-            context: Event context with accumulated token/cost data
-        """
         for handler in self.handlers:
             try:
                 await handler.on_request_end(request, response, context)
@@ -150,13 +111,6 @@ class TracingRegistry:
         error: Exception,
         context: EventContext | None = None,
     ) -> None:
-        """Notify all handlers of request error.
-
-        Args:
-            request: The unified request
-            error: The exception that occurred
-            context: Event context with error details (optional)
-        """
         for handler in self.handlers:
             try:
                 if context is not None:
@@ -172,12 +126,6 @@ class TracingRegistry:
         request: InternalRequest,
         context: EventContext | None = None,
     ) -> None:
-        """Notify all handlers of stream start.
-
-        Args:
-            request: The unified request
-            context: Event context for streaming state (optional)
-        """
         for handler in self.handlers:
             try:
                 if context is not None:
@@ -194,13 +142,6 @@ class TracingRegistry:
         chunk: str,
         context: EventContext | None = None,
     ) -> None:
-        """Notify all handlers of stream chunk.
-
-        Args:
-            request: The unified request
-            chunk: The SSE chunk data
-            context: Event context with first_chunk_time for TTFT (optional)
-        """
         for handler in self.handlers:
             try:
                 if context is not None:
@@ -214,13 +155,6 @@ class TracingRegistry:
         context: EventContext | None = None,
         error: Exception | None = None,
     ) -> None:
-        """Notify all handlers of stream end.
-
-        Args:
-            request: The unified request
-            context: Event context with transformer and accumulated data (optional)
-            error: Exception if stream ended with error
-        """
         for handler in self.handlers:
             try:
                 if context is not None:
@@ -232,7 +166,6 @@ class TracingRegistry:
                 )
 
     async def shutdown(self) -> None:
-        """Shut down all handlers, flushing pending data and releasing resources."""
         for handler in self.handlers:
             try:
                 await handler.shutdown()
@@ -243,11 +176,7 @@ class TracingRegistry:
                 )
 
     def get_observation_id(self) -> str | None:
-        """Get the observation ID from the first handler that has one.
-
-        Returns:
-            The observation ID or None if no handler has one
-        """
+        """The observation ID from the first handler that has one, or ``None``."""
         for handler in self.handlers:
             observation_id = handler.get_observation_id()
             if observation_id is not None:
@@ -255,11 +184,7 @@ class TracingRegistry:
         return None
 
     def get_trace_id(self) -> str | None:
-        """Get the trace ID from the first handler that has one.
-
-        Returns:
-            The trace ID or None if no handler has one
-        """
+        """The trace ID from the first handler that has one, or ``None``."""
         for handler in self.handlers:
             trace_id = handler.get_trace_id()
             if trace_id is not None:
@@ -267,11 +192,7 @@ class TracingRegistry:
         return None
 
     def get_trace_header_name(self) -> str:
-        """Get the trace header name from the first handler.
-
-        Returns:
-            The header name, defaults to 'x-trace-id' if no handlers registered
-        """
+        """The first handler's trace header name (``x-trace-id`` when none are registered)."""
         for handler in self.handlers:
             return handler.get_trace_header_name()
         return "x-trace-id"
@@ -282,7 +203,6 @@ _registry_lock = RLock()
 
 
 def get_tracing_registry() -> TracingRegistry:
-    """Get the global tracing registry singleton."""
     global _global_registry
     with _registry_lock:
         if _global_registry is None:
@@ -291,5 +211,4 @@ def get_tracing_registry() -> TracingRegistry:
 
 
 def register_tracing_handler(handler: TracingHandler) -> None:
-    """Register a tracing handler with the global registry."""
     get_tracing_registry().register(handler)

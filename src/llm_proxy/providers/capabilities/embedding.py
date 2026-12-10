@@ -8,15 +8,11 @@ from llm_proxy.providers.capabilities.host import EmbeddingSelf
 
 
 class EmbeddingCapabilityMixin:
-    """Mixin for provider adapters that support embeddings.
-
-    Adapters using this mixin: OpenAI, Gemini, Ollama, Chutes.
-    """
+    """Mixin for provider adapters that support embeddings."""
 
     EMBEDDINGS_ENDPOINT: str = ""
 
     def _build_embedding_raw(self: EmbeddingSelf, request: Any) -> dict[str, Any]:
-        """Build raw embedding body."""
         return self._get_serializer().build_provider_embedding_request(request)
 
     def _embeddings_url(self: EmbeddingSelf, request: InternalEmbeddingRequest) -> str:

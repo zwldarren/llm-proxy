@@ -1,5 +1,3 @@
-"""Shared degradation logic for content block handling across serializers."""
-
 from collections.abc import Callable
 from typing import Any
 
@@ -35,12 +33,11 @@ _BLOCK_DEGRADERS: dict[type[ContentBlock], Callable[[Any], str | None]] = {}
 def register_block_degrader[T: ContentBlock](
     block_type: type[T],
 ) -> Callable[[Callable[[T], str | None]], Callable[[T], str | None]]:
-    """Decorator to register a text degradation function for a content block type.
+    """Register a text degradation function for a content block type.
 
-    The decorated function receives a block instance and returns a human-readable
-    text representation. Returning None or an empty string does NOT drop the
-    block: ``degrade_block_to_text`` falls back to a generic ``[<TypeName> block]``
-    placeholder so the ``degrade`` policy never silently loses content.
+    The decorated function maps a block instance to human-readable text;
+    returning None or empty does NOT drop the block (see
+    ``degrade_block_to_text``'s generic placeholder).
     """
 
     def decorator(
@@ -53,18 +50,11 @@ def register_block_degrader[T: ContentBlock](
 
 
 def degrade_block_to_text(block: ContentBlock) -> str:
-    """Convert an unsupported block type to a text placeholder via the registry.
+    """Convert an unsupported block to a text placeholder via the registry.
 
-    Always returns a non-empty placeholder. A block type with no registered
-    degrader (or whose degrader yields nothing) falls back to a generic
-    ``[<TypeName> block]`` marker: the ``degrade`` policy promises that nothing
-    is lost silently, so returning ``None`` here would degrade into ``drop``.
-
-    Args:
-        block: The content block to degrade.
-
-    Returns:
-        A human-readable text representation (never empty).
+    Always non-empty: a block type with no registered degrader, or one whose
+    degrader yields nothing, falls back to a generic ``[<TypeName> block]``
+    marker, since the ``degrade`` policy never loses content silently.
     """
     func = _BLOCK_DEGRADERS.get(type(block))
     if func is not None:
@@ -83,21 +73,8 @@ def should_degrade_block(
 ) -> bool:
     """Decide whether an unsupported content block should be degraded to text.
 
-    Capability-based checking is used: blocks whose type is in
-    ``supported_blocks`` are considered supported; all others trigger
-    degradation according to the policy.
-
-    Args:
-        policy: The unsupported_block_policy - 'drop', 'degrade', or 'error'.
-        block: The content block being evaluated.
-        provider_name: Provider name, used in error messages.
-        supported_blocks: Set of block types this provider supports.
-
-    Returns:
-        True if the block should be degraded to text.
-
-    Raises:
-        ProviderError: If policy is 'error' and the block type is unsupported.
+    Capability-based: block types in ``supported_blocks`` count as supported;
+    everything else follows ``policy`` ('drop', 'degrade', or 'error').
     """
     if type(block) in supported_blocks:
         return False
@@ -119,11 +96,6 @@ def should_degrade_block(
             )
         case _:
             return False
-
-
-# ---------------------------------------------------------------------------
-# Register degraders for all known block types
-# ---------------------------------------------------------------------------
 
 
 @register_block_degrader(ServerToolUseBlock)
@@ -220,7 +192,7 @@ def _degrade_search_result(block: SearchResultBlock) -> str | None:
     return f"[Search result: {title}]" if title else "[Search result]"
 
 
-# Multimedia blocks: provide basic text fallback so they are not silently dropped.
+# Multimedia blocks get a text fallback so they are not silently dropped.
 @register_block_degrader(ImageBlock)
 def _degrade_image(block: ImageBlock) -> str | None:
     return f"[Image: {block.source.media_type or 'image'}]"

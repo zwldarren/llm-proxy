@@ -1,9 +1,5 @@
-"""ProviderSerializer base class.
-
-Converts between InternalRequest/InternalResponse and provider API format.
-Provider adapters use this to build provider-specific request bodies and parse
-provider responses.
-"""
+"""ProviderSerializer base class: converts between Internal* models and a
+provider's API format in both directions."""
 
 from abc import ABC, abstractmethod
 from typing import Any
@@ -40,45 +36,23 @@ from llm_proxy.streaming.transformer import StreamingTransformer
 
 
 class IdentityChunkConverter(StreamingTransformer):
-    """A no-op chunk converter for providers that already emit OpenAI-format chunks.
+    """No-op chunk converter for providers that already emit OpenAI-format chunks.
 
-    When a provider's streaming response is already in canonical OpenAI
-    ``chat.completion.chunk`` dict format (e.g., DeepSeek, OpenRouter, NanoGPT,
-    Chutes), no conversion is needed.  This converter implements the
-    ``convert_chunk()`` interface as an identity function.
-
-    It extends ``StreamingTransformer`` purely so it satisfies the
-    ``ProviderSerializer.get_chunk_converter()`` return type; it has no
-    accumulation, no usage tracking, and no SSE formatting.  Adapters that use
-    identity converters handle ``[DONE]`` and other stream-level concerns
-    themselves, so the protocol-side ``transform()``/``finalize()`` methods are
-    unused no-ops.
-
-    Despite the old name, this is NOT the native passthrough seam
-    (``llm_proxy.core.conversion``): chunks still round-trip through dict
-    form and the protocol-side transformer; nothing is forwarded verbatim.
+    Exists to satisfy ``ProviderSerializer.get_chunk_converter()``'s return type;
+    accumulation, usage tracking and SSE formatting are unused, and adapters
+    using it handle ``[DONE]`` themselves. Despite the old name, this is NOT the
+    native passthrough seam (``llm_proxy.core.conversion``): chunks still
+    round-trip through dict form and the protocol-side transformer.
     """
 
     def convert_chunk(self, chunk: dict[str, Any]) -> dict[str, Any] | None:
-        """Return the chunk unchanged (identity).
-
-        Args:
-            chunk: A provider-native chunk that is already in canonical
-                   OpenAI ``chat.completion.chunk`` format.
-
-        Returns:
-            The same dict, or None if the chunk is empty/null.
-        """
+        """Return the chunk unchanged (identity; None when empty)."""
         if not chunk:
             return None
         return chunk
 
     def finalize_chunks(self) -> list[dict[str, Any]]:
-        """Return any pending chunks after the stream ends.
-
-        Identity converters have no accumulated state, so this
-        always returns an empty list.
-        """
+        """No pending chunks ever: identity converters keep no accumulated state."""
         return []
 
     def transform(self, chunk: str | dict[str, Any]) -> str | None:
@@ -94,12 +68,9 @@ __all__ = ["ProviderSerializer", "IdentityChunkConverter"]
 
 
 class ProviderSerializer(ABC):
-    """Convert between Internal* models and a specific provider's API format.
+    """Convert between Internal* models and one provider's API format.
 
-    Each provider (OpenAI, Anthropic, Gemini, Ollama, etc.) has its own
-    API format. ProviderSerializer handles the conversion in both directions.
-
-    Subclasses can list compatible wire-format protocols via ``compatible_protocols``.
+    Subclasses list wire-compatible protocols via ``compatible_protocols``.
     """
 
     _DEFAULT_PROVIDER_NAME: str = ""
@@ -118,46 +89,38 @@ class ProviderSerializer(ABC):
     def request_builder(self) -> OpenAIRequestBuilder:
         """The OpenAI request builder this serializer composes.
 
-        Adapters that speak the Chat Completions request shape read it from
-        here rather than reaching for a private attribute: the builder is the
-        one instance that carries the per-model reasoning-field preference
-        cache (ADR-0013), so a caller holding its own copy would never learn
-        the upstream's convention. Serializers that do not build OpenAI
-        request bodies never touch it.
+        Adapters speaking the Chat Completions shape read it here rather than
+        keeping their own copy: this instance carries the per-model
+        reasoning-field preference cache (ADR-0013), so a second copy would
+        never learn the upstream's convention.
         """
         if self._request_builder is None:
             self._request_builder = OpenAIRequestBuilder()
         return self._request_builder
 
-    # ------------------------------------------------------------------
-    # Content block support — subclasses override with the set of block
-    # types they can natively serialize.  Used by ``should_degrade_block``
-    # for capability-based degradation.
-    # ------------------------------------------------------------------
-
+    # Subclasses override with the block types they natively serialize; used by
+    # ``should_degrade_block`` for capability-based degradation.
     supported_content_blocks: frozenset[type[ContentBlock]] = frozenset()
 
     @property
     def compatible_protocols(self) -> frozenset[str]:
         """Protocol names whose wire format this provider can reuse directly.
 
-        Pure capability data read by the conversion seam
-        (``llm_proxy.core.conversion.plan_conversion``) via
-        ``BuildContext.compatible_protocols``: when the provider natively
-        speaks the client protocol's wire format (e.g. OpenAI protocol →
-        OpenAI-compatible provider), the seam may prepare the outbound body
+        Pure capability data read by ``llm_proxy.core.conversion.plan_conversion``
+        via ``BuildContext.compatible_protocols``: when the provider natively
+        speaks the client protocol's wire, the seam may build the outbound body
         from the stashed raw body (WIRE_REUSE) instead of calling
         ``build_provider_request``.
         """
         return frozenset()
 
     def filter_extra_for_body(self, extra: dict[str, Any]) -> dict[str, Any]:
-        """Return the subset of ``request.extra`` this provider accepts on the body.
+        """Subset of ``request.extra`` this provider accepts on the body.
 
-        The default accepts every key (the legacy open merge). Dialects that
-        reject unknown top-level fields override this with their whitelist so
-        the adapter's generic body-merge path (“_merge_extra”) applies the
-        same policy the request builder does.
+        The default accepts every key (the legacy open merge); dialects that
+        reject unknown top-level fields override with a whitelist so the
+        adapter's generic ``_merge_extra`` applies the same policy the request
+        builder does.
         """
         return extra
 
@@ -166,14 +129,10 @@ class ProviderSerializer(ABC):
         request: InternalRequest,
         context: BuildContext | None = None,
     ) -> dict[str, Any]:
-        """Build a provider-specific request body from InternalRequest.
-
-        Always a full conversion. The tier decision and all raw-reuse body
-        preparation live in the conversion seam
-        (``llm_proxy.core.conversion.plan_conversion`` /
-        ``prepare_wire_reuse_body``), which runs before the serializer is
-        called; this method only rebuilds from the parsed request.
-        """
+        """Build a provider request body; always a full rebuild from the parsed
+        request. Tier decisions and raw-reuse preparation live in the conversion
+        seam (``llm_proxy.core.conversion.plan_conversion`` /
+        ``prepare_wire_reuse_body``), which runs before this method."""
         if context is None:
             context = BuildContext.from_request(
                 request,
@@ -191,85 +150,40 @@ class ProviderSerializer(ABC):
         self,
         request: InternalRequest,
         context: BuildContext,
-    ) -> dict[str, Any]:
-        """Build provider-specific request body (subclass implementation)."""
-        ...
+    ) -> dict[str, Any]: ...
 
     @abstractmethod
     def parse_provider_response(
         self, response: dict[str, Any], model: str | None = None, **kwargs: Any
-    ) -> InternalResponse:
-        """Parse a provider response into InternalResponse.
-
-        Args:
-            response: Raw response dict from the provider
-            model: Optional model name for the response
-            **kwargs: Provider-specific keyword arguments (e.g., request_id, logprobs)
-
-        Returns:
-            InternalResponse instance
-        """
-        ...
+    ) -> InternalResponse: ...
 
     @abstractmethod
     def get_chunk_converter(self, model: str = "", request_id: str = "") -> StreamingTransformer:
         """Get the provider-side chunk converter for streaming responses.
 
-        The converter transforms provider-native streaming chunks into the
-        canonical OpenAI ``chat.completion.chunk`` dict format used by the
-        protocol-side streaming transformer.
-
-        This is the streaming equivalent of ``parse_provider_response()``:
-        just as non-streaming responses go through the serializer to become
-        ``InternalResponse``, streaming chunks go through the converter to
-        become canonical OpenAI chunk dicts.
-
-        Args:
-            model: Model name for this response
-            request_id: Request ID for correlation
-
-        Returns:
-            StreamingTransformer instance whose ``convert_chunk()`` method
-            accepts provider-native chunk dicts and returns canonical OpenAI
-            chunk dicts.
+        The streaming equivalent of ``parse_provider_response()``: provider-native
+        chunk dicts in, canonical OpenAI ``chat.completion.chunk`` dicts out.
         """
         ...
 
     @staticmethod
     def _known_response_fields() -> set[str]:
-        """Return the set of response fields that this serializer handles explicitly.
+        """Response fields this serializer handles explicitly.
 
-        Fields not in this set are candidates for provider_info passthrough.
-        Override in subclasses to declare explicitly handled response fields.
+        Fields outside the set are candidates for provider_info passthrough.
         """
         return set()
 
     def extract_unknown_response_fields(self, response: dict[str, Any]) -> dict[str, Any]:
-        """Extract fields not in _known_response_fields() for storage in provider_info.
+        """Fields outside ``_known_response_fields()``, stored in provider_info.
 
-        Override in subclasses to capture provider-specific metadata
-        (e.g., OpenRouter's id_provider, cost fields).
-
-        Args:
-            response: Raw provider response dict
-
-        Returns:
-            Dict of unknown fields (empty by default)
+        Override to capture provider-specific metadata (OpenRouter's id_provider,
+        cost fields).
         """
         return _extract_unknown_fields(response, self._known_response_fields())
 
     def build_provider_embedding_request(self, request: InternalEmbeddingRequest) -> dict[str, Any]:
-        """Build a provider-specific embedding request body.
-
-        Default implementation produces OpenAI-compatible format.
-        Override for providers with different embedding request formats.
-
-        Args:
-            request: The unified embedding request
-
-        Returns:
-            Provider-specific request body dict
-        """
+        """Build an embedding request body; defaults to OpenAI-compatible format."""
         body: dict[str, Any] = {
             "model": request.model,
             "input": request.input,
@@ -283,18 +197,7 @@ class ProviderSerializer(ABC):
     def parse_provider_embedding_response(
         self, response: dict[str, Any], model: str = ""
     ) -> InternalEmbeddingResponse:
-        """Parse a provider embedding response into InternalEmbeddingResponse.
-
-        Default implementation handles OpenAI-compatible format.
-        Override for providers with different embedding response formats.
-
-        Args:
-            response: Raw response dict from the provider
-            model: Model name for the response
-
-        Returns:
-            InternalEmbeddingResponse instance
-        """
+        """Parse an embedding response; defaults to OpenAI-compatible format."""
         data_list: list[EmbeddingData] = []
         for item in response.get("data", []):
             if isinstance(item, dict):
@@ -320,16 +223,12 @@ class ProviderSerializer(ABC):
         )
 
     def build_provider_rerank_request(self, request: InternalRerankRequest) -> dict[str, Any]:
-        """Build a provider-specific rerank request body.
+        """Build a rerank request body in the shared ``/v1/rerank`` format
+        (Cohere's, also served by OpenRouter, Jina and the vLLM/SGLang route).
 
-        Default implementation produces the shared ``/v1/rerank`` format
-        (Cohere's, also served by OpenRouter, Jina and the vLLM/SGLang
-        ``/rerank`` route): ``{model, query, documents[, top_n]}``.
-
-        ``return_documents`` is a response projection the proxy applies itself and
-        is never forwarded. ``user`` and OpenRouter's ``session_id``/``trace``
-        ride ``request.extra`` (not this body) and are merged in by the outbound
-        chokepoint, so upstreams that document them still receive them.
+        ``return_documents`` is a proxy-side response projection, never
+        forwarded; ``user`` and OpenRouter's ``session_id``/``trace`` ride
+        ``request.extra`` and merge at the outbound chokepoint.
         """
         documents: list[str | dict[str, Any]] = [
             document if isinstance(document, str) else document.to_wire()
@@ -347,14 +246,12 @@ class ProviderSerializer(ABC):
     def parse_provider_rerank_response(
         self, response: dict[str, Any], model: str = ""
     ) -> InternalRerankResponse:
-        """Parse a provider rerank response into InternalRerankResponse.
+        """Parse a rerank response into InternalRerankResponse.
 
-        The shared response shape is ``{results: [{index, relevance_score,
-        document?}], model?, id?, provider?, usage?}``. ``usage`` carries
-        ``total_tokens`` plus, on OpenRouter/Cohere, ``search_units`` and the
-        billed ``cost``; the dialect is :func:`parse_usage`'s ``"rerank"`` and the
-        raw object is re-shaped — not echoed verbatim — onto the three keys the
-        client wire reports, so a provider's private usage fields stay upstream.
+        ``usage`` carries ``total_tokens`` plus, on OpenRouter/Cohere,
+        ``search_units`` and the billed ``cost``; the dialect is
+        :func:`parse_usage`'s ``"rerank"`` and the raw object is re-shaped, not
+        echoed verbatim, so a provider's private usage fields stay upstream.
         """
         raw_usage = response.get("usage")
         usage_echo = _rerank_usage_echo(raw_usage) if isinstance(raw_usage, dict) else {}
@@ -370,13 +267,12 @@ class ProviderSerializer(ABC):
 
     @staticmethod
     def _rerank_results(response: dict[str, Any]) -> list[RerankResult]:
-        """The ranked documents of a rerank response, in the shared shape.
+        """The ranked documents of a rerank response.
 
-        A score the wire did not report — or reported as something other than a
-        number — reads as ``0.0`` rather than failing the whole response.
-        ``relevant_spans`` (Cohere Rerank 5+, requested through ``extra``) is
-        carried through verbatim: the client asked for the spans, so dropping
-        them would make the request field a no-op.
+        A missing or non-numeric ``relevance_score`` reads as ``0.0`` rather than
+        failing the whole response. ``relevant_spans`` (Cohere Rerank 5+, via
+        ``extra``) passes through verbatim: dropping it would make the request
+        field a no-op.
         """
         results: list[RerankResult] = []
         for item in response.get("results") or []:
@@ -395,12 +291,11 @@ class ProviderSerializer(ABC):
 
     @staticmethod
     def _rerank_provider_info(usage_echo: dict[str, Any]) -> dict[str, Any]:
-        """The provider-info extra a rerank response carries.
+        """Provider-info extra carried by a rerank response.
 
-        ``rerank_usage`` is the client-facing echo of the upstream's usage block;
-        the billed cost is mirrored onto ``openrouter_cost``, the extra the
-        billing pipeline reads in preference to a local estimate (the same
-        second route ``nanogpt_cost`` has).
+        ``rerank_usage`` echoes the upstream usage block; the billed cost is
+        mirrored onto ``openrouter_cost``, which the billing pipeline reads in
+        preference to a local estimate.
         """
         provider_info: dict[str, Any] = {}
         if usage_echo:
@@ -411,13 +306,11 @@ class ProviderSerializer(ABC):
         return provider_info
 
     def build_provider_systemone_request(self, request: InternalSystemOneRequest) -> dict[str, Any]:
-        """Build a provider-specific System One request body.
+        """Build a System One request body; every upstream shares the wire format.
 
-        Every upstream shares the same wire format, so the default is the whole
-        body. Optional non-shared fields (OpenRouter's ``provider`` routing,
-        ``session_id``, ``trace``, ``user``; Ollama's ``images`` and
-        ``keep_alive``) ride ``request.extra`` and are merged by the adapter's
-        field-policy chokepoint, not here.
+        Optional non-shared fields (OpenRouter's ``provider``/``session_id``/
+        ``trace``/``user``; Ollama's ``images``/``keep_alive``) ride
+        ``request.extra`` and merge at the adapter's field-policy chokepoint.
         """
         return {
             "model": request.model,
@@ -428,12 +321,11 @@ class ProviderSerializer(ABC):
     def parse_provider_systemone_response(
         self, response: dict[str, Any], model: str = ""
     ) -> InternalSystemOneResponse:
-        """Parse a provider System One response into InternalSystemOneResponse.
+        """Parse a System One response; the shape is shared by every provider.
 
-        Shared by every System One provider. The upstream response shape is
-        ``{model, answers, usage, [id], [provider]}``; OpenRouter additionally
-        reports ``usage.cost`` and the upstream ``usage`` object is preserved
-        verbatim so the protocol formatter can echo it losslessly.
+        OpenRouter additionally reports ``usage.cost``; the upstream ``usage``
+        object is kept verbatim in provider_info so the protocol formatter can
+        echo it losslessly.
         """
         raw_usage = response.get("usage")
         usage = None
@@ -447,8 +339,7 @@ class ProviderSerializer(ABC):
             cost = reported_cost(raw_usage)
             if cost is not None:
                 # Provider-reported billed cost; the billing pipeline reads it
-                # in preference to a local estimate (same key the chat and
-                # media endpoints use for an OpenRouter-reported charge).
+                # in preference to a local estimate (same key as chat/media).
                 provider_info["openrouter_cost"] = cost
 
         return InternalSystemOneResponse(
@@ -461,13 +352,10 @@ class ProviderSerializer(ABC):
         )
 
     def build_provider_decisions_request(self, request: InternalDecisionRequest) -> dict[str, Any]:
-        """Build a provider-specific Decisions request body.
+        """Build a Decisions request body; every native upstream shares the format.
 
-        Every upstream that serves Decisions natively shares the same wire
-        format, so the default is the whole body. An optional non-shared field
-        (``safety_identifier``) rides ``request.extra`` and is merged by the
-        adapter's field-policy chokepoint, not here. A provider that speaks the
-        System One envelope instead is bridged in
+        Non-shared fields (``safety_identifier``) ride ``request.extra``; a
+        provider speaking the System One envelope instead is bridged in
         :mod:`llm_proxy.models.decisions_bridge`, not here.
         """
         return {
@@ -479,26 +367,22 @@ class ProviderSerializer(ABC):
     def parse_provider_decisions_response(
         self, response: dict[str, Any], model: str = ""
     ) -> InternalDecisionResponse:
-        """Parse a provider Decisions response into InternalDecisionResponse.
-
-        The upstream shape is ``{answers, model, usage}``; ``usage`` reports
-        cache and reasoning tokens as nested details, which are mapped onto the
-        canonical flat fields. The upstream ``usage`` object is preserved
-        verbatim so the protocol formatter can echo it losslessly.
-        """
+        """Parse a Decisions response; the upstream shape is
+        ``{answers, model, usage}`` with nested cache/reasoning token details
+        mapped onto the flat canonical fields. The ``usage`` object is kept
+        verbatim in provider_info for lossless echo."""
         raw_usage = response.get("usage")
-        # Decisions' usage object is the Responses dialect's: ``input_tokens`` /
-        # ``output_tokens`` with the cache and thinking counts nested under
-        # ``input_tokens_details`` / ``output_tokens_details``. It declares that
-        # dialect rather than growing a second adapter for one shape (ADR-0025).
+        # Decisions' usage object is the Responses dialect's (cache and thinking
+        # counts nested under ``*_tokens_details``); declaring that dialect beats
+        # growing a second adapter for one shape (ADR-0025).
         usage = parse_wire_usage("responses", response)
         provider_info: dict[str, Any] = {}
         if isinstance(raw_usage, dict):
             provider_info["decisions_usage"] = raw_usage
             cost = reported_cost(raw_usage)
             if cost is not None:
-                # Provider-reported billed cost; the billing pipeline reads it
-                # in preference to a local estimate.
+                # Provider-reported billed cost; the billing pipeline reads it in
+                # preference to a local estimate.
                 provider_info["openrouter_cost"] = cost
 
         answers = response.get("answers")
@@ -513,12 +397,11 @@ class ProviderSerializer(ABC):
 
 
 def _reported_spans(value: Any) -> list[dict[str, Any]] | None:
-    """The span objects a rerank upstream reported, when it reported any.
+    """The span objects the upstream reported, when it reported any.
 
-    Spans are the upstream's own ``{start, end, score}`` objects (Cohere's
-    ``RerankRelevantSpanResponse``), so they are passed through verbatim rather
-    than re-modelled — this proxy has no opinion on their contents. A payload
-    that is not a list of objects reads as "not reported".
+    Passed through verbatim (Cohere's ``{start, end, score}`` objects); this
+    proxy has no opinion on their contents. A payload that is not a list of
+    objects reads as "not reported".
     """
     if not isinstance(value, list):
         return None
@@ -529,11 +412,10 @@ def _reported_spans(value: Any) -> list[dict[str, Any]] | None:
 def _rerank_usage_echo(raw_usage: dict[str, Any]) -> dict[str, Any]:
     """Project a shared ``/rerank`` usage block onto the client-facing keys.
 
-    The rerank wire reports ``total_tokens``, ``search_units`` and the billed
-    ``cost`` (OpenRouter states all three; Cohere's ``ApiMeta`` is re-shaped onto
-    them by its own serializer). Anything else a provider puts in its usage block
-    is provider-private and never reaches the client, so the echo is built field by
-    field rather than handed through.
+    The wire reports ``total_tokens``, ``search_units`` and the billed ``cost``
+    (Cohere's ``ApiMeta`` is re-shaped onto them by its own serializer);
+    anything else is provider-private and never reaches the client, so the echo
+    is built field by field.
     """
     echo: dict[str, Any] = {}
     total_tokens = as_count(raw_usage.get("total_tokens"))

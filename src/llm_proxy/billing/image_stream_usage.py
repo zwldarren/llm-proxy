@@ -1,19 +1,9 @@
 """Parse provider SSE chunks for image-generation billing data.
 
-Extracted from ``core/processing/streaming_processor.py`` (issue LLMP-3):
-billing is not a streaming-processor concern — this module is public so
-tests and callers import the tracker by name instead of reaching for a
-processor-private class.
-
-Supported wire shapes:
-
-- OpenAI Images streaming: ``data: {"type":"image_generation.completed","usage":{...}}``
-  (and ``image_edit.completed`` for edit streaming)
-- Gemini (generateContent): ``data: {...,"usageMetadata":{...}}``
-  (inlineData images counted)
-- Gemini (Interactions): ``data: {"type":"step.delta","delta":{"type":"image",…}}``
-  partial images + ``data: {"type":"interaction.completed",
-  "interaction":{"usage":{…}}}`` with the new usage vocabulary.
+Supported wire shapes: OpenAI Images streaming (``image_generation.completed``/
+``image_edit.completed`` events carrying ``usage``), Gemini generateContent
+(``usageMetadata`` plus inlineData images), and Gemini Interactions (``step.delta``
+image deltas plus ``interaction.completed`` usage).
 """
 
 from typing import Any
@@ -27,8 +17,6 @@ from llm_proxy.serialization.usage import parse_usage as parse_wire_usage
 
 
 class ImageStreamUsageTracker:
-    """Parse provider SSE chunks for image-generation billing data."""
-
     def __init__(self) -> None:
         self._images_completed = 0
         self._usage: dict[str, Any] | None = None
@@ -36,7 +24,7 @@ class ImageStreamUsageTracker:
         # seam reads the candidates beside it for the grounding fact, which decides
         # whether tool-use prompt tokens are billed as input (ADR-0025).
         self._gemini_payload: dict[str, Any] | None = None
-        # Interactions-API usage (new vocabulary: total_input_tokens, …)
+        # Interactions API usage (its own vocabulary: total_input_tokens, ...).
         self._interactions_usage: dict[str, Any] | None = None
 
     @property
@@ -77,7 +65,6 @@ class ImageStreamUsageTracker:
             self._observe_json(data)
 
     def _observe_json(self, data: dict[str, Any]) -> None:
-        # OpenAI Images API streaming: type field in payload
         event_type = data.get("type")
         if event_type in {"image_generation.completed", "image_edit.completed"}:
             self._images_completed += 1
@@ -86,9 +73,8 @@ class ImageStreamUsageTracker:
                 self._usage = usage
             return
 
-        # Gemini Interactions: step.delta image content + interaction.completed
-        # usage. Accept both the "type" and "event_type" discriminator keys
-        # (the API reference uses event_type; the migration guide uses type).
+        # Gemini Interactions. Accept both discriminator keys: the API reference
+        # uses ``event_type``, the migration guide ``type``.
         gemini_event = data.get("type") or data.get("event_type")
         if gemini_event == "step.delta":
             delta = data.get("delta")
@@ -102,7 +88,6 @@ class ImageStreamUsageTracker:
                 self._interactions_usage = usage
             return
 
-        # Gemini (generateContent): usageMetadata + candidates with inlineData images
         gemini_usage = data.get("usageMetadata")
         if isinstance(gemini_usage, dict):
             self._gemini_payload = data
@@ -125,19 +110,16 @@ class ImageStreamUsageTracker:
     def apply_to(self, ctx: EventContext) -> None:
         """Write captured billing data into an EventContext.
 
-        Each dialect is turned into a canonical record rather than into flat
-        fields, so the merge rule that reconciles a turn's observations applies
-        here too (ADR-0025). ``images_generated`` is the proxy's own count, not a
-        provider fact, so it stays a dimension on the context.
+        Each dialect becomes a canonical record, so the merge rule that
+        reconciles a turn's observations applies here too (ADR-0025).
+        ``images_generated`` is the proxy's own count, so it stays a dimension.
         """
         if self._images_completed > 0:
-            # Overwrite request-side n-based fallback with actual count.
+            # Overwrite the request-side estimate with the provider's actual count.
             ctx.images_generated = self._images_completed
 
         usage = self._usage
         if isinstance(usage, dict):
-            # OpenAI gpt-image usage: input_tokens, output_tokens,
-            # input_tokens_details.image_tokens
             image_details = usage.get("input_tokens_details")
             image_tokens = (
                 image_details.get("image_tokens") if isinstance(image_details, dict) else None
@@ -151,8 +133,6 @@ class ImageStreamUsageTracker:
                 )
             )
         elif self._interactions_usage is not None:
-            # Gemini Interactions usage: total_input_tokens, total_output_tokens,
-            # total_thought_tokens, total_tool_use_tokens, total_tokens.
             iu = self._interactions_usage
             from llm_proxy.serialization.gemini_interactions.usage import (
                 interactions_billable_token_counts,
@@ -171,8 +151,6 @@ class ImageStreamUsageTracker:
                 )
             )
         elif self._gemini_payload is not None:
-            # The gemini dialect, through the same seam the response parsers use, so
-            # an image stream and a JSON body bill the same wire shape the same way:
-            # tool-use prompt tokens, thoughts and cached content are the seam's
-            # mapping, not this tracker's (ADR-0025).
+            # Through the same seam the response parsers use, so an image stream
+            # and a JSON body bill the same wire shape the same way (ADR-0025).
             ctx.update_usage(parse_wire_usage("gemini", self._gemini_payload))

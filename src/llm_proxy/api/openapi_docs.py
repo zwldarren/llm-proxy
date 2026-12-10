@@ -1,19 +1,9 @@
 """Build the ``/v1``-only OpenAPI specification published in the docs site.
 
-The FastAPI application is the source of truth for request schemas: every
-model-validated endpoint contributes the exact Pydantic schema the server
-validates against, so the documented request contract cannot drift from the
-running contract. This module narrows the full application spec down to the
-client-facing ``/v1`` surface, prunes unreachable components, and layers the
-hand-authored fragments from :mod:`llm_proxy.api.openapi_overlays` on top.
-
-Two guarantees are enforced here rather than documented by convention:
-
-* path aliases (``/v1/v1/...``) and trailing-slash variants never reach the
-  published spec — only the canonical path does;
-* every canonical ``/v1`` operation must have an overlay, so adding a client
-  endpoint without documenting it fails generation loudly instead of shipping
-  an undocumented route.
+FastAPI is the source of truth for request schemas, so this narrows the full app
+spec to the client-facing ``/v1`` surface, prunes unreachable components, layers the
+hand-authored fragments from :mod:`llm_proxy.api.openapi_overlays` on top, and fails
+when a canonical ``/v1`` operation has no overlay.
 """
 
 import argparse
@@ -48,9 +38,8 @@ DEFAULT_SPEC_PATH = REPO_ROOT / "docs" / "public" / "v1-openapi.json"
 
 HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
 
-#: Endpoints registered with ``request_model=None`` whose body a Pydantic model
-#: still validates inside ``parse_http_request``. Mapping them here keeps their
-#: request schema generated from code instead of hand-written.
+#: Endpoints registered with ``request_model=None`` whose body a Pydantic model still
+#: validates inside ``parse_http_request``, so their schema is generated from code.
 MODEL_BACKED_REQUEST_BODIES: frozendict[tuple[str, str], type[BaseModel]] = frozendict(
     {
         ("/v1/images/generations", "post"): ImageGenerationRequestSchema,
@@ -66,9 +55,8 @@ _STANDARD_ERROR_STATUSES = ("400", "401", "429", "500")
 def is_canonical_v1_path(path: str) -> bool:
     """Whether ``path`` is the canonical client-facing form of a ``/v1`` route.
 
-    Excludes the alias forms the routers register for SDK compatibility
-    (``/v1/v1/...``) and the trailing-slash variants that only exist to dodge
-    the SPA catch-all.
+    Excludes the SDK-compatibility aliases (``/v1/v1/...``) and the trailing-slash
+    variants that only exist to dodge the SPA catch-all.
     """
     return path.startswith("/v1/") and not path.endswith("/") and not path.startswith("/v1/v1/")
 
@@ -181,15 +169,9 @@ def _apply_overlay(
 def build_v1_spec(app: Any | None = None) -> dict[str, Any]:
     """Build the canonical ``/v1`` OpenAPI 3.1 specification.
 
-    Args:
-        app: A FastAPI application. Defaults to constructing the real app.
-
-    Returns:
-        The filtered, component-pruned, overlay-patched specification.
-
-    Raises:
-        RuntimeError: If a canonical ``/v1`` operation has no hand-authored
-            overlay, which would otherwise publish an undocumented endpoint.
+    ``app`` defaults to constructing the real application. Raises ``RuntimeError`` for a
+    canonical ``/v1`` operation without a hand-authored overlay, which would otherwise
+    publish an undocumented endpoint.
     """
     if app is None:
         from llm_proxy.api import create_app
@@ -248,9 +230,8 @@ def build_v1_spec(app: Any | None = None) -> dict[str, Any]:
         "openapi": full.get("openapi", "3.1.0"),
         "info": {
             "title": "LLM Proxy API",
-            # ``get_version``, not the app's ``get_display_version``: the latter is
-            # decorated with git describe (``0.2.9-2-g1795736``), which would make the
-            # committed artifact stale the moment the regeneration commit lands.
+            # ``get_version``, not the app's ``get_display_version``: the latter carries
+            # git describe (``0.2.9-2-g1795736``), which would stale the committed artifact.
             "version": get_version(),
             "description": (
                 "The client-facing contract of the proxy: the OpenAI Chat Completions, "

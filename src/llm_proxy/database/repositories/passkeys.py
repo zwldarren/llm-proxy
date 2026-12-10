@@ -1,5 +1,3 @@
-"""Repository for WebAuthn credentials."""
-
 import base64
 from datetime import UTC, datetime
 

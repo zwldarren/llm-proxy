@@ -1,5 +1,3 @@
-"""Shared base class for usage statistics query building."""
-
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -13,17 +11,10 @@ from llm_proxy.database.repositories.base import BaseRepository
 
 
 class BaseUsageRepository(BaseRepository):
-    """Base class providing shared usage statistics query logic.
-
-    This class encapsulates the common query building patterns used by both
-    LogRepository and UsageRepository, parameterized by the model class.
-
-    The model_class must have these attributes:
-    - timestamp, provider, model, log_type
-    - prompt_tokens, completion_tokens, cost_usd
-    - cache_creation_input_tokens, cache_read_input_tokens, cached_prompt_tokens, cache_savings_usd
-    - response_time_ms, status_code
-    - ttft_ms (optional, for include_ttft=True)
+    """Shared usage query logic for LogRepository and UsageRepository, parameterized
+    by ``model_class``, which must expose the timestamp/provider/model/log_type,
+    token/cost/cache, response_time_ms and status_code columns used below
+    (``ttft_ms`` only with ``include_ttft=True``).
     """
 
     # Zero-filling only helps chart-scale windows. A wider range returns its
@@ -49,12 +40,8 @@ class BaseUsageRepository(BaseRepository):
     NON_REQUEST_LOG_TYPES: frozenset[str] = frozenset({"judge", "batch"})
 
     async def _delete_in_batches(self, conditions: list[Any]) -> int:
-        """Delete rows matching ``conditions`` in bounded batches; returns rowcount.
-
-        Thin delegation to the shared helper, which owns the batching and the
-        ``SKIP LOCKED`` claim; ``DELETE_BATCH_SIZE`` here is smaller because these
-        rows carry request/response bodies.
-        """
+        """Thin delegation to the shared batch deleter; smaller batches here because
+        these rows carry request/response bodies."""
         return await super().delete_in_batches(self.model, conditions, size=self.DELETE_BATCH_SIZE)
 
     def _build_time_filters(
@@ -67,11 +54,9 @@ class BaseUsageRepository(BaseRepository):
         api_key_name: str | None = None,
         model: str | None = None,
     ) -> list[Any]:
-        """Build common time, log_type, user_id, api_key_name, and model filters.
-
-        ``log_type`` accepts several values so a caller can aggregate rows that
-        belong to one view together without pretending they are the same kind of
-        row (e.g. a key's spend spans ``endpoint`` and ``judge`` records).
+        """``log_type`` accepts a sequence so one view can aggregate several row
+        kinds without pretending they are the same (e.g. a key's spend spans
+        ``endpoint`` and ``judge`` records).
         """
         filters: list[Any] = []
         if start_ts is not None:
@@ -98,10 +83,8 @@ class BaseUsageRepository(BaseRepository):
     def _counts_only_endpoint_rows(self, log_type: str | Sequence[str] | None) -> bool:
         """Whether request counts must include only ``endpoint`` rows.
 
-        A spend view (``endpoint``, ``judge``, ``batch``) does, and so does a
-        single non-request kind such as ``batch``: those rows carry cost without
-        being work a client asked for. A homogeneous audit or endpoint view keeps
-        its historical row-count behavior.
+        Spend views (``endpoint``, ``judge``, ``batch``) and single non-request
+        kinds do: those rows carry cost without being client-requested work.
         """
         if isinstance(log_type, str):
             return log_type in self.NON_REQUEST_LOG_TYPES
@@ -110,10 +93,9 @@ class BaseUsageRepository(BaseRepository):
     def _requests_aggregate(self, log_type: str | Sequence[str] | None) -> Any:
         """The ``requests`` aggregate for the query's log-type filter.
 
-        A homogeneous view counts its rows — an audit view counts audit rows, an
-        endpoint view counts requests. A spend view, or a non-request-only view,
-        counts only ``endpoint`` rows, because the others carry cost without being
-        work a client asked for (ADR-0018, ADR-0058).
+        A homogeneous view counts its rows; a spend view or non-request-only
+        view counts only ``endpoint`` rows, since the others carry cost without
+        being client-requested work (ADR-0018, ADR-0058).
         """
         if not self._counts_only_endpoint_rows(log_type):
             return func.count()
@@ -138,10 +120,8 @@ class BaseUsageRepository(BaseRepository):
         return func.coalesce(func.sum(case((and_(*conditions), 1), else_=0)), 0)
 
     def _usage_aggregates(self, log_type: str | Sequence[str] | None = "endpoint") -> list[Any]:
-        """The per-group aggregates shared by every grouped usage query.
-
-        ``log_type`` is the query's own filter because the ``requests`` count
-        depends on it: see :meth:`_requests_aggregate`.
+        """Per-group aggregates shared by every grouped usage query; ``log_type``
+        filters through :meth:`_requests_aggregate` because the count depends on it.
         """
         aggregates = {
             "requests": self._requests_aggregate(log_type),
@@ -158,12 +138,8 @@ class BaseUsageRepository(BaseRepository):
 
     @staticmethod
     def _usage_row(row: Any, *, key_name: str) -> dict[str, Any]:
-        """Map one `_usage_aggregates` row onto a usage dict, by column label.
-
-        Every column the grouped queries select carries a label, so reading
-        them back by name keeps the mapper independent of the order those
-        columns happen to be selected in.
-        """
+        """Map one aggregate row onto a usage dict by column label, so the mapper
+        stays independent of the order columns are selected in."""
         columns = row._mapping
         return {
             key_name: str(columns[key_name]),
@@ -213,10 +189,9 @@ class BaseUsageRepository(BaseRepository):
     def _day_bucket_expr(self) -> Any:
         """The UTC day bucket (``YYYY-MM-DD``) of a usage row.
 
-        The API parses ``start_date``/``end_date`` as UTC days, so the bucket
-        keys are UTC days on both backends. SQLite's ``'localtime'`` modifier
-        would follow the server's zone instead and shift the first and last key
-        of a range by its UTC offset.
+        The API parses ``start_date``/``end_date`` as UTC days, so buckets are
+        UTC on both backends; SQLite's ``'localtime'`` modifier would follow the
+        server's zone instead.
         """
         if is_sqlite():
             # `unixepoch` renders the epoch in UTC; adding `'localtime'` would
@@ -278,24 +253,11 @@ class BaseUsageRepository(BaseRepository):
         api_key_name: str | None = None,
         model: str | None = None,
     ) -> dict[str, float | int]:
-        """Get aggregated usage statistics.
-
-        Args:
-            start_ts: Start timestamp for filtering
-            end_ts: End timestamp for filtering
-            log_type: Filter by log type — one value or several (default: "endpoint" for proxy logs)
-            include_ttft: Include TTFT (time to first token) metrics
-            user_id: Optional user ID to filter by (for multi-user scoping)
-            api_key_name: Optional API key name to filter by (per-key stats)
-            model: Optional model name to filter by (per-model stats)
-
-        Returns:
-            Dictionary with aggregated stats
+        """Aggregated usage statistics.
 
         ``total_requests``/``success_rate`` count only ``endpoint`` rows when the
-        filter spans several row kinds: a spend view also reads judge calls and
-        batch aggregates, which carry cost but are not requests (ADR-0018,
-        ADR-0058).
+        filter spans several row kinds: judge calls and batch aggregates carry
+        cost but are not requests (ADR-0018, ADR-0058).
         """
         filters = self._build_time_filters(
             start_ts=start_ts,
@@ -410,11 +372,6 @@ class BaseUsageRepository(BaseRepository):
         api_key_name: str | None = None,
         model: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Get usage statistics grouped by provider.
-
-        Returns:
-            List of dicts with provider, requests, cost, input_tokens, output_tokens
-        """
         filters = self._build_time_filters(
             start_ts=start_ts,
             end_ts=end_ts,
@@ -459,15 +416,7 @@ class BaseUsageRepository(BaseRepository):
         api_key_name: str | None = None,
         model: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Get usage statistics grouped by model.
 
-        Args:
-            model: Optional model name to restrict the grouping to a single
-                model (useful to resolve its provider breakdown).
-
-        Returns:
-            List of dicts with model, provider, requests, cost
-        """
         filters = self._build_time_filters(
             start_ts=start_ts,
             end_ts=end_ts,
@@ -518,12 +467,7 @@ class BaseUsageRepository(BaseRepository):
         api_key_name: str | None = None,
         model: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Get daily usage statistics.
 
-        Returns:
-            List of dicts with date (YYYY-MM-DD), requests, cost, input_tokens,
-            output_tokens, by_model
-        """
         filters = self._build_time_filters(
             start_ts=start_ts,
             end_ts=end_ts,
@@ -566,8 +510,6 @@ class BaseUsageRepository(BaseRepository):
                 key_format="%Y-%m-%d",
             )
 
-        # Every day carries a breakdown, including aggregated days that had no
-        # per-model rows and days that were zero-filled above.
         for day in data_by_date.values():
             day.setdefault("by_model", [])
 
@@ -586,14 +528,7 @@ class BaseUsageRepository(BaseRepository):
         api_key_name: str | None = None,
         model: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Get usage statistics bucketed by hour.
 
-        Returns:
-            List of dicts with bucket ("YYYY-MM-DD HH:00"), requests, cost,
-            input_tokens, output_tokens, cache token breakdown, and by_model.
-            Buckets with no rows inside [start_ts, end_ts] are zero-filled so
-            charts render a continuous axis.
-        """
         filters = self._build_time_filters(
             start_ts=start_ts,
             end_ts=end_ts,
@@ -638,8 +573,6 @@ class BaseUsageRepository(BaseRepository):
                 key_format="%Y-%m-%d %H:00",
             )
 
-        # Every bucket carries a breakdown, including aggregated buckets that
-        # had no per-model rows and buckets zero-filled above.
         for bucket in data_by_bucket.values():
             bucket.setdefault("by_model", [])
 

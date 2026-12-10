@@ -1,9 +1,5 @@
-"""Event factory for OpenResponses streaming format.
-
-Creates SSE events conforming to the OpenResponses protocol specification.
-Extracted from OpenResponsesStreamingTransformer to separate event creation
-concerns from streaming orchestration.
-"""
+"""Event factory for OpenResponses streaming: one builder per SSE event, each
+incrementing the shared sequence number."""
 
 import time
 from collections.abc import Mapping
@@ -39,18 +35,12 @@ def _create_summary_text_part(text: str) -> dict[str, Any]:
 
 
 def _reasoning_encrypted_content(state: Any, item_index: int) -> str | None:
-    """Encrypted content for a reasoning item (captured payload or signature fallback).
+    """Encrypted content for a reasoning item: captured payload, else signature fallback.
 
-    The per-item attribution wins. A blob captured after its item was opened
-    (an upstream that only reveals ``encrypted_content`` at item or response
-    completion) is attributed on first use, oldest first, so interleaved
-    multi-item streams keep each blob on the item that produced it. Capture
-    itself is include-gated (with a redacted-thinking bypass), so anything in
-    the queue may be emitted. Otherwise an Anthropic-origin thinking signature
-    is bridged into ``encrypted_content`` — the only Responses field that
-    round-trips it — so replaying the item keeps multi-turn extended thinking
-    working.
-    """
+    Per-item attribution wins. A blob captured after its item opened is attributed on
+    first use, oldest first, so interleaved multi-item streams keep each blob on the
+    item that produced it. Otherwise an Anthropic thinking signature is bridged into
+    ``encrypted_content``, the only Responses field that round-trips it."""
     encrypted = state.reasoning_encrypted_contents.get(item_index)
     if encrypted:
         return encrypted
@@ -82,10 +72,9 @@ def _build_openresponses_response(
     usage_none: bool = False,
     error: dict[str, Any] | None = None,
     store: bool = False,
-    # Optional (nullable) on the official ``Response`` type — ``openai-python``
-    # models it as ``Optional[AccessPrograms] = None`` — but the non-streaming
-    # formatter always emits the key, and the parity test compares the two
-    # bodies' key sets (test_openresponses_streaming_parity.py).
+    # Optional (nullable) on the official ``Response`` type, but the non-streaming
+    # formatter always emits the key and the parity test compares the two bodies' key
+    # sets (test_openresponses_streaming_parity.py).
     access_programs: Any | None = None,
     previous_response_id: str | None = None,
     instructions: str | None = None,
@@ -158,17 +147,7 @@ def _build_openresponses_response(
 
 
 class StreamingEventFactory:
-    """Factory for creating OpenResponses SSE events.
-
-    Encapsulates all event creation logic, building properly formatted
-    SSE event strings conforming to the OpenResponses protocol specification.
-    Each event increments the sequence number to maintain event ordering.
-
-    Args:
-        state: Shared streaming state for reading sequence numbers and item data
-        response_id: The response ID for this streaming session
-        model: The model name for this streaming session
-    """
+    """Build schema-conformant OpenResponses SSE events, one sequence number each."""
 
     def __init__(
         self,
@@ -181,12 +160,7 @@ class StreamingEventFactory:
         self.model = model
 
     def _echo_kwargs(self) -> dict[str, Any]:
-        """Request-field echo for response snapshots, read from the state.
-
-        Mirrors the non-streaming formatter's echo logic so streaming
-        snapshots carry the same effective request configuration (spec
-        ResponseResource required fields).
-        """
+        """Request-field echo for response snapshots, mirroring the non-streaming formatter."""
         s = self.state
         return {
             "previous_response_id": getattr(s, "previous_response_id", None),
@@ -219,14 +193,9 @@ class StreamingEventFactory:
         }
 
     def _restore_name_and_namespace(self, name: str) -> tuple[str, str | None]:
-        """Restore original tool name and namespace from the namespace mapping.
+        """Restore a tool's short name and namespace from the namespace mapping.
 
-        Accepts both the flattened definition name (``mcp__github__create_issue``)
-        and the original short name (``create_issue`` — models often echo the
-        short history name). If the given name is a flattened key in the
-        namespace_map, return the original short name and its namespace.
-        Otherwise, return the name unchanged with no namespace.
-        """
+        Accepts the flattened definition name or the short name models often echo."""
         from llm_proxy.serialization.responses_toolkit.namespace import (
             restore_tool_name,
         )
@@ -260,15 +229,9 @@ class StreamingEventFactory:
             item["arguments"] = args
 
     def _create_sse_event(self, event_type: str, data: dict[str, Any]) -> str:
-        """Create an SSE event string.
+        """Emit one SSE frame, incrementing the sequence number.
 
-        Args:
-            event_type: The event type name
-            data: The event data
-
-        Returns:
-            SSE formatted string
-        """
+        Spec: the ``event:`` field MUST match the ``type`` in the body."""
         self.state.sequence_number += 1
         data["sequence_number"] = self.state.sequence_number
         data_str = orjson.dumps(data).decode()
@@ -276,11 +239,6 @@ class StreamingEventFactory:
         return f"event: {event_type}\ndata: {data_str}\n\n"
 
     def _create_response_created_event(self) -> str:
-        """Create response.created event.
-
-        Returns:
-            SSE event string
-        """
         data = {
             "type": "response.created",
             "response": _build_openresponses_response(
@@ -301,11 +259,6 @@ class StreamingEventFactory:
         return self._create_sse_event("response.created", data)
 
     def _create_response_in_progress_event(self) -> str:
-        """Create response.in_progress event.
-
-        Returns:
-            SSE event string
-        """
         data = {
             "type": "response.in_progress",
             "response": _build_openresponses_response(
@@ -335,21 +288,10 @@ class StreamingEventFactory:
         action: dict[str, Any] | None = None,
         item_index: int | None = None,
     ) -> str:
-        """Create response.output_item.added event.
+        """Create response.output_item.added.
 
-        Args:
-            item_id: Unique item ID
-            item_type: Item type (message, function_call, reasoning, web_search_call)
-            call_id: Tool call ID for function_call items
-            name: Function name for function_call items
-            thought_signature: Thought signature for Google OpenAI compatibility
-            action: Action data for web_search_call items
-            item_index: Explicit output index (for parallel tool calls).
-                Falls back to ``current_item_index`` when not provided.
-
-        Returns:
-            SSE event string
-        """
+        ``item_index`` is explicit for parallel tool calls and falls back to
+        ``current_item_index``."""
         item: dict[str, Any] = {
             "id": item_id,
             "type": item_type,
@@ -424,17 +366,6 @@ class StreamingEventFactory:
         content_type: str,
         item_id: str | None = None,
     ) -> str:
-        """Create response.content_part.added event.
-
-        Args:
-            item_index: Index of the parent item
-            content_index: Index of the content part
-            content_type: Type of content (output_text, reasoning_text, refusal)
-            item_id: Optional item ID for the parent item
-
-        Returns:
-            SSE event string
-        """
         part = self._build_content_part(content_type)
 
         data: dict[str, Any] = {
@@ -454,17 +385,6 @@ class StreamingEventFactory:
         text: str,
         item_id: str | None = None,
     ) -> str:
-        """Create response.output_text.delta event.
-
-        Args:
-            item_index: Index of the parent item
-            content_index: Index of the content part
-            text: The text delta
-            item_id: Optional item ID for the parent item
-
-        Returns:
-            SSE event string
-        """
         data: dict[str, Any] = {
             "type": "response.output_text.delta",
             "output_index": item_index,
@@ -482,16 +402,6 @@ class StreamingEventFactory:
         summary_index: int,
         item_id: str | None = None,
     ) -> str:
-        """Create response.reasoning_summary_part.added event.
-
-        Args:
-            item_index: Index of the parent item
-            summary_index: Index of the summary part
-            item_id: Optional item ID for the parent item
-
-        Returns:
-            SSE event string
-        """
         data: dict[str, Any] = {
             "type": "response.reasoning_summary_part.added",
             "output_index": item_index,
@@ -509,17 +419,6 @@ class StreamingEventFactory:
         text: str,
         item_id: str | None = None,
     ) -> str:
-        """Create response.reasoning_summary_text.delta event.
-
-        Args:
-            item_index: Index of the parent item
-            summary_index: Index of the summary part
-            text: The text delta
-            item_id: Optional item ID for the parent item
-
-        Returns:
-            SSE event string
-        """
         data: dict[str, Any] = {
             "type": "response.reasoning_summary_text.delta",
             "output_index": item_index,
@@ -537,17 +436,6 @@ class StreamingEventFactory:
         text: str,
         item_id: str | None = None,
     ) -> str:
-        """Create response.reasoning_summary_text.done event.
-
-        Args:
-            item_index: Index of the parent item
-            summary_index: Index of the summary part
-            text: The complete accumulated text
-            item_id: Optional item ID for the parent item
-
-        Returns:
-            SSE event string
-        """
         data: dict[str, Any] = {
             "type": "response.reasoning_summary_text.done",
             "output_index": item_index,
@@ -565,17 +453,6 @@ class StreamingEventFactory:
         text: str,
         item_id: str | None = None,
     ) -> str:
-        """Create response.reasoning_summary_part.done event.
-
-        Args:
-            item_index: Index of the parent item
-            summary_index: Index of the summary part
-            text: The complete accumulated text
-            item_id: Optional item ID for the parent item
-
-        Returns:
-            SSE event string
-        """
         data: dict[str, Any] = {
             "type": "response.reasoning_summary_part.done",
             "output_index": item_index,
@@ -592,15 +469,6 @@ class StreamingEventFactory:
         text: str,
         item_id: str | None = None,
     ) -> str:
-        """Create response.function_call_arguments.delta event.
-
-        Args:
-            item_index: Index of the function call item
-            text: The arguments delta
-
-        Returns:
-            SSE event string
-        """
         data: dict[str, Any] = {
             "type": "response.function_call_arguments.delta",
             "output_index": item_index,
@@ -632,17 +500,6 @@ class StreamingEventFactory:
         text: str,
         item_id: str | None = None,
     ) -> str:
-        """Create response.refusal.delta event.
-
-        Args:
-            item_index: Index of the parent item
-            content_index: Index of the content part
-            text: The refusal delta
-            item_id: Optional item ID for the parent item
-
-        Returns:
-            SSE event string
-        """
         data: dict[str, Any] = {
             "type": "response.refusal.delta",
             "output_index": item_index,
@@ -660,17 +517,6 @@ class StreamingEventFactory:
         text: str,
         item_id: str | None = None,
     ) -> str:
-        """Create response.refusal.done event.
-
-        Args:
-            item_index: Index of the parent item
-            content_index: Index of the content part
-            text: The complete refusal text
-            item_id: Optional item ID for the parent item
-
-        Returns:
-            SSE event string
-        """
         data: dict[str, Any] = {
             "type": "response.refusal.done",
             "output_index": item_index,
@@ -688,17 +534,6 @@ class StreamingEventFactory:
         text: str,
         item_id: str | None = None,
     ) -> str:
-        """Create response.output_text.done event.
-
-        Args:
-            item_index: Index of the parent item
-            content_index: Index of the content part
-            text: The complete accumulated text
-            item_id: Optional item ID for the parent item
-
-        Returns:
-            SSE event string
-        """
         data: dict[str, Any] = {
             "type": "response.output_text.done",
             "output_index": item_index,
@@ -719,11 +554,7 @@ class StreamingEventFactory:
         content_type: str = "output_text",
         item_type: str = "message",
     ) -> str:
-        """Create the appropriate done event based on content type and item type.
-
-        Dispatches to refusal.done, reasoning_summary_text.done, or
-        output_text.done.
-        """
+        """Dispatch to refusal.done, reasoning_summary_text.done or output_text.done."""
         if content_type == "refusal":
             return self._create_refusal_done_event(
                 item_index=item_index,
@@ -754,20 +585,7 @@ class StreamingEventFactory:
         text: str = "",
         annotations: list[dict[str, Any]] | None = None,
     ) -> str:
-        """Create response.content_part.done event.
-
-        Args:
-            item_index: Index of the parent item
-            content_index: Index of the content part
-            item_id: Optional item ID for the parent item
-            content_type: Type of content (output_text, reasoning_text, refusal)
-            text: The complete text for this content part
-            annotations: url_citation/file_citation annotations accumulated for
-                this part (output_text only)
-
-        Returns:
-            SSE event string
-        """
+        """Create response.content_part.done; ``annotations`` apply to output_text parts."""
         part = self._build_content_part(content_type, text, annotations)
 
         data: dict[str, Any] = {
@@ -788,15 +606,10 @@ class StreamingEventFactory:
         annotation: dict[str, Any],
         item_id: str,
     ) -> str:
-        """Create a response.output_text.annotation.added event.
+        """Create response.output_text.annotation.added for the text part streaming now.
 
-        Emitted when an annotation (e.g. a url_citation from web search) is
-        added to the output text part currently streaming. Mirrors the upstream
-        Responses event so the converted path matches native passthrough.
-
-        ``item_id`` is always present: the official event schema lists it as
-        required (along with ``sequence_number``, added by _create_sse_event).
-        """
+        Mirrors the upstream Responses event so the converted path matches native
+        passthrough. ``item_id`` is always present: the official schema requires it."""
         data: dict[str, Any] = {
             "type": "response.output_text.annotation.added",
             "item_id": item_id,
@@ -817,20 +630,9 @@ class StreamingEventFactory:
         text: str = "",
         annotations: list[dict[str, Any]] | None = None,
     ) -> str:
-        """Create response.output_item.done event.
+        """Create response.output_item.done, filling the item shape for its type.
 
-        Args:
-            item_id: Unique item ID
-            item_index: Index of the item
-            item_type: Type of item
-            status: Item status
-            content_type: Type of content (for message/reasoning items)
-            text: Accumulated text content
-            annotations: Annotations accumulated for the output_text part
-
-        Returns:
-            SSE event string
-        """
+        ``annotations`` apply to the output_text part of a message item."""
         item: dict[str, Any] = {
             "id": item_id,
             "type": item_type,
@@ -888,18 +690,7 @@ class StreamingEventFactory:
         output_tokens: int = 0,
         incomplete_reason: str | None = None,
     ) -> str:
-        """Create response.completed event.
-
-        Args:
-            status: Response status
-            input_tokens: Total input tokens
-            output_tokens: Total output tokens
-            incomplete_reason: Spec incomplete reason ("max_output_tokens" /
-                "content_filter") when status is "incomplete"
-
-        Returns:
-            SSE event string
-        """
+        """Create response.completed (``incomplete_reason`` only when incomplete)."""
         incomplete_details = (
             {"reason": incomplete_reason}
             if status == "incomplete" and incomplete_reason is not None
@@ -942,13 +733,10 @@ class StreamingEventFactory:
         input_tokens: int = 0,
         output_tokens: int = 0,
     ) -> str:
-        """Create the spec's streaming error events.
+        """Create the spec's streaming error pair: ``error`` then ``response.failed``.
 
-        Per the spec, an error incurred while streaming is emitted as an
-        ``error`` event (ErrorStreamingEvent, with an ErrorPayload of
-        type/code/message/param) and MUST be followed by a ``response.failed``
-        event whose response snapshot carries the error in ``response.error``.
-        """
+        The error event carries an ErrorPayload; the failed snapshot carries the same code
+        in ``response.error``, as ResponseFailedStreamingEvent requires."""
         error_payload = {
             "type": error_code,
             "code": error_code,
@@ -988,24 +776,12 @@ class StreamingEventFactory:
         output_tokens: int = 0,
         reason: str = "max_output_tokens",
     ) -> str:
-        """Create response.incomplete event.
-
-        Emitted when the response is incomplete (e.g., max_tokens reached).
-
-        Args:
-            input_tokens: Total input tokens
-            output_tokens: Total output tokens
-            reason: Spec incomplete reason ("max_output_tokens" or "content_filter")
-
-        Returns:
-            SSE event string
-        """
+        """Create response.incomplete; ``reason`` is ``max_output_tokens`` or ``content_filter``."""
         output = self._build_final_output()
         if output:
-            # Spec: an item that ends in a terminal incomplete state MUST be the
-            # last item emitted, and the containing response MUST be incomplete.
-            # ``serializer.format_response`` applies the same rule to the
-            # non-streaming body; the snapshot must agree with it.
+            # Spec: an item ending in a terminal incomplete state MUST be the last one
+            # emitted, and the response MUST be incomplete. ``format_response`` applies the
+            # same rule, and the snapshot must agree with it.
             output[-1]["status"] = "incomplete"
         response_payload = _build_openresponses_response(
             response_id=self.response_id,

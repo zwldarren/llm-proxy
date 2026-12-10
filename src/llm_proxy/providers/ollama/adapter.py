@@ -1,5 +1,3 @@
-"""Ollama provider implementation."""
-
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any, cast
 
@@ -51,18 +49,15 @@ class OllamaAdapter(
     SystemOneCapabilityMixin,
     BaseHttpProvider,
 ):
-    """Provider adapter for Ollama's native API.
+    """Adapter for Ollama's native API.
 
-    Chat and embeddings speak the native ``/api/*`` surface. Speech
-    (Ollama v0.40.8+) and System One (Ollama v0.35+) sit under the
-    OpenAI-compatibility prefix -- ``/v1/audio/speech`` and ``/v1/systemone``
-    -- not the native one. System One shares TypeSafe's wire format, so it
-    reuses the capability mixin's body builder, parser and endpoint plumbing.
-
-    ``/v1/decisions`` is served by bridging onto that same endpoint
-    (``DecisionsOverSystemOneMixin``); a Decisions request's inline images
-    become the local ``images`` field this upstream documents, and upstreams
-    that document no image channel drop them instead.
+    Chat and embeddings speak the native ``/api/*`` surface. Speech (v0.40.8+) and
+    System One (v0.35+) sit under the OpenAI-compatibility prefix instead
+    (``/v1/audio/speech``, ``/v1/systemone``); System One shares TypeSafe's wire
+    format, so it reuses that capability mixin's body builder and parser.
+    ``/v1/decisions`` bridges onto the same endpoint
+    (``DecisionsOverSystemOneMixin``): a request's inline images become the local
+    ``images`` field, and upstreams with no image channel drop them.
     """
 
     #: Branding for the admin provider catalog (GET /api/config/provider-types).
@@ -72,33 +67,26 @@ class OllamaAdapter(
     LOBE_ICON_VARIANT = "mono"
 
     DEFAULT_BASE_URL = "http://localhost:11434"
-    #: Fallback identity for direct construction (BaseHttpProvider absorbs the
-    #: former adapter-level ``__init__`` setdefault); the factory path passes
-    #: provider_name explicitly and is unaffected.
+    #: Fallback identity for direct construction; the factory path passes
+    #: provider_name explicitly.
     _DEFAULT_PROVIDER_NAME = "ollama"
     CHAT_ENDPOINT = "/api/chat"
     EMBEDDINGS_ENDPOINT = "/api/embed"
-    #: System One sits under Ollama's OpenAI-compatibility prefix rather than
-    #: the native ``/api`` one; ``DEFAULT_BASE_URL`` is the server root, so this
-    #: resolves to ``http://localhost:11434/v1/systemone``.
+    #: System One sits under the OpenAI-compatibility prefix, not the native
+    #: ``/api`` one: ``DEFAULT_BASE_URL`` is the server root.
     SYSTEMONE_ENDPOINT = "/v1/systemone"
-    #: Speech is also served under the OpenAI-compatibility prefix (Ollama
-    #: v0.40.8+), not the native ``/api`` one.
+    #: Speech is also served under the OpenAI-compatibility prefix (v0.40.8+).
     SPEECH_ENDPOINT = "/v1/audio/speech"
 
-    #: Ollama's speech endpoint accepts only these ``response_format`` values
-    #: and rejects every other value with a 400.
+    #: Ollama's speech endpoint rejects every other ``response_format`` with a 400.
     _OLLAMA_SPEECH_FORMATS: frozenset[str] = frozenset({"wav", "pcm"})
 
-    #: Ollama takes images as one raw-base64 array shared by every question, and
-    #: rejects data URLs — so the bridge collects the payloads into ``images``
-    #: and leaves the text in ``state``.
+    #: Ollama takes images as one raw-base64 array shared by every question and
+    #: rejects data URLs, so the bridge collects payloads into ``images``.
     SYSTEMONE_IMAGE_CHANNEL = "images"
 
     #: Extra keys the upstream documents as supported, per request type; exempt
     #: from the unknown-fields policy so they survive the merge into the body.
-    #: Embeddings: native /api/embed parameters. System One: the base64
-    #: ``images`` array (shared by every question) and its own ``keep_alive``.
     EXEMPT_EXTRA_KEYS = {
         RequestType.EMBEDDING: frozenset({"keep_alive", "truncate", "options"}),
         RequestType.SYSTEMONE: frozenset({"images", "keep_alive"}),
@@ -109,7 +97,7 @@ class OllamaAdapter(
         request: InternalRequest,
         client: AsyncSession,
     ) -> None:
-        """Download HTTP(S) image URLs in ConversationContext, converting to base64."""
+        """Inline URL images as base64; the native API has no URL channel."""
         import dataclasses
 
         from llm_proxy.http.media import RequestDownloads
@@ -154,11 +142,9 @@ class OllamaAdapter(
                     old_block, source=new_source
                 )
 
-    #: Extra keys the request builder explicitly handles (native options,
-    #: native top-level params, and responses-only keys it deliberately
-    #: drops). All of them are exempt from the unknown-fields policy so a
-    #: strict ``unknown_fields_policy: error`` config does not reject keys
-    #: the builder already decided the fate of.
+    #: Extra keys the request builder deliberately handles (native options, native
+    #: top-level params, and responses-only keys it drops); exempt from the
+    #: unknown-fields policy so ``unknown_fields_policy: error`` does not reject them.
     _OLLAMA_HANDLED_EXTRA_KEYS: set[str] = (
         set(OLLAMA_NATIVE_OPTIONS)
         | set(OLLAMA_NATIVE_TOP_LEVEL_KEYS)
@@ -178,11 +164,8 @@ class OllamaAdapter(
         return outbound.json_body
 
     def _build_speech_raw(self, request: InternalSpeechRequest) -> dict[str, Any]:
-        """Build the OpenAI-compatible speech body Ollama documents.
-
-        Ollama accepts only ``wav`` and ``pcm`` and rejects every other
-        ``response_format`` with a 400. Any other requested codec is served
-        as WAV, which the upstream labels truthfully in ``Content-Type``.
+        """Ollama accepts only ``wav`` and ``pcm``; any other codec is served as
+        WAV, which the upstream labels truthfully in ``Content-Type``.
         """
         body = super()._build_speech_raw(request)
         requested = str(body.get("response_format") or "").lower()
@@ -243,11 +226,7 @@ class OllamaAdapter(
         context: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[str | dict[str, Any]]:
-        """Process a streaming chat completion request.
-
-        Uses ``OllamaChunkConverter`` to convert Ollama native JSON-line chunks
-        into canonical OpenAI ``chat.completion.chunk`` dicts.
-        """
+        """Ollama chunk converter: native JSON lines in, OpenAI chunks out."""
         client = await self._get_client()
         url = self._resolve_endpoint_url("chat_completion", self.CHAT_ENDPOINT)
         headers = self._build_headers()
@@ -259,8 +238,8 @@ class OllamaAdapter(
         stream_timeout = self._get_stream_timeout()
 
         async def _stream_generator():
-            # Created per attempt so a retry starts from a fresh converter
-            # (OllamaChunkConverter tracks tool-call indices per stream).
+            # Per attempt, so a retry starts from a fresh converter, which tracks
+            # tool-call indices per stream.
             converter = _serializer.get_chunk_converter(
                 model=request.model, request_id=request.request_id or ""
             )
@@ -314,20 +293,16 @@ class OllamaAdapter(
                             chunk_data = orjson.loads(line_str)
 
                             # Ollama reports mid-stream failures as an
-                            # {"error": ...} JSON line inside an HTTP 200
-                            # stream: its server can only set the HTTP status
-                            # for errors that precede any streamed content.
-                            # Without this check the error is silently
-                            # swallowed and the client sees an empty or
-                            # truncated response ending in a normal [DONE].
+                            # {"error": ...} JSON line inside an HTTP 200 stream; its
+                            # server can only set the status for errors preceding any
+                            # streamed content. Without this the client would see an
+                            # empty or truncated response ending in a normal [DONE].
                             if "error" in chunk_data:
                                 error_message, error_type = self._extract_error_from_body(
                                     chunk_data, "Ollama stream error"
                                 )
-                                # Ollama's stream error lines may carry the
-                                # original HTTP status (server/routes.go sends
-                                # {"error": ..., "status": ...} for
-                                # api.StatusError); fall back to 500 when absent.
+                                # Stream error lines may carry the original HTTP
+                                # status (api.StatusError); fall back to 500 when absent.
                                 status = chunk_data.get("status")
                                 raise ProviderError(
                                     message=error_message,

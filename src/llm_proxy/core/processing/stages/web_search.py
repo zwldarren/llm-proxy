@@ -1,5 +1,3 @@
-"""Web search stage."""
-
 from llm_proxy.core.processing.base import RequestContext
 from llm_proxy.core.processing.stages.base import PipelineStage, PipelineState
 from llm_proxy.models.tools.core import (
@@ -14,17 +12,11 @@ from llm_proxy.models.tools.openai_builtin import (
 
 
 class WebSearchStage(PipelineStage):
-    """Intercept web_search tool and inject function tool into the request.
+    """Intercept web search tools and inject a function tool for the proxy.
 
-    Only intercepts when the selected provider has native_web_search=False.
-    Otherwise, web_search tools pass through to the upstream provider for
-    native handling.
-
-    Also converts ``web_search_options`` (OpenAI Chat Completions standard
-    field) into a ``WebSearchTool`` when the selected provider lacks native
-    web search — matching the LiteLLM pattern of treating
-    ``web_search_options`` as the canonical trigger for web search in
-    Chat Completions requests.
+    Only providers that opted into ``native_web_search`` pass the tool through;
+    the default (False) means the proxy intercepts. ``web_search_options``, the
+    Chat Completions field, is converted into a ``WebSearchTool`` first.
     """
 
     async def process(self, state: PipelineState, context: RequestContext) -> None:
@@ -32,8 +24,8 @@ class WebSearchStage(PipelineStage):
         if interceptor is None:
             return
 
-        # Per-provider guard: only passthrough if this provider opted into
-        # native web search. Default (False) means proxy intercepts.
+        # Only a provider that opted into native web search passes the tool
+        # through; the default (False) means the proxy intercepts.
         if state.selection is None:
             return
         provider_config = state.selection.provider_config
@@ -50,7 +42,7 @@ class WebSearchStage(PipelineStage):
         ):
             wso = state.unified_request.params.openai.web_search_options
             if isinstance(wso, bool):
-                # OpenAI accepts bare `true` to enable web search with defaults
+                # OpenAI accepts bare ``true`` to enable web search with defaults.
                 ws_tool = WebSearchTool(
                     name="web_search",
                     type="web_search",
@@ -71,12 +63,11 @@ class WebSearchStage(PipelineStage):
             return
 
         if native_ws:
-            return  # Passthrough: let upstream provider handle natively
+            return  # Passthrough: the upstream handles the tool natively.
 
         context.proxy_web_search_active = True
-        # Proxy-side web search interception rewrites tools and injects results
-        # into the parsed response; the verbatim request/response passthrough
-        # path cannot do that, so it must be disabled for this request.
+        # Interception rewrites tools and injects results into the parsed
+        # response, which the verbatim passthrough path cannot do.
         state.unified_request.native_request_disabled = True
         state.unified_request.tools = interceptor.filter_web_search_tools(
             state.unified_request.tools
@@ -86,10 +77,9 @@ class WebSearchStage(PipelineStage):
             state.unified_request.tools = [function_tool]
         else:
             state.unified_request.tools.append(function_tool)
-        # If the client forced the hosted web_search tool via tool_choice,
-        # point that force at the replacement function tool so rebuilt requests
-        # (especially against native Responses upstreams) stay consistent with
-        # the rewritten tool list.
+        # A ``tool_choice`` forcing the hosted web_search tool must force the
+        # replacement function tool instead, or rebuilt requests contradict the
+        # rewritten tool list (notably against native Responses upstreams).
         if isinstance(state.unified_request.tool_choice, ToolChoiceHosted) and (
             is_web_search_tool_type(state.unified_request.tool_choice.type)
         ):

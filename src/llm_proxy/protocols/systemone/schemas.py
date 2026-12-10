@@ -1,13 +1,9 @@
-"""Pydantic request schemas for the System One protocol.
+"""Pydantic request schemas for the System One wire shared by TypeSafe, OpenRouter and Ollama.
 
-The wire format is shared by TypeSafe (``api.typesafe.ai/v1/systemone``),
-OpenRouter (``openrouter.ai/api/v1/systemone``) and Ollama
-(``localhost:11434/v1/systemone``, v0.35+). OpenRouter accepts a superset: the
-optional ``provider`` routing block, ``session_id``, ``trace`` and ``user``;
-Ollama adds its own optional ``images`` and ``keep_alive``. Those fields are
-declared here so the endpoint validates them, then they ride
-``InternalSystemOneRequest.extra`` so a provider that documents them receives
-them and one that does not can strip them under its field policy.
+Declares the union of their optional fields (OpenRouter's ``provider``/
+``session_id``/``trace``/``user``, Ollama's ``images``/``keep_alive``,
+TypeSafe's ``assets``), so the endpoint validates them while they still ride
+``InternalSystemOneRequest.extra`` to providers that document them.
 """
 
 from typing import Any, Literal
@@ -25,27 +21,20 @@ TYPESAFE_ASSET_FIELDS: frozenset[str] = frozenset({"type", "format", "data_base6
 TYPESAFE_ASSET_FORMATS: frozenset[str] = frozenset({"png", "jpeg"})
 
 
-#: Upstream-documented limits, mirrored here so an invalid request fails at the
-#: proxy with a 422 naming the offending question instead of at the provider
-#: with a 400. Ollama's System One accepts up to 26 score levels where
-#: TypeSafe and OpenRouter stop at 10, so the cap is the union: this schema runs
-#: before a provider is selected (the same reasoning that governs ``noul``
-#: criteria below). A request above a given upstream's own ceiling is still
-#: rejected there, with that provider's error.
+#: Upstream limits, enforced here as a 422 naming the offending question. The cap is
+#: the union (Ollama allows 26 score levels where TypeSafe and OpenRouter stop at 10)
+#: because the schema runs before provider selection.
 _MAX_CHOICE_OPTIONS = 255
 _MIN_SCORE_LEVELS = 2
 _MAX_SCORE_LEVELS = 26
 
 
 class SystemOneQuestionSchema(BaseModel):
-    """A typed System One question.
+    """A typed question: ``noul`` yes/no, ``choice`` from a map, ``score`` on levels.
 
-    ``noul`` is a yes/no question, ``choice`` picks one option from a map,
-    ``score`` rates the state across an ordered array of levels, and ``box``
-    locates what its instructions describe in an image (Jev 1.14 and, through
-    OpenRouter, nothing else — TypeSafe serves it behind its danger-zone
-    header). Unknown keys are allowed so a future upstream field is not rejected
-    client-side.
+    ``box`` locates what the instructions describe in an image; it exists only on
+    Jev 1.14, served by TypeSafe behind its danger-zone header. Unknown keys are
+    allowed.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -61,10 +50,9 @@ class SystemOneQuestionSchema(BaseModel):
         if self.type == "noul" and self.criteria is not None:
             if not isinstance(self.criteria, dict):
                 raise ValueError("noul criteria must be an object with 'true'/'false' descriptions")
-            # TypeSafe accepts either rubric key on its own; only OpenRouter
-            # insists on both when criteria is given. This schema runs before
-            # a provider is selected, so it accepts the union: enforce the
-            # object shape and non-null descriptions, not both keys.
+            # TypeSafe accepts either rubric key alone while OpenRouter insists on
+            # both; the schema runs before provider selection, so it checks only
+            # the shape it can check without picking a provider.
             for key in ("true", "false"):
                 if key in self.criteria and self.criteria[key] is None:
                     raise ValueError(f"noul criteria '{key}' must not be null")
@@ -103,9 +91,8 @@ class SystemOneRequestSchema(BaseModel):
         description="Map of question id to a typed question; answers come back under the same ids.",
     )
 
-    # Ollama-only optional fields. Declared so they are validated and documented;
-    # forwarded upstream only where documented (see EXEMPT_EXTRA_KEYS on the
-    # Ollama adapter).
+    # Ollama-only fields, forwarded only where documented (see the adapter's
+    # EXEMPT_EXTRA_KEYS).
     images: list[str] | None = Field(
         None,
         description=(
@@ -122,9 +109,8 @@ class SystemOneRequestSchema(BaseModel):
         ),
     )
 
-    # TypeSafe-only optional field. Declared so it is validated and documented;
-    # forwarded upstream only where documented (see EXEMPT_EXTRA_KEYS on the
-    # TypeSafe adapter).
+    # TypeSafe-only field, forwarded only where documented (see the adapter's
+    # EXEMPT_EXTRA_KEYS).
     assets: dict[str, Any] | None = Field(
         None,
         description=(
@@ -139,9 +125,8 @@ class SystemOneRequestSchema(BaseModel):
     def _validate_assets(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
         """Refuse an asset the TypeSafe channel cannot carry.
 
-        ``assets`` is also a client field — a TypeSafe SDK request can send one
-        directly — so its shape is checked at the edge rather than at the
-        adapter: every value is one image and nothing else.
+        A TypeSafe SDK request can send ``assets`` directly, so its shape is checked
+        at the edge: every value is one image and nothing else.
         """
         if value is None:
             return None
@@ -165,9 +150,8 @@ class SystemOneRequestSchema(BaseModel):
     @field_validator("images")
     @classmethod
     def _validate_images(cls, value: list[str] | None) -> list[str] | None:
-        # Ollama takes raw base64 only. Sending a URL is a client mistake that
-        # upstream reports as an opaque 400, so name it here instead. Base64
-        # cannot contain ':', so the check cannot reject a valid payload.
+        # Ollama takes raw base64 only; a URL would be an opaque upstream 400.
+        # Base64 cannot contain ':', so the check cannot reject a valid payload.
         for entry in value or []:
             if entry.startswith(("http://", "https://", "data:")):
                 raise ValueError(
@@ -179,15 +163,13 @@ class SystemOneRequestSchema(BaseModel):
     @classmethod
     def _validate_keep_alive(cls, value: str | int | float | None) -> str | int | float | None:
         # ``bool`` is an ``int`` subclass and pydantic coerces it in lax mode, so
-        # ``keep_alive: true`` would otherwise be read as the duration 1
-        # (second) and unload the model immediately. Checked before coercion.
+        # ``keep_alive: true`` would read as one second and unload the model.
         if isinstance(value, bool):
             raise ValueError("keep_alive must be a duration string or a number of seconds")
         return value
 
-    # OpenRouter-only optional fields. Declared so they are validated and
-    # documented; forwarded upstream only where documented (see
-    # EXEMPT_EXTRA_KEYS on the OpenRouter adapter).
+    # OpenRouter-only fields, forwarded only where documented (see the adapter's
+    # EXEMPT_EXTRA_KEYS).
     provider: dict[str, Any] | None = Field(
         None, description="Provider routing preferences (OpenRouter only)."
     )

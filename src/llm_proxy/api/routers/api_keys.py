@@ -1,5 +1,3 @@
-"""API key management API endpoints."""
-
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -52,14 +50,12 @@ router = APIRouter(
 
 
 def get_api_key_repository(session: AsyncSession) -> ApiKeyRepository:
-    """Get API key repository dependency."""
     return ApiKeyRepository(session)
 
 
 async def _get_current_user(
     request: Request, session: AsyncSession
 ) -> tuple[UserRecord | None, int | None]:
-    """Get the current authenticated user and their ID."""
     identity = get_request_identity(request)
     if identity.user_id:
         repo = UserRepository(session)
@@ -74,7 +70,6 @@ async def _get_current_user(
 
 
 async def _get_current_user_id(request: Request, session: AsyncSession) -> int:
-    """Get the current authenticated user's ID."""
     _, user_id = await _get_current_user(request, session)
     if user_id is None:
         raise AuthenticationFailedError(message="User not found")
@@ -82,11 +77,11 @@ async def _get_current_user_id(request: Request, session: AsyncSession) -> int:
 
 
 async def _invalidate_api_key_caches(request: Request) -> None:
-    """Drop this worker's key caches and wake peer workers to drop theirs.
+    """Drop this worker's key caches and make peer workers drop theirs.
 
-    The API-key / budget-spend caches are process-local. ``publish_generation``
-    makes every other worker drop its snapshot when it adopts the generation
-    (about a second) instead of serving a revoked key until the 60-second TTL.
+    The caches are process-local; ``publish_generation`` makes every other worker
+    drop its snapshot in about a second instead of serving a revoked key until
+    the 60-second TTL.
     """
     invalidate_api_key_cache()
     await publish_config_generation(request)
@@ -97,11 +92,11 @@ def _validate_models_within_user_allowlist(
     is_admin: bool,
     requested_models: list[str] | None,
 ) -> None:
-    """Ensure a non-admin's key stays within the owning user's model allowlist.
+    """Keep a non-admin's key within the owning user's model allowlist.
 
     A ``None`` request is always accepted: the effective permission is
-    intersected with the user's allowlist at request time, so the key can
-    never exceed it regardless of what is stored.
+    intersected with the user's allowlist at request time, so the key cannot
+    exceed it regardless of what is stored.
     """
     if is_admin or user is None or user.allowed_models is None or requested_models is None:
         return
@@ -125,12 +120,11 @@ def _validate_rate_limit_admin_only(is_admin: bool, update_fields: dict) -> None
 async def _check_key_ownership(
     name: str, request: Request, session: AsyncSession, repo: ApiKeyRepository
 ) -> ApiKeyRecord:
-    """Get API key and verify ownership. Raises 404/403.
+    """Get an API key and verify ownership; raises 404/403.
 
-    Keys are strictly owner-managed: every user, including admins, can only
-    manage their own keys. Admins control other accounts through the team
-    endpoints (account budget, model allowlist, activation), not by touching
-    individual keys.
+    Keys are strictly owner-managed, admins included: admins control other
+    accounts through the team endpoints (account budget, model allowlist,
+    activation), not by touching individual keys.
     """
     api_key = await repo.get_api_key_by_name(name)
     if not api_key:
@@ -149,10 +143,7 @@ async def create_api_key(
     request: Request,
     session: AsyncSession = get_async_session_dep,
 ) -> ApiKeyResponse:
-    """Create a new API key.
-
-    The key is only shown once in plain text after creation.
-    """
+    """Create an API key; the plaintext key appears only in this response."""
     repo = get_api_key_repository(session)
     existing = await repo.get_api_key_by_name(data.name)
     if existing:
@@ -205,11 +196,7 @@ async def list_api_keys(
     request: Request,
     session: AsyncSession = get_async_session_dep,
 ) -> list[ApiKeyRead]:
-    """List API keys (without the actual key values).
-
-    Keys are strictly owner-scoped: every user, including admins, sees only
-    their own keys.
-    """
+    """List the caller's API keys, owner-scoped for admins too, without key values."""
     repo = get_api_key_repository(session)
     user_id = await _get_current_user_id(request, session)
     keys = await repo.list_api_keys_by_user(user_id)
@@ -221,11 +208,10 @@ async def get_api_key_spend_summary(
     request: Request,
     session: AsyncSession = get_async_session_dep,
 ) -> list[ApiKeySpendSummary]:
-    """Get per-key spend (all-time totals plus current budget-window spend).
+    """Per-key spend: all-time totals plus current budget-window spend.
 
-    Keys are strictly owner-scoped: every user, including admins, sees only
-    their own keys. Keys without a configured budget report
-    ``period_spend_usd`` / ``period_start`` as null.
+    Owner-scoped. Keys without a budget report ``period_spend_usd`` and
+    ``period_start`` as null.
     """
     repo = get_api_key_repository(session)
     user_filter = await _get_current_user_id(request, session)
@@ -279,11 +265,7 @@ async def get_api_key_usage(
     start_date: str | None = Query(None, description="ISO8601 start datetime"),
     end_date: str | None = Query(None, description="ISO8601 end datetime"),
 ) -> ApiKeyUsageResponse:
-    """Get detailed usage for a single API key over a date range.
-
-    Defaults to the last 30 days when no range is provided. Only the key's
-    owner (or an admin) can view its usage.
-    """
+    """Detailed usage for one API key over a date range, defaulting to 30 days."""
     from llm_proxy.api.routers.logs import _parse_iso_datetime_to_ts
 
     repo = get_api_key_repository(session)
@@ -293,12 +275,10 @@ async def get_api_key_usage(
     end_ts = _parse_iso_datetime_to_ts(end_date, is_end_date=True)
 
     usage_repo = UsageRepository(session)
-    # One AsyncSession proxies a single connection: run sequentially. The usage view
-    # for a key spans everything billed on its behalf — endpoint requests and the
-    # routing judge's own call rows — so its cost matches the key's spend and budget
-    # figures, and the judge model shows up in the by-model breakdown.
-    # Scope by the key's owner as well as its name: key names are reusable after
-    # rename/delete, and the old rows still carry the name.
+    # One AsyncSession proxies a single connection, so run sequentially. The view
+    # spans everything billed on the key's behalf (endpoint requests plus the
+    # routing judge's own rows), scoped by owner because key names are reusable
+    # after rename/delete while old rows keep the name.
     owner_id = api_key.user_id
     summary = await usage_repo.get_usage_stats(
         start_ts=start_ts,
@@ -346,9 +326,8 @@ async def update_api_key_models(
     if not is_admin:
         _validate_models_within_user_allowlist(user, is_admin, data.allowed_models)
 
-    # Only fields the caller explicitly provided are forwarded to the repo so
-    # that omitted fields preserve the stored value, while an explicit ``null``
-    # means "allow all" (the new permissive default).
+    # Only explicitly provided fields are forwarded: an omitted field keeps the
+    # stored value, an explicit ``null`` means "allow all".
     update_fields = data.model_dump(exclude_unset=True)
     success = await repo.update_api_key_models(
         name,
@@ -362,7 +341,6 @@ async def update_api_key_models(
 
     await _invalidate_api_key_caches(request)
 
-    # Use the ownership-checked record instead of re-fetching
     return ApiKeyRead.model_validate(api_key)
 
 
@@ -375,8 +353,8 @@ async def update_api_key(
 ) -> ApiKeyRead:
     """Update an API key's name, restrictions, status, expiry, and/or budget.
 
-    Only explicitly provided fields change. Explicit ``null`` for ``expires_at``
-    or ``budget_usd`` clears the expiry / budget.
+    Only explicitly provided fields change; an explicit ``null`` for
+    ``expires_at`` or ``budget_usd`` clears the expiry or budget.
     """
     repo = get_api_key_repository(session)
     stored = await _check_key_ownership(name, request, session, repo)
@@ -386,18 +364,16 @@ async def update_api_key(
     if not is_admin:
         _validate_models_within_user_allowlist(user, is_admin, data.allowed_models)
 
-    # Only fields the caller explicitly provided are forwarded to the repo so
-    # that omitted fields preserve the stored value, while an explicit ``null``
-    # means "allow all" (the new permissive default).
+    # Only explicitly provided fields are forwarded: an omitted field keeps the
+    # stored value, an explicit ``null`` means "allow all".
     update_fields = data.model_dump(exclude_unset=True)
 
-    # Key-level budgets are purely self-service: the owner may raise, lower,
-    # or clear them freely. Spend is ultimately bounded by the admin-set
-    # account-level budget on the owning user.
+    # Key-level budgets are purely self-service: the owner may raise, lower, or
+    # clear them. Spend is bounded by the admin-set account budget on the user.
     _validate_rate_limit_admin_only(is_admin, update_fields)
 
-    # A reset day is only meaningful with a monthly window: validate against
-    # the effective period (the request value wins over the stored one).
+    # A reset day is only meaningful with a monthly window: validate against the
+    # effective period, where the request value wins over the stored one.
     new_budget_usd = update_fields.get("budget_usd", _UNSET)
     new_budget_period = update_fields.get("budget_period", _UNSET)
     new_reset_day = update_fields.get("budget_reset_day", _UNSET)
@@ -410,10 +386,9 @@ async def update_api_key(
         if effective_period != "monthly":
             raise ValidationError(message="budget_reset_day requires a monthly budget_period")
 
-    # Setting a window without any cap in effect is contradictory (a period
-    # without a budget is meaningless; creation rejects the same combination).
-    # The schema validator only sees the request body, so the check here is
-    # against the effective cap: the request value wins over the stored one.
+    # A window without any cap in effect is contradictory (creation rejects the
+    # same combination). The schema validator sees only the request body, so check
+    # the effective cap here: request value wins over stored.
     effective_budget_usd = (
         new_budget_usd if not isinstance(new_budget_usd, sentinel) else stored.budget_usd
     )
@@ -449,15 +424,11 @@ async def reset_api_key_budget(
     request: Request,
     session: AsyncSession = get_async_session_dep,
 ) -> ApiKeyRead:
-    """Manually reset the current budget window's accumulated spend.
+    """Reset the current budget window's accumulated spend.
 
-    Stamps ``budget_reset_at=now``; current-period spend then counts only usage
-    at or after this point. Re-enables a key that was blocked for exceeding its
-    budget (until the new window's spend reaches the cap again).
-
-    Key-level budgets are self-service, so any owner may reset their own key's
-    window. The admin-controlled account budget on the owning user is
-    unaffected — it can only be reset via the team endpoints.
+    Stamps ``budget_reset_at=now``, so period spend counts only usage from then
+    on, which re-enables a key blocked for exceeding its budget. The admin-set
+    account budget on the owning user is unaffected.
     """
     repo = get_api_key_repository(session)
     await _check_key_ownership(name, request, session, repo)
@@ -477,7 +448,6 @@ async def delete_api_key(
     request: Request,
     session: AsyncSession = get_async_session_dep,
 ) -> ApiKeyDeleteResponse:
-    """Permanently delete an API key."""
     repo = get_api_key_repository(session)
     await _check_key_ownership(name, request, session, repo)
 

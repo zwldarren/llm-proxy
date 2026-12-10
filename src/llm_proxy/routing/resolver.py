@@ -1,5 +1,3 @@
-"""Facade that resolves a virtual model name to a real model via smart routing."""
-
 import logging
 import random
 from dataclasses import replace
@@ -104,11 +102,9 @@ async def _consult_judge_if_gated(
 ) -> JudgeConsultation | None:
     """Consult the routing judge when the gate says this turn is ambiguous.
 
-    Returns ``None`` when the judge is not configured, is not enabled for this
-    mode, is not looking at a first turn, is a background call, or the gate did
-    not fire — the common case. Every input the call needs comes from ``config``
-    (the judge model and its providers) and the process-lifetime ``services``
-    (the shared HTTP pool and the circuit-breaker view), so the routing layer
+    Returns ``None`` in the common no-consult case: not configured, wrong mode,
+    not a first turn, background call, or the gate did not fire. Inputs come
+    from ``config`` and the process-lifetime ``services`` so the routing layer
     never reaches into the request.
     """
     judge_config = config.smart_routing.judge

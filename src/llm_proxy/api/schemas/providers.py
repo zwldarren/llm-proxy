@@ -20,11 +20,10 @@ from .models import ModelRead
 class AppAttributionSchema(BaseModel, AppAttributionValidators):
     """App-attribution identity for upstreams that track client applications.
 
-    OpenRouter reads these to credit usage to an application on its public
-    rankings; other upstreams ignore them. Unset values fall back to the
-    adapter defaults. Values become raw HTTP header values, so they are
-    validated as printable ASCII with an absolute http(s) URL and at most two
-    categories (see :class:`AppAttributionValidators`).
+    OpenRouter reads these to credit usage on its public rankings; other upstreams ignore
+    them, and unset values fall back to the adapter defaults. Values become raw HTTP header
+    values, so they are validated as printable ASCII with an absolute http(s) URL and at most
+    two categories (see :class:`AppAttributionValidators`).
     """
 
     url: str | None = Field(None, description="Application URL (OpenRouter's HTTP-Referer header)")
@@ -40,8 +39,6 @@ class AppAttributionSchema(BaseModel, AppAttributionValidators):
 
 
 class ProviderBase(BaseModel, ValidatorMixin):
-    """Base schema for Provider configuration."""
-
     name: str = Field(..., description="Unique name of the provider")
     type: str = Field(..., description="Provider type (e.g., openai, anthropic)")
     base_url: str | None = Field(None, description="Base URL for the API")
@@ -85,8 +82,6 @@ class ProviderBase(BaseModel, ValidatorMixin):
 
 
 class ProviderCreate(ProviderBase):
-    """Schema for creating a new provider."""
-
     api_key: str = Field(
         default="",
         description="API key for the provider.",
@@ -101,8 +96,6 @@ class ProviderCreate(ProviderBase):
 
 
 class ProviderUpdate(BaseModel):
-    """Schema for updating a provider."""
-
     type: str | None = None
     api_key: str | None = None
     base_url: str | None = None
@@ -124,9 +117,8 @@ class ProviderUpdate(BaseModel):
 def mask_api_key(value: str | None) -> str:
     """Mask an API key for display (first 3 + last 4 chars).
 
-    The plaintext key must never appear in admin API responses; this is the
-    single masking helper for provider keys so the format stays consistent
-    across list/detail/update responses.
+    The plaintext key must never appear in admin API responses; this is the single masking
+    helper for provider keys, so the format stays consistent across responses.
     """
     if not value:
         return ""
@@ -152,12 +144,11 @@ class ProviderOAuthStatusRead(BaseModel):
     def from_credential(cls, cred: Any) -> ProviderOAuthStatusRead:
         """Project a credential row onto the non-secret status shape.
 
-        The one builder for both the OAuth routes and the provider read models:
-        a new status field wired into only one of them would silently diverge.
+        The one builder for both the OAuth routes and the provider read models: a new status
+        field wired into only one of them would silently diverge.
         """
-        # Imported inside the method so this schema carries no module-scope import
-        # of a provider implementation (and no cost to load its SDK stack) for a
-        # one-line scope check.
+        # Imported inside the method so this schema carries no module-scope import of a
+        # provider implementation (and no cost to load its SDK stack) for a one-line check.
         from llm_proxy.providers.openai_chatgpt.oauth import has_plan_usage_scope
 
         if cred is None:
@@ -204,12 +195,11 @@ class ProviderOAuthCompleteRequest(BaseModel):
 
 
 class ProviderRead(ProviderBase):
-    """Schema for reading provider configuration (sanitized).
+    """Provider configuration as read back by the admin API (sanitized).
 
-    ``api_key`` is never serialized: it only feeds the ``masked_api_key``
-    computed field, so the plaintext key cannot leak into responses. The
-    default keeps ``ProviderDetails(**model_dump())`` construction valid
-    (the excluded field is absent from the dump).
+    ``api_key`` is never serialized: it only feeds the ``masked_api_key`` computed field, so
+    the plaintext key cannot leak into responses. The default keeps
+    ``ProviderDetails(**model_dump())`` construction valid.
     """
 
     id: int
@@ -219,24 +209,20 @@ class ProviderRead(ProviderBase):
     @computed_field
     @property
     def masked_api_key(self) -> str:
-        """Masked version of the API key for display purposes."""
         return mask_api_key(self.api_key)
 
     model_config = ConfigDict(from_attributes=True)
 
 
 class ProviderDetails(ProviderRead):
-    """Schema for reading full provider configuration including models."""
-
     models: list[ModelRead] = Field(default_factory=list, description="Configured models")
 
 
 class ProviderKeyReveal(BaseModel):
     """Response for the explicit provider API key reveal endpoint.
 
-    The plaintext key is only ever returned by this endpoint (never by
-    list/detail/update responses, which carry ``masked_api_key``); every
-    reveal is recorded in the audit log.
+    The plaintext key is only ever returned here (never by list/detail/update responses,
+    which carry ``masked_api_key``); every reveal is recorded in the audit log.
     """
 
     name: str
@@ -246,15 +232,13 @@ class ProviderKeyReveal(BaseModel):
 class ProviderTypeRead(BaseModel):
     """Branding metadata for an available provider type (adapter).
 
-    Served by the admin provider catalog (``GET /api/config/providers/provider-types``)
-    so the frontend can render provider types without a per-provider static
-    list. Names are localized server-side; ``icon_id``/``icon_variant`` feed
-    the frontend's Lobe icon CDN URL builder (variant is "mono" or "color").
+    Served by the admin provider catalog so the frontend can render provider types without
+    a per-provider static list. Names are localized server-side; ``icon_id``/
+    ``icon_variant`` feed the frontend's Lobe icon CDN URL builder (variant is "mono" or
+    "color").
 
-    Field names mirror ``core.adapter.ProviderTypeInfo`` one-to-one; the
-    endpoint projects the dataclass onto this schema with ``model_validate``
-    (``from_attributes``), keeping the core dataclass the single source of
-    truth. Keep the two in sync when either changes.
+    Field names mirror ``core.adapter.ProviderTypeInfo`` one-to-one (projected with
+    ``from_attributes``), so keep the two in sync.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -267,8 +251,6 @@ class ProviderTypeRead(BaseModel):
 
 
 class ProviderModelsResponse(BaseModel):
-    """Schema for provider models list response."""
-
     provider_name: str = Field(..., description="Name of the provider")
     provider_type: str = Field(..., description="Type of the provider")
     models: list[ProviderModelInfo] = Field(

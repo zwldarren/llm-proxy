@@ -20,8 +20,8 @@ logger = get_logger(__name__)
 class HttpTransport:
     """HTTP connection management for provider adapters.
 
-    Manages client lifecycle (creation, pooling, cleanup), streaming POST
-    connections, and HTTP response status checking.
+    Owns the client lifecycle (creation, pooling, cleanup), streaming POST
+    connections, and HTTP response status checks.
     """
 
     def __init__(
@@ -117,7 +117,6 @@ class HttpTransport:
         provider_name: str,
         parse_error_fn: Callable[[int, dict[str, Any]], ProviderError],
     ) -> None:
-        """Check response status and raise ProviderError for error responses."""
         assert response.status_code is not None
         if response.status_code >= 400:
             error_body: dict[str, Any] = {}

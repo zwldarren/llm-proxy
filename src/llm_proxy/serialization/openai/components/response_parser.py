@@ -1,8 +1,3 @@
-"""OpenAI provider response parser component.
-
-Responsible for parsing OpenAI-format provider responses into InternalResponse.
-"""
-
 import uuid
 from typing import Any
 
@@ -38,11 +33,7 @@ logger = get_logger(__name__)
 
 
 class OpenAIResponseParser:
-    """Parses OpenAI Chat Completions response dicts into InternalResponse.
-
-    Handles choices, content, tool calls, refusal, reasoning, audio, logprobs,
-    annotations, and usage with token details.
-    """
+    """Parses OpenAI Chat Completions response dicts into InternalResponse."""
 
     def __init__(self, request_builder: OpenAIRequestBuilder | None = None) -> None:
         self._request_builder = request_builder or OpenAIRequestBuilder()
@@ -53,7 +44,6 @@ class OpenAIResponseParser:
         model: str | None = None,
         **kwargs: Any,
     ) -> InternalResponse:
-        """Parse OpenAI response to InternalResponse."""
         choices = response.get("choices", [])
         output: list[ContentBlock] = []
         finish_reason = None
@@ -65,18 +55,15 @@ class OpenAIResponseParser:
         provider_info: dict[str, Any] = {"provider": "openai"}
 
         if choices:
-            # Parse all choices when n > 1
             native_finish_reasons: list[str] = []
             for idx, choice in enumerate(choices):
                 if choice is None:
                     choice = {}
                 message = choice.get("message") or {}
 
-                # Detect and cache reasoning field preference from the first choice.
-                # The convention belongs to the *model*, so it is cached under
-                # the routed model id (the key future requests look up), plus
-                # under the upstream-reported model when the response reports a
-                # different one (model aliasing).
+                # Detect and cache the reasoning field preference from the first
+                # choice. The convention belongs to the *model*: cached under the
+                # routed model id, plus the upstream-reported model when different.
                 if idx == 0:
                     base_url = kwargs.get("base_url")
                     # Function-level import: serialization modules must not
@@ -93,8 +80,7 @@ class OpenAIResponseParser:
                             response_model=response.get("model"),
                         )
 
-                # Preserve provider-specific per-choice finish reasons
-                # (e.g. OpenRouter native_finish_reason) when present.
+                # Provider-specific per-choice finish reasons (OpenRouter).
                 native_finish = choice.get("native_finish_reason")
                 if native_finish and isinstance(native_finish, str):
                     native_finish_reasons.append(native_finish)
@@ -120,8 +106,8 @@ class OpenAIResponseParser:
 
         usage = self.parse_usage(response)
 
-        # Use the upstream-reported model when present (e.g. OpenRouter may
-        # return the actual model that served the request).
+        # The upstream-reported model wins (OpenRouter may return the actual
+        # model that served the request).
         upstream_model = response.get("model")
         if upstream_model:
             model = upstream_model
@@ -131,8 +117,7 @@ class OpenAIResponseParser:
         if response.get("service_tier"):
             provider_info["service_tier"] = response.get("service_tier")
         # Moderated completions: the top-level ``moderation`` result object
-        # (request input + generated output) must reach the client; without
-        # this the Chat response silently loses it.
+        # must reach the client or the Chat response silently loses it.
         if response.get("moderation") is not None:
             provider_info["moderation"] = response.get("moderation")
         if annotations:
@@ -150,15 +135,9 @@ class OpenAIResponseParser:
             choices_metadata=choices_metadata,
         )
 
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
-
     def _parse_message_content(self, message: dict[str, Any]) -> list[Any]:
-        """Parse message content into ContentBlock list."""
         output: list[Any] = []
 
-        # Text content (string or list of structured parts)
         content = message.get("content")
         if content:
             if isinstance(content, str):
@@ -182,17 +161,14 @@ class OpenAIResponseParser:
                 if texts:
                     output.append(TextBlock(text=" ".join(texts)))
 
-        # Tool calls
         tool_calls = message.get("tool_calls")
         if tool_calls:
             output.extend(self._parse_tool_calls(tool_calls))
 
-        # Refusal
         refusal = message.get("refusal")
         if refusal:
             output.append(RefusalBlock(refusal=refusal))
 
-        # Reasoning/thinking
         reasoning_content = message.get("reasoning_content")
         if reasoning_content is None:
             reasoning_content = message.get("reasoning")
@@ -208,7 +184,6 @@ class OpenAIResponseParser:
         elif reasoning_content:
             output.append(ThinkingBlock(thinking=reasoning_content))
 
-        # Audio output
         audio = message.get("audio")
         if audio and isinstance(audio, dict):
             output.append(
@@ -224,7 +199,7 @@ class OpenAIResponseParser:
                 )
             )
 
-        # Image output (OpenRouter image generation via chat completions)
+        # OpenRouter image generation via chat completions.
         images = message.get("images")
         if images and isinstance(images, list):
             for img in images:
@@ -243,7 +218,6 @@ class OpenAIResponseParser:
 
     @staticmethod
     def _parse_tool_calls(tool_calls: list[dict[str, Any]]) -> list[Any]:
-        """Parse tool calls into ToolUseBlock / CustomToolUseBlock."""
         output: list[Any] = []
         for tc in tool_calls:
             if not isinstance(tc, dict):
@@ -279,7 +253,6 @@ class OpenAIResponseParser:
 
     @staticmethod
     def _parse_logprobs(choice: dict[str, Any]) -> ChoiceLogprobs | None:
-        """Parse logprobs from a choice dict."""
         choice_logprobs = choice.get("logprobs")
         if not choice_logprobs or not isinstance(choice_logprobs, dict):
             return None
@@ -313,7 +286,6 @@ class OpenAIResponseParser:
 
     @staticmethod
     def _parse_annotations(message: dict[str, Any]) -> list[dict[str, Any]] | None:
-        """Extract annotations from message."""
         raw = message.get("annotations")
         if raw and isinstance(raw, list):
             return raw
@@ -323,12 +295,11 @@ class OpenAIResponseParser:
     def parse_usage(response: dict[str, Any]) -> Usage | None:
         """Parse usage from a Chat Completions response body.
 
-        Public because the wire-reuse response tier reuses this routine for
-        billing parity (``OpenAICompatibleBase._parse_passthrough_usage``).
-
-        Delegates to usage intake, which owns the chat wire dialect: the
-        envelope, the SGLang reasoning fold, the DeepSeek cache fold, the
-        nested-to-flat cache lift and the provider-reported cost (ADR-0025).
+        Public: the wire-reuse response tier reuses this for billing parity
+        (``OpenAICompatibleBase._parse_passthrough_usage``). Delegates to usage
+        intake, which owns the chat wire dialect (envelope, SGLang reasoning
+        fold, DeepSeek cache fold, nested-to-flat cache lift, provider-reported
+        cost; ADR-0025).
         """
         return parse_wire_usage("chat", response)
 

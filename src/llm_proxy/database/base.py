@@ -1,7 +1,5 @@
-"""SQLAlchemy declarative base for all database models.
-
-Extracted to its own module so that Alembic's env.py can import it
-directly through the package system instead of using importlib hacks.
+"""SQLAlchemy declarative base, in its own module so Alembic's ``env.py`` can
+import it through the package system instead of importlib hacks.
 """
 
 from sqlalchemy.orm import DeclarativeBase

@@ -1,5 +1,3 @@
-"""Shared conversion logic: convert unsupported blocks to natively-supported ones."""
-
 import base64
 from typing import Any, cast
 
@@ -9,14 +7,10 @@ from llm_proxy.models import ContentBlock
 
 
 def try_convert_block(block: ContentBlock) -> ContentBlock | None:
-    """Try to convert a block to a natively-supported type.
+    """Convert a block to a natively-supported type, or None if impossible.
 
-    Conversion is lossless and happens BEFORE applying unknown_fields_policy.
-    If a block is converted, it will be processed by the provider's native
-    handler instead of falling through to degradation/error logic.
-
-    Returns:
-        The converted block, or None if no conversion is possible.
+    Lossless, and runs before the unknown_fields_policy: a converted block is
+    handled by the provider's native handler instead of degradation/error logic.
     """
     from llm_proxy.models import (
         RedactedThinkingBlock,
@@ -44,10 +38,9 @@ def try_convert_block(block: ContentBlock) -> ContentBlock | None:
     if isinstance(block, RedactedThinkingBlock):
         return ThinkingBlock(thinking="[Redacted thinking]")
 
-    # NOTE: We intentionally do NOT convert ServerToolUseBlock or CustomToolUseBlock
-    # to ToolUseBlock here. Converting them would cause downstream models to emit
-    # tool_calls for tools that may not be configured on that provider. Instead they
-    # fall through to degradation, which keeps the name/input as human-readable text.
+    # ServerToolUseBlock and CustomToolUseBlock are deliberately NOT converted to
+    # ToolUseBlock: the downstream model would emit tool_calls for tools not
+    # configured on that provider. Degradation keeps name/input readable instead.
 
     if isinstance(block, MidConversationSystemBlock):
         text = _content_blocks_to_text(block.content)
@@ -68,11 +61,10 @@ def try_convert_block(block: ContentBlock) -> ContentBlock | None:
             return TextBlock(text=text)
         return None
 
-    # A client replaying a prior turn echoes its ``web_search_tool_result``
-    # block verbatim. Providers without native web search can only take plain
-    # tool-result text, so render the results instead of degrading each item to
-    # a title placeholder (which would make the model re-search for facts it
-    # already fetched).
+    # A client replaying a prior turn echoes its ``web_search_tool_result`` block
+    # verbatim. Providers without native web search render the results as plain
+    # tool-result text; degrading each item to a title placeholder would make the
+    # model re-search for facts it already fetched.
     if isinstance(block, WebSearchToolResultBlock):
         decoded = _decode_web_search_results(block.content)
         if decoded is not None:
@@ -82,11 +74,10 @@ def try_convert_block(block: ContentBlock) -> ContentBlock | None:
                 is_error=block.is_error,
             )
 
-    # Tool result variants: all structurally match ToolResultBlock.
-    # Some variants carry raw server-tool payloads (a dict such as
-    # ``web_fetch_result``/``web_search_tool_result_error``, or a list of
-    # ``web_search_result`` dicts); those are JSON-encoded so the payload is
-    # preserved instead of being dropped, keeping ToolResultBlock type-safe.
+    # Tool result variants structurally match ToolResultBlock, but some carry raw
+    # server-tool payloads (a ``web_fetch_result`` dict, or a list of
+    # ``web_search_result`` dicts); JSON-encode those so the payload survives and
+    # ToolResultBlock stays type-safe.
     if isinstance(
         block,
         (
@@ -115,14 +106,11 @@ def try_convert_block(block: ContentBlock) -> ContentBlock | None:
 def _decode_web_search_results(items: Any) -> str | None:
     """Decode replayed ``web_search_tool_result`` items into the proxy's result JSON.
 
-    Mirrors ``WebSearchInterceptor.decode_search_results`` — the exact shape the
-    proxy's own continuation sends upstream — so a replayed result reaches
-    providers without native web search exactly like a fresh search does:
-    ``{"results": [{"url", "title", "snippet"}]}``, with the snippet decoded
-    from the base64 ``encrypted_content`` the interceptor stored.
-
-    Returns None when the items are not per-result objects, so error payloads
-    keep the generic verbatim handling.
+    Mirrors ``WebSearchInterceptor.decode_search_results`` so a replayed result
+    reaches providers without native web search exactly like a fresh search:
+    ``{"results": [{"url", "title", "snippet"}]}`` from the base64
+    ``encrypted_content`` the interceptor stored. Returns None when the items are
+    not per-result objects, so error payloads keep the verbatim handling.
     """
     from llm_proxy.models.content_blocks.anthropic_builtin import (
         WebSearchResultContentBlock,
@@ -148,8 +136,7 @@ def _decode_encrypted_content(value: str | None) -> str:
     """Decode the proxy's base64 ``encrypted_content`` to its snippet text.
 
     Returns an empty string when the payload is absent, not valid base64, or not
-    UTF-8 text (a real Anthropic encrypted payload), so a native result still
-    renders without its snippet instead of failing.
+    UTF-8 text (a real Anthropic encrypted payload).
     """
     if not value:
         return ""
@@ -164,7 +151,6 @@ def _decode_encrypted_content(value: str | None) -> str:
 
 
 def _content_blocks_to_text(blocks: list[Any] | None) -> str:
-    """Extract plain text from a list of content blocks."""
     if not blocks:
         return ""
 

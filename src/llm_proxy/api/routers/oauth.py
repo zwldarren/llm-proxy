@@ -70,11 +70,9 @@ OAUTH_LINK_PURPOSE = "oauth_link"
 OAUTH_STATE_TTL_SECONDS = 600
 OAUTH_COMPLETE_TTL_SECONDS = 600
 
-#: The PKCE verifier never leaves the browser. It is handed to the callback in
-#: an HttpOnly cookie instead of the ``state`` parameter: the state travels
-#: through the identity provider, browser history and IdP-side logs, so a
-#: verifier inside it protects nothing — whoever can intercept the
-#: authorization code can also read the verifier meant to protect it.
+#: The PKCE verifier never leaves the browser: it travels in an HttpOnly cookie
+#: rather than the ``state`` parameter, which passes through the provider, browser
+#: history and IdP-side logs, so a verifier inside it protects nothing.
 OAUTH_PKCE_COOKIE = "llm_proxy_oidc_pkce"
 OAUTH_PKCE_COOKIE_PATH = "/api/auth/oauth"
 
@@ -97,8 +95,8 @@ async def _discover(provider: OidcProviderSettings) -> dict[str, Any]:
     """Fetch and sanity-check the provider's discovery document.
 
     The scheme is re-checked here as well as at save time: a settings row can
-    predate that validation, and an ``http://`` issuer would send the client
-    secret and the authorization code over plaintext.
+    predate that validation, and an ``http://`` issuer would send the client secret
+    and the authorization code in plaintext.
     """
     if not is_secure_issuer(provider.issuer):
         raise ValidationError(
@@ -209,9 +207,8 @@ async def _create_oauth_user(session: AsyncSession, *, email: str) -> UserRecord
 async def list_providers(request: Request):
     console_auth = await _console_auth(request)
     if public_origin(console_auth) is None:
-        # OIDC needs an exact redirect URI and a secure origin. Without the
-        # public URL, advertising buttons that can only fail is worse than
-        # showing none.
+        # OIDC needs an exact redirect URI and a secure origin. Without the public
+        # URL, advertising buttons that can only fail is worse than showing none.
         return OAuthProviderListResponse(providers=[])
     return OAuthProviderListResponse(
         providers=[
@@ -429,10 +426,10 @@ async def _verify_id_token(
 ) -> dict[str, Any] | None:
     """Validate the OIDC ID token when the provider issues one.
 
-    The token exchange is a direct, PKCE-bound call, but the ID token is the
-    provider's signed statement about the user. Verify its signature against
-    the published JWKS and its issuer/audience/nonce before trusting any claim.
-    Providers that issue no ID token fall back to the UserInfo endpoint.
+    The exchange is a direct, PKCE-bound call, but the ID token is the provider's
+    signed statement about the user: verify its signature against the published
+    JWKS and its issuer/audience/nonce before trusting any claim. Providers that
+    issue no ID token fall back to the UserInfo endpoint.
     """
     raw = tokens.get("id_token")
     if raw is None:
@@ -472,9 +469,8 @@ async def _verify_id_token(
 def _invitation_token_still_current(claims: dict[str, Any], invitation) -> bool:
     """Whether the invitation link that started this flow is still the current one.
 
-    Re-sending an invitation rotates ``token_hash``; comparing it against the
-    hash pinned in the state claims is what makes the old link stop working
-    for an in-flight OAuth flow too.
+    Re-sending an invitation rotates ``token_hash``; comparing against the pinned
+    hash is what stops the old link for an in-flight OAuth flow too.
     """
     pinned = claims.get("invitation_token_hash")
     if not isinstance(pinned, str):
@@ -517,8 +513,8 @@ async def callback(
     def fail(message: str, reason: str, response: Response | None = None) -> Response:
         """Audit a rejected callback and send the browser back to the login page.
 
-        The flow is unauthenticated, so the trail is the only signal that an
-        account-linking or login attempt was refused (and why).
+        The flow is unauthenticated, so this trail is the only signal that a login
+        or account-linking attempt was refused, and why.
         """
         record_auth_event(
             request,
@@ -607,9 +603,9 @@ async def callback(
     created_account = False
     if link_user_id is not None:
         # Linking is deliberately NOT completed here: this endpoint is
-        # unauthenticated, so the signed state would be the only proof of who
-        # asked to link. Hand the verified identity to the browser instead and
-        # let an authenticated, step-up-protected call finish the binding.
+        # unauthenticated, so the signed state would be the only proof of who asked
+        # to link. Hand the verified identity to the browser and let an
+        # authenticated, step-up-protected call finish the binding.
         if identity is not None:
             if identity.user_id != int(link_user_id):
                 return fail(
@@ -657,9 +653,8 @@ async def callback(
                     "invitation_email_mismatch",
                 )
             if invitation is not None and not _invitation_token_still_current(claims, invitation):
-                # Re-sending an invitation rotates its token. A flow started
-                # from the replaced link must not be able to provision or
-                # claim the account afterwards.
+                # Re-sending an invitation rotates its token, so a flow started from
+                # the replaced link must not provision or claim the account afterwards.
                 return fail(
                     "This invitation link has been replaced. Use the latest one.",
                     "invitation_token_rotated",
@@ -728,10 +723,10 @@ async def callback(
     )
     params = {"token": completion}
     if created_account:
-        # The account was provisioned from an invitation just now. Let the
-        # invitee pick their username (and, optionally, a fallback password)
-        # before the console session is minted. These query values only drive
-        # the UI; the completion endpoint re-validates everything it accepts.
+        # The account was just provisioned from an invitation. Let the invitee pick
+        # their username (and, optionally, a fallback password) before the console
+        # session is minted; these query values only drive the UI, and the completion
+        # endpoint re-validates everything it accepts.
         params["onboarding"] = "1"
         params["suggested_username"] = user.username
     redirect = RedirectResponse(
@@ -767,10 +762,10 @@ async def complete_login(
                 code="username_required",
             )
     elif data.username or data.password:
-        # A completion token only proves the OAuth sign-in, not a fresh
-        # step-up. Letting it rename the account or install a password would
-        # turn a 3-minute bridge token into a persistent credential change.
-        # Existing accounts must use the authenticated account-security flows.
+        # A completion token proves the OAuth sign-in, not a fresh step-up. Letting
+        # it rename the account or install a password would turn a 3-minute bridge
+        # token into a persistent credential change, so existing accounts use the
+        # authenticated account-security flows.
         raise ValidationError(
             message="Account details can only be set while completing a new invitation",
             code="oauth_onboarding_only",
@@ -804,9 +799,9 @@ async def complete_link(
 ):
     """Finish an account link that an identity provider verified.
 
-    The provider callback is unauthenticated, so it only proves which identity
-    the IdP vouched for; this call proves that the person completing the link
-    still holds the console session that started it.
+    The provider callback is unauthenticated, so it only proves which identity the
+    IdP vouched for; this call proves the person still holds the console session
+    that started the link.
     """
     auth_manager = await get_jwt_manager(request)
     try:
@@ -821,8 +816,8 @@ async def complete_link(
         )
     identity = get_request_identity(request)
     if claims.get("sid") and claims.get("sid") != identity.console_session_id:
-        # The link was started from a console session that is no longer the
-        # active one; a leaked link token must not outlive its own session.
+        # The link was started from a console session that is no longer the active
+        # one; a leaked link token must not outlive its own session.
         raise AuthenticationFailedError(
             message="Please sign in again and retry linking", code="oauth_link_session_changed"
         )

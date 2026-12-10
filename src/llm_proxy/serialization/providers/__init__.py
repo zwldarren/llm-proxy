@@ -1,5 +1,3 @@
-"""Provider serializers - convert between Internal* and provider API format."""
-
 from llm_proxy.serialization.providers.base import (
     IdentityChunkConverter,
     ProviderSerializer,

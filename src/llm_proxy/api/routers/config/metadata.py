@@ -1,10 +1,9 @@
-"""Model metadata/capability sync from models.dev API.
+"""Model metadata/capability sync from models.dev, mirroring the pricing flow.
 
-Mirrors the pricing sync flow (``pricing.py``) for the models.dev-mirrored
-attribute columns on ``ModelRecord``: a preview endpoint builds a per-model
-diff against the catalog, and an apply endpoint writes exactly the fields the
-caller reviewed. Proxy-bound ``supports_*`` flags stay admin-managed except
-``supports_images`` (vision), which the catalog derives from modalities.
+A preview endpoint builds a per-model diff against the catalog, and an apply
+endpoint writes exactly the fields the caller reviewed. Proxy-bound
+``supports_*`` flags stay admin-managed except ``supports_images``, which the
+catalog derives from modalities.
 """
 
 from typing import Any
@@ -67,14 +66,11 @@ def _coerce_str(value: Any) -> str | None:
 
 
 def _coerce_status(value: Any) -> ModelStatus | None:
-    """Keep only a status the proxy vocabulary accepts; anything else is 'no data'.
+    """Keep only a status the proxy vocabulary accepts; anything else is "no data".
 
-    models.dev publishes lifecycle words beyond the two the proxy models —
-    ``"alpha"`` is already in its catalog — and the preview offers every
-    candidate value for an explicit apply. A word outside the vocabulary must
-    read as ``None`` here (no signal, never a diff) instead of travelling to
-    ``/models/metadata/apply`` and failing the whole request, or worse, being
-    stored by a producer that skips the schema validator.
+    models.dev publishes lifecycle words the proxy does not model (for example
+    ``"alpha"``); such a word must read as ``None`` so it never becomes a diff
+    that fails the whole apply request.
     """
     if not isinstance(value, str):
         return None
@@ -90,7 +86,6 @@ def _coerce_bool(value: Any) -> bool | None:
 
 
 def _entry_to_option(provider_key: str, entry: dict[str, Any]) -> ModelMetadataOption:
-    """Map one models.dev model entry to a metadata option."""
     limit = entry.get("limit")
     limit = limit if isinstance(limit, dict) else {}
     modalities = entry.get("modalities")
@@ -98,8 +93,7 @@ def _entry_to_option(provider_key: str, entry: dict[str, Any]) -> ModelMetadataO
     input_modalities = modalities.get("input")
 
     # Vision is derivable only when the entry publishes input modalities:
-    # "image" present -> True, modalities without "image" -> False, no
-    # modalities at all -> None (no signal, never a diff).
+    # "image" -> True, modalities without it -> False, none at all -> None.
     if isinstance(input_modalities, list):
         supports_images: bool | None = "image" in input_modalities
     else:
@@ -156,11 +150,7 @@ def _stored_option(model: ModelRecord) -> ModelMetadataOption:
 
 
 def _changed_fields(old: ModelMetadataOption, new: ModelMetadataOption) -> list[str]:
-    """Fields where the catalog candidate differs from the stored values.
-
-    Catalog fields with no data (``None``) never count as a change: missing
-    upstream data must not clear stored values.
-    """
+    """Changed fields; a catalog ``None`` never counts, so missing data clears nothing."""
     changed: list[str] = []
     for field in _SYNCED_FIELDS:
         new_value = getattr(new, field)
@@ -174,11 +164,10 @@ def _changed_fields(old: ModelMetadataOption, new: ModelMetadataOption) -> list[
 def _candidate_sources(
     model: ModelRecord, catalog: dict[str, list[ModelMetadataOption]]
 ) -> dict[str, ModelMetadataOption]:
-    """Collect candidate catalog entries for a model, deduped by source key.
+    """Candidate catalog entries per model, deduped by models.dev provider key.
 
-    Every provider mapping's provider_model_name is looked up (falling back to
-    the proxy model name); the same models.dev provider key reached through
-    multiple mappings contributes a single entry.
+    Each mapping's ``provider_model_name`` (falling back to the model name) is
+    looked up.
     """
     candidates: dict[str, ModelMetadataOption] = {}
     for mapping in model.provider_mappings:
@@ -193,13 +182,10 @@ async def sync_model_metadata(
     request: Request,
     session: AsyncSession = get_async_session_dep,
 ) -> SyncMetadataResponse:
-    """Build a reviewable preview of models.dev metadata for every model.
+    """Build a reviewable preview of models.dev metadata; nothing is written here.
 
-    Preview-only: nothing is written here. Apply reviewed changes via
-    ``POST /models/metadata/apply``. Candidates are collected from every
-    provider mapping's provider_model_name and deduplicated by models.dev
-    provider key; the alphabetically-first source is selected by default,
-    mirroring the pricing sync.
+    Apply via ``POST /models/metadata/apply``. Candidates come from every provider
+    mapping's ``provider_model_name``, deduped by provider key, first source wins.
     """
     try:
         catalog = await _fetch_models_dev_metadata(request)
@@ -294,11 +280,8 @@ async def apply_model_metadata(
 ) -> ApplyMetadataResponse:
     """Apply explicitly reviewed metadata updates to models.
 
-    Unlike the bulk sync endpoint, this applies exactly the updates provided
-    by the caller — typically after the user has reviewed a preview and
-    selected individual models. For each update item, only the fields
-    explicitly provided are written (a provided ``null`` clears the field);
-    omitted fields are left untouched.
+    Only fields present in an item are written; a provided ``null`` clears the
+    field. Typically called after a preview.
     """
     repo = get_config_repository(session)
 

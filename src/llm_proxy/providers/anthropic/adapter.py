@@ -60,9 +60,9 @@ class AnthropicAdapter(ChatCapabilityMixin, BaseHttpProvider):
     ) -> dict[str, str]:
         """Build upstream headers, merging captured Claude Code client headers.
 
-        On the native Anthropic path, client fingerprint headers captured by
-        the anthropic protocol layer are forwarded (see ``merge_client_headers``
-        for the precedence rules); auth headers always come from provider config.
+        Client fingerprint headers captured by the anthropic protocol layer are
+        forwarded (see ``merge_client_headers`` for precedence); auth headers
+        always come from provider config.
         """
         headers = super()._build_headers(auth_header, auth_prefix)
         merge_client_headers(headers, get_client_headers())
@@ -74,9 +74,8 @@ class AnthropicAdapter(ChatCapabilityMixin, BaseHttpProvider):
     def native_body_hook(self, body: dict[str, Any]) -> dict[str, Any]:
         """Structural message repairs (cc-switch parity) for native bodies.
 
-        Runs on a deep copy of the messages list — the list inside the body is
-        still shared by reference with the stashed raw protocol body, which
-        must never be mutated in place.
+        Mutates a deep-copied messages list: the list inside the body is shared
+        with the stashed raw protocol body, which must never be mutated in place.
         """
         messages = body.get("messages")
         if isinstance(messages, list):
@@ -131,11 +130,9 @@ class AnthropicAdapter(ChatCapabilityMixin, BaseHttpProvider):
     async def count_tokens(self, body: dict[str, Any]) -> dict[str, Any]:
         """Forward a ``/v1/messages/count_tokens`` request to the upstream.
 
-        Returns the raw upstream response (``{"input_tokens": N}``) so the
-        protocol endpoint can report the provider's real tokenizer count
-        instead of a local heuristic estimate. Only defined on adapters
-        whose upstream actually implements the Anthropic count endpoint —
-        callers duck-type on ``hasattr(adapter, "count_tokens")``.
+        Returns the raw upstream body (``{"input_tokens": N}``) so the protocol
+        endpoint reports the provider's real tokenizer count, not an estimate.
+        Callers duck-type on ``hasattr(adapter, "count_tokens")``.
         """
         # The count endpoint always rides the provider base URL: a custom
         # ``chat_completion`` endpoint_base_urls override points at the chat
@@ -164,10 +161,8 @@ class AnthropicAdapter(ChatCapabilityMixin, BaseHttpProvider):
     ) -> AsyncIterator[str | dict[str, Any]]:
         """Stream a chat completion, converting Anthropic SSE to OpenAI chunks.
 
-        The adapter reads raw SSE frames from Anthropic and delegates event-to-chunk
-        conversion to ``AnthropicChunkConverter``.  This keeps SSE framing logic in
-        the adapter layer while the provider-specific format conversion lives in the
-        serialization layer.
+        The adapter owns SSE framing; event-to-chunk conversion lives in
+        ``AnthropicChunkConverter`` in the serialization layer.
         """
         response_id = request.request_id or f"msg_{int(time.time())}"
         model = request.model or ""
@@ -191,15 +186,12 @@ class AnthropicAdapter(ChatCapabilityMixin, BaseHttpProvider):
                     if chunk is not None:
                         yield chunk
 
-                    # Check if this was the final message_stop event by
-                    # looking at the event type.
                     event_type = event.get("type", "")
                     if event_type == "message_stop":
                         yield "[DONE]"
                         return
 
-                # End of stream without message_stop — flush any pending
-                # stop_reason + usage as final chunks.
+                # No message_stop: flush pending stop_reason + usage as final chunks.
                 for final_chunk in converter.finalize_chunks():
                     yield final_chunk
                 yield "[DONE]"

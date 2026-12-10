@@ -19,39 +19,32 @@ logger = get_logger(__name__)
 
 @dataclass
 class PricingRates:
-    """All pricing rates for a model.
+    """All pricing rates for a model: token rates per 1M tokens, the rest per-unit."""
 
-    Token rates are per 1M tokens; the remaining fields are per-unit rates
-    for non-token billing dimensions.
-    """
-
-    # Token-based rates (per 1M tokens)
+    # Token rates, per 1M tokens
     input_cost_per_1m: float | None = None
     output_cost_per_1m: float | None = None
     cached_read_cost_per_1m: float | None = None
     cached_write_cost_per_1m: float | None = None
     # A cache write with a long minimum lifetime costs more upstream: OpenAI
-    # bills a 12-hour write at 2.5x the input rate against 1.25x for the default
-    # 30-minute one. Unset means "no long-write rate": those tokens then bill at
-    # ``cached_write_cost_per_1m``, the rate every deployment had for every write.
+    # bills a 12-hour write at 2.5x the input rate vs 1.25x the default 30-minute
+    # one. Unset means "no long-write rate": those tokens then bill at
+    # ``cached_write_cost_per_1m``.
     cached_write_long_cost_per_1m: float | None = None
     reasoning_cost_per_1m: float | None = None
     audio_input_cost_per_1m: float | None = None
     audio_output_cost_per_1m: float | None = None
     image_input_cost_per_1m: float | None = None
-    # Unit-based rates
-    cost_per_image: float | None = None  # per generated image
-    audio_cost_per_minute: float | None = None  # per audio minute (STT)
-    tts_cost_per_1m_chars: float | None = None  # per 1M characters (TTS)
-    web_search_cost_per_1k: float | None = None  # per 1k search requests
+    cost_per_image: float | None = None
+    audio_cost_per_minute: float | None = None  # STT
+    tts_cost_per_1m_chars: float | None = None  # TTS
+    web_search_cost_per_1k: float | None = None
 
 
 @dataclass
 class CostTier:
-    """Context-based pricing tier: rates that apply from ``threshold`` input tokens up.
-
-    ``None`` rates fall back to the base rate of the same dimension, so a tier
-    only needs to carry the dimensions it actually changes.
+    """Rates that apply from ``threshold`` input tokens up; ``None`` rates inherit
+    the base rate of the same dimension, so a tier carries only what it changes.
     """
 
     threshold: int
@@ -70,10 +63,9 @@ class CostTier:
 class PricingWindow:
     """One time-of-day price band, read in ``timezone``'s wall clock.
 
-    ``start_minute >= end_minute`` marks a window that crosses midnight (a
-    ``22:00``–``08:00`` off-peak band). ``days`` names the ISO weekday the window
-    *starts* on, so a Friday band also covers Saturday's small hours; an empty set
-    means every day.
+    ``start_minute >= end_minute`` crosses midnight (a ``22:00``-``08:00`` off-peak
+    band); ``days`` names the ISO weekday the window starts on, so a Friday band
+    also covers Saturday's small hours. An empty set means every day.
     """
 
     start_minute: int
@@ -93,10 +85,9 @@ class PricingWindow:
 
 @dataclass
 class CostBreakdown:
-    """Result of cost calculation: total cost plus every usage dimension.
-
-    ``cost_usd`` is None when the cost cannot be determined (no billable
-    usage data, no model pricing configured, or a lookup failure).
+    """Total cost plus every usage dimension; ``cost_usd`` is None when the cost
+    cannot be determined (no billable usage data, no model pricing configured,
+    or a lookup failure).
     """
 
     cost_usd: float | None = None
@@ -110,7 +101,6 @@ class CostBreakdown:
     audio_input_tokens: int | None = None
     audio_output_tokens: int | None = None
     image_input_tokens: int | None = None
-    # Non-token billable dimensions
     images_generated: int | None = None
     audio_duration_seconds: float | None = None
     tts_characters: int | None = None
@@ -136,8 +126,7 @@ _OVERLAY_RATE_FIELDS = (
 
 
 def _provider_config(model_config: Any, provider_name: str | None) -> Any:
-    """The provider mapping ``provider_name`` names, or ``None`` when the model
-    has no mapping for it (or the caller named no provider)."""
+    """The provider mapping ``provider_name`` names, or ``None`` when absent."""
     if not provider_name:
         return None
     return next(
@@ -150,12 +139,10 @@ def _effective_overlay(model_config: Any, provider_name: str | None, attribute: 
     """A model's price overlay, unless its provider mapping carries its own.
 
     A provider mapping may override the model's tiers, windows or service-tier
-    rates (the same model can be priced differently per upstream); when it does,
-    it replaces the model-level value wholesale rather than extending it. The
-    three states matter: ``None`` means the provider sets nothing and inherits
-    the model-level value, while an empty list/map is a provider that explicitly
-    has no overlay (an upstream with no off-peak rates, say) and must not fall
-    back — hence an identity check, not a truthiness test.
+    rates (the same model can be priced differently per upstream) and replaces
+    the model-level value wholesale. ``None`` inherits the model-level value; an
+    empty list/map is an explicit "no overlay" that must not fall back, hence
+    an identity check, not a truthiness test.
     """
     provider_config = _provider_config(model_config, provider_name)
     if provider_config is not None:
@@ -169,7 +156,7 @@ def _get_provider_pricing(
     model_config: Any,
     provider_name: str | None,
 ) -> PricingRates:
-    """Get pricing for a specific provider, falling back to model-level pricing."""
+    """Per-field pricing: provider rates win over model-level rates."""
     provider_config = _provider_config(model_config, provider_name)
     return PricingRates(
         **{
@@ -185,11 +172,9 @@ def _get_provider_pricing(
 
 
 def _coerce_pricing_tier(raw: Any) -> CostTier | None:
-    """Coerce a config model or stored JSON dict into a :class:`CostTier`.
-
-    Returns ``None`` for entries without a usable threshold so malformed rows
-    are ignored instead of crashing the billing path.
-    """
+    """Coerce a config model or stored JSON dict into a :class:`CostTier`;
+    entries without a usable threshold are ignored (logged) instead of crashing
+    the billing path."""
     if isinstance(raw, CostTier):
         return raw
 
@@ -249,12 +234,9 @@ def _select_tier_rates(
 
 
 def _coerce_pricing_window(raw: Any) -> PricingWindow | None:
-    """Coerce a config model or stored JSON dict into a :class:`PricingWindow`.
-
-    Returns ``None`` for entries whose clock, days or timezone cannot be read so
-    one malformed row is ignored instead of failing every request that touches
-    the model.
-    """
+    """Coerce a config model or stored JSON dict into a :class:`PricingWindow`;
+    entries whose clock, days or timezone cannot be read are ignored (logged) so
+    one malformed row never fails every request that touches the model."""
     start = minutes_of_day(read_field(raw, "start"))
     end = minutes_of_day(read_field(raw, "end"))
     if start is None or end is None or start == end:
@@ -298,8 +280,8 @@ def _get_pricing_windows(
 def _window_applies(window: PricingWindow, at: datetime) -> bool:
     """Whether ``at`` falls inside ``window``, read on the window's own clock.
 
-    The start day is resolved first: after midnight, the instant belongs to the
-    weekday the window started on, not the weekday it is locally now.
+    The start day is resolved first: after midnight the instant belongs to the
+    weekday the window started on, not the weekday it is now.
     """
     moment = at if at.tzinfo is not None else at.replace(tzinfo=UTC)
     local = moment.astimezone(ZoneInfo(window.timezone))
@@ -324,11 +306,10 @@ def _apply_time_window(
     windows: list[PricingWindow],
     at: datetime,
 ) -> PricingRates:
-    """Overlay the first time window that covers ``at`` (peak/off-peak repricing).
+    """Overlay the first time window covering ``at`` (peak/off-peak repricing).
 
     Windows in one list never overlap (validated at every boundary that accepts
-    them), so the first match is also the only one.
-    """
+    them), so the first match is also the only one."""
     for window in windows:
         if _window_applies(window, at):
             return _overlay(base, window)
@@ -351,10 +332,9 @@ def _apply_service_tier(
     """Overlay the rates of the service tier the request was served at.
 
     models.dev publishes these as ``experimental.modes`` (``flex``/``priority``);
-    a mode missing from the map means the request keeps the rates the earlier
-    overlays resolved, which is what an upstream serving ``default`` charges. Keys are stored
-    lowercased by every writer, so one lowering matches them all.
-    """
+    a mode missing from the map keeps the rates the earlier overlays resolved
+    (what an upstream serving ``default`` charges). Keys are stored lowercased
+    by every writer, so one lowering matches them all."""
     if not service_tier or not pricing:
         return base
     rates = pricing.get(service_tier.strip().lower())
@@ -365,26 +345,19 @@ def _calculate_cache_cost(
     token_usage: TokenUsage,
     rates: PricingRates,
 ) -> tuple[float, float]:
-    """Calculate cost adjustment and savings for cache token types.
+    """Cost adjustment and savings for cache token types.
 
-    Cache tokens (read, creation, cached_prompt) are already counted in prompt_tokens
-    and charged at base input_cost_per_1m. This function adjusts the difference between
-    the base rate and the cache-specific rate.
-
-    When no base input rate is configured but cache rates are set, cache tokens are
-    charged at the cache rate directly (no adjustment needed since there's no base
-    charge to adjust from).
-
-    Returns ``(cost_adjustment, cache_savings_usd)``. The second value is the
-    cache's NET effect on the bill, not just what the reads saved: a write costs
-    more than the uncached tokens it replaces (OpenAI bills 1.25x the input rate
-    for a default-lifetime write, 2.5x for a 12-hour one), so the premium those
-    tokens paid is subtracted here. A negative result is a turn where caching cost
-    more than it saved, which is the honest half of the picture when a prefix was
-    written once and read once.
+    Cache tokens (read, creation, cached_prompt) are already counted in
+    prompt_tokens and charged at the base input rate; this adjusts the difference.
+    With no base input rate configured, cache tokens bill at their cache rates
+    directly. Returns ``(cost_adjustment, cache_savings_usd)``: the second value
+    is the cache's NET effect on the bill, not just what reads saved, because
+    writes cost more than the tokens they replace (OpenAI bills 1.25x the input
+    rate for a default-lifetime write, 2.5x for a 12-hour one). Negative means
+    the turn's caching cost more than it saved.
     """
     if rates.input_cost_per_1m is None:
-        # No base input rate — charge cache tokens at cache rates directly.
+        # No base input rate: charge cache tokens at cache rates directly.
         cache_cost = 0.0
         if rates.cached_read_cost_per_1m is not None:
             cache_cost += (
@@ -400,7 +373,7 @@ def _calculate_cache_cost(
     cost_adjustment = 0.0
     cache_savings_usd = 0.0
 
-    # Anthropic cache read tokens — already in prompt_tokens, adjust to cache rate
+    # Anthropic cache reads: already in prompt_tokens, adjust to the cache rate.
     if token_usage.cache_read_input_tokens > 0:
         if rates.cached_read_cost_per_1m is not None:
             discounted_cost = (
@@ -415,7 +388,7 @@ def _calculate_cache_cost(
                 "tokens will be charged at full input price with no discount"
             )
 
-    # Cache write tokens — already in prompt_tokens, adjust to cache write rate.
+    # Cache writes: already in prompt_tokens, adjust to the cache write rate.
     if token_usage.cache_creation_input_tokens > 0:
         write_cost = _cache_write_cost(token_usage, rates)
         if write_cost is not None:
@@ -423,6 +396,8 @@ def _calculate_cache_cost(
             cost_adjustment += write_cost - full_cost
             # A write above the input rate costs MORE than not caching, so the
             # signed premium is what the cache actually did to the bill.
+            # A write above the input rate costs more than not caching; the signed
+            # premium is what the cache actually did to the bill.
             cache_savings_usd += full_cost - write_cost
         else:
             logger.warning(
@@ -430,7 +405,7 @@ def _calculate_cache_cost(
                 "tokens will be charged at base input price instead of cache write price"
             )
 
-    # OpenAI cached prompt tokens — already in prompt_tokens, adjust to cache rate
+    # OpenAI cached prompt tokens: already in prompt_tokens, adjust to cache rate.
     if token_usage.cached_prompt_tokens > 0:
         if rates.cached_read_cost_per_1m is not None:
             discounted_cost = (
@@ -451,15 +426,13 @@ def _calculate_cache_cost(
 def _cache_write_cost(token_usage: TokenUsage, rates: PricingRates) -> float | None:
     """What the turn's cache writes cost, or ``None`` when no write rate is set.
 
-    A write is one count with two possible rates: the long-lifetime part (OpenAI's
-    12-hour writes) bills at ``cached_write_long_cost_per_1m``, the rest at
+    One write count, two total rates: long-lifetime tokens (OpenAI 12-hour
+    writes) bill at ``cached_write_long_cost_per_1m``, the rest at
     ``cached_write_cost_per_1m``. Both are total rates for their tokens, not
-    surcharges, so the two are added — never one applied on top of the other.
-    Without a long-write rate every written token bills at the plain write rate,
-    which is the behaviour every provider reported before lifetimes existed.
-
-    The long count is clamped to the write total it splits: wire data that claims
-    more long-lived tokens than were written cannot bill more than the write.
+    surcharges, so they are added, never stacked. Without a long-write rate every
+    written token bills at the plain write rate, and the long count is clamped to
+    the write total it splits (wire data claiming more than was written cannot
+    bill more than the write).
     """
     write_rate = rates.cached_write_cost_per_1m
     long_rate = rates.cached_write_long_cost_per_1m
@@ -467,17 +440,13 @@ def _cache_write_cost(token_usage: TokenUsage, rates: PricingRates) -> float | N
         return None
 
     total = token_usage.cache_creation_input_tokens or 0
-    # The fallbacks above guarantee at least one rate, but not which: a
-    # deployment that only configured the long-write rate bills every write
-    # there, and vice versa. Resolving both to a number keeps the arithmetic
-    # total-rate-times-tokens with no branch below.
+    # At least one rate is set, but not which; resolving both to a number keeps
+    # the arithmetic below a branch-free total-rate-times-tokens.
     has_long_rate = long_rate is not None
     short_rate = write_rate if write_rate is not None else long_rate
     long_rate = long_rate if long_rate is not None else write_rate
     assert short_rate is not None and long_rate is not None
 
-    # Without a long-write rate every written token bills at the plain rate; the
-    # split is simply not priced apart.
     long_tokens = 0
     if has_long_rate:
         long_tokens = min(token_usage.cache_write_long_tokens or 0, total)
@@ -490,13 +459,10 @@ def _calculate_audio_cost(
     token_usage: TokenUsage,
     rates: PricingRates,
 ) -> float:
-    """Calculate cost for audio tokens.
+    """Cost for audio tokens (e.g. gpt-4o-audio-preview ``prompt_tokens_details``).
 
-    Audio tokens (e.g. gpt-4o-audio-preview's ``prompt_tokens_details.audio_tokens``)
-    are already counted in prompt_tokens and charged at the base input rate.
-    When a dedicated audio input rate is configured, the caller is responsible for
-    subtracting audio tokens from ``effective_prompt_tokens`` before computing
-    ``input_cost``, so this function charges the full audio rate.
+    Already counted in prompt_tokens: the caller subtracts them from
+    ``effective_prompt_tokens``, so this charges the full audio rate.
     """
     audio_cost = 0.0
 
@@ -513,13 +479,10 @@ def _calculate_image_token_cost(
     token_usage: TokenUsage,
     rates: PricingRates,
 ) -> float:
-    """Calculate cost for image input tokens.
+    """Cost for image input tokens (e.g. gpt-image ``input_tokens_details``).
 
-    Image input tokens (e.g. gpt-image's ``input_tokens_details.image_tokens``)
-    are already counted in prompt_tokens and charged at the base input rate.
-    When a dedicated image input rate is configured, the caller is responsible for
-    subtracting image tokens from ``effective_prompt_tokens`` before computing
-    ``input_cost``, so this function charges the full image rate.
+    Already counted in prompt_tokens: the caller subtracts them, so this charges
+    the full image rate.
     """
     if token_usage.image_input_tokens <= 0:
         return 0.0
@@ -532,11 +495,8 @@ def _calculate_unit_costs(
     token_usage: TokenUsage,
     rates: PricingRates,
 ) -> float:
-    """Calculate cost for non-token billing dimensions.
-
-    Covers per-image (image generation), per-minute (STT), per-character
-    (TTS), and per-search (web search) pricing.
-    """
+    """Cost for the unit-priced dimensions: image, audio minute (STT), TTS
+    characters, web searches."""
     unit_cost = 0.0
 
     if rates.cost_per_image is not None and (token_usage.images_generated or 0) > 0:
@@ -555,7 +515,6 @@ def _calculate_unit_costs(
 
 
 def _has_billable_data(token_usage: TokenUsage) -> bool:
-    """Check if any billable usage dimension has data."""
     return any(
         [
             token_usage.prompt_tokens,
@@ -576,18 +535,12 @@ def _breakdown_from_usage(
 ) -> CostBreakdown:
     """Build a CostBreakdown from extracted usage with the given total cost.
 
-    ``usage_reported`` decides what a zero means for the usage-derived counts.
-    With a record in hand, ``0`` is a reported zero (a prompt served entirely
-    from cache, a turn that had produced no output yet) and must survive as
-    ``0``; without one the count is unknown and stays ``None``. This is the same
-    rule log intake applies to the request-log token columns
-    (``store.token_column``), so a Realtime turn's row and the breakdown it
-    is written from cannot disagree about "reported nothing" vs "reported zero".
-
-    The proxy's own dimensions (images generated, characters synthesized,
-    searches executed) are not provider facts and are known for every priced
-    request, so they keep their previous treatment: a zero there is stored as
-    ``None`` because the request-log columns they feed are not usage measurements.
+    ``usage_reported`` decides what a zero means: with a usage record, ``0`` is
+    a reported zero and survives as ``0``; without one the count is unknown and
+    stays ``None`` (the same rule ``store.token_column`` applies at log intake,
+    so a Realtime row and the breakdown written from it cannot disagree). The
+    proxy's own dimensions (images, characters, searches) are not provider facts,
+    so a zero there is stored as ``None`` regardless.
     """
 
     def reported(value: int) -> int | None:
@@ -626,38 +579,31 @@ async def calculate_cost(
     at: datetime | None = None,
     service_tier: str | None = None,
 ) -> CostBreakdown:
-    """Calculate cost from a turn's canonical usage record and model pricing.
+    """Calculate cost for a turn from its canonical usage record and pricing.
 
-    Supports token-based billing (text/cache/reasoning/audio/image tokens) and
-    unit-based billing (per image, per audio minute, per 1M TTS characters,
-    per 1k web searches). ``dimensions`` carries the quantities the proxy
-    itself produced, which the record does not hold (ADR-0025).
+    Token-based billing (text/cache/reasoning/audio/image tokens) plus unit
+    billing (image, audio minute, TTS characters, web searches). ``dimensions``
+    carries quantities the proxy itself produced, which the record does not hold
+    (ADR-0025).
 
-    Three overlays can replace the base token rates, applied in this order:
+    Three overlays replace the base token rates, in order: the context tier
+    reached by the input token count, the time-of-day window covering ``at``
+    (the request's start instant), and the service tier served. Each overlays
+    only the dimensions it sets, a later one wins per dimension, and each
+    reprices the whole request (none is a marginal rate).
 
-    1. the context tier the input token count reaches;
-    2. the time-of-day window covering ``at`` — the request's **start**
-       instant, which is what upstreams price a peak/off-peak request by;
-    3. the service tier (``flex``/``priority``/...) the request was served at.
+    ``at`` must be the request's start instant and is deliberately not defaulted
+    to "now": billing the finish time is the mistake ADR-0053 rejects. ``None``
+    leaves the window overlay off, under-reporting an off-peak discount instead
+    of silently pricing the wrong band.
 
-    ``at`` is deliberately not defaulted to "now": billing the instant the turn
-    *finished* is exactly the mistake ADR-0053 rejects, and a caller that has no
-    start instant must say so. Passing ``None`` leaves the time-window overlay
-    off (base/tier rates stay in force), so a forgotten ``at`` under-reports an
-    off-peak discount instead of silently pricing the wrong band.
-
-    Each overlay only replaces the dimensions it sets, and a later overlay wins
-    per dimension. The whole request is repriced at the resulting rates — none
-    of the three is a marginal rate over the base.
-
-    Returns a CostBreakdown; ``cost_usd`` is None when the cost cannot be
-    determined. A count the provider reported as zero stays ``0`` — only the
-    counts of a turn with no usage record at all are ``None``.
+    ``cost_usd`` is None when the cost cannot be determined; a count the
+    provider reported as zero stays ``0``, and only a turn with no usage record
+    at all yields ``None``.
     """
     token_usage = token_usage_from(usage, dimensions)
     # A record means the provider answered with its own counters, so its zeros
-    # are measurements. An estimate we compute in its absence is a value we
-    # produced, and is stored as one.
+    # are measurements; an estimate computed in its absence is ours, stored as one.
     usage_reported = usage is not None
 
     if (
@@ -684,18 +630,14 @@ async def calculate_cost(
         if not model_config:
             return _breakdown_from_usage(token_usage, None, usage_reported=usage_reported)
 
-        # Get all pricing rates with provider-specific fallback
         rates = _get_provider_pricing(model_config, provider_name)
         tiers = _get_pricing_tiers(model_config, provider_name)
         windows = _get_pricing_windows(model_config, provider_name)
         tier_pricing = _get_service_tier_pricing(model_config, provider_name)
 
-        # Model resolved but no pricing configured at any level: report None
-        # ("unknown") rather than a fake $0.00 that silently under-reports
-        # spend in usage stats. A model priced only by an overlay is not
-        # "unpriced": its rates are resolved below, and the same check runs
-        # again on the resolved rates so a window or tier that covers nothing
-        # here still reports unknown.
+        # No pricing configured at any level: report None rather than a fake $0.00
+        # that under-reports spend. A model priced only by an overlay is not
+        # "unpriced"; the check reruns on the resolved rates below.
         if (
             not tiers
             and not windows
@@ -707,9 +649,9 @@ async def calculate_cost(
         input_cost = 0.0
         output_cost = 0.0
 
-        # Some providers report cached_tokens in prompt_tokens_details
-        # but do NOT include them in prompt_tokens (e.g. certain third-party
-        # OpenAI-compatible providers). OpenAI includes them.
+        # Some providers report cached_tokens in prompt_tokens_details but do NOT
+        # include them in prompt_tokens (third-party OpenAI-compatible providers);
+        # OpenAI includes them.
         effective_prompt_tokens = token_usage.prompt_tokens
         if (token_usage.cached_prompt_tokens or 0) > 0 and (
             (token_usage.prompt_tokens or 0) < (token_usage.cached_prompt_tokens or 0)
@@ -721,19 +663,17 @@ async def calculate_cost(
         # Context-tier pricing keys off the request's whole input, before the
         # audio/image token carve-outs below shrink the billable text input.
         rates = _select_tier_rates(rates, tiers, effective_prompt_tokens)
-        # Peak/off-peak, then the service tier actually served. Both key off
-        # facts about the turn rather than its size, so they compose with the
-        # context band by replacing only the dimensions they price. No start
-        # instant means no window: never fall back to the completion time.
+        # Peak/off-peak, then the service tier actually served: both key off facts
+        # about the turn rather than its size, so they compose with the context
+        # band. No start instant means no window: never use the completion time.
         if at is not None:
             rates = _apply_time_window(rates, windows, at)
         rates = _apply_service_tier(rates, tier_pricing, service_tier)
         if all(getattr(rates, field) is None for field in _PRICING_FIELDS):
             return _breakdown_from_usage(token_usage, None, usage_reported=usage_reported)
 
-        # Audio tokens are already in prompt_tokens (OpenAI gpt-4o-audio-preview).
-        # Subtract them so they are charged at the audio rate only, not double-charged
-        # at both the base input rate and the audio rate.
+        # Audio tokens are already in prompt_tokens (gpt-4o-audio-preview):
+        # subtract them so they bill once, at the audio rate.
         if (
             (token_usage.audio_input_tokens or 0) > 0
             and rates.audio_input_cost_per_1m is not None
@@ -741,9 +681,8 @@ async def calculate_cost(
         ):
             effective_prompt_tokens -= token_usage.audio_input_tokens
 
-        # Audio tokens are already in completion_tokens (Realtime/Responses
-        # usage: ``output_tokens`` includes text and audio). Subtract them so
-        # they are charged at the audio rate only, mirroring the input side.
+        # Audio tokens are already in completion_tokens (Realtime/Responses usage
+        # includes text and audio): subtract them, mirroring the input side.
         effective_completion_tokens = token_usage.completion_tokens
         if (
             (token_usage.audio_output_tokens or 0) > 0
@@ -752,21 +691,19 @@ async def calculate_cost(
         ):
             effective_completion_tokens -= token_usage.audio_output_tokens
 
-        # Reasoning tokens are already in completion_tokens, and a dedicated
-        # reasoning rate carves them out so they are charged once at that rate.
-        # Without a reasoning rate they keep billing at the output rate, which is
-        # what every provider that does not publish one charges. The carve-out and
-        # the charge below share one count, so a provider reporting more reasoning
-        # tokens than completion tokens can never bill a token twice: only the
-        # overlapping part is removed from the output count.
+        # Reasoning tokens are already in completion_tokens; a dedicated reasoning
+        # rate carves them out to be charged once at that rate (without one they
+        # keep billing at the output rate). The carve-out and the charge share one
+        # count, so a provider reporting more reasoning than completion tokens
+        # never bills a token twice: only the overlap is removed.
         reasoning_tokens = token_usage.reasoning_tokens or 0
         reasoning_cost = 0.0
         if reasoning_tokens > 0 and rates.reasoning_cost_per_1m is not None:
             effective_completion_tokens -= min(reasoning_tokens, effective_completion_tokens)
             reasoning_cost = (reasoning_tokens / 1_000_000) * rates.reasoning_cost_per_1m
 
-        # Image tokens are already in prompt_tokens (gpt-image).
-        # Subtract them so they are charged at the image rate only.
+        # Image tokens are already in prompt_tokens (gpt-image): subtract them so
+        # they bill once, at the image rate.
         if (
             (token_usage.image_input_tokens or 0) > 0
             and rates.image_input_cost_per_1m is not None
@@ -779,7 +716,6 @@ async def calculate_cost(
         if rates.output_cost_per_1m is not None:
             output_cost = (effective_completion_tokens / 1_000_000) * rates.output_cost_per_1m
 
-        # Cost components: cache adjustment, audio tokens, image tokens, unit pricing
         cache_cost, cache_savings_usd = _calculate_cache_cost(token_usage, rates)
         audio_cost = _calculate_audio_cost(token_usage, rates)
         image_token_cost = _calculate_image_token_cost(token_usage, rates)

@@ -1,16 +1,8 @@
-"""Attempt tracking for provider selection.
-
-This module provides the ProviderAttempt dataclass for recording
-individual provider attempts during fallback handling.
-"""
-
 from dataclasses import dataclass
 
 
 @dataclass
 class ProviderAttempt:
-    """Record of an attempt to use a provider."""
-
     provider_name: str
     provider_model_name: str | None
     priority: int

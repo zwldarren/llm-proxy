@@ -1,15 +1,12 @@
-"""Consult the judge, through the request-free core seam.
+"""Consult the judge through the request-free core seam: the only part of the
+routing layer that talks to a provider while a client is waiting.
 
-This is the only part of the routing layer that talks to a provider while a
-client is waiting. Two rules follow from that, and both are enforced by
-:func:`llm_proxy.core.internal_call.call_systemone` rather than here: the call
-runs inside its own deadline with a single attempt, and it never records a
-circuit-breaker failure (a judge that times out says nothing about the provider's
-health for real traffic).
-
-Nothing in this module raises. A judge that is unreachable, slow, or incoherent
-returns a consultation with an error and no verdict, which the decision layer
-treats exactly like an abstention.
+Both call rules are enforced by :func:`llm_proxy.core.internal_call.call_systemone`
+rather than here: the call runs inside its own deadline with a single attempt,
+and never records a circuit-breaker failure (a judge timeout says nothing about
+the provider's health for real traffic). Nothing here raises; an unreachable,
+slow or incoherent judge becomes a consultation with an error and no verdict,
+treated exactly like an abstention.
 """
 
 import logging
@@ -185,16 +182,13 @@ def judge_call_kwargs(
     *,
     judge: RoutingJudgeConfig | None = None,
 ) -> dict[str, Any]:
-    """Everything one judge call needs, read from the proxy config and the services.
+    """Everything one judge call needs, from the proxy config and services.
 
-    Assembling the call here is what keeps "where does the judge get its provider"
-    a single answer (ADR-0018). ``judge`` is the configuration the caller is about
-    to consult and defaults to the one on the config; taking it as an argument is
-    what keeps the model resolved here the same model the plan was drawn for. The
-    shared services are read defensively
-    (:meth:`RuntimeServices.http_client_or_none`): a judge call is internal and
-    optional, so in contexts where the pool is not set up yet (early startup,
-    tests) it opens its own client rather than not happen at all.
+    Keeping the assembly here makes "where does the judge get its provider" a
+    single answer (ADR-0018); passing ``judge`` explicitly resolves the same
+    model the plan was drawn for. Services are read defensively
+    (``http_client_or_none``): where the pool is not set up yet (early startup,
+    tests) the call opens its own client rather than not happen.
     """
     judge = judge if judge is not None else config.smart_routing.judge
     return {

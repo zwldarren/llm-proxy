@@ -226,6 +226,29 @@ Requires `bun` in PATH. `node_modules` is auto-installed on first start if missi
 - **Ruff**: line-length 100, excludes `**/versions/**`
 - **Type checker**: `ty` (configured in `pyproject.toml` with `include = ["src"]`)
 
+### Comments and docstrings
+
+Prose earns its place only when the code cannot say it. One line is the default;
+a second line is for a real caveat.
+
+- **Comments explain why**: an ordering constraint, a provider quirk, a
+  protocol requirement, a billing or security rule, a workaround, an ADR
+  pointer. Delete comments that narrate the next line, label a section
+  (`# ---- Public API ----`, `# Cache token fields`), or restate a name.
+- **Docstrings add semantics the signature cannot express**: a contract,
+  units, a side effect, a raise condition. Do not list parameters that the
+  type annotation already describes; no `Args:` / `Returns:` / `Attributes:`
+  blocks for typed internals.
+- **Module docstrings** are a short paragraph (about five lines) naming the
+  module's responsibility and any cross-module contract it owns. The full
+  argument and design history belong in `docs/adr/`.
+- **Keep** `# noqa`, `# type: ignore`, shebangs, ADR references, and `#:`
+  comments that add a unit, format, invariant, or provider quirk. When an ADR
+  cites a docstring as a contract, the docstring keeps a one-line version of
+  that contract.
+- Prefer deleting a restatement over rewording it. If a comment cannot name
+  the bug or constraint it prevents, it does not need to exist.
+
 ### Exception Handling
 
 - **Python 3.14 (PEP 758) allows omitting parentheses in multi-exception `except` clauses when there is no `as` binding.**

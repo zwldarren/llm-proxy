@@ -1,8 +1,4 @@
-"""Core request utilities that don't depend on the api layer.
-
-Moved from api.middleware.logging.filters and api.utils to eliminate
-reverse dependencies (core importing from api).
-"""
+"""Core request utilities that do not depend on the api layer."""
 
 import ipaddress
 import logging
@@ -25,13 +21,7 @@ MAX_XFF_HOPS = 50
 def _parse_trusted_networks(
     trusted_proxies: list[str],
 ) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
-    """Pre-parse trusted proxy network strings into ip_network objects.
-
-    Memoised on the configured value: this runs from per-request helpers
-    (:func:`get_client_ip`, :func:`peer_is_trusted_proxy`), and constructing
-    ``ip_network`` objects is not cheap (regex parse + integer arithmetic) for
-    a value that only changes when settings are reloaded.
-    """
+    """Parse trusted proxy network strings, memoised on the configured value."""
     return list(_parse_trusted_networks_cached(tuple(trusted_proxies)))
 
 
@@ -66,12 +56,8 @@ def _rightmost_untrusted_ip(
     forwarded: str,
     trusted_networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network],
 ) -> str | None:
-    """Walk the X-Forwarded-For chain from right to left.
-
-    Return the IP address of the first untrusted hop (the closest untrusted
-    client). If every hop is trusted, return the leftmost valid IP. If no hop
-    is a valid IP address, return None so the caller can fall back to the peer
-    IP.
+    """Walk the X-Forwarded-For chain right to left and return the closest
+    untrusted hop (or the leftmost valid IP when every hop is trusted).
     """
     if not forwarded:
         return None
@@ -94,12 +80,10 @@ def _rightmost_untrusted_ip(
 
 
 def _scope_state(request: Request) -> dict[str, object] | None:
-    """Return the per-request ASGI scope state dict, or None when unavailable.
+    """Return the per-request ASGI scope state dict, or ``None`` for test doubles.
 
-    Production requests always carry a mutable ``scope`` dict, so IP/trust
-    resolution computed once can be reused by every later call in the same
-    request (auth, rate limiting, audit). Test doubles may not expose
-    ``scope``; those fall back to recomputing on every call.
+    Production requests always carry a mutable scope, so resolved values are
+    reused within one request.
     """
     scope = getattr(request, "scope", None)
     if not isinstance(scope, dict):
@@ -108,14 +92,10 @@ def _scope_state(request: Request) -> dict[str, object] | None:
 
 
 def peer_is_trusted_proxy(request: Request) -> bool:
-    """Check whether the immediate TCP peer is in the configured TRUSTED_PROXIES.
+    """Whether the immediate TCP peer is in the configured ``TRUSTED_PROXIES``.
 
-    Returns False when the request has no client info or the peer IP is not a
-    member of any configured trusted-proxy network. Use this to decide whether
-    session/identity headers forwarded by a proxy may be trusted.
-
-    Memoised on the request scope: this is called several times per request
-    (context assembly, IP resolution) for a value that cannot change.
+    False when there is no client info or the peer is not a trusted proxy. Gates
+    whether identity headers forwarded by a proxy may be trusted.
     """
     state = _scope_state(request)
     if state is not None:
@@ -136,24 +116,14 @@ def peer_is_trusted_proxy(request: Request) -> bool:
 
 
 def get_client_ip(request: Request) -> str:
-    """Get the real client IP, considering proxy headers only from trusted proxies.
+    """Get the real client IP, trusting proxy headers only from trusted proxies.
 
-    By default the immediate TCP peer is checked against the private network
-    ranges (RFC 1918), loopback, and link-local — the common Docker / traefik /
-    same-host reverse-proxy topology. If the peer is one of those, X-Forwarded-For
-    is parsed right-to-left and the first untrusted hop is used as the real
-    client IP; X-Real-IP is honoured only when X-Forwarded-For is absent.
-
-    If the peer is a public address (not in the configured ``TRUSTED_PROXIES``),
-    forwarded headers are ignored and the peer IP is returned. This prevents
-    arbitrary clients from spoofing their IP for rate-limiting, lockout, and
-    audit attribution.
-
-    Set ``TRUSTED_PROXIES=`` (empty) to trust nobody and always use the peer IP
-    — useful when the service is directly exposed to the public internet.
+    The peer must be in ``TRUSTED_PROXIES`` for X-Forwarded-For (parsed
+    right to left) or X-Real-IP to be honoured. Otherwise the peer IP wins, so
+    clients cannot spoof their address for rate limiting, lockout, or audit.
+    An empty ``TRUSTED_PROXIES`` trusts nobody.
     """
-    # Memoised on the request scope: auth, rate limiting and audit each
-    # resolve the client IP, and the value is constant for the request.
+    # Memoised on the request scope: the value is constant for the request.
     state = _scope_state(request)
     if state is not None:
         cached = state.get(_CLIENT_IP_KEY)

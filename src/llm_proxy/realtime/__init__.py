@@ -1,13 +1,11 @@
 """OpenAI Realtime API support package.
 
 The Realtime API is a bidirectional WebSocket protocol (audio + text events)
-that cannot be expressed through the request/response pipeline used by the
-REST protocols. The proxy therefore acts as a transparent WebSocket relay:
+that the request/response pipeline cannot carry, so the proxy relays it:
 clients connect to ``WS /v1/realtime?model=<proxy model>``, the proxy
 authenticates them with its own API keys, resolves the model to a provider,
-opens a WebSocket to the provider's native Realtime endpoint, and pumps
-messages in both directions while observing ``response.done`` events for
-usage-based billing and logging.
+opens the provider's native Realtime endpoint, and pumps messages both ways
+while observing ``response.done`` events for billing and logging.
 """
 
 from llm_proxy.realtime.relay import RealtimeRelay, RealtimeRelayConfig

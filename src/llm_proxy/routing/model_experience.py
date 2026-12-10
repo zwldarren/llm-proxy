@@ -1,23 +1,13 @@
-"""Per-model EWMA experience + Thompson sampling support.
+"""Per-model EWMA experience with Thompson-sampling support.
 
-Process-lifetime in production (ADR-0021): the lifespan constructs one store,
-hydrates it once from the ``model_experience`` table, and installs it behind
-:class:`llm_proxy.services.RuntimeServices`. The routing read path
-(:meth:`get` / :meth:`snapshot`, consumed by the selector's
-``_experience_snapshot``) is then pure memory — zero queries per decision —
-and the EWMAs the store persists actually influence the next selection,
-which a per-request store could never do (its cache started empty every
-time, so reads always saw neutral priors while the writes accumulated
-unused rows).
-
-The store never owns a session. Persistence goes through an explicitly
-passed session (:meth:`observe_async` / :meth:`record_feedback_async`), and
-the caller commits. Concurrency model: updates to one model's entry happen
-synchronously inside that model's :class:`asyncio.Lock`, and reads are
-synchronous too, so on a single event loop a reader never sees a torn EWMA
-update. Across workers the cache is process-local — each worker hydrates at
-startup and persists its own observations (last-writer-wins upserts); EWMA
-stats are approximate by construction, so the divergence is acceptable.
+Process-lifetime (ADR-0021): the lifespan builds one store, hydrates it from
+the ``model_experience`` table and installs it behind RuntimeServices, so the
+routing read path is pure memory and the persisted EWMAs actually influence
+the next selection. The store never owns a session; persistence takes an
+explicitly passed session and the caller commits. Updates to one model's
+entry run under that model's :class:`asyncio.Lock` and reads are synchronous,
+so a reader never sees a torn EWMA; across workers the cache is process-local
+(last-writer-wins upserts), which EWMA approximation tolerates.
 """
 
 import asyncio
@@ -50,9 +40,8 @@ class CandidateExperience:
 _DEFAULT = lambda name: ModelExperience(name=name)  # noqa: E731
 _EWMA_ALPHA = 0.3
 
-# Explicit-feedback tuning (ported from UncommonRoute model_experience.py):
-# reward blends into reward_mean via EWMA; the preference delta accumulates
-# into preference_ewma and is projected to the persisted `feedback` column.
+# Explicit-feedback tuning (ported from UncommonRoute): the reward blends into
+# reward_mean via EWMA; the preference delta projects to the persisted feedback column.
 _FEEDBACK_REWARDS: frozendict[str, float] = frozendict({"ok": 0.9, "weak": 0.15, "strong": 0.35})
 _FEEDBACK_PREFERENCE_DELTAS: frozendict[str, float] = frozendict(
     {"ok": 0.14, "weak": -0.22, "strong": -0.10}
@@ -167,10 +156,10 @@ class ModelExperienceStore:
     ) -> None:
         """Record one request observation in memory, then persist it.
 
-        No ``load_from_db`` before the update — with a hydrated process-lifetime
-        store the cache *is* the authority inside this process, and re-reading
-        the row per observation would both cost a query and clobber newer
-        in-memory samples with a stale snapshot.
+        No re-read before the update: with a hydrated process-lifetime store
+        the cache is the authority inside this process, and re-reading per
+        observation would cost a query and clobber newer in-memory samples
+        with a stale snapshot.
         """
         async with self._lock(name):
             # Snapshot the current cache entry so we can revert on persist failure
@@ -195,7 +184,6 @@ class ModelExperienceStore:
         from llm_proxy.database.tables import ModelExperienceRecord  # lazy
 
         exp = self.get(name)
-        # Upsert by name.
         stmt = select_by_name(name)
         existing = await session.execute(stmt)
         row = existing.scalar_one_or_none()

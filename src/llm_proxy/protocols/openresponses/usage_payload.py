@@ -1,24 +1,11 @@
 """The one builder for the client-visible ``usage`` object.
 
-Three places put a ``Usage`` body on the wire: the streaming terminal snapshot
-(``streaming_events._build_openresponses_response``), the non-streaming
-formatter (``serializer._convert_usage``), and ``/responses/compact``. They used
-to assemble the dict independently, which is how ``cache_write_tokens`` ended up
-on the non-streaming body only: adding a counter meant remembering every copy.
+The streaming snapshot, the non-streaming formatter and ``/responses/compact`` all call
+it, so both transports carry the same counters for the same ``InternalResponse``.
 
-Both paths now call this builder, so the streaming and non-streaming bodies for
-the same ``InternalResponse`` carry the same counters by construction —
-``tests/protocols/test_openresponses_streaming_parity.py`` compares them, and
-``tests/protocols/test_openresponses_wire_contract.py`` validates the result
-against the OpenResponses schema.
-
-The shape is the OpenAI ``ResponseUsage``: five required fields, with
-``input_tokens_details`` carrying both cache counters. The OpenResponses
-``InputTokensDetails`` names only ``cached_tokens`` and does not set
-``additionalProperties: false``, so the extra key is a permitted superset. Any
-other detail a provider reports (``audio_tokens``, ``image_tokens``,
-``video_tokens``, ``text_tokens``, ...) is merged in as-is.
-"""
+The shape is the OpenAI ``ResponseUsage``, with ``input_tokens_details`` carrying both
+cache counters: the spec's ``InputTokensDetails`` names only ``cached_tokens`` and sets
+no ``additionalProperties: false``, so the extra key is a permitted superset."""
 
 from collections.abc import Mapping
 from typing import Any
@@ -38,19 +25,8 @@ def build_usage_payload(
 ) -> dict[str, Any]:
     """Build the ``usage`` object every OpenResponses body emits.
 
-    Args:
-        input_tokens: Total input tokens (cached and cache-write included).
-        output_tokens: Total output tokens.
-        total_tokens: Provider-reported total; computed when omitted.
-        cached_tokens: Input tokens served from cache.
-        cache_write_tokens: Input tokens written to the prompt cache.
-        cache_write_long_tokens: The part of those writes (`12h` writes) upstream
-            prices above a default-lifetime write; omitted when unreported.
-        reasoning_tokens: Output tokens attributed to reasoning.
-        input_details: Provider detail keys merged over the defaults
-            (``None`` values skipped).
-        output_details: Same, for the output side.
-    """
+    ``input_tokens`` includes the cache counters and ``total_tokens`` is computed when the
+    provider reported none. Provider details merge over the defaults, skipping ``None``."""
     details_in: dict[str, Any] = {
         "cached_tokens": cached_tokens,
         "cache_write_tokens": cache_write_tokens,

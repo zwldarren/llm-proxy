@@ -1,23 +1,17 @@
 """The models.dev catalog — the OpenCode team's own per-model dialect data.
 
-The OpenCode gateway's ``/v1/models`` endpoint answers with bare ids, so it
-cannot say which wire dialect a model speaks. The OpenCode team publishes
-that fact — together with pricing, context windows and modalities — in the
-models.dev catalog (``https://models.dev/api.json``), the same machine-readable
-source the OpenCode CLI configures its providers from. Each provider entry
-(``opencode``, ``opencode-go``) carries one record per model with a
-``provider.npm`` marker naming the AI SDK package that speaks the model's
-wire format — which is exactly the dialect the gateway serves the model on.
+The gateway's ``/v1/models`` answers with bare ids, so it cannot say which wire
+dialect a model speaks. The OpenCode team publishes that fact, with pricing and
+context windows, in the models.dev catalog (``https://models.dev/api.json``), the
+same source the OpenCode CLI configures its providers from: each model's
+``provider.npm`` marker names the AI SDK package, which is the dialect the gateway
+serves it on. Reading the catalog at runtime keeps the adapter maintenance-free
+(new families route without a code change); when it is unreachable the adapter
+degrades to the prefix heuristics in :mod:`...opencode.dialect`.
 
-Reading the catalog at runtime is what keeps the adapter maintenance-free:
-new model families appear there with their dialect attached and start
-routing correctly without a code change. When the catalog is unreachable the
-adapter degrades to the prefix heuristics in :mod:`...opencode.dialect`.
-
-Caching: the payload is several MB, so it is fetched with a process-wide TTL
-cache and a single-flight lock (concurrent first requests share one fetch).
-Failures are negatively cached briefly so a dead network does not turn into
-a per-request retry storm; every path degrades to heuristics instead.
+The payload is several MB, so it goes through a process-wide TTL cache behind a
+single-flight lock, and failures are negatively cached briefly so a dead network
+does not become a per-request retry storm.
 """
 
 import asyncio
@@ -32,21 +26,20 @@ from llm_proxy.providers.opencode.dialect import Dialect, dialect_from_npm
 logger = get_logger(__name__)
 
 #: Default location of the catalog. Overridable per provider via the
-#: ``opencode_catalog_url`` metadata key (air-gapped deployments point it at
-#: a mirror; an empty value disables the catalog entirely).
+#: ``opencode_catalog_url`` metadata key (a mirror, or empty to disable it).
 DEFAULT_CATALOG_URL = "https://models.dev/api.json"
 
 #: How long a successful fetch stays authoritative.
 _POSITIVE_TTL_SECONDS = 6 * 60 * 60
 #: How long a failed fetch suppresses retries.
 _NEGATIVE_TTL_SECONDS = 5 * 60
-#: Hard ceiling on the catalog fetch: a live completion must never stall
-#: behind a dead network; the fallback heuristics take over.
+#: Hard ceiling on the catalog fetch: a live completion must never stall behind
+#: a dead network; the fallback heuristics take over.
 _FETCH_TIMEOUT_SECONDS = 10.0
 
-# Process-wide cache. ``None`` until the first attempt; ``(fetched_at, tables)``
-# after a success and ``(fetched_at, None)`` after a failure (negative cache).
-# Writes happen under the single-flight lock; reads are plain attribute reads.
+# Process-wide cache: ``None`` until the first attempt, ``(fetched_at, tables)`` after
+# a success and ``(fetched_at, None)`` after a failure (negative cache). Writes happen
+# under the single-flight lock; reads are plain attribute reads.
 _cache: tuple[float, dict[str, dict[str, CatalogModel]] | None] | None = None
 _fetch_lock = asyncio.Lock()
 
@@ -102,10 +95,8 @@ def _parse_model(model_id: str, raw: Any) -> CatalogModel | None:
 def parse_catalog(data: dict[str, Any]) -> dict[str, dict[str, CatalogModel]]:
     """Parse the models.dev payload into per-entry model tables.
 
-    Only the OpenCode entries are kept; the rest of the catalog is other
-    providers' data and is dropped here rather than carried around. A payload
-    without any OpenCode entry raises — the caller treats that like any other
-    catalog failure and falls back to heuristics.
+    Only the OpenCode entries are kept. A payload without any of them raises: the
+    caller treats that like any other catalog failure and falls back to heuristics.
     """
     if not isinstance(data, dict):
         raise ValueError("models.dev payload is not a JSON object")
@@ -132,8 +123,8 @@ def parse_catalog(data: dict[str, Any]) -> dict[str, dict[str, CatalogModel]]:
 def _cached_tables() -> dict[str, dict[str, CatalogModel]] | None:
     """Return the tables when the cache is warm, else None.
 
-    A failed fetch caches an empty success-shaped result for the negative
-    window (the fetch must not be retried per request), signalled as ``{}``.
+    A failed fetch still counts as warm (``{}``) for the negative window, so it is
+    not retried per request.
     """
     if _cache is None:
         return None
@@ -151,10 +142,9 @@ async def load_catalog(
 ) -> dict[str, dict[str, CatalogModel]]:
     """Return the parsed catalog tables, fetching through ``client`` once.
 
-    ``client`` is the pooled ``AsyncSession`` the caller already holds (the
-    adapter's transport client in production, a mock in tests). Returns an
-    empty dict while the catalog is unavailable — callers degrade to the
-    prefix heuristics, never fail the request because of the catalog.
+    ``client`` is the pooled ``AsyncSession`` the caller already holds. Returns an
+    empty dict while the catalog is unavailable: callers degrade to the prefix
+    heuristics and never fail a request because of the catalog.
     """
     global _cache
     cached = _cached_tables()
@@ -174,8 +164,8 @@ async def load_catalog(
             )
             tables = parse_catalog(data)
         except Exception as exc:
-            # Unknown shape, dead network, provider outage: heuristics carry
-            # the requests until the next window.
+            # Unknown shape, dead network, provider outage: heuristics carry the
+            # requests until the next window.
             logger.warning(f"OpenCode model catalog unavailable, using fallback heuristics: {exc}")
             _cache = (time.monotonic(), None)
             return {}
@@ -186,9 +176,8 @@ async def load_catalog(
 def peek() -> dict[str, dict[str, CatalogModel]]:
     """Return the warm cache without fetching; ``{}`` when cold or failed.
 
-    The synchronous half of the resolution path (pipeline hooks that run
-    before the adapter's async entry points) reads only this — the fetch
-    itself is the async :func:`load_catalog`'s job.
+    Pipeline hooks that run before the adapter's async entry points read only this;
+    fetching is :func:`load_catalog`'s job.
     """
     return _cached_tables() or {}
 

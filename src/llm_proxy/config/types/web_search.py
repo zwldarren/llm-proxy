@@ -8,8 +8,6 @@ DEFAULT_OLLAMA_BASE_URL = "https://ollama.com"
 
 
 class SearXNGConfig(BaseModel):
-    """SearXNG search provider configuration."""
-
     url: str = Field(
         ...,
         description=(
@@ -32,8 +30,6 @@ class SearXNGConfig(BaseModel):
 
 
 class OllamaConfig(BaseModel):
-    """Ollama web search provider configuration."""
-
     api_key: str = Field(
         ..., description="Ollama API key for web search (from https://ollama.com/settings/keys)"
     )
@@ -47,22 +43,16 @@ class OllamaConfig(BaseModel):
     @field_validator("base_url")
     @classmethod
     def _default_blank_base_url(cls, value: str) -> str:
-        """Use the hosted default when the field is blank or whitespace.
-
-        The settings form binds this field directly, so clearing it stores an
-        empty string; used verbatim that builds a relative request URL
-        (``/api/web_search``) which fails before any network call.
-        """
+        """Use the hosted default when the field is blank or whitespace: the
+        settings form binds it directly, so clearing it stores an empty string,
+        which would build a relative request URL that fails."""
         return (value or "").strip() or DEFAULT_OLLAMA_BASE_URL
 
 
 class WebSearchConfig(BaseModel):
-    """Web search tool configuration.
-
-    This configuration enables the proxy to intercept web_search tool calls
-    and execute them via a search provider for providers that don't natively
-    support web search (non-Anthropic providers).
-    """
+    """Web search tool configuration: the proxy intercepts ``web_search`` tool
+    calls and executes them via a search provider for providers without native
+    web search (non-Anthropic)."""
 
     enabled: bool = Field(False, description="Enable web search tool interception")
     provider: Literal["searxng", "ollama"] = Field("searxng", description="Search provider to use")
@@ -75,7 +65,6 @@ class WebSearchConfig(BaseModel):
 
     @property
     def is_configured(self) -> bool:
-        """Check if the web search is properly configured."""
         if not self.enabled:
             return False
         if self.provider == "searxng":

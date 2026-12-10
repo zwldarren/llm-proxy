@@ -1,5 +1,3 @@
-"""Global exception handlers for FastAPI application."""
-
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -40,10 +38,8 @@ from llm_proxy.routing.types import RoutingFailureCode, RoutingInfeasibleError
 logger = get_logger(__name__)
 
 
-#: Anthropic names its 403/429 error types differently from the OpenAI
-#: envelope the routing handler selects them in. Anthropic SDKs key on the
-#: canonical spellings, so an Anthropic path gets those while the OpenAI
-#: envelope keeps ``forbidden``/``insufficient_quota``.
+#: Anthropic names its 403/429 error types differently from the OpenAI envelope the
+#: routing handler selects them in, and Anthropic SDKs key on the canonical spellings.
 _ANTHROPIC_ERROR_TYPE_ALIASES = {
     "forbidden": "permission_error",
     "insufficient_quota": "rate_limit_error",
@@ -54,9 +50,8 @@ def _error_type_for_request(request: Request, error_type: str) -> str:
     """Map the error type to the target protocol's enum.
 
     OpenResponses paths get the Responses spec enum (shared with the streaming
-    ``response.failed`` builder so HTTP error bodies and streaming error events
-    emit the same spec code); Anthropic paths get the Anthropic type names.
-    Everything else passes through.
+    ``response.failed`` builder, so HTTP bodies and stream events agree); Anthropic paths
+    get the Anthropic type names. Everything else passes through.
     """
     if is_openresponses_path(request.scope["path"]):
         return openresponses_error_code(error_type)
@@ -68,9 +63,8 @@ def _error_type_for_request(request: Request, error_type: str) -> str:
 def _is_anthropic_path(path: str) -> bool:
     """Whether a request path belongs to the Anthropic Messages protocol.
 
-    Resolves through the protocol registry, so the base_url-tolerant aliases
-    (``/messages``, ``/v1/v1/messages``) and the count_tokens sub-route get
-    the Anthropic error envelope too.
+    Resolves through the protocol registry, so the base_url-tolerant aliases (``/messages``,
+    ``/v1/v1/messages``) and the count_tokens sub-route get the Anthropic envelope too.
     """
     return protocol_name_for_path(path) == "anthropic"
 
@@ -78,9 +72,9 @@ def _is_anthropic_path(path: str) -> bool:
 def protocol_for_request(request: Request) -> ErrorProtocol:
     """Select the error protocol from the request path.
 
-    Errors on the Anthropic Messages path are formatted in the Anthropic
-    shape (``{"type": "error", "error": {...}}``) so Claude Code parses them
-    natively; everything else uses the OpenAI envelope.
+    Errors on the Anthropic Messages path are formatted in the Anthropic shape
+    (``{"type": "error", "error": {...}}``) so Claude Code parses them natively;
+    everything else uses the OpenAI envelope.
     """
     if _is_anthropic_path(request.scope["path"]):
         return "anthropic"
@@ -97,8 +91,8 @@ class HandlerMeta:
     default_status: int
 
 
-# Registry mapping exception types to their metadata
-# Order matters: more specific exceptions should come first
+# Registry mapping exception types to their metadata. Order matters: more specific
+# exceptions come first.
 EXCEPTION_HANDLER_REGISTRY: frozendict[type, HandlerMeta] = frozendict(
     {
         ProviderError: HandlerMeta(
@@ -210,10 +204,9 @@ EXCEPTION_HANDLER_REGISTRY: frozendict[type, HandlerMeta] = frozendict(
 async def recursion_error_handler(request: Request, exc: RecursionError) -> JSONResponse:
     """Handle RecursionError as a client error (400) instead of a 500.
 
-    RecursionError here almost always comes from pathological request payloads
-    (e.g. JSON nested thousands of levels deep), which any unauthenticated
-    client can send. Returning 500 both misattributes the cause and lets
-    attackers flood error logs; a 400 correctly blames the request.
+    It almost always comes from a pathological payload (JSON nested thousands of levels
+    deep), which any unauthenticated client can send. A 500 both misattributes the cause
+    and lets attackers flood error logs; a 400 correctly blames the request.
     """
     request_id = facts_for(request).request_id
     logger.warning(
@@ -242,16 +235,12 @@ async def recursion_error_handler(request: Request, exc: RecursionError) -> JSON
 async def routing_infeasible_handler(request: Request, exc: RoutingInfeasibleError) -> JSONResponse:
     """Map a routing infeasibility to the status its failure code deserves.
 
-    ``RoutingInfeasibleError`` subclasses ``RuntimeError`` (registered above as
-    a 500), so without this handler every routed refusal surfaced as
-    ``500 internal_error`` — misattributing the cause and hiding the
-    structured code the failure already carries. The codes map by blame:
-
-    - ``no_available_models`` / ``routing_constraints_unmet`` — the request
-      (images, context length) or the pool's configuration; a client error.
-    - ``allowlist_exhausted`` — the key's permission boundary; forbidden.
-    - ``budget_exceeded`` — the explicit ``max_cost`` cap; quota-shaped 429,
-      matching OpenAI's ``insufficient_quota``.
+    ``RoutingInfeasibleError`` subclasses ``RuntimeError`` (registered as a 500), so
+    without this handler every routed refusal surfaced as ``500 internal_error``. The
+    codes map by blame: ``no_available_models`` and ``routing_constraints_unmet`` are the
+    request or the pool's configuration (400), ``allowlist_exhausted`` is the key's
+    permission boundary (403), and ``budget_exceeded`` is the explicit ``max_cost`` cap
+    (429, matching OpenAI's ``insufficient_quota``).
     """
     request_id = facts_for(request).request_id
     infeasibility = exc.infeasibility
@@ -287,7 +276,6 @@ async def routing_infeasible_handler(request: Request, exc: RoutingInfeasibleErr
 
 
 async def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
-    """Handle HTTPException with unified error format."""
     request_id = facts_for(request).request_id
     log_level = logging.ERROR if exc.status_code >= 500 else logging.WARNING
 
@@ -324,8 +312,6 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
 def _create_handler(
     meta: HandlerMeta,
 ) -> Callable[[Request, Any], Awaitable[JSONResponse]]:
-    """Create a handler function from registry metadata."""
-
     async def handler(request: Request, exc: Any) -> JSONResponse:
         logger = get_logger(__name__)
 
@@ -380,11 +366,7 @@ def _create_handler(
 
 
 def register_exception_handlers(app) -> None:
-    """Register all exception handlers from registry.
-
-    Uses EXCEPTION_HANDLER_REGISTRY for the common path, with special handling
-    for HTTPException which needs custom detail-parsing logic.
-    """
+    """Register every handler in ``EXCEPTION_HANDLER_REGISTRY`` plus the special cases."""
     for exc_type, meta in EXCEPTION_HANDLER_REGISTRY.items():
         handler = _create_handler(meta)
         app.add_exception_handler(exc_type, handler)
@@ -392,13 +374,11 @@ def register_exception_handlers(app) -> None:
     # HTTPException needs special handling for dict detail parsing
     app.add_exception_handler(HTTPException, http_exception_handler)
 
-    # RecursionError must be registered explicitly: it subclasses RuntimeError
-    # (registered above as a 500), but deep-nesting payloads are client errors.
-    # Starlette resolves handlers via the exception's MRO, so the explicit
-    # registration wins over the RuntimeError entry.
+    # RecursionError subclasses RuntimeError (registered above as a 500), but deep-nesting
+    # payloads are client errors. Starlette resolves handlers via the exception's MRO, so
+    # this explicit registration wins over the RuntimeError entry.
     app.add_exception_handler(RecursionError, recursion_error_handler)
 
-    # Same MRO reasoning: RoutingInfeasibleError subclasses RuntimeError, but a
-    # routed refusal is a structured 4xx with the failure code attached, not a
-    # 500.
+    # Same MRO reasoning: RoutingInfeasibleError subclasses RuntimeError, but a routed
+    # refusal is a structured 4xx carrying the failure code, not a 500.
     app.add_exception_handler(RoutingInfeasibleError, routing_infeasible_handler)

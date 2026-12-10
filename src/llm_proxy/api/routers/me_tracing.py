@@ -1,13 +1,9 @@
 """Self-service tracing configuration for the current user.
 
-Tracing is strictly per-user: every authenticated user (admin included)
-configures their own tracing backends, stored on ``users.tracing_config``.
-A user's config applies only to their own requests — no user's tracing can
-record another user's activity. There is no system-level tracing config.
-
-These endpoints mirror the shape of the former global tracing API but read
-and write the requesting user's ``users.tracing_config`` column. They require
-only ``require_authenticated`` (any logged-in user), not the admin role.
+Tracing is strictly per-user: each user configures their own backends in
+``users.tracing_config``, and no user's tracing can record another user's
+activity. There is no system-level config, so these endpoints need only
+``require_authenticated`` rather than the admin role.
 """
 
 from fastapi import APIRouter, Depends, Request
@@ -48,7 +44,6 @@ router = APIRouter(
 
 @router.get("/", response_model=TracingGetResponse)
 async def get_my_tracing(user: UserRecord = Depends(get_current_user)) -> TracingGetResponse:
-    """Get the current user's personal tracing configuration."""
     async with get_async_session_context() as session:
         repo = UserRepository(session)
         db_config = await repo.get_tracing_config(user.id)
@@ -83,7 +78,6 @@ async def update_my_tracing(
     config_data: TracingConfigWrite,
     user: UserRecord = Depends(get_current_user),
 ) -> TracingUpdateResponse:
-    """Update the current user's personal tracing configuration."""
     try:
         async with get_async_session_context() as session:
             repo = UserRepository(session)
@@ -92,9 +86,8 @@ async def update_my_tracing(
         config_dict = build_persisted_tracing_dict(config_data, existing_config)
         config = TracingConfig.from_dict(config_dict)
 
-        # Validate provider URLs before persisting to prevent SSRF. Admins keep
-        # the permissive format-only check (they can already configure
-        # providers); every other user is restricted to non-private hosts.
+        # Validate provider URLs before persisting to prevent SSRF. Admins keep the
+        # format-only check; every other user is restricted to non-private hosts.
         await _validate_tracing_provider_urls_async(
             config.providers,
             allow_private_hosts=user.role == "admin",
@@ -106,8 +99,8 @@ async def update_my_tracing(
             await repo.set_tracing_config(user.id, config.to_dict())
             await session.commit()
 
-        # Drop this worker's cached per-user registry and signal peer workers
-        # to do the same, so the updated config takes effect everywhere.
+        # Drop this worker's cached per-user registry and signal peers to do the
+        # same, so the updated config takes effect everywhere.
         await get_user_tracing_manager().publish_invalidation(user.id)
 
         config_read = _build_config_read(config.to_dict())
@@ -139,7 +132,6 @@ async def update_my_tracing(
 async def get_my_tracing_status(
     user: UserRecord = Depends(get_current_user),
 ) -> TracingStatus:
-    """Get the current user's personal tracing status."""
     async with get_async_session_context() as session:
         repo = UserRepository(session)
         db_config = await repo.get_tracing_config(user.id)

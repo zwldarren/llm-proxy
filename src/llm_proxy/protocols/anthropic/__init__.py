@@ -1,5 +1,4 @@
-# src/llm_proxy/protocols/anthropic/__init__.py
-"""Anthropic protocol endpoint using unified format."""
+"""Anthropic Messages protocol endpoint."""
 
 from llm_proxy.protocols.anthropic.handler import anthropic_protocol
 from llm_proxy.protocols.registry import register_protocol

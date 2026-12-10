@@ -1,10 +1,8 @@
-"""Fallback handling for streaming requests.
+"""Provider fallback for the streaming path.
 
-Extracted from StreamingProcessor to consolidate all provider fallback
-logic into a single, testable class. Retry classification, role-transform
-detection, failure recording, and provider swapping are delegated to the
-shared helpers in ``llm_proxy.core.processing.stages.fallback`` so the streaming and
-non-streaming paths behave identically.
+Retry classification, role-transform detection, failure recording and provider
+swapping are delegated to ``llm_proxy.core.processing.stages.fallback`` so the
+streaming and non-streaming paths behave identically.
 """
 
 from contextlib import AsyncExitStack
@@ -38,14 +36,6 @@ logger = get_logger(__name__)
 
 
 class FallbackHandler:
-    """Handles provider fallback logic for streaming requests.
-
-    Consolidates error classification, fallback attempt recording, and
-    next-provider selection into a single service that reuses the same
-    :mod:`llm_proxy.core.processing.stages.fallback` helpers as the non-streaming
-    execution path.
-    """
-
     def __init__(
         self,
         error_handler: ErrorHandler,
@@ -75,9 +65,7 @@ class FallbackHandler:
     ) -> tuple[BaseAdapter, InternalRequest] | None:
         """Record a fallback attempt and select the next priority provider.
 
-        Used by the pre-stream error paths (context exceeded, retryable finish
-        reason, empty stream). The caller performs the adapter swap because it
-        owns the streaming exit stack for those cases.
+        The caller swaps the adapter because it owns the streaming exit stack.
         """
         decision = plan_fallback(error, context.orchestrator, current_adapter.provider_name)
         if decision.action is not FallbackAction.RETRY_NEXT_PROVIDER:
@@ -110,7 +98,6 @@ class FallbackHandler:
         raw_request_data: dict[str, Any],
         req: Request,
     ) -> tuple[BaseAdapter, InternalRequest] | None:
-        """Handle context-length-exceeded finish reason."""
         error = self._error_handler.create_context_length_error(
             current_adapter.provider_name, context_exceeded_reason
         )
@@ -134,7 +121,6 @@ class FallbackHandler:
         raw_request_data: dict[str, Any],
         req: Request,
     ) -> tuple[BaseAdapter, InternalRequest] | None:
-        """Handle retryable finish reason."""
         error = self._error_handler.create_retryable_stream_error(
             current_adapter.provider_name, retryable_stream_finish_reason
         )
@@ -157,7 +143,6 @@ class FallbackHandler:
         raw_request_data: dict[str, Any],
         req: Request,
     ) -> tuple[BaseAdapter, InternalRequest] | None:
-        """Handle empty stream."""
         error = self._error_handler.create_empty_stream_error(current_adapter.provider_name)
         return await self._next_provider_selection(
             error,
@@ -180,12 +165,10 @@ class FallbackHandler:
         event_context: EventContext | None,
         exit_stack: AsyncExitStack,
     ) -> tuple[BaseAdapter, InternalRequest] | Response | None:
-        """Handle any error during stream setup with unified fallback logic.
+        """Run the fallback decision for an error raised during stream setup.
 
-        Returns:
-            tuple: New (adapter, request) to retry the while loop.
-            Response: Terminal error response -- the caller should break.
-            None: The error is retryable but no more providers are available.
+        Returns the new ``(adapter, request)`` to retry with, a terminal error
+        response, or ``None`` when no further provider is available.
         """
         decision = plan_fallback(e, context.orchestrator, current_adapter.provider_name)
 

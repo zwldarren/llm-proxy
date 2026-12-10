@@ -1,27 +1,17 @@
-"""Build the dataset-derived routing eval corpus (open-source-103.jsonl).
+"""Build the dataset-derived routing eval corpus (open-source-103.jsonl) from
+HuggingFace datasets-server rows (cached under ``/tmp/routing-eval/raw`` by the
+``fetch`` commands in ``corpus/README.md``).
 
-Rebuilds ``src/llm_proxy/routing/eval/corpus/open-source-103.jsonl`` from
-HuggingFace datasets-server rows (cached under ``/tmp/routing-eval/raw`` by
-the ``fetch`` commands in ``corpus/README.md``). Development-only: this is a
-corpus authoring tool, not product code, so it bypasses entry-point plumbing
-and lives beside the artifact it writes. Rerunning it reproduces the committed
-corpus only while the upstream datasets do not move; any rebuild must be
-diffed against the committed file before replacing it.
+Development-only tooling beside the artifact it writes; rerunning reproduces
+the committed corpus only while the upstream datasets do not move, so any
+rebuild must be diffed against the committed file first.
 
-Tier labels follow llm_proxy.routing.judge.TIER_RUBRICS (v2 boundary reading):
-- SIMPLE: answerable in one step from model knowledge or user-supplied text.
-- MEDIUM: routine, bounded-scope work (code-from-spec, mechanical chains).
-- COMPLEX: work whose plan is genuinely open (stratified GSM8K 4+ step problems
-  are authored complex per the pre-clarification "multi-step reasoning"
-  reading; see corpus/README.md for what the judge did with them).
+Tier labels follow ``TIER_RUBRICS`` (v2): SIMPLE one step, MEDIUM routine
+bounded work, COMPLEX an open plan (GSM8K 4+ step problems are authored
+complex per the pre-clarification reading; see ``corpus/README.md``).
 
-Dataset provenance (HuggingFace datasets-server API):
-- google/simpleqa-verified (eval) — factual lookups
-- openai/gsm8k (test) — multi-step word problems
-- openai/openai_humaneval (test) — code-from-spec
-- google/boolq (train) — passage-grounded yes/no
-- stanfordnlp/coqa (train) — conversational QA follow-ups
-- NousResearch/hermes-function-calling-v1 — tool tasks
+Sources: google/simpleqa-verified, openai/gsm8k, openai/openai_humaneval,
+google/boolq, stanfordnlp/coqa, NousResearch/hermes-function-calling-v1.
 """
 
 import collections
@@ -70,7 +60,7 @@ def story_of(coqa_row: dict[str, Any]) -> list[dict[str, Any]]:
 
 cases: list[dict[str, Any]] = []
 
-# ── SIMPLE: SimpleQA verified single-step lookups → subset "short" ──
+# SIMPLE: SimpleQA verified single-step lookups → subset "short".
 taken = 0
 for record in rows("simpleqa_a") + rows("simpleqa_b"):
     if not record.get("multi_step") and not record.get("requires_reasoning"):
@@ -90,7 +80,7 @@ for record in rows("simpleqa_a") + rows("simpleqa_b"):
     if taken >= 22:
         break
 
-# ── boundary: SimpleQA with multi_step/reasoning flag ──
+# boundary: SimpleQA with multi_step/reasoning flag.
 taken = 0
 for record in rows("simpleqa_a") + rows("simpleqa_b"):
     if record.get("multi_step") or record.get("requires_reasoning"):
@@ -110,7 +100,7 @@ for record in rows("simpleqa_a") + rows("simpleqa_b"):
     if taken >= 8:
         break
 
-# ── GSM8K stratified by number of reasoning steps ──
+# GSM8K stratified by number of reasoning steps.
 taken = {"1": 0, "mid": 0, "hard": 0}
 for record in rows("gsm8k_a") + rows("gsm8k_b"):
     steps = gsm_steps(record["answer"])
@@ -155,7 +145,7 @@ for record in rows("gsm8k_a") + rows("gsm8k_b"):
             }
         )
 
-# ── MEDIUM: HumanEval code-from-spec → subset "short" (bounded routine coding) ──
+# MEDIUM: HumanEval code-from-spec → subset "short" (bounded routine coding).
 taken = 0
 for record in rows("humaneval_a") + rows("humaneval_b"):
     prompt = record["prompt"].strip()
@@ -177,7 +167,7 @@ for record in rows("humaneval_a") + rows("humaneval_b"):
     if taken >= 20:
         break
 
-# ── boundary: HumanEval variant → self-validated invariants ──
+# boundary: HumanEval variant → self-validated invariants.
 # taken counts appended cases, not seen rows — see the per-file-ignores note.
 taken = 0
 for record in rows("humaneval_b"):
@@ -203,7 +193,7 @@ for record in rows("humaneval_b"):
     if taken >= 5:
         break
 
-# ── SIMPLE, subset "long": BoolQ passage-grounded yes/no ──
+# SIMPLE, subset "long": BoolQ passage-grounded yes/no.
 taken = 0
 for record in rows("boolq_a"):
     passage = record["passage"]
@@ -229,7 +219,7 @@ for record in rows("boolq_a"):
     if taken >= 10:
         break
 
-# ── SIMPLE, subset "followup": CoQA conversational follow-up over context ──
+# SIMPLE, subset "followup": CoQA conversational follow-up over context.
 taken = 0
 for record in rows("coqa_a"):
     history = story_of(record)
@@ -250,7 +240,7 @@ for record in rows("coqa_a"):
     if taken >= 8:
         break
 
-# ── MEDIUM, subset "tool-context": Hermes real tool tasks in the rig's loop shape ──
+# MEDIUM, subset "tool-context": Hermes real tool tasks in the rig's loop shape.
 taken = 0
 for record in rows("hermes_a"):
     conversations = record.get("conversations") or []

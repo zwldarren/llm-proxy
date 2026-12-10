@@ -1,7 +1,5 @@
-"""Shared content parsing and formatting mixin for Anthropic format.
-
-Used by both AnthropicProtocolSerializer and AnthropicProviderSerializer
-to avoid duplicating content block conversion logic.
+"""Shared content parsing and formatting for the Anthropic wire format, used by
+both ``AnthropicProtocolSerializer`` and ``AnthropicProviderSerializer``.
 """
 
 import base64
@@ -65,17 +63,15 @@ if TYPE_CHECKING:
     from llm_proxy.serialization.context import BuildContext
 
 
-#: ``signature_origin`` values whose payload must not be sent to Anthropic as a
-#: ``thinking.signature`` — Anthropic rejects a value it did not issue. Unset
-#: origin means the payload is an Anthropic signature bridged by the proxy (or
-#: genuinely Anthropic).
+#: ``signature_origin`` values that must not be sent as a ``thinking.signature``:
+#: Anthropic rejects a value it did not issue. Unset means Anthropic's own (or a
+#: proxy-bridged Anthropic signature).
 _FOREIGN_SIGNATURE_ORIGINS = ("gemini", "openai")
 
 
-# Server-side tool result blocks that share the {tool_use_id, content}
-# shape (plus ``caller`` on the web_search/web_fetch pair). Kept lossless
-# on parse so multi-turn histories with web_search / web_fetch / code
-# execution results survive the internal round-trip.
+# Server-side tool result blocks sharing the {tool_use_id, content} shape (plus
+# ``caller`` on the web_search/web_fetch pair), kept lossless on parse so such
+# histories survive the round-trip.
 _SERVER_TOOL_RESULT_BLOCK_TYPES: frozendict[str, type] = frozendict(
     {
         "web_search_tool_result": WebSearchToolResultBlock,
@@ -93,10 +89,8 @@ _ANTHROPIC_IMAGE_MEDIA_TYPES: frozenset[str] = frozenset(
     {"image/jpeg", "image/png", "image/gif", "image/webp"}
 )
 
-#: Common non-canonical spellings of the media types Anthropic accepts.
-#: OpenAI-compatible clients occasionally emit ``image/jpg`` (or the old
-#: ``image/pjpeg``) instead of ``image/jpeg``; resolving the alias here keeps an
-#: otherwise-valid image from being rejected upstream.
+#: Non-canonical spellings clients emit (``image/jpg``, the old ``image/pjpeg``);
+#: resolving them here keeps an otherwise-valid image from being rejected.
 _ANTHROPIC_IMAGE_MEDIA_TYPE_ALIASES: frozendict[str, str] = frozendict(
     {
         "image/jpg": "image/jpeg",
@@ -114,10 +108,9 @@ def _normalize_image_media_type(media_type: str | None) -> str | None:
     return _ANTHROPIC_IMAGE_MEDIA_TYPE_ALIASES.get(normalized, normalized)
 
 
-#: Filename extension -> media type. Anthropic Messages has no ``file`` block,
-#: so a Responses ``input_file`` that carries only a URL/file_id + filename is
-#: classified here to pick between ``image`` and ``document`` and, for inline
-#: data, between base64-PDF and plain text.
+#: Filename extension -> media type. Messages has no ``file`` block, so an
+#: ``input_file`` carrying only a URL/file_id + filename is classified here to
+#: pick ``image`` vs ``document`` and base64-PDF vs plain text.
 _FILE_EXTENSION_MEDIA_TYPES: frozendict[str, str] = frozendict(
     {
         ".pdf": "application/pdf",
@@ -150,8 +143,6 @@ _FILE_EXTENSION_MEDIA_TYPES: frozendict[str, str] = frozendict(
 
 
 class AnthropicContentMixin:
-    """Shared content parsing and formatting for Anthropic format."""
-
     provider_name: str = "anthropic"
 
     @staticmethod
@@ -166,7 +157,6 @@ class AnthropicContentMixin:
         )
 
     def parse_content_blocks(self, content: Any) -> list[ContentBlock]:
-        """Parse Anthropic content format to ContentBlock list."""
         from llm_proxy.models import (
             DocumentBlock,
             DocumentSource,
@@ -220,9 +210,8 @@ class AnthropicContentMixin:
                         blocks.append(block)
                         continue
 
-                    # ``video`` is not an Anthropic block (MiniMax's
-                    # Anthropic-compatible Messages endpoint declares one);
-                    # parsing it into a VideoBlock keeps the video alive when
+                    # ``video`` is not an Anthropic block (MiniMax's compatible
+                    # endpoint declares one); parsing it keeps the video alive when
                     # the request is translated to a chat wire.
                     block = parse_video_block_anthropic(part)
                     if block:
@@ -387,9 +376,8 @@ class AnthropicContentMixin:
                         continue
 
                     if part_type == "web_search_result":
-                        # Official Anthropic field is ``encrypted_content``;
-                        # ``encoded_content`` is the proxy's legacy internal
-                        # spelling, accepted for back-compat.
+                        # The official field is ``encrypted_content``;
+                        # ``encoded_content`` is the legacy internal spelling.
                         blocks.append(
                             WebSearchResultContentBlock(
                                 url=part.get("url", ""),
@@ -413,24 +401,19 @@ class AnthropicContentMixin:
                         )
                         continue
 
-                    # Unknown block: raw passthrough instead of silent drop, so
-                    # novel/future server-side blocks (browser_state, new tool
-                    # results, ...) survive an internal round-trip. Anthropic
-                    # formatting replays them verbatim; other providers degrade
-                    # them via the unsupported-block policy.
+                    # Unknown blocks pass through raw so future server-side blocks
+                    # survive the round-trip: Anthropic replays them verbatim, other
+                    # providers degrade them via the unsupported-block policy.
                     blocks.append(RawBlock(provider_type=f"anthropic:{part_type}", data=part))
             return blocks
 
         return [TextBlock(text=str(content))]
 
     def _parse_server_tool_result_block(self, part: dict[str, Any], part_type: str):
-        """Parse a server-side tool result block (web_search, web_fetch, code exec, ...).
+        """Parse a server-side tool result block (web_search, web_fetch, code exec...).
 
-        ``is_error`` is kept internally only (round-trip fidelity); it is not
-        part of any official block shape and is never re-emitted. ``caller``
-        exists on web_search/web_fetch results only; the code-execution
-        families' results carry just ``{content, tool_use_id}`` (plus
-        ``cache_control``).
+        ``is_error`` is internal only and never re-emitted; ``caller`` exists on
+        web_search/web_fetch results alone.
         """
         result_content = part.get("content", "")
         if isinstance(result_content, list):
@@ -455,7 +438,6 @@ class AnthropicContentMixin:
         blocks: list[ContentBlock],
         context: BuildContext | None = None,
     ) -> Any:
-        """Format ContentBlock list to Anthropic content format."""
         result: list[dict[str, Any]] = []
         for block in blocks:
             formatted = self._format_content_block(block, context=context)
@@ -466,7 +448,6 @@ class AnthropicContentMixin:
     def _format_content_block(
         self, block: ContentBlock, context: BuildContext | None
     ) -> dict[str, Any] | None:
-        """Format a single ContentBlock to Anthropic wire format, or None to skip."""
         if isinstance(block, TextBlock):
             return self._format_text_block(block)
         if isinstance(block, ToolUseBlock):
@@ -480,10 +461,8 @@ class AnthropicContentMixin:
         if isinstance(block, RedactedThinkingBlock):
             return self._format_redacted_thinking_block(block)
         if isinstance(block, RefusalBlock):
-            # Anthropic has no ``refusal`` content block (refusal is a
-            # ``stop_reason``/``stop_details``). Sending the block shape the
-            # OpenAI/Responses dialects use is rejected upstream, so the
-            # refusal text is carried as a plain text block instead.
+            # No ``refusal`` content block exists here (refusal is a
+            # ``stop_reason``/``stop_details``), so the text rides a text block.
             return self._format_refusal_block(block)
         if isinstance(block, ImageBlock):
             return self._format_image_block(block, context=context)
@@ -492,11 +471,9 @@ class AnthropicContentMixin:
         if isinstance(block, AudioBlock):
             return self._format_audio_block(block)
         if isinstance(block, VideoBlock):
-            # The Anthropic ``video`` block exists only on MiniMax's
-            # Anthropic-compatible wire. A dialect that declares video
-            # support gets the block; every other Anthropic upstream falls
-            # back to the unsupported-block policy (drop/degrade) instead of
-            # receiving a block it would reject with HTTP 400.
+            # The ``video`` block exists only on MiniMax's compatible wire: a
+            # dialect declaring video support gets it, every other upstream falls
+            # back to the unsupported-block policy instead of a 400.
             if self._supports_video_block(context):
                 return self._format_video_block(block)
             return self._format_unsupported_block(block, context=context)
@@ -537,7 +514,6 @@ class AnthropicContentMixin:
         return self._format_unsupported_block(block, context=context)
 
     def _format_text_block(self, block: TextBlock) -> dict[str, Any]:
-        """Format a TextBlock to Anthropic wire format."""
         text_block: dict[str, Any] = {"type": "text", "text": block.text}
         if block.citations:
             text_block["citations"] = self._format_citations(block.citations)
@@ -548,7 +524,6 @@ class AnthropicContentMixin:
     def _format_tool_use_block(
         self, block: ToolUseBlock, context: BuildContext | None
     ) -> dict[str, Any]:
-        """Format a ToolUseBlock to Anthropic wire format."""
         tool_block: dict[str, Any] = {
             "type": "tool_use",
             "id": block.id,
@@ -568,7 +543,6 @@ class AnthropicContentMixin:
     def _format_server_tool_use_block(
         self, block: ServerToolUseBlock, context: BuildContext | None
     ) -> dict[str, Any]:
-        """Format a ServerToolUseBlock to Anthropic wire format."""
         server_tool_block: dict[str, Any] = {
             "type": "server_tool_use",
             "id": block.id,
@@ -584,17 +558,15 @@ class AnthropicContentMixin:
     def _format_custom_tool_use_block(
         self, block: CustomToolUseBlock, context: BuildContext | None
     ) -> dict[str, Any]:
-        """Format a CustomToolUseBlock to Anthropic wire format."""
         tool_input: dict[str, Any] = {}
         try:
             parsed = orjson.loads(block.input)
             if isinstance(parsed, dict):
                 tool_input = parsed
         except orjson.JSONDecodeError, TypeError:
-            # Raw freeform input (e.g. Codex ``exec`` JavaScript source)
-            # is wrapped under the same ``input`` key the bridged
-            # function-tool schema declares, so the model sees a
-            # consistent format in history and echoes it back.
+            # Raw freeform input (e.g. Codex ``exec`` JavaScript) wraps under the
+            # same ``input`` key the bridged schema declares, so history and the
+            # echo stay consistent.
             tool_input = {"input": block.input}
         custom_tool_block: dict[str, Any] = {
             "type": "tool_use",
@@ -607,31 +579,18 @@ class AnthropicContentMixin:
         return custom_tool_block
 
     def _format_thinking_block(self, block: ThinkingBlock) -> dict[str, Any] | None:
-        """Format a ThinkingBlock, or None when it carries nothing at all.
+        """Format a ThinkingBlock, or ``None`` when it carries nothing at all.
 
-        An empty ``thinking`` that still has a signature (or the
-        OpenResponses-bridged ``encrypted_content``) is kept: the signature is
-        the integrity payload Anthropic verifies on replay, so dropping the
-        block breaks interleaved-thinking continuations.
-
-        A signature known to come from another provider (``signature_origin``)
-        is not presented as an Anthropic signature — Anthropic would reject
-        the mismatched value.
-
-        Known ambiguity: ``encrypted_content`` is overloaded. It carries an
-        Anthropic signature when a Responses client echoes a reasoning item the
-        proxy bridged (``signature_origin`` unset, so it is replayed), but it
-        also carries a genuine OpenAI encrypted reasoning blob (marked
-        ``signature_origin="openai"`` when parsed from an upstream, so it is
-        not). A blob that reached a client and came back carries no origin and
-        is still replayed as a signature; the wire has no field to disambiguate
-        it (tracked in docs/api/tools.md).
+        An empty ``thinking`` with a signature is kept, since the signature is what
+        Anthropic verifies on replay; foreign signatures are not presented as
+        Anthropic's. Known ambiguity: ``encrypted_content`` carries both a bridged
+        Anthropic signature and a genuine OpenAI blob, and a round-tripped blob
+        loses the marker that tells them apart (see docs/api/tools.md).
         """
         signature = block.signature or block.encrypted_content
         if block.signature_origin in _FOREIGN_SIGNATURE_ORIGINS:
-            # A Gemini thought signature or a genuine OpenAI encrypted-reasoning
-            # blob bridged through history must not be sent to Anthropic as
-            # ``thinking.signature`` — Anthropic rejects the mismatched value.
+            # A Gemini or genuine OpenAI payload must not arrive as an Anthropic
+            # ``thinking.signature``, which Anthropic rejects.
             signature = None
         if not block.thinking and not signature:
             return None
@@ -646,24 +605,21 @@ class AnthropicContentMixin:
         return thinking_block
 
     def _format_redacted_thinking_block(self, block: RedactedThinkingBlock) -> dict[str, Any]:
-        """Format a RedactedThinkingBlock to Anthropic wire format."""
         return {
             "type": "redacted_thinking",
             "data": block.data,
         }
 
     def _format_refusal_block(self, block: RefusalBlock) -> dict[str, Any]:
-        """Format a RefusalBlock as a text block (Anthropic has no refusal block)."""
+        """Format a RefusalBlock as a text block: Anthropic has no refusal block."""
         return {"type": "text", "text": block.refusal}
 
     @staticmethod
     def _format_file_source(
         source: ImageSource | AudioSource | DocumentSource,
     ) -> dict[str, Any] | None:
-        """Map a base64/url/file_id source to Anthropic wire format.
-
-        Returns None for source types callers handle specially (e.g. document
-        ``text``/``content`` sources, or audio ``file_id`` degradation).
+        """Map a base64/url/file_id source to the wire format, or ``None`` for
+        source types callers handle specially (document ``text``/``content``).
         """
         if source.type == "base64":
             return {
@@ -680,13 +636,11 @@ class AnthropicContentMixin:
     def _format_image_block(
         self, block: ImageBlock, context: BuildContext | None = None
     ) -> dict[str, Any] | None:
-        """Format an ImageBlock onto an Anthropic ``image`` block.
+        """Format an ImageBlock onto an ``image`` block.
 
-        Returns None (or a text placeholder, per ``unsupported_block_policy``)
-        when the payload cannot be represented: an unsupported base64 media
-        type (Anthropic accepts only jpeg/png/gif/webp), an empty URL/file_id,
-        or an unknown source type. Forwarding those as-is makes the upstream
-        reject the whole request with ``invalid_request_error``.
+        An unrepresentable payload (unsupported media type, empty URL/file_id,
+        unknown source) follows ``unsupported_block_policy``: forwarding it makes
+        the upstream reject the whole request.
         """
         source = block.source
         source_dict: dict[str, Any]
@@ -718,10 +672,9 @@ class AnthropicContentMixin:
     ) -> dict[str, Any] | None:
         """Apply ``unsupported_block_policy`` to an unrepresentable payload.
 
-        Distinct from ``_format_unsupported_block``: that one keys off the
-        block *type* via ``supported_content_blocks``, but an ``ImageBlock`` is
-        a supported type whose payload may still be unrepresentable (e.g. an
-        SVG or an empty URL). This applies the policy to that payload case.
+        Unlike ``_format_unsupported_block``, which keys off the block *type*, this
+        handles a supported type whose payload cannot be represented (an SVG, an
+        empty URL).
         """
         policy = context.unsupported_block_policy if context else "drop"
         if policy == "error":
@@ -740,7 +693,7 @@ class AnthropicContentMixin:
         return None
 
     def _format_document_block(self, block: DocumentBlock) -> dict[str, Any] | None:
-        """Format a DocumentBlock, or None for unsupported source types."""
+        """Format a DocumentBlock, or ``None`` for unsupported source types."""
         source = block.source
         source_dict = self._format_file_source(source)
         if source_dict is not None:
@@ -779,11 +732,8 @@ class AnthropicContentMixin:
     def _format_audio_block(self, block: AudioBlock) -> dict[str, Any]:
         """Degrade an AudioBlock to a text placeholder.
 
-        Anthropic Messages has no audio content block, so ``{"type": "audio"}``
-        is rejected upstream with ``invalid_request_error``. Audio is therefore
-        never forwarded as-is: the ``file_id`` source names the id the model
-        cannot receive, and base64/URL sources degrade to a media-type
-        placeholder so the block is not silently lost.
+        Messages has no audio block, so ``{"type": "audio"}`` is rejected: a
+        ``file_id`` source is named and base64/URL sources degrade by media type.
         """
         if block.source.type == "file_id":
             return {
@@ -793,27 +743,20 @@ class AnthropicContentMixin:
         return {"type": "text", "text": degrade_block_to_text(block)}
 
     def _supports_video_block(self, context: BuildContext | None) -> bool:
-        """Whether the target wire carries an Anthropic ``video`` block.
-
-        Declared by the dialect through ``supported_content_blocks`` — the
-        Anthropic-compatible MiniMax wire is the only one that has it.
+        """Whether the target wire carries a ``video`` block, as the dialect
+        declares through ``supported_content_blocks`` (MiniMax only).
         """
         if context is None:
             return False
         return VideoBlock in context.supported_content_blocks
 
     def _format_video_block(self, block: VideoBlock) -> dict[str, Any]:
-        """Format a VideoBlock to the Anthropic ``video`` content block.
+        """Format a VideoBlock to the ``video`` content block.
 
-        Anthropic itself has no video block, but MiniMax's Anthropic-compatible
-        Messages endpoint does: ``{"type": "video", "source": {...}}`` with a
-        ``url`` or ``base64`` source. The source-level knobs MiniMax declares
-        (``fps``, ``max_long_side_pixel``) ride in ``VideoBlock.extra`` and are
-        replayed verbatim.
-
-        A ``file_id`` source names an id no Anthropic-compatible upstream can
-        resolve, so it degrades to a text placeholder instead of being sent as
-        an unreadable source.
+        MiniMax's compatible endpoint declares ``{"type": "video", "source":
+        {...}}`` with a ``url`` or ``base64`` source, and the source-level knobs
+        (``fps``, ``max_long_side_pixel``) replay from ``VideoBlock.extra``. A
+        ``file_id`` source resolves nowhere, so it degrades to text.
         """
         source = block.source
         if source.type == "url":
@@ -868,13 +811,11 @@ class AnthropicContentMixin:
         }
 
     def _file_block_to_media_block(self, block: FileBlock) -> dict[str, Any] | None:
-        """Map a Responses ``input_file`` onto a valid Anthropic block.
+        """Map a Responses ``input_file`` onto a valid block.
 
-        Anthropic carries files as ``document`` blocks (base64 PDF, plain text,
-        URL or ``file_id``) or, when the payload is an image, as ``image``
-        blocks. Returns None for payloads Anthropic cannot represent (media
-        types other than PDF/text/images, e.g. ``.docx``/``.xlsx``), so the
-        caller can apply ``unsupported_block_policy``.
+        Files become ``document`` blocks (base64 PDF, plain text, URL or
+        ``file_id``) or ``image`` blocks. ``None`` marks a payload Anthropic
+        cannot represent (``.docx``/``.xlsx``), for the caller's policy.
         """
         filename = block.filename
         if block.file_data:
@@ -933,12 +874,10 @@ class AnthropicContentMixin:
     def _format_file_block(
         self, block: FileBlock, context: BuildContext | None = None
     ) -> dict[str, Any] | None:
-        """Format a FileBlock to Anthropic wire format.
+        """Format a FileBlock onto the ``document``/``image`` block that carries it.
 
-        Anthropic Messages has no ``file`` content block, so the file is mapped
-        onto the ``document``/``image`` block that carries it. Files that cannot
-        be represented follow ``unsupported_block_policy`` (drop/degrade/error)
-        rather than being sent as a block the API rejects.
+        Messages has no ``file`` block; an unrepresentable file follows
+        ``unsupported_block_policy`` (drop/degrade/error).
         """
         formatted = self._file_block_to_media_block(block)
         if formatted is None:
@@ -950,7 +889,6 @@ class AnthropicContentMixin:
     def _format_search_result_block(
         self, block: SearchResultBlock, context: BuildContext | None
     ) -> dict[str, Any]:
-        """Format a SearchResultBlock to Anthropic wire format."""
         search_block: dict[str, Any] = {"type": "search_result"}
         if block.source:
             search_block["source"] = block.source
@@ -969,7 +907,6 @@ class AnthropicContentMixin:
         return search_block
 
     def _format_container_upload_block(self, block: ContainerUploadBlock) -> dict[str, Any]:
-        """Format a ContainerUploadBlock to Anthropic wire format."""
         container_block: dict[str, Any] = {"type": "container_upload"}
         if block.file_id:
             container_block["file_id"] = block.file_id
@@ -984,11 +921,8 @@ class AnthropicContentMixin:
         return container_block
 
     def _format_tool_reference_block(self, block: ToolReferenceBlock) -> dict[str, Any]:
-        """Format a ToolReferenceBlock to Anthropic wire format.
-
-        Official ``tool_reference`` blocks carry only ``tool_name`` (plus
-        ``cache_control``); ``tool_id``/``tool_type`` are not part of the
-        schema and are never emitted.
+        """Format a ToolReferenceBlock: only ``tool_name`` and ``cache_control``
+        are part of the schema, never ``tool_id``/``tool_type``.
         """
         ref_block: dict[str, Any] = {"type": "tool_reference"}
         if block.tool_name:
@@ -1000,7 +934,6 @@ class AnthropicContentMixin:
     def _format_mid_conv_system_block(
         self, block: MidConversationSystemBlock, context: BuildContext | None
     ) -> dict[str, Any]:
-        """Format a MidConversationSystemBlock to Anthropic wire format."""
         sys_block: dict[str, Any] = {
             "type": "mid_conv_system",
             "content": self.format_content_blocks(block.content, context=context),
@@ -1010,7 +943,6 @@ class AnthropicContentMixin:
         return sys_block
 
     def _format_web_search_result_block(self, block: WebSearchResultContentBlock) -> dict[str, Any]:
-        """Format a WebSearchResultContentBlock to Anthropic wire format."""
         ws_block: dict[str, Any] = {
             "type": "web_search_result",
             "url": block.url,
@@ -1024,7 +956,6 @@ class AnthropicContentMixin:
     def _format_tool_result(
         self, block: ToolResultBlock, context: BuildContext | None
     ) -> dict[str, Any]:
-        """Format a plain ToolResultBlock to Anthropic wire format."""
         content = block.content
         if isinstance(content, list):
             content = self.format_content_blocks(content, context=context)
@@ -1042,7 +973,7 @@ class AnthropicContentMixin:
         return tr_block
 
     def _format_raw_block(self, block: RawBlock) -> dict[str, Any]:
-        """Format a RawBlock: passthrough for Anthropic blocks, text placeholder otherwise."""
+        """Pass an Anthropic RawBlock through; anything foreign becomes text."""
         if block.provider_type.startswith("anthropic:"):
             return block.data
         # Degrade foreign RawBlock to text placeholder
@@ -1063,9 +994,8 @@ class AnthropicContentMixin:
 
     def _finalize_content_blocks(self, result: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Strip empty text blocks and guarantee a non-empty result."""
-        # Strip empty text blocks when there are other meaningful blocks.
-        # This prevents round-trip noise from OpenAI-style null content
-        # being converted into an empty Anthropic text block.
+        # Only when other blocks exist: OpenAI-style null content would otherwise
+        # become an empty text block.
         if len(result) > 1:
             result = [
                 r
@@ -1107,7 +1037,6 @@ class AnthropicContentMixin:
         return formatted
 
     def _format_cache_control(self, cache_control) -> dict[str, Any]:
-        """Format CacheControl to Anthropic wire format."""
         cc: dict[str, Any] = {"type": cache_control.type}
         if cache_control.ttl is not None:
             cc["ttl"] = cache_control.ttl
@@ -1149,10 +1078,9 @@ class AnthropicContentMixin:
         return result
 
     def _map_finish_reason(self, finish_reason: str) -> str:
-        """Map an internal finish reason to an official Anthropic stop_reason.
+        """Map an internal finish reason to an official ``stop_reason``.
 
-        Unknown upstream values (OpenRouter ``eos``, legacy OpenAI
-        ``function_call``, internal ``error``) must not reach Anthropic clients
-        as an illegal enum member; they collapse to ``end_turn``.
+        Unknown upstream values (OpenRouter ``eos``, ``function_call``, ``error``)
+        collapse to ``end_turn`` rather than reach clients as an illegal member.
         """
         return to_anthropic_stop_reason(finish_reason)

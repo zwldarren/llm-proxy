@@ -9,26 +9,17 @@ from llm_proxy.models.params import GenerationParams
 from llm_proxy.models.tools import ToolDefinition
 from llm_proxy.models.types import Usage
 
-#: The document keys this proxy models; everything else a document object carries
-#: rides ``RerankDocument.extra`` so an upstream that documents a new key still
-#: receives it.
+#: The document keys this proxy models. Everything else a document object
+#: carries rides ``RerankDocument.extra`` and reaches the upstream intact.
 _DOCUMENT_FIELDS: frozenset[str] = frozenset({"text", "image"})
 
 
 @dataclass
 class RerankDocument:
-    """A structured rerank document.
+    """A structured rerank document (text, image, or both).
 
-    Multimodal rerankers (e.g. Cohere Rerank 4 over OpenRouter) accept a
-    document as text, image, or both instead of a plain string.
-
-    Attributes:
-        text: The document text.
-        image: A remote URL or base64 data URI for the document image.
-        extra: Any other key the client sent on the document object. OpenRouter's
-            document schema sets no ``additionalProperties: false``, so a key
-            this proxy does not model is carried through instead of rejected or
-            dropped (the upstream that documents it decides what it means).
+    ``extra`` carries keys this proxy does not model, so the upstream that
+    documents them still receives them.
     """
 
     text: str | None = None
@@ -66,14 +57,9 @@ class RerankDocument:
 class RerankResult:
     """A single ranked document.
 
-    Attributes:
-        index: Index of the document in the request's ``documents`` list.
-        relevance_score: Relevance of the document to the query, higher is better.
-        document: The document echoed back by the upstream, when it returns one.
-        relevant_spans: The spans of the document that drove its score, when the
-            upstream reports them (Cohere Rerank 5+ with ``relevant_spans``
-            enabled). Passed through verbatim: they are the upstream's own
-            ``{start, end, score}`` objects and the client asked for them.
+    ``relevant_spans`` is passed through verbatim (Cohere Rerank 5+): they are
+    the upstream's own ``{start, end, score}`` objects and the client asked for
+    them.
     """
 
     index: int
@@ -84,25 +70,8 @@ class RerankResult:
 
 @dataclass
 class InternalRerankRequest:
-    """Unified rerank request.
-
-    This is the protocol-agnostic request format for rerank operations. The
-    wire shape is Cohere's ``/v1/rerank`` (also served by OpenRouter, Jina and
-    vLLM/SGLang ``/rerank``).
-
-    Attributes:
-        request_type: The type of request - always "rerank".
-        model: The rerank model to use (e.g. "cohere/rerank-v3.5").
-        query: The search query to rank the documents against.
-        documents: The candidate documents: plain strings, or structured
-            ``RerankDocument`` objects carrying text and/or an image.
-        top_n: Number of most relevant documents to return.
-        return_documents: Whether the response should echo each document.
-        user: A unique identifier representing the end-user.
-        request_id: Optional request identifier for tracking.
-        extra: Additional provider-specific parameters (OpenRouter's
-            ``provider`` routing block, ``session_id``, ``trace``).
-    """
+    """Protocol-agnostic rerank request; the wire shape is Cohere's ``/v1/rerank``
+    (also served by OpenRouter, Jina and vLLM/SGLang)."""
 
     request_type: str = field(default="rerank", init=False)
     model: str
@@ -122,18 +91,6 @@ class InternalRerankRequest:
 
 @dataclass
 class InternalRerankResponse:
-    """Unified rerank response.
-
-    Attributes:
-        model: The model used for reranking.
-        results: The ranked documents, most relevant first.
-        id: Upstream response id, when the provider reports one (OpenRouter).
-        provider: The provider that served the request, when reported.
-        usage: Token usage, when the provider reports it.
-        request_id: Optional request identifier for correlation.
-        provider_info: Provider-reported metadata (raw usage echo, cost).
-    """
-
     model: str
     results: list[RerankResult]
     id: str | None = None

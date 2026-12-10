@@ -3,11 +3,11 @@
 The handler owns only what the request lifecycle requires: parsing the operator's
 settings into a tracer provider, and being told when a request starts, streams and
 ends. Everything that reads facts or talks to the SDK lives in
-``llm_proxy.observability.sinks.otlp.OtlpExporter`` (ADR-0044).
+``observability/sinks/otlp.py`` (ADR-0044).
 
-The same handler is the base of the LangSmith backend: LangSmith accepts OTLP
-over HTTP, so its provider fixes the transport and supplies its own credentials
-instead of growing a second export path.
+The same handler is the base of the LangSmith backend: LangSmith accepts OTLP over
+HTTP, so its provider fixes the transport and supplies its own credentials instead
+of growing a second export path.
 """
 
 from typing import TYPE_CHECKING, Any, cast
@@ -37,9 +37,8 @@ _PROTOCOLS: frozenset[str] = frozenset({"http", "grpc"})
 class OtlpTracingHandler(ExporterBackedHandler):
     """Tracing handler that exports one span per request over OTLP.
 
-    Works with any OpenTelemetry collector (Tempo, Jaeger, Phoenix, Grafana, …)
-    over HTTP/protobuf or gRPC. Self-hosted collectors are supported by pointing
-    ``endpoint`` at them.
+    Works with any OpenTelemetry collector (Tempo, Jaeger, Phoenix, Grafana, …) over
+    HTTP/protobuf or gRPC; point ``endpoint`` at a self-hosted collector.
     """
 
     provider_name = "otel"
@@ -115,8 +114,6 @@ class OtlpTracingHandler(ExporterBackedHandler):
     #: Which attribute vocabulary to emit (see ``OtlpBackend``).
     backend: OtlpBackend = "otel"
 
-    # -- settings shared with the LangSmith backend -----------------------
-
     @staticmethod
     def parse_timeout(settings: dict[str, Any]) -> float | None:
         timeout = settings.get("timeout")
@@ -141,9 +138,9 @@ class OtlpTracingHandler(ExporterBackedHandler):
     def parse_insecure(settings: dict[str, Any]) -> bool | None:
         """Whether gRPC should skip TLS; ``None`` lets the endpoint scheme decide.
 
-        The SDK infers TLS from an ``http://`` endpoint only while this is unset,
-        so an absent setting must stay ``None`` rather than becoming ``False``
-        (ADR-0048: the scheme is what lets gRPC infer TLS).
+        The SDK infers TLS from an ``http://`` endpoint only while this is unset, so
+        an absent setting must stay ``None`` rather than becoming ``False``
+        (ADR-0048).
         """
         value = settings.get("insecure")
         if value is None or value == "":
@@ -174,8 +171,6 @@ class OtlpTracingHandler(ExporterBackedHandler):
             raise ValueError("protocol must be one of: http, grpc")
         return cast("OtlpProtocol", protocol)
 
-    # -- config -----------------------------------------------------------
-
     @classmethod
     def validate_config(cls, settings: dict[str, Any]) -> bool:
         endpoint = settings.get("endpoint")
@@ -198,11 +193,6 @@ class OtlpTracingHandler(ExporterBackedHandler):
         settings: dict[str, Any],
         config_manager: DatabaseConfigManager | None = None,
     ) -> OtlpTracingHandler:
-        """Create an OTLP handler from configuration.
-
-        Raises:
-            ValueError: If ``endpoint`` is missing or a setting is invalid
-        """
         endpoint = settings.get("endpoint")
         if not isinstance(endpoint, str) or not endpoint:
             raise ValueError("OTLP handler requires a non-empty string 'endpoint' in settings")

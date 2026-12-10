@@ -1,5 +1,3 @@
-"""Repository for external OIDC identities."""
-
 from datetime import UTC, datetime
 
 from sqlalchemy import delete, select
@@ -50,9 +48,8 @@ class OAuthIdentityRepository(BaseRepository):
             await self.session.flush()
         except IntegrityError as exc:
             # Two concurrent flows for the same provider subject raced (a double
-            # completed login, two open tabs). The caller maps this to an
-            # "already linked" answer; the transaction itself must not continue,
-            # so the failure is re-raised rather than swallowed.
+            # completed login, two open tabs); the caller maps this to an
+            # "already linked" answer and the transaction must not continue.
             raise ValueError(
                 "This provider account is already linked to a console account"
             ) from exc

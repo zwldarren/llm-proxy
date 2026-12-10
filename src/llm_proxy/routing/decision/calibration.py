@@ -1,13 +1,9 @@
 """Platt/temperature scaling for ensemble confidence calibration.
 
-Ports the upstream UncommonRoute calibrator (pure stdlib, no dependencies).
 The vendored temperature (``assets/calibration_params.json``) is applied to
-the ensemble's raw confidence so downstream thresholds (direct/conservative,
-LOW-tier escalation) operate on calibrated probabilities.
-
-``fit_platt_from_evals`` has no production caller yet; it is kept for future
-online re-fitting once the explicit feedback loop has accumulated enough
-calibration samples, and is covered by unit tests.
+the ensemble's raw confidence so downstream thresholds operate on calibrated
+probabilities. ``fit_platt_from_evals`` has no production caller yet; it is
+kept for future online re-fitting and is covered by unit tests.
 """
 
 import json
@@ -35,11 +31,8 @@ class PlattCalibrator:
 
 
 def load_calibration_temperature() -> float:
-    """Load the vendored Platt temperature; fall back to 1.0 on any failure.
-
-    Degrades gracefully (identity calibration) instead of crashing, matching
-    the asset-degradation policy used elsewhere in the routing package.
-    """
+    """Load the vendored Platt temperature; degrade gracefully to 1.0 (identity
+    calibration) on any failure, per the routing package's asset policy."""
     try:
         path = asset_path("calibration_params.json")
         return float(json.loads(path.read_text())["temperature"])

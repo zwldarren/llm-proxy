@@ -28,16 +28,12 @@ def quality_rank(value: ServedQuality | str | None) -> int:
 
 
 def target_served_quality(mode: RoutingMode, tier: Tier) -> ServedQuality:
-    """Return the desired served quality for a (mode, tier) pair.
+    """Desired served quality for a (mode, tier) pair.
 
-    Mode shifts the quality target relative to the tier baseline:
-      FAST  → target one step below the tier baseline (prefer cheaper models)
-      AUTO  → use the tier baseline
-      BEST  → target one step above the tier baseline (prefer stronger models)
-
-    The shift is clamped so it never goes below ECONOMY or above PREMIUM.
+    Tier baseline (SIMPLE→economy, MEDIUM→balanced, COMPLEX→premium); FAST
+    shifts one step down, BEST one step up, AUTO keeps the baseline. Clamped
+    to ECONOMY/PREMIUM.
     """
-    # Tier baseline: SIMPLE→economy, MEDIUM→balanced, COMPLEX→premium
     baseline: ServedQuality
     if tier is Tier.SIMPLE:
         baseline = ServedQuality.ECONOMY
@@ -51,7 +47,6 @@ def target_served_quality(mode: RoutingMode, tier: Tier) -> ServedQuality:
         rank = max(0, rank - 1)
     elif mode is RoutingMode.BEST:
         rank = min(2, rank + 1)
-    # AUTO: rank unchanged
 
     return (ServedQuality.ECONOMY, ServedQuality.BALANCED, ServedQuality.PREMIUM)[rank]
 

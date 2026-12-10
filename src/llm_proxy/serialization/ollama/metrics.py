@@ -1,10 +1,8 @@
-"""Ollama native duration metric extraction.
+"""Ollama native duration metrics (nanoseconds) for observability.
 
-Ollama reports timings in nanoseconds alongside responses. Both the
-non-streaming response parser and the streaming chunk converter surface these
-in provider_info / usage so observability can access them. They are not billable
-facts, so they stay out of the usage intake seam (ADR-0025): the token counters
-are the seam's ``ollama`` dialect (``serialization/usage/adapters.py``).
+The response parser and the streaming converter both surface them in
+``provider_info``. They are not billable facts, so they stay out of the usage
+intake seam (ADR-0025), which handles the ``ollama`` token counters.
 """
 
 from typing import Any
@@ -19,10 +17,7 @@ _OLLAMA_DURATION_KEYS = (
 
 
 def extract_ollama_metrics(payload: dict[str, Any]) -> dict[str, Any]:
-    """Extract Ollama native duration metrics from a response/chunk payload.
-
-    Returns an empty dict when none of the known duration keys are present.
-    """
+    """Extract Ollama native duration metrics, empty when none are present."""
     metrics = {
         key: payload.get(key) for key in _OLLAMA_DURATION_KEYS if payload.get(key) is not None
     }

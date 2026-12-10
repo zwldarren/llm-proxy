@@ -1,5 +1,3 @@
-"""Provider configuration API endpoints."""
-
 import asyncio
 from typing import Any
 
@@ -57,7 +55,6 @@ def _extract_oauth_status(provider: Any) -> ProviderOAuthStatusRead | None:
 
 
 def provider_record_to_read(provider) -> ProviderRead:
-    """Convert a ProviderRecord to ProviderRead schema."""
     remaining, extracted = _extract_metadata_fields(
         provider.provider_metadata,
         ["parameter_overrides", "endpoint_base_urls", "native_web_search", "app_attribution"],
@@ -94,7 +91,7 @@ def provider_record_to_read(provider) -> ProviderRead:
 
 
 def _validate_provider_urls(data: dict[str, Any]) -> None:
-    """Validate provider base_url, endpoint_base_urls, and icon_url for SSRF."""
+    """SSRF-check ``base_url``, ``endpoint_base_urls`` and ``icon_url``."""
     base_url = data.get("base_url")
     if base_url:
         validate_server_url(base_url, label="provider base_url")
@@ -114,11 +111,7 @@ def _validate_provider_urls(data: dict[str, Any]) -> None:
 
 
 async def _validate_provider_urls_async(data: dict[str, Any]) -> None:
-    """Async wrapper that runs SSRF validation in a thread.
-
-    DNS resolution is blocking, so offload it to avoid stalling the event loop
-    during infrequent admin configuration changes.
-    """
+    """Run the SSRF checks in a thread; DNS resolution blocks."""
     await asyncio.to_thread(_validate_provider_urls, data)
 
 
@@ -127,7 +120,6 @@ async def list_providers(
     request: Request,
     session: AsyncSession = get_async_session_dep,
 ) -> list[ProviderRead]:
-    """List all providers."""
     repo = get_config_repository(session)
     providers = await repo.get_all_providers()
     return [provider_record_to_read(p) for p in providers]
@@ -137,15 +129,10 @@ async def list_providers(
 async def list_provider_types_endpoint(
     request: Request,
 ) -> list[ProviderTypeRead]:
-    """List available provider types with branding metadata.
-
-    Derived from the adapter registry (not from configured providers), so the
-    admin UI can render the create/edit type selector and the list filter
-    without a per-provider frontend list: adding a provider adapter is a
-    backend-only change.
+    """List provider types from the adapter registry, with branding metadata.
 
     Registered before the ``/{name:path}`` catch-all so the literal
-    ``provider-types`` path is not swallowed as a provider name.
+    ``provider-types`` path is not read as a provider name.
     """
     return [ProviderTypeRead.model_validate(info) for info in list_provider_types()]
 
@@ -156,7 +143,6 @@ async def get_provider(
     session: AsyncSession = get_async_session_dep,
     name: str = Path(...),
 ) -> ProviderDetails:
-    """Get a specific provider."""
     repo = get_config_repository(session)
     provider = await repo.get_provider_with_models(name)
     if not provider:
@@ -167,9 +153,8 @@ async def get_provider(
     read = provider_record_to_read(provider)
     return ProviderDetails(
         **read.model_dump(),
-        # model_dump() omits the excluded api_key field; pass it through so
-        # the masked_api_key computed field stays populated (it is never
-        # serialized).
+        # model_dump() drops the excluded api_key; pass it so masked_api_key
+        # stays populated (it is never serialized).
         api_key=read.api_key,
         models=models_data,
     )
@@ -181,7 +166,6 @@ async def create_provider(
     request: Request,
     session: AsyncSession = get_async_session_dep,
 ) -> ProviderRead:
-    """Create a new provider."""
     data = provider_data.model_dump()
     await _validate_provider_urls_async(data)
 
@@ -218,9 +202,8 @@ async def reveal_provider_api_key(
 ) -> ProviderKeyReveal:
     """Reveal a provider's plaintext API key.
 
-    The plaintext key is only ever returned by this explicit endpoint —
-    list/detail/update responses carry ``masked_api_key`` instead. Every
-    reveal is recorded in the audit log (``event_type=DATA_ACCESS``).
+    The only endpoint returning plaintext; list/detail/update responses carry
+    ``masked_api_key``. Every reveal is audited (``event_type=DATA_ACCESS``).
     """
     repo = get_config_repository(session)
     provider = await repo.get_provider(name)
@@ -244,7 +227,6 @@ async def update_provider(
     session: AsyncSession = get_async_session_dep,
     name: str = Path(...),
 ) -> ProviderRead:
-    """Update a provider."""
     data = provider_data.model_dump(exclude_unset=True)
     await _validate_provider_urls_async(data)
 
@@ -256,9 +238,8 @@ async def update_provider(
     await commit_and_reload(session, request)
     get_oauth_token_manager().invalidate(name)
 
-    # update_provider returns the record with the key still encrypted; re-read
-    # it so the response carries a meaningful masked key (the plaintext never
-    # leaves the server).
+    # The update path leaves the key encrypted; re-read so the response
+    # carries a meaningful masked key (plaintext never leaves the server).
     provider = await repo.get_provider(name)
     return provider_record_to_read(provider)
 
@@ -269,7 +250,6 @@ async def delete_provider(
     session: AsyncSession = get_async_session_dep,
     name: str = Path(...),
 ) -> dict[str, str]:
-    """Delete a provider."""
     repo = get_config_repository(session)
     success = await repo.delete_provider(name)
     if not success:

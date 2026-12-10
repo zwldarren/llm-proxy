@@ -1,11 +1,10 @@
 """Aggregate Responses API SSE streams into a single JSON response body.
 
-Some upstreams (notably Codex OAuth gateways, and gateways with SSE-related
-bugs) answer a non-streaming ``stream: false`` request with an SSE body —
-sometimes even with a JSON Content-Type, so header-based detection misses it.
-When ``response.json()`` fails, the caller can sniff the body and, if it looks
-like SSE, aggregate the stream here into the response object the client should
-have received.
+Some upstreams (notably Codex OAuth gateways) answer a non-streaming
+``stream: false`` request with an SSE body, sometimes with a JSON Content-Type,
+so header-based detection misses it. When ``response.json()`` fails, the caller
+sniffs the body and, if it looks like SSE, aggregates it here into the response
+object the client should have received.
 """
 
 import re
@@ -31,19 +30,17 @@ def aggregate_sse_to_response_object(text: str) -> dict[str, Any]:
     """Aggregate a Responses SSE stream into a single response JSON object.
 
     Takes the terminal ``response.completed`` / ``response.incomplete`` event's
-    ``response`` as the base object. When the stream carried
-    ``response.output_item.done`` events, their items replace the base object's
-    ``output`` (some upstreams only include partial output in the terminal
-    event; the per-item terminal events are canonical). Raises ProviderError
-    on ``response.failed`` or when no terminal event is present.
+    ``response`` as the base object; ``response.output_item.done`` items replace
+    its ``output`` (some upstreams only put partial output in the terminal
+    event). Raises ProviderError on ``response.failed`` or a stream without a
+    terminal event.
     """
     output_items: list[Any] = []
     final_response: dict[str, Any] | None = None
 
-    # SSE blocks are separated by a blank line; tolerate both LF and CRLF
-    # framing. The event type is read from the data payload's ``type`` field,
-    # falling back to the ``event:`` line (mirrors the adapter's streaming
-    # parser; some upstreams omit ``type``).
+    # SSE blocks are separated by a blank line; tolerate LF and CRLF framing.
+    # The event type comes from the data payload's ``type``, falling back to the
+    # ``event:`` line (some upstreams omit ``type``).
     for block in re.split(r"\r?\n\r?\n", text):
         event_line: str | None = None
         data_lines: list[str] = []
@@ -96,9 +93,8 @@ def aggregate_sse_to_response_object(text: str) -> dict[str, Any]:
 def parse_json_or_sse(response: Any) -> Any:
     """Parse a non-streaming upstream response body, with an SSE fallback.
 
-    First tries ``response.json()``. On a JSON decode failure, sniffs the raw
-    body for SSE framing and aggregates it into a response object; re-raises
-    the original decode error when the body does not look like SSE.
+    Tries ``response.json()`` first; on a decode failure, aggregates the body as
+    SSE when it looks like one, and re-raises the decode error otherwise.
     """
     try:
         return response.json()

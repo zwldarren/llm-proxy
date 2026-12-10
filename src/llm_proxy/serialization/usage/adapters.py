@@ -1,23 +1,16 @@
 """One adapter per provider wire shape.
 
-The dialect is a wire *shape*, not a provider: one dialect serves many
-providers (chat-completions covers OpenAI, OpenRouter, Ollama, vLLM, SGLang,
-…), and the native-passthrough tier has no provider serializer in play at all.
-An adapter owns two things:
-
-- **its envelope** — where the usage block sits in the payload. Anthropic
-  nests it under ``message`` on ``message_start`` and at the top level on
-  ``message_delta``; Responses stream events nest it under ``response``;
-  Realtime nests it two deep in a ``response.done`` event;
-- **its aliases** — which dialect key expresses a canonical fact, folded at
-  parse time so the record holds one field per fact (ADR-0006);
-- **the turn-level facts it needs** — a fact the wire states *beside* the usage
-  block, which a later chunk may not repeat. The caller that saw the whole turn
-  passes it in ``turn`` (gemini's ``search_grounded``); a fact the payload states
-  itself wins, and a dialect that needs none ignores the argument.
-
-Extraction only: nothing here emits a client-facing shape, and nothing here
-estimates. See ADR-0025.
+The dialect is a wire *shape*, not a provider: one dialect serves many providers
+(chat-completions covers OpenAI, OpenRouter, Ollama, vLLM, SGLang, ...), and the
+native-passthrough tier has no provider serializer at all. An adapter owns its
+envelope (where the usage block sits: Anthropic nests under ``message`` on
+``message_start`` and flat on ``message_delta``, Responses stream events under
+``response``, Realtime two deep in ``response.done``), its aliases (which dialect
+key expresses a canonical fact, folded at parse time so the record holds one
+field per fact, ADR-0006), and the turn-level facts it needs (a fact the wire
+states beside the usage block, passed in ``turn``; a payload's own statement
+wins). Extraction only: nothing here emits a client-facing shape, and nothing
+here estimates. See ADR-0025.
 """
 
 from collections.abc import Callable, Mapping
@@ -44,9 +37,7 @@ type UsageDialect = Literal[
 __all__ = ["UsageDialect", "parse_usage"]
 
 
-# ---------------------------------------------------------------------------
-# Tolerant readers — wire payloads carry whatever the provider felt like
-# ---------------------------------------------------------------------------
+# Tolerant readers: wire payloads carry whatever the provider felt like.
 
 
 def _as_dict(value: Any) -> dict[str, Any] | None:
@@ -69,15 +60,12 @@ def _positive_int(value: Any) -> int | None:
 def _count(value: Any) -> int | None:
     """A count, tolerating the whole *floats* a double-typed counter produces.
 
-    Cohere declares its ``ApiMeta`` counters as doubles
-    (``tokens.input_tokens``, ``billed_units.search_units``), so a JSON body may
-    carry ``192.0`` where every other dialect sends ``192``; without this a
-    Cohere turn's whole usage record would be dropped. A fractional number is
-    not a token count.
-
-    The provider-side echo of the same block reads it with
-    ``serialization.providers.field_utils.as_count``; this is the usage-intake
-    copy, kept beside ``_int`` so this module needs no provider-layer import.
+    Cohere declares its ``ApiMeta`` counters as doubles (``tokens.input_tokens``,
+    ``billed_units.search_units``), so a body may carry ``192.0``; without this a
+    Cohere turn's whole usage record would drop. A fractional number is not a
+    token count. The provider-side echo of the same block reads it with
+    ``serialization.providers.field_utils.as_count``; this is the intake copy,
+    kept beside ``_int`` so no provider-layer import is needed.
     """
     count = _int(value)
     if count is not None:
@@ -97,9 +85,8 @@ def _positive_float(value: Any) -> float | None:
 def _duration(value: Any) -> float | None:
     """A wire-reported duration in seconds; a bool is not a duration.
 
-    The sibling reader of the same fact in the audio dialect (``_parse_audio``)
-    checks the type before trusting ``seconds``; this keeps the realtime dialect
-    from handing a string or a dict to billing's duration arithmetic.
+    The audio dialect (``_parse_audio``) type-checks the same fact; this keeps
+    realtime from handing a string or a dict to billing's duration arithmetic.
     """
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
@@ -134,10 +121,8 @@ def _long_cache_writes(raw: Any) -> int | None:
 
     OpenAI reports ``input_tokens_details.cache_write_tokens_details`` as
     ``{ttl_30m_tokens, ttl_12h_tokens}``, non-overlapping, summing to
-    ``cache_write_tokens``. Only the 12-hour side is priced apart from the rest
-    of the write, so only it is kept — the short side needs no field to be read
-    as "the remaining writes". A block without the 12-hour count states no
-    split at all (the pre-lifetime shape), hence ``None`` rather than zero.
+    ``cache_write_tokens``. Only the 12-hour side is priced apart, so only it is
+    kept; a block without it states no split at all (``None`` rather than zero).
     """
     block = _as_dict(raw)
     if block is None:
@@ -165,12 +150,10 @@ def _lift_cache_facts(
     """Fold the OpenAI-dialect cache aliases into the canonical flat fields.
 
     Returns ``(cache_read, cache_write, prompt_details)``. The flat field wins
-    and the nested copy is cleared, because the same tokens in both fields are
-    priced twice downstream. Client emission already tolerates the flat-only
-    form: the OpenAI protocol formatter falls back to
-    ``usage.cache_read_input_tokens`` and OpenResponses takes the max of the
-    two (``protocols/openai/formatting.py``,
-    ``protocols/openresponses/serializer.py``).
+    and the nested copy clears, because the same tokens in both fields would be
+    priced twice downstream. Client emission tolerates the flat-only form (the
+    OpenAI formatter falls back to ``usage.cache_read_input_tokens``;
+    OpenResponses takes the max of the two).
     """
     cache_read = _int(usage.get("cache_read_input_tokens"))
     if cache_read is None:
@@ -187,9 +170,9 @@ def _lift_cache_facts(
 
     prompt_details = _normalize_long_cache_writes(prompt_details, cache_write)
 
-    # A block whose only facts were the lifted ones says nothing: an all-``None``
-    # details object is not ``None`` to a caller testing truthiness, so leaving
-    # it behind would hand downstream code an empty nested block to emit.
+    # A block whose only facts were the lifted ones says nothing: an all-None
+    # details object is not None to a truthiness test, so dropping it avoids
+    # handing downstream code an empty nested block to emit.
     if prompt_details is not None and all(value is None for value in vars(prompt_details).values()):
         prompt_details = None
 
@@ -202,16 +185,11 @@ def _normalize_long_cache_writes(
 ) -> PromptTokensDetails | None:
     """Normalize the long-lifetime part of a cache write against its total.
 
-    The long-lifetime part is NOT a flat fact of its own: it is a subset of
-    ``cache_creation_input_tokens`` priced at a different rate, which is what the
-    nested details block is for. Keeping it there leaves the flat cache-write
-    total as one number while clients still read the upstream's own
-    ``prompt_tokens_details.cache_write_tokens_details`` split.
-
-    A long count without a write total is self-contradicting wire data; it is
-    dropped rather than priced against a write the record does not have, and a
-    count larger than the write it splits is clamped to it so a bill can never
-    charge more long-lived tokens than were written at all.
+    The long count is a subset of ``cache_creation_input_tokens`` priced at a
+    different rate, so it belongs in the nested details block, not as a flat
+    fact. A long count without a write total is self-contradicting wire data and
+    drops; one larger than the write it splits is clamped, so a bill never
+    charges more long-lived tokens than were written at all.
     """
     if prompt_details is None or prompt_details.cache_write_long_tokens is None:
         return prompt_details
@@ -230,16 +208,11 @@ def _lift_reasoning(
 ) -> tuple[int | None, CompletionTokensDetails | None]:
     """Fold the thinking aliases into the canonical flat ``reasoning_tokens``.
 
-    Thinking tokens are one fact, and the canonical record keeps it flat
-    (CONTEXT.md -> Canonical usage record). Dialects express it nested (OpenAI's
-    and the Responses API's ``completion_tokens_details.reasoning_tokens``) or
-    top-level (SGLang), so both are read and the alias is cleared — the same
-    treatment the cache facts get, for the same reason: an alias left in place is
-    a second expression of one fact that a reader may pick up twice.
-
-    Returns ``(reasoning, completion_details)``: the details block keeps the
-    details that have no canonical field of their own, and is dropped when nothing
-    is left.
+    Thinking tokens are one fact kept flat (CONTEXT.md -> Canonical usage record);
+    dialects express it nested (OpenAI/Responses ``completion_tokens_details``)
+    or top-level (SGLang), so both are read and the alias cleared, like the cache
+    facts: an alias left in place is a second expression a reader may pick up
+    twice. Returns ``(reasoning, completion_details)``.
     """
     nested = completion_details.reasoning_tokens if completion_details is not None else None
     reasoning = _int(nested)
@@ -276,9 +249,7 @@ def _count_items(payload: dict[str, Any], item_type: str) -> int:
     return count
 
 
-# ---------------------------------------------------------------------------
-# Chat Completions
-# ---------------------------------------------------------------------------
+# Chat Completions.
 
 
 def _parse_chat(payload: Mapping[str, Any], turn: Mapping[str, Any] | None = None) -> Usage | None:
@@ -308,9 +279,7 @@ def _parse_chat(payload: Mapping[str, Any], turn: Mapping[str, Any] | None = Non
     )
 
 
-# ---------------------------------------------------------------------------
-# Anthropic Messages
-# ---------------------------------------------------------------------------
+# Anthropic Messages.
 
 
 def _anthropic_usage_block(payload: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -351,9 +320,7 @@ def _parse_anthropic(
     )
 
 
-# ---------------------------------------------------------------------------
-# OpenAI Responses
-# ---------------------------------------------------------------------------
+# OpenAI Responses.
 
 
 def _responses_usage_block(payload: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -420,9 +387,7 @@ def _count_responses_events(payload: Mapping[str, Any]) -> int:
     return 1 if item is not None and item.get("type") == "web_search_call" else 0
 
 
-# ---------------------------------------------------------------------------
-# Realtime
-# ---------------------------------------------------------------------------
+# Realtime.
 
 
 def _realtime_usage_block(payload: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -467,19 +432,16 @@ def _parse_realtime(
     )
 
 
-# ---------------------------------------------------------------------------
-# Ollama
-# ---------------------------------------------------------------------------
+# Ollama.
 
 
 def _ollama_counts(payload: Mapping[str, Any]) -> tuple[int, int] | None:
     """Ollama's ``(input, output)`` counts.
 
-    Ollama reports ``prompt_eval_count`` and ``eval_count`` on the terminal
-    response or chunk, and a reported ``0`` is a real value (the prompt was
-    served from cache, or no output was generated), so the guard must not treat
-    it as "missing". Either counter may be absent while the other is present;
-    ``None`` means neither was there, and the caller builds no record at all.
+    ``prompt_eval_count``/``eval_count`` on the terminal response or chunk; a
+    reported ``0`` is real (cache-served prompt, no output), not "missing".
+    Either counter may be absent while the other is present; ``None`` means
+    neither was there and the caller builds no record at all.
     """
     input_tokens = _int(payload.get("prompt_eval_count"))
     output_tokens = _int(payload.get("eval_count"))
@@ -491,13 +453,10 @@ def _ollama_counts(payload: Mapping[str, Any]) -> tuple[int, int] | None:
 def _ollama_cached_tokens(payload: Mapping[str, Any], input_tokens: int) -> int | None:
     """``prompt_eval_cached_count`` — how much of the prompt the cache served.
 
-    A *subset* of ``prompt_eval_count``, which Ollama keeps as the logical input
-    total — the same contract as the canonical record, whose ``input_tokens``
-    includes its cache counters — so the value is clamped into
-    ``[0, input_tokens]``: a provider breaking that invariant yields a sane count
-    instead of a negative or oversized one. The field is a nullable pointer
-    upstream and only exists on newer servers, so absent means ``None``
-    ("reported nothing"), which is not the same as a reported zero.
+    A subset of ``prompt_eval_count`` (Ollama keeps the logical input total, the
+    canonical invariant), so the value clamps into ``[0, input_tokens]`` rather
+    than yielding a negative or oversized count. The field is a nullable pointer
+    that only newer servers send: absent means None, not a reported zero.
     """
     cached = _int(payload.get("prompt_eval_cached_count"))
     if cached is None:
@@ -522,9 +481,7 @@ def _parse_ollama(
     )
 
 
-# ---------------------------------------------------------------------------
-# Audio (transcription / translation)
-# ---------------------------------------------------------------------------
+# Audio (transcription / translation).
 
 
 def _audio_prompt_details(usage: Mapping[str, Any]) -> PromptTokensDetails | None:
@@ -532,8 +489,7 @@ def _audio_prompt_details(usage: Mapping[str, Any]) -> PromptTokensDetails | Non
 
     ``gpt-4o-transcribe`` reports ``input_token_details``; a chat-shaped audio
     wire reports ``prompt_tokens_details``. A block with no audio/cache/text
-    fact is ``None`` rather than an all-``None`` object, matching the rest of the
-    seam.
+    fact is None rather than an all-None object.
     """
     raw = _as_dict(usage.get("input_token_details")) or _as_dict(usage.get("prompt_tokens_details"))
     details = _prompt_details(raw)
@@ -550,15 +506,15 @@ def _audio_completion_details(usage: Mapping[str, Any]) -> CompletionTokensDetai
 
 
 def _parse_audio(payload: Mapping[str, Any], turn: Mapping[str, Any] | None = None) -> Usage | None:
-    """The audio endpoints' usage block: token-based or duration-based.
+    """The audio endpoints' usage: token-based or duration-based.
 
-    The block sits under ``usage`` on the response body and on every streaming
-    ``transcript.text.done`` event. A token-based block (gpt-4o-transcribe)
-    reports ``input_tokens``/``output_tokens`` with the audio/text split nested;
-    a duration-based one (whisper) reports ``{"type": "duration", "seconds":
-    N}``. OpenRouter reports a bare ``{"seconds": N, "cost": ...}`` with no
-    type discriminator — reading that as token usage would bill a per-second
-    endpoint from token estimation.
+    The block sits under ``usage`` on the response body and every streaming
+    ``transcript.text.done`` event. Token-based (gpt-4o-transcribe) reports
+    ``input_tokens``/``output_tokens`` with the audio/text split nested;
+    duration-based (whisper) reports ``{"type": "duration", "seconds": N}``.
+    OpenRouter sends a bare ``{"seconds": N, "cost": ...}`` with no type
+    discriminator: reading that as token usage would price a per-second endpoint
+    from token estimation.
     """
     usage = _as_dict(payload.get("usage"))
     if not usage:
@@ -572,8 +528,7 @@ def _parse_audio(payload: Mapping[str, Any], turn: Mapping[str, Any] | None = No
             audio_duration_seconds=seconds,
             prompt_tokens_details=_audio_prompt_details(usage),
             # OpenRouter's bare ``{"seconds": N, "cost": ...}`` reports what it
-            # charged; a duration the proxy can price is not a reason to discard
-            # a cost the wire stated (cost.py prefers the reported one).
+            # charged; pricing a duration is no reason to discard a stated cost.
             provider_reported_cost=_provider_reported_cost(usage),
         )
 
@@ -587,18 +542,15 @@ def _parse_audio(payload: Mapping[str, Any], turn: Mapping[str, Any] | None = No
     )
 
 
-# ---------------------------------------------------------------------------
-# Cohere
-# ---------------------------------------------------------------------------
+# Cohere.
 
 
 def _cohere_usage_block(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     """Cohere's usage block, wherever this endpoint keeps it.
 
-    The chat body states it at ``usage``, the terminal ``message-end`` stream
-    event nests it under ``delta``, and the embed/rerank responses carry the same
-    ``ApiMeta`` shape under ``meta`` (docs.cohere.com/reference/chat, /embed,
-    /rerank) — one wire shape, three positions.
+    The chat body at ``usage``, the terminal ``message-end`` event under
+    ``delta``, embed/rerank as ``ApiMeta`` under ``meta``: one wire shape,
+    three positions.
     """
     delta = payload.get("delta")
     candidates = [payload.get("usage"), payload.get("meta")]
@@ -616,12 +568,11 @@ def _parse_cohere(
 ) -> Usage | None:
     """Cohere's ``ApiMeta``: ``tokens`` counters plus a billed-units mirror.
 
-    ``tokens.input_tokens`` / ``output_tokens`` are the counts the model used and
+    ``tokens.input_tokens``/``output_tokens`` are the counts the model used and
     the ones a per-token price applies to; ``billed_units`` mirrors them after
-    cache hits and is only a fallback for a block that states nothing else.
-    ``cached_tokens`` is documented as prompt tokens that hit the inference
-    cache, i.e. a subset of the prompt count — the canonical invariant — so it
-    lands in the flat cache field alone, clamped for a provider that breaks it.
+    cache hits and is only a fallback. ``cached_tokens`` is a subset of the
+    prompt count (the canonical invariant), so it lands in the flat cache field
+    alone, clamped for a provider that breaks it.
     """
     usage = _cohere_usage_block(payload)
     if usage is None:
@@ -650,9 +601,7 @@ def _parse_cohere(
     )
 
 
-# ---------------------------------------------------------------------------
-# Shared /rerank usage block
-# ---------------------------------------------------------------------------
+# Shared /rerank usage block.
 
 
 def _parse_rerank(
@@ -660,16 +609,12 @@ def _parse_rerank(
 ) -> Usage | None:
     """The shared ``/rerank`` usage block: ``{total_tokens, search_units?, cost?}``.
 
-    OpenRouter's ``/api/v1/rerank`` states it at ``usage``; Cohere's v2 answers the
-    same facts inside ``ApiMeta`` and is read by its own dialect. A reranker scores
-    a query against a fixed document list and generates nothing, so the whole count
-    is a prompt-side count: a per-token price applies to ``input_tokens`` and
-    ``output_tokens`` stays zero.
-
-    ``search_units`` — the billed query units Cohere also reports — is not a token
-    fact and has no canonical field; the client-facing echo renders it from the
-    wire. The ``cost`` *is* a record fact (``provider_reported_cost``), so billing
-    prefers it over the proxy's own estimate without a provider-info extra.
+    OpenRouter states it at ``usage``; Cohere v2 answers the same facts inside
+    ``ApiMeta`` and is read by its own dialect. A reranker generates nothing, so
+    the whole count is prompt-side: a per-token price applies to
+    ``input_tokens`` and ``output_tokens`` stays zero. ``search_units`` is not a
+    token fact and has no canonical field (the client-facing echo renders it from
+    the wire); ``cost`` is a record fact, so billing prefers it over estimate.
     """
     block = _as_dict(payload.get("usage"))
     if block is None:
@@ -684,21 +629,16 @@ def _parse_rerank(
     )
 
 
-# ---------------------------------------------------------------------------
-# Gemini generateContent
-# ---------------------------------------------------------------------------
+# Gemini generateContent.
 
 
 def _gemini_search_queries(payload: Mapping[str, Any]) -> int:
-    """Native Google Search grounding: how many queries the model issued.
+    """Native Search grounding: how many queries the model issued.
 
-    ``groundingMetadata.webSearchQueries`` lives on the candidate, not in
-    ``usageMetadata``, and lists the queries the model actually issued; Google
-    bills each as a per-request search fee. The count is of *distinct non-empty*
-    queries across every candidate, which is Google's documented rule ("we ignore
-    the empty web search queries when counting unique queries"): a query the
-    model repeated, or issued in more than one candidate of a multi-candidate
-    request, is one billable search, not two.
+    ``groundingMetadata.webSearchQueries`` lives on the candidate and Google
+    bills each distinct query as a per-request search fee. Counted as distinct
+    non-empty queries across every candidate, per Google's documented rule: a
+    repeated query, or one issued in several candidates, is one billable search.
     """
     candidates = payload.get("candidates")
     if not isinstance(candidates, list):
@@ -719,26 +659,16 @@ def _gemini_billable_counts(
 ) -> tuple[int, int]:
     """``(input, output)`` from a Gemini ``usageMetadata``, as Google bills it.
 
-    ``usageMetadata`` carries more dimensions than the OpenAI-shaped usage the
-    proxy prices:
-
-    - ``toolUsePromptTokenCount`` — tool-use prompt tokens, reported SEPARATELY
-      from ``promptTokenCount``. They are billed at the input rate, EXCEPT when
-      they came from Google Search grounding (Google bills those via the
-      per-request search fee instead), so search-grounded calls exclude them. The
-      API only exposes the aggregate across ALL tools, so when a request mixes
-      search grounding with function calling, the function-call tool tokens are
-      excluded too and input is undercounted — a documented limitation (no
-      per-tool breakdown is available).
-    - ``thoughtsTokenCount`` — thinking tokens. Depending on model/version,
-      ``candidatesTokenCount`` may or may not include them. Detected via the
-      total: ``prompt + candidates + toolUse + thoughts == total`` means
-      candidates exclude thoughts, so they are added to the output side.
-      Requiring the exact match (rather than "sum != total") keeps the heuristic
-      from misfiring when ``totalTokenCount`` carries additional dimensions.
-      ``cachedContentTokenCount`` is NOT one of them: per the Gemini docs,
-      ``promptTokenCount`` already includes the cached content tokens, so they are
-      inside the sum above.
+    ``toolUsePromptTokenCount`` is reported separately from ``promptTokenCount``
+    and bills at the input rate, except under Search grounding (per-request
+    search fee instead), so grounded calls exclude it; only the aggregate is
+    exposed, so mixing grounding with function calling undercounts input
+    (documented limitation). Whether ``candidatesTokenCount`` includes thinking
+    is detected via the exact ``prompt + candidates + toolUse + thoughts ==
+    total`` match, so candidates excluding thoughts join the output side;
+    requiring the exact match avoids misfiring on extra ``totalTokenCount``
+    dimensions. ``cachedContentTokenCount`` is already inside
+    ``promptTokenCount`` per the docs.
     """
     prompt = _int(meta.get("promptTokenCount")) or 0
     candidates = _int(meta.get("candidatesTokenCount")) or 0
@@ -756,13 +686,11 @@ def _gemini_billable_counts(
 def _gemini_modality_counts(entries: Any) -> dict[str, int]:
     """Read a ``UsageMetadata`` modality breakdown into ``{modality: tokens}``.
 
-    Gemini reports its prompt / candidate / cached token totals twice: as the
-    flat count and, since the multimodal models, as a list of
-    ``ModalityTokenCount`` (``modality``: ``TEXT`` | ``IMAGE`` | ``VIDEO`` |
-    ``AUDIO`` | ``DOCUMENT``). The breakdown is what the per-modality price
-    differentials are read from, so it is folded into the canonical details
-    blocks instead of being dropped — except ``DOCUMENT``, which has no slot in
-    :class:`PromptTokensDetails` and is therefore dropped here.
+    Gemini reports its token totals twice: flat and as ``ModalityTokenCount``
+    entries (``TEXT`` | ``IMAGE`` | ``VIDEO`` | ``AUDIO`` | ``DOCUMENT``). The
+    breakdown feeds the per-modality price differentials, so it folds into the
+    canonical details blocks, except ``DOCUMENT``, which has no slot in
+    :class:`PromptTokensDetails` and drops.
     """
     counts: dict[str, int] = {}
     if not isinstance(entries, list):
@@ -780,11 +708,9 @@ def _gemini_modality_counts(entries: Any) -> dict[str, int]:
 
 
 def _gemini_prompt_details(meta: Mapping[str, Any]) -> PromptTokensDetails | None:
-    """The prompt side of the modality breakdown, in the canonical details block.
-
-    ``cached_tokens`` is deliberately left unset: ``cachedContentTokenCount`` is
-    already flat in ``cache_read_input_tokens`` (one fact, one field).
-    """
+    """Prompt side of the modality breakdown; ``cached_tokens`` stays unset
+    because ``cachedContentTokenCount`` is already flat in
+    ``cache_read_input_tokens`` (one fact, one field)."""
     counts = _gemini_modality_counts(meta.get("promptTokensDetails"))
     details = PromptTokensDetails(
         text_tokens=counts.get("text"),
@@ -809,29 +735,26 @@ def _parse_gemini(
     payload: Mapping[str, Any], turn: Mapping[str, Any] | None = None
 ) -> Usage | None:
     meta = _as_dict(payload.get("usageMetadata"))
-    # Native Google Search grounding is a turn-level fact: it lives on the
-    # candidate, and a usage-only stream chunk carries none. It is read from the
-    # payload when the payload states it and from ``turn`` otherwise (the caller
-    # is the one that saw the whole turn) — and it is read before the metadata,
-    # because the input count below depends on it.
+    # Search grounding is a turn-level fact living on the candidate, which a
+    # usage-only stream chunk carries none of: read from the payload when stated,
+    # from ``turn`` otherwise, before the metadata (the input count depends).
     search_requests = _gemini_search_queries(payload)
     grounded = search_requests > 0 or bool((turn or {}).get("search_grounded"))
     if meta is None:
         # Search grounding bills per request even with no usage block (the
-        # Responses dialect's ``web_search_call`` items do the same).
+        # Responses ``web_search_call`` items behave the same).
         return Usage(web_search_requests=search_requests) if search_requests else None
     input_tokens, output_tokens = _gemini_billable_counts(meta, has_search_grounding=grounded)
     return Usage(
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         total_tokens=_int(meta.get("totalTokenCount")) or (input_tokens + output_tokens),
-        # ``cachedContentTokenCount`` is inside ``promptTokenCount`` (Gemini
-        # documents the prompt count as the logical input total), which is the
-        # canonical invariant, so it goes in the flat field only.
+        # ``cachedContentTokenCount`` sits inside ``promptTokenCount`` (Gemini
+        # documents it as the logical input total) — the canonical invariant,
+        # so the flat field only.
         cache_read_input_tokens=_int(meta.get("cachedContentTokenCount")),
-        # Thoughts are billed as output; ``reasoning_tokens`` documents how many of
-        # those output tokens they were, the same subset relationship the OpenAI
-        # dialects express.
+        # Thoughts bill as output; ``reasoning_tokens`` records how many of those
+        # output tokens they were (same subset relationship as the OpenAI dialects).
         reasoning_tokens=_int(meta.get("thoughtsTokenCount")),
         web_search_requests=search_requests or None,
         prompt_tokens_details=_gemini_prompt_details(meta),
@@ -839,9 +762,7 @@ def _parse_gemini(
     )
 
 
-# ---------------------------------------------------------------------------
-# The seam
-# ---------------------------------------------------------------------------
+# The seam.
 
 
 @dataclass(frozen=True)
@@ -883,21 +804,12 @@ def parse_usage(
 ) -> Usage | None:
     """Extract the canonical usage record from one provider wire payload.
 
-    Args:
-        dialect: the wire shape — declared once per conversion path, never
-            re-decided at the call site (a provider serializer knows its own;
-            a native-tier protocol declares its own).
-        payload: the protocol envelope — a response body, a stream chunk, or a
-            stream event. The adapter knows where its dialect hides the usage
-            block inside it.
-        turn: facts about the turn that the payload cannot carry, named by the
-            dialect that needs them (``search_grounded`` for gemini). A caller
-            that has seen the whole turn states them; a caller that has not
-            leaves them out and the adapter reads the payload alone.
-
-    Returns:
-        The canonical record, or ``None`` when the payload carries no usage
-        (a non-terminal chunk, or a response whose provider reported nothing).
+    ``dialect`` is the wire shape, declared once per conversion path. ``payload``
+    is the protocol envelope (response body, stream chunk, or event); the adapter
+    knows where its dialect hides the usage block. ``turn`` states facts the
+    payload cannot carry, named by the dialect that needs them
+    (``search_grounded`` for gemini): callers that saw the whole turn state
+    them, others leave them out. Returns None when the payload carries no usage.
     """
     if payload is None:
         return None

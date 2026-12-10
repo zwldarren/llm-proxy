@@ -20,7 +20,6 @@ _messages_token_cache: dict[str, int] = {}
 
 
 def _compute_messages_hash(messages: list[dict[str, Any]]) -> str:
-    """Compute a stable hash for message list caching."""
     import orjson
 
     try:
@@ -31,54 +30,40 @@ def _compute_messages_hash(messages: list[dict[str, Any]]) -> str:
 
 
 def _get_cached_messages_tokens(messages_hash: str) -> int | None:
-    """Get cached token count for messages."""
     return _messages_token_cache.get(messages_hash)
 
 
 def _set_cached_messages_tokens(messages_hash: str, count: int) -> None:
-    """Cache token count for messages."""
     if len(_messages_token_cache) < _MESSAGE_CACHE_SIZE:
         _messages_token_cache[messages_hash] = count
 
 
 @dataclass
 class TokenUsage:
-    """Token usage data extracted from provider responses."""
-
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
-    # Cache token fields
     cache_creation_input_tokens: int = 0  # Anthropic: tokens used to create cache
     cache_read_input_tokens: int = 0  # Anthropic/Gemini: tokens read from cache
     cached_prompt_tokens: int = 0  # OpenAI: cached_tokens from prompt_tokens_details
     # Part of ``cache_creation_input_tokens`` written with a long cache lifetime
-    # (OpenAI ``cache_write_tokens_details.ttl_12h_tokens``), which upstreams
-    # price above a default-lifetime write.
+    # (OpenAI ``cache_write_tokens_details.ttl_12h_tokens``), priced above the default.
     cache_write_long_tokens: int = 0
-    # Audio token fields
     audio_input_tokens: int = 0  # OpenAI: audio tokens in prompt
     audio_output_tokens: int = 0  # OpenAI: audio tokens in completion
-    # Reasoning token fields
     reasoning_tokens: int = 0  # thinking tokens, already counted in completion_tokens
-    # Image token fields
     image_input_tokens: int = 0  # gpt-image: image tokens in prompt
-    # Non-token billable dimensions
-    images_generated: int = 0  # number of generated images
+    images_generated: int = 0
     audio_duration_seconds: float = 0.0  # STT: duration of transcribed audio
-    tts_characters: int = 0  # TTS: characters of synthesized input text
-    web_search_requests: int = 0  # number of web search requests
+    tts_characters: int = 0  # TTS: characters of the synthesized input text
+    web_search_requests: int = 0
 
 
 @dataclass(frozen=True)
 class ProxyBillableDimensions:
-    """Billable quantities the proxy itself produced for a request.
-
-    Not provider facts, so they are not part of the usage record (ADR-0025):
-    images the proxy generated, characters it synthesized, and searches it
-    executed on the provider's behalf through the web-search continuation. Billing
-    prices them beside the record, which is why they live in its read model rather
-    than in the canonical usage record.
+    """Billable quantities the proxy itself produced (images, TTS characters,
+    web searches). Not provider facts, so they are priced beside the canonical
+    usage record rather than carried in it (ADR-0025).
     """
 
     images_generated: int | None = None
@@ -92,23 +77,10 @@ def token_usage_from(
 ) -> TokenUsage:
     """Build billing's read model from the canonical usage record.
 
-    The record already holds one field per billable fact and its input count
-    already includes the cache counters (the canonical invariant, CONTEXT.md ->
-    Canonical usage record), so this projection maps fields rather than
-    interpreting dialects: no dialect sniffing, no "is the cache inside the input
-    count?" guesswork, and no way for the same tokens to be read twice.
-
-    A nested dialect detail (``prompt_tokens_details.cached_tokens``) still maps to
-    its own column, because that is the expression a provider-side wire uses and
-    the column is what operators read; the flat cache-read field wins when a record
-    somehow carries both, since they would be the same tokens.
-
-    Args:
-        usage: The turn's canonical usage record, or None when none was reported.
-        dimensions: What the proxy itself produced, priced beside the record.
-
-    Returns:
-        TokenUsage read model with every billable dimension.
+    The record's input count already includes the cache counters (the canonical
+    invariant, CONTEXT.md -> Canonical usage record), so this maps fields without
+    re-interpreting dialect wire shapes; a record carrying both cache-read shapes
+    keeps the flat field and zeroes the nested one (same tokens).
     """
     result = TokenUsage()
 
@@ -127,25 +99,25 @@ def token_usage_from(
             result.cache_write_long_tokens = prompt_details.cache_write_long_tokens or 0
             result.audio_input_tokens = prompt_details.audio_tokens or 0
             result.image_input_tokens = prompt_details.image_tokens or 0
-            # The nested expression of the cache-write fact is a fallback for the
-            # flat field: one fact, one billable amount.
+            # The nested cache-write expression is only a fallback for the flat
+            # field: one fact, one billable amount.
             if not result.cache_creation_input_tokens and prompt_details.cache_write_tokens:
                 result.cache_creation_input_tokens = prompt_details.cache_write_tokens
 
         completion_details = usage.completion_tokens_details
         if completion_details is not None:
             result.audio_output_tokens = completion_details.audio_tokens or 0
-            # The flat field is the canonical expression (ADR-0025); the nested
-            # one is a fallback for a record that only carries the wire shape.
+            # The flat field is the canonical expression (ADR-0025); the nested one
+            # is a fallback for a record that only carries the wire shape.
             if not result.reasoning_tokens:
                 result.reasoning_tokens = completion_details.reasoning_tokens or 0
 
     if result.cache_read_input_tokens and result.cached_prompt_tokens:
         result.cached_prompt_tokens = 0
 
-    # A long-lifetime write is a slice of the write total, so a record that lost
-    # the total (a detail-only wire shape) or reports a slice larger than it is
-    # read as "all writes are long" rather than billing tokens never written.
+    # A long-lifetime write is a slice of the write total: a record that lost the
+    # total, or reports a slice larger than it, is read as "all writes are long"
+    # rather than billing tokens never written.
     if result.cache_write_long_tokens:
         result.cache_write_long_tokens = min(
             result.cache_write_long_tokens, result.cache_creation_input_tokens
@@ -155,10 +127,10 @@ def token_usage_from(
         result.images_generated = dimensions.images_generated or 0
         result.tts_characters = dimensions.tts_characters or 0
 
-    # The search count has two routes — the provider's own count (in the record)
-    # and the searches the proxy executed (in the dimensions, which already add to
-    # the record's value) — so the dimensions win when the caller has them, and the
-    # record answers for a caller that has only a record (the Realtime observer).
+    # Two routes reach the count: the provider's own (in the record) and the
+    # proxy-executed searches (in dimensions, already added to the record's value).
+    # Dimensions win when present; the record answers for record-only callers
+    # (the Realtime observer).
     if dimensions is not None and dimensions.web_search_requests is not None:
         result.web_search_requests = dimensions.web_search_requests
     elif usage is not None and usage.web_search_requests is not None:
@@ -173,10 +145,7 @@ def token_usage_from(
 
 @lru_cache(maxsize=TOKEN_ENCODING_CACHE_SIZE)
 def _text_hash(text: str) -> str:
-    """Compute a stable hash for text caching.
-
-    Using hash instead of full string as key saves memory for large texts.
-    """
+    """Stable short cache key; hashing avoids holding full texts in memory."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
@@ -185,7 +154,6 @@ _token_cache: dict[str, int] = {}
 
 
 def _get_encoding() -> tiktoken.Encoding:
-    """Get and cache the tiktoken encoding (o200k_base)."""
     global _encoding
     if _encoding is None:
         _encoding = tiktoken.get_encoding("o200k_base")
@@ -193,28 +161,16 @@ def _get_encoding() -> tiktoken.Encoding:
 
 
 def _get_cached_token_count(text_hash: str) -> int | None:
-    """Get cached token count by hash."""
     return _token_cache.get(text_hash)
 
 
 def _set_cached_token_count(text_hash: str, count: int) -> None:
-    """Cache token count by hash."""
     if len(_token_cache) < TOKEN_ENCODING_CACHE_SIZE:
         _token_cache[text_hash] = count
 
 
 def _batch_encode_texts(texts: list[str]) -> dict[str, int]:
-    """Batch encode multiple texts with caching.
-
-    Uses cache-first approach to avoid redundant encoding.
-    Only encodes texts not already cached.
-
-    Args:
-        texts: List of texts to encode
-
-    Returns:
-        Dictionary mapping text to token count
-    """
+    """Encode texts cache-first: only texts not already cached are encoded."""
     result: dict[str, int] = {}
     uncached_texts: list[tuple[str, str]] = []
 
@@ -239,14 +195,7 @@ def _batch_encode_texts(texts: list[str]) -> dict[str, int]:
 
 
 def count_tokens(text: str | None) -> int:
-    """Count tokens in a text string using o200k_base encoding.
-
-    Args:
-        text: The text to count tokens for
-
-    Returns:
-        Number of tokens in the text
-    """
+    """Count tokens in a text string using the shared o200k_base encoding."""
     if not text:
         return 0
 
@@ -262,7 +211,6 @@ def count_tokens(text: str | None) -> int:
 
 
 def _extract_text_fields(item: dict[str, Any], *keys: str) -> list[str]:
-    """Extract text fields from a dictionary for token encoding."""
     texts = []
     for key in keys:
         value = item.get(key)
@@ -274,7 +222,6 @@ def _extract_text_fields(item: dict[str, Any], *keys: str) -> list[str]:
 
 
 def _extract_text_list(content: Any) -> list[str]:
-    """Extract text items from a list content."""
     texts = []
     if not isinstance(content, list):
         return texts
@@ -292,19 +239,15 @@ def _extract_text_list(content: Any) -> list[str]:
 
 
 def _handle_text_content(item: dict[str, Any]) -> list[str]:
-    """Handle text content type."""
     text = item.get("text", "")
     return [text] if text else []
 
 
 def _handle_image_url(item: dict[str, Any]) -> list[str]:
-    """Handle image_url content type - adds fixed token count."""
-    # Image URLs add approximately 85 tokens
-    return []  # Token count handled by caller
+    return []  # caller adds the fixed image-token count (approximately 85)
 
 
 def _handle_thinking(item: dict[str, Any]) -> list[str]:
-    """Handle thinking content type."""
     texts = []
     thinking = item.get("thinking", "")
     if thinking:
@@ -316,12 +259,10 @@ def _handle_thinking(item: dict[str, Any]) -> list[str]:
 
 
 def _handle_tool_use(item: dict[str, Any]) -> list[str]:
-    """Handle tool_use content type."""
     return _extract_text_fields(item, "id", "name", "input")
 
 
 def _handle_tool_result(item: dict[str, Any]) -> list[str]:
-    """Handle tool_result content type."""
     texts = []
     tool_use_id = item.get("tool_use_id", "")
     if tool_use_id:
@@ -342,12 +283,10 @@ def _handle_tool_result(item: dict[str, Any]) -> list[str]:
 
 
 def _handle_server_tool_use(item: dict[str, Any]) -> list[str]:
-    """Handle server_tool_use content type."""
     return _extract_text_fields(item, "id", "name", "input")
 
 
 def _handle_web_search_tool_result(item: dict[str, Any]) -> list[str]:
-    """Handle web_search_tool_result content type."""
     texts = []
     tool_use_id = item.get("tool_use_id", "")
     if tool_use_id:
@@ -366,7 +305,6 @@ def _handle_web_search_tool_result(item: dict[str, Any]) -> list[str]:
 
 
 def _handle_web_fetch_tool_result(item: dict[str, Any]) -> list[str]:
-    """Handle web_fetch_tool_result content type."""
     texts = []
     tool_use_id = item.get("tool_use_id", "")
     if tool_use_id:
@@ -380,7 +318,6 @@ def _handle_web_fetch_tool_result(item: dict[str, Any]) -> list[str]:
 
 
 def _handle_code_execution_tool_result(item: dict[str, Any]) -> list[str]:
-    """Handle code_execution_tool_result content type."""
     texts = []
     tool_use_id = item.get("tool_use_id", "")
     if tool_use_id:
@@ -394,7 +331,6 @@ def _handle_code_execution_tool_result(item: dict[str, Any]) -> list[str]:
 
 
 def _handle_bash_code_execution_tool_result(item: dict[str, Any]) -> list[str]:
-    """Handle bash_code_execution_tool_result content type."""
     texts = []
     tool_use_id = item.get("tool_use_id", "")
     if tool_use_id:
@@ -408,7 +344,6 @@ def _handle_bash_code_execution_tool_result(item: dict[str, Any]) -> list[str]:
 
 
 def _handle_text_editor_tool_result(item: dict[str, Any]) -> list[str]:
-    """Handle text_editor_code_execution_tool_result content type."""
     texts = []
     tool_use_id = item.get("tool_use_id", "")
     if tool_use_id:
@@ -422,7 +357,6 @@ def _handle_text_editor_tool_result(item: dict[str, Any]) -> list[str]:
 
 
 def _handle_tool_search_tool_result(item: dict[str, Any]) -> list[str]:
-    """Handle tool_search_tool_result content type."""
     texts = []
     tool_use_id = item.get("tool_use_id", "")
     if tool_use_id:
@@ -436,7 +370,6 @@ def _handle_tool_search_tool_result(item: dict[str, Any]) -> list[str]:
 
 
 def _handle_search_result(item: dict[str, Any]) -> list[str]:
-    """Handle search_result content type."""
     texts = []
     if item.get("file_id"):
         texts.append(item["file_id"])
@@ -451,7 +384,6 @@ def _handle_search_result(item: dict[str, Any]) -> list[str]:
 
 
 def _handle_container_upload(item: dict[str, Any]) -> list[str]:
-    """Handle container_upload content type."""
     texts = []
     if item.get("file_id"):
         texts.append(item["file_id"])
@@ -463,7 +395,6 @@ def _handle_container_upload(item: dict[str, Any]) -> list[str]:
 
 
 def _handle_tool_reference(item: dict[str, Any]) -> list[str]:
-    """Handle tool_reference content type."""
     texts = []
     if item.get("tool_id"):
         texts.append(item["tool_id"])
@@ -474,11 +405,10 @@ def _handle_tool_reference(item: dict[str, Any]) -> list[str]:
     return texts
 
 
-# Content type handlers mapping - strategy pattern for extensibility
+# Wire content types -> text extractors; add new content block types here.
 _CONTENT_TYPE_HANDLERS: dict[str, Callable[[dict[str, Any]], list[str]]] = {
     "text": _handle_text_content,
-    # OpenResponses content block types (input_text/output_text/summary_text
-    # all carry a plain ``text`` key, same as ``text``).
+    # OpenResponses input_text/output_text/summary_text all carry a plain ``text`` key.
     "input_text": _handle_text_content,
     "output_text": _handle_text_content,
     "summary_text": _handle_text_content,
@@ -498,19 +428,11 @@ _CONTENT_TYPE_HANDLERS: dict[str, Callable[[dict[str, Any]], list[str]]] = {
     "tool_reference": _handle_tool_reference,
 }
 
-# Token constants for special content types
 _IMAGE_URL_TOKENS = 85
 
 
 def _count_text_content(content: Any) -> int:
-    """Count tokens from text content in various formats.
-
-    Args:
-        content: Content in various formats (str, list, dict)
-
-    Returns:
-        Token count
-    """
+    """Count tokens across str, list and dict content shapes."""
     tokens = 0
     texts_to_encode = []
 
@@ -527,7 +449,6 @@ def _count_text_content(content: Any) -> int:
                     handler = _CONTENT_TYPE_HANDLERS.get(part_type)
                     if handler:
                         texts_to_encode.extend(handler(item))
-                    # Handle image_url token count
                     if part_type == "image_url":
                         tokens += _IMAGE_URL_TOKENS
 
@@ -538,21 +459,8 @@ def _count_text_content(content: Any) -> int:
 
 
 def count_messages_tokens(messages: list[dict[str, Any]]) -> int:
-    """Count tokens in a list of messages using o200k_base encoding.
-
-    This function supports multiple message formats:
-    - OpenAI format: messages with role/content, and optional reasoning_content
-    - Anthropic format: messages where content is a list of content blocks
-    - Gemini format: messages with parts containing text, function calls, etc.
-
-    Uses message-level and text-level caching for optimal performance.
-
-    Args:
-        messages: List of message dictionaries
-
-    Returns:
-        Total number of tokens in all messages
-    """
+    """Count tokens in a message list, across OpenAI, Anthropic and Gemini
+    message formats. Message- and text-level caching on top."""
     if not messages:
         return 0
 
@@ -662,15 +570,6 @@ def estimate_usage_from_request(
     messages: list[dict[str, Any]] | None,
     completion_text: str | None = None,
 ) -> dict[str, int]:
-    """Estimate token usage from request messages and completion.
-
-    Args:
-        messages: List of message dictionaries
-        completion_text: Optional completion text to count
-
-    Returns:
-        Dictionary with prompt_tokens, completion_tokens, and total_tokens
-    """
     prompt_tokens = 0
     if messages:
         prompt_tokens = count_messages_tokens(messages)
@@ -689,16 +588,7 @@ def estimate_usage_from_request(
 
 
 def count_tools_tokens(tools: list[Any] | None) -> int:
-    """Count tokens in a list of tool definitions.
-
-    Handles both dict format (Anthropic/OpenAI) and object format (unified).
-
-    Args:
-        tools: List of tool definitions (dicts or objects with name/description/parameters)
-
-    Returns:
-        Total token count for all tools
-    """
+    """Count tokens in tool definitions, dict (Anthropic/OpenAI) or object format."""
     if not tools:
         return 0
 
@@ -707,7 +597,7 @@ def count_tools_tokens(tools: list[Any] | None) -> int:
         if isinstance(tool, dict):
             name = tool.get("name", "")
             description = tool.get("description", "")
-            # Anthropic uses input_schema, OpenAI uses parameters
+            # Anthropic: input_schema, OpenAI: parameters
             schema = tool.get("input_schema") or tool.get("parameters", {})
         else:
             name = getattr(tool, "name", "") or ""
@@ -725,21 +615,12 @@ def count_tools_tokens(tools: list[Any] | None) -> int:
 
 
 def count_embedding_input_tokens(input_data: str | list[str] | None) -> int:
-    """Count tokens in embedding input (string or list of strings).
-
-    Args:
-        input_data: The embedding input - either a single string or a list of strings
-
-    Returns:
-        Total number of tokens in the input
-    """
     if not input_data:
         return 0
 
     if isinstance(input_data, str):
         return count_tokens(input_data)
 
-    # List of strings - count tokens for each and sum
     total = 0
     for text in input_data:
         if text and isinstance(text, str):
@@ -750,16 +631,7 @@ def count_embedding_input_tokens(input_data: str | list[str] | None) -> int:
 def estimate_embedding_usage(
     input_data: str | list[str] | None,
 ) -> dict[str, int]:
-    """Estimate token usage for embedding requests.
-
-    Embeddings only have input tokens (prompt_tokens), no output/completion tokens.
-
-    Args:
-        input_data: The embedding input - either a single string or a list of strings
-
-    Returns:
-        Dictionary with prompt_tokens and total_tokens (no completion_tokens for embeddings)
-    """
+    """Embeddings have no completion tokens, so only ``prompt_tokens`` is set."""
     prompt_tokens = count_embedding_input_tokens(input_data)
 
     return {
@@ -769,20 +641,11 @@ def estimate_embedding_usage(
 
 
 async def count_messages_tokens_async(messages: list[dict[str, Any]]) -> int:
-    """Async wrapper for count_messages_tokens.
-
-    Runs token counting in a thread pool to avoid blocking the event loop.
-    This is important for long conversations where token counting may take
-    significant CPU time.
-    """
+    """Run counting in a thread pool; long conversations are CPU-heavy."""
     return await asyncio.to_thread(count_messages_tokens, messages)
 
 
 async def count_tools_tokens_async(tools: list[Any] | None) -> int:
-    """Async wrapper for count_tools_tokens.
-
-    Runs token counting in a thread pool to avoid blocking the event loop.
-    """
     if not tools:
         return 0
     return await asyncio.to_thread(count_tools_tokens, tools)

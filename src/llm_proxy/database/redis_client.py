@@ -1,5 +1,3 @@
-"""Redis client for LLM Proxy."""
-
 from typing import Any, cast
 
 # Until first use these names are lazy proxies — do not isinstance()/introspect
@@ -17,25 +15,19 @@ logger = get_logger(__name__)
 
 
 def _redact_redis_url(url: str) -> str:
-    """Render a Redis URL without credentials or query string."""
     return redact_url(url, empty_host="<redis>")
 
 
 class RedisClient:
     """Async Redis client with connection pooling and health checks.
 
-    Reads return ``bytes``, not ``str``: ``decode_responses`` is silently
-    ignored by redis-py when a pre-built connection pool is passed to
-    ``redis.Redis``, so it is deliberately not set. Consumers must decode
-    bytes themselves (or use ``orjson.loads``, which accepts bytes).
+    Reads return ``bytes``: ``decode_responses`` is silently ignored by
+    redis-py when a pre-built pool is passed to ``redis.Redis``, so consumers
+    must decode (or use ``orjson.loads``, which accepts bytes).
     """
 
     def __init__(self, config: RedisConfig | None = None):
-        """Initialize Redis client.
-
-        Args:
-            config: Redis configuration. If None, Redis will be disabled.
-        """
+        """If ``config`` is None, Redis stays disabled."""
         self.config = config
         self._client: redis.Redis | None = None
         self._pool: ConnectionPool | None = None
@@ -47,7 +39,6 @@ class RedisClient:
             return
 
         try:
-            # Create connection pool
             self._pool = ConnectionPool.from_url(
                 self.config.url,
                 max_connections=self.config.pool_size,
@@ -55,12 +46,8 @@ class RedisClient:
                 socket_connect_timeout=self.config.timeout,
             )
 
-            # Create Redis client. NOTE: decode_responses is intentionally
-            # absent — redis-py ignores it when a pre-built connection pool is
-            # passed, and every consumer already handles bytes (see class
-            # docstring). Do not re-add it here; to enable decoded reads it
-            # must go on ConnectionPool.from_url() instead, which changes the
-            # return type of every read and needs a full regression pass.
+            # decode_responses is intentionally absent (see class docstring):
+            # re-adding it here is ignored, it must go on the pool.
             self._client = redis.Redis(
                 connection_pool=self._pool,
             )
@@ -78,7 +65,6 @@ class RedisClient:
             raise ConfigurationError(f"Redis initialization failed: {e}") from e
 
     async def close(self) -> None:
-        """Close Redis connection pool."""
         if self._pool:
             await self._pool.disconnect()
             self._pool = None
@@ -87,16 +73,13 @@ class RedisClient:
 
     @property
     def client(self) -> redis.Redis | None:
-        """Get Redis client instance."""
         return self._client
 
     @property
     def is_connected(self) -> bool:
-        """Check if Redis is connected and ready."""
         return self._client is not None
 
     async def health_check(self) -> bool:
-        """Perform health check on Redis connection."""
         if not self.is_connected or not self._client:
             return False
 
@@ -112,14 +95,7 @@ _redis_client: RedisClient | None = None
 
 
 async def get_redis_client(config: RedisConfig | None = None) -> RedisClient:
-    """Get or create Redis client singleton.
-
-    Args:
-        config: Redis configuration. Required for first call.
-
-    Returns:
-        RedisClient instance
-    """
+    """Get or create the client singleton; ``config`` is required on the first call."""
     global _redis_client
 
     if _redis_client is None:
@@ -132,7 +108,6 @@ async def get_redis_client(config: RedisConfig | None = None) -> RedisClient:
 
 
 async def close_redis_client() -> None:
-    """Close Redis client singleton."""
     global _redis_client
 
     if _redis_client:
@@ -143,11 +118,7 @@ async def close_redis_client() -> None:
 async def get_redis_client_async(
     redis_client: RedisClient | None = None,
 ) -> redis.Redis:
-    """Get Redis client instance from injected client or global singleton.
-
-    Raises:
-        RuntimeError: If no Redis client is available
-    """
+    """Redis client from an injected instance or the global singleton."""
     try:
         client = redis_client if redis_client is not None else await get_redis_client()
     except Exception as e:

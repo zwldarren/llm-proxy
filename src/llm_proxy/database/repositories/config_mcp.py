@@ -1,5 +1,3 @@
-"""MCP server configuration repository operations."""
-
 from typing import Any
 
 from sqlalchemy.sql import select
@@ -9,8 +7,6 @@ from llm_proxy.database.tables import McpServerRecord
 
 
 class McpServerRepository(BaseRepository):
-    """Repository for MCP server configuration operations."""
-
     async def create_server(
         self,
         name: str,
@@ -21,7 +17,6 @@ class McpServerRepository(BaseRepository):
         env: dict[str, str] | None = None,
         enabled: bool = True,
     ) -> McpServerRecord:
-        """Create a new MCP server configuration."""
         server = McpServerRecord(
             name=name,
             type=type,
@@ -37,13 +32,11 @@ class McpServerRepository(BaseRepository):
         return server
 
     async def get_server(self, name: str) -> McpServerRecord | None:
-        """Get an MCP server by name."""
         stmt = select(McpServerRecord).where(McpServerRecord.name == name)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
     async def get_all_servers(self, enabled_only: bool = False) -> list[McpServerRecord]:
-        """Get all MCP servers."""
         stmt = select(McpServerRecord)
         if enabled_only:
             stmt = stmt.where(McpServerRecord.enabled.is_(True))
@@ -56,7 +49,6 @@ class McpServerRepository(BaseRepository):
         name: str,
         **kwargs: Any,
     ) -> McpServerRecord | None:
-        """Update an MCP server configuration."""
         server = await self.get_server(name)
         if not server:
             return None
@@ -70,7 +62,6 @@ class McpServerRepository(BaseRepository):
         return server
 
     async def delete_server(self, name: str) -> bool:
-        """Delete an MCP server configuration."""
         server = await self.get_server(name)
         if not server:
             return False

@@ -1,30 +1,14 @@
-"""FormatContext for serializer response formatting.
-
-Replaces the loose **kwargs pattern on format_response() with a structured
-dataclass carrying original request fields needed to construct the response body.
-
-Protocol-specific field usage:
-    openresponses: instructions, previous_response_id, store, metadata,
-        temperature, top_p, presence_penalty, frequency_penalty, truncation,
-        parallel_tool_calls, max_output_tokens, max_tool_calls, reasoning,
-        service_tier, text, top_logprobs, background, safety_identifier,
-        prompt_cache_key, include
-    openai: (not currently used)
-    anthropic: (not currently used)
-"""
-
 from dataclasses import dataclass, field
 from typing import Any
 
 
 @dataclass
 class FormatContext:
-    """Context for formatting protocol responses.
+    """Request fields needed to construct a protocol response body.
 
-    Carries original request fields needed to construct the response body,
-    avoiding the loose **kwargs pattern on format_response().
-
-    See module docstring for per-protocol field usage.
+    Replaces the loose **kwargs pattern on format_response(). The
+    openresponses formatter consumes most fields; openai/anthropic use none
+    so far.
     """
 
     instructions: str | None = None
@@ -48,8 +32,8 @@ class FormatContext:
     prompt_cache_key: str | None = None
     include: list[str] | None = None
     tool_choice: Any | None = None
-    # Namespace mapping for Responses→Chat tool name restoration.
-    # Serialized NamespaceMapping: {"flat_name": ["namespace", "original_name"], ...}
+    # Namespace mapping for Responses→Chat tool name restoration:
+    # {"flat_name": ["namespace", "original_name"], ...}
     namespace_map: dict[str, list[str]] | None = None
     n: int | None = None
     tools: list[Any] = field(default_factory=list)

@@ -1,13 +1,10 @@
 """Middleware converting x-www-form-urlencoded bodies to JSON for /v1/responses.
 
-The OpenResponses reference allows request parameters to be supplied as either
-``application/json`` or ``application/x-www-form-urlencoded``. FastAPI's
-pydantic body parsing only handles JSON, so this middleware transparently
-converts form-encoded POST bodies on /v1/responses into JSON before the route
-handler runs. Fields that carry structured values (input, tools, tool_choice,
-...) are JSON-decoded when the form value is valid JSON.
-
-Note: the converted body is written back through the ``BodyReader``, so the
+The OpenResponses reference allows request parameters as ``application/json`` or
+``application/x-www-form-urlencoded``, but FastAPI's body parsing only handles JSON.
+This middleware converts form-encoded POST bodies before the route handler runs; fields
+carrying structured values (input, tools, tool_choice, ...) are JSON-decoded when the form
+value is valid JSON. The converted body is written back through the ``BodyReader``, so the
 replacement is what the downstream pydantic parser reads.
 """
 
@@ -54,7 +51,6 @@ def _coerce_form_value(key: str, value: str) -> object:
 
 
 async def _dispatch(request: Request, body: BodyReader) -> JSONResponse | None:
-    """Convert form-encoded /v1/responses POST bodies to JSON."""
     content_type = request.headers.get("content-type", "")
     if not (
         request.method == "POST"
@@ -77,8 +73,8 @@ async def _dispatch(request: Request, body: BodyReader) -> JSONResponse | None:
             },
         )
 
-    # Replace the body and content-type in place so the downstream pydantic
-    # parser sees a JSON body.
+    # Replace body and content-type in place so the downstream pydantic parser sees
+    # a JSON body.
     body.replace(json.dumps(form).encode("utf-8"))
     request.scope["headers"] = [
         (b"content-type", b"application/json"),

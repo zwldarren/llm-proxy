@@ -1,9 +1,7 @@
 """Schemas for the models resource.
 
-Three surfaces serve the same resource and share these shapes: the admin model
-config (``api/routers/config/models.py``), the read-only model catalog
-(``api/routers/catalog.py``) and the OpenAI-compatible model list
-(``api/routers/models.py``, ``GET /v1/models``).
+Three surfaces share these shapes: the admin model config, the read-only model catalog and
+the OpenAI-compatible model list (``GET /v1/models``).
 """
 
 from typing import Any, Literal
@@ -28,8 +26,8 @@ logger = get_logger(__name__)
 class PricingTier(BaseModel):
     """Context-based pricing tier.
 
-    Applies when a request's input token count reaches ``threshold``. Unset
-    rates inherit the model/provider base rate for the same dimension.
+    Applies when a request's input token count reaches ``threshold``. Unset rates inherit
+    the model/provider base rate for the same dimension.
     """
 
     threshold: int = Field(
@@ -72,25 +70,22 @@ class PricingTier(BaseModel):
 class PricingTimeWindow(PricingTimeWindowConfig):
     """A time-of-day price window (peak/off-peak pricing).
 
-    Applies to a request that **started** inside the window, read on the
-    window's own ``timezone`` clock; the whole request is repriced at its rates.
-    A request outside every window bills at the base rates.
+    Applies to a request that **started** inside the window, read on the window's own
+    ``timezone`` clock; the whole request is repriced at its rates. A request outside every
+    window bills at the base rates.
     """
 
 
 class ServiceTierRates(TokenRateOverrides):
     """Rate overrides for one service tier (``flex``, ``priority``, ...).
 
-    The request's ``service_tier`` selects the entry; a turn served at a tier
-    with no entry keeps the rates the earlier overlays resolved (the standard
-    rates when no time window applies). A provider's ``null`` map inherits the
+    The request's ``service_tier`` selects the entry; a turn served at a tier with no entry
+    keeps the rates the earlier overlays resolved. A provider's ``null`` map inherits the
     model-level one; an empty map disables it.
     """
 
 
 class ModelProviderMapping(BaseModel, ValidatorMixin):
-    """Schema for a provider mapping within a model configuration."""
-
     provider_name: str = Field(..., description="Name of the provider")
     priority: int = Field(
         default=0,
@@ -231,9 +226,8 @@ ModelStatus = Literal["beta", "deprecated"]
 def normalize_model_status(v: object) -> ModelStatus | None:
     """Normalize model status to the models.dev vocabulary: 'beta' or 'deprecated'.
 
-    Empty strings collapse to ``None``; anything outside the vocabulary raises.
-    Also narrows stored ``str`` values (validated at write time) to the
-    ``ModelStatus`` alias for typed read paths.
+    Empty strings collapse to ``None``; anything outside the vocabulary raises. Also narrows
+    stored ``str`` values to the ``ModelStatus`` alias for typed read paths.
     """
     if v is None:
         return None
@@ -248,12 +242,10 @@ def normalize_model_status(v: object) -> ModelStatus | None:
 def read_model_status(model_name: str, v: object) -> ModelStatus | None:
     """Read a stored model status without letting one bad row break a listing.
 
-    Every write path validates the value, but rows written before that
-    validation existed — or by an out-of-band client — can still carry a
-    vocabulary word models.dev has since dropped, such as ``'active'`` or
-    ``'alpha'``. A read path must serve whatever a row holds, so an unknown
-    value degrades to ``None`` and names the model it came from instead of
-    turning the whole listing into a 400.
+    Every write path validates the value, but rows written before that validation existed can
+    still carry a word models.dev has since dropped, such as ``'active'``. A read path must
+    serve whatever a row holds, so an unknown value degrades to ``None`` instead of turning
+    the whole listing into a 400.
     """
     try:
         return normalize_model_status(v)
@@ -269,10 +261,9 @@ def read_model_status(model_name: str, v: object) -> ModelStatus | None:
 def derive_model_capabilities(model: Any) -> list[str]:
     """Collect the display capabilities configured for a model.
 
-    Proxy-bound flags (vision/realtime/...) come first, then informational
-    models.dev attributes. Order here defines plaza badge order; the admin
-    ``ModelRead`` computed field and the catalog endpoint both derive from
-    this single home.
+    Proxy-bound flags (vision/realtime/...) come first, then informational models.dev
+    attributes. The order here defines plaza badge order; the admin ``ModelRead`` computed
+    field and the catalog endpoint both derive from this single home.
     """
     capabilities: list[str] = []
     if model.supports_images:
@@ -310,8 +301,6 @@ def derive_model_capabilities(model: Any) -> list[str]:
 
 
 class ModelBase(BaseModel, ValidatorMixin):
-    """Base schema for Model configuration."""
-
     name: str = Field(
         ...,
         description="Model name used by clients to request this model (e.g., 'gpt-4', 'my-claude')",
@@ -456,9 +445,8 @@ class ModelBase(BaseModel, ValidatorMixin):
         default=False,
         description=SUPPORTS_SYSTEMONE_DESCRIPTION,
     )
-    # Display-only attributes, named after their models.dev counterparts so
-    # operators familiar with models.dev can map entries 1:1. These do not
-    # gate proxy behavior.
+    # Display-only attributes, named after their models.dev counterparts so operators
+    # familiar with models.dev can map entries 1:1. These do not gate proxy behavior.
     attachment: bool = Field(
         default=False,
         description="models.dev: attachment — whether this model supports file attachments",
@@ -552,8 +540,7 @@ class ModelBase(BaseModel, ValidatorMixin):
     def normalize_homepage_url(cls, v: str | None) -> str | None:
         """Reject non-http(s) URLs to prevent stored XSS via ``javascript:``/``data:``.
 
-        Empty strings collapse to ``None``. Only ``http``/``https`` schemes are
-        accepted; anything else raises a validation error.
+        Empty strings collapse to ``None``. Only ``http``/``https`` schemes are accepted.
         """
         if v is None:
             return None
@@ -571,8 +558,6 @@ class ModelCreate(ModelBase):
 
 
 class ModelUpdate(BaseModel):
-    """Schema for updating a model."""
-
     name: str | None = None
     # An update replaces the whole provider list, so an empty one would strip
     # every provider from the model; the create schema forbids that state.
@@ -671,8 +656,6 @@ class ModelUpdate(BaseModel):
 
 
 class ModelRead(BaseModel):
-    """Schema for reading model configuration."""
-
     id: int
     name: str = Field(
         ...,
@@ -886,9 +869,8 @@ class ModelRead(BaseModel):
 class ModelCatalogEntry(BaseModel):
     """Display-oriented model entry for the public model catalog.
 
-    Exposes only the fields needed to present a model in the model plaza to
-    any authenticated user (including viewers). Sensitive pricing and admin
-    configuration are intentionally excluded.
+    Exposes only what is needed to present a model in the model plaza to any authenticated
+    user (including viewers); sensitive pricing and admin configuration are excluded.
     """
 
     name: str = Field(..., description="Model name used by clients to request this model")
@@ -933,24 +915,18 @@ class ModelCatalogEntry(BaseModel):
 
 
 class OpenAIModel(BaseModel):
-    """Schema for OpenAI-compatible model info."""
-
     id: str
     provider: str | None = None
     object: str = "model"
 
 
 class OpenAIModelList(BaseModel):
-    """Schema for OpenAI-compatible model list."""
-
     object: str = "list"
 
     data: list[OpenAIModel]
 
 
 class ModelBatchFailure(BaseModel):
-    """Per-model error reported by a batch model operation."""
-
     name: str
     reason: str
 
@@ -1006,8 +982,6 @@ class ModelBatchImportRequest(BaseModel):
 
 
 class ModelBatchImportResponse(BaseModel):
-    """Summary returned after a bulk model import."""
-
     created_count: int = 0
     attached_count: int = 0
     skipped_count: int = 0
@@ -1037,22 +1011,19 @@ class ModelBatchProviderOperation(BaseModel):
 class ModelBatchUpdateRequest(BaseModel):
     """Partial update applied to multiple models in one transaction.
 
-    Only fields explicitly passed in the JSON payload (``model_fields_set``)
-    are modified; omitted fields stay untouched.
+    Only fields explicitly passed in the JSON payload (``model_fields_set``) are modified;
+    omitted fields stay untouched.
     """
 
     names: list[str] = Field(..., min_length=1, max_length=1000)
     provider_operation: ModelBatchProviderOperation | None = None
-    # Policy & routing
     timeout: float | None = Field(None, ge=0)
     max_retries: int | None = Field(None, ge=0)
     auto_eligible: bool | None = None
     quality_tier: str | None = None
     routing_assignments: list[str] | None = None
-    # Metadata
     status: ModelStatus | None = None
     family: str | None = None
-    # Proxy-bound capabilities
     supports_images: bool | None = None
     supports_image_generation: bool | None = None
     supports_tts: bool | None = None
@@ -1061,7 +1032,6 @@ class ModelBatchUpdateRequest(BaseModel):
     supports_rerank: bool | None = None
     supports_realtime: bool | None = None
     supports_systemone: bool | None = None
-    # Informational capabilities
     attachment: bool | None = None
     reasoning: bool | None = None
     tool_call: bool | None = None
@@ -1077,8 +1047,6 @@ class ModelBatchUpdateRequest(BaseModel):
 
 
 class ModelBatchUpdateResponse(BaseModel):
-    """Summary returned after a bulk model update."""
-
     updated_count: int = 0
     skipped_count: int = 0
     failed_count: int = 0
@@ -1088,14 +1056,10 @@ class ModelBatchUpdateResponse(BaseModel):
 
 
 class ModelBatchDeleteRequest(BaseModel):
-    """Request body for deleting multiple models in one transaction."""
-
     names: list[str] = Field(..., min_length=1, max_length=1000)
 
 
 class ModelBatchDeleteResponse(BaseModel):
-    """Summary returned after a bulk model delete."""
-
     deleted_count: int = 0
     not_found_count: int = 0
     deleted: list[str] = Field(default_factory=list)

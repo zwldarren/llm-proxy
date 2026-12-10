@@ -1,8 +1,4 @@
-"""OpenResponses protocol endpoint.
-
-This module provides the OpenResponses protocol endpoint configuration
-for OpenAI Responses API format.
-"""
+"""OpenResponses protocol endpoint (OpenAI Responses wire format)."""
 
 import contextvars
 from typing import Any
@@ -54,13 +50,11 @@ _FORMAT_CONTEXT_FIELDS: tuple[str, ...] = (
 
 
 def _collect_raw_tools(data: dict) -> list[dict]:
-    """Collect raw tool dicts from the request for the FormatContext.
+    """Collect raw tool dicts from every source that can declare them.
 
-    Tools may arrive in the top-level ``tools`` array, inside ``additional_tools``
-    input items (Codex sends all tools this way), or inside ``tool_search_output``
-    items (tools discovered by a hosted ``tool_search`` call become callable in
-    that turn). All sources are needed so downstream consumers (e.g. custom tool
-    detection for ``custom_tool_call`` emission) see the complete set.
+    Tools arrive in the top-level ``tools`` array, inside ``additional_tools``
+    items (Codex sends all of them that way) or inside ``tool_search_output``
+    items. Downstream consumers, such as custom-tool detection, need the full set.
     """
     tools: list[dict] = [t for t in data.get("tools") or [] if isinstance(t, dict)]
     input_items = data.get("input")
@@ -76,17 +70,11 @@ def _collect_raw_tools(data: dict) -> list[dict]:
 
 
 def set_format_context(data: dict) -> None:
-    """Set the FormatContext for the current request from raw request data.
-
-    Called by UnifiedProcessor before parsing to store context needed
-    for response formatting.
-    """
+    """Store the FormatContext for the current request; called before parsing."""
     kwargs: dict[str, Any] = {name: data.get(name) for name in _FORMAT_CONTEXT_FIELDS}
-    # OpenAI parity: ``store`` defaults to true when omitted — the response is
-    # persisted server-side unless the client explicitly opts out with
-    # store=false. Normalizing here (rather than at each consumer) makes the
-    # response echo and the persistence decision — which reads the echoed
-    # body — both see the effective value.
+    # OpenAI parity: ``store`` defaults to true. Normalizing here rather than at
+    # each consumer means the echoed body and the persistence decision that reads
+    # it both see the effective value.
     if kwargs.get("store") is None:
         kwargs["store"] = True
     kwargs["tools"] = _collect_raw_tools(data)
@@ -94,12 +82,10 @@ def set_format_context(data: dict) -> None:
 
 
 def get_format_context() -> FormatContext:
-    """Get the FormatContext for the current request."""
     return _request_context.get() or FormatContext()
 
 
 def clear_format_context() -> None:
-    """Clear the FormatContext after response formatting."""
     _request_context.set(None)
     from llm_proxy.providers.openai.client_headers import clear_client_headers
 
@@ -107,11 +93,10 @@ def clear_format_context() -> None:
 
 
 async def _capture_client_headers(request: Any, fastapi_request: Any) -> None:
-    """Protocol middleware: capture Codex client headers for upstream passthrough.
+    """Capture Codex client headers before UnifiedProcessor runs.
 
-    Runs before UnifiedProcessor; the OpenAI adapter merges the captured
-    headers when building native Responses upstream requests (OAuth-style
-    upstreams rely on these fingerprint headers to identify the client).
+    The OpenAI adapter merges them into native Responses requests; OAuth-style
+    upstreams rely on these fingerprint headers to identify the client.
     """
     from llm_proxy.providers.openai.client_headers import capture_client_headers
 
@@ -123,8 +108,8 @@ async def _capture_client_headers(request: Any, fastapi_request: Any) -> None:
 def update_format_context(**kwargs: object) -> None:
     """Merge kwargs into the current FormatContext.
 
-    Used after parsing to add fields (e.g. namespace_map) that are computed
-    from the InternalRequest and not available in the raw request dict.
+    For fields computed after parsing (e.g. ``namespace_map``) that the raw
+    request dict does not carry.
     """
     ctx = get_format_context()
     for k, v in kwargs.items():
@@ -148,22 +133,11 @@ def _materialize_stored_input(
 ) -> dict[str, Any]:
     """Attach the materialized conversation to a stored response body.
 
-    The formatted response body does not include the request input, but stored
-    responses must carry it so follow-up ``previous_response_id``
-    continuations (and ``/v1/responses/compact``) can replay the full
-    conversation. The conversation on the unified request is already
-    materialized (previous input + previous output + new input) by the time
-    this hook runs, so converting it back to items is faithful for multi-turn
-    chains; the raw request input is the fallback.
-
-    ``instructions`` is the response's echoed instructions value: the
-    matching system message is excluded from the serialized input because
-    continuations restore instructions from the response's own
-    ``instructions`` field.
-
-    Returns the body dict, attaching the input when there is something to
-    attach.
-    """
+    Stored responses must carry the request input so ``previous_response_id`` continuations
+    and ``/v1/responses/compact`` can replay the conversation. The unified request's
+    conversation is already materialized, so converting it back is faithful for multi-turn
+    chains; the raw request input is the fallback. The system message matching the echoed
+    ``instructions`` is excluded, since continuations restore instructions from that field."""
     instructions = response_data.get("instructions")
     conversation = getattr(unified_request, "conversation", None)
     if conversation is not None and conversation.messages:
@@ -181,9 +155,8 @@ def _materialize_stored_input(
 
 openresponses_protocol = ProtocolEndpoint(
     name="openresponses",
-    # Path aliases: clients whose base_url is missing /v1 or double-writes
-    # it ("{base}/v1" + "/v1/responses") still reach the endpoint.
-    # create_protocol_router registers the handler for every path.
+    # Aliases for base_urls that omit /v1 or double-write it ("{base}/v1" +
+    # "/v1/responses"); the router registers the handler for every path.
     paths=["/v1/responses", "/responses", "/v1/v1/responses"],
     request_model=ResponsesRequest,
     streaming_transformer=_get_streaming_transformer,

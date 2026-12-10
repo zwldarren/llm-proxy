@@ -1,17 +1,15 @@
 """MiniMax wire vocabulary — service_tier translation.
 
-The service tier vocabulary differs across wires: MiniMax speaks
-``standard``/``priority``, Anthropic speaks ``auto``/``standard_only``, and
-OpenAI speaks ``auto``/``default``/``flex``/``priority``. Thinking/reasoning
-parameters pass through without proxy-side rewriting (ADR-0063).
+MiniMax speaks ``standard``/``priority``, Anthropic ``auto``/``standard_only``,
+OpenAI ``auto``/``default``/``flex``/``priority``. Thinking/reasoning parameters
+pass through without proxy-side rewriting (ADR-0063).
 """
 
 from typing import Any
 
-#: Service tiers MiniMax accepts, and the client spellings that map onto
-#: them. ``auto``/``flex``/``scale`` have no MiniMax spelling: ``auto`` means
-#: "the provider picks" (MiniMax picks ``standard``), and the other two are
-#: OpenAI-only tiers, so they are dropped rather than mistranslated.
+#: Service tiers MiniMax accepts and the client spellings that map onto them.
+#: ``auto``/``flex``/``scale`` have no MiniMax spelling and are dropped rather
+#: than mistranslated (``auto`` just means the provider picks, i.e. ``standard``).
 _SERVICE_TIER_TO_MINIMAX: dict[str, str] = {
     "standard": "standard",
     "standard_only": "standard",
@@ -23,9 +21,8 @@ _SERVICE_TIER_TO_MINIMAX: dict[str, str] = {
 def normalize_service_tier(body: dict[str, Any]) -> dict[str, Any]:
     """Map a request body's ``service_tier`` onto MiniMax's enum.
 
-    A tier MiniMax does not know is dropped: ``auto`` means "the provider
-    picks" and MiniMax picks ``standard`` (its default), so the field is
-    simply omitted. The body is mutated in place and returned.
+    An unknown tier is dropped: MiniMax's default is already ``standard``. The
+    body is mutated in place and returned.
     """
     tier = body.get("service_tier")
     if tier is None:

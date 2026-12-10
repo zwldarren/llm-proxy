@@ -1,5 +1,3 @@
-"""Gemini conversation conversion mixin."""
-
 import base64
 import re
 from typing import Any
@@ -33,16 +31,13 @@ from llm_proxy.serialization.responses_toolkit.namespace import (
     flatten_history_tool_name,
 )
 
-# Google's recommended dummy thought signature for conversation history from
-# models that do not produce thought signatures (base64 of
-# "skip_thought_signature_validator"). It passes Gemini's validation while
-# real signatures are preserved verbatim.
+# Google's recommended dummy signature for history from models that do not
+# produce thought signatures (base64 of "skip_thought_signature_validator");
+# it passes Gemini validation while real signatures are preserved verbatim.
 _DUMMY_THOUGHT_SIGNATURE = base64.b64encode(b"skip_thought_signature_validator").decode()
 
 
 class GeminiConversationMixin:
-    """Convert ConversationContext to Gemini format directly."""
-
     provider_name: str = "gemini"
     supported_content_blocks: frozenset[type[ContentBlock]] = frozenset(
         {
@@ -64,19 +59,9 @@ class GeminiConversationMixin:
         file_id: str | None,
         file_url: str | None = None,
     ) -> dict[str, Any] | None:
-        """Build a Gemini part from a FileBlock.
-
-        ``file_data`` may be either a ``data:<mime>;base64,<payload>`` URI or a
-        plain URL. The data URI is decoded into a Gemini ``inline_data`` part
-        (with the data: prefix stripped and the real mime_type extracted); a
-        plain URL is emitted as a ``file_data`` part. ``file_url`` (the
-        Responses ``input_file.file_url`` field) is a remote URL and is emitted
-        the same way. ``file_id`` references a previously uploaded Gemini File
-        API resource and is emitted as ``file_data`` as well.
-
-        HTTP(S) ``file_data.file_uri`` values are downloaded and inlined by the
-        adapter (``GeminiAdapter._download_images_in_gemini_contents``), so
-        ``file_url`` keeps working end to end.
+        """Build a Gemini part from a FileBlock: ``data:`` URIs become
+        ``inline_data``, while plain URLs, ``file_url`` and ``file_id`` become
+        ``file_data`` references. HTTP(S) sources are inlined by the adapter.
         """
         if file_data:
             decoded = GeminiConversationMixin._decode_data_uri(file_data)
@@ -97,7 +82,6 @@ class GeminiConversationMixin:
         media_type: str | None,
         default_media_type: str,
     ) -> dict[str, Any] | None:
-        """Build a Gemini inline_data or file_data part from a media block source."""
         if not data:
             return None
         mime = media_type or default_media_type
@@ -111,11 +95,8 @@ class GeminiConversationMixin:
     def _tool_result_media_part(block: Any) -> dict[str, Any] | None:
         """Build a Gemini ``FunctionResponsePart`` for inline (base64) media.
 
-        ``FunctionResponse.parts`` only carries inline bytes (there is no
-        ``file_uri`` variant on the public generativelanguage API), so
-        URL-sourced media is left to the caller's text degradation: inlining it
-        would need a network fetch, and the adapter's download pass only walks
-        regular content parts, not function responses.
+        ``FunctionResponse.parts`` has no ``file_uri`` variant, so URL-sourced
+        media is left to the caller's text degradation rather than fetched here.
         """
         if isinstance(block, FileBlock):
             if not block.file_data:
@@ -153,12 +134,10 @@ class GeminiConversationMixin:
         contents: list[dict[str, Any]] = []
         system_parts: list[str] = []
 
-        # Map tool call ids to their (flattened) tool names so functionResponse
-        # parts can reference the matching functionCall by name. Gemini requires
-        # functionResponse.name to equal the functionCall.name; the call id is
-        # not a valid name. ToolResultBlock.name is None on the openresponses
-        # path (output items carry only call_id), so the id -> name map built
-        # from assistant messages is the reliable source.
+        # Map tool call ids to their (flattened) names: Gemini requires
+        # functionResponse.name to equal functionCall.name, and the call id is
+        # not a name. ``ToolResultBlock.name`` is None on the openresponses path
+        # (output items carry only call_id), so assistant messages are the source.
         call_id_to_name: dict[str, str] = {}
         for msg in conversation.messages:
             if msg.role != "assistant":
@@ -188,7 +167,7 @@ class GeminiConversationMixin:
                 msg.content, context, call_id_to_name
             )
 
-            # Drop empty placeholder text parts when there is other content.
+            # Drop empty placeholder text parts when other content exists.
             meaningful = [p for p in parts if not (isinstance(p, dict) and p.get("text") == "")]
             if meaningful:
                 parts = meaningful
@@ -196,25 +175,19 @@ class GeminiConversationMixin:
                 continue
 
             if parts:
-                # Gemini's contents are a user/model alternation. Clients on the
-                # OpenAI/Anthropic wires routinely produce two turns in a row
-                # (a mid-conversation system message replayed as a user part, a
-                # tool result followed by the user's next message, or a retry
-                # after a dropped assistant turn), so a same-role neighbour is
-                # merged instead of emitted as a second ``role`` entry.
+                # Gemini's contents alternate user/model. Clients on the OpenAI
+                # and Anthropic wires routinely send two turns in a row (a
+                # replayed system message, a tool result plus the next user
+                # message, a retry), so same-role neighbours are merged.
                 if contents and contents[-1].get("role") == gemini_role:
                     contents[-1].setdefault("parts", []).extend(parts)
                 else:
                     contents.append({"role": gemini_role, "parts": parts})
 
-        # Gemini 2.5+ require thoughtSignature on the functionCall parts of the
-        # current turn (Gemini 3/4 fail with 400 without it); history produced
-        # by other providers (or by Gemini before the proxy cached the
-        # signature) lacks them. Inject Google's recommended dummy signature so
-        # the request passes validation instead of failing with "Function call
-        # is missing a thought_signature". Older models (2.0/1.5) reject
-        # inconsistent signatures, so for those the previous behavior is kept:
-        # strip all when any is missing.
+        # Gemini 2.5+ require thoughtSignature on current-turn functionCalls, and
+        # Gemini 3/4 fail with 400 without it, but history from other providers
+        # lacks it: inject Google's recommended dummy. Older models (2.0/1.5)
+        # reject inconsistent signatures, so for those strip when any is missing.
         if supports_thought_signatures(
             context.model if context else None,
             context.model_family_overrides if context else None,
@@ -228,11 +201,8 @@ class GeminiConversationMixin:
 
     @staticmethod
     def _model_supports_thought_signatures(model: str | None) -> bool:
-        """Whether the target Gemini model supports thought signatures.
-
-        Thought signatures were introduced with Gemini 2.5 and are strictly
-        required for function calling from Gemini 3 on. Older models (2.0/1.5)
-        do not support the field.
+        """Whether the target model supports thought signatures (added in 2.5,
+        mandatory for function calling from 3 on, absent before).
         """
         return supports_thought_signatures(model)
 
@@ -240,19 +210,10 @@ class GeminiConversationMixin:
     def _inject_dummy_thought_signatures(
         contents: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
-        """Add Google's recommended dummy thought signature where one is required.
+        """Add the dummy thought signature where Gemini requires one.
 
-        ``base64("skip_thought_signature_validator")`` is the approach Google
-        recommends for conversation history from models that do not produce
-        thought signatures; it passes Gemini's validation while real signatures
-        (from Gemini responses, re-attached by the adapter cache) are preserved
-        verbatim.
-
-        Only the **first** ``functionCall`` part of each step gets it: that is
-        the one Gemini validates ("the first functionCall part in each step of
-        the current turn must include its thought_signature"), and Google's own
-        responses leave the subsequent parallel calls unsigned. A real
-        signature on that part is never overwritten.
+        Only the first ``functionCall`` of each step gets it: that is the one
+        Gemini validates, and real signatures are never overwritten.
         """
         for msg in contents:
             for part in msg.get("parts", []):
@@ -268,7 +229,6 @@ class GeminiConversationMixin:
     def _all_tool_uses_have_thought_signature(
         conversation: ConversationContext,
     ) -> bool:
-        """Check if all ToolUseBlocks in the conversation have thought_signature."""
         has_any_tool_use = False
         for msg in conversation.messages:
             for block in msg.content:
@@ -276,12 +236,11 @@ class GeminiConversationMixin:
                     has_any_tool_use = True
                     if not block.extra.get("thought_signature"):
                         return False
-        # If there are no tool uses, we can include thoughtSignatures (trivially true).
+        # No tool uses: trivially true, so signatures may be kept.
         return has_any_tool_use
 
     @staticmethod
     def _strip_thought_signatures(contents: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Remove thoughtSignature from all functionCall parts in contents."""
         for msg in contents:
             parts = msg.get("parts", [])
             for part in parts:
@@ -307,7 +266,7 @@ class GeminiConversationMixin:
         policy = context.unsupported_block_policy if context else "drop"
 
         for block in blocks:
-            # Try lossless conversion before applying policy.
+            # Lossless conversion first; the policy only governs the rest.
             converted = try_convert_block(block)
             if converted is not None:
                 block = converted
@@ -320,9 +279,8 @@ class GeminiConversationMixin:
                         produced = self._parse_gemini_markdown_images(block.text)
                     else:
                         produced = [{"text": block.text}]
-                    # A Gemini-issued thoughtSignature on a text part is replayed
-                    # where it arrived (Gemini 3/4 put one on the last part of a
-                    # response; the docs ask for every signature back).
+                    # Replay Gemini-issued text signatures where they arrived;
+                    # Gemini 3/4 put one on the last part of a response.
                     if block.signature and block.signature_origin == "gemini" and produced:
                         produced[-1]["thoughtSignature"] = block.signature
                     parts.extend(produced)
@@ -360,9 +318,8 @@ class GeminiConversationMixin:
                     if doc_text:
                         parts.append({"text": doc_text})
                 else:
-                    # Treat document sources like other media: base64 -> inline_data,
-                    # url/file_id -> file_data. Plain text documents stay in the branch
-                    # above so they are emitted as regular text parts.
+                    # Base64 document sources become inline_data, url/file_id
+                    # become file_data; plain text was handled above.
                     part = self._make_media_part(
                         block.source.type,
                         block.source.data,
@@ -376,9 +333,8 @@ class GeminiConversationMixin:
                 if part:
                     parts.append(part)
             elif isinstance(block, CustomToolUseBlock):
-                # Custom (freeform) tools are bridged to function declarations
-                # with a {"content": string} schema (see request_builder), so
-                # the raw input is re-wrapped to keep history consistent.
+                # Custom tools are bridged to function declarations with a
+                # {"content": string} schema, so the raw input is re-wrapped.
                 parts.extend(self._gemini_tool_context_parts(block))
                 parts.append(
                     {
@@ -392,10 +348,8 @@ class GeminiConversationMixin:
                     }
                 )
             elif isinstance(block, ToolUseBlock):
-                # Built-in tool invocations Gemini returned alongside this
-                # function call (``toolCall`` / ``toolResponse`` parts) come
-                # first: the API asks for them back verbatim, in place, to keep
-                # tool context circulating.
+                # Cached ``toolCall``/``toolResponse`` parts come first: the API
+                # asks for them back verbatim, in place.
                 parts.extend(self._gemini_tool_context_parts(block))
                 function_call: dict[str, Any] = {
                     "name": flatten_history_tool_name(
@@ -403,15 +357,13 @@ class GeminiConversationMixin:
                     ),
                     "args": block.input,
                 }
-                # FunctionCall.id is the correlation id the model's
-                # functionResponse must echo back (Gemini 3 always issues one).
+                # The correlation id the functionResponse must echo back;
+                # Gemini 3 always issues one.
                 if block.id:
                     function_call["id"] = block.id
                 func_call_part: dict[str, Any] = {"functionCall": function_call}
-                # thoughtSignature lives at the PART level (sibling of
-                # functionCall), NOT inside the functionCall object. Gemini
-                # 3.x rejects the field inside functionCall with "Unknown name
-                # thoughtSignature at ...function_call: Cannot find field".
+                # thoughtSignature lives at the PART level, not inside
+                # functionCall: Gemini 3.x rejects the nested field.
                 if block.extra.get("thought_signature"):
                     func_call_part["thoughtSignature"] = block.extra["thought_signature"]
                 parts.append(func_call_part)
@@ -419,10 +371,8 @@ class GeminiConversationMixin:
                 if not block.thinking:
                     continue
                 thought_part: dict[str, Any] = {"thought": True, "text": block.thinking}
-                # Part schema field is ``thoughtSignature`` (no ``signature``
-                # field exists; Gemini 3 rejects unknown fields). Only replay
-                # signatures issued by Gemini itself — e.g. an Anthropic
-                # signature bridged through history would fail validation.
+                # The part field is ``thoughtSignature``, and only Gemini-issued
+                # signatures replay: an Anthropic one would fail validation.
                 if block.signature and block.signature_origin == "gemini":
                     thought_part["thoughtSignature"] = block.signature
                 parts.append(thought_part)
@@ -436,9 +386,8 @@ class GeminiConversationMixin:
                     context.namespace_map if context else None, raw_name
                 )
                 function_response: dict[str, Any] = {"name": func_name}
-                # Gemini 3 always returns an ``id`` with every functionCall and
-                # requires the functionResponse to carry the same one ("Include
-                # this exact id in your functionResponse"); the client's
+                # Gemini 3 returns an ``id`` with every functionCall and requires
+                # the functionResponse to carry the same one; the client's
                 # tool_call_id is that id on both the streamed and parsed paths.
                 if block.tool_use_id:
                     function_response["id"] = block.tool_use_id
@@ -453,11 +402,8 @@ class GeminiConversationMixin:
                         function_response["response"] = {"content": block.content}
                 elif isinstance(block.content, list):
                     # ``FunctionResponse.parts`` accepts ordered multimodal parts
-                    # (Gemini 3 series): base64 media is inlined so the model can
-                    # actually see it. Chat Completions tool results used to lose
-                    # images/audio silently because only TextBlocks were kept.
-                    # A text placeholder is kept alongside so the media is still
-                    # signalled on models that ignore ``parts``.
+                    # (Gemini 3): base64 media is inlined, and a text placeholder
+                    # is kept alongside for models that ignore ``parts``.
                     text_parts: list[str] = []
                     media_parts: list[dict[str, Any]] = []
                     for sub in block.content:
@@ -478,9 +424,8 @@ class GeminiConversationMixin:
                     function_response["response"] = {"content": str(block.content)}
                 parts.append({"functionResponse": function_response})
             else:
-                # Handle unsupported block types via shared degradation logic.
-                # If a block is declared as supported but fell through unhandled,
-                # degrade it anyway as a safe fallback rather than silently dropping.
+                # Shared degradation for unhandled blocks. A block declared as
+                # supported but fallen through is degraded rather than dropped.
                 is_supported = (
                     self.supported_content_blocks and type(block) in self.supported_content_blocks
                 )
@@ -499,14 +444,10 @@ class GeminiConversationMixin:
 
     @staticmethod
     def _gemini_tool_context_parts(block: Any) -> list[dict[str, Any]]:
-        """The ``toolCall`` / ``toolResponse`` parts cached for a tool call.
+        """The ``toolCall``/``toolResponse`` parts cached for a tool call.
 
-        Gemini 3's tool context circulation returns the built-in tools'
-        invocations and results as parts inside the model's content; the API
-        asks for them back verbatim (dropping them loses the grounding context
-        and can fail thought-signature validation). The adapter caches them
-        keyed by the function call id and re-attaches them here, immediately
-        before the ``functionCall`` part they preceded.
+        Gemini 3's tool context circulation expects them back verbatim: dropping
+        them loses grounding context and can fail thought-signature validation.
         """
         cached = block.extra.get("gemini_tool_parts") if isinstance(block.extra, dict) else None
         if not isinstance(cached, list):
@@ -517,30 +458,25 @@ class GeminiConversationMixin:
             if isinstance(part, dict) and ("toolCall" in part or "toolResponse" in part)
         ]
 
-    # ── nano-banana markdown image parsing ────────────────────────────
-
-    # Regex for markdown image syntax: ![alt](data:image/<type>;base64,<data>)
-    # Only data: URIs are matched — HTTP URLs are never treated as images.
+    # Markdown images as ![alt](data:image/<type>;base64,<data>); HTTP URLs are
+    # never treated as images.
     _MARKDOWN_IMAGE_RE: re.Pattern[str] = re.compile(r"!\[[^\]]*\]\((data:[^)]+)\)")
 
     @staticmethod
     def _decode_data_uri(data_uri: str) -> tuple[str, str] | None:
-        """Decode a data: URI into (mime_type, base64_data).
-
-        Returns None when the URI does not contain base64-encoded data.
-        Missing padding (``=``) is handled transparently — the returned
-        *b64* string is the original, unmodified value from the URI.
+        """Decode a data: URI into ``(mime_type, base64_data)``, or ``None`` when
+        it carries no base64 data. Missing padding is validated transparently;
+        the returned *b64* is the original value from the URI.
         """
         if not data_uri.startswith("data:"):
             return None
-        # Strip the "data:" prefix
         rest = data_uri[5:]
         if ";base64," not in rest:
             return None
         mime_type, b64 = rest.split(";base64,", 1)
         if not mime_type or not b64:
             raise ValidationError("Malformed data URI: missing media type or base64 payload")
-        # Add missing padding just for validation, then strip it back
+        # Pad for validation only; the unpadded value is what gets returned.
         missing = len(b64) % 4
         padded = b64 + "=" * (4 - missing) if missing else b64
         try:
@@ -553,15 +489,9 @@ class GeminiConversationMixin:
 
     @classmethod
     def _parse_gemini_markdown_images(cls, text: str) -> list[dict[str, Any]]:
-        """Parse ``![alt](data:image/…;base64,…)`` from *text*.
-
-        Each data URI is emitted as a Gemini ``inline_data`` part.
-        Surrounding text stays as ``text`` parts.  If no markdown images
-        are found the original text is returned as a single text part.
-
-        This mirrors the behaviour of new-api's ``CovertOpenAI2Gemini``
-        and exists purely to support Gemini image-generation models
-        (nano banana) through the ``/v1/chat/completions`` endpoint.
+        """Parse ``![alt](data:image/…;base64,…)`` into ``inline_data`` parts,
+        keeping surrounding text as ``text`` parts. Supports Gemini
+        image-generation models (nano banana) over ``/v1/chat/completions``.
         """
         parts: list[dict[str, Any]] = []
         last_end = 0
@@ -572,14 +502,11 @@ class GeminiConversationMixin:
             start, end = m.start(), m.end()
             data_uri = m.group(1)
 
-            # Emit any text before this match
             if start > last_end:
                 parts.append({"text": text[last_end:start]})
 
-            # Decode the data URI into a Gemini inline_data part.
-            # Invalid base64 in free-text markdown degrades gracefully to
-            # literal text instead of failing the whole request (unlike
-            # explicit image inputs, where malformed data is a 400).
+            # Invalid base64 in free-text markdown degrades to literal text
+            # rather than failing the request; explicit image inputs are a 400.
             try:
                 decoded = cls._decode_data_uri(data_uri)
             except ValidationError:
@@ -595,7 +522,6 @@ class GeminiConversationMixin:
                     }
                 )
             else:
-                # Could not decode — keep the original markdown as text
                 parts.append({"text": m.group(0)})
 
             last_end = end
@@ -603,7 +529,6 @@ class GeminiConversationMixin:
         if not found:
             return [{"text": text}]
 
-        # Emit any trailing text
         if last_end < len(text):
             parts.append({"text": text[last_end:]})
 

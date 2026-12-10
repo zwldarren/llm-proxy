@@ -1,27 +1,12 @@
-"""Public API — the route() orchestration entry point.
+"""Public API: the ``route()`` orchestration entry point.
 
-Ported from UncommonRoute ``router/api.py`` with the following adaptations:
-
-* ``uncommon_route.*`` imports rewritten to ``llm_proxy.routing.*``.
-* Duplicated inline feature helpers (``tool_result_is_error``,
-  ``tool_result_failure_kind``, ``agent_state_pressure``,
-  ``messages_contextual_followup_floor``, ``_user_context_text``) are removed
-  in favor of the shared implementations in ``features.py``.
-* Phase-2 online-learning hooks removed: no ``SignalWeightTracker``/
-  ``v2_lifecycle`` weight learning (static ensemble weights), no Signal B
-  shadow mode (``use_signal_b`` is always True). The ensemble's confidence
-  is Platt-calibrated via the vendored temperature in
-  ``assets/calibration_params.json`` (see ``decision/calibration.py``);
-  ``calibration_*`` args to ``select_from_pool`` stay at their defaults.
-* Circuit-breaker / dynamic discovery removed: candidates come from the
-  ``CandidatePool`` passed by the caller. No ``ModelMapper``.
-* Agent gating (design §7.2): the agent-specific floor/cap branches
-  (pressure-rescue floor, contextual follow-up floor, final-verification
-  floor, early-semantic-failure cap, routine-success cap) execute only when
-  the request is part of a tool loop (``features.has_tools`` or
-  ``features.agent_step_count > 0``). Non-agent chat skips those branches;
-  structured-output floor, vision floor, substance floors, and
-  ``_apply_tier_bounds``/``_derive_tier`` always run.
+Agent gating (design §7.2): the agent-specific floor/cap branches
+(pressure-rescue floor, contextual follow-up floor, final-verification floor,
+early-semantic-failure cap, routine-success cap) execute only when the request
+is part of a tool loop (``features.has_tools`` or
+``features.agent_step_count > 0``). Non-agent chat skips those branches; the
+structured-output floor, vision floor, substance floors and
+``_apply_tier_bounds``/``_derive_tier`` always run.
 """
 
 import random
@@ -69,8 +54,6 @@ from llm_proxy.routing.types import (
     pressure_rescue_premium_window,
 )
 
-# ─── Tier <-> complexity maps (inverse of _derive_tier boundaries) ───
-
 _TIER_ID_TO_COMPLEXITY: frozendict[int, float] = frozendict({0: 0.0, 1: 0.40, 2: 0.68, 3: 0.90})
 _TIER_ORDER: frozendict[Tier, int] = frozendict({Tier.SIMPLE: 0, Tier.MEDIUM: 1, Tier.COMPLEX: 2})
 _PRESSURE_RESCUE_NEXT_TIER: frozendict[Tier, Tier] = frozendict(
@@ -88,14 +71,10 @@ _PUBLIC_TIER_COMPLEXITY: frozendict[Tier, float] = frozendict(
     }
 )
 
-# The source's route() accepts max_output_tokens explicitly (default 4096).
-# Our route() signature derives it from features or falls back to this default.
 _DEFAULT_MAX_OUTPUT_TOKENS = 4096
 
-# ─── Signal A/B singletons ───
-# Signals A (metadata) and B (structural) are cheap, stateless, and eagerly
-# initialized at module load time to avoid thread-safety concerns with
-# check-then-create lazy init under concurrent requests.
+# Signal A (metadata) and B (structural) are cheap and stateless; eagerly
+# initialized at load time to avoid check-then-create races under concurrency.
 _v2_sig_a: MetadataSignal = MetadataSignal()
 _v2_sig_b: StructuralSignal = StructuralSignal()
 
@@ -106,9 +85,8 @@ def _get_sig_b() -> StructuralSignal: return _v2_sig_b
 # fmt: on
 
 
-# Calibrator singleton. Lazily created on first use: the vendored temperature
-# asset deploys to the platform data dir on first read, which should not
-# happen at module import time.
+# Calibrator singleton, lazily created: the vendored temperature asset deploys
+# to the platform data dir on first read, which must not happen at import time.
 _calibrator: PlattCalibrator | None = None
 
 
@@ -120,12 +98,8 @@ def _get_calibrator() -> PlattCalibrator:
 
 
 def _derive_prompt(messages: list[dict[str, Any]] | None) -> str:
-    """Best-effort current-turn prompt text for token estimation / selection.
-
-    The source's route() receives ``prompt`` from the proxy caller. This port
-    only sees the message list, so we derive the latest user turn (falling back
-    to the latest message) as the representative prompt.
-    """
+    """Best-effort current-turn prompt for token estimation/selection: the
+    latest user turn, falling back to the latest message."""
     for message in reversed(messages or []):
         if isinstance(message, dict) and message.get("role") == "user":
             return _message_text(message.get("content"))
@@ -153,13 +127,10 @@ def _estimate_conversation_tokens(messages: list[dict[str, Any]] | None) -> int:
 
 
 def _messages_contain_images(messages: list[dict[str, Any]] | None) -> bool:
-    """Check if any message contains image content.
+    """Any message contains image content.
 
-    Handles multiple protocol formats:
-    - OpenAI /v1/chat/completions: "image_url"
-    - Anthropic /v1/messages: "image"
-    - OpenAI /v1/responses: "input_image"
-    - Legacy/inline: "inline_data"
+    Handles OpenAI ``image_url``, Anthropic ``image``, Responses
+    ``input_image`` and legacy ``inline_data`` shapes.
     """
     if not messages:
         return False
@@ -343,7 +314,6 @@ def _soften_tier_cap_for_agent_state(
 
 
 def _strongest_non_structural_tier(vote_a: TierVote) -> int | None:
-    """Return the strongest sufficiently confident non-structural support."""
     supported: list[int] = []
     if not vote_a.abstained and vote_a.tier_id is not None and vote_a.confidence >= 0.65:
         supported.append(vote_a.tier_id)
@@ -372,24 +342,18 @@ def _row_latest_user_text(row: dict[str, Any]) -> str:
 def _row_closed_form_ask_text(row: dict[str, Any]) -> str | None:
     """The bounded selection ask of the latest user turn, when one exists.
 
-    Two shapes qualify: a long message whose terminal block is a closed-form
-    ask (yes/no directive, lettered options) — the ask is extracted and the
-    material behind it is reference volume — and a latest user turn that is
-    itself a bounded selection question (the corpus convention of a document
-    turn followed by a question turn). When one exists, the difficulty-
-    relevant text is the ask, and the substance/structural floors stand down:
-    they exist for implementation/design asks, not for selection over
-    supplied material.
+    Either the terminal block of a long message (the material behind it is
+    reference volume) or a turn that is itself a bounded selection question.
+    When one exists, the substance/structural floors stand down: they exist
+    for implementation/design asks, not selection over supplied material.
     """
     text = _row_latest_user_text(row)
     ask = extract_closed_form_ask(text)
     if ask is not None:
         return ask
     # The "turn is itself a bounded selection question" shape only holds for a
-    # short question turn. Running the marker test over a long message would
-    # stand the substance/structural floors down on any pasted volume that
-    # merely mentions a marker, so long text qualifies only through the
-    # guarded ``extract_closed_form_ask`` above.
+    # short question turn: running the marker test over a long message would
+    # stand the floors down on any pasted volume that merely mentions a marker.
     if len(text) <= DEFAULT_SIGNAL_TUNING.closed_form_ask_min_chars and is_closed_form_ask(text):
         return text
     return None
@@ -407,14 +371,12 @@ def _row_has_structured_system_prompt(row: dict[str, Any]) -> bool:
 
 
 def _allow_short_structural_medium_floor(row: dict[str, Any]) -> bool:
-    """Use Signal B's soft medium floor only for short asks with real substance.
+    """Signal B's soft medium floor only for short asks with real substance.
 
-    Short prompts like "write one subject line" and "give me a shell one-liner"
-    often trip the structural classifier's medium band; substance checks keep
-    the floor from inflating trivial asks. (The embedding signal this floor was
-    once gated behind was removed with Signal C.) A closed-form ask — yes/no
-    directive, lettered options — is a selection task, not an implementation
-    ask, so the floor never applies to it regardless of substance.
+    Short prompts like "write one subject line" often trip the structural
+    classifier's medium band; substance checks keep the floor from inflating
+    trivial asks. A closed-form ask (yes/no directive, lettered options) is a
+    selection task, not an implementation ask, so the floor never applies to it.
     """
     if _row_closed_form_ask_text(row) is not None:
         return False
@@ -495,12 +457,11 @@ def _cap_uncorroborated_structural_high(
     support_tier = _strongest_non_structural_tier(vote_a)
     if support_tier is not None and support_tier >= 3:
         return vote_b, False, None
-    # Cap target follows Signal A's vote, not the amount of text: "the ask
-    # has substance" and "the ask is an open plan" are different claims, and
-    # the second is precisely what an uncorroborated structural high vote
-    # was not allowed to make. Signal A voting SIMPLE holds the cap at one
-    # vote above the low anchor — MEDIUM — because the disagreement is real
-    # (Signal B saw something); it is just not a COMPLEX vote.
+    # Cap target follows Signal A's vote, not the amount of text: "the ask has
+    # substance" and "the ask is an open plan" are different claims, and the
+    # second is precisely what an uncorroborated structural high vote was not
+    # allowed to make. Signal A voting SIMPLE holds the cap at one vote above
+    # the low anchor (MEDIUM); the disagreement is real, just not a COMPLEX vote.
     capped_tier = min(2, max(1, support_tier or 1))
     if vote_b.tier_id <= capped_tier:
         return vote_b, False, None
@@ -509,8 +470,6 @@ def _cap_uncorroborated_structural_high(
 
 @dataclass(frozen=True)
 class V2ClassifyResult:
-    """Full result from v2 classification, including all signal votes."""
-
     complexity: float
     confidence: float
     tier_id: int
@@ -538,12 +497,11 @@ def _build_signal_row(
     messages: list[dict[str, Any]] | None,
     routing_features: RoutingFeatures | None,
 ) -> dict[str, Any]:
-    """Build a row dict for v2 signals from the message list.
+    """Row dict for v2 signals from the message list.
 
-    The source also accepts ``prompt``/``system_prompt``/``context_features``
-    and synthesizes messages from them when ``messages`` is absent. This port
-    always has ``messages``, so those inputs are dropped (YAGNI); when
-    ``messages`` is empty the signals abstain or fall back to tier-0 metadata.
+    The source's ``prompt``/``system_prompt`` inputs are dropped (this port
+    always has ``messages``); empty messages make the signals abstain or fall
+    back to tier-0 metadata.
     """
     msgs: list[dict[str, Any]] = []
     if messages:
@@ -569,7 +527,6 @@ def _build_signal_row(
                             }:
                                 has_multimodal = True
                             elif p_type == "tool_result":
-                                # Anthropic tool_result: {'type': 'tool_result', 'content': ...}
                                 result_content = p.get("content", "")
                                 if isinstance(result_content, str):
                                     parts.append(result_content)
@@ -616,13 +573,11 @@ def _v2_classify(
     routing_features: RoutingFeatures | None,
     risk_tolerance: float = 0.5,
 ) -> V2ClassifyResult:
-    """Run the v2 signal ensemble. Returns full result with all signal votes.
+    """Run the v2 signal ensemble (A metadata + B structural), full votes returned.
 
-    Signal A (metadata) and Signal B (structural) always run; Signal C
-    (embedding) and its heavy ML stack were removed, so the ensemble decides
-    on A+B alone. Phase-2 online weight learning and shadow-mode gating are
-    removed: Signal B is always active and the ensemble keeps the source's
-    static weights (A=0.50, B=0.10).
+    The embedding signal and online weight learning were removed, so the
+    ensemble decides on A+B alone; B is always active with static weights
+    (A=0.50, B=0.10).
     """
     row = _build_signal_row(messages, routing_features)
     closed_form_ask = _row_closed_form_ask_text(row)
@@ -642,7 +597,6 @@ def _v2_classify(
         )
     )
 
-    # Signal B is always active (Phase-2 shadow mode removed).
     active_votes = [vote_a]
     active_weights = [0.50]
     if not effective_vote_b.abstained:
@@ -698,12 +652,11 @@ def _v2_classify(
         and tier_id < 2
         and _latest_user_has_high_substance(row)
     ):
-        # Keyed on Signal B's *uncapped* vote so the floor still lifts from a
-        # genuinely corroborated high vote, and barred through a capped one:
-        # once the cap has decided that B's high reading failed corroboration,
-        # a held MEDIUM vote must not be re-promoted to COMPLEX by text
-        # substance — the two signals disagreed and that disagreement was,
-        # measured, mostly Signal B over-reading volume (ADR-0029).
+        # Keyed on Signal B's *uncapped* vote so the floor lifts from a genuinely
+        # corroborated high vote and is barred through a capped one: once the cap
+        # has decided B's high reading failed corroboration, text substance must
+        # not re-promote the held MEDIUM vote; that disagreement was measured and
+        # was mostly Signal B over-reading volume (ADR-0029).
         tier_id = 2
         substance_structural_high_floor_applied = True
     if (
@@ -716,9 +669,8 @@ def _v2_classify(
         and effective_vote_b.confidence >= 0.70
         and _latest_user_has_high_substance(row)
     ):
-        # The uncapped condition: a capped vote is B's high reading that
-        # failed corroboration, held at MEDIUM — text substance about the
-        # same volume must not turn that MEDIUM into COMPLEX here.
+        # A capped vote is B's high reading held at MEDIUM; text substance about
+        # the same volume must not turn that MEDIUM into COMPLEX here.
         tier_id = 2
         substance_complexity_floor_applied = True
     complexity = _TIER_ID_TO_COMPLEXITY.get(tier_id, 0.40)
@@ -760,10 +712,9 @@ def classify(
 ) -> RoutingClassification:
     """Extract routing features and run the signal ensemble, in one pass.
 
-    ``route()`` performs exactly this work when it is not handed the result, so
-    callers that need the ensemble's confidence or complexity *before* deciding
-    anything — the judge gate is the only one today — can classify once and pass
-    it along instead of classifying twice.
+    ``route()`` does exactly this when not handed the result, so a caller that
+    needs the ensemble's confidence or complexity before deciding (the judge
+    gate) can classify once and pass it along instead of classifying twice.
     """
     if features is None:
         features = extract_routing_features(messages, max_output_tokens=max_output_tokens)
@@ -797,29 +748,17 @@ def route(
     judge: JudgeConsultation | None = None,
     degrade: bool = False,
 ) -> RoutingDecision:
-    """Route a request to the best model using the v2 multi-signal ensemble.
+    """Route a request to the best model via the v2 multi-signal ensemble.
 
-    Orchestrates: feature extraction → Signal A/B → Ensemble → tier floor/cap
-    heuristics → ``_apply_tier_bounds`` → ``select_from_pool``. Agent-specific
-    floor/cap branches run only when a tool loop is detected (design §7.2).
-
-    Parameters
-    ----------
-    previous_model: If set, the model used for the previous turn in this
-        conversation. The router gives it a stickiness bonus to preserve
-        provider-side prompt caching across turns.
-    classification: A prior :func:`classify` result to reuse instead of
-        classifying again, so a caller that already looked at the ensemble's
-        confidence is deciding from the numbers it saw.
-    degrade: Enable graceful degradation (the fallback ladder): two
-        relaxations — mode assignment and the output half of the context
-        window — apply instead of refusing the request. Recorded as
-        ``degraded=...`` reasoning notes.
-    judge: A judge consultation for this turn. When its verdict owns the tier,
-        that tier replaces the ensemble's complexity before floors and caps are
-        applied — so a judge can never lift a request above a cap or drop it
-        below a floor, and it never contributes a fourth signal vote
-        (ADR-0018). Consultations in shadow mode are recorded and ignored.
+    Chain: features → Signal A/B → ensemble → tier floor/cap heuristics →
+    ``_apply_tier_bounds`` → ``select_from_pool``. ``previous_model`` earns a
+    stickiness bonus to preserve provider-side prompt caching across turns; a
+    judge verdict that owns the tier replaces the ensemble's complexity before
+    floors/caps apply, so it can never lift above a cap or drop below a floor
+    and never votes as a fourth signal (ADR-0018); shadow consultations are
+    recorded and ignored. ``classification`` reuses a prior :func:`classify`
+    result; ``degrade`` enables the graceful-degradation ladder instead of
+    refusing.
     """
     cfg = config or DEFAULT_CONFIG
     constraints = RoutingConstraints()
@@ -831,7 +770,6 @@ def route(
     prompt = _derive_prompt(messages)
     estimated_tokens = _estimate_conversation_tokens(messages)
 
-    # ─── v2: multi-signal ensemble ───
     v2 = classification.v2
 
     signal_votes = {
@@ -845,11 +783,9 @@ def route(
     effective_pricing = pool.pricing
     routing_assignments = getattr(pool, "routing_assignments", None)
 
-    # Detect images in messages: if present, require image-capable models
     if not require_images and _messages_contain_images(messages):
         require_images = True
 
-    # ─── Conversation continuity: previous model stickiness + quality ───
     if previous_model:
         features = replace(features, previous_model=previous_model)
         prev_quality = pool.served_qualities.get(previous_model)
@@ -863,8 +799,8 @@ def route(
     pressure_rescue_floor: Tier | None = None
     pressure_floor_note: str | None = None
 
-    # Agent-only floor/cap branches (design §7.2). For non-agent chat these are
-    # skipped entirely; the non-agent floors below still run.
+    # Agent-only floor/cap branches (design §7.2); non-agent chat skips them
+    # entirely, the non-agent floors below still run.
     agent_active = features.has_tools or features.agent_step_count > 0
 
     if agent_active:
@@ -876,7 +812,6 @@ def route(
             effective_tier_floor = contextual_followup_floor
             feature_bound_notes.append(f"context-followup-floor={contextual_followup_floor.value}")
 
-    # ─── Non-agent floors (always run) ───
     if _row_has_structured_system_prompt({"messages": messages or []}) and (
         effective_tier_floor is None or _TIER_ORDER[effective_tier_floor] < _TIER_ORDER[Tier.MEDIUM]
     ):
@@ -937,12 +872,10 @@ def route(
     if early_semantic_failure_cap_applied and cap_softened_note:
         effective_tier_cap = Tier.MEDIUM
         cap_softened_note = "tier-cap-preserved(early-semantic-failure)"
-    # ─── Judge: an eligible verdict owns the tier, bounds still apply after ───
-    # The substitution happens here — below the floor/cap machinery, above
-    # ``_apply_tier_bounds`` — which is what keeps the judge from overruling a
-    # floor or a cap. The ensemble's own vote stays visible in ``signals_text``
-    # and ``signal_votes``, so disagreement stays measurable instead of being
-    # overwritten by the verdict.
+    # The substitution happens below the floor/cap machinery and above
+    # ``_apply_tier_bounds``, which is what keeps the judge from overruling a
+    # floor or a cap. The ensemble's vote stays visible in ``signals_text`` and
+    # ``signal_votes``, so disagreement stays measurable.
     judge_meta: dict[str, Any] | None = None
     judge_note: str | None = None
     base_complexity = v2.complexity
@@ -970,8 +903,6 @@ def route(
         tier_cap=effective_tier_cap,
     )
 
-    # Phase-2 RouteConfidenceCalibrator removed: ensemble confidence is used
-    # directly and the calibration_* args to select_from_pool stay default.
     confidence = v2.confidence
     reasoning_parts = list(v2.signals_text)
     if judge_note:

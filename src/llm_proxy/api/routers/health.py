@@ -1,5 +1,3 @@
-"""Health check API endpoints."""
-
 from datetime import datetime
 from typing import Any
 
@@ -18,7 +16,6 @@ router = APIRouter(prefix="/api/health", tags=["health"])
 
 @router.get("")
 async def health_check(request: Request) -> dict[str, Any]:
-    """Get health status of the service."""
     db_healthy = False
     db_status = "unavailable"
     try:
@@ -56,9 +53,9 @@ async def health_check(request: Request) -> dict[str, Any]:
                 "healthy": redis_healthy,
                 "enabled": redis_client is not None and redis_client.is_connected,
             },
-            # Not a health signal — never degrades `status`. It reports which
-            # store actually holds the rate-limit windows, because a configured
-            # limit means something different per process than per deployment.
+            # Not a health signal, so it never degrades ``status``: it reports which
+            # store holds the rate-limit windows, since a limit means per-process
+            # rather than per-deployment.
             "rate_limiting": limiter_status(),
         },
         "timestamp": datetime.now().isoformat(),
@@ -67,7 +64,6 @@ async def health_check(request: Request) -> dict[str, Any]:
 
 @router.get("/ready")
 async def readiness_probe(request: Request) -> dict[str, Any]:
-    """Readiness probe for Kubernetes/container orchestration."""
     health = await health_check(request)
 
     if health["status"] == "healthy":
@@ -81,5 +77,4 @@ async def readiness_probe(request: Request) -> dict[str, Any]:
 
 @router.get("/live")
 async def liveness_probe() -> dict[str, Any]:
-    """Liveness probe for Kubernetes/container orchestration."""
     return {"status": "alive", "timestamp": datetime.now().isoformat()}

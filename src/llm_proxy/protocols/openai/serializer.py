@@ -1,7 +1,4 @@
-"""OpenAI Chat Completions protocol serializer.
-
-Converts between OpenAI Chat Completions wire format and InternalRequest/InternalResponse.
-"""
+"""OpenAI Chat Completions protocol serializer."""
 
 from llm_proxy.protocols.openai.formatting import OpenAIFormattingMixin
 from llm_proxy.protocols.openai.parsing import OpenAIParsingMixin
@@ -11,12 +8,7 @@ from llm_proxy.protocols.serializer_base import ProtocolSerializer
 
 @register_protocol_serializer("openai")
 class OpenAIProtocolSerializer(OpenAIParsingMixin, OpenAIFormattingMixin, ProtocolSerializer):
-    """OpenAI Chat Completions protocol serializer.
-
-    Converts between OpenAI Chat Completions wire format and InternalRequest/InternalResponse.
-    Supports all OpenAI Chat Completions features including tool calls, thinking,
-    response formats, embeddings, and OpenAI-specific parameters.
-    """
+    """Chat Completions wire format ↔ Internal* models, including tool calls and thinking."""
 
     @property
     def protocol_name(self) -> str:

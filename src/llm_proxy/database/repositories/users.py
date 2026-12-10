@@ -1,8 +1,5 @@
-"""User repository operations.
-
-Manages admin/UI user accounts stored in the ``users`` table. Password
-verification itself lives in ``llm_proxy.security.passwords`` (bcrypt); this
-repository only handles persistence and lookups.
+"""User account persistence; password verification itself lives in
+``llm_proxy.security.passwords`` (bcrypt).
 """
 
 from datetime import UTC, datetime
@@ -19,8 +16,6 @@ ALLOWED_ROLES = frozenset({"admin", "viewer"})
 
 
 class UserRepository(BaseRepository):
-    """Repository for user account management."""
-
     async def get_by_username(self, username: str) -> UserRecord | None:
         """Get a user by username (case-insensitive, literal match).
 
@@ -41,9 +36,8 @@ class UserRepository(BaseRepository):
     async def get_by_login(self, identifier: str) -> UserRecord | None:
         """Resolve a login identifier as username first, then verified email.
 
-        The login form has one field. Resolving username first preserves the
-        existing identifier for accounts that later add an email; email is
-        only consulted when no username matches.
+        The login form has one field; username-first preserves existing
+        identifiers for accounts that later add an email.
         """
         normalized = identifier.strip().lower()
         user = await self.get_by_username(normalized)
@@ -116,23 +110,17 @@ class UserRepository(BaseRepository):
         return result.first() is not None
 
     async def has_admin(self) -> bool:
-        """Return True if at least one active admin user exists.
-
-        Used to decide whether the first-run setup screen is required.
-        """
+        """True when at least one active admin exists (drives the first-run setup)."""
         return await self.count_active_admins() > 0
 
     async def count_active_admins(self, *, for_update: bool = False) -> int:
-        """Return the number of active admin users.
+        """Count active admins; backs the last-active-admin guards on delete /
+        demote / deactivate.
 
-        Backs the last-active-admin guards on delete / demote / deactivate so
-        a deployment can never be left without any usable admin account.
-
-        ``for_update`` locks the admin rows for the rest of the transaction.
-        The count alone is not enough under concurrent admin removal: two
-        transactions can each observe two admins and then remove one, leaving
-        zero. Locking the rows serializes those transactions (a no-op on
-        SQLite, which serializes writers anyway).
+        ``for_update`` locks the admin rows for the rest of the transaction:
+        the count alone lets two concurrent removals each observe two admins
+        and leave zero. Locking serializes them (a no-op on SQLite, which
+        serializes writers anyway).
         """
         condition = (UserRecord.role == "admin", UserRecord.is_active.is_(True))
         if for_update:
@@ -148,19 +136,8 @@ class UserRepository(BaseRepository):
     async def create_initial_admin(self, username: str, password_hash: str) -> UserRecord:
         """Atomically check and create the first admin user.
 
-        Uses SELECT ... FOR UPDATE to prevent race conditions where two
-        concurrent setup requests both pass has_admin() and create duplicate
-        admin accounts. Raises ValueError if an admin already exists.
-
-        Args:
-            username: Normalized admin username.
-            password_hash: Pre-hashed admin password.
-
-        Returns:
-            The newly created UserRecord.
-
-        Raises:
-            ValueError: If an admin user already exists.
+        ``SELECT ... FOR UPDATE`` so two concurrent setup requests cannot both
+        pass ``has_admin()``. Raises ValueError if an admin already exists.
         """
         stmt = (
             select(UserRecord.id)
@@ -191,18 +168,9 @@ class UserRepository(BaseRepository):
         sort_by: str = "username",
         sort_dir: str = "asc",
     ) -> list[UserRecord]:
-        """List users with optional search, sorting, and pagination.
-
-        Args:
-            limit: Maximum number of users to return.
-            offset: Number of users to skip.
-            search: Case-insensitive username substring filter.
-            sort_by: ``username``, ``role``, ``status`` (active first in asc),
-                or ``created``.
-            sort_dir: ``asc`` or ``desc``.
-
-        Returns:
-            List of UserRecord instances.
+        """Search, sort and paginate users; ``search`` is a case-insensitive
+        username substring. ``sort_by`` accepts ``username``, ``role``,
+        ``status`` (active first in asc) or ``created``.
         """
         stmt = select(UserRecord)
         if search:
@@ -259,24 +227,12 @@ class UserRepository(BaseRepository):
         return True
 
     async def update_username(self, user_id: int, new_username: str) -> UserRecord | None:
-        """Rename a user, enforcing normalization and uniqueness.
+        """Rename a user, normalizing like on creation; a no-op rename succeeds
+        silently.
 
-        The username is normalized (stripped, lowercased) like on creation.
-        A no-op rename to the current username succeeds silently. When the
-        username actually changes, the user's token_version is bumped so any
-        previously issued JWT stops working; this prevents a leaked JWT from
-        becoming valid again if the username is ever recycled.
-
-        Args:
-            user_id: The user to rename.
-            new_username: The desired username (pre-normalization).
-
-        Returns:
-            The updated UserRecord, or None if the user does not exist.
-
-        Raises:
-            ValueError: If the normalized username is already taken by
-                another user.
+        An actual rename bumps ``token_version`` so any previously issued JWT
+        stops working (a leaked JWT must not become valid again if the username
+        is recycled). Raises ValueError when the new name is taken.
         """
         user = await self.get_by_id(user_id)
         if user is None:
@@ -350,8 +306,8 @@ class UserRepository(BaseRepository):
         user.budget_reset_day = budget_reset_day
         if budget_usd is None:
             # Clearing the cap also drops a stale manual reset stamp: without
-            # this, re-setting a budget later would count spend from the old
-            # reset point — i.e. the period in which the account was unlimited.
+            # this, re-setting a budget later would count spend from the period
+            # in which the account was unlimited.
             user.budget_reset_at = None
         await self.session.flush()
         await self.session.refresh(user)
@@ -372,13 +328,7 @@ class UserRepository(BaseRepository):
         return user
 
     async def set_role(self, user_id: int, role: str) -> UserRecord | None:
-        """Change a user's role.
-
-        Returns the updated user, or None when the user does not exist.
-
-        Raises:
-            ValueError: If the role is not one of the allowed values.
-        """
+        """Change a user's role; raises ValueError unless it is in ``ALLOWED_ROLES``."""
         if role not in ALLOWED_ROLES:
             raise ValueError(f"Invalid role: {role}. Must be one of {sorted(ALLOWED_ROLES)}")
         user = await self.get_by_id(user_id)
@@ -406,7 +356,6 @@ class UserRepository(BaseRepository):
 
         Deactivation blocks login and (via the API-key cache snapshot of the
         owner's status) stops all of the user's API keys from authenticating.
-        Returns the updated user, or None when the user does not exist.
         """
         user = await self.get_by_id(user_id)
         if not user:
@@ -417,16 +366,13 @@ class UserRepository(BaseRepository):
         return user
 
     async def delete_user(self, user_id: int) -> bool:
-        """Delete a user after verifying no dependent records exist.
-
-        Checks for dependent API keys and sessions before allowing deletion.
-        Raises ValueError if the user still has dependent records.
+        """Delete a user after verifying no dependent records exist; raises
+        ValueError if the user still has active API keys or sessions.
         """
         user = await self.get_by_id(user_id)
         if not user:
             return False
 
-        # Check for dependent records before allowing hard-deletion.
         # Only active sessions block deletion; deactivated sessions are
         # effectively orphaned and will be cleaned up.
         for table, label, active_filter in [
@@ -460,23 +406,12 @@ class UserRepository(BaseRepository):
         email: str | None = None,
         email_verified_by: str | None = None,
     ) -> UserRecord:
-        """Create a new user with a pre-hashed password.
+        """Create a user with a pre-hashed password.
 
-        Args:
-            username: The username (will be normalized to lowercase).
-            password_hash: The pre-hashed password.
-            role: The user role. Must be one of: admin, viewer.
-                Defaults to "viewer" (least privilege).
-            must_change_password: When True, the user must set a new password
-                before accessing anything beyond the password-change endpoint.
-                Used for admin-created accounts, whose initial password is
-                known to the admin.
-
-        Returns:
-            The newly created UserRecord.
-
-        Raises:
-            ValueError: If the role is invalid or the username already exists.
+        Normalizes the username to lowercase; ``must_change_password`` forces
+        the admin-created user to set a new password first (the initial
+        password is known to the admin). Raises ValueError for an invalid role
+        or a taken username.
         """
         if role not in ALLOWED_ROLES:
             raise ValueError(f"Invalid role: {role}. Must be one of {sorted(ALLOWED_ROLES)}")
@@ -504,8 +439,6 @@ class UserRepository(BaseRepository):
         await self.session.refresh(user)
         return user
 
-    # ── Per-user tracing configuration ────────────────────────────────
-
     async def get_tracing_config(self, user_id: int) -> dict[str, Any] | None:
         """Return the user's personal tracing configuration, or None if unset.
 
@@ -518,15 +451,7 @@ class UserRepository(BaseRepository):
         return user.tracing_config
 
     async def set_tracing_config(self, user_id: int, config: dict[str, Any] | None) -> bool:
-        """Persist the user's personal tracing configuration.
-
-        Args:
-            user_id: The user whose config to update.
-            config: Tracing configuration dict, or None to clear.
-
-        Returns:
-            True if the user was found and updated, False otherwise.
-        """
+        """Persist the user's personal tracing configuration; ``None`` clears it."""
         user = await self.get_by_id(user_id)
         if user is None:
             return False

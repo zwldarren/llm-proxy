@@ -1,15 +1,9 @@
-"""Gemini Interactions provider serializer.
+"""Gemini Interactions provider serializer, registered as ``"gemini-interactions"``.
 
-Registered as ``"gemini-interactions"`` (the registry resolves
-``llm_proxy.serialization.gemini_interactions.serializer``). Implements the
-same ``ProviderSerializer`` interface as the legacy
-``GeminiProviderSerializer`` — ``build_provider_request`` /
-``parse_provider_response`` / ``get_chunk_converter`` — so the Gemini adapter
-can switch dialects through its ``api_variant`` configuration without any
-changes to the client protocols or internal models.
-
-Mixin modules live alongside in this package. Audio helpers are shared with
-the legacy serializer via ``serialization/gemini/speech.py``.
+Implements the same ``ProviderSerializer`` interface as the legacy
+``GeminiProviderSerializer``, so the Gemini adapter switches dialects through
+``api_variant`` without touching client protocols or internal models. Audio
+helpers are shared with the legacy serializer via ``gemini/speech.py``.
 """
 
 from llm_proxy.serialization.gemini_interactions import (
@@ -28,22 +22,10 @@ class GeminiInteractionsProviderSerializer(
     GeminiInteractionsRequestBuilderMixin,
     ProviderSerializer,
 ):
-    """Gemini Interactions API provider serializer.
-
-    Handles Unified -> Interactions request bodies (stateless Step-array
-    ``input``, ``generation_config``, ``response_format``) and Interactions
-    -> Unified responses (``steps[]`` timeline, new usage vocabulary).
-    """
-
     _DEFAULT_PROVIDER_NAME = "gemini-interactions"
 
     def get_chunk_converter(self, model: str = "", request_id: str = ""):
-        """Return the Interactions-specific chunk converter.
-
-        Converts Interactions SSE events (``step.start``/``step.delta``/
-        ``interaction.completed`` …) to canonical OpenAI
-        ``chat.completion.chunk`` dicts.
-        """
+        """Return a converter from Interactions SSE events to OpenAI ``chat.completion.chunk``."""
         from llm_proxy.serialization.gemini_interactions.streaming_converter import (
             InteractionsStreamingTransformer,
         )

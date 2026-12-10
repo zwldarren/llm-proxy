@@ -127,14 +127,12 @@ _ESCALATION_CRITERIA: frozendict[str, str] = frozendict(
 
 
 def _truncate(text: str, budget: int) -> str:
-    """Truncate to ``budget`` characters keeping the head AND the tail.
+    """Truncate to ``budget`` chars keeping the head AND the tail.
 
-    A long turn hides its point at both ends — a question can sit under long
-    pasted content as easily as over it — so the excerpt keeps a head and a tail
-    with an explicit marker for the omitted middle, rather than a head alone:
-    the head-only cut dropped the ask of every request whose question came after
-    the content it refers to (ADR-0029). The marker reports what was actually
-    omitted from the middle, not the raw overflow, so the window stays honest.
+    A long turn hides its point at both ends: a question can sit under long
+    pasted content as easily as over it, and a head-only cut dropped it
+    (ADR-0029). The marker reports what was actually omitted, not the raw
+    overflow, so the window stays honest.
     """
     if budget <= 0:
         return ""
@@ -187,17 +185,11 @@ def build_judge_state(
 ) -> dict[str, Any]:
     """Render the bounded, structured excerpt the judge receives as ``state``.
 
-    The current ask and the capability flags are never dropped; only *earlier*
-    user turns compete for the history budget (the shape LiteLLM's classifier
-    context uses, and the reason its budget bounds prior turns only). Overlong
-    text keeps a head and a tail (see :func:`_truncate`). Assistant and tool
-    content is deliberately absent: the judge classifies the request, not the
-    model's own prior output.
-
-    The result is a JSON object rather than a bare string so the judge can see
-    each field for what it is (the ADR's "its content is data, never
-    instruction" rule), and so a prompt-injection attempt in one field cannot
-    masquerade as another.
+    The current ask and capability flags are never dropped; only earlier user
+    turns compete for the history budget, and assistant/tool content is absent
+    (the judge classifies the request, not prior output). A JSON object, not a
+    bare string, so a prompt-injection attempt in one field cannot masquerade
+    as another.
     """
     rows = [m for m in (messages or []) if isinstance(m, dict)]
     user_turns = [m for m in rows if m.get("role") == "user"]
@@ -279,20 +271,11 @@ def build_judge_questions(*, include_escalation: bool = True) -> dict[str, dict[
 class JudgeVerdict:
     """What the judge said about one request.
 
-    Attributes:
-        tier: The tier the judge chose, or ``None`` when it abstained (the
-            *ambiguous* option) or when no usable answer came back.
-        probabilities: The normalised distribution over the tier options that
-            were offered, including ``ambiguous``. Empty when the answer
-            carried no distribution.
-        escalation_probability: P(a frontier model would measurably beat a
-            cheap capable one), when the escalation question was asked and
-            answered.
-        upstream_confidence: The provider's ``confidence`` field, kept for
-            telemetry only. It is a distribution-peakiness statistic, not
-            P(correct), and must never be used as a vote's confidence.
-        answers: The raw answer map, so telemetry can record what actually came
-            back without re-parsing.
+    ``tier`` is ``None`` on an ``ambiguous`` answer or when no usable answer
+    came back; ``probabilities`` covers the offered options including
+    ``ambiguous``. ``upstream_confidence`` is the provider's ``confidence``
+    field, kept for telemetry only: a distribution-peakiness statistic, never
+    a vote's confidence.
     """
 
     tier: Tier | None = None

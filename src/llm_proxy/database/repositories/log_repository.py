@@ -1,5 +1,3 @@
-"""Combined log repository with CRUD and usage statistics."""
-
 import base64
 import hashlib
 import time
@@ -60,11 +58,6 @@ _schema_cache = _SchemaCache()
 
 
 class LogRepository(BaseUsageRepository):
-    """Repository for request/response logs.
-
-    Combines CRUD operations and usage statistics.
-    """
-
     def __init__(self, session: AsyncSession):
         super().__init__(session, RequestLog)
 
@@ -103,24 +96,20 @@ class LogRepository(BaseUsageRepository):
         "cache_read_input_tokens",
         "cached_prompt_tokens",
         "fallback_count",
-        # Audit fields - Where
         "server_hostname",
         "service_name",
         "service_version",
-        # Audit fields - What
         "event_type",
         "action_category",
         "resource_type",
         "resource_id",
         "outcome",
-        # Audit fields - Integrity
         "sequence_number",
         "content_hash",
         "previous_hash",
     )
 
     async def _get_request_log_column_names(self) -> set[str]:
-        """Get actual request_logs columns with caching."""
         cached = _schema_cache.get_table_columns(RequestLog.__tablename__)
         if cached is not None:
             return cached
@@ -134,11 +123,9 @@ class LogRepository(BaseUsageRepository):
         return result
 
     async def _build_column_projection(self, column_names: tuple[str, ...]) -> list[Any]:
-        """Build select columns that tolerate missing schema fields.
-
-        For missing columns in older databases, we project NULL with the expected label
-        so API responses still validate and the logs page remains usable.
-        """
+        """Select columns tolerant of missing schema fields: a missing column in an
+        older database projects NULL under the expected label so API responses
+        still validate and the logs page stays usable."""
         available_columns = await self._get_request_log_column_names()
         table = RequestLog.__table__
 
@@ -155,8 +142,7 @@ class LogRepository(BaseUsageRepository):
 
     @staticmethod
     def _normalize_api_log_row(row: dict[str, Any]) -> dict[str, Any]:
-        """Normalize nullable JSON-ish fields for Pydantic response schema."""
-
+        """Normalize nullable JSON-ish fields for the Pydantic response schema."""
         row["request_headers"] = row.get("request_headers") or {}
         row["request_body"] = row.get("request_body") or {}
         row["response_headers"] = row.get("response_headers") or {}
@@ -166,13 +152,12 @@ class LogRepository(BaseUsageRepository):
 
     @staticmethod
     def _build_insert_values(log: RequestLog) -> dict[str, Any]:
-        """Build INSERT payload for request_logs from a RequestLog object.
+        """Build INSERT payload for ``request_logs``.
 
-        ``content_hash_version`` is stamped explicitly rather than left to the
-        column default: that default describes no algorithm this repository
-        writes (only :meth:`create_audit_log_with_integrity` computes hashes),
-        so a row inserted without it would record a version the hash chain
-        never used.
+        ``content_hash_version`` is stamped explicitly: the column default
+        describes no algorithm this repository writes (only the audit path
+        computes hashes), so a row inserted without it would record a version
+        the hash chain never used.
         """
         version = log.content_hash_version
 
@@ -229,7 +214,6 @@ class LogRepository(BaseUsageRepository):
         }
 
     async def _get_table_names(self) -> set[str]:
-        """Get all table names with caching."""
         cached = _schema_cache.get_tables()
         if cached is not None:
             return cached
@@ -241,7 +225,6 @@ class LogRepository(BaseUsageRepository):
         return result
 
     async def _get_table_column_names(self, table_name: str) -> set[str]:
-        """Get existing column names for a table with caching."""
         cached = _schema_cache.get_table_columns(table_name)
         if cached is not None:
             return cached
@@ -255,10 +238,9 @@ class LogRepository(BaseUsageRepository):
     async def _build_filtered_insert_values(
         self, rows: Sequence[RequestLog | dict[str, Any]]
     ) -> list[dict[str, Any]]:
-        """Build INSERT payloads filtered to columns that actually exist in DB.
-
-        Accepts ORM instances (audit/single-row callers) and pre-built dicts
-        (the background writer), so both paths share the same column filter.
+        """Build INSERT payloads filtered to columns that actually exist; accepts
+        ORM instances (audit/single-row callers) and pre-built dicts (background
+        writer), so both paths share the filter.
         """
 
         existing_columns = await self._get_request_log_column_names()
@@ -272,17 +254,14 @@ class LogRepository(BaseUsageRepository):
         return filtered_values
 
     async def create_log(self, log: RequestLog) -> RequestLog:
-        """Persist a new log entry."""
         self.session.add(log)
         await self.session.flush()
         await self.session.refresh(log)
         return log
 
     async def create_logs_bulk(self, logs: list[RequestLog]) -> int:
-        """Persist multiple log entries efficiently.
-
-        Uses dialect-specific upsert to avoid failing the entire batch on a rare
-        duplicate request_id. Supports both SQLite and PostgreSQL.
+        """Dialect-specific upsert so a rare duplicate ``request_id`` fails only
+        that row, not the whole batch (SQLite and PostgreSQL).
         """
 
         if not logs:
@@ -292,10 +271,8 @@ class LogRepository(BaseUsageRepository):
         return await self._insert_values(values)
 
     async def create_log_values_bulk(self, rows: list[dict[str, Any]]) -> int:
-        """Persist pre-built log INSERT values (background writer path).
-
-        Skips ORM instance construction; the upsert semantics and column
-        filtering are those of :meth:`create_logs_bulk`.
+        """Persist pre-built INSERT values (background writer path), with the same
+        upsert and column filtering as :meth:`create_logs_bulk`.
         """
 
         if not rows:
@@ -308,25 +285,21 @@ class LogRepository(BaseUsageRepository):
         if not values:
             return 0
 
-        # Detect dialect and use appropriate upsert syntax. The dicts are
-        # passed as executemany parameters (no ``.values(list)``) so the
-        # statement compiles once regardless of batch size — a multi-row
+        # The dicts are passed as executemany parameters (no ``.values(list)``)
+        # so the statement compiles once regardless of batch size; a multi-row
         # VALUES clause keys the compilation cache on the row count and would
         # recompile for every distinct batch size.
         dialect_name = self.session.bind.dialect.name if self.session.bind else "sqlite"
 
         if dialect_name == "postgresql":
-            # PostgreSQL: use ON CONFLICT DO NOTHING
             stmt = pg_insert(RequestLog).on_conflict_do_nothing()
         else:
-            # SQLite: use OR IGNORE prefix
             stmt = sqlite_insert(RequestLog).prefix_with("OR IGNORE")
 
         await self.session.execute(stmt, values)
         return len(values)
 
     async def _supports_integrity(self) -> bool:
-        """Check if the database schema supports audit log integrity features."""
         request_log_columns = await self._get_request_log_column_names()
         table_names = await self._get_table_names()
 
@@ -345,22 +318,11 @@ class LogRepository(BaseUsageRepository):
         self,
         log: RequestLog,
     ) -> RequestLog:
-        """Create an audit log entry with hash chain integrity.
+        """Create an audit log entry with hash chain integrity (``log_type='audit'``).
 
-        This method atomically:
-        1. Gets the next sequence number from audit_sequence
-        2. Computes content hash
-        3. Computes chain hash linking to previous entry
-        4. Inserts the log entry with integrity fields
-        5. Updates the sequence counter
-
-        This ensures the audit log chain cannot be modified without detection.
-
-        Args:
-            log: RequestLog to create (must have log_type='audit')
-
-        Returns:
-            Created RequestLog with integrity fields populated
+        Atomically takes the next sequence number, links the chain hash,
+        inserts, and updates the counter, so the chain cannot be modified
+        without detection.
         """
         if not await self._supports_integrity():
             await self.create_logs_bulk([log])
@@ -372,8 +334,8 @@ class LogRepository(BaseUsageRepository):
         seq = seq_result.scalar_one_or_none()
 
         if seq is None:
-            # Genesis row missing — seed it and fall back to bulk insert.
-            # The next write will pick up the chain from sequence 1.
+            # Genesis row missing: seed it and fall back to bulk insert; the
+            # next write picks up the chain from sequence 1.
             ts = time.time()
             genesis = AuditSequence(id=1, current_sequence=0, last_hash="GENESIS", updated_at=ts)
             self.session.add(genesis)
@@ -431,9 +393,9 @@ class LogRepository(BaseUsageRepository):
             )
             .outerjoin(RequestLog, FeedbackRecord.request_id == RequestLog.request_id)
             # ``created_at`` is a float epoch and rows can tie (written in one
-            # flush); offset paging over a non-unique sort key is
-            # non-deterministic, so a tie straddling a page boundary can be
-            # dropped or duplicated. ``request_id`` pins each page.
+            # flush); offset paging over a non-unique sort key can drop or
+            # duplicate a tie straddling a page boundary, so ``request_id`` pins
+            # each page.
             .order_by(FeedbackRecord.created_at, FeedbackRecord.request_id)
             .limit(limit)
             .offset(offset)
@@ -473,23 +435,19 @@ class LogRepository(BaseUsageRepository):
     ) -> list[dict[str, Any]]:
         """Recorded judge verdicts joined with their parent request (training export).
 
-        Driven by the judge call rows (``log_type='judge'``): each names the
-        parent request it was consulted for. Returns ``(judge_log, parent_log,
-        signal)`` triples; the user's feedback signal on the parent rides along
-        when it has been given.
-
-        Rows come back in ascending timestamp order, matching
-        :meth:`get_feedback_dataset_rows`, so the endpoint's ``since`` lower
-        bound advances page over page for both corpora.
+        Driven by ``log_type='judge'`` rows, each naming the parent request it
+        was consulted for; returns ``(judge_log, parent_log, signal)`` triples.
+        Ascending timestamp order matches :meth:`get_feedback_dataset_rows`, so
+        ``since`` advances page over page for both corpora.
         """
         judge_stmt = select(RequestLog.request_id, RequestLog.log_metadata).where(
             RequestLog.log_type == "judge"
         )
         if since is not None:
             judge_stmt = judge_stmt.where(RequestLog.timestamp >= since)
-        # Same stable-page tiebreaker as ``get_feedback_dataset_rows``: a
-        # float timestamp can tie between sibling judge rows, and offset
-        # paging over a non-unique sort key can drop or duplicate a verdict.
+        # Same stable-page tiebreaker as ``get_feedback_dataset_rows``: sibling
+        # judge rows can tie on the float timestamp, and offset paging over a
+        # non-unique sort key drops or duplicates verdicts.
         judge_stmt = (
             judge_stmt.order_by(RequestLog.timestamp, RequestLog.request_id)
             .limit(limit)
@@ -571,11 +529,7 @@ class LogRepository(BaseUsageRepository):
 
     @staticmethod
     def _apply_user_id_filter(filters: list[Any], user_id: int | None) -> list[Any]:
-        """Append a user_id filter if provided.
-
-        Extracted as a helper to avoid repeating the same pattern across
-        get_logs_for_api, get_logs_cursor, search_logs_for_api, etc.
-        """
+        """Append a user_id filter when provided; shared by the API query builders."""
         if user_id is not None:
             filters.append(RequestLog.user_id == user_id)
         return filters
@@ -584,10 +538,9 @@ class LogRepository(BaseUsageRepository):
     def _apply_fallback_filter(filters: list[Any], had_fallback: bool | None) -> list[Any]:
         """Filter on whether the request needed a provider fallback.
 
-        ``fallback_count`` is three-state: NULL for rows written before the
-        column existed (the fact is unknown), 0 for a request no provider
-        failure touched, and >0 for the number of switches. ``True`` matches
-        only >0 and ``False`` only the explicit 0 — legacy NULL rows match
+        ``fallback_count`` is three-state: NULL (predates the column, the fact
+        is unknown), 0 (no provider failure), >0 (switch count). ``True``
+        matches only >0 and ``False`` only explicit 0; legacy NULL rows match
         neither, because pretending they had no fallback would be a guess.
         """
         if had_fallback is True:
@@ -617,7 +570,6 @@ class LogRepository(BaseUsageRepository):
         user_id: int | None = None,
         had_fallback: bool | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
-        """Get logs for API responses using column projection."""
         if page < 1:
             page = 1
         if page_size < 1:
@@ -879,11 +831,10 @@ class LogRepository(BaseUsageRepository):
     async def delete_old_logs(
         self, *, older_than_ts: float, log_type: str | None = None, user_id: int | None = None
     ) -> int:
-        """Delete logs older than the given timestamp; returns rowcount.
+        """Delete logs older than ``older_than_ts``; returns rowcount.
 
-        When user_id is provided, only logs belonging to that user are deleted.
-        Deletion runs in bounded batches (see ``_delete_in_batches``) so a large
-        retention backlog cannot hold the write lock for one long transaction.
+        Bounded batches (``_delete_in_batches``) so a large backlog cannot hold
+        the write lock in one long transaction.
         """
         conditions = [RequestLog.timestamp < older_than_ts]
         if log_type is not None:
@@ -894,16 +845,10 @@ class LogRepository(BaseUsageRepository):
 
 
 def _build_audit_content_hash_data(log: RequestLog) -> dict[str, Any]:
-    """Build the canonical data used to compute an audit log's content hash.
-
-    Covers all meaningful audit fields — identity, classification, cost,
-    tokens, timing, and payload — so that tampering with any recorded
-    attribute is detectable via the hash chain.
-
-    Integrity fields (sequence_number, previous_hash, content_hash,
-    content_hash_version) are intentionally excluded to avoid circular
-    dependency; they are covered by the chain hash in
-    ``compute_chain_hash``.
+    """Canonical data for an audit log's content hash: every meaningful audit
+    field (identity, classification, cost, tokens, timing, payload), so
+    tampering with any recorded attribute is detectable. Integrity fields are
+    excluded to avoid circularity; ``compute_chain_hash`` covers them.
     """
     return {
         # Who
@@ -951,20 +896,12 @@ def _build_audit_content_hash_data(log: RequestLog) -> dict[str, Any]:
 
 
 def compute_content_hash(log_data: dict[str, Any]) -> str:
-    """Compute SHA-256 hash of canonicalized log content.
-
-    Args:
-        log_data: Dictionary of log fields to hash
-
-    Returns:
-        Hex-encoded SHA-256 hash (64 characters)
-    """
+    """SHA-256 of canonicalized log content (hex)."""
     import orjson
 
     try:
         canonical = orjson.dumps(log_data, option=orjson.OPT_SORT_KEYS)
     except TypeError:
-        # Fallback: convert non-serializable values to strings
         serialized = {
             k: str(v)
             if not isinstance(v, str | int | float | bool | list | dict | type(None))
@@ -980,23 +917,9 @@ def compute_chain_hash(
     content_hash: str,
     previous_hash: str | None,
 ) -> str:
-    """Compute hash linking this entry to the previous one.
-
-    The chain hash incorporates:
-    1. The sequence number (monotonic counter)
-    2. The content hash (SHA-256 of log data)
-    3. The previous entry's chain hash
-
-    This creates an immutable chain where modifying any entry
-    would require recomputing all subsequent hashes.
-
-    Args:
-        sequence_number: Monotonically increasing sequence number
-        content_hash: SHA-256 hash of log content
-        previous_hash: Hash of previous entry in chain (None for genesis)
-
-    Returns:
-        Hex-encoded SHA-256 hash (64 characters)
+    """Hash ``seq:content_hash:prev`` so modifying any entry of the audit chain
+    requires recomputing all subsequent hashes; ``None`` previous hash is the
+    ``GENESIS`` marker.
     """
     prev = previous_hash or "GENESIS"
     data = f"{sequence_number}:{content_hash}:{prev}"

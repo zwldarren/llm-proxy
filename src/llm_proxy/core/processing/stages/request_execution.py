@@ -45,7 +45,6 @@ logger = get_logger(__name__)
 
 
 def _format_attempt_summary(attempt: dict, last_error: ProviderError) -> str:
-    """Format a single fallback attempt into a human-readable summary string."""
     provider = attempt.get("provider", "unknown")
     provider_type = attempt.get("provider_type")
     label = f"{provider} [{provider_type}]" if provider_type else provider
@@ -54,11 +53,10 @@ def _format_attempt_summary(attempt: dict, last_error: ProviderError) -> str:
 
 
 class RetryExecutor:
-    """Execute a strategy with retry/fallback loop.
+    """Retry/fallback loop around one strategy execution.
 
-    Encapsulates the provider-fallback and role-transform logic so that
-    RequestExecutionStage only has to deal with the happy-path response
-    formatting.
+    Owns provider fallback and the role-transform retry so the stage only
+    handles happy-path response formatting.
     """
 
     def __init__(self, param_override_service: ParameterOverrideService) -> None:
@@ -69,9 +67,9 @@ class RetryExecutor:
         state: PipelineState,
         context: RequestContext,
     ) -> tuple[Any, Exception | None]:
-        """Execute strategy with retry/fallback loop.
+        """Run the strategy with retries and fallback.
 
-        Returns (result, error). Exactly one will be None.
+        Returns ``(result, error)``; exactly one is ``None``.
         """
         current_adapter = state.adapter
         current_request = state.unified_request
@@ -104,10 +102,8 @@ class RetryExecutor:
                     if search_state["count"] > 0:
                         state.event_context.web_search_requests = search_state["count"]
                     # Non-streaming counterpart of the streaming continuation
-                    # loop: re-call the provider with the injected search
-                    # results so the model produces a final answer instead of
-                    # the raw server_tool_use/web_search_result blocks being
-                    # degraded to text in the client response.
+                    # loop: re-call the provider so the client gets the model's
+                    # answer, not raw server_tool_use/web_search_result blocks.
                     if search_results:
                         result = await self._continue_web_search(
                             response=result,
@@ -156,16 +152,15 @@ class RetryExecutor:
                 )
                 if swapped is not None:
                     current_adapter, current_request = swapped
-                    # Keep the pipeline state pointing at the live attempt so
-                    # downstream consumers (response echo, tracing, response
-                    # store) see the provider that actually served the request.
+                    # Keep the pipeline state on the live attempt so downstream
+                    # consumers (echo, tracing, response store) see the provider
+                    # that actually served the request.
                     state.adapter = current_adapter
                     state.unified_request = current_request
-                    # raw_data must track the live attempt too. When the
-                    # fallback request carries no raw protocol data (e.g. a
-                    # request rebuilt by the process_request middleware), fall
-                    # back to the pristine client body rather than leaving the
-                    # failed provider's override-modified body in place.
+                    # raw_data follows the live attempt too; a request rebuilt by
+                    # the process_request middleware carries no raw protocol data,
+                    # so fall back to the pristine body rather than the failed
+                    # provider's override-modified body.
                     current_raw = getattr(current_request, "_raw_protocol_data", None)
                     state.raw_data = (
                         current_raw if current_raw is not None else state.fallback_raw_data
@@ -183,26 +178,17 @@ class RetryExecutor:
         context: RequestContext,
         state: PipelineState,
     ) -> InternalResponse:
-        """Re-call the provider with injected search results until the model
-        produces a final answer.
+        """Re-call the provider with injected search results until it answers.
 
         Non-streaming counterpart of
-        ``WebSearchStreamProcessor.generate_continuation``: while the model
-        ended its turn waiting for search results, build a continuation
-        request carrying the assistant's web_search tool call plus the tool
-        results, re-call the provider (non-streaming), and repeat if the
-        follow-up turn issues another web_search call.
-
-        The final response replaces the intermediate one, so the client sees
-        the model's answer instead of raw server_tool_use/web_search_result
-        blocks (which the OpenAI protocol would degrade to text). Usage from
-        every upstream call is summed into the final response (each call is
-        billed separately).
+        ``WebSearchStreamProcessor.generate_continuation``. The final response
+        replaces the intermediate one; usage from every upstream call is summed
+        into it because each call is billed separately.
         """
         depth = 0
         total_usage = response.usage
         total_search_count = state.event_context.web_search_requests or 0
-        # The caller only invokes this when the interceptor is active.
+        # The caller only invokes this with an active interceptor.
         interceptor = context.web_search_interceptor
         assert interceptor is not None
 
@@ -219,8 +205,7 @@ class RetryExecutor:
             )
             response = await adapter.chat_completion(continuation_req)
 
-            # The follow-up turn may itself call web_search again; inject
-            # those results and continue if the model is still waiting.
+            # The follow-up turn may call web_search again; inject and repeat.
             search_state: dict[str, int] = {"count": 0}
             (
                 response,
@@ -236,12 +221,10 @@ class RetryExecutor:
                 total_search_count += search_state["count"]
                 state.event_context.web_search_requests = total_search_count
 
-            # Sum usage across the independent upstream calls.
             if response.usage is not None:
                 if total_usage is not None:
-                    # Fold the calls so far into the response that will be returned
-                    # (``sum_usage``'s direction: the record that survives is the
-                    # final call's).
+                    # ``add_usage`` folds into its first argument; the record that
+                    # survives must be the final call's.
                     add_usage(response.usage, total_usage)
                 total_usage = response.usage
             elif total_usage is not None:
@@ -259,8 +242,6 @@ class RetryExecutor:
 
 
 class RequestExecutionStage(PipelineStage):
-    """Execute the strategy with retry/fallback, handle streaming, format response."""
-
     def __init__(
         self,
         protocol_name: str,
@@ -285,7 +266,7 @@ class RequestExecutionStage(PipelineStage):
             self._populate_unit_billing_dimensions(state)
 
             # Protocol-specific adjustments now that the upstream is known
-            # (e.g. stripping Claude Code's billing header for non-Anthropic providers).
+            # (e.g. drop Claude Code's billing header for non-Anthropic providers).
             if self._protocol_endpoint.on_provider_selected is not None:
                 self._protocol_endpoint.on_provider_selected(
                     state.unified_request, state.adapter.provider_name, state.req
@@ -293,10 +274,9 @@ class RequestExecutionStage(PipelineStage):
 
             result, final_error = await self._retry_executor.execute(state, context)
 
-            # Mirror the live attempt's conversion tier (stamped when the
-            # outbound body was built; state.unified_request tracks the
-            # serving attempt) into logs/audit. The streaming branch stamps
-            # later, inside StreamingProcessor, once its body is built.
+            # Mirror the live attempt's conversion tier into logs/audit; the
+            # streaming branch stamps later, inside StreamingProcessor, once its
+            # body is built.
             mirror_conversion_tier(
                 state.unified_request, state.event_context, state.adapter.provider_name
             )
@@ -350,9 +330,9 @@ class RequestExecutionStage(PipelineStage):
                     result, state.adapter, context.config_manager
                 )
 
-            # Echo the client-requested alias so stream and non-stream
-            # responses agree. Passthrough responses are excluded: they carry
-            # the raw upstream body, rewritten in _build_passthrough_response.
+            # Echo the client-requested alias so stream and non-stream responses
+            # agree. Passthrough bodies are rewritten in _build_passthrough_response
+            # instead.
             user_facing_model = state.unified_request.user_facing_model
             if (
                 user_facing_model
@@ -365,8 +345,8 @@ class RequestExecutionStage(PipelineStage):
                 state.event_context.update_usage(result.usage)
             if hasattr(result, "provider_info") and result.provider_info:
                 state.event_context.update_provider_info(result.provider_info)
-            # How the turn ended is a log fact of its own: token counts and the
-            # reassembled body cannot tell a finished turn from a truncated one.
+            # A log fact of its own: token counts and the reassembled body cannot
+            # tell a finished turn from a truncated one.
             record_response_finish_reason(state.event_context, result, self.protocol_name)
             self._populate_response_billing_dimensions(state, result)
             state.event_context.response_status_code = 200
@@ -375,7 +355,6 @@ class RequestExecutionStage(PipelineStage):
                 result, self._serializer, self.protocol_name
             )
 
-            # Forward upstream rate-limit headers captured by the adapter.
             rate_limit_headers = getattr(result, "provider_info", {}).get("_rate_limit_headers")
             if rate_limit_headers:
                 for key, value in rate_limit_headers.items():
@@ -388,9 +367,8 @@ class RequestExecutionStage(PipelineStage):
                 try:
                     response_data = orjson.loads(response.body)
                     # Background responses are persisted by the background task
-                    # itself under the pollable id it returns up front; storing
-                    # here too would create an orphaned entry under a different,
-                    # unreachable id.
+                    # under the pollable id it returns up front; storing here too
+                    # would orphan an entry under an unreachable id.
                     if (
                         not getattr(context, "skip_response_store", False)
                         and response_data.get("store")
@@ -399,9 +377,8 @@ class RequestExecutionStage(PipelineStage):
                         response_id = response_data.get("id")
                         api_key_name = state.event_context.api_key_name
                         if response_id and api_key_name:
-                            # Protocol-specific body enrichment before
-                            # persistence (e.g. OpenResponses attaches the
-                            # materialized conversation as the stored input).
+                            # Protocol-specific enrichment before persistence (e.g.
+                            # OpenResponses stores the materialized conversation).
                             if self._protocol_endpoint.on_response_store is not None:
                                 response_data = self._protocol_endpoint.on_response_store(
                                     response_data, state.unified_request, state.raw_data
@@ -452,10 +429,8 @@ class RequestExecutionStage(PipelineStage):
 
     @staticmethod
     def _populate_unit_billing_dimensions(state: PipelineState) -> None:
-        """Populate request-side unit billing dimensions on the event context.
-
-        TTS has no usage in the response — providers bill per input character,
-        so the character count is taken from the request text.
+        """TTS bills per input character and reports no usage, so the count
+        comes from the request text.
         """
         request = state.unified_request
         if getattr(request, "request_type", None) == RequestType.SPEECH:
@@ -465,10 +440,8 @@ class RequestExecutionStage(PipelineStage):
 
     @staticmethod
     def _populate_response_billing_dimensions(state: PipelineState, result: Any) -> None:
-        """Populate response-side unit billing dimensions on the event context.
-
-        Image generation/edit responses carry the generated images in ``data``;
-        providers without token usage bill per image.
+        """Providers without token usage bill image generation/edit per image,
+        counted from the generated images in ``data``.
         """
         if getattr(state.unified_request, "request_type", None) in (
             RequestType.IMAGE_GENERATION,

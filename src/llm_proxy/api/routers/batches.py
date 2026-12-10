@@ -1,14 +1,12 @@
 """OpenAI-compatible batch surface: ``/v1/files`` and ``/v1/batches``.
 
-This router is not a ``ProtocolEndpoint``: the protocol factory exists to run
-chat-shaped requests through ``UnifiedProcessor``, while a batch is a job that
-outlives the request that created it. Authentication is the same as every other
-``/v1/*`` path — ``ApiKeyAuthMiddleware`` gates the transport (key verification,
-rate limit, budget) and the router re-checks with ``require_any_auth`` so the
-handlers are safe under a bare test app.
+Not a ``ProtocolEndpoint``: the protocol factory runs chat-shaped requests
+through ``UnifiedProcessor``, while a batch is a job that outlives the request
+that created it. ``ApiKeyAuthMiddleware`` gates the transport and the router
+re-checks with ``require_any_auth``, so handlers are safe under a bare test app.
 
-Ownership: every file and job is scoped to the key that created it, so ids are
-not guessable across keys. A console session (admin JWT) gets its own scope.
+Every file and job is scoped to the key that created it, so ids are not
+guessable across keys; a console session gets its own scope.
 """
 
 from typing import Annotated, Any
@@ -39,14 +37,11 @@ from llm_proxy.services import runtime_services
 def owner_scope(request: Request) -> str:
     """The storage scope a file or job belongs to.
 
-    An API key's name is the natural owner for ``/v1/*`` traffic; the console
-    (JWT) gets a user-scoped key so an operator can debug without borrowing a
-    key name, and the two can never collide because of the ``user:`` prefix.
+    An API key's name is the natural owner for ``/v1/*`` traffic; the console (JWT)
+    gets a ``user:``-prefixed scope, so the two can never collide.
 
     An unauthenticated request raises instead of falling back to a shared scope:
-    the middleware and ``require_any_auth`` both mean this cannot happen, and a
-    fallback would silently let anonymous requests read whatever previous
-    anonymous requests stored.
+    that fallback would let anonymous requests read what earlier ones stored.
     """
     identity = get_request_identity(request)
     if identity.api_key_name:
@@ -67,10 +62,8 @@ def _service(request: Request, session: AsyncSession) -> BatchService:
 def _content_disposition(filename: str) -> str:
     """Build a download header that survives a non-ASCII filename.
 
-    HTTP headers are latin-1, so a Chinese/JA filename would raise on encode if it
-    went into ``filename=`` directly. The quoted ``filename*`` form carries the
-    real name (RFC 5987) and the plain ``filename`` is the ASCII fallback every
-    client understands.
+    HTTP headers are latin-1, so ``filename*`` (RFC 5987) carries the real name and
+    the plain ``filename`` is the ASCII fallback every client understands.
     """
     cleaned = filename.replace('"', "").replace("\n", "").replace("\r", "") or "batch.jsonl"
     fallback = cleaned if cleaned.isascii() else "batch.jsonl"
@@ -80,10 +73,8 @@ def _content_disposition(filename: str) -> str:
 def _path_variants(path: str) -> list[str]:
     """``/v1/files`` and ``/v1/files/``.
 
-    The SPA catch-all (``GET /{full_path:path}``) can partial-match ahead of
-    Starlette's ``redirect_slashes``, so a client whose base URL ends in ``/``
-    would otherwise miss the route. Same reason the protocol router factory
-    registers trailing-slash aliases.
+    The SPA catch-all partial-matches ahead of Starlette's ``redirect_slashes``, so
+    a client whose base URL ends in ``/`` would otherwise miss the route.
     """
     if path.endswith("/"):
         return [path]
@@ -91,9 +82,6 @@ def _path_variants(path: str) -> list[str]:
 
 
 router = APIRouter(tags=["batch"], dependencies=[Depends(require_any_auth)])
-
-
-# ── Files ─────────────────────────────────────────────────────────────────
 
 
 async def upload_file(
@@ -132,7 +120,6 @@ async def retrieve_file(
     file_id: str,
     session: AsyncSession = Depends(get_async_session),
 ) -> Any:
-    """Read one stored file's metadata."""
     record = await _service(request, session).get_file(owner=owner_scope(request), file_id=file_id)
     return file_object(record)
 
@@ -162,12 +149,9 @@ async def delete_file(
     service = _service(request, session)
     deleted = await service.delete_file(owner=owner_scope(request), file_id=file_id)
     if not deleted:
-        # Raise the same 404 the retrieve path does rather than invent a second shape.
+        # Reuse the retrieve path's 404 rather than inventing a second error shape.
         await service.get_file(owner=owner_scope(request), file_id=file_id)
     return deleted_file_object(file_id)
-
-
-# ── Batches ───────────────────────────────────────────────────────────────
 
 
 async def create_batch(
@@ -223,9 +207,8 @@ async def cancel_batch(
     return batch_object(job)
 
 
-# ── Registration ──────────────────────────────────────────────────────────
-# Paths are registered explicitly (instead of with decorators) so each route also
-# gets its trailing-slash variant, with only the canonical path in the schema.
+# Explicit registration (not decorators) so each route also gets its trailing-slash
+# variant, with only the canonical path in the schema.
 
 
 def _register(

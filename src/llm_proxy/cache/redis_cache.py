@@ -1,8 +1,4 @@
-"""Redis caching layer for provider configurations and model mappings.
-
-This module provides a Redis-based caching layer for frequently accessed
-configuration data like provider configurations and model mappings.
-"""
+"""Redis caching layer for provider configurations and model mappings."""
 
 import asyncio
 from functools import cache
@@ -36,9 +32,9 @@ def _connection_errors() -> tuple[type[BaseException], ...]:
     )
 
 
-#: TTL for the shared configuration generation token. The token is a change
-#: signal, not data, so it only needs to outlive the slowest worker refresh;
-#: a week is far beyond that and keeps a stale worker from missing changes.
+#: TTL for the shared configuration generation token. It is a change signal, not
+#: data, so it only has to outlive the slowest worker refresh: a week keeps a stale
+#: worker from missing changes.
 _CONFIG_GENERATION_TTL = 7 * 24 * 3600
 
 
@@ -63,12 +59,8 @@ def _empty_cache_stats() -> dict[str, int]:
 class RedisCache:
     """Redis-based cache for provider configurations and model mappings.
 
-    This cache provides:
-    - Provider configuration caching with configurable TTL
-    - Model mapping caching with configurable TTL
-    - Cache invalidation on configuration changes
-    - Metrics and monitoring support
-    - Cached Redis async client for connection reuse
+    Entries carry the TTLs from :class:`RedisCacheConfig`, every operation feeds the
+    hit/miss/set/delete/error counters, and one async client is cached for reuse.
     """
 
     def __init__(
@@ -102,7 +94,6 @@ class RedisCache:
         return f"{self.config.prefix}{key_type}:{key}"
 
     async def get_provider_config(self, provider_name: str) -> ProviderConfig | None:
-        """Get cached provider configuration."""
         try:
             redis_client = await self._get_client()
             key = self._get_key("provider", provider_name)
@@ -129,16 +120,7 @@ class RedisCache:
         config: ProviderConfig,
         ttl: int | None = None,
     ) -> bool:
-        """Cache provider configuration.
-
-        Args:
-            provider_name: Name of the provider
-            config: Provider configuration to cache
-            ttl: TTL in seconds. If None, uses configured default.
-
-        Returns:
-            True if cached successfully, False otherwise
-        """
+        """Cache provider configuration; ``ttl`` defaults to the configured one."""
         try:
             redis_client = await self._get_client()
             key = self._get_key("provider", provider_name)
@@ -159,14 +141,7 @@ class RedisCache:
             return False
 
     async def invalidate_provider_config(self, provider_name: str) -> bool:
-        """Invalidate cached provider configuration.
 
-        Args:
-            provider_name: Name of the provider
-
-        Returns:
-            True if invalidated successfully, False otherwise
-        """
         try:
             redis_client = await self._get_client()
             key = self._get_key("provider", provider_name)
@@ -183,7 +158,6 @@ class RedisCache:
             return False
 
     async def get_model_config(self, model_name: str) -> ModelConfig | None:
-        """Get cached model configuration."""
         try:
             redis_client = await self._get_client()
             key = self._get_key("model", model_name)
@@ -210,16 +184,7 @@ class RedisCache:
         config: ModelConfig,
         ttl: int | None = None,
     ) -> bool:
-        """Cache model configuration.
-
-        Args:
-            model_name: Name of the model
-            config: Model configuration to cache
-            ttl: TTL in seconds. If None, uses configured default.
-
-        Returns:
-            True if cached successfully, False otherwise
-        """
+        """Cache model configuration; ``ttl`` defaults to the configured one."""
         try:
             redis_client = await self._get_client()
             key = self._get_key("model", model_name)
@@ -240,14 +205,7 @@ class RedisCache:
             return False
 
     async def invalidate_model_config(self, model_name: str) -> bool:
-        """Invalidate cached model configuration.
 
-        Args:
-            model_name: Name of the model
-
-        Returns:
-            True if invalidated successfully, False otherwise
-        """
         try:
             redis_client = await self._get_client()
             key = self._get_key("model", model_name)
@@ -264,7 +222,6 @@ class RedisCache:
             return False
 
     async def get(self, key: str) -> Any | None:
-        """Get a value from cache."""
         try:
             redis_client = await self._get_client()
             full_key = f"{self.config.prefix}{key}"
@@ -285,7 +242,6 @@ class RedisCache:
             return None
 
     async def set(self, key: str, value: Any, ttl: int = 300) -> bool:
-        """Set a value in cache."""
         try:
             redis_client = await self._get_client()
             full_key = f"{self.config.prefix}{key}"
@@ -303,7 +259,6 @@ class RedisCache:
             return False
 
     async def delete(self, key: str) -> bool:
-        """Delete a value from cache."""
         try:
             redis_client = await self._get_client()
             full_key = f"{self.config.prefix}{key}"
@@ -320,7 +275,7 @@ class RedisCache:
             return False
 
     async def invalidate_all(self) -> int:
-        """Invalidate all cached entries. Returns number of keys deleted."""
+        """Invalidate all cached entries; returns the number of keys deleted."""
         try:
             redis_client = await self._get_client()
             pattern = f"{self.config.prefix}*"
@@ -344,21 +299,18 @@ class RedisCache:
     async def get_config_generation(self) -> str | None:
         """Read the shared configuration generation token.
 
-        The token changes whenever any worker process mutates configuration
-        (see :meth:`set_config_generation`). A worker compares it against the
-        generation of its own in-memory snapshot to decide whether that
-        snapshot is stale. Returns ``None`` when the token is unset or the
-        cache is unavailable.
+        The token changes whenever any worker mutates configuration; a worker compares
+        it against its own in-memory generation to decide whether that snapshot is
+        stale. ``None`` means the token is unset or the cache is unavailable.
         """
         try:
             redis_client = await self._get_client()
             token = await redis_client.get(self._get_key("config", "generation"))
             if isinstance(token, bytes):
-                # The pooled client returns bytes (decode_responses is silently
+                # The pooled client returns bytes (``decode_responses`` is silently
                 # ignored when a pre-built connection pool is passed to
-                # ``redis.Redis``); normalize before the str comparison in the
-                # caller, or every generation check reads as "unset" and peer
-                # workers never refresh their snapshots.
+                # ``redis.Redis``); normalize before the caller's str comparison, or
+                # every generation check reads as "unset" and peers never refresh.
                 token = token.decode("utf-8")
             if not isinstance(token, str):
                 self._stats["misses"] += 1
@@ -376,10 +328,8 @@ class RedisCache:
     async def set_config_generation(self, token: str) -> bool:
         """Publish a new configuration generation token for peer workers.
 
-        The token is a change signal, not data, so it is kept well beyond any
-        worker's refresh latency. A token (rather than a counter) is used so
-        that ``invalidate_all`` expiring the key cannot make two consecutive
-        changes collide on the same value.
+        A random token rather than a counter, so ``invalidate_all`` expiring the key
+        cannot make two consecutive changes collide on the same value.
         """
         try:
             redis_client = await self._get_client()
@@ -397,7 +347,6 @@ class RedisCache:
             return False
 
 
-# Global Redis cache instance
 _redis_cache: RedisCache | None = None
 
 
@@ -405,15 +354,7 @@ async def get_redis_cache(
     redis_client: RedisClient | None = None,
     config: RedisCacheConfig | None = None,
 ) -> RedisCache:
-    """Get global Redis cache instance.
-
-    Args:
-        redis_client: Optional Redis client to use
-        config: Optional cache configuration
-
-    Returns:
-        RedisCache instance
-    """
+    """Get the global Redis cache instance, building it on first use."""
     global _redis_cache
 
     if _redis_cache is None:
@@ -429,14 +370,7 @@ async def invalidate_cache(
     provider_name: str | None = None,
     model_name: str | None = None,
 ) -> None:
-    """Invalidate cache entries.
-
-    Args:
-        provider_name: If provided, invalidate this provider's cache
-        model_name: If provided, invalidate this model's cache
-
-    If neither is provided, invalidates all cache entries.
-    """
+    """Invalidate this provider's and/or model's entries; neither means all."""
     global _redis_cache
 
     if _redis_cache is None:

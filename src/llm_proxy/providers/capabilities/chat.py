@@ -14,24 +14,18 @@ from llm_proxy.streaming.sse_parse import parse_sse_data_line
 class ChatCapabilityMixin:
     """Mixin for provider adapters that support chat completions.
 
-    Provides the template-method streaming pattern with hooks:
-    _stream_url, _stream_headers, _stream_body, _stream_filter_line,
-    _stream_transform_chunk, _stream_finalize.
-
-    This template method is designed for **OpenAI-compatible** providers
-    whose streaming SSE is already in canonical OpenAI
-    ``chat.completion.chunk`` format with ``data:``-prefixed lines.
-
-    Providers with non-OpenAI streaming formats (Anthropic, Gemini, Ollama,
-    OpenAI Responses) override ``stream_chat_completion()`` entirely and
-    use ``ProviderSerializer.get_chunk_converter()`` to convert chunks.
+    Provides the template-method streaming pattern with hooks: _stream_url,
+    _stream_headers, _stream_body, _stream_filter_line, _stream_transform_chunk,
+    _stream_finalize. It targets providers whose SSE is already canonical
+    ``chat.completion.chunk`` with ``data:``-prefixed lines; other formats
+    (Anthropic, Gemini, Ollama, OpenAI Responses) override
+    ``stream_chat_completion()`` with a ``get_chunk_converter()``.
     """
 
     # Endpoint constants — overridden by subclasses
     CHAT_ENDPOINT: str = ""
 
     def _build_chat_raw(self: ChatSelf, request: Any, context: Any) -> dict[str, Any]:
-        """Build raw chat body without extra merge or field policy."""
         return self._get_serializer().build_provider_request(request, context)
 
     def _stream_url(self: ChatSelf, request: InternalRequest) -> str:

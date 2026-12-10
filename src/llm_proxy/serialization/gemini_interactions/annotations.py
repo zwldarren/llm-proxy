@@ -1,26 +1,13 @@
 """Shared inline-annotation conversion for the Gemini Interactions API.
 
-Converts the Interactions API's inline content ``annotations`` (referenced from
-``model_output`` content items and ``text_annotation_delta`` stream events) into
-OpenAI-style annotation dicts. Used by both the response parser and the
-streaming converter so the two paths stay consistent.
+Converts content ``annotations`` (referenced from ``model_output`` items and
+``text_annotation_delta`` stream events) into OpenAI-style dicts, used by both
+the response parser and the streaming converter. ``url_citation``,
+``file_citation`` and ``place_citation`` convert; ``word_info`` (ASR timing) and
+image annotations have no client-side citation shape and are skipped.
 
-Covered annotation types (``Annotation`` union):
-
-- ``url_citation`` → OpenAI ``url_citation`` (``{"url_citation": …}``), the
-  Chat Completions shape.
-- ``file_citation`` (File Search grounding) → OpenAI Responses
-  ``file_citation`` (flat: ``file_id`` / ``filename``).
-- ``place_citation`` (Google Maps grounding) → flat ``place_citation``.
-
-``word_info`` (ASR timing) has no client-side citation shape and is skipped.
-Image annotations (``ImageURLCitation``) cannot ride an internal block — the
-``ImageBlock`` has no citation field — so they are not converted here.
-
-The API measures offsets in **bytes** (like generateContent's citation
-segments); OpenAI offsets are character offsets, so they are converted through
-the UTF-8 decoding of the text they annotate. Without that, citations misalign
-on any CJK text.
+Offsets are bytes like generateContent's citations while OpenAI wants characters,
+so they are converted through the UTF-8 decoding of the annotated text.
 """
 
 from typing import Any
@@ -47,9 +34,8 @@ def _offset(annotation: dict[str, Any], key: str, text: str, default: int) -> in
 
 
 def content_annotations_to_openai(annotations: list[Any], text: str) -> list[dict[str, Any]] | None:
-    """Convert Interactions annotations to OpenAI-style dicts.
-
-    Returns None when no annotation converts (nothing to attach).
+    """Convert Interactions annotations to OpenAI-style dicts, or ``None`` when
+    none of them convert.
     """
     converted: list[dict[str, Any]] = []
     end_index = len(text)

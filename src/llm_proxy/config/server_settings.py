@@ -1,24 +1,14 @@
-"""Server settings registry — one descriptor per UI-managed server_config key.
+"""Server settings registry: one descriptor per UI-managed server_config key.
 
-Each row of ``SERVER_SETTINGS`` declares everything one keyed setting needs:
-its ``server_config`` row key, its admin route suffix, its canonical model
-(the runtime truth, living in ``llm_proxy.config.types``), how writes merge,
-how reads respond, and whether it feeds the runtime config at all. Three
-consumers are generated from this single table:
-
-- the admin endpoints — ``api/routers/config/server.py`` registers its routes
-  from the registry, so the ~10 copied GET/PUT handler pairs collapse;
-- the runtime read — :func:`load_server_settings` builds the config manager's
-  typed snapshot from the same rows, so stored values cannot drift from what
-  the endpoints persist;
-- the contract test — the test suite walks the table key by key.
-
-Adding a UI-managed setting is adding a row here; the endpoint, the runtime
-read, and its test coverage come with it.
-
-The write and read modes are deliberately limited to the variance that exists
-today — no speculative extension points (ADR-0026).
-"""
+Each row of ``SERVER_SETTINGS`` declares a key's ``server_config`` row key, its
+admin route suffix, its canonical model (the runtime truth, in
+``llm_proxy.config.types``), how writes merge, how reads respond, and whether
+it feeds the runtime config. Three consumers are generated from the table: the
+admin endpoints (``api/routers/config/server.py`` registers its routes here),
+the runtime read (:func:`load_server_settings`, so stored values cannot drift
+from what the endpoints persist), and the contract test. Adding a setting is
+adding a row. Write and read modes are limited to the variance that exists
+today; no speculative extension points (ADR-0026)."""
 
 import logging
 from collections.abc import Callable, Mapping
@@ -71,11 +61,8 @@ __all__ = [
 
 
 class WriteMode(Enum):
-    """How a PUT stores the validated request body.
-
-    Only the merge semantics the current endpoints actually have; a new shape
-    is a new enum member with one implementation in :func:`apply_write`.
-    """
+    """How a PUT stores the validated request body; a new shape is a new enum
+    member with one implementation in :func:`apply_write`."""
 
     #: Full replace: the stored row is the canonical model's dump. Used by the
     #: keys whose request body is the full model (request_policy, resilience,
@@ -91,9 +78,8 @@ class WriteMode(Enum):
     #: Replace with a stripped bare list (cors_origins stores a list, not a
     #: dict).
     REPLACE_LIST = "replace_list"
-    #: Partial merge over the existing row: explicit non-None fields win
-    #: (smart_routing, provider_selection). ``update_fields`` narrows which
-    #: fields the request may carry.
+    #: Partial merge over the existing row: explicit non-None fields win.
+    #: ``update_fields`` narrows which fields the request may carry.
     MERGE_FIELDS = "merge_fields"
     #: Partial merge over wire defaults plus the existing row, keyed by wire
     #: field names (logging, whose stored dialect differs from the runtime
@@ -142,19 +128,17 @@ class ServerSetting:
     #: with an operator-facing message the caller maps to its wire error
     #: (rate_limits: unknown buckets, invalid specs).
     validate: Callable[[BaseModel], None] | None = None
-    #: Whether a write changes a security control and therefore needs a recent
-    #: step-up. ADR-0049 names security-factor changes explicitly; a setting
-    #: that can weaken a control (relaxing the ``auth.login`` bucket, turning
-    #: on full prompt logging) belongs in that category too.
+    #: Whether a write changes a security control and needs a recent step-up;
+    #: ADR-0049 names security-factor changes explicitly. A setting that can
+    #: weaken a control belongs in that category too.
     sensitive: bool = False
     #: RAW_OR_DEFAULT: the response document when no row exists.
     default_doc: Mapping[str, Any] | None = None
     #: Response document for DELETE.
     delete_message: str | None = None
-    #: Optional secret handling for settings that carry credentials. The
-    #: write transform receives the validated request, the value the write
-    #: mode produced, and the existing stored row; the read transform receives
-    #: the response document. Kept narrow: only console_auth needs it today.
+    #: Optional secret handling: the write transform receives the validated
+    #: request, the write mode's value, and the stored row; the read transform
+    #: receives the response document. Only console_auth uses it today.
     write_transform: Callable[[BaseModel, Any, Any], Any] | None = None
     read_transform: Callable[[Any], Any] | None = None
 
@@ -169,14 +153,11 @@ def _validate_web_search(payload: BaseModel) -> None:
     """Pre-persist validation for the web_search_config key (mapped to HTTP 422).
 
     The proxy calls the configured search endpoint itself, so a URL pointing at
-    a literal internal address is refused here, like every other
-    operator-configured URL. Hostnames are not resolved at save time — ADR-0047
-    leaves that to the connect-time check — and ``HTTP_ALLOWED_HOSTS`` still
-    admits a deliberately local instance, which is the documented way to run one.
-
-    Secret fields are validated too: an edited mask must not be mistaken for a
-    new credential.
-    """
+    a literal internal address is refused like every operator-configured URL.
+    Hostnames are not resolved at save time (ADR-0047 leaves that to the
+    connect-time check); ``HTTP_ALLOWED_HOSTS`` admits a deliberately local
+    instance. Secret fields are validated too: an edited mask must not be
+    mistaken for a new credential."""
     from llm_proxy.http.client import validate_server_url
 
     assert isinstance(payload, WebSearchConfig)
@@ -218,9 +199,8 @@ def _validate_console_auth(payload: BaseModel) -> None:
             label=f"OIDC provider '{provider.id}' client secret",
         )
         # The issuer is used verbatim to fetch the discovery document and to
-        # exchange the authorization code (with the client secret). An http://
-        # issuer would put both on the wire in plaintext, so reject it here
-        # rather than failing mysteriously at first login.
+        # exchange the authorization code; an http:// issuer would put both on
+        # the wire in plaintext.
         if not is_secure_issuer(provider.issuer):
             raise ValueError(
                 f"OIDC provider '{provider.id}' issuer must be an HTTPS URL "
@@ -238,12 +218,9 @@ _CONSOLE_AUTH_SECRET_BLOCKS: tuple[tuple[str, str], ...] = (
 def _reject_edited_secret_mask(value: str | None, *, label: str) -> None:
     """Refuse a secret that carries a modified copy of the read mask.
 
-    Read responses replace stored secrets with ``****``. Echoing that value
-    back unchanged means "keep the stored secret". If the field still contains
-    the mask, or is an all-asterisk variant of it, the operator edited the
-    placeholder; accepting it would replace the real secret with the edited
-    placeholder. Reject it instead of overwriting silently.
-    """
+    Echoing ``****`` back unchanged means "keep the stored secret"; a mask
+    variant means the operator edited the placeholder, and accepting it would
+    overwrite the real secret with it."""
     if not value or value == _MASKED_SECRET:
         return
     if _MASKED_SECRET in value or not value.strip("*"):
@@ -251,11 +228,9 @@ def _reject_edited_secret_mask(value: str | None, *, label: str) -> None:
 
 
 def _mask_console_auth_secrets(doc: Any) -> Any:
-    """Mask write-only secrets in the admin response.
-
-    The frontend sends the mask back unchanged when the operator did not edit
-    the field; the write transform then preserves the stored ciphertext.
-    """
+    """Mask write-only secrets in the admin response; the frontend echoes the
+    mask back when the field was not edited, and the write transform then keeps
+    the stored ciphertext."""
     if not isinstance(doc, dict):
         return doc
     masked = {**doc}
@@ -282,13 +257,10 @@ def _mask_console_auth_secrets(doc: Any) -> Any:
 def _merge_console_auth_secrets(payload: BaseModel, stored: Any, existing: Any) -> Any:
     """Encrypt new secrets and preserve unchanged/masked ones.
 
-    ``stored`` is the REPLACE-mode dump of the request; ``existing`` is the
-    previous row. A blank or masked secret means "keep what is stored".
-
-    There is deliberately no wire value that clears a stored secret: blank and
-    the mask both mean "unchanged", so removing an SMTP password or an OIDC
-    client secret means deleting the whole provider / disabling SMTP.
-    """
+    ``stored`` is the REPLACE-mode dump of the request, ``existing`` the
+    previous row; a blank or masked secret means "keep what is stored". No wire
+    value clears a stored secret: removing a credential means deleting the
+    whole provider / disabling SMTP."""
     from llm_proxy.security.encryption import encrypt_api_key
 
     result = dict(stored) if isinstance(stored, dict) else payload.model_dump()
@@ -322,10 +294,9 @@ def _merge_console_auth_secrets(payload: BaseModel, stored: Any, existing: Any) 
                 (old_providers.get(str(provider.get("id"))) or {}).get("client_secret") or ""
             )
             if secret == _MASKED_SECRET and not stored_secret:
-                # The client sent the mask back, so it believed a secret was
-                # stored, but nothing is stored under this id: the provider was
-                # renamed (the secret is keyed by id). Say so instead of
-                # silently dropping the credential.
+                # The client sent the mask back believing a secret was stored,
+                # but the id has none (the provider was renamed; the secret is
+                # keyed by id). Say so instead of silently dropping it.
                 logger.warning(
                     f"OIDC provider '{provider.get('id')}' was renamed or removed: "
                     "no stored client secret matches this id, so the saved provider has none"
@@ -346,11 +317,9 @@ _WEB_SEARCH_SECRET_FIELDS: tuple[tuple[str, tuple[str, ...], bool], ...] = (
 
 
 def _mask_web_search_secrets(doc: Any) -> Any:
-    """Replace stored search credentials with the write-only mask.
-
-    The frontend echoes the mask back when the operator did not edit a field;
-    the write transform then keeps the stored ciphertext.
-    """
+    """Replace stored search credentials with the write-only mask (echoed back
+    by the frontend when unedited, so the write transform keeps the
+    ciphertext)."""
     if not isinstance(doc, dict):
         return doc
     masked = {**doc}
@@ -370,8 +339,7 @@ def _merge_web_search_secrets(payload: BaseModel, stored: Any, existing: Any) ->
     """Encrypt new search credentials and preserve blank or masked fields.
 
     Like console auth, blank and the mask both mean "keep the stored value";
-    removing a credential means clearing the whole provider block.
-    """
+    removing a credential means clearing the whole provider block."""
     from llm_proxy.security.encryption import encrypt_api_key
 
     result = dict(stored) if isinstance(stored, dict) else payload.model_dump()
@@ -504,10 +472,6 @@ SERVER_SETTINGS: tuple[ServerSetting, ...] = (
 )
 
 
-# --------------------------------------------------------------------------
-# Request models
-# --------------------------------------------------------------------------
-
 _partial_models: dict[tuple[type[BaseModel], tuple[str, ...] | None], type[BaseModel]] = {}
 
 
@@ -518,11 +482,8 @@ def _derive_partial(
     """Derive an all-optional update model from a canonical model.
 
     Every field becomes ``<type> | None = None`` so an omitted field is
-    distinguishable from an explicit value; merge-style writes overlay only
-    the fields the client sent. ``fields`` narrows the model to a subset
-    (provider_selection's update schema carries only ``strategy``); request
-    bodies carrying other keys are ignored, matching today's behavior.
-    """
+    distinguishable from an explicit value, and merge-style writes overlay only
+    what the client sent."""
     names = fields or tuple(model.model_fields)
     definitions: dict[str, Any] = {}
     for name in names:
@@ -542,10 +503,8 @@ def _derive_partial(
 def request_model_for(setting: ServerSetting) -> type[BaseModel]:
     """The request body model the PUT endpoint accepts for this setting.
 
-    Replace-style writes take the canonical model itself — every field is
-    defaulted, matching today's full-replace request bodies. Merge-style
-    writes take the derived all-optional model.
-    """
+    Replace-style writes take the canonical model (every field defaulted);
+    merge-style writes take the derived all-optional model."""
     if setting.write in (
         WriteMode.REPLACE,
         WriteMode.REPLACE_EXCLUDE_NONE,
@@ -563,20 +522,14 @@ def request_model_for(setting: ServerSetting) -> type[BaseModel]:
     return cached
 
 
-# --------------------------------------------------------------------------
-# Writes
-# --------------------------------------------------------------------------
-
-
 def apply_write(setting: ServerSetting, payload: BaseModel, existing: Any) -> Any:
     """Compute the stored row value for a validated PUT request body."""
     match setting.write:
         case WriteMode.REPLACE:
             stored = payload.model_dump()
         case WriteMode.REPLACE_EXCLUDE_NONE:
-            # Only the top-level presence of sub-configs is conditional (a
-            # provided sub-config dumps in full, nulls included — matching the
-            # old handler's ``config_data.searxng.model_dump()``); pydantic's
+            # Only the top-level presence of sub-configs is conditional: a provided
+            # sub-config dumps in full, nulls included, while pydantic's
             # ``exclude_none`` would recurse into the sub-config and drop keys.
             dumped = payload.model_dump()
             stored = {k: v for k, v in dumped.items() if v is not None}
@@ -605,11 +558,6 @@ def apply_write(setting: ServerSetting, payload: BaseModel, existing: Any) -> An
     if setting.write_transform is not None:
         stored = setting.write_transform(payload, stored, existing)
     return stored
-
-
-# --------------------------------------------------------------------------
-# Reads
-# --------------------------------------------------------------------------
 
 
 def build_response(setting: ServerSetting, stored: Any) -> Any:
@@ -641,11 +589,6 @@ def build_response(setting: ServerSetting, stored: Any) -> Any:
     return response
 
 
-# --------------------------------------------------------------------------
-# Runtime read
-# --------------------------------------------------------------------------
-
-
 def _parse_bool(value: Any) -> bool:
     """Parse a value as boolean, supporting string and non-string types."""
     return str(value).strip().lower() in {"true", "1", "yes", "on"}
@@ -674,13 +617,10 @@ def _parse_optional_int(value: Any, name: str) -> int | None:
 def _wire_value(overrides: dict[str, Any], defaults: dict[str, Any], name: str) -> Any:
     """One stored wire field, with a stored ``null`` read as "not set".
 
-    The PUT schema for this key is all-optional (and so was the hand-written one
-    before it), so a client can send ``null`` for a field the runtime model cannot
-    hold; so can a legacy or hand-edited row. Falling back to the wire model's own
-    default keeps such a row from wedging every config reload in a
-    ``ConfigurationError`` — the module's stated contract is that legacy rows are
-    parsed tolerantly on this read.
-    """
+    The PUT schema is all-optional, so a client can send ``null`` for a field
+    the runtime model cannot hold, as can a legacy or hand-edited row; falling
+    back to the wire default keeps such a row from wedging every config reload
+    in a ``ConfigurationError`` (legacy rows parse tolerantly on this read)."""
     value = overrides.get(name)
     return defaults[name] if value is None else value
 
@@ -688,16 +628,12 @@ def _wire_value(overrides: dict[str, Any], defaults: dict[str, Any], name: str) 
 def load_logging_config(overrides: dict[str, Any] | None = None) -> LoggingConfig:
     """Build the logging configuration from database overrides.
 
-    All behavioral fields (masking, sampling, retention, sensitive keys) are
-    UI-managed and stored in the ``logging`` server_config key under their
-    wire names; this function merges those stored values with code defaults
-    into the runtime model. The only remaining env var is ``LOG_LEVEL``
-    (startup-time logging pipeline verbosity).
-
-    The defaults come from ``LoggingWireConfig`` itself, so the wire shape, the
-    admin response and this runtime read cannot drift apart on what "unset"
-    means.
-    """
+    Behavioral fields (masking, sampling, retention, sensitive keys) are
+    UI-managed in the ``logging`` server_config key under their wire names and
+    merged with code defaults; ``LOG_LEVEL`` is the one env var left (startup
+    pipeline verbosity). Defaults come from ``LoggingWireConfig`` itself, so
+    the wire shape, admin response and runtime read cannot drift apart on what
+    "unset" means."""
     from llm_proxy.config.settings import get_settings
 
     settings = get_settings().logging
@@ -783,9 +719,8 @@ class ServerSettingsRuntime:
     """The typed runtime snapshot the config manager assembles ProxyConfig from.
 
     One field per server_config key the runtime reads; ``mcp_security_policy``
-    is deliberately absent — it is read lazily by ``mcp/security/policy.py``
-    with its own cache, not through ProxyConfig.
-    """
+    is absent by design (read lazily by ``mcp/security/policy.py`` with its own
+    cache)."""
 
     logging: LoggingConfig
     console_auth: ConsoleAuthSettings
@@ -804,12 +739,10 @@ class ServerSettingsRuntime:
 def _repair_web_search_row(value: Any) -> tuple[Any, bool]:
     """Clamp out-of-range numeric fields in a stored web_search row.
 
-    The canonical model's bounds were tightened to the API-facing rules
-    (``max_results <= 10``, ``1 <= timeout <= 300``); rows written before the
-    tightening (or edited directly in the database) would otherwise fail the
-    whole-config validate and silently disable web search. Field-level ranges
-    are repaired so the rest of the configuration keeps working.
-    """
+    The canonical model's bounds (``max_results <= 10``, ``1 <= timeout <=
+    300``) tightened after older rows were written; repairing field-level
+    ranges keeps a stale row from failing the whole-config validate and
+    silently disabling web search."""
     if not isinstance(value, dict):
         return value, False
     repaired = dict(value)
@@ -839,10 +772,8 @@ def load_server_settings(rows: Mapping[str, Any]) -> ServerSettingsRuntime:
     """Parse the server_config rows into the runtime snapshot.
 
     Tolerant by design: an invalid stored value logs a warning and falls back
-    to code defaults (or, for logging, fails loudly — retention and body caps
-    must never be silently dropped). This preserves the exact semantics of the
-    per-key parsing that used to live inline in ``DatabaseConfigManager.load``.
-    """
+    to code defaults, except logging which fails loudly (retention and body
+    caps must never be silently dropped)."""
     logging_overrides = rows.get("logging")
     logging_config = load_logging_config(
         logging_overrides if isinstance(logging_overrides, dict) else None
@@ -857,9 +788,9 @@ def load_server_settings(rows: Mapping[str, Any]) -> ServerSettingsRuntime:
         logger.warning(f"Failed to parse console_auth config: {e}")
         console_auth = ConsoleAuthSettings()
     else:
-        # Secrets are encrypted at rest by the settings endpoint. Decrypt for
-        # runtime use; a malformed ciphertext disables that one secret rather
-        # than wedging every config reload.
+        # Secrets are encrypted at rest by the settings endpoint; decrypt for
+        # runtime use. A malformed ciphertext disables that one credential
+        # rather than wedging every config reload.
         from llm_proxy.security.encryption import EncryptionError, decrypt_api_key
 
         if console_auth.smtp.password:
@@ -895,8 +826,7 @@ def load_server_settings(rows: Mapping[str, Any]) -> ServerSettingsRuntime:
         try:
             web_search_config = WebSearchConfig.model_validate(stored)
             # Search credentials are write-only in the API; decrypt the stored
-            # ciphertext for the actual provider call. A bad token disables
-            # that one credential instead of wedging config reload.
+            # ciphertext for the actual provider call.
             from llm_proxy.security.encryption import EncryptionError, decrypt_api_key
 
             for block_name, fields, _ in _WEB_SEARCH_SECRET_FIELDS:
@@ -917,9 +847,9 @@ def load_server_settings(rows: Mapping[str, Any]) -> ServerSettingsRuntime:
         except Exception as e:
             logger.warning(f"Failed to parse web_search_config: {e}")
 
-    # "default"/absent means "not configured": the per-adapter default
-    # applies. An invalid value is treated the same way after a warning, so a
-    # typo never silently overrides a provider's own default.
+    # "default"/absent means "not configured": the per-adapter default applies.
+    # An invalid value is treated the same way after a warning, so a typo never
+    # silently overrides a provider's own default.
     request_policy = rows.get("request_policy", {})
     if not isinstance(request_policy, dict):
         request_policy = {}

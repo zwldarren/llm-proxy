@@ -13,10 +13,9 @@ from llm_proxy.protocols.openai.audio_serializer import (  # noqa: F401
 
 
 class _TranscriptionRequestWrapper:
-    """Wrapper for multipart transcription requests.
+    """Quacks like a Pydantic BaseModel so UnifiedProcessor can handle it.
 
-    Quacks like a Pydantic BaseModel so UnifiedProcessor can handle it.
-    Stores file bytes so fallback reparse can reconstruct the request.
+    Retains the file bytes so fallback reparse can reconstruct the request.
     """
 
     def __init__(self, data: dict[str, Any], file: bytes, filename: str) -> None:
@@ -35,7 +34,6 @@ class _TranscriptionRequestWrapper:
 
 
 async def parse_transcription_request(fastapi_request: Request) -> Any:
-    """Parse multipart form data into a request wrapper."""
     form = await fastapi_request.form()
     file_field = form.get("file")
     if isinstance(file_field, UploadFile):
@@ -56,7 +54,6 @@ async def parse_transcription_request(fastapi_request: Request) -> Any:
     if not file_bytes:
         raise ValidationError(message="Missing required field 'file'")
 
-    # Parse temperature safely
     temperature = 0.0
     try:
         temperature = float(_get_str("temperature", "0.0"))
@@ -72,7 +69,6 @@ async def parse_transcription_request(fastapi_request: Request) -> Any:
         "stream": _get_str("stream", "false").lower() == "true",
     }
 
-    # Handle multi-value fields
     timestamp_granularities: list[str] = []
     include: list[str] = []
     for key, val in form.multi_items():
@@ -86,8 +82,9 @@ async def parse_transcription_request(fastapi_request: Request) -> Any:
     if include:
         data["include"] = include
 
-    # Capture unknown form fields flat into data so the serializer
-    # extracts them into InternalTranscriptionRequest.extra.
+    # Unknown form fields stay flat so the serializer can lift them into
+    # ``InternalTranscriptionRequest.extra``.
+
     known_fields = {
         "model",
         "file",

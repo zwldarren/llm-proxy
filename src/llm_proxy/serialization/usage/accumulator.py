@@ -1,14 +1,10 @@
-"""The accumulator: one streaming turn's usage, assembled in one place.
+"""One streaming turn's usage, assembled in one place.
 
-A streaming turn reports usage in pieces — a first event may carry the prompt
-accounting, a terminal event the completion accounting, and a provider that
-reports nothing until the end carries all of it at once. Every streaming tier
-used to accumulate those pieces itself, each with its own rule; the tiers that
-disagreed double-counted tokens (``5ab1c53cd``). The rule now lives in
-:func:`merge_latest`, and this class is the only caller.
-
-Providers send *cumulative* snapshots, not deltas, so accumulation merges the
-latest observation rather than summing observations.
+A streaming turn reports usage in pieces (prompt accounting early, completion
+accounting at the terminal event, or all at once). Providers send *cumulative*
+snapshots, not deltas, so accumulation merges the latest observation
+(:func:`merge_latest`) rather than summing; every streaming tier uses this
+accumulator instead of its own rule.
 """
 
 from collections.abc import Mapping
@@ -29,18 +25,11 @@ __all__ = ["UsageAccumulator"]
 class UsageAccumulator:
     """Accumulate one streaming turn's usage from its observed payloads.
 
-    Args:
-        dialect: the wire shape the observed payloads speak — declared by the
-            conversion path that built the accumulator, never guessed here.
-
-    The accumulator owns both the per-chunk parse and the merge, so the
-    transformer that holds it holds no dialect knowledge at all:
-
-        accumulator = UsageAccumulator("anthropic")
-        ...
-        accumulator.observe(chunk)
-        ...
-        usage = accumulator.result()
+    The dialect is the wire shape the payloads speak, declared by the conversion
+    path that built the accumulator, never guessed here. The accumulator owns
+    both the per-chunk parse and the merge, so the transformer that holds it
+    holds no dialect knowledge: ``observe()`` per payload, ``result()`` for the
+    record.
     """
 
     def __init__(self, dialect: UsageDialect) -> None:
@@ -52,7 +41,6 @@ class UsageAccumulator:
 
     @property
     def dialect(self) -> UsageDialect:
-        """The wire shape this accumulator parses."""
         return self._dialect
 
     def observe(
@@ -60,16 +48,11 @@ class UsageAccumulator:
     ) -> None:
         """Fold one observed payload (chunk or event) into the accumulation.
 
-        Payloads that carry no usage pass through harmlessly; payloads that
-        announce a billable event outside their usage block (a streamed web
-        search call) are counted even when no usage object ever arrives.
-
-        Args:
-            payload: the chunk or event as it arrived.
-            turn: facts about the turn that this payload cannot carry, for the
-                dialects that need them (see :func:`parse_usage`). The caller
-                that saw the whole turn states them; a chunk that carries its
-                own statement wins.
+        Payloads without usage pass through; billable events announced outside a
+        usage block (a streamed web search call) count even when no usage object
+        ever arrives. ``turn`` states facts the payload cannot carry, for the
+        dialects that need them (see :func:`parse_usage`): the caller that saw
+        the whole turn states them, and a chunk carrying its own statement wins.
         """
         if payload is None:
             return
@@ -90,13 +73,11 @@ class UsageAccumulator:
     def _readopt_last_payload(self, facts: dict[str, Any]) -> None:
         """Re-read the last payload under turn facts that have since changed.
 
-        A fact the payload could not carry can arrive after the payloads that
-        needed it (gemini's grounding decides whether tool-use prompt tokens are
-        billed as input or through the per-request search fee). The accumulated
-        values of the fields those facts decide answered a question the turn has
-        since answered differently, so they are dropped and restated from the last
-        payload — the provider's own cumulative snapshot — before the new
-        observation merges on top of it.
+        A fact the payload cannot carry can arrive later (gemini's grounding
+        decides whether tool-use prompt tokens bill as input or through the
+        per-request search fee); the accumulated fields those facts decide are
+        dropped and restated from the provider's own cumulative snapshot before
+        the new observation merges.
         """
         assert self._usage is not None
         fields = turn_dependent_fields(self._dialect)
@@ -109,12 +90,10 @@ class UsageAccumulator:
             merge_latest(self._usage, reread)
 
     def result(self) -> Usage | None:
-        """A snapshot of the accumulated record, or ``None`` when nothing billable was seen.
+        """A snapshot of the accumulated record, or None when nothing billable was seen.
 
-        Repeatable and isolated: the caller gets its own record and its own
-        nested details blocks, so mutating the result never reaches back into
-        the accumulation, and a later ``observe()`` never edits a record a
-        caller already holds.
+        Isolated: the caller gets its own record and nested details blocks, so
+        mutating the result never reaches back into the accumulation.
         """
         if self._usage is None and not self._billable_events:
             return None

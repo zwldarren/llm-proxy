@@ -1,25 +1,12 @@
 """aiohttp-backed HTTP session.
 
-Selected with ``HTTP_CLIENT_BACKEND=aiohttp`` (see
-``llm_proxy.config.settings.HTTPSettings``). It implements the same duck-typed
-surface as the httpx2 session in :mod:`llm_proxy.http.client` — ``request``,
-``get``, ``post``, ``close`` and a :class:`AiohttpResponse` exposing
-``status_code``, ``headers``, ``content``, ``aread``, ``text``, ``json``,
-``raise_for_status``, ``aiter_bytes`` and ``iter_lines``.
-
-Measured at roughly 1.8x the throughput and ~45% lower CPU per request than
-httpx2 on the gateway hot path under an identical core budget, because
-aiohttp's connector and header/parsing layers are C-backed while
-httpcore2/anyio do the same work in Python.
-
-Two behaviours are duplicated rather than delegated, because the rest of the
-codebase depends on them:
-
-* transport exceptions are translated into the matching ``httpx2`` exception
-  types, so retry classification (:mod:`llm_proxy.providers.components.retry_policy`)
-  and error handling (:mod:`llm_proxy.core.errors`) keep working unchanged;
-* redirects are followed manually so every ``Location`` target is SSRF-checked,
-  matching the httpx2 ``response`` event hook.
+Selected with ``HTTP_CLIENT_BACKEND=aiohttp``. It exposes the same duck-typed
+surface as the httpx2 session in :mod:`llm_proxy.http.client` and is the faster
+backend on the gateway hot path, its connector and parsing layers being
+C-backed. Two behaviours are duplicated rather than delegated because the rest
+of the codebase depends on them: transport exceptions are translated into the
+matching ``httpx2`` types so retry classification keeps working, and redirects
+are followed manually so every ``Location`` target is SSRF-checked.
 """
 
 import asyncio
@@ -63,8 +50,7 @@ async def _validate_redirect(url: str) -> None:
     """SSRF-check a redirect target, resolving its hostname.
 
     A redirect to a public name that maps to a private address is the same SSRF
-    as one to a literal IP, and the OS resolver runs anyway for the real
-    connection; ``getaddrinfo`` blocks, so it runs in a worker thread.
+    as one to a literal IP. ``getaddrinfo`` blocks, so it runs in a worker thread.
     """
     from llm_proxy.http.client import validate_server_url
 
@@ -74,10 +60,9 @@ async def _validate_redirect(url: str) -> None:
 def _translate(exc: BaseException) -> httpx2.RequestError:
     """Map an aiohttp/asyncio transport failure to the httpx2 exception type.
 
-    Retry classification is by exception type, so the mapping must preserve the
-    httpx2 hierarchy: connect failures are ConnectError, read-side failures are
-    ReadError (both NetworkError), peer/protocol failures are
-    RemoteProtocolError and timeouts are ReadTimeout (all retryable).
+    Retry classification is by exception type, so the mapping preserves the
+    httpx2 hierarchy: connect failures are ConnectError, read-side failures
+    ReadError, peer/protocol failures RemoteProtocolError, timeouts ReadTimeout.
     """
     if isinstance(exc, asyncio.TimeoutError):  # covers aiohttp.ServerTimeoutError
         return httpx2.ReadTimeout(str(exc))
@@ -139,17 +124,12 @@ def _build_form(files: Any, data: Any) -> aiohttp.FormData:
 class _SsrfGuardResolver(AbstractResolver):
     """Re-check every DNS answer as the connection is made.
 
-    ``validate_server_url`` runs when a base_url is saved, but the OS resolver runs
-    again for each new connection: a hostname can answer with a public address at
-    save time and a private one later (DNS rebinding). Checking at resolve time
-    closes that gap for every request this backend makes, redirect targets
-    included. Hosts listed in ``HTTP_ALLOWED_HOSTS`` are exempt, exactly as in
-    ``validate_server_url``.
-
-    A host that is itself an IP literal, ``localhost`` or a metadata name is passed
-    through: those are already rejected by the pre-flight checks every URL-taking
-    path runs, and filtering them here would break the loopback upstreams a
-    developer runs locally. What this resolver adds is the case only DNS reveals.
+    ``validate_server_url`` runs when a base_url is saved, but the resolver runs
+    again for each connection: a name can answer public at save time and private
+    later (DNS rebinding), and checking at resolve time closes that gap. IP
+    literals, ``localhost`` and metadata names pass through, since the pre-flight
+    checks reject them and filtering here would break local loopback upstreams.
+    Hosts in ``HTTP_ALLOWED_HOSTS`` are exempt, as in ``validate_server_url``.
     """
 
     def __init__(self) -> None:
@@ -211,9 +191,8 @@ class AiohttpResponse:
     def headers(self) -> Any:
         """Response headers, stripped of wire framing once the body was buffered.
 
-        A buffered body is already decompressed, so the httpx2 backend reports
-        it without ``content-encoding``; returning aiohttp's raw headers here
-        would make the two backends disagree about the same body.
+        A buffered body is already decompressed, so returning aiohttp's raw
+        headers would make the two backends disagree about the same body.
         """
         if self._content is not None:
             return decoded_body_headers(self._resp.headers)

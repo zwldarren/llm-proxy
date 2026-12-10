@@ -1,14 +1,8 @@
-"""The Responses input-token estimate route (``POST /v1/responses/input_tokens``).
+"""``POST /v1/responses/input_tokens``: estimate a prompt without invoking the model.
 
-Estimates the prompt size of a request without invoking the model. Some
-upstreams serve such an endpoint — MiniMax documents
-``POST /v1/responses/input_tokens`` — and their number is the provider's real
-count, which a local heuristic can only approximate.
-
-The route mirrors the Anthropic ``/v1/messages/count_tokens`` route: it
-forwards to the selected provider when the provider implements the endpoint
-and falls back to a local estimate otherwise (or when the upstream call
-fails).
+Mirrors Anthropic's ``/v1/messages/count_tokens``: forward to the selected
+provider when it implements the endpoint (MiniMax's real count beats a local
+heuristic), and fall back to an estimate otherwise or when the call fails.
 """
 
 from contextlib import AsyncExitStack
@@ -20,9 +14,8 @@ from llm_proxy.protocols.openresponses.schemas import (
     InputTokensResponse,
 )
 
-#: Fields the counting endpoint accepts — the ones that change the prompt
-#: size. Everything else a generation request carries is dropped, so a strict
-#: upstream cannot reject the forwarded body.
+#: Fields that change the prompt size; everything else a generation request
+#: carries is dropped so a strict upstream cannot reject the forwarded body.
 _COUNT_FIELDS = ("model", "input", "instructions", "tools", "tool_choice", "text", "reasoning")
 
 
@@ -61,8 +54,8 @@ async def handle_input_tokens(
     request: InputTokensRequest, fastapi_request: Request
 ) -> InputTokensResponse:
     """Answer an input-token estimate, from the upstream when it can."""
-    # Deferred import: api.context pulls in protocols.registry at module
-    # level, which would cycle back into this protocol module.
+    # Deferred: api.context imports protocols.registry at module level, which
+    # would cycle back into this module.
     from llm_proxy.api.context import build_request_context
 
     context = await build_request_context(request, fastapi_request, protocol_name="openresponses")

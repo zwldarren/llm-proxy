@@ -1,8 +1,3 @@
-"""OpenAI provider request builder component.
-
-Responsible for building OpenAI-format request bodies from InternalRequest.
-"""
-
 import logging
 import threading
 import time
@@ -26,15 +21,14 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Default reasoning field name for standard OpenAI format
 _DEFAULT_REASONING_FIELD = "reasoning_content"
 _CACHE_MAX_SIZE = 100
 _CACHE_TTL_SECONDS = 3600
 
 
-# OpenAI Responses API fields that have no equivalent in the Chat Completions
-# API. When a /v1/responses request is proxied through an openai-compatible
-# Chat Completions provider, these must be stripped from the upstream body.
+# OpenAI Responses API fields with no Chat Completions equivalent; stripped
+# when a /v1/responses request is proxied through an openai-compatible
+# Chat Completions provider.
 _RESPONSES_ONLY_EXTRA_KEYS = frozenset(
     {
         "previous_response_id",
@@ -62,23 +56,18 @@ _RESPONSES_ONLY_EXTRA_KEYS = frozenset(
 
 
 class OpenAIRequestBuilder:
-    """Builds OpenAI Chat Completions request bodies from InternalRequest.
-
-    Handles parameter mapping, tools conversion, thinking/reasoning fields,
-    and provider-specific reasoning field name detection with TTL-based caching.
-    """
+    """Builds OpenAI Chat Completions request bodies, including tools conversion
+    and provider-specific reasoning field detection (TTL-cached)."""
 
     def __init__(self) -> None:
-        # Reasoning field cache: (base_url, model) -> (field_name, timestamp).
-        # The field convention belongs to the *model* (one gateway can serve
-        # models with different conventions), so entries are keyed per model
-        # with a TTL; the base_url-only key (model=None) remains the fallback
-        # for lookups that carry no model.
+        # (base_url, model) -> (field_name, timestamp). The field convention
+        # belongs to the *model* (one gateway can serve models with different
+        # conventions), so entries key per model with a TTL; the model-less
+        # (base_url, None) entry remains the fallback.
         self._reasoning_field_cache: dict[tuple[str | None, str | None], tuple[str, float]] = {}
         self._reasoning_cache_lock = threading.Lock()
 
     def build(self, request: InternalRequest, context: BuildContext) -> dict[str, Any]:
-        """Build OpenAI request body from InternalRequest."""
         messages = format_conversation(request.conversation, context)
 
         body: dict[str, Any] = {
@@ -114,18 +103,13 @@ class OpenAIRequestBuilder:
 
         return body
 
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
-
     @staticmethod
     def _build_stream_options(body: dict[str, Any], request: InternalRequest) -> dict[str, Any]:
         if request.stream_options is not None:
             # ADR-0008: ``include_usage`` is no longer client-controllable on
-            # streaming requests — a client sending ``false`` would silently
-            # disable the proxy's cost accounting (the terminal usage chunk
-            # never arrives, so billing degrades to estimation). Forced on
-            # upstream; clients never see it on rebuilt streams.
+            # streaming; a client ``false`` would silently disable the proxy's
+            # cost accounting (the terminal usage chunk never arrives). Forced
+            # on upstream; rebuilt streams are re-serialized for the client.
             opts: dict[str, Any] = {
                 "include_usage": True,
             }
@@ -133,28 +117,21 @@ class OpenAIRequestBuilder:
                 opts["include_obfuscation"] = request.stream_options.include_obfuscation
             body["stream_options"] = opts
         elif body.get("stream"):
-            # Rebuilt/converted streaming bodies (this builder only runs on the
-            # FULL_CONVERSION tier): without an explicit ``stream_options``
-            # most Chat Completions upstreams omit the terminal usage chunk,
-            # so ``message_delta`` usage arrives as zeros and the whole
-            # input/output/cache billing is silently lost (mirrors cc-switch's
+            # Converted bodies (this builder only runs on FULL_CONVERSION):
+            # without ``stream_options`` most upstreams omit the terminal usage
+            # chunk, so billing silently degrades to zeros (mirrors cc-switch's
             # ``inject_openai_stream_include_usage``). Only the upstream stream
-            # gains the usage chunk — the client-facing stream is re-serialized
-            # from parsed chunks, so clients never see it.
+            # gains the chunk; the client-facing stream is re-serialized.
             body["stream_options"] = {"include_usage": True}
         return body
 
     @staticmethod
     def _build_params(body: dict[str, Any], request: InternalRequest) -> dict[str, Any]:
-        # Token-limit field selection for the Chat Completions wire.
         # ``max_completion_tokens`` is OpenAI's non-deprecated, o-series-compatible
         # replacement for ``max_tokens``; the protocol parser mirrors an isolated
-        # ``max_completion_tokens`` into the common ``max_tokens`` field (so
-        # non-OpenAI providers that only read ``max_tokens`` still get the limit).
-        # Precedence when both are present: an explicit ``max_tokens`` whose value
-        # *differs* from ``max_completion_tokens`` wins; otherwise emit
-        # ``max_completion_tokens`` (o-series safe, and a no-op when the values
-        # are equal because the mirror already copied it into ``max_tokens``).
+        # ``max_completion_tokens`` into ``max_tokens`` so non-OpenAI providers
+        # still get the limit. When both are sent with different values the
+        # explicit ``max_tokens`` wins; otherwise emit ``max_completion_tokens``.
         max_completion_tokens = (
             request.params.openai.max_completion_tokens
             if request.params.openai is not None
@@ -166,11 +143,8 @@ class OpenAIRequestBuilder:
             and max_completion_tokens is not None
             and max_tokens != max_completion_tokens
         ):
-            # Both sent with different values: explicit max_tokens wins.
             body["max_tokens"] = max_tokens
         elif max_completion_tokens is not None:
-            # Only max_completion_tokens (mirrored), or both equal: emit the
-            # o-series-compatible field.
             body["max_completion_tokens"] = max_completion_tokens
         elif max_tokens is not None:
             body["max_tokens"] = max_tokens
@@ -215,9 +189,8 @@ class OpenAIRequestBuilder:
         handler = OpenAIToolsHandler()
         if tool_list:
             tool_list = list(tool_list)
-            # Enforce the allowed_tools hard constraint: Chat Completions has no
-            # allowed_tools concept, so the tool set is filtered to the allowed
-            # subset and the mode is used as tool_choice.
+            # Enforce the allowed_tools hard constraint (Chat Completions has no
+            # allowed_tools concept): filter the set and use the mode as tool_choice.
             if isinstance(request.tool_choice, ToolChoiceAllowedTools):
                 allowed_names = {
                     t.get("name", "")
@@ -226,9 +199,8 @@ class OpenAIRequestBuilder:
                 }
                 if allowed_names:
                     tool_list = [t for t in tool_list if getattr(t, "name", None) in allowed_names]
-            # Hosted tools run on the upstream, so they are rendered in that
-            # provider's own dialect instead of being handed to the handler
-            # (which only speaks functions / custom tools).
+            # Hosted tools run on the upstream, so they render in that provider's
+            # dialect instead of going to the handler (functions / custom tools only).
             native_entries: list[dict[str, Any]] = []
             if context.target_endpoint == "chat_completions":
                 tool_list, native_entries, search_body = render_chat_native_tools(
@@ -240,8 +212,7 @@ class OpenAIRequestBuilder:
             if built:
                 body["tools"] = built
         # Chat Completions rejects ``tool_choice`` when ``tools`` is absent
-        # (e.g. when every declared tool was a Responses-only hosted tool that
-        # got dropped or folded into a provider body flag).
+        # (e.g. every declared tool was a Responses-only hosted tool).
         if request.tool_choice and body.get("tools"):
             body["tool_choice"] = handler.build_tool_choice(
                 request.tool_choice, target_endpoint=context.target_endpoint
@@ -255,10 +226,9 @@ class OpenAIRequestBuilder:
         from llm_proxy.core.thinking import convert_to_openai, resolve_thinking
 
         if context.reasoning_object:
-            # Upstreams that accept the unified ``reasoning`` object get the
-            # effort folded into it by ``_build_reasoning_object`` instead of
-            # as a bare top-level ``reasoning_effort``: the two would
-            # otherwise both be sent and could disagree.
+            # Upstreams accepting the unified ``reasoning`` object get effort
+            # folded in by ``_build_reasoning_object``; sending a bare
+            # ``reasoning_effort`` alongside could disagree with it.
             return body
 
         thinking = resolve_thinking(request)
@@ -270,12 +240,10 @@ class OpenAIRequestBuilder:
 
     @staticmethod
     def _should_send_prompt_cache_key(base_url: str | None) -> bool:
-        """Whether ``prompt_cache_key`` may be sent to a Chat Completions upstream.
+        """Whether ``prompt_cache_key`` may reach this Chat Completions upstream.
 
-        ``prompt_cache_key`` is a Responses-API-originated field that strict
-        Chat Completions gateways reject with HTTP 400 ("unknown parameter").
-        Only known-compatible upstreams accept it: api.openai.com, and
-        api.kimi.com under the ``/coding`` base path.
+        A Responses-API-originated field strict gateways reject with HTTP 400;
+        only api.openai.com and api.kimi.com under ``/coding`` accept it.
         """
         if not base_url:
             return False
@@ -297,17 +265,11 @@ class OpenAIRequestBuilder:
     ) -> dict[str, Any]:
         """Carry the client's ``prompt_cache_options`` to upstreams that accept it.
 
-        The field (``mode``/``ttl``/``prewarm``) is parsed into ``extra`` because
-        the internal model does not hold it, so without this gate it would be
-        forwarded to every Chat Completions upstream — including the strict
-        third-party gateways that reject an unknown key with a 400. The same
-        allow-list that governs ``prompt_cache_key`` applies: a native OpenAI
-        upstream understands the field, and every other gateway does not.
-
-        The cached options are dropped rather than downgraded: a client that asked
-        for a 12-hour cache keeps its prompt-cache behaviour only where the
-        upstream can honour it, and a silent rewrite to a shorter lifetime would
-        bill it for a cache it did not get.
+        The field lives in ``extra`` (the internal model does not hold it), so
+        ungated it would reach strict gateways that 400 on the unknown key; the
+        ``prompt_cache_key`` allow-list applies. Dropped rather than downgraded:
+        a silent rewrite to a shorter lifetime would bill the client for a cache
+        it did not get.
         """
         options = request.extra.get("prompt_cache_options")
         if not isinstance(options, dict) or not options:
@@ -331,12 +293,10 @@ class OpenAIRequestBuilder:
     ) -> dict[str, Any]:
         """Copy the OpenAI-specific params onto the body.
 
-        ``dialect_owns_search`` is the request builder's already-made decision
-        that the provider's chat dialect renders the search itself (as a tools
-        entry or body object); when true — or when a body-level ``web_search``
-        object is already present — the ``web_search_options`` chat field is
-        skipped, because a second declaration would make the upstream
-        arbitrate between two competing search requests.
+        ``dialect_owns_search`` marks the provider's chat dialect as rendering
+        the search itself; then (or when a body-level ``web_search`` object is
+        present) ``web_search_options`` is skipped, since a second declaration
+        would make the upstream arbitrate between competing search requests.
         """
         op = request.params.openai
         if op is not None:
@@ -364,11 +324,9 @@ class OpenAIRequestBuilder:
                     body[attr] = val
         # prompt_cache_key: the client's explicit value wins; otherwise a
         # session id derived from Anthropic client metadata (Claude Code sends
-        # ``metadata.user_id = user_..._session_<id>``) keeps
-        # conversation-level KV caches warm across turns. Gated to the same
-        # base-url allow-list as client-provided keys — strict Chat
-        # Completions gateways 400 on unknown fields. Mirrors cc-switch's
-        # session → prompt_cache_key derivation.
+        # ``metadata.user_id = user_..._session_<id>``) keeps conversation-level
+        # KV caches warm. Gated to the same base-url allow-list (strict
+        # gateways 400 on unknown fields). Mirrors cc-switch's session derivation.
         from llm_proxy.core.conversation_key import prompt_cache_key_from_request
 
         cache_key = prompt_cache_key_from_request(request)
@@ -387,28 +345,25 @@ class OpenAIRequestBuilder:
             body["user"] = request.user
         if request.extra:
             # Responses-API-only keys have no Chat Completions equivalent and
-            # must not leak into the upstream body.
-            # Proxy-internal translation markers are dropped at the outbound
-            # chokepoint instead (see INTERNAL_EXTRA_KEYS).
+            # must not leak upstream; proxy-internal translation markers drop at
+            # the outbound chokepoint instead (see INTERNAL_EXTRA_KEYS).
             dropped = [
                 k
                 for k in request.extra
                 if k in _RESPONSES_ONLY_EXTRA_KEYS and request.extra[k] is not None
             ]
             if dropped:
-                # Expected on every Responses -> Chat Completions translation
-                # (Responses clients routinely send include/reasoning); not
-                # actionable, so keep it out of the default log level.
+                # Expected on every Responses -> Chat Completions translation;
+                # not actionable, so kept out of the default log level.
                 logger.debug(
                     "Dropping Responses-API-only extra keys %r from Chat Completions request body",
                     dropped,
                 )
             preserved_tools = request.extra.get("responses_tools")
             if preserved_tools:
-                # The one dropped key an operator can act on: the client
-                # declared tools (mcp, computer use, image generation, ...) that
-                # this Chat Completions upstream will never see. The generic
-                # debug line above stays quiet-by-default; this names the loss.
+                # The one dropped key an operator can act on: client-declared
+                # tools (mcp, computer use, image generation, ...) this upstream
+                # will never see; names the loss unlike the debug line above.
                 logger.warning(
                     "Dropping Responses-API-only tools %r preserved from the "
                     "/v1/responses request; the Chat Completions wire has no "
@@ -422,9 +377,8 @@ class OpenAIRequestBuilder:
                     for k, v in request.extra.items()
                     if v is not None
                     and k not in _RESPONSES_ONLY_EXTRA_KEYS
-                    # ``reasoning`` is rebuilt from scratch by
-                    # ``_build_reasoning_object`` so the derived effort and the
-                    # client-supplied fields are merged into one object.
+                    # ``reasoning`` is rebuilt by ``_build_reasoning_object`` so
+                    # the derived effort and client fields merge into one object.
                     and not (k == "reasoning" and reasoning_object)
                 }
             )
@@ -438,10 +392,8 @@ class OpenAIRequestBuilder:
     def _build_reasoning_object(request: InternalRequest) -> dict[str, Any] | None:
         """Build the unified ``reasoning`` object for Chat Completions upstreams.
 
-        Merges whatever the client sent (``mode``/``context``/``summary`` and
-        any explicit ``effort``/``max_tokens``/``enabled``) with the unified
-        thinking config, preserving exact token budgets, explicit enable/disable
-        switches, and display suppression where supported.
+        Merges the client's ``reasoning`` extra with the unified thinking config,
+        preserving explicit effort/max_tokens/enabled and display suppression.
         """
         from llm_proxy.core.thinking import resolve_thinking
 
@@ -474,17 +426,9 @@ class OpenAIRequestBuilder:
 
         return reasoning or None
 
-    # ------------------------------------------------------------------
-    # Reasoning field handling
-    # ------------------------------------------------------------------
-
     def get_reasoning_field_preference(self, base_url: str | None, model: str | None = None) -> str:
-        """Get cached reasoning field preference for a base URL and model.
-
-        Looks up the exact ``(base_url, model)`` entry first, then falls back
-        to the model-less ``(base_url, None)`` entry so callers that do not
-        know the model still benefit from a detected convention.
-        """
+        """Cached reasoning field preference, exact ``(base_url, model)`` first,
+        falling back to the model-less ``(base_url, None)`` entry."""
         if base_url is None:
             return _DEFAULT_REASONING_FIELD
         with self._reasoning_cache_lock:
@@ -505,11 +449,10 @@ class OpenAIRequestBuilder:
         field: str,
         model: str | None = None,
     ) -> None:
-        """Cache reasoning field preference for a base URL and model.
+        """Cache reasoning field preference, under the exact ``(base_url, model)`` key only.
 
-        Stored under the exact ``(base_url, model)`` key only — one model's
-        convention never bleeds into another model's lookups (a gateway can
-        mix ``reasoning`` and ``reasoning_content`` models on one base URL).
+        One model's convention never bleeds into another's (a gateway can mix
+        ``reasoning`` and ``reasoning_content`` models on one base URL).
         """
         if base_url is None or field not in ("reasoning", "reasoning_content"):
             return
@@ -533,13 +476,11 @@ class OpenAIRequestBuilder:
         model: str | None = None,
         response_model: Any = None,
     ) -> None:
-        """Cache a detected reasoning field, under the routed model and its alias.
+        """Cache a detected reasoning field under the routed model and its alias.
 
-        Single write pattern shared by every response-side detection site
-        (parsed responses, wire-reuse bodies, streaming chunks): the
-        preference is stored under the routed ``model`` (the key future
-        requests look up) and, when the upstream reported a different id,
-        under the upstream-reported ``response_model`` too (model aliasing).
+        Shared write pattern for every response-side detection site; when the
+        upstream reported a different id, that ``response_model`` is cached too
+        (model aliasing).
         """
         self.set_reasoning_field_preference(base_url, detected, model=model)
         if response_model and response_model != model:
@@ -548,8 +489,7 @@ class OpenAIRequestBuilder:
     def clear_reasoning_field_preference(self, base_url: str | None) -> None:
         """Drop every cached reasoning field entry for a base URL.
 
-        Used by tests to reset learned state; the TTL would self-heal stale
-        entries in production anyway.
+        Used by tests to reset learned state; the TTL would self-heal in production.
         """
         if base_url is None:
             return
@@ -565,23 +505,13 @@ class OpenAIRequestBuilder:
         preferred: str | None = None,
         model: str | None = None,
     ) -> dict[str, Any]:
-        """Normalize assistant-message reasoning fields for a provider.
+        """Normalize assistant-message reasoning field names for a provider.
 
-        Uses the cached per-model preference (``reasoning`` or
-        ``reasoning_content``) so the request body matches what the upstream
-        model expects. The rename is bidirectional: a body carrying the other
-        spelling (e.g. an OpenRouter-style ``reasoning`` history routed to a
-        ``reasoning_content`` provider) is converted, not just the common
-        ``reasoning_content`` -> ``reasoning`` direction. If no preference has
-        been detected yet, defaults to ``reasoning_content``.
-
-        Args:
-            body: Request body containing ``messages``.
-            base_url: Upstream base URL used for preference caching.
-            preferred: Optional explicit field name to use, overriding the cache.
-            model: The routed model id, used as the preference cache key.
-
-        Public entry point used by OpenAICompatibleBase adapters.
+        Uses the cached per-model preference; the rename is bidirectional (an
+        OpenRouter-style ``reasoning`` history routed to a ``reasoning_content``
+        provider is converted too). Defaults to ``reasoning_content`` when no
+        preference has been detected. Public entry point used by
+        OpenAICompatibleBase adapters.
         """
         if base_url is None and preferred is None:
             return body

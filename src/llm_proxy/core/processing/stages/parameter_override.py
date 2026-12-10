@@ -1,5 +1,3 @@
-"""Parameter override stage and service."""
-
 import copy
 from typing import TYPE_CHECKING, Any
 
@@ -13,10 +11,8 @@ if TYPE_CHECKING:
 
 
 def _extract_bytes_attrs(obj: Any) -> dict[str, bytes | bytearray]:
-    """Extract all bytes/bytearray attributes from an object.
-
-    These cannot survive a raw_data dict round-trip, so we preserve
-    them across re-parsing.
+    """Collect bytes/bytearray attributes that cannot survive a ``raw_data``
+    dict round-trip, so they can be re-attached after re-parsing.
     """
     result: dict[str, bytes | bytearray] = {}
     for attr in dir(obj):
@@ -29,17 +25,17 @@ def _extract_bytes_attrs(obj: Any) -> dict[str, bytes | bytearray]:
 
 
 def _rehydrate_bytes(request: Any, bytes_attrs: dict[str, bytes | bytearray]) -> None:
-    """Re-attach bytes attributes that the serializer's parse_request didn't set."""
+    """Re-attach bytes attributes that the serializer's parse_request did not set."""
     for attr, value in bytes_attrs.items():
         if not hasattr(request, attr) or getattr(request, attr) is None:
             setattr(request, attr, value)
 
 
 class ParameterOverrideService:
-    """Standalone service for applying parameter overrides and re-parsing requests.
+    """Apply parameter overrides and re-parse a request.
 
-    Decoupled from the pipeline stage so it can be reused by StreamingProcessor
-    and fallback logic without breaking encapsulation.
+    Decoupled from the pipeline stage so ``StreamingProcessor`` and the fallback
+    logic can reuse it.
     """
 
     def __init__(self, serializer: ProtocolSerializer):
@@ -55,13 +51,9 @@ class ParameterOverrideService:
     ) -> tuple[dict[str, Any], Any]:
         """Apply parameter overrides on raw data and re-parse.
 
-        ``raw_data`` must be the pristine client request body
-        (``PipelineState.original_raw_data``): each provider attempt starts
-        from it so a failed provider's overrides never leak into the next
-        fallback attempt.
-
-        Returns:
-            Tuple of (modified_raw_data, new_unified_request)
+        ``raw_data`` must be the pristine client body
+        (``PipelineState.original_raw_data``): every provider attempt starts from
+        it so a failed provider's overrides never leak into the next attempt.
         """
         variables = create_variables(
             model=unified_request.model,
@@ -75,21 +67,18 @@ class ParameterOverrideService:
             # Fallback re-parse without overrides: work on a copy so the
             # pristine body is never mutated by the bytes re-attachment below.
             modified_data = copy.deepcopy(raw_data)
-        # Compute which top-level keys were injected by overrides (didn't exist before).
-        # These should be exempt from unknown_fields_policy stripping.
-        # Deliberately NOT unioned with the previous attempt's injected keys:
-        # each attempt re-applies from the pristine body, so stale keys from a
-        # failed provider must neither persist nor stay exempt.
+        # Top-level keys injected by overrides are exempt from
+        # ``unknown_fields_policy`` stripping. Not unioned with the previous
+        # attempt's keys: each attempt re-applies from the pristine body, so a
+        # failed provider's keys must neither persist nor stay exempt (ADR-0008).
         injected_keys = set(modified_data.keys()) - original_keys
 
-        # Preserve all binary (bytes) attributes from the original request,
-        # since raw_data cannot hold them across re-parse. Covers audio file
-        # bytes and image-edit images/mask.
+        # Binary attributes (audio file bytes, image-edit images/mask) cannot live
+        # in ``raw_data``, so lift them onto the dict across the re-parse.
         bytes_attrs = _extract_bytes_attrs(unified_request)
         for attr, value in bytes_attrs.items():
             modified_data[attr] = value
-        # Preserve filename companion when file bytes are present.
-        # Fall back to "audio.mp3" if filename is missing (regression-safe).
+        # ``filename`` travels with file bytes; fall back to "audio.mp3".
         if "file" in bytes_attrs:
             modified_data["filename"] = getattr(unified_request, "filename", "audio.mp3")
 
@@ -97,17 +86,14 @@ class ParameterOverrideService:
 
         new_request._override_injected_keys = injected_keys
         new_request.request_id = request_id
-        # Preserve the client-requested model name across the re-parse so
-        # response echo points keep showing the alias after fallback.
+        # Keep the client-requested alias across the re-parse so response echo
+        # still shows it after a fallback.
         new_request.user_facing_model = getattr(unified_request, "user_facing_model", None)
-        # Apply the resolved provider model name unless the parameter
-        # overrides explicitly set a static ``model`` value — an explicit
-        # override is the user's deliberate "force this model" knob and must
-        # win over the mapping (``{model}`` variables resolve to the same
-        # value, so this guard is a no-op for them).
+        # The resolved provider model applies unless the overrides set ``model``
+        # explicitly: that is the user's "force this model" knob (``{model}``
+        # variables resolve to the same value, so the guard is a no-op for them).
         if provider_model_name and "model" not in parameter_overrides:
             new_request.model = provider_model_name
-        # Set protocol metadata
         new_request.metadata.protocol_name = unified_request.metadata.protocol_name
         new_request._raw_protocol_data = modified_data
         _rehydrate_bytes(new_request, bytes_attrs)
@@ -121,8 +107,6 @@ class ParameterOverrideService:
 
 
 class ParameterOverrideStage(PipelineStage):
-    """Apply parameter overrides and re-parse request."""
-
     def __init__(self, service: ParameterOverrideService):
         self._service = service
 

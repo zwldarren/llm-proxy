@@ -1,7 +1,4 @@
-"""Ollama provider serializer.
-
-Registered here (ADR-0003); mixin modules live alongside in this package.
-"""
+"""Ollama provider serializer, registered here (ADR-0003). Mixin modules live alongside."""
 
 from llm_proxy.serialization.ollama import (
     OllamaConversationMixin,
@@ -21,20 +18,10 @@ class OllamaProviderSerializer(
     OllamaRequestBuilderMixin,
     ProviderSerializer,
 ):
-    """Ollama provider serializer.
-
-    Handles Unified -> Ollama native format conversion for provider requests,
-    and Ollama native -> Unified conversion for provider responses.
-    """
-
     _DEFAULT_PROVIDER_NAME = "ollama"
 
     def get_chunk_converter(self, model: str = "", request_id: str = ""):
-        """Return an Ollama-specific chunk converter.
-
-        Converts Ollama native JSON-line chunks to canonical OpenAI
-        ``chat.completion.chunk`` dicts.
-        """
+        """Return a converter from Ollama JSON-line chunks to OpenAI ``chat.completion.chunk``."""
         from llm_proxy.serialization.ollama import OllamaChunkConverter
 
         return OllamaChunkConverter(model=model, request_id=request_id)

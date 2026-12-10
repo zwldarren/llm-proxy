@@ -1,8 +1,4 @@
-"""Rerank protocol serializer.
-
-Converts between the Cohere-compatible ``/v1/rerank`` wire format and
-:class:`InternalRerankRequest` / :class:`InternalRerankResponse`.
-"""
+"""Cohere-compatible ``/v1/rerank`` wire format ↔ InternalRerank models."""
 
 from typing import Any
 
@@ -19,14 +15,11 @@ from llm_proxy.protocols.serializer_base import ProtocolSerializer
 
 @register_protocol_serializer("rerank")
 class RerankProtocolSerializer(ProtocolSerializer):
-    """Rerank protocol serializer."""
-
     @property
     def protocol_name(self) -> str:
         return "rerank"
 
     def parse_request(self, data: dict[str, Any]) -> InternalRerankRequest:
-        """Parse a rerank request from the wire format."""
         model = data.get("model")
         if not model:
             raise ValidationError(
@@ -75,24 +68,19 @@ class RerankProtocolSerializer(ProtocolSerializer):
             documents=documents,
             top_n=data.get("top_n"),
             return_documents=data.get("return_documents"),
-            # ``user`` is mapped here *and* left in ``extra``: the internal field
-            # is the attribution slot, while the extra ride is what lets an
-            # upstream that documents it (OpenRouter) receive it.
+            # ``user`` is mapped here *and* left in ``extra``: the internal field is
+            # the attribution slot, the extra ride is what reaches OpenRouter.
             user=data.get("user"),
             extra=extra,
         )
 
     def format_response(self, response: object, context: object | None = None) -> dict[str, Any]:
-        """Format a rerank response for the client wire format.
+        """Format a rerank response for the client wire.
 
-        ``results`` always carries ``index``, ``relevance_score`` and the
-        upstream's echoed ``document`` (dropped earlier by the adapter when the
-        client asked for ``return_documents: false``). ``relevant_spans`` rides
-        the result when the upstream reports them, so a client that enabled
-        ``relevant_spans`` on the request receives the spans it asked for.
-        ``usage`` is echoed when the upstream reports one, in the normalized
-        vocabulary every rerank provider is projected onto: ``total_tokens``,
-        ``search_units`` and the billed ``cost``.
+        ``document`` is the upstream's echo (the adapter already dropped it for
+        ``return_documents: false``); ``relevant_spans`` rides the result when the
+        upstream reports them; ``usage`` is echoed in the normalized vocabulary
+        every rerank provider is projected onto.
         """
         if isinstance(response, InternalRerankResponse):
             results: list[dict[str, Any]] = []
@@ -124,21 +112,19 @@ class RerankProtocolSerializer(ProtocolSerializer):
 
     @staticmethod
     def _known_request_fields() -> set[str]:
-        """Fields handled explicitly; every other top-level key rides ``extra``.
+        """Fields handled explicitly; every other key rides ``extra``.
 
-        ``extra`` is forwarded to the upstreams that document it and stripped
-        from those that do not. ``user`` is deliberately absent: it is mapped
-        onto the internal field *and* rides ``extra`` so that forwarding keeps
-        working (see :meth:`parse_request`).
+        ``user`` is deliberately absent: it is mapped onto the internal field and
+        also rides ``extra`` so forwarding keeps working.
         """
         return {"model", "query", "documents", "top_n", "return_documents"}
 
 
 def _total_tokens(usage: Usage) -> int:
-    """The turn's token count, as the rerank wire reports it.
+    """The turn's token count.
 
-    The rerank dialect states the count directly; the fallback covers a
-    provider whose usage record only carries the input/output split.
+    The rerank dialect states it directly; the fallback covers a provider whose
+    record only carries the input/output split.
     """
     if usage.total_tokens is not None:
         return usage.total_tokens

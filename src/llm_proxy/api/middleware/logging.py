@@ -1,8 +1,7 @@
 """HTTP logging middleware and audit logging.
 
-LLM proxy request logging (/v1/*) is handled by AuditLogHandler via the
-unified capture layer in UnifiedProcessor. Admin API audit logging
-(/api/*) is handled by the middleware below.
+LLM proxy request logging (/v1/*) is handled by AuditLogHandler via the unified capture
+layer in UnifiedProcessor; admin API audit logging (/api/*) is handled here.
 """
 
 import asyncio
@@ -30,9 +29,9 @@ from llm_proxy.security.passwords import mask_headers
 logger = get_logger(__name__)
 
 
-# Sensitive admin resource paths whose read access (GET) is also audited.
-# Listing/viewing credentials and config is a compliance-relevant event; /api/logs
-# is excluded separately via should_exclude_from_logging to avoid feedback loops.
+# Sensitive admin resource paths whose read access (GET) is also audited: listing or
+# viewing credentials and config is a compliance-relevant event. /api/logs is excluded
+# separately via should_exclude_from_logging to avoid feedback loops.
 _SENSITIVE_READ_PREFIXES: tuple[str, ...] = (
     "/api/providers",
     "/api/models",
@@ -46,20 +45,17 @@ _SENSITIVE_READ_PREFIXES: tuple[str, ...] = (
 
 
 def _is_sensitive_read_path(path: str) -> bool:
-    """Check if a GET path reads a sensitive admin resource."""
     return any(
         path == prefix or path.startswith(prefix + "/") for prefix in _SENSITIVE_READ_PREFIXES
     )
 
 
 def _should_log_audit(path: str, method: str) -> bool:
-    """Check if a request path should generate an audit log entry.
+    """Whether a request path should generate an audit log entry.
 
-    Mutating admin API requests (/api/*) are always audited. Read-only GET
-    requests are audited only when they touch sensitive resources (providers,
-    models, api-keys, mcp, users, settings, config) so that credential/config
-    access is captured without auditing every benign page view. Paths excluded
-    from logging (e.g. /api/logs) never produce audit entries.
+    Mutating /api/* requests are always audited. Read-only GETs only when they touch a
+    sensitive resource, so credential/config access is captured without auditing every
+    benign page view. Paths excluded from logging (e.g. /api/logs) never produce entries.
     """
     if not path.startswith("/api/"):
         return False
@@ -91,17 +87,11 @@ def _capture_and_mask_body(body_bytes: bytes) -> Any:
 class HttpLoggingMiddleware:
     """Pure-ASGI request-id/audit middleware.
 
-    For admin API requests (/api/*):
-    - Generates audit log entries with event type, action category, etc.
-    - Skips paths excluded from logging (e.g., /api/logs to avoid feedback loops).
-
-    For all other requests:
-    - Generates request_id if not already set
-    - Attaches X-Request-Id header to responses
-
-    The response body is captured by teeing ``http.response.body`` messages as
-    they stream past, so the audit entry is written after the client already
-    has its bytes and no re-pump is needed.
+    For admin API requests (/api/*) it writes an audit log entry, skipping paths excluded
+    from logging (e.g. /api/logs, to avoid feedback loops). Every other request gets a
+    request id and an ``X-Request-Id`` response header. The response body is captured by
+    teeing ``http.response.body`` messages, so the audit entry is written after the client
+    already has its bytes and no re-pump is needed.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -112,9 +102,9 @@ class HttpLoggingMiddleware:
             await self.app(scope, receive, send)
             return
 
-        # The record's first toucher mints the request id: this middleware is
-        # the outermost one that every HTTP request passes, so the auth gates
-        # below can already log the id of a request they reject.
+        # The record's first toucher mints the request id: this middleware is outermost of
+        # the ones every HTTP request passes, so the auth gates below can log a rejected
+        # request by that id.
         facts = facts_from_scope(scope)
         request_id = facts.request_id
 
@@ -128,10 +118,8 @@ class HttpLoggingMiddleware:
         if should_audit:
             request = Request(scope, body)
             try:
-                # Capture and mask request headers
                 facts.request_headers = mask_headers(request.headers)
 
-                # Capture and mask request body
                 facts.request_body = _capture_and_mask_body(await body.read())
             except Exception as e:
                 logger.debug(f"Failed to capture audit request data: {e}")
@@ -158,11 +146,10 @@ class HttpLoggingMiddleware:
         try:
             await self.app(scope, body, send_with_request_id)
         except asyncio.CancelledError:
-            # A client can give up before the endpoint starts (e.g. during
-            # authentication or body parsing). No endpoint row will be written
-            # for that request; record the abandonment here. record_rejection
-            # is idempotent, so an endpoint that already logged its own 499 is
-            # not duplicated.
+            # A client can give up before the endpoint starts (e.g. during authentication
+            # or body parsing), so no endpoint row is written; record the abandonment here.
+            # record_rejection is idempotent, so an endpoint that already logged its 499
+            # is not duplicated.
             if path.startswith(("/v1/", "/api/")):
                 record_rejection(
                     Request(scope, body),
@@ -176,10 +163,8 @@ class HttpLoggingMiddleware:
             response_time_ms = int((time.perf_counter() - start_time) * 1000)
             facts.response_headers = captured_headers
             if method == "GET":
-                # Read-only audits record the access event only. Do not persist
-                # the response body: a read audit's payload is a page of
-                # records the operator never asked to store, and the marker says
-                # exactly that without depending on what masking can walk.
+                # Read-only audits record the access event only: the payload is a page of
+                # records the operator never asked to store.
                 facts.response_body = {"_read_audit": True}
             else:
                 facts.response_body = _capture_and_mask_body(bytes(captured_body or b""))

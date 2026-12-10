@@ -1,8 +1,7 @@
 """Offline recovery for a console account whose password is unknown.
 
-The operator runs this on the host that owns the database while the proxy is
-stopped (or at least not writing to the same account). It forces a password
-change at the next sign-in and revokes every existing JWT and session API key,
+Run it on the host that owns the database while the proxy is stopped. It forces a
+password change at next sign-in and revokes every existing JWT and session API key,
 so the new password is the only surviving credential.
 """
 
@@ -46,7 +45,7 @@ async def _reset(username: str, password: str) -> int:
                 return 1
             await repo.update_password(user.id, hash_password(password))
             # An offline reset is a recovery action: the operator chose this
-            # password, so the account owner must replace it on next sign-in.
+            # password, so the owner must replace it on next sign-in.
             await repo.set_must_change_password(user.id, True)
             await repo.increment_token_version(user.id)
             await UserSessionRepository(session).deactivate_user_sessions(user.id)
@@ -73,8 +72,8 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.config:
-        # get_db_url() prefers DATABASE_URL, so a stale Postgres URL in the
-        # environment would silently send the reset to the wrong store.
+        # get_db_url() prefers DATABASE_URL, so a stale Postgres URL would
+        # silently send the reset to the wrong store.
         os.environ.pop("DATABASE_URL", None)
         os.environ["LLM_PROXY_DB_PATH"] = args.config
     password = _read_new_password()

@@ -11,8 +11,6 @@ from llm_proxy.config.types.smart_routing import SmartRoutingConfig
 
 
 class ProxyConfig(BaseModel):
-    """Main configuration for LLM Proxy."""
-
     server_params: ServerParams = Field(
         default_factory=ServerParams,
         description="Server configuration parameters",

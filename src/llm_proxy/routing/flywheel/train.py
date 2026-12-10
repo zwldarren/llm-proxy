@@ -1,24 +1,12 @@
-"""Train the routing classifier from flywheel labels — and gate the result.
+"""Train the routing classifier from flywheel labels, and gate the result.
 
-The shipped classifier (``routing/learned.py``) is an averaged perceptron
-whose weights were vendored from the external UncommonRoute project; no
-training code ever lived in this repo. This module adds it:
-
-* feature construction is byte-identical to the request path — the training
-  text is what ``signals/structural.py`` actually classifies (the closed-form
-  ask when one is detected, else the last user message, with the compacted
-  system prompt), run through ``classifier._extract_all_features``;
-* the trainer is the classic multiclass averaged perceptron matching the
-  ``model.json`` layout (``weights`` / ``avg_weights`` / ``update_count``);
-* evaluation is a seeded split: the best epoch is chosen on a validation slice
-  and the gate scores the untouched holdout, so selecting on the gate set
-  cannot inflate the result. The artifact is written ONLY when the new model
-  beats the shipped one on the holdout (or when no shipped model exists — the
-  report says which) — a model that loses stays unwritten. The output goes to
-  the sanctioned hot-swap path (``model_online.json``), never to the packaged
-  asset;
-* the Platt temperature is re-fit from (raw ensemble confidence, correct)
-  pairs on the holdout, using the already-shipped grid search.
+Feature construction is byte-identical to the request path (closed-form ask
+or last user message, compacted system prompt, ``_extract_all_features``).
+The best epoch is chosen on a validation slice and the gate scores the
+untouched holdout; the artifact is written only when the new model beats the
+shipped one, to the sanctioned hot-swap path (``model_online.json``), never
+to the packaged asset. The Platt temperature is re-fit from (raw ensemble
+confidence, correct) pairs on the same holdout.
 """
 
 import random
@@ -243,8 +231,6 @@ def predict_with(classifier: ScriptAgnosticClassifier, features: dict[str, float
 
 @dataclass
 class TrainReport:
-    """What one training run measured, ready for a human to read."""
-
     examples: int = 0
     train_size: int = 0
     validation_size: int = 0
@@ -360,11 +346,10 @@ def train_and_gate(
     rng.shuffle(examples)
     holdout_size = max(10, int(len(examples) * holdout_fraction))
     holdout, train_pool = examples[:holdout_size], examples[holdout_size:]
-    # Carve a validation slice out of the training pool. The best epoch is
-    # chosen on it and the gate then scores the untouched holdout: taking the
-    # argmax of ``epochs`` holdout evaluations and gating on the same rows
-    # would bias the new model's accuracy upward against a baseline scored
-    # once, and could install an overfit-to-holdout model.
+    # The best epoch is chosen on a validation slice carved from the training
+    # pool; the gate then scores the untouched holdout. Argmaxing ``epochs``
+    # holdout evaluations and gating on the same rows would bias the new
+    # model's accuracy upward and could install an overfit-to-holdout model.
     validation_size = min(max(5, int(len(train_pool) * 0.2)), len(train_pool) // 2)
     validation, train = train_pool[:validation_size], train_pool[validation_size:]
     report.train_size, report.validation_size = len(train), len(validation)
@@ -420,7 +405,6 @@ def train_and_gate(
 
 
 def _snapshot(trainer: AveragedPerceptronTrainer) -> AveragedPerceptronTrainer:
-    """A deep copy of the trainer's current weight state."""
     copy = AveragedPerceptronTrainer(init=None)
     copy._weights = {
         tier: defaultdict(float, dict(trainer._weights[tier]))
@@ -435,7 +419,6 @@ def _snapshot(trainer: AveragedPerceptronTrainer) -> AveragedPerceptronTrainer:
 
 
 def render_report(report: TrainReport) -> str:
-    """Human-readable training report."""
     lines = ["# Flywheel training report", ""]
     lines.append(f"- Labeled records: {report.examples} usable ({report.label_verdict_counts})")
     lines.append(f"- Sources: {report.label_source_counts}")

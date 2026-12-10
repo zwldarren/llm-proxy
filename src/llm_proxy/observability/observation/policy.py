@@ -1,35 +1,16 @@
 """The one content and sampling policy every observability sink shares.
 
-Two invariants used to live in whoever happened to write a payload:
+Privacy: the log switches used to govern the database log only, while the tracing
+handler shipped every prompt. The policy is resolved once per request and every
+sink narrows it, never widens it. Size: :func:`mask_payload` and
+:func:`cap_payload` are the single implementation of the byte cap and the
+sensitive-key masking.
 
-1. **Privacy.** ``logging.log_input_output`` and ``logging.mask_sensitive_data``
-   governed the database log only. The tracing handler rendered prompts straight
-   from the request, so a deployment that had turned body logging off still
-   shipped every prompt to Langfuse — the exact content the operator had opted
-   out of storing. The policy is resolved once per request (on
-   :class:`~llm_proxy.observability.event_context.EventContext`) and every sink
-   narrows it, never widens it, unless an operator explicitly opts in.
-
-2. **Size.** The byte cap on a stored body and the masking of sensitive keys were
-   separate implementations in the log store and in the tracing payload builders.
-   They are one implementation here: :func:`mask_payload` and
-   :func:`cap_payload`, called by the log store, by the Langfuse handler, and by
-   the sink bus.
-
-Three content modes, ordered by how much they expose:
-
-- ``none`` — the sink receives no content at all (bodies, prompts, tool payloads).
-- ``masked`` — content is delivered with every sensitive key's value masked.
-- ``full`` — content is delivered verbatim.
-
-A sink's registration narrows the request's mode and never widens it; the one
-exception is a backend's own content setting, which is the operator's documented
-choice (for Langfuse, ``send_content``: ``full``, ``inherit`` or ``none``). It
-defaults to ``full``, so enabling tracing keeps exporting the prompt and
-completion; ``inherit`` makes the log switches govern tracing too, and ``none``
-withholds content entirely.
-
-See ADR-0044.
+Modes by exposure: ``none`` (no content), ``masked`` (sensitive values masked),
+``full`` (verbatim). The one exception to narrowing is a backend's own
+``send_content`` setting (``full`` by default, ``inherit`` follows the log
+switches, ``none`` withholds), which is the operator's documented choice
+(ADR-0044, ADR-0048).
 """
 
 import random
@@ -50,8 +31,8 @@ ContentMode = Literal["none", "masked", "full"]
 
 #: What an operator may *ask a backend* to export. Distinct from
 #: :data:`ContentMode`: ``inherit`` is a setting value ("follow the request's
-#: policy"), not a mode a payload can be projected through, and an exporter
-#: resolves it before any content is touched.
+#: policy"), not a mode a payload can be projected through; an exporter resolves it
+#: before any content is touched.
 SendContent = Literal["inherit", "none", "full"]
 
 #: The spellings an operator may store for a backend's ``send_content`` setting.
@@ -106,18 +87,17 @@ def content_mode(*, bodies_enabled: bool, mask_sensitive: bool) -> ContentMode:
 
 
 def narrow_mode(request_mode: ContentMode, sink_mode: ContentMode) -> ContentMode:
-    """The narrower of the request's content mode and the sink's requested mode.
+    """The narrower of the request's mode and the sink's requested mode.
 
-    A sink may always expose less than the request allows; it can never expose
-    more.
+    A sink may always expose less than the request allows; it can never expose more.
     """
     return request_mode if _MODE_RANK[request_mode] <= _MODE_RANK[sink_mode] else sink_mode
 
 
 #: Memoised sensitive-key sets, keyed by the config object's identity. Resolving
-#: this twice per request (request and response body) was a measurable cost on
-#: the masking hot path; ``resolve_logging_config`` returns the cached config
-#: object, so identity is stable until settings change.
+#: this twice per request (request and response body) was measurable on the masking
+#: hot path; ``resolve_logging_config`` returns the cached config object, so
+#: identity is stable until settings change.
 _sensitive_keys_cache: tuple[Any, frozenset[str]] | None = None
 
 
@@ -140,8 +120,8 @@ def sensitive_keys_for(config: LoggingConfig | None) -> frozenset[str]:
 def mask_payload(value: Any, sensitive_keys: frozenset[str]) -> Any:
     """Mask sensitive keys in a nested payload.
 
-    Dict/list payloads are walked; scalars (a rendered prompt string, a bare
-    float) have no keys to mask and pass through unchanged.
+    Dict/list payloads are walked; scalars (a rendered prompt string, a bare float)
+    have no keys to mask and pass through unchanged.
     """
     if not sensitive_keys or not isinstance(value, (dict, list)) or not value:
         return value
@@ -152,10 +132,9 @@ def cap_payload(value: Any, *, max_bytes: int = 0, max_chars: int = 0) -> Any:
     """Replace a payload that exceeds its size budget with a truncation marker.
 
     ``max_bytes`` is measured on the compact ``orjson`` form (and, for a raw SSE
-    string, on its UTF-8 byte length) and bounds a stored body; ``max_chars``
-    truncates a rendered string in place. ``0`` disables the corresponding cap.
-    A payload that is neither a dict, list nor string (or that cannot be dumped)
-    is passed through untouched.
+    string, on its UTF-8 byte length); ``max_chars`` truncates a rendered string in
+    place. ``0`` disables the corresponding cap. A payload that is neither a dict,
+    list nor string is passed through untouched.
     """
     if max_chars > 0 and isinstance(value, str) and len(value) > max_chars:
         return value[:max_chars] + "…"
@@ -185,8 +164,7 @@ def prepare_content(
 ) -> Any | None:
     """Project one payload through a content mode.
 
-    Returns ``None`` when the mode is ``none`` (the caller omits the field
-    entirely), the masked/verbatim payload otherwise.
+    Returns ``None`` when the mode is ``none`` (the caller omits the field).
     """
     if mode == "none":
         return None
@@ -223,10 +201,10 @@ class ContentPolicy:
 class SinkPolicy:
     """What one sink wants, expressed once instead of in each sink's code.
 
-    ``content`` is the sink's *requested* mode — the bus narrows it against the
-    request's :class:`ContentPolicy`. ``sample_record`` drops whole records
-    (usage records always set ``1.0``: accounting is not sampled), and
-    ``sample_content`` independently subsamples content.
+    ``content`` is the sink's *requested* mode; the bus narrows it against the
+    request's :class:`ContentPolicy`. ``sample_record`` drops whole records (usage
+    records always set ``1.0``: accounting is not sampled), ``sample_content``
+    independently subsamples content.
     """
 
     record: bool = True
@@ -253,8 +231,6 @@ def sampled(policy: SinkPolicy) -> bool:
         return False
     rate = policy.sample_record
     if not isfinite(rate) or rate < 0.0:
-        # NaN, +/-inf and a negative rate are configuration mistakes, not
-        # sampling decisions; keeping the record is the safe reading.
         return True
     if rate >= 1.0:
         return True

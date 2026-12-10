@@ -1,6 +1,7 @@
-"""Anthropic provider serializer.
+"""Anthropic provider serializer, registered as ``"anthropic"``.
 
-Handles conversion between InternalRequest/InternalResponse and Anthropic API format.
+Content-block conversion is shared with the protocol side through
+``AnthropicContentMixin``.
 """
 
 import logging
@@ -98,10 +99,8 @@ _OPENAI_SERVICE_TIER_TO_ANTHROPIC: frozendict[str, str] = frozendict(
 )
 
 #: The Anthropic protocol also accepts the tier names an Anthropic-compatible
-#: upstream (MiniMax) documents — ``standard``/``priority``. Anthropic itself
-#: has no such spellings, so they are translated to the closest one:
-#: ``standard`` means "no priority tier" and ``priority`` means "priority
-#: allowed", which is what Anthropic's ``standard_only``/``auto`` say.
+#: upstream (MiniMax) documents. ``standard`` means "no priority tier" and
+#: ``priority`` means "priority allowed", i.e. ``standard_only`` and ``auto``.
 _ANTHROPIC_REQUEST_SERVICE_TIER: frozendict[str, str] = frozendict(
     {
         "auto": "auto",
@@ -111,11 +110,9 @@ _ANTHROPIC_REQUEST_SERVICE_TIER: frozendict[str, str] = frozendict(
     }
 )
 
-# Extra keys that must NOT leak into the Anthropic request body. These are
-# either internal bookkeeping keys (``_system_blocks``) consumed elsewhere, or
-# cross-protocol fields from OpenAI/Responses that have no Anthropic top-level
-# meaning and are handled explicitly (metadata, service_tier, parallel tool
-# use) or deliberately dropped (reasoning config, previous_response_id, ...).
+# Extra keys that must not leak into the request body: internal bookkeeping
+# (``_system_blocks``) consumed elsewhere, and cross-protocol OpenAI/Responses
+# fields that are handled explicitly or deliberately dropped.
 _NON_ANTHROPIC_EXTRA_KEYS: frozenset[str] = frozenset(
     {
         "_system_blocks",
@@ -140,9 +137,8 @@ _NON_ANTHROPIC_EXTRA_KEYS: frozenset[str] = frozenset(
 
 
 def _map_openai_service_tier(value: str) -> str | None:
-    """Map an OpenAI ``service_tier`` value to an Anthropic ``service_tier`` value.
-
-    Returns ``None`` (and emits a warning) for values with no Anthropic equivalent.
+    """Map an OpenAI ``service_tier`` onto the Anthropic vocabulary, or ``None``
+    with a warning when the value has no equivalent.
     """
     mapped = _OPENAI_SERVICE_TIER_TO_ANTHROPIC.get(value)
     if mapped is None:
@@ -154,12 +150,10 @@ def _map_openai_service_tier(value: str) -> str | None:
 
 
 def _normalize_input_schema(parameters: dict[str, Any] | None) -> dict[str, Any]:
-    """Normalize a function tool's parameters JSON Schema for Anthropic.
+    """Normalize a function tool's parameters schema for Anthropic.
 
-    Anthropic requires ``input_schema.type == "object"``. OpenAI Responses
-    function tools may carry ``parameters: null`` or ``{"type": null}``, which
-    Anthropic-compatible endpoints reject with a 400. Mirrors cc-switch's
-    ``normalize_function_parameters``.
+    ``input_schema.type`` must be ``"object"``; Responses tools may carry
+    ``parameters: null`` or ``{"type": null}``, which endpoints reject with a 400.
     """
     schema = (
         dict(parameters) if isinstance(parameters, dict) else {"type": "object", "properties": {}}
@@ -170,7 +164,6 @@ def _normalize_input_schema(parameters: dict[str, Any] | None) -> dict[str, Any]
 
 
 def _set_temperature_and_top_p(body: dict[str, Any], params: Any) -> None:
-    """Emit ``temperature``/``top_p`` into the body when set."""
     if params.temperature is not None:
         body["temperature"] = params.temperature
     if params.top_p is not None:
@@ -180,10 +173,8 @@ def _set_temperature_and_top_p(body: dict[str, Any], params: Any) -> None:
 def _custom_tool_definition_json(tool: CustomTool) -> str:
     """Serialize a CustomTool back to its Responses-style definition dict.
 
-    Used to embed the original definition (including format/grammar metadata)
-    in the bridged function-tool description so the model can see the tool is
-    freeform and how its input must be formatted. Keys are sorted for stable
-    output across requests.
+    Embedded in the bridged function-tool description, with sorted keys for
+    stable output across requests.
     """
     definition: dict[str, Any] = {"type": "custom", "name": tool.name}
     if tool.description:
@@ -200,9 +191,8 @@ def _custom_tool_definition_json(tool: CustomTool) -> str:
 def _custom_tool_description(tool: CustomTool) -> str:
     """Build the bridged function-tool description for a custom tool.
 
-    Embeds the original definition (including any format/grammar metadata) in
-    the description so the model knows the tool is freeform and how its input
-    must be formatted — mirrors cc-switch's "Original tool definition:" trick.
+    Embeds the original definition so the model knows the tool is freeform and
+    how its input must be formatted, as cc-switch does.
     """
     parts = [tool.description] if tool.description else []
     parts.append(
@@ -212,7 +202,6 @@ def _custom_tool_description(tool: CustomTool) -> str:
 
 
 def _block_ids(message: dict[str, Any], block_type: str, id_field: str) -> list[str]:
-    """Collect ``id_field`` values of all ``block_type`` blocks in a message."""
     content = message.get("content")
     if not isinstance(content, list):
         return []
@@ -224,7 +213,6 @@ def _block_ids(message: dict[str, Any], block_type: str, id_field: str) -> list[
 
 
 def _drop_tool_result_blocks(message: dict[str, Any]) -> None:
-    """Remove all ``tool_result`` blocks from a user message in place."""
     content = message.get("content")
     if isinstance(content, list):
         message["content"] = [
@@ -235,7 +223,6 @@ def _drop_tool_result_blocks(message: dict[str, Any]) -> None:
 
 
 def _message_has_content(message: dict[str, Any]) -> bool:
-    """Whether a message carries any content blocks."""
     content = message.get("content")
     return bool(content) if isinstance(content, list) else True
 
@@ -243,11 +230,9 @@ def _message_has_content(message: dict[str, Any]) -> bool:
 def _drop_incomplete_tool_turns(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Drop tool turns that no longer form a complete adjacent pair.
 
-    Anthropic requires every ``tool_use`` block in an assistant turn to be
-    answered by a ``tool_result`` in the immediately following user turn.
-    Compacted/resumed sessions (e.g. Codex via /v1/responses) may replay an
-    assistant turn whose ``tool_result`` pair was truncated; replaying it
-    verbatim would 400. Mirrors cc-switch's ``drop_incomplete_tool_turns``.
+    Every ``tool_use`` must be answered by a ``tool_result`` in the immediately
+    following user turn; compacted or resumed sessions may replay a truncated
+    pair, which would 400.
     """
     sanitized: list[dict[str, Any]] = []
     index = 0
@@ -272,13 +257,12 @@ def _drop_incomplete_tool_turns(messages: list[dict[str, Any]]) -> list[dict[str
                 and set(tool_use_ids) == set(tool_result_ids)
             )
             if complete and paired_user is not None:
-                # complete can only hold with a paired user turn: the
-                # set-equality check cannot pass against an empty id list.
+                # Completeness needs a paired user turn: the set-equality check
+                # cannot pass against an empty id list.
                 sanitized.append(message)
                 sanitized.append(paired_user)
             elif paired_user is not None:
-                # The pair is broken: keep the user turn but strip its
-                # orphaned tool_result blocks.
+                # Broken pair: keep the user turn, strip its orphaned results.
                 user = dict(paired_user)
                 _drop_tool_result_blocks(user)
                 if _message_has_content(user):
@@ -286,8 +270,8 @@ def _drop_incomplete_tool_turns(messages: list[dict[str, Any]]) -> list[dict[str
             index += 2 if paired_user is not None else 1
             continue
         if message.get("role") == "user":
-            # A user message not consumed as the adjacent half of a complete
-            # tool pair cannot legally retain tool_result blocks.
+            # Not consumed as half of a complete tool pair, so its tool_result
+            # blocks are orphaned.
             _drop_tool_result_blocks(message)
         if _message_has_content(message):
             sanitized.append(message)
@@ -296,12 +280,10 @@ def _drop_incomplete_tool_turns(messages: list[dict[str, Any]]) -> list[dict[str
 
 
 def _trim_trailing_assistant_text(messages: list[dict[str, Any]]) -> None:
-    """Trim trailing whitespace from the last assistant text block in place.
+    """Trim the last assistant text block in place, dropping it when blank.
 
-    Anthropic 400s on a text block whose text is empty or whitespace-only;
-    such blocks arise when a prior Responses turn recorded an empty
-    ``output_text`` alongside a ``tool_use``. Mirrors cc-switch's
-    ``trim_trailing_assistant_text``.
+    Anthropic 400s on empty or whitespace-only text, which a prior Responses turn
+    can leave behind next to a ``tool_use``.
     """
     if not messages or messages[-1].get("role") != "assistant":
         return
@@ -322,18 +304,14 @@ def _trim_trailing_assistant_text(messages: list[dict[str, Any]]) -> None:
 
 
 def _drop_empty_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Remove messages whose content list is empty."""
     return [m for m in messages if _message_has_content(m)]
 
 
 def _ensure_leading_user_message(messages: list[dict[str, Any]]) -> None:
     """Guarantee the first message has role ``user``.
 
-    Anthropic requires the first message to be a user message; compacted or
-    resumed sessions (e.g. Codex) may start with an assistant turn, and
-    normalization may leave the list empty (e.g. an orphaned ``tool_result``
-    that Anthropic would reject). A placeholder user message is inserted in
-    both cases. Mirrors cc-switch's ``ensure_leading_user_message``.
+    Compacted or resumed sessions may start with an assistant turn, and
+    normalization can empty the list, so a placeholder user message is inserted.
     """
     if not messages or messages[0].get("role") != "user":
         messages.insert(
@@ -346,13 +324,11 @@ def _ensure_leading_user_message(messages: list[dict[str, Any]]) -> None:
 
 
 def normalize_anthropic_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Normalize the outbound message list for Anthropic's API constraints.
+    """Normalize the outbound message list for Anthropic's constraints.
 
-    Anthropic requires non-empty messages, the first message to be ``user``,
-    and every ``tool_use`` answered by a ``tool_result`` in the immediately
-    following user turn. Compacted/resumed sessions (e.g. Codex via
-    /v1/responses) can violate all three; normalize before sending. Mirrors
-    cc-switch's message sanitization in ``transform_codex_anthropic``.
+    Messages must be non-empty, the first must be ``user``, and every
+    ``tool_use`` needs its ``tool_result`` in the next user turn. Compacted or
+    resumed sessions can violate all three, so sanitize before sending.
     """
     messages = _drop_incomplete_tool_turns(messages)
     _trim_trailing_assistant_text(messages)
@@ -364,25 +340,20 @@ def normalize_anthropic_messages(messages: list[dict[str, Any]]) -> list[dict[st
 def parse_usage_and_provider_extras(
     response: dict[str, Any],
 ) -> tuple[Usage | None, dict[str, Any]]:
-    """Parse usage (with cache folding) and billing extras from a raw Anthropic response.
+    """Parse usage and billing extras from a raw Anthropic response.
 
-    Anthropic's ``input_tokens`` only counts tokens after the last cache
-    breakpoint; ``cache_read_input_tokens``/``cache_creation_input_tokens``
-    are separate. Total input = input_tokens + cache_read + cache_creation, which
-    is the canonical record's own invariant, so the counts come from the anthropic
-    dialect adapter (ADR-0025).
-
-    The extras dict is *not* usage: it collects usage-level keys
-    (``cache_creation``, ``inference_geo``, ``server_tool_use``) that downstream
-    billing reads from ``provider_info`` (e.g. web search request counts).
+    ``input_tokens`` counts only tokens after the last cache breakpoint, so the
+    counts come from the anthropic dialect adapter, which folds in the cache
+    read/creation totals (ADR-0025). The extras dict is not usage: it carries
+    usage-level keys (``cache_creation``, ``inference_geo``, ``server_tool_use``)
+    that billing reads from ``provider_info``.
     """
     usage = parse_wire_usage("anthropic", response)
     extras: dict[str, Any] = {}
     usage_data = response.get("usage")
     if isinstance(usage_data, dict):
-        # Beta extensions (fast-mode "speed", compaction/fallback
-        # "iterations", plus the full-Usage keys) ride extras verbatim so
-        # anthropic clients keep the full Usage shape on converted paths.
+        # Beta extensions (fast-mode "speed", compaction "iterations") ride
+        # extras verbatim so clients keep the full Usage shape.
         for key in (
             *ANTHROPIC_USAGE_EXTENSION_KEYS,
             "cache_creation",
@@ -396,11 +367,6 @@ def parse_usage_and_provider_extras(
 
 @register_provider_serializer("anthropic")
 class AnthropicProviderSerializer(AnthropicContentMixin, ProviderSerializer):
-    """Anthropic provider serializer.
-
-    Handles conversion between InternalRequest/InternalResponse and Anthropic API format.
-    """
-
     _DEFAULT_PROVIDER_NAME = "anthropic"
 
     supported_content_blocks = frozenset(
@@ -447,17 +413,14 @@ class AnthropicProviderSerializer(AnthropicContentMixin, ProviderSerializer):
                 if system_texts:
                     system = [{"type": "text", "text": "\n\n".join(system_texts)}]
 
-        # Anthropic has no ``developer`` role; developer messages (from the
-        # OpenAI Responses protocol) carry system-level instructions and are
-        # merged into the top-level ``system`` parameter (mirrors cc-switch's
-        # normalize_developer_roles). Accumulated here and appended after the
-        # message loop so the loop stays a single pass.
+        # Anthropic has no ``developer`` role: those system-level instructions are
+        # merged into the top-level ``system`` parameter. Collected here and
+        # appended after the loop, which stays a single pass.
         developer_texts: list[str] = []
 
         for msg in request.conversation.messages:
-            # Deprecated OpenAI ``function`` role is not a valid Anthropic
-            # message role. Degrade it the same way as ``role: tool`` results:
-            # a user message containing a ``tool_result`` block.
+            # The deprecated OpenAI ``function`` role is not valid here; degrade it
+            # like ``role: tool``, as a user message with a ``tool_result``.
             if msg.role == "function":
                 result_text = " ".join(
                     block.text for block in msg.content if isinstance(block, TextBlock)
@@ -488,8 +451,8 @@ class AnthropicProviderSerializer(AnthropicContentMixin, ProviderSerializer):
                 "role": role,
                 "content": content if isinstance(content, list) else [content],
             }
-            # Re-emit Anthropic message-level fields (mid-conversation system
-            # ``clear_at`` / ``output_config``) captured at parse time.
+            # Re-emit message-level fields (mid-conversation system ``clear_at``,
+            # ``output_config``) captured at parse time.
             if msg.anthropic_extra:
                 message.update(msg.anthropic_extra)
             messages.append(message)
@@ -530,12 +493,10 @@ class AnthropicProviderSerializer(AnthropicContentMixin, ProviderSerializer):
         tools = list(request.tools) if request.tools else []
         wso = request.chat_web_search_options
         if web_search_options_requested(wso) and not declares_web_search_tool(tools):
-            # Map OpenAI web_search_options to Anthropic WebSearchTool fields.
-            # search_context_size is OpenAI-specific and has no Anthropic equivalent.
-            # ``declares_web_search_tool`` also covers the proxy's own
-            # interception bridge (a ``web_search`` function tool): when the
-            # proxy executes the search, adding the hosted tool back would make
-            # the upstream search too.
+            # Map OpenAI web_search_options onto WebSearchTool fields;
+            # ``search_context_size`` has no equivalent. ``declares_web_search_tool``
+            # also covers the proxy's interception bridge, where adding the hosted
+            # tool back would make the upstream search as well.
             user_location = self._extract_user_location(wso)
             tools.append(
                 WebSearchTool(
@@ -545,9 +506,8 @@ class AnthropicProviderSerializer(AnthropicContentMixin, ProviderSerializer):
                 )
             )
 
-        # Enforce the allowed_tools hard constraint: Anthropic has no
-        # allowed_tools concept, so the tool set is filtered to the allowed
-        # subset and the mode is mapped onto tool_choice.
+        # Anthropic has no allowed_tools concept: filter the tool set to the
+        # allowed subset and map the mode onto tool_choice.
         if isinstance(request.tool_choice, ToolChoiceAllowedTools):
             allowed_names = {
                 t.get("name", "")
@@ -568,13 +528,9 @@ class AnthropicProviderSerializer(AnthropicContentMixin, ProviderSerializer):
             if built_tool_choice is not None:
                 body["tool_choice"] = built_tool_choice
 
-        # OpenAI ``parallel_tool_calls: false`` and the Anthropic protocol's
-        # ``disable_parallel_tool_use`` flag must both end up inside
-        # ``tool_choice.disable_parallel_tool_use``: that is the only place the
-        # Messages API defines the flag, and the API rejects unknown top-level
-        # fields, so it must never be emitted on the body itself. We only emit a
-        # tool_choice when tools are actually present; without tools the flag is
-        # dropped because it has no meaning.
+        # Both flags must land inside ``tool_choice.disable_parallel_tool_use``:
+        # that is the only place the Messages API defines it, and unknown top-level
+        # fields are rejected. Without tools the flag has no meaning and is dropped.
         disable_parallel = (
             request.extra.get("disable_parallel_tool_use") is True
             or request.extra.get("parallel_tool_calls") is False
@@ -688,18 +644,14 @@ class AnthropicProviderSerializer(AnthropicContentMixin, ProviderSerializer):
             provider_info.setdefault("service_tier", service_tier)
         if stop_details:
             provider_info["stop_details"] = stop_details
-        # Cache-diagnostics beta (cache-diagnosis-2026-04-07): the response's
-        # message-level ``diagnostics`` object. An explicit ``null`` is a
-        # meaningful state (no divergence), so presence is keyed on the raw
-        # field, not on the value.
+        # Cache-diagnostics beta (cache-diagnosis-2026-04-07): an explicit ``null``
+        # is meaningful (no divergence), so presence is keyed on the raw field.
         if "diagnostics" in response:
             provider_info["diagnostics"] = response["diagnostics"]
 
         # Server-side auto mode: ``safeguard_results`` closes the loop on the
-        # request's ``safeguards`` field. Claude Code reads it to skip its own
-        # (billed) classifier call, keyed by the tool-use ids it evaluated, so
-        # it rides ``provider_info`` onto the converted response instead of
-        # being dropped with the rest of the unmodelled top-level keys.
+        # request's ``safeguards`` field. Claude Code reads it (keyed by tool-use
+        # id) to skip its own billed classifier call, so it must survive.
         if "safeguard_results" in response:
             provider_info["safeguard_results"] = response["safeguard_results"]
 
@@ -714,12 +666,7 @@ class AnthropicProviderSerializer(AnthropicContentMixin, ProviderSerializer):
         )
 
     def get_chunk_converter(self, model: str = "", request_id: str = ""):
-        """Return an Anthropic-specific chunk converter.
-
-        Converts Anthropic SSE streaming events (message_start,
-        content_block_start, content_block_delta, etc.) into canonical
-        OpenAI ``chat.completion.chunk`` dicts.
-        """
+        """Return a converter from Anthropic SSE events to OpenAI ``chat.completion.chunk``."""
         return AnthropicChunkConverter(model=model, request_id=request_id)
 
     def _build_tools(self, tools: list) -> list[dict[str, Any]]:
@@ -741,15 +688,10 @@ class AnthropicProviderSerializer(AnthropicContentMixin, ProviderSerializer):
                 self._add_common_tool_fields(tool_def, tool)
                 result.append(tool_def)
             elif isinstance(tool, CustomTool):
-                # Responses API custom tools (e.g. the Codex CLI ``exec`` tool)
-                # have no Anthropic native equivalent. Expose them as plain
-                # function tools so the model can see and invoke them. Custom
-                # tools without a grammar/format carry raw text input (e.g.
-                # the Codex ``exec`` tool takes raw JavaScript source), but
-                # Anthropic-compatible endpoints require an object schema, so
-                # declare a single ``input`` property holding the raw text.
-                # The response side unwraps it back to the plain string the
-                # client expects (see unwrap_custom_tool_arguments).
+                # Responses custom tools (e.g. the Codex ``exec`` tool) have no
+                # native equivalent. They become function tools with one ``input``
+                # property holding the raw text, since endpoints demand an object
+                # schema; the response side unwraps it back to a plain string.
                 tool_def: dict[str, Any] = {
                     "name": tool.name,
                     "input_schema": {
@@ -829,8 +771,7 @@ class AnthropicProviderSerializer(AnthropicContentMixin, ProviderSerializer):
                 self._add_common_tool_fields(tool_def, tool)
                 result.append(tool_def)
             elif isinstance(tool, OpenAIToolSearchTool):
-                # Convert OpenAI Responses tool_search to a standard function
-                # tool so Anthropic models can recognize and invoke it.
+                # Responses tool_search as a plain function tool Anthropic can invoke.
                 tool_def = {
                     "name": "tool_search",
                     "description": (
@@ -873,9 +814,7 @@ class AnthropicProviderSerializer(AnthropicContentMixin, ProviderSerializer):
                 result.append(tool)
             elif isinstance(tool, HostedTool):
                 # A hosted tool the Messages wire has no server-tool model for
-                # (google_search, x_search, web_extractor, ...). Forwarding it
-                # would reach Anthropic as an unknown tool type, so name it and
-                # drop it instead of leaving a silent hole in the tool list.
+                # (google_search, x_search ...) would arrive as an unknown type.
                 logger.warning(
                     "Dropping hosted tool %r for Anthropic provider: no Messages "
                     "server-tool equivalent",
@@ -884,13 +823,12 @@ class AnthropicProviderSerializer(AnthropicContentMixin, ProviderSerializer):
         return result
 
     def _add_common_tool_fields(self, tool_def: dict[str, Any], tool: Any) -> None:
-        """Add common tool fields that are shared across multiple tool types.
+        """Copy the fields several tool types share: ``allowed_callers``,
+        ``defer_loading``, ``strict`` and ``cache_control``.
 
-        Fields: allowed_callers, defer_loading, strict, cache_control.
-
-        Read through ``getattr``: the OpenAI built-in tool classes carry none of
-        them (``ToolDefinition`` declares only ``name``), and a hosted
-        ``web_search`` bridged onto the Anthropic shape must not crash here.
+        Read through ``getattr``: the OpenAI built-in classes carry none of them
+        (``ToolDefinition`` declares only ``name``), and a bridged hosted
+        ``web_search`` must not crash here.
         """
         allowed_callers = getattr(tool, "allowed_callers", None)
         if allowed_callers:
@@ -906,10 +844,10 @@ class AnthropicProviderSerializer(AnthropicContentMixin, ProviderSerializer):
 
     @staticmethod
     def _extract_user_location(options: Any) -> UserLocation | None:
-        """Extract Anthropic UserLocation from OpenAI web_search_options dict.
+        """Extract a UserLocation from OpenAI ``web_search_options``.
 
-        OpenAI format nests location under ``user_location.approximate``;
-        Anthropic expects the fields flat under ``user_location``.
+        OpenAI nests the fields under ``user_location.approximate``; Anthropic
+        wants them flat under ``user_location``.
         """
         if not isinstance(options, dict):
             return None
@@ -961,9 +899,8 @@ class AnthropicProviderSerializer(AnthropicContentMixin, ProviderSerializer):
             return {"type": "auto"}
 
         if isinstance(tool_choice, ToolChoiceAllowedTools):
-            # The tool set was already filtered to the allowed subset by the
-            # request builder; map the selection mode onto Anthropic's
-            # tool_choice ("any" = required).
+            # The tool set was already filtered to the allowed subset, so only the
+            # selection mode maps onto Anthropic's tool_choice ("any" = required).
             return {
                 "type": _TOOL_CHOICE_MODE_TO_ANTHROPIC.get(tool_choice.allowed_tools.mode, "auto")
             }

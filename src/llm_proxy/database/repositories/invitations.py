@@ -1,5 +1,3 @@
-"""Repository for email invitations."""
-
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select, update

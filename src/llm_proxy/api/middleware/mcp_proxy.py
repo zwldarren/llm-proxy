@@ -1,14 +1,11 @@
 """Dedicated ASGI middleware for the MCP proxy endpoint.
 
-MCP requests are routed through ``/servers/{name}/mcp``. The MCP SDK's
-``StreamableHTTPSessionManager`` manages its own anyio task groups and does
-not tolerate being wrapped by Starlette's ``BaseHTTPMiddleware`` task groups.
-This middleware intercepts MCP requests *before* they enter the main FastAPI
-middleware stack, performs API-key authentication inline, and dispatches
-directly to the mounted MCP proxy app.
-
-The gate verbs it consumes (verification, rate limit, budget) live in
-:mod:`llm_proxy.api.gate`, shared with the other protected transports.
+MCP requests arrive on ``/servers/{name}/mcp``. The MCP SDK's
+``StreamableHTTPSessionManager`` manages its own anyio task groups and does not tolerate
+being wrapped by Starlette's ``BaseHTTPMiddleware`` task groups, so this middleware
+intercepts those requests *before* they enter the main FastAPI stack, performs API-key
+authentication inline, and dispatches directly to the mounted MCP proxy app. The gate verbs
+it consumes live in :mod:`llm_proxy.api.gate`.
 """
 
 from typing import Any
@@ -25,9 +22,9 @@ from llm_proxy.services import runtime_services
 
 logger = get_logger(__name__)
 
-#: The /servers/* transport's gate policy: every check on, but a non-Bearer
-#: Authorization header counts as "no key supplied" rather than a malformed
-#: attempt (some MCP clients send raw tokens).
+#: The /servers/* transport's gate policy: every check on, but a non-Bearer Authorization
+#: header counts as "no key supplied" rather than a malformed attempt (some MCP clients
+#: send raw tokens).
 MCP_GATE_POLICY = GatePolicy(extraction=KeyExtraction.BEARER_OR_NONE)
 
 
@@ -59,10 +56,8 @@ async def _send_json(
 class MCPProxyMiddleware:
     """Outermost ASGI middleware that routes MCP requests around FastAPI middleware.
 
-    This is a plain ASGI callable, *not* a ``BaseHTTPMiddleware``, so it does not
-    create the anyio task group that conflicts with the MCP SDK's own task-group
-    management. It performs API-key authentication inline and then dispatches to
-    the mounted MCP proxy app.
+    A plain ASGI callable, *not* a ``BaseHTTPMiddleware``, so it does not create the anyio
+    task group that conflicts with the MCP SDK's own task-group management.
     """
 
     def __init__(
@@ -80,26 +75,21 @@ class MCPProxyMiddleware:
             await self.app(scope, receive, send)
             return
 
-        # OPTIONS preflight must pass through to the inner middleware stack
-        # (which includes CORSMiddleware) so CORS preflight succeeds.
-        # Browsers do not send Authorization on preflight, so attempting
-        # API-key auth here would always 401.
+        # OPTIONS must pass through to the inner stack (which includes CORSMiddleware):
+        # browsers send no Authorization on a preflight, so auth here would always 401.
         if scope.get("method") == "OPTIONS":
             await self.app(scope, receive, send)
             return
 
         request = Request(scope, receive)
-        # Surface the main FastAPI app in the scope *before* anything reads
-        # services, so this middleware, the gate, and the mounted MCP proxy
-        # all reach the process-lifetime services the same way
-        # (``llm_proxy.services``, ADR-0021).
+        # Surface the main FastAPI app in the scope *before* anything reads services, so
+        # this middleware, the gate and the mounted MCP proxy all reach the process-lifetime
+        # services the same way (``llm_proxy.services``, ADR-0021).
         scope["app"] = self.main_app
 
-        # Adopt a peer worker's configuration generation before reading any
-        # process-local derived cache below (API-key snapshot, MCP security
-        # policy). An MCP-only worker is short-circuited here and never enters
-        # the FastAPI pipeline, so this is its only chance to refresh and run
-        # the reload listeners.
+        # Adopt a peer worker's config generation before reading any derived cache below
+        # (API-key snapshot, MCP security policy): an MCP-only worker is short-circuited
+        # here and never enters the FastAPI pipeline, so this is its only chance to refresh.
         config_manager = runtime_services(request).config_manager_or_none()
         if config_manager is not None:
             try:
@@ -124,7 +114,7 @@ class MCPProxyMiddleware:
             )
             return
 
-        # The verified principal's facts (identity, allowlists) were stamped
-        # by the gate on the request built from this scope; the mounted MCP
-        # app reads them through ``facts_from_scope``.
+        # The verified principal's facts (identity, allowlists) were stamped by the gate on
+        # the request built from this scope; the mounted MCP app reads them through
+        # ``facts_from_scope``.
         await self.mcp_app(scope, receive, send)

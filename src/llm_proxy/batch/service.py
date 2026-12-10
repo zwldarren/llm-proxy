@@ -1,18 +1,12 @@
 """The batch service: OpenAI's batch surface over three upstream dialects.
 
-What lives here is everything that is *the proxy's* rather than a provider's:
-
-- file storage and ownership,
-- JSONL parsing and the one-model-per-batch rule,
-- provider resolution (the same highest-priority provider the synchronous path
-  would pick, with the same upstream model-name mapping),
-- line translation on the side of the seam that needs it,
-- normalizing an upstream snapshot into the stored job,
-- materializing results into a proxy-hosted output file, and
-- rendering OpenAI wire objects.
-
-Upstream wire knowledge stays in ``providers/*/batch.py``; this module never
-inspects a provider payload. See ADR-0058.
+Everything that is the proxy's rather than a provider's lives here: file storage
+and ownership, JSONL parsing and the one-model-per-batch rule, provider
+resolution (the highest-priority provider the synchronous path would pick, same
+upstream model-name mapping), line translation, snapshot normalization, result
+materialization, and OpenAI wire rendering. Upstream wire knowledge stays in
+``providers/*/batch.py``; this module never inspects a provider payload.
+See ADR-0058.
 """
 
 import hashlib
@@ -74,13 +68,12 @@ MAX_LIST_LIMIT: int = 100
 
 
 class BatchAdapter(Protocol):
-    """The provider-side contract the service drives (``BatchCapabilityMixin``).
+    """The provider-side contract the service drives.
 
     Declared here so the service depends on the methods it calls rather than on
-    ``BaseAdapter``. ``SUPPORTS_BATCH`` is optional at runtime because adapters
-    without the mixin never declare it; ``_adapter_supports_batch`` owns that
-    absence check.
-    """
+    ``BaseAdapter``. ``SUPPORTS_BATCH`` is optional at runtime: adapters without
+    ``BatchCapabilityMixin`` never declare it, and ``_adapter_supports_batch``
+    owns that absence check."""
 
     provider_name: str
     SUPPORTS_BATCH: bool
@@ -109,12 +102,8 @@ class BatchAdapter(Protocol):
 
 
 def _adapter_supports_batch(adapter: BatchAdapter) -> bool:
-    """Whether an adapter exposes the batch capability.
-
-    Only adapters including ``BatchCapabilityMixin`` carry ``SUPPORTS_BATCH``;
-    ordinary providers must be refused by name rather than crashing on the
-    missing attribute.
-    """
+    """Only adapters with ``BatchCapabilityMixin`` carry ``SUPPORTS_BATCH``;
+    ordinary providers must be refused by name, not crash on the attribute."""
     return bool(getattr(adapter, "SUPPORTS_BATCH", False))
 
 
@@ -129,17 +118,15 @@ class ParsedBatchLine:
 
 
 def _is_chat_endpoint(url: str) -> bool:
-    """Whether a client-supplied path names the chat-completions endpoint."""
     return "/" + url.strip().strip("/") in ("/chat/completions", "/v1/chat/completions")
 
 
 def _normalize_batch_endpoint(endpoint: Any) -> str:
     """Validate the batch endpoint and return its canonical spelling.
 
-    Clients built on the OpenAI SDK send ``/v1/chat/completions``; a client with
-    a base URL ending at ``/v1`` sometimes sends ``/chat/completions``. Both name
-    the same endpoint, and the stored value is always the canonical one.
-    """
+    OpenAI SDK clients send ``/v1/chat/completions``; clients with a base URL
+    ending at ``/v1`` sometimes send ``/chat/completions``. Both name the same
+    endpoint, and the stored value is always canonical."""
     if not isinstance(endpoint, str) or not endpoint.strip():
         raise ValidationError(
             message="'endpoint' is required and must be '/v1/chat/completions'",
@@ -167,10 +154,7 @@ def parse_batch_lines(content: str) -> list[ParsedBatchLine]:
 
     Every rule the upstreams share is enforced here, before any provider call,
     so a bad line fails at creation with its line number instead of as an opaque
-    upstream rejection an hour later: one JSON object per line, a unique
-    ``custom_id``, a ``POST /v1/chat/completions`` entry, a non-empty ``model``,
-    and no ``stream`` (a batch request has no stream to write to).
-    """
+    upstream rejection an hour later."""
     lines: list[ParsedBatchLine] = []
     seen_ids: set[str] = set()
     for lineno, raw in enumerate(content.splitlines(), start=1):
@@ -265,11 +249,9 @@ class RenderedResults:
 class BatchService:
     """Files and batch jobs for one request's database session.
 
-    ``adapter_factory`` is the test seam: production builds the provider adapter
-    from the live configuration, tests hand in a fake that speaks the same
-    capability contract. ``usage_dispatch`` is the spend seam, defaulting to the
-    process-lifetime usage writer.
-    """
+    ``adapter_factory`` is the test seam (production builds the provider adapter
+    from the live configuration); ``usage_dispatch`` is the spend seam, defaulting
+    to the process-lifetime usage writer."""
 
     def __init__(
         self,
@@ -284,8 +266,6 @@ class BatchService:
         self._adapter_factory = adapter_factory
         self._usage_dispatch = usage_dispatch
 
-    # ── Files ─────────────────────────────────────────────────────────────
-
     async def create_file(
         self,
         *,
@@ -294,7 +274,6 @@ class BatchService:
         purpose: str,
         content: bytes,
     ) -> BatchFileRecord:
-        """Store an uploaded file after validating purpose, size and encoding."""
         purpose = (purpose or FILE_PURPOSE_BATCH).strip()
         if purpose not in SUPPORTED_FILE_PURPOSES:
             raise ValidationError(
@@ -383,8 +362,6 @@ class BatchService:
             )
         return await self._repo.delete_file(file_id, owner)
 
-    # ── Batch jobs ────────────────────────────────────────────────────────
-
     async def create_batch(
         self,
         *,
@@ -399,15 +376,10 @@ class BatchService:
         """Translate a stored input file and submit it to the resolved upstream.
 
         ``allowed_models`` is the calling key's allowlist, read from the request
-        facts: the model restriction middleware cannot see a batch's model (it
-        lives in the uploaded file, not in the create body), so the per-key
-        authorization check happens here instead.
-
-        ``user_id`` is the authenticated user the job bills to. Creation is the
-        only moment it is known — a batch outlives its request, and results are
-        priced on a later poll by a different request — so it is stored on the
-        job and copied onto the usage row at materialization.
-        """
+        facts: the model-restriction middleware cannot see a batch's model (it
+        lives in the uploaded file), so the per-key check happens here.
+        ``user_id`` is stored on the job because creation is the only moment it
+        is known; results are priced on a later poll by a different request."""
         endpoint = _normalize_batch_endpoint(endpoint)
         if completion_window != DEFAULT_COMPLETION_WINDOW:
             raise ValidationError(
@@ -508,13 +480,11 @@ class BatchService:
         )
 
     async def get_batch(self, *, owner: str, batch_id: str) -> BatchJobRecord:
-        """Return a job, refreshing it from the upstream while it is unfinished.
+        """Return a job, refreshing it from the upstream while unfinished.
 
-        A finished job whose results were already pulled is served from the row.
-        A terminal job that never got a results pull (the download failed on an
+        A terminal job that never got a results pull (download failed on an
         earlier read, or a cancel landed on a final status) retries that pull
-        here — that is the only way results appear without a background poller.
-        """
+        here: the only way results appear without a background poller."""
         job = await self._repo.get_job(batch_id, owner)
         if job is None:
             raise NotFoundError(
@@ -527,7 +497,7 @@ class BatchService:
 
         if job.status in TERMINAL_BATCH_STATUSES:
             # Already final in the row: a retried results pull must not turn a
-            # status read into a 5xx just because the upstream was unavailable.
+            # status read into a 5xx because the upstream is unavailable.
             try:
                 snapshot = await self._fetch_snapshot(job)
             except LLMProxyError as exc:
@@ -550,12 +520,11 @@ class BatchService:
         limit: int = DEFAULT_LIST_LIMIT,
         after: str | None = None,
     ) -> tuple[list[BatchJobRecord], bool]:
-        """List stored jobs, newest first. Does not poll upstreams.
+        """List stored jobs, newest first; never polls upstreams.
 
         Listing is a single query on purpose: refreshing N jobs would turn one
-        list call into N provider calls, and clients that need the current state
-        poll the job id they care about.
-        """
+        list call into N provider calls, and clients needing current state poll
+        the job id they care about."""
         limit = _clamp_limit(limit)
         jobs = await self._repo.list_jobs(owner, limit=limit + 1, after=after)
         return jobs[:limit], len(jobs) > limit
@@ -587,24 +556,20 @@ class BatchService:
             )
         await self._apply_snapshot(job, snapshot)
         if snapshot.terminal:
-            # A cancel can land on a final status directly (Gemini's operation
-            # is cancelled at once; OpenAI may already have finished), and no
-            # later read would retry the pull, so take it here.
+            # A cancel can land on a final status directly, and no later read
+            # would retry the results pull, so take it here.
             await self._materialize(job, snapshot)
         logger.info(f"Batch {job.id}: cancel answered by {job.provider} as '{job.status}'")
         return job
-
-    # ── Translation ───────────────────────────────────────────────────────
 
     def _build_line(
         self, adapter: BatchAdapter, line: ParsedBatchLine, upstream_model: str
     ) -> dict[str, Any]:
         """Turn one client line into the provider's batch entry body.
 
-        The verbatim side only rewrites the model. The translating side parses
+        The verbatim side only rewrites the model; the translating side parses
         with the OpenAI protocol serializer and rebuilds through the provider's
-        own serializer — the same canonical path a synchronous request takes.
-        """
+        own serializer, the same canonical path a synchronous request takes."""
         body = dict(line.body)
         if adapter.BATCH_FORWARDS_CHAT_BODY:
             body["model"] = upstream_model
@@ -630,20 +595,16 @@ class BatchService:
         formatted["model"] = job.model
         return formatted
 
-    # ── Provider resolution and adapters ──────────────────────────────────
-
     async def _resolve_target(self, model: str) -> BatchTarget:
         """Resolve the provider and upstream model name for a model.
 
         Takes the highest-priority enabled provider configured for the model and
         maps the name the same way the synchronous path does (the mapping's
         ``provider_model_name``, else the model's ``model_name``). A provider
-        without a batch API is not skipped — the caller explains that failure by
-        name, instead of silently spending on a different provider. Selection
-        strategies, circuit breakers and provider stats are deliberately not
-        consulted: a batch is submitted once, so the operator's static priority
-        order is what decides.
-        """
+        without a batch API is not skipped: the caller explains that failure by
+        name. Selection strategies, circuit breakers and provider stats are
+        deliberately not consulted: a batch is submitted once, so the operator's
+        static priority order decides."""
         if routing_mode_from_model(model) is not None:
             raise ValidationError(
                 message=(
@@ -701,8 +662,6 @@ class BatchService:
             ),
         )
 
-    # ── Snapshot handling ─────────────────────────────────────────────────
-
     async def _fetch_snapshot(self, job: BatchJobRecord) -> BatchSnapshot:
         adapter = await self._adapter_for(job.provider)
         try:
@@ -737,20 +696,16 @@ class BatchService:
             await self._repo.update_job(job, **fields)
 
     async def _materialize(self, job: BatchJobRecord, snapshot: BatchSnapshot) -> None:
-        """Pull results once and store them as the job's output/error files.
+        """Pull results once and store them as the job's output/error files
+        (successes to ``output_file_id``, failures to ``error_file_id``).
 
-        Successes go to ``output_file_id`` and failures to ``error_file_id``,
-        matching OpenAI's split. The upstream pull happens before the claim, so a
-        failed download leaves no marker behind and the next status read retries
-        — a completed batch must not turn into a 5xx just because the download
-        was momentarily refused.
-
-        The claim is taken only once the pull succeeded, which keeps it a short
-        write and makes it one-shot: a second concurrent poll may download the
-        same bytes, but only one of them stores files. A batch that finished with
-        no results keeps the claim and both file ids null, so polling it again
-        does not re-download anything.
-        """
+        The upstream pull happens before the claim, so a failed download leaves
+        no marker and the next status read retries; a completed batch must not
+        turn into a 5xx because a download was momentarily refused. The claim is
+        taken only once the pull succeeded: a short, one-shot write (a concurrent
+        poll may download the same bytes, only one stores files). A batch that
+        finished with no results keeps the claim and both file ids null, so it is
+        never re-downloaded."""
         if job.output_file_id or job.error_file_id:
             return
         adapter = await self._adapter_for(job.provider)
@@ -770,7 +725,7 @@ class BatchService:
 
         if not await self._repo.claim_materialization(job, now=int(time.time())):
             # Another read got there first; reload so this response carries the
-            # files it stored instead of the ids this request downloaded.
+            # files that read stored instead of the ids downloaded here.
             await self._repo.refresh_job(job)
             return
 
@@ -802,9 +757,7 @@ class BatchService:
 
         A status read is not the place to fail on accounting: the results are
         already stored and claimed, so a pricing error is logged and the batch
-        keeps its (now terminal, results-materialized) state rather than turning
-        every later poll into a 5xx.
-        """
+        keeps its state instead of turning every later poll into a 5xx."""
         if not bodies:
             return
         try:
@@ -847,9 +800,9 @@ class BatchService:
                     )
                     body = None
             if body is not None:
-                # The client asked for its own model name; a result that echoed the
-                # upstream's name would make batch output disagree with the
-                # synchronous response for the same model mapping.
+                # The client asked for its own model name; an echo of the
+                # upstream's name would disagree with the synchronous response
+                # for the same model mapping.
                 body = {**body, "model": job.model}
                 bodies.append(body)
                 success.append(

@@ -1,29 +1,16 @@
 """Chat Completions base with optional native Anthropic/Responses passthrough.
 
-Generalizes the DeepSeek adapter's passthrough pattern (ADR-0002) for
-providers whose upstreams expose native Anthropic Messages and/or OpenAI
-Responses endpoints alongside Chat Completions. A concrete adapter declares
-its native endpoints as data:
-
-- ``native_protocols`` — the client protocols served verbatim (subset of
-  ``{"anthropic", "openresponses"}``);
-- ``ANTHROPIC_MESSAGES_URL`` / ``RESPONSES_URL`` — full default endpoint URLs
-  (native endpoints often live on a different root than the chat base URL);
-- when a URL constant is None the endpoint is derived as
-  ``{native_root}{PATH}`` from ``_native_root_base_url()`` (which defaults to
-  the configured base URL — xAI, MiniMax — and can be overridden by
-  adapters whose native endpoints live on a different root, e.g. DeepSeek
-  strips the ``/v1`` compatibility alias); ``None`` on both the URL and the
-  path means the protocol is not natively supported.
-
-``endpoint_base_urls`` overrides (keys ``anthropic_messages`` / ``responses``)
-always win over the class constants. The ``native_passthrough``
-provider-metadata flag enables the tier by default (``false`` disables it);
-adapters whose native endpoints need a recent engine version or are only
-partially implemented set ``NATIVE_PASSTHROUGH_DEFAULT = False``, making
-``native_passthrough: true`` an explicit opt-in. The Chat Completions client
-protocol never takes the native tier (native_protocols covers only
-Anthropic/OpenResponses), so the reasoning-echo guarantee keeps applying.
+Generalizes the DeepSeek adapter's passthrough pattern (ADR-0002) for upstreams
+that expose native Anthropic Messages and/or OpenAI Responses endpoints alongside
+Chat Completions. A concrete adapter declares its native endpoints as data:
+``native_protocols`` (subset of ``{"anthropic", "openresponses"}``),
+``ANTHROPIC_MESSAGES_URL`` / ``RESPONSES_URL`` (full default URLs, since native
+endpoints often live on another root), or the ``*_PATH`` constants appended to
+``_native_root_base_url()``; None on both the URL and the path means the protocol
+is not natively supported. ``endpoint_base_urls`` overrides (keys
+``anthropic_messages`` / ``responses``) always win over the class constants, and
+``native_passthrough: false`` disables the tier. Chat Completions frames never
+take it, so the reasoning-echo guarantee keeps applying.
 """
 
 import copy
@@ -57,28 +44,22 @@ class NativePassthroughChatBase(OpenAICompatibleBase):
     #: Full default URL of the native Anthropic Messages endpoint. None falls
     #: back to ``{native_root}{ANTHROPIC_MESSAGES_PATH}``.
     ANTHROPIC_MESSAGES_URL: str | None = None
-    #: Anthropic path appended to ``_native_root_base_url()`` when
-    #: ANTHROPIC_MESSAGES_URL is None. None means the provider has no native
-    #: Anthropic endpoint.
+    #: Anthropic path appended to ``_native_root_base_url()`` when the URL constant
+    #: is None. None means the provider has no native Anthropic endpoint.
     ANTHROPIC_MESSAGES_PATH: str | None = None
     #: Full default URL of the native OpenAI Responses endpoint. None falls
     #: back to ``{native_root}{RESPONSES_PATH}``.
     RESPONSES_URL: str | None = None
-    #: Responses path appended to ``_native_root_base_url()`` when
-    #: RESPONSES_URL is None (see above).
+    #: Responses path appended to ``_native_root_base_url()`` when the URL is None.
     RESPONSES_PATH = "/responses"
 
     #: Whether captured client fingerprint headers are merged into upstream
     #: requests. Adapters fronting a multi-provider router opt out.
     FORWARD_CLIENT_HEADERS: bool = True
 
-    # ------------------------------------------------------------------
-    # Passthrough gate & veto
-    # ------------------------------------------------------------------
     # ``_native_passthrough_enabled`` / ``NATIVE_PASSTHROUGH_DEFAULT`` live on
-    # OpenAICompatibleBase (shared with the chat-completions native stream
-    # tier); relays that mirror only the Chat Completions endpoint can opt
-    # out, and both the request and the stream side honor the flag.
+    # OpenAICompatibleBase (shared with the chat-completions native stream tier),
+    # and both the request and the stream side honor the flag.
 
     def supports_native_request(
         self, protocol_name: str | None, request: InternalRequest | None = None
@@ -100,22 +81,16 @@ class NativePassthroughChatBase(OpenAICompatibleBase):
             return parse_usage_and_provider_extras(body)
         if request.protocol_name == "openresponses":
             return parse_usage_from_response(body), {}
-        # Chat Completions (response wire-reuse tier): defer to the chat
-        # parser via the OpenAICompatibleBase override for billing parity
-        # with the fully parsed path.
+        # Chat Completions (response wire-reuse tier): defer to the chat parser
+        # for billing parity with the fully parsed path.
         return super()._parse_passthrough_usage(body, request)
-
-    # ------------------------------------------------------------------
-    # Endpoint routing
-    # ------------------------------------------------------------------
 
     def _native_root_base_url(self) -> str:
         """Root that path-derived native endpoints hang off.
 
-        Defaults to the configured Chat Completions base URL (xAI, MiniMax —
-        their Responses endpoint shares the chat root). Adapters whose native
-        endpoints live on a different root than the chat base URL override
-        this (DeepSeek strips the ``/v1`` compatibility alias).
+        Defaults to the configured Chat Completions base URL (xAI and MiniMax share
+        that root for Responses). Adapters whose native endpoints live elsewhere
+        override this (DeepSeek strips the ``/v1`` compatibility alias).
         """
         return self._base_url or self.DEFAULT_BASE_URL
 
@@ -137,10 +112,6 @@ class NativePassthroughChatBase(OpenAICompatibleBase):
             return self.RESPONSES_URL
         return f"{self._native_root_base_url()}{self.RESPONSES_PATH}"
 
-    # ------------------------------------------------------------------
-    # Upstream headers
-    # ------------------------------------------------------------------
-
     def _build_headers(
         self,
         auth_header: str | None = None,
@@ -148,20 +119,14 @@ class NativePassthroughChatBase(OpenAICompatibleBase):
     ) -> dict[str, str]:
         """Build upstream headers, merging captured client fingerprint headers.
 
-        On the native Anthropic/Responses passthrough paths, client fingerprint
-        headers captured by the protocol layers (Claude Code, Codex, ...) are
-        forwarded per ``merge_client_headers``: existing keys win except
-        ``anthropic-version`` (the client's explicit value wins), and the
-        ``claude-code-20250219`` beta marker is injected only for Claude Code
-        clients. Only the protocol layer of the current request has captured
-        anything, so every merge on the Chat Completions translation path,
-        which has no capture middleware, is a no-op.
+        On the native passthrough paths, headers captured by the protocol layers
+        (Claude Code, Codex, ...) are forwarded per ``merge_client_headers``: existing
+        keys win except ``anthropic-version``, and the ``claude-code-20250219`` beta
+        marker is injected only for Claude Code clients. The Chat Completions
+        translation path has captured nothing and merges nothing.
 
-        Adapters with their own ``_build_headers`` (e.g. KimiCodeAdapter,
-        GLMBase's ``x-api-key``) call ``super()`` and inherit this merge.
-        Adapters fronting a multi-provider router set
-        ``FORWARD_CLIENT_HEADERS = False``: the fingerprint identifies the
-        client's original target, not the routed upstream.
+        Multi-provider routers set ``FORWARD_CLIENT_HEADERS = False``: the fingerprint
+        identifies the client's original target, not the routed upstream.
         """
         headers = super()._build_headers(auth_header, auth_prefix)
         if self.FORWARD_CLIENT_HEADERS:
@@ -169,36 +134,26 @@ class NativePassthroughChatBase(OpenAICompatibleBase):
             merge_passthrough_headers(headers, get_openai_client_headers())
         return headers
 
-    # ------------------------------------------------------------------
-    # Native request bodies
-    # ------------------------------------------------------------------
-
     def native_body_hook(self, body: dict[str, Any]) -> dict[str, Any]:
         """Anthropic-shaped native bodies get the structural message repairs.
 
-        Responses-shaped bodies carry ``input`` items instead of ``messages``
-        and pass through untouched. The repairs run on a deep copy — the
-        messages list is still shared with the stashed raw protocol body,
-        which must never be mutated in place.
+        Responses-shaped bodies carry ``input`` items instead of ``messages`` and
+        pass through untouched. The repairs run on a deep copy: the messages list is
+        shared with the stashed raw protocol body, which must never be mutated.
         """
         messages = body.get("messages")
         if isinstance(messages, list):
             body["messages"] = normalize_anthropic_messages(copy.deepcopy(messages))
         return body
 
-    # ------------------------------------------------------------------
-    # Native request dispatch
-    # ------------------------------------------------------------------
-
     def _native_request_parts(
         self, request: InternalRequest, *, stream: bool
     ) -> tuple[str, dict[str, Any]]:
         """(url, body) for the native endpoint matching the client protocol.
 
-        Single dispatch site for the protocol → (endpoint, body) pairing used
-        by both the non-streaming and streaming passthrough paths. Body
-        preparation (copy, None-strip, routed model, stream flag, message
-        repairs) is owned by the passthrough seam.
+        Single dispatch site for the pairing used by the non-streaming and streaming
+        passthrough paths. Body preparation (copy, None-strip, routed model, stream
+        flag, message repairs) is owned by the passthrough seam.
         """
         body = prepare_native_body(self, request, stream=stream)
         protocol = request.protocol_name
@@ -216,14 +171,9 @@ class NativePassthroughChatBase(OpenAICompatibleBase):
             f"{self.provider_name} does not support native requests for '{protocol}'"
         )
 
-    # ------------------------------------------------------------------
-    # Non-streaming chat completion
-    # ------------------------------------------------------------------
-
     async def chat_completion(self, request: InternalRequest, **kwargs: Any) -> InternalResponse:
-        # response_mode is NATIVE_PASSTHROUGH exactly when the request body
-        # goes out verbatim (capability + veto + stash folded in by the
-        # seam), making the completion native end-to-end.
+        # response_mode is NATIVE_PASSTHROUGH exactly when the request body goes
+        # out verbatim (capability + veto + stash folded in by the seam).
         if plan_conversion(self, request).response_mode == ConversionTier.NATIVE_PASSTHROUGH:
             return await self._native_completion(request)
         return await super().chat_completion(request, **kwargs)
@@ -232,19 +182,14 @@ class NativePassthroughChatBase(OpenAICompatibleBase):
         """POST the raw body to the native endpoint and carry the response verbatim."""
         url, body = self._native_request_parts(request, stream=False)
         # Header customization (client fingerprint merge, Anthropic-style
-        # ``x-api-key``) happens in ``_build_headers`` so the streaming path
-        # (``_stream_raw_sse`` builds its own headers from the same method)
-        # stays consistent.
+        # ``x-api-key``) happens in ``_build_headers`` so ``_stream_raw_sse``, which
+        # builds its own headers, stays consistent.
         response = await self._post_json_response_with_retry(url, self._build_headers(), body)
         result = self._build_passthrough_response(response.json(), request)
         result.provider_info["_rate_limit_headers"] = extract_rate_limit_headers(
             getattr(response, "headers", None)
         )
         return result
-
-    # ------------------------------------------------------------------
-    # Native streaming
-    # ------------------------------------------------------------------
 
     async def stream_chat_completion_native(
         self,
@@ -255,9 +200,8 @@ class NativePassthroughChatBase(OpenAICompatibleBase):
         """Stream protocol-native SSE blocks verbatim from the native endpoint.
 
         Only called when ``plan_conversion`` (stream_mode) accepted the request.
-        Chat Completions (openai) frames delegate to the OpenAICompatibleBase
-        implementation; Anthropic/Responses frames use the declared native
-        endpoints.
+        Chat Completions (openai) frames delegate to OpenAICompatibleBase;
+        Anthropic/Responses frames use the declared native endpoints.
         """
         if request.protocol_name == "openai":
             return await super().stream_chat_completion_native(

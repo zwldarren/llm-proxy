@@ -1,10 +1,8 @@
 """FastAPI dependency-injection providers.
 
 Pure DI wiring (HTTP clients, config manager, auth, adapter factory) and
-request-introspection helpers. Request-context assembly lives in
-:mod:`llm_proxy.api.context` and smart-routing orchestration lives in
-:mod:`llm_proxy.routing.orchestrator`; this module is imported by both, so it
-must not depend on either (one-directional layering).
+request-introspection helpers. Imported by :mod:`llm_proxy.api.context` and
+:mod:`llm_proxy.routing.orchestrator`, so it must not depend on either.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -40,11 +38,8 @@ def extract_trace_id(request: Request) -> str | None:
     """The caller's correlation id, when it is one this proxy can store.
 
     Only meaningful for a trusted peer (``api.context`` gates it on
-    ``peer_trusted``). A value longer than the log column is dropped rather than
-    truncated: a truncated id joins nothing, and letting it through would make
-    PostgreSQL reject the request's log row. Dropping it falls back to the
-    proxy-minted ``uuid4().hex`` in the pipeline, so the request still gets a
-    traceable id.
+    ``peer_trusted``). An id longer than the log column is dropped rather than
+    truncated, because PostgreSQL would reject the request's log row.
     """
     trace_id = request.headers.get("x-langfuse-trace-id") or request.headers.get("x-trace-id")
     if trace_id is None or len(trace_id) > TRACE_ID_MAX_LENGTH:
@@ -61,12 +56,9 @@ def extract_session_id(request: Request) -> str | None:
 def extract_user_id(request: Request) -> str | None:
     """Extract user ID from the authenticated identity only.
 
-    Only an identity established by a trusted authentication mechanism (e.g.
-    JWT) may provide a user ID. API-key-authenticated requests do not carry
-    a user claim, so this function returns None for them. The raw
-    ``x-user-id`` request header is intentionally ignored to prevent any
-    API-key holder from spoofing user attribution in audit logs, usage
-    records, and telemetry.
+    The raw ``x-user-id`` header is deliberately ignored, so no API-key holder can
+    spoof user attribution in audit logs, usage records or telemetry. API-key
+    requests carry no user claim and get None.
     """
     return get_request_identity(request).user
 
@@ -100,14 +92,10 @@ async def get_config_from_state(request: Request) -> ProxyConfig:
 async def publish_config_generation(request: Request) -> None:
     """Publish a config generation so peer workers drop derived caches.
 
-    Called after mutations to tables that are read outside ``ProxyConfig``
-    (API keys, users, MCP servers): a peer that adopts the new generation runs
-    its reload listeners and drops its process-local caches, instead of
-    honouring a revoked key or a demoted role until the cache TTL expires.
-
-    A no-op when the config manager is absent (minimal test apps, early
-    startup): the local invalidation already happened, and a mutation endpoint
-    must not fail because the cross-worker signal cannot be sent.
+    Called after mutations to tables read outside ``ProxyConfig`` (API keys, users,
+    MCP servers): a peer that adopts the generation runs its reload listeners instead
+    of honouring a revoked key until the cache TTL expires. A no-op when the config
+    manager is absent (minimal test apps, early startup).
     """
     config_manager = runtime_services(request).config_manager_or_none()
     if config_manager is None:
@@ -120,16 +108,14 @@ async def get_auth_config(request: Request):
 
 
 async def get_jwt_manager(request: Request) -> JWTManager:
-    """The JWT manager built from the current auth config."""
     return JWTManager(await get_auth_config(request))
 
 
 async def require_authenticated(request: Request):
-    """Require the request to be authenticated (any auth method).
+    """Require the request to be authenticated, by any method.
 
-    Unlike require_admin_role, this does not check for admin privileges.
-    It is suitable for self-service endpoints where the user only needs
-    to be logged in.
+    Unlike ``require_admin_role`` this grants no admin privileges; it fits
+    self-service endpoints where the user only has to be logged in.
     """
     if not get_request_identity(request).is_authenticated:
         raise AuthenticationFailedError(message="Authentication required")
@@ -141,8 +127,8 @@ async def get_current_user(
 ) -> UserRecord:
     """Resolve the authenticated user from the request identity.
 
-    Must run after require_authenticated (or any auth dependency that sets the identity).
-    Returns the UserRecord or raises AuthenticationFailedError.
+    Must run after ``require_authenticated`` (or any auth dependency that sets the
+    identity).
     """
     identity = get_request_identity(request)
     if not identity.user:
@@ -208,15 +194,14 @@ async def require_recent_auth(
     """Require a step-up authentication within the last 15 minutes.
 
     Used by sensitive operations (factor changes, role changes, key
-    creation/deletion, invitations). The check is server-side and reads the
-    session row, so a client cannot extend the window by editing its JWT.
+    creation/deletion, invitations). The check is server-side and reads the session
+    row, so a client cannot extend the window by editing its JWT.
     """
     identity = get_request_identity(request)
     if not identity.console_session_id:
-        # Tokens issued before session binding existed have no ``sid``. They
-        # keep working until their 24h expiry; without a session row there is
-        # no timestamp to enforce, and forcing a re-login here would break
-        # every in-flight legacy token at deploy time.
+        # Tokens issued before session binding existed have no ``sid``. They keep
+        # working until their 24h expiry: without a session row there is no
+        # timestamp to enforce.
         return user
     await _require_fresh_session(session, identity.console_session_id, user.id)
     return user
@@ -228,10 +213,9 @@ async def require_recent_auth_for_mutations(
 ) -> None:
     """Apply the step-up window to state-changing requests only.
 
-    Router-level dependency: GET/HEAD/OPTIONS stay readable, while POST/PUT/
-    PATCH/DELETE require a session verified within the last 15 minutes. Legacy
-    tokens without ``sid`` are admitted until their 24h expiry (there is no
-    session timestamp to check).
+    Router-level dependency: GET/HEAD/OPTIONS stay readable, while POST/PUT/PATCH/DELETE
+    require a session verified within the last 15 minutes. Legacy tokens without
+    ``sid`` are admitted until their 24h expiry.
     """
     if request.method in {"GET", "HEAD", "OPTIONS"}:
         return
@@ -270,12 +254,11 @@ def _create_adapter(
     http_client_manager: ProviderHTTPClientManager | None = None,
     max_retries: int = 3,
 ) -> BaseAdapter:
-    """Thin compatibility shim for :func:`llm_proxy.core.internal_call.build_provider_adapter`.
+    """Thin compatibility shim for :func:`build_provider_adapter`.
 
-    Adapter construction is request-free and lives in core, where the routing
-    layer may use it without importing this package (ADR-0018). Kept here so
-    existing importers — adapter tests today, anything external tomorrow — keep a
-    working path; new code should call the core function.
+    Adapter construction is request-free and lives in core, where the routing layer
+    may use it without importing this package (ADR-0018). New code should call the
+    core function.
     """
     return build_provider_adapter(
         provider_name,
@@ -295,10 +278,9 @@ async def create_adapter_for_provider(
 ) -> BaseAdapter:
     """Build the adapter for a selection, reading what only the request knows.
 
-    Construction itself is request-free
-    (:func:`llm_proxy.core.internal_call.build_provider_adapter`); this wrapper
-    exists for the ``app.state`` services the API layer owns — the pooled
-    HTTP client, its manager, and the global field policies.
+    Construction itself is request-free (:func:`build_provider_adapter`); this wrapper
+    supplies the API layer's ``app.state`` services: the pooled HTTP client, its
+    manager, and the global field policies.
     """
     manager = _get_http_manager(request)
     if http_client is None:
@@ -306,10 +288,8 @@ async def create_adapter_for_provider(
 
     manager_instance = manager if isinstance(manager, ProviderHTTPClientManager) else None
 
-    # Read global policy values from server config. ``None`` means the operator
-    # never configured a global policy, so the adapter's own default applies
-    # (e.g. vLLM/SGLang default to ``passthrough``); ``_resolve_field_policy``
-    # treats a missing/None value accordingly.
+    # ``None`` means the operator never configured a global policy, so the adapter's
+    # own default applies (e.g. vLLM/SGLang default to ``passthrough``).
     config = await get_config_manager(request).get_config()
 
     return build_provider_adapter(

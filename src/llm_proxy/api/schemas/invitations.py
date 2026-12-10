@@ -63,8 +63,6 @@ class InvitationPublic(BaseModel):
 
 
 class InvitationAccept(BaseModel):
-    """Accept an invitation and create the account."""
-
     username: str = Field(..., min_length=1, max_length=64)
     password: str = Field(..., min_length=8, max_length=72)
 

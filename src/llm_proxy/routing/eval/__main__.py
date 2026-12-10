@@ -1,11 +1,8 @@
 """Command line entry point for the offline routing evaluation rig.
 
-    uv run python -m llm_proxy.routing.eval
-    uv run python -m llm_proxy.routing.eval --judge ollama \
-        --judge-url http://127.0.0.1:9911 --judge-model jev-latest --out ./
-
-Development only: this is not installed as a console script and is not part of
-the documented product surface (ADR-0018).
+Development only: not installed as a console script and not part of the
+documented product surface (ADR-0018). See ``--help`` for the judge and
+gating flags.
 """
 
 import argparse

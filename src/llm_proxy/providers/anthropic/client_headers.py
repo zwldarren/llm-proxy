@@ -1,22 +1,15 @@
 """Capture and forward Claude Code client headers to native Anthropic upstreams.
 
-On the native Anthropic path, Claude Code fingerprint headers
-(``anthropic-version``, ``anthropic-beta``, ``x-app``, ``user-agent``,
-``x-client-request-id``, ``x-stainless-*``) are forwarded so the upstream can
-identify the client and enable Claude Code features (128k output on older
-models, tool streaming, prompt-caching breakpoints). The ``anthropic-beta``
-value is rebuilt to guarantee it carries the ``claude-code-20250219`` marker
-(mirroring cc-switch: keep the client's beta list, prepend the marker when
-missing) — without it the upstream treats the request as a generic client and
-can reject Claude Code shapes with 400.
-
-Headers are captured per-request into a contextvar by the anthropic protocol
-layer and merged by the Anthropic adapter when building upstream headers;
-auth/entity headers are never forwarded, and existing provider headers are
-never overridden.
-
-The contextvar is per-task: concurrent requests cannot see each other's
-captured headers.
+Forwarding the client's fingerprint headers (``anthropic-version``,
+``anthropic-beta``, ``x-app``, ``user-agent``, ``x-stainless-*``) lets the
+upstream identify the client and enable Claude Code features: 128k output on
+older models, tool streaming, prompt-caching breakpoints. ``anthropic-beta`` is
+rebuilt to carry the ``claude-code-20250219`` marker (mirroring cc-switch: keep
+the client's list, prepend the marker when missing); without it the upstream
+treats the request as a generic client and can reject Claude Code shapes with
+400. Headers are captured per-request into a contextvar and merged by the
+adapter; auth/entity headers are never forwarded, and provider headers are
+never overridden. The contextvar is per-task.
 """
 
 import contextvars
@@ -36,15 +29,13 @@ _PASSTHROUGH_EXACT = frozenset(
         "anthropic-beta",
         # Claude Code's fingerprint: x-app: claude-code.
         "x-app",
-        # Forward the client UA verbatim: the claude-cli user-agent is part of
-        # the client fingerprint upstreams inspect.
+        # The claude-cli user-agent is part of the fingerprint upstreams inspect.
         "user-agent",
         "x-client-request-id",
-        # user-profiles beta: attribution when acting on behalf of another party.
+        # user-profiles beta: attribution when acting for another party.
         "anthropic-user-profile-id",
-        # Workspace selection for credentials valid in more than one workspace;
-        # also the header form of a body-level ``workspace_id`` (see
-        # ``lift_body_headers``).
+        # Workspace selection for credentials valid in several workspaces; also
+        # the header form of a body-level ``workspace_id``.
         "anthropic-workspace-id",
     }
 )
@@ -108,8 +99,7 @@ def merge_captured_headers(values: Mapping[str, str]) -> None:
     """Merge extra header values into the captured client headers.
 
     Existing captured values win: an explicit request header is authoritative
-    over a body-level spelling of the same fact (see
-    ``llm_proxy.protocols.anthropic.handler.lift_body_headers``).
+    over a body-level spelling of the same fact.
     """
     if not values:
         return
@@ -135,10 +125,9 @@ def ensure_claude_code_beta(beta: str | None) -> str:
 def is_claude_code_client(headers: Mapping[str, str]) -> bool:
     """Whether the captured headers belong to a Claude Code client.
 
-    The beta marker is only injected for these clients: adding it to other
-    clients' requests would silently change upstream behavior and pricing.
-    Claude Code identifies itself via ``x-app: claude-code`` or a
-    ``claude-cli/`` user-agent.
+    The beta marker is injected only for these clients: adding it elsewhere would
+    silently change upstream behavior and pricing. Claude Code identifies itself
+    via ``x-app: claude-code`` or a ``claude-cli/`` user-agent.
     """
     if (headers.get("x-app") or "").lower() == "claude-code":
         return True
@@ -146,13 +135,11 @@ def is_claude_code_client(headers: Mapping[str, str]) -> bool:
 
 
 def merge_body_betas(betas: list[Any]) -> None:
-    """Fold SDK-style ``betas`` request-body field into the captured beta header.
+    """Fold the SDK-style ``betas`` request-body field into the beta header.
 
-    The official SDKs send ``betas`` as the ``anthropic-beta`` header, but some
-    non-SDK clients put it in the body. Adding each name to the captured
-    ``anthropic-beta`` value makes body-form betas behave exactly like their
-    header form on the native Anthropic path. Dedup is case-insensitive because
-    beta names are stable lowercase identifiers.
+    The official SDKs send ``betas`` as ``anthropic-beta``, but some non-SDK
+    clients put it in the body. Dedup is case-insensitive; beta names are stable
+    lowercase identifiers.
     """
     names = [b.strip() for b in betas if isinstance(b, str) and b.strip()]
     if not names:
@@ -170,11 +157,10 @@ def merge_body_betas(betas: list[Any]) -> None:
 def merge_client_headers(headers: dict[str, str], client_headers: Mapping[str, str]) -> None:
     """Merge captured client headers into outbound headers, in place.
 
-    - Existing keys are never overridden, except ``anthropic-version``: the
-      client's explicit value wins over the adapter default, so a new wire
-      version can flow through without a proxy release.
-    - ``anthropic-beta`` gains the ``claude-code-20250219`` marker only for
-      Claude Code clients; other clients' beta lists pass through untouched.
+    Existing keys are never overridden, except ``anthropic-version``: the client's
+    explicit value wins over the adapter default, so a new wire version flows
+    through without a proxy release. ``anthropic-beta`` gains the
+    ``claude-code-20250219`` marker only for Claude Code clients.
     """
     merge_passthrough_headers(headers, client_headers)
     client_version = client_headers.get("anthropic-version")

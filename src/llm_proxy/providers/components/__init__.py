@@ -1,9 +1,8 @@
 """Composable components for provider adapters.
 
-These components extract cross-cutting concerns from BaseProvider:
-- HttpTransport: HTTP client lifecycle, streaming POST, response status checks
-- RetryPolicy: Exponential backoff retry for operations and generators
-- ErrorTranslator: Maps transport/HTTP errors to ProviderError
+HttpTransport owns the HTTP client lifecycle, streaming POST and status checks;
+RetryPolicy owns exponential backoff for operations and generators;
+ErrorTranslator maps transport/HTTP errors to ProviderError.
 """
 
 from llm_proxy.providers.components.error_translator import ErrorTranslator

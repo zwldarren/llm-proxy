@@ -1,5 +1,3 @@
-"""Database module for LLM Proxy configuration storage."""
-
 from llm_proxy.database.connection import (
     close_db,
     get_async_session,

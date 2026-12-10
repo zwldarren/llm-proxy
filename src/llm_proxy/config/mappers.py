@@ -1,16 +1,10 @@
-"""ORM record → Pydantic config mappers.
-
-Extracted from :meth:`llm_proxy.config.manager.DatabaseConfigManager.load` so the
-database-column → config-model mapping is unit-testable in isolation. The
-manager stays focused on orchestration: fetch records, call mappers, assemble
-the final :class:`ProxyConfig` tree.
+"""ORM record to Pydantic config mappers, extracted from
+:meth:`llm_proxy.config.manager.DatabaseConfigManager.load` so the
+record-to-config mapping is unit-testable in isolation.
 
 The ORM record types are imported only under ``TYPE_CHECKING``: the mappers
 read attributes off the passed-in records (duck-typed) and never instantiate
-ORM objects, so no runtime dependency on :mod:`llm_proxy.database` is needed.
-This mirrors :mod:`llm_proxy.config.manager`, which imports the database layer
-lazily to avoid an import cycle.
-"""
+ORM objects, so there is no runtime dependency on ``llm_proxy.database``."""
 
 from typing import TYPE_CHECKING
 
@@ -57,12 +51,10 @@ def map_provider_record(record: ProviderRecord) -> ProviderConfig:
 
 
 def map_model_provider_record(mapping: ModelProviderRecord) -> ModelProviderConfig:
-    """Map a :class:`ModelProviderRecord` join-row to a :class:`ModelProviderConfig`."""
     provider = mapping.provider
     if provider is None:
-        # A detached/unjoined mapping row indicates broken data or a missed
-        # eager load; fail loudly with a clear message instead of an opaque
-        # AttributeError on ``mapping.provider.name``.
+        # A detached/unjoined mapping row means broken data or a missed eager
+        # load; fail loudly instead of an opaque AttributeError downstream.
         raise ConfigurationError(
             f"Model provider mapping {getattr(mapping, 'id', '?')} has no joined "
             "provider record; cannot load configuration. Ensure the provider "
@@ -86,9 +78,9 @@ def map_model_provider_record(mapping: ModelProviderRecord) -> ModelProviderConf
         audio_cost_per_minute=mapping.audio_cost_per_minute,
         tts_cost_per_1m_chars=mapping.tts_cost_per_1m_chars,
         web_search_cost_per_1k=mapping.web_search_cost_per_1k,
-        # Overlays use three states, not two: null means "inherit the model-level
-        # list", an empty list means "this provider has none" (which must survive the
-        # mapper so billing can tell the two apart).
+        # Overlays have three states, not two: null inherits the model-level
+        # list; an empty list means this provider has none, which must survive
+        # the mapper so billing can tell the two apart.
         pricing_tiers=mapping.pricing_tiers,
         pricing_time_windows=mapping.pricing_time_windows,
         service_tier_pricing=mapping.service_tier_pricing,
@@ -97,11 +89,8 @@ def map_model_provider_record(mapping: ModelProviderRecord) -> ModelProviderConf
 
 
 def map_model_record(record: ModelRecord) -> ModelConfig | None:
-    """Map a :class:`ModelRecord` to a :class:`ModelConfig`.
-
-    Returns ``None`` when the model has no provider mappings, mirroring the
-    historical ``continue`` skip in ``DatabaseConfigManager.load``.
-    """
+    """Map a :class:`ModelRecord` to a :class:`ModelConfig`; returns ``None``
+    when the model has no provider mappings."""
     metadata = record.model_metadata.copy() if record.model_metadata else {}
     parameter_overrides = metadata.pop("parameter_overrides", {})
 

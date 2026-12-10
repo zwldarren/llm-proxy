@@ -1,28 +1,17 @@
 """Batch spend: the one ``usage_records`` row a finished batch writes.
 
-A batch has no request row of its own — it outlives the request that created it,
-and its results are read on a later poll by a different request — so its spend
-cannot ride the ordinary per-request usage write. Instead the poll that
-materializes the results prices every line the upstream reported and enqueues a
-single aggregate row (``log_type='batch'``, ADR-0058).
+A batch has no request row of its own (results are materialized on a later poll
+by a different request), so the materializing poll prices every reported line
+and writes one aggregate row (``log_type='batch'``, ADR-0058). One row rather
+than one per line: the client made one call, and a batch is one model by
+construction, so the aggregate still prices exactly.
 
-Why one row per batch rather than one per line:
-
-- the client made one call, and one row keeps the accounting honest about that
-  (request *counts* stay endpoint-only, as for the routing judge's own rows);
-- a batch is one model by construction, so the aggregate still prices exactly
-  (pricing is linear in tokens) and per-model breakdowns stay correct.
-
-The row is stamped with the batch's **creation** instant, not the poll's: that is
-the instant the work was submitted, which is what peak/off-peak windows price by,
-and it keeps the spend in the period the client asked for. Cost is summed over
-the lines, each priced through the same :func:`calculate_cost` the synchronous
-path uses, so a per-line context tier is applied to the line that reached it
-instead of to the batch's total.
-
-Lines that reported no usage contribute no tokens (a failure line, a provider
-that omits the counter). A batch whose lines all stayed silent records no row:
-there is nothing to bill and a $0 row would misreport the spend as known.
+The row is stamped with the batch's creation instant, which is what peak/off-peak
+windows price by, and cost is summed over lines through the same
+:func:`calculate_cost` the synchronous path uses, so a per-line context tier
+lands on the line that reached it. Lines that reported no usage contribute no
+tokens; a batch whose lines all stayed silent records no row at all, since a $0
+row would misreport spend as known.
 """
 
 from collections.abc import Callable, Iterable, Mapping
@@ -49,12 +38,8 @@ RESULT_USAGE_DIALECT: UsageDialect = "chat"
 
 
 def usage_owner_names(owner: str) -> tuple[str | None, str | None]:
-    """Split a storage scope into a usage row's ``(api_key_name, user_identity)``.
-
-    ``owner_scope`` builds the scope as an API key's name or ``user:<name>``;
-    reading it back is what lets the aggregate row be attributed to the same key
-    or user the synchronous rows carry.
-    """
+    """Split a storage scope into the row's ``(api_key_name, user_identity)``,
+    attributing the aggregate row to the same key or user as synchronous rows."""
     parsed = BatchOwner.from_scope(owner)
     return parsed.api_key_name, parsed.user
 
@@ -67,10 +52,9 @@ async def price_batch_results(
 ) -> UsageRecordCreate | None:
     """Price a batch's result bodies into its single usage row, or ``None``.
 
-    ``bodies`` are the materialized success bodies (already in OpenAI wire
-    shape). Pricing every line separately keeps the context-tier overlay of a
-    long prompt on that prompt alone; the tokens are then summed for the row.
-    """
+    ``bodies`` are the materialized success bodies (already OpenAI wire shape).
+    Pricing per line keeps a long prompt's context-tier overlay on that prompt
+    alone; tokens are summed for the row."""
     total = Usage()
     cost_usd = 0.0
     priced = False

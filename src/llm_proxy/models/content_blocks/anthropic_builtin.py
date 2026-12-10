@@ -1,8 +1,7 @@
 """Anthropic-specific ContentBlock types.
 
-These types are NOT exported from the default namespace. They are used
-internally by the Anthropic serializer/deserializer to represent
-Anthropic-specific content blocks that have no equivalent in other providers.
+Used internally by the Anthropic serializer; not exported from the default
+namespace.
 """
 
 from dataclasses import dataclass
@@ -13,24 +12,18 @@ from llm_proxy.models.content_blocks.core import ContentBlock, ToolResultBlock
 
 @dataclass
 class CacheControl:
-    """Cache control for content blocks."""
-
     type: Literal["ephemeral"] = "ephemeral"
     ttl: Literal["5m", "1h"] | None = None
 
 
 @dataclass
 class Caller:
-    """Tool caller information."""
-
     type: Literal["direct", "code_execution_20250825", "code_execution_20260120"]
     tool_id: str | None = None
 
 
 @dataclass
 class Citation:
-    """Base citation type."""
-
     cited_text: str
     document_index: int | None = None
     document_title: str | None = None
@@ -38,8 +31,6 @@ class Citation:
 
 @dataclass
 class CitationCharLocation(Citation):
-    """Character-based citation."""
-
     type: Literal["char_location"] = "char_location"
     start_char_index: int = 0
     end_char_index: int = 0
@@ -47,8 +38,6 @@ class CitationCharLocation(Citation):
 
 @dataclass
 class CitationPageLocation(Citation):
-    """Page-based citation."""
-
     type: Literal["page_location"] = "page_location"
     start_page_number: int = 0
     end_page_number: int = 0
@@ -56,8 +45,6 @@ class CitationPageLocation(Citation):
 
 @dataclass
 class CitationContentBlockLocation(Citation):
-    """Content block-based citation."""
-
     type: Literal["content_block_location"] = "content_block_location"
     start_block_index: int = 0
     end_block_index: int = 0
@@ -65,8 +52,6 @@ class CitationContentBlockLocation(Citation):
 
 @dataclass
 class CitationWebSearchResultLocation:
-    """Web search result citation."""
-
     cited_text: str
     encrypted_index: str
     title: str
@@ -76,8 +61,6 @@ class CitationWebSearchResultLocation:
 
 @dataclass
 class CitationSearchResultLocation:
-    """Search result location citation."""
-
     cited_text: str
     search_result_index: int
     source: str
@@ -89,8 +72,6 @@ class CitationSearchResultLocation:
 
 @dataclass
 class ContainerUploadBlock(ContentBlock):
-    """Container upload block for file uploads to code execution containers."""
-
     file_id: str | None = None
     filename: str | None = None
     content: str | None = None
@@ -100,10 +81,7 @@ class ContainerUploadBlock(ContentBlock):
 
 @dataclass
 class MidConversationSystemBlock(ContentBlock):
-    """System instructions that appear mid-conversation.
-
-    Maps to Anthropic's ``mid_conv_system`` content block.
-    """
+    """System instructions that appear mid-conversation (Anthropic ``mid_conv_system``)."""
 
     content: list[ContentBlock]
     cache_control: Any | None = None
@@ -111,12 +89,7 @@ class MidConversationSystemBlock(ContentBlock):
 
 @dataclass
 class SearchResultBlock(ContentBlock):
-    """Search result content block for tool results.
-
-    Maps to Anthropic's search_result content block where ``content`` is
-    an array of text blocks. We store the parsed blocks directly to preserve
-    citations metadata.
-    """
+    """Anthropic ``search_result`` block; content stays parsed to keep citations."""
 
     source: str | None = None
     file_id: str | None = None
@@ -129,8 +102,6 @@ class SearchResultBlock(ContentBlock):
 
 @dataclass
 class ToolReferenceBlock(ContentBlock):
-    """Reference to a tool definition."""
-
     tool_id: str
     tool_name: str | None = None
     tool_type: str | None = None
@@ -139,14 +110,10 @@ class ToolReferenceBlock(ContentBlock):
 
 @dataclass
 class WebSearchToolResultBlock(ContentBlock):
-    """Result from web_search built-in tool."""
-
     tool_use_id: str
-    # ``content`` is either the error object (a single dict), a list of
-    # ``web_search_result`` blocks, or a plain string. The dict/list-of-dict
-    # forms are kept verbatim so the official ``encrypted_content`` payload
-    # survives the round trip (it must be echoed back unmodified on later
-    # turns or the API rejects the request).
+    # Error object, list of ``web_search_result`` blocks, or a plain string. The
+    # dict/list forms are kept verbatim so the official ``encrypted_content``
+    # payload survives and can be echoed back on later turns.
     content: str | dict[str, Any] | list[ContentBlock] | list[dict[str, Any]]
     is_error: bool = False
     caller: Caller | None = None
@@ -155,12 +122,7 @@ class WebSearchToolResultBlock(ContentBlock):
 
 @dataclass
 class WebFetchToolResultBlock(ContentBlock):
-    """Result from web_fetch built-in tool.
-
-    ``content`` is the official ``web_fetch_result`` object (a dict holding the
-    fetched ``document``, ``url`` and ``retrieved_at``) or an error object; it
-    is preserved verbatim rather than parsed into internal blocks.
-    """
+    """Result from web_fetch built-in tool; ``content`` is kept verbatim."""
 
     tool_use_id: str
     content: str | dict[str, Any] | list[ContentBlock]
@@ -171,16 +133,12 @@ class WebFetchToolResultBlock(ContentBlock):
 
 @dataclass
 class WebSearchResultContentBlock(ContentBlock):
-    """Individual web search result item.
-
-    Used within WebSearchToolResultBlock.content.
-    """
+    """Individual web search result item, used within WebSearchToolResultBlock."""
 
     url: str
     title: str
-    # Official Anthropic field name. ``encoded_content`` is the proxy's legacy
-    # internal spelling and is still accepted on parse for back-compat, but
-    # only ``encrypted_content`` is ever emitted on the wire.
+    # Official Anthropic field name. ``encoded_content`` is accepted on parse for
+    # back-compat, but only ``encrypted_content`` is emitted on the wire.
     encrypted_content: str
     page_age: str | None = None
     type: str = "web_search_result"
@@ -188,27 +146,19 @@ class WebSearchResultContentBlock(ContentBlock):
 
 @dataclass
 class CodeExecutionToolResultBlock(ToolResultBlock):
-    """Result from code_execution built-in tool."""
-
     caller: Caller | None = None
 
 
 @dataclass
 class BashCodeExecutionToolResultBlock(ToolResultBlock):
-    """Result from bash built-in tool."""
-
     caller: Caller | None = None
 
 
 @dataclass
 class TextEditorCodeExecutionToolResultBlock(ToolResultBlock):
-    """Result from text_editor built-in tool."""
-
     caller: Caller | None = None
 
 
 @dataclass
 class ToolSearchToolResultBlock(ToolResultBlock):
-    """Result from tool_search built-in tool."""
-
     caller: Caller | None = None

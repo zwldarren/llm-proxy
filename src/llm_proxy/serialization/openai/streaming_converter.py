@@ -1,12 +1,7 @@
 """OpenAI Responses provider-side streaming chunk converter.
 
-Converts OpenAI Responses API SSE streaming events to canonical OpenAI
-``chat.completion.chunk`` dict format.
-
-The adapter is responsible for reading the HTTP stream and framing SSE
-events; this converter handles the *event → chunk* mapping.
-
-Migrated from ``providers/openai/streaming.py``.
+Maps OpenAI Responses API SSE events to canonical ``chat.completion.chunk``
+dicts; the adapter owns reading the HTTP stream and framing SSE events.
 """
 
 import time
@@ -27,11 +22,10 @@ logger = get_logger(__name__)
 
 @dataclass
 class _ReasoningItemState:
-    """Streaming state for one Responses reasoning output item.
+    """State for one Responses reasoning output item.
 
-    Keyed by the item id in ``_reasoning_items`` so an interleaved stream
-    (reasoning -> tool call -> reasoning) keeps each item's payload — and the
-    flags guarding its emit-once chunks — separate.
+    Keyed by item id so an interleaved stream (reasoning -> tool call ->
+    reasoning) keeps each item's payload and emit-once flags separate.
     """
 
     encrypted: str | None = None
@@ -42,22 +36,9 @@ class _ReasoningItemState:
 class OpenAIResponsesChunkConverter(StreamingTransformer):
     """Convert OpenAI Responses API SSE events to canonical OpenAI chunk dicts.
 
-    Usage::
-
-        converter = OpenAIResponsesChunkConverter(model="gpt-5", request_id="resp_1")
-        async for sse_line in adapter._iter_stream_lines(response):
-            event_type = ...  # extracted from the SSE "event:" line
-            data = orjson.loads(sse_line)  # SSE "data:" payload (or None)
-            if data is None:
-                continue
-            data["event_type"] = event_type
-            chunk = converter.convert_chunk(data)
-            if chunk is not None:
-                yield chunk
-        # After stream ends, flush final chunks:
-        for chunk in converter.finalize_chunks():
-            yield chunk
-        yield "[DONE]"
+    ``convert_chunk`` receives each parsed SSE ``data:`` payload with the SSE
+    event type in ``event_type``; ``finalize_chunks`` flushes pending chunks
+    after the stream ends.
     """
 
     def __init__(
@@ -69,7 +50,6 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
             model=model,
             request_id=request_id,
         )
-        # Mutable state (was StreamingState in the old parser).
         self._response_id: str = ""
         self._model: str = model
         self._created_at: int = 0
@@ -85,46 +65,28 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         self._audio_input_tokens: int = 0
         self._audio_output_tokens: int = 0
         # What the proxy bills from: the canonical parse of the same events
-        # (ADR-0025). The counters below stay — they are this converter's state
+        # (ADR-0025). The token counters above stay as this converter's state
         # for the canonical chunk it emits to the client.
         self._usage = UsageAccumulator("responses")
-        # Per-reasoning-item state keyed by item id: the item's
-        # ``encrypted_content`` and whether its summary text / encrypted
-        # payload have already been emitted. Interleaved multi-item streams
-        # (reasoning → tool call → reasoning) keep each blob attached to the
-        # item that produced it; a single pending slot would either overwrite
-        # an unconsumed blob or attach one item's blob to a later item.
+        # Per-reasoning-item state keyed by item id (``encrypted_content`` plus
+        # emit-once flags). Interleaved multi-item streams keep each blob
+        # attached to the item that produced it; a single pending slot would
+        # overwrite an unconsumed blob or attach it to a later item.
         self._reasoning_items: dict[str, _ReasoningItemState] = {}
-        # Every encrypted blob already put on the wire, deduped by value. An
-        # upstream can repeat one payload across items or after a state-key
-        # migration; the client only needs it once.
+        # Encrypted blobs already put on the wire, deduped by value: an upstream
+        # can repeat one payload across items or after a state-key migration.
         self._emitted_reasoning_encrypted: set[str] = set()
-        # Final chunks to flush after stream ends.
         self._final_chunks: list[dict[str, Any]] = []
 
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
-
     def convert_chunk(self, chunk: dict[str, Any]) -> dict[str, Any] | None:
-        """Convert a single parsed SSE event to an OpenAI chunk dict.
-
-        Args:
-            chunk: A dict containing the event data.  For OpenAI Responses API
-                   events, the dict should include an ``event_type`` key
-                   (the SSE event type, e.g. ``"response.created"``) alongside
-                   the event data fields.
-
-        Returns:
-            An OpenAI ``chat.completion.chunk`` dict or ``None``.
-        """
+        """Convert one parsed SSE event (``event_type`` + data) to a chunk dict, or None."""
         event_type = chunk.get("event_type")
         if not event_type:
             return None
 
-        # Every event is observed, before the dispatch: an event carries usage
-        # even when it produces no client-visible chunk, and the accounting is
-        # the provider's, not the client's.
+        # Observe every event before dispatch: an event carries usage even when
+        # it produces no client-visible chunk, and the accounting is the
+        # provider's, not the client's.
         self._usage.observe(chunk)
 
         handler = _RESPONSES_EVENT_HANDLERS.get(event_type)
@@ -142,7 +104,6 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         return chunks
 
     def _build_usage_details(self) -> tuple[dict[str, int] | None, dict[str, int] | None]:
-        """Build prompt_tokens_details and completion_tokens_details from accumulated state."""
         prompt_details: dict[str, int] | None = None
         if self._cached_tokens or self._audio_input_tokens:
             prompt_details = {}
@@ -160,41 +121,24 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         return prompt_details, completion_details
 
     def _own_usage(self) -> Usage | None:
-        """Return accumulated usage information.
+        """Accumulated usage for the canonical chunks this converter emits.
 
-        The events' usage is extracted by the responses dialect adapter
-        (ADR-0025), which also counts the ``web_search_call`` items the stream
-        announces — a native search is billable even on a turn that reports no
-        tokens.
+        The events' usage itself is extracted by the responses dialect adapter
+        (ADR-0025), which also counts ``web_search_call`` items the stream
+        announces: a native search is billable even on a no-token turn.
         """
         return self._usage.result()
 
-    # ------------------------------------------------------------------
-    # StreamingTransformer protocol (for completeness)
-    # ------------------------------------------------------------------
-
     def transform(self, chunk: str | dict[str, Any]) -> str | None:  # noqa: ARG002
-        """Protocol-side transform — not used for provider-side conversion.
-
-        This method exists only to satisfy the ``StreamingTransformer`` ABC.
-        """
+        """Not used on the provider side; exists to satisfy the ``StreamingTransformer`` ABC."""
         raise NotImplementedError("OpenAIResponsesChunkConverter is a provider-side converter.")
 
     def finalize(self) -> str:
-        """Stream end marker (protocol-side requirement).
-
-        This method exists only to satisfy the ``StreamingTransformer`` ABC.
-        The adapter yields ``[DONE]`` directly; this is a fallback that is
-        never called in the provider-side role.
-        """
+        """Stream end marker; the adapter yields ``[DONE]`` directly, so this
+        ABC-required fallback is never called in the provider-side role."""
         return "[DONE]"
 
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
-
     def _make_content_chunk(self, delta: str) -> dict[str, Any]:
-        """Build a canonical OpenAI chunk dict with a ``content`` delta."""
         return {
             "id": self._response_id or "chatcmpl-proxy",
             "object": "chat.completion.chunk",
@@ -210,7 +154,6 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         }
 
     def _resolve_tool_call(self, data: dict[str, Any]) -> dict[str, Any] | None:
-        """Look up the active tool call for a delta/done event."""
         item_id = data.get("item_id")
         if item_id and item_id in self._active_tool_calls:
             return self._active_tool_calls[item_id]
@@ -218,12 +161,7 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
             return next(reversed(self._active_tool_calls.values()))
         return None
 
-    # ------------------------------------------------------------------
-    # Event handlers
-    # ------------------------------------------------------------------
-
     def _handle_response_created(self, data: dict[str, Any]) -> dict[str, Any] | None:
-        """response.created: capture response metadata."""
         response = data.get("response", {})
         self._response_id = response.get("id", "")
         self._created_at = response.get("created_at", time.time_ns() // 1_000_000_000)
@@ -232,7 +170,6 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         return None  # No client-visible chunk
 
     def _handle_output_item_added(self, data: dict[str, Any]) -> dict[str, Any] | None:
-        """response.output_item.added: track new item."""
         item = data.get("item", {})
         self._current_item_id = item.get("id", generate_item_id())
         self._current_item_type = item.get("type", "message")
@@ -251,29 +188,25 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
             encrypted = item.get("encrypted_content")
             if isinstance(encrypted, str) and encrypted:
                 state.encrypted = encrypted
-        # A ``web_search_call`` item needs no tracking here: it emits no
-        # client-visible chunk, and the billable count belongs to the intake seam
-        # (ADR-0025) rather than a second counter in this converter.
+        # A ``web_search_call`` item needs no tracking: it emits no client-visible
+        # chunk, and the billable count belongs to the intake seam (ADR-0025).
         return None
 
     def _handle_text_delta(self, data: dict[str, Any]) -> dict[str, Any] | None:
-        """response.output_text.delta: emit content delta chunk."""
         delta = data.get("delta", "")
         if not delta:
             return None
         return self._make_content_chunk(delta)
 
     def _handle_text_done(self, _data: dict[str, Any]) -> dict[str, Any] | None:
-        """response.output_text.done: no client-visible chunk."""
         return None
 
     def _handle_annotation_added(self, data: dict[str, Any]) -> dict[str, Any] | None:
-        """response.output_text.annotation.added: forward the annotation.
+        """Forward the annotation on the delta's ``annotations`` array.
 
-        The canonical Chat chunk has no annotation field, so the annotation
-        rides the delta's ``annotations`` array. The OpenResponses streaming
-        transformer reads it and re-emits the annotation event (and folds it
-        into the final output_text part); other protocols ignore the key.
+        The canonical Chat chunk has no annotation field; the OpenResponses
+        streaming transformer reads the key and re-emits the annotation event;
+        other protocols ignore it.
         """
         annotation = data.get("annotation")
         if not isinstance(annotation, dict):
@@ -293,7 +226,6 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         }
 
     def _reasoning_item_state(self, item_id: str | None) -> _ReasoningItemState:
-        """Return the per-reasoning-item state, creating it on first use."""
         iid = item_id or self._current_item_id
         state = self._reasoning_items.get(iid)
         if state is None:
@@ -302,12 +234,12 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         return state
 
     def _resolve_reasoning_item_state(self, item_id: str) -> _ReasoningItemState:
-        """Return the item's state at completion time, migrating stale keys.
+        """Item state at completion time, migrating stale keys.
 
         A reasoning delta may arrive without an ``item_id`` (or without a
-        preceding ``output_item.added``), leaving its state under a stale key.
-        Reasoning items are processed strictly in order, so the most recently
-        created state belongs to the item now completing.
+        preceding ``output_item.added``), leaving state under a stale key;
+        reasoning items process strictly in order, so the most recently created
+        state belongs to the item now completing.
         """
         state = self._reasoning_items.get(item_id)
         if state is None and self._reasoning_items:
@@ -319,11 +251,10 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         return state
 
     def _take_unemitted_encrypted(self, state: _ReasoningItemState) -> str | None:
-        """Return the item's encrypted blob if it has not been emitted yet.
+        """The item's encrypted blob if not yet emitted.
 
-        Deduped globally by value so a repeated payload — the same blob on two
-        items, or one re-seen after a state-key migration in
-        ``_resolve_reasoning_item_state`` — reaches the client only once.
+        Deduped globally by value so a repeated payload (same blob on two items,
+        or re-seen after a state-key migration) reaches the client once.
         """
         encrypted = state.encrypted
         if not encrypted or state.encrypted_emitted:
@@ -336,11 +267,8 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         return encrypted
 
     def _reasoning_chunk(self, text: str, item_id: str | None = None) -> dict[str, Any]:
-        """Build a canonical chunk carrying a reasoning delta.
-
-        Attaches the item's ``encrypted_content`` to its first reasoning delta
-        when the payload is known but has not been emitted yet.
-        """
+        """Chunk carrying a reasoning delta, with the item's ``encrypted_content``
+        attached when known but not yet emitted."""
         reasoning_delta: dict[str, Any] = {"reasoning_content": text}
         state = self._reasoning_item_state(item_id)
         state.text_emitted = True
@@ -363,25 +291,21 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         }
 
     def _handle_reasoning_delta(self, data: dict[str, Any]) -> dict[str, Any] | None:
-        """response.reasoning_summary_text.delta / response.reasoning_text.delta."""
         delta_text = data.get("delta", "")
         if not delta_text:
             return None
         return self._reasoning_chunk(delta_text, data.get("item_id"))
 
     def _handle_reasoning_done(self, _data: dict[str, Any]) -> dict[str, Any] | None:
-        """response.reasoning[_summary]_text.done / reasoning_summary_part.*."""
         return None
 
     def _handle_output_item_done(self, data: dict[str, Any]) -> dict[str, Any] | None:
-        """response.output_item.done: reasoning-summary fallback.
+        """Reasoning-summary fallback for reasoning items.
 
-        Some upstreams emit only the completed reasoning item, without
-        per-token summary deltas. Surface its ``summary`` text so the streaming
-        path matches the non-streaming parser, and emit ``encrypted_content``
-        if it was not already attached to a delta — including for items that
-        carry no summary text at all (encrypted-only reasoning), whose payload
-        would otherwise never reach the wire.
+        Some upstreams emit only the completed item without per-token deltas:
+        surface its ``summary`` text, and emit ``encrypted_content`` when not
+        yet attached to a delta (encrypted-only reasoning would otherwise never
+        reach the wire).
         """
         item = data.get("item", {})
         if not isinstance(item, dict) or item.get("type") != "reasoning":
@@ -396,8 +320,6 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         if not state.text_emitted:
             text = extract_summary_text(item.get("summary", []))
             if text:
-                # Emits the summary text and attaches any pending encrypted
-                # payload of this item.
                 return self._reasoning_chunk(text, item_id)
 
         pending_encrypted = self._take_unemitted_encrypted(state)
@@ -412,7 +334,6 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         return None
 
     def _handle_refusal_delta(self, data: dict[str, Any]) -> dict[str, Any] | None:
-        """response.refusal.delta: emit refusal delta chunk."""
         delta = data.get("delta", "")
         if not delta:
             return None
@@ -431,11 +352,9 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         }
 
     def _handle_refusal_done(self, _data: dict[str, Any]) -> dict[str, Any] | None:
-        """response.refusal.done."""
         return None
 
     def _handle_function_call_delta(self, data: dict[str, Any]) -> dict[str, Any] | None:
-        """response.function_call_arguments.delta: accumulate arguments."""
         delta = data.get("delta", "")
         if not delta:
             return None
@@ -448,7 +367,6 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         return None  # Accumulate; emitted on function_call_arguments.done
 
     def _handle_function_call_done(self, data: dict[str, Any]) -> dict[str, Any] | None:
-        """response.function_call_arguments.done: emit tool_calls chunk."""
         tool_call = self._resolve_tool_call(data)
         if not tool_call:
             return None
@@ -488,7 +406,6 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         }
 
     def _handle_response_finished(self, data: dict[str, Any]) -> dict[str, Any] | None:
-        """response.completed / response.failed / response.incomplete."""
         response = data.get("response", {})
         self._status = response.get("status", "completed")
 
@@ -514,11 +431,10 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         elif self._status == "failed":
             finish_reason = "error"
 
-        # Best-effort: encrypted_content from the final reasoning items — one
-        # chunk per item, skipping payloads already emitted on deltas or at
-        # item completion. Emitted regardless of terminal status so
-        # interrupted (incomplete/failed) streams still hand the client the
-        # reasoning state produced so far.
+        # Best-effort: encrypted_content from the final reasoning items, one
+        # chunk per item, skipping payloads already emitted on deltas or at item
+        # completion. Emitted regardless of terminal status so interrupted
+        # streams still hand the client the reasoning state produced so far.
         for item in response.get("output", []):
             if not isinstance(item, dict) or item.get("type") != "reasoning":
                 continue
@@ -579,7 +495,6 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         return None  # Chunks queued in _final_chunks; adapter flushes them.
 
     def _handle_error(self, data: dict[str, Any]) -> dict[str, Any] | None:
-        """error event: emit error chunk."""
         error = data.get("error", {})
         return {
             "error": {
@@ -590,10 +505,6 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
             }
         }
 
-
-# ------------------------------------------------------------------
-# Event handler dispatch table
-# ------------------------------------------------------------------
 
 _RESPONSES_EVENT_HANDLERS: frozendict[str, Any] = frozendict(
     {

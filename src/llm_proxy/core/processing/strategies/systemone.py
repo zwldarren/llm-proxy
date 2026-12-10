@@ -1,5 +1,3 @@
-"""System One evaluation processing strategy."""
-
 from typing import Any
 
 from llm_proxy.core.adapter import BaseAdapter
@@ -11,8 +9,7 @@ from llm_proxy.core.request_type import RequestType
 class SystemOneStrategy(ProcessingStrategy):
     """Strategy for System One (TypeSafe Jev) evaluation requests.
 
-    System One is synchronous and non-streaming: the request is a single
-    evaluation, so there is no streaming marker branch here.
+    Synchronous and non-streaming, so there is no streaming marker branch.
     """
 
     request_type = RequestType.SYSTEMONE

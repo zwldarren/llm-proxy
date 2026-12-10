@@ -1,9 +1,8 @@
-"""Schemas for the batch surface (``api/routers/batches.py``).
+"""OpenAI wire shapes for the batch surface (``api/routers/batches.py``).
 
-These are OpenAI wire shapes, not admin write schemas: they exist so the OpenAPI
-document is accurate and FastAPI validates what a batch client sends. Response
-models are read shapes only — the objects they describe are rendered by
-``llm_proxy.batch.wire``.
+Not admin write schemas: they exist so the OpenAPI document is accurate and FastAPI
+validates what a batch client sends. Response models are read shapes only — the objects
+they describe are rendered by ``llm_proxy.batch.wire``.
 """
 
 from typing import Any, Literal
@@ -104,9 +103,9 @@ class BatchList(BaseModel):
 class BatchCreateRequest(BaseModel):
     """OpenAI's batch create body.
 
-    ``endpoint`` and ``completion_window`` are plain strings here: the service
-    rejects unsupported values with an OpenAI-shaped error that names the
-    supported set, which a ``Literal`` schema cannot do (it would answer 422).
+    ``endpoint`` and ``completion_window`` are plain strings here: the service rejects
+    unsupported values with an OpenAI-shaped error naming the supported set, which a
+    ``Literal`` schema cannot do (it would answer 422).
     """
 
     input_file_id: str = Field(..., description="Id of an uploaded JSONL file (purpose=batch)")

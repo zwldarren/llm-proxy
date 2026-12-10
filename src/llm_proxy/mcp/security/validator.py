@@ -60,7 +60,6 @@ class McpSecurityValidator:
         return allowed
 
     def validate_streamable_http_url(self, url: str) -> None:
-        """Validate the URL for an HTTP MCP server."""
         if not url:
             raise MCPSecurityError("streamableHttp URL cannot be empty")
         if self._policy.is_blocked_url(url):

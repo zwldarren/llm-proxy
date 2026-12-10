@@ -1,11 +1,9 @@
 """Z.AI provider adapter (international GLM platform, pay-as-you-go).
 
-The general Z.AI API (docs.z.ai/guides/develop/http/introduction) documents
-only the OpenAI-compatible Chat Completions endpoint at
-``https://api.z.ai/api/paas/v4`` — the Anthropic Messages and OpenAI
-Responses endpoints are documented exclusively for the GLM Coding Plan, so
-this adapter declares no native passthrough. Coding Plan subscribers should
-use the ``zai-coding`` provider type instead.
+The general Z.AI API documents only the OpenAI-compatible Chat Completions endpoint
+at ``https://api.z.ai/api/paas/v4``; Anthropic Messages and Responses are documented
+exclusively for the GLM Coding Plan, so this adapter declares no native passthrough.
+Coding Plan subscribers use the ``zai-coding`` provider type.
 """
 
 from llm_proxy.core.adapter import register_adapter

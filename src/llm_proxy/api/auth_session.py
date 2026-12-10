@@ -85,7 +85,6 @@ async def begin_mfa_challenge(
 
 
 async def _has_confirmed_totp(session: AsyncSession, user: UserRecord) -> bool:
-    """Whether this account has a confirmed TOTP credential."""
     record = await TotpRepository(session).get(user.id)
     return record is not None and isinstance(record.confirmed_at, datetime)
 
@@ -99,18 +98,10 @@ async def second_factor_required(
 ) -> bool:
     """Whether this sign-in still needs a TOTP or recovery code.
 
-    A passkey assertion already carries both factors: the login flow requests
-    user verification and rejects an assertion without it, so the browser
-    proved possession of the credential and the person holding the device. A
-    code prompt after that adds friction without adding assurance, so a passkey
-    satisfies two-factor authentication on its own (ADR-0049 amendment) and
-    keeps the "one-tap passkey sign-in" promise for accounts that also enroll
-    TOTP. Instances whose compliance regime insists on a code after every
-    primary factor re-enable the prompt with
-    ``console_auth.require_2fa_after_passkey``.
-
-    Password and OIDC sign-ins always keep the second step, because neither
-    proves anything beyond a single secret.
+    A passkey assertion requests user verification, so it satisfies two-factor
+    authentication on its own (ADR-0049 amendment); instances that insist on a code
+    after every primary factor set ``console_auth.require_2fa_after_passkey``.
+    Password and OIDC sign-ins always keep the second step.
     """
     if not await _has_confirmed_totp(session, user):
         return False
@@ -129,7 +120,6 @@ async def complete_mfa_challenge(
     code: str,
     recovery_code: str | None = None,
 ) -> LoginResponse:
-    """Verify the second factor and finish the login."""
     auth_config = await get_auth_config(request)
     try:
         payload = JWTManager(auth_config).verify_scoped_token(
@@ -176,9 +166,8 @@ async def complete_mfa_challenge(
         verified = verify_totp_code(secret, code)
 
     if not verified:
-        # A wrong TOTP or an already-spent recovery code is an authentication
-        # failure and has to be audited, otherwise the second factor is the
-        # only credential in the console whose probing leaves no trace.
+        # A wrong TOTP or a spent recovery code has to be audited; otherwise the
+        # second factor is the only console credential whose probing leaves no trace.
         record_auth_event(
             request,
             username=user.username,

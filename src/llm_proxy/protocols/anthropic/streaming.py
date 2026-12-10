@@ -1,8 +1,6 @@
-"""Anthropic streaming transformer.
+"""Anthropic SSE wire for canonical ``chat.completion.chunk`` payloads.
 
-Converts canonical ``chat.completion.chunk`` dicts into Anthropic SSE wire
-format. Protocol-side transformer — lives next to the Anthropic protocol
-module; the provider-side chunk converter stays in
+Protocol-side transformer; the provider-side chunk converter lives in
 ``serialization/anthropic/streaming_converter.py``.
 """
 
@@ -44,9 +42,8 @@ from llm_proxy.streaming.transformer import (
 def _thinking_block_start() -> dict[str, Any]:
     """The official ``thinking`` block-start shape.
 
-    ``signature`` is a required field of the ``thinking`` block and the official
-    stream opens the block with an empty one; omitting it makes SDK clients
-    reject the event outright (``ThinkingBlock.signature`` is required).
+    ``signature`` is required on the block; omitting it makes SDK clients reject
+    the event.
     """
     return {"type": "thinking", "thinking": "", "signature": ""}
 
@@ -54,10 +51,9 @@ def _thinking_block_start() -> dict[str, Any]:
 def _message_delta_usage(usage: dict) -> dict:
     """Shape the terminal ``message_delta`` usage block.
 
-    Delegates to the single Anthropic usage builder, which emits the exclusive
-    ``input_tokens`` and every ``MessageDeltaUsage`` field (unknown counters as
-    ``null``). ``service_tier`` belongs to the full ``Usage`` object alone,
-    emitted on ``message_start``.
+    The single usage builder emits the exclusive ``input_tokens`` and every
+    ``MessageDeltaUsage`` field; ``service_tier`` belongs to the full ``Usage``
+    object on ``message_start``.
     """
     return build_usage_payload(usage, delta=True)
 
@@ -65,13 +61,11 @@ def _message_delta_usage(usage: dict) -> dict:
 class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
     """Transform OpenAI SSE chunks to Anthropic SSE format."""
 
-    # Native Anthropic frames carry the same content the canonical path builds
-    # blocks from, so the native-passthrough tier can be logged as a
-    # reassembled body too (see accumulate_native_frame).
+    # Native frames carry the content the canonical path builds blocks from, so
+    # the native tier can log a reassembled body too (see accumulate_native_frame).
     native_frame_accumulation = True
 
-    # Anthropic renders the search results as web_search_tool_result blocks and
-    # reports the search count on a message_delta event.
+    # Renders results as web_search_tool_result blocks and the count on message_delta.
     supports_web_search_continuation = True
 
     def __init__(
@@ -87,36 +81,29 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         self._input_tokens = estimated_input_tokens
         self._output_tokens = 0
         # What the proxy bills from: the canonical parse of the same usage blocks
-        # (ADR-0025). This transformer is fed canonical chunks, so its dialect is
-        # the chat one.
+        # (ADR-0025). This transformer consumes canonical chunks, so chat dialect.
         self._usage = UsageAccumulator("chat")
         self._sent_message_start = False
         self._current_block_index = 0
-        # The kind of block currently open on the wire. The engine tracks its
-        # own lanes; what the wire has open is this adapter's state — the two
-        # views coincide except where the wire has blocks the canonical model
-        # does not (the estimated-tokens thinking corner, the citations text
-        # block) or the reverse (thinking suppressed after text).
+        # The kind of block open on the wire. The engine tracks lanes; the two
+        # views differ where the wire has blocks the canonical model does not
+        # (estimated-tokens thinking, citations text) or the reverse.
         self._wire_open_kind: str | None = None
-        # Why the wire-open block exists: ``engine`` — a segment lane backs
-        # it; ``closed`` — the lane closed but the wire block lingers (the
-        # stop is withheld until a visible boundary needs the slot, so a
-        # reasoning tail after text does not split the client's text block);
-        # ``wire_only`` — no lane ever backed it (estimated-tokens thinking,
-        # citations text) and a later segment of the same kind adopts it.
+        # Why the wire-open block exists: ``engine`` — a lane backs it;
+        # ``closed`` — the lane closed and the wire block lingers until a visible
+        # boundary needs the slot; ``wire_only``/``adoptable`` — no live lane, so
+        # a later segment of the same kind adopts it.
         self._wire_block_state: str = "engine"
-        # Whether the wire-open block is a ``redacted_thinking`` one: its
-        # payload is complete in the start event's ``data``, so the canonical
-        # ``[redacted]`` placeholder must never be rendered as a
-        # ``thinking_delta`` inside it.
+        # Whether the wire-open block is ``redacted_thinking``: its payload is
+        # complete in the start event, so the canonical ``[redacted]``
+        # placeholder must never be rendered as a delta inside it.
         self._wire_is_redacted = False
-        # The wire keeps Anthropic's rule that thinking never resumes after
-        # text; the canonical model no longer enforces it (ADR-0031).
+        # The wire keeps Anthropic's rule that thinking never resumes after text;
+        # the canonical model no longer enforces it (ADR-0031).
         self._text_output_started = False
-        # The segment engine assembles the canonical blocks (ADR-0031). This
-        # protocol is the engine's first event consumer: one block on the wire
-        # at a time (sequential tool calls), tool variants classified at open,
-        # and the cursor counting closed blocks.
+        # Segment engine for the canonical blocks (ADR-0031). This protocol is its
+        # first event consumer: one wire block at a time (sequential tool calls),
+        # variants classified at open, the cursor counting closed blocks.
         self._segments = SegmentAccumulator(
             SegmentPolicy(
                 tool_coexistence=Coexistence.SEQUENTIAL,
@@ -124,64 +111,46 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                 classify_tool=self._classify_tool,
             )
         )
-        # Which tier this instance serves — flipped by the first native frame;
-        # a converted-path instance never sees one. The routing behind
-        # ``get_accumulated_output``/``flush_pending_accumulation`` must be
-        # stable for the instance's whole life, not re-derived per call.
+        # Which tier this instance serves, flipped by the first native frame. The
+        # routing behind ``get_accumulated_output``/``flush_pending_accumulation``
+        # stays stable for the instance's whole life.
         self._native_tier = False
-        # Pending terminal state (stop_reason / stop_sequence / stop_details /
-        # container / usage) is owned by ``PendingTerminalState``; captured in
-        # ``_transform_openai_chunk`` and flushed in ``finalize``.
-        # Cache-diagnostics beta: message-level object arriving on the
-        # canonical channel from the provider converter; replayed inside
-        # message_start.message.
+        # Pending terminal state is owned by ``PendingTerminalState``; captured in
+        # ``_transform_openai_chunk`` and flushed in ``finalize``. The
+        # cache-diagnostics beta object is replayed inside message_start.
         self._pending_diagnostics: dict[str, Any] | None = None
-        # Cache-diagnostics beta for the request log, kept apart from
-        # ``_pending_diagnostics`` (``message_start`` consumes and clears that
-        # one): an explicit ``null`` is a meaningful state, so presence is
+        # Cache-diagnostics beta for the log, kept apart from the pending one that
+        # ``message_start`` clears: ``null`` is a meaningful state, so presence is
         # tracked rather than truthiness.
         self._has_log_diagnostics = False
         self._log_diagnostics: Any = None
-        # Native-frame accumulation for the request log (see
-        # accumulate_native_frame): the content block being built, keyed by its
-        # wire ``index``, plus its buffered ``input_json_delta`` payload.
+        # Native-frame accumulation for the log (see accumulate_native_frame): the
+        # block being built by wire ``index``, plus buffered ``input_json_delta``.
         self._native_blocks: dict[int, dict[str, Any]] = {}
         self._native_partial_json: dict[int, str] = {}
-        # Native blocks already closed, keyed by wire index: a flush re-queues
-        # them so the logged body stays in index order even when the stream
-        # ended with several blocks open (see flush_pending_accumulation).
+        # Closed native blocks by wire index: a flush re-queues them so the logged
+        # body stays in index order even when several blocks were left open.
         self._native_log_blocks: dict[int, RawBlock] = {}
-        # Native passthrough keeps its own wire-rebuilt block list — the
-        # RawBlocks replayed verbatim into the log body (ADR-0015). This is
-        # the native tier's state, not a canonical buffer: the converted
-        # tier's canonical blocks live in the segment engine (ADR-0031).
+        # Native passthrough keeps its own wire-rebuilt list, the RawBlocks
+        # replayed verbatim into the log body (ADR-0015); the converted tier's
+        # canonical blocks live in the segment engine (ADR-0031).
         self._accumulated_output: list[ContentBlock] = []
-        # Where the native blocks start in ``_accumulated_output``; ``None``
-        # until the first one is queued.
+        # Where native blocks start in ``_accumulated_output``; None until the first.
         self._native_output_start: int | None = None
-        # Raw usage payloads from native ``message_start``/``message_delta``
-        # frames, kept for the usage-level provider extras the non-streaming
-        # parser collects (see _provider_extras).
+        # Raw usage payloads from native ``message_start``/``message_delta``, kept
+        # for the usage-level extras the non-streaming parser collects.
         self._native_usage: dict[str, Any] = {}
-        # Top-level ``service_tier`` off the ``message_start`` message (the
-        # non-streaming parse reads it there, with usage as the primary source).
+        # Top-level ``service_tier`` off ``message_start`` (usage wins upstream).
         self._native_service_tier: str | None = None
 
     def accumulate_native_frame(self, frame: str | dict[str, Any]) -> None:
         """Accumulate one Anthropic-native frame for the request log.
 
-        Native passthrough forwards upstream events verbatim, so the
-        accumulation :meth:`transform` performs as a side effect never runs for
-        those requests. The events reconstruct each content block exactly as
-        the client received it; a closed block is stored as a ``RawBlock``
-        holding its Anthropic payload, which the protocol serializer emits
-        verbatim — including beta blocks the internal model does not represent
-        (server tool results, citations, cache control).
-
-        Args:
-            frame: One native SSE frame (``event: ...`` + ``data: {...}``,
-                possibly carrying several events) or an already-parsed event
-                payload.
+        Native passthrough forwards events verbatim, so the side-effect
+        accumulation in :meth:`transform` never runs. Each block is rebuilt
+        exactly as the client received it and stored as a ``RawBlock`` holding
+        its Anthropic payload, beta blocks the internal model does not represent
+        included.
         """
         if isinstance(frame, dict):
             self._native_tier = True
@@ -197,15 +166,10 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
     def flush_pending_accumulation(self) -> None:
         """Queue blocks left open when the stream ended before ``content_block_stop``.
 
-        Called before the response log is reassembled: a client abort or an
-        upstream cut ends the stream without the closing events, so the partial
-        block would otherwise be missing from the log entirely. The queued blocks
-        are re-emitted in wire ``index`` order — a block that closed after a
-        higher-index one would otherwise be logged out of order.
-
-        The converted tier flushes the segment engine instead; the
-        native-passthrough tier's RawBlock rebuild is out of the engine's
-        scope (ADR-0031) and keeps its own queue.
+        An abort or upstream cut ends the stream without the closing events, so
+        the partial block would be missing from the log; queued blocks are
+        re-emitted in wire ``index`` order. The converted tier flushes the segment
+        engine instead — the native rebuild is outside its scope (ADR-0031).
         """
         if self._native_tier:
             for index in sorted(self._native_blocks):
@@ -223,21 +187,19 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
     def get_accumulated_output(self) -> list[ContentBlock]:
         """The canonical blocks of the stream.
 
-        The native-passthrough tier accumulates ``RawBlock``s on the base
-        list; the converted tier reads the segment engine (ADR-0031). One
-        instance serves one tier, so the routing is stable per request.
+        The native tier accumulates ``RawBlock``s on the base list; the converted
+        tier reads the segment engine (ADR-0031).
         """
         if self._native_tier:
             return self._accumulated_output
         return self._segments.blocks()
 
     def supersede(self, index: int, block: ContentBlock) -> None:
-        """Replace a closed canonical block — the web-search interception's verb.
+        """Replace a closed canonical block, as the web-search interception needs.
 
-        The interceptor substitutes the ``ToolUseBlock`` it fulfills with the
-        ``ServerToolUseBlock``. One instance serves one tier, so the verb
-        routes by the same flag as :meth:`get_accumulated_output`: the engine
-        holds the converted tier's list, the native tier rebuilds its own.
+        It substitutes the fulfilled ``ToolUseBlock`` with a
+        ``ServerToolUseBlock``; the verb routes by the same tier flag as
+        :meth:`get_accumulated_output`.
         """
         if self._native_tier:
             self._accumulated_output[index] = block
@@ -247,21 +209,17 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
     def adopt(self, block: ContentBlock) -> tuple[SegmentEvent, ...]:
         """Close every open lane, then append a pre-built block as closed.
 
-        The converted path's one window for blocks that exist outside the
-        segment vocabulary (``raw_content_block`` replays, and tests injecting
-        a closed block); see :meth:`SegmentAccumulator.adopt`.
+        The converted path's window for blocks outside the segment vocabulary
+        (``raw_content_block`` replays); see :meth:`SegmentAccumulator.adopt`.
         """
         return self._segments.adopt(block)
 
     def get_terminal_provider_info(self) -> dict[str, Any] | None:
-        """Beta terminal extras for the reassembled request-log body.
+        """Terminal extras for the reassembled log body.
 
-        Mirrors the non-streaming Anthropic response's ``provider_info`` (see
-        ``AnthropicProviderSerializer.parse_provider_response``) so a streamed
-        and a non-streamed call log the same fields — the terminal extras and
-        the usage-level ones (``server_tool_use``, ``service_tier``, …) that the
-        formatter re-emits inside ``usage``. Read before ``finalize`` flushes the
-        pending terminal state.
+        Mirrors the non-streamed ``provider_info`` so both log the same fields:
+        the terminal extras plus the usage-level ones the formatter re-emits
+        inside ``usage``. Read before ``finalize`` flushes the pending state.
         """
         info: dict[str, Any] = self._provider_extras()
         if self._pending_stop_sequence:
@@ -277,13 +235,11 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         return info or None
 
     def _provider_extras(self) -> dict[str, Any]:
-        """Usage-level extras the non-streaming parse puts in ``provider_info``.
+        """Usage-level extras, as the non-streaming parse puts them in ``provider_info``.
 
-        ``parse_usage_and_provider_extras`` is the single source of truth for
-        which usage keys belong there, so feeding it the accumulated usage keeps
-        the streamed and non-streamed bodies equal. ``_pending_usage`` is the
-        converted path's normalized usage; ``_native_usage`` the raw payloads off
-        the native frames. Only one of them is ever filled.
+        ``parse_usage_and_provider_extras`` owns which keys belong there, so the
+        streamed and non-streamed bodies stay equal. Only one of ``_pending_usage``
+        (converted) and ``_native_usage`` (native frames) is ever filled.
         """
         _, extras = parse_usage_and_provider_extras(
             {"usage": {**(self._pending_usage or {}), **self._native_usage}}
@@ -303,22 +259,20 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                 self._native_usage[key] = value
 
     def _accumulate_native_event(self, event_type: str | None, payload: dict[str, Any]) -> None:
-        """Route one parsed Anthropic event into the request-log accumulator."""
         event = payload.get("type") or event_type
         if event == "message_start":
             message = payload.get("message")
             if isinstance(message, dict):
                 message_id = message.get("id")
                 if isinstance(message_id, str) and message_id:
-                    # Native frames are forwarded verbatim, so the client saw
-                    # the upstream's id; the logged body echoes it rather than
-                    # the proxy's generated one.
+                    # Frames are forwarded verbatim, so the client saw the
+                    # upstream's id; the log echoes it, not the generated one.
                     self.response_id = message_id
                 if "diagnostics" in message:
                     self._has_log_diagnostics = True
                     self._log_diagnostics = message["diagnostics"]
-                # ``message`` is the full response shape, so the terminal extras
-                # a non-streaming parse reads off it are captured here too.
+                # ``message`` is the full response shape: capture the terminal
+                # extras a non-streaming parse would read off it.
                 self._merge_native_usage(message.get("usage"))
                 self.capture_stop_sequence(message.get("stop_sequence"))
                 self.capture_stop_details(message.get("stop_details"))
@@ -338,9 +292,8 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         elif event == "message_delta":
             delta = payload.get("delta")
             if isinstance(delta, dict):
-                # Kept for the reassembled log body: the formatter would
-                # otherwise default every stream to ``end_turn``, hiding
-                # truncation (``max_tokens``) and tool turns.
+                # For the log body: the formatter would otherwise default every
+                # stream to ``end_turn``, hiding truncation and tool turns.
                 self.capture_stop_reason(delta.get("stop_reason"))
                 self.capture_stop_sequence(delta.get("stop_sequence"))
                 self.capture_stop_details(delta.get("stop_details"))
@@ -348,7 +301,6 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
             self._merge_native_usage(payload.get("usage"))
 
     def _accumulate_native_delta(self, payload: dict[str, Any]) -> None:
-        """Apply a ``content_block_delta`` to the block it belongs to."""
         index = payload.get("index")
         delta = payload.get("delta")
         if not isinstance(index, int) or not isinstance(delta, dict):
@@ -371,9 +323,8 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                 if isinstance(citations, list):
                     citations.append(citation)
             return
-        # ``text_delta``, ``thinking_delta``, ``signature_delta`` and any
-        # future delta append onto the matching key of the block opened by
-        # ``content_block_start``.
+        # ``text_delta``, ``thinking_delta``, ``signature_delta`` and future
+        # deltas append onto the matching key of the block opened at start.
         for key, value in delta.items():
             if key == "type":
                 continue
@@ -384,7 +335,6 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                 block[key] = value
 
     def _close_native_block(self, index: Any) -> None:
-        """Finish a native content block and queue it for the logged body."""
         if not isinstance(index, int):
             return
         block = self._native_blocks.pop(index, None)
@@ -415,11 +365,9 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
     ) -> AnthropicStreamingTransformer:
         """Create a transformer that continues an existing stream.
 
-        Skips the message_start event (already emitted) and starts
-        content block indices from start_index. ``intercept_web_search`` is
-        forwarded so the continuation hop agrees with the original transformer
-        about whether the proxy is executing searches (the flag decides how a
-        ``websearch`` tool call is handled).
+        Skips the already-emitted message_start and starts block indices at
+        ``start_index``; ``intercept_web_search`` is forwarded so both hops agree
+        on whether the proxy executes searches.
         """
         instance = cls(
             model=model, request_id=request_id, intercept_web_search=intercept_web_search
@@ -437,14 +385,7 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         return self._current_block_index + result_count
 
     def transform(self, chunk: str | dict[str, Any]) -> str | None:
-        """Transform OpenAI SSE chunk to Anthropic format.
-
-        Converts OpenAI-style chunks (with choices, delta, content, etc.)
-        to Anthropic SSE events (message_start, content_block_start,
-        content_block_delta, content_block_stop, message_delta, message_stop).
-
-        Filters out non-standard fields and converts the format appropriately.
-        """
+        """Transform a chunk into Anthropic SSE events, or None when filtered."""
         if isinstance(chunk, dict):
             return self._transform_openai_chunk(chunk)
 
@@ -468,7 +409,6 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
             return None
 
     def _transform_openai_chunk(self, chunk: dict) -> str | None:
-        """Transform a parsed OpenAI chunk to Anthropic SSE events."""
         result_chunks = []
 
         choices = chunk.get("choices", [])
@@ -482,13 +422,12 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
             if output_tokens > 0 or self._output_tokens == 0:
                 self._output_tokens = output_tokens
             # Billing reads the canonical record; the counters above are emission
-            # state for the client's own Anthropic usage blocks.
+            # state for the client's own usage blocks.
             self._usage.observe(chunk)
-            # Fold usage before emitting message_start so its ``usage`` block
-            # can carry the full Anthropic shape (cache keys, server_tool_use).
+            # Fold before message_start so its ``usage`` carries the full shape
+            # (cache keys, server_tool_use).
             self.fold_usage(self._normalize_usage(usage))
-        # Cache-diagnostics beta: capture before the message_start emission so
-        # the first message (emitted below) already carries it.
+        # Capture before message_start so the first message already carries it.
         if "diagnostics" in chunk:
             diag = chunk["diagnostics"]
             if diag is not None:
@@ -496,7 +435,6 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
             self._has_log_diagnostics = True
             self._log_diagnostics = diag
 
-        # Send message_start on first chunk with content
         if not self._sent_message_start and (choices or usage):
             self._sent_message_start = True
             result_chunks.append(
@@ -506,7 +444,6 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                 )
             )
 
-        # Process content from choices
         if choices:
             for choice in choices:
                 if choice is None:
@@ -516,8 +453,7 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                     delta = {}
                 finish_reason = choice.get("finish_reason")
 
-                # The engine assembles the canonical blocks (ADR-0031); this
-                # adapter renders the wire from the segment events it returns.
+                # This adapter renders the wire from the engine's segment events.
                 if delta:
                     self._render_segments(
                         self._segments.feed(delta),
@@ -525,11 +461,9 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                         estimated=delta.get("reasoning_estimated_tokens"),
                     )
 
-                # Server-side tool result blocks arriving losslessly from the
-                # converter (web_search_tool_result, web_fetch_tool_result,
-                # container_upload, ...): replay as a start+stop pair so
-                # native-shaped clients keep the full block. The engine adopts
-                # the RawBlock so the logged body keeps the wire order.
+                # Server-side tool results from the converter
+                # (web_search_tool_result, container_upload, ...): replay as a
+                # start+stop pair so native-shaped clients keep the full block.
                 raw_block = delta.get("raw_content_block")
                 if isinstance(raw_block, dict):
                     self._render_segments(
@@ -541,10 +475,8 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                         ),
                         result_chunks,
                     )
-                    # adopt() closes the engine's lanes, but their wire stops
-                    # are lazy: free the open wire block's slot first so the
-                    # replayed block starts at a fresh index (what the old
-                    # ``_close_current_open_block`` call did here).
+                    # adopt() closes the lanes, but wire stops are lazy: free the
+                    # open wire block's slot so the replay starts at a fresh index.
                     self._flush_wire_block(result_chunks)
                     result_chunks.append(
                         self._content_block_start(self._current_block_index, raw_block)
@@ -552,10 +484,9 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                     result_chunks.append(self._content_block_stop(self._current_block_index))
                     self._current_block_index += 1
 
-                # Citations attach only to text blocks: close any open
-                # tool/thinking block first, then land the citation on a
-                # (possibly fresh) text block. They are wire-only: the
-                # canonical TextBlock never carried them and still does not.
+                # Citations attach only to text blocks: close any tool/thinking
+                # block first, then land the citation on a (possibly fresh) text
+                # block. They are wire-only; the canonical TextBlock lacks them.
                 citation = delta.get("citations")
                 if isinstance(citation, dict):
                     if self._wire_open_kind in ("tool", "reasoning"):
@@ -576,35 +507,29 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                     )
 
                 if finish_reason:
-                    # The terminal chunk closes the engine's lanes as well: the
-                    # web-search interceptor reads the canonical blocks right
-                    # after this chunk, and an open tool lane would hide the
-                    # call it intercepts. finish() is idempotent and
-                    # non-latching (ADR-0031), so finalize's own finish() is a
-                    # no-op after this.
+                    # Close the lanes: the interceptor reads the canonical blocks right
+                    # after this chunk. finish() is idempotent and non-latching
+                    # (ADR-0031), so finalize's call is a no-op.
                     self._render_segments(self._segments.finish(), result_chunks)
                     self._flush_wire_block(result_chunks)
                     self.capture_stop_reason(self._map_finish_reason(finish_reason))
-                # Anthropic-native terminal fields arriving through the
-                # converter's canonical channel: choice["stop_sequence"] and
-                # choice["stop_details"]. Read regardless of finish_reason so
-                # finalize flushes without a stop_reason still replay them.
+                # Native terminal fields on the canonical channel. Read regardless
+                # of finish_reason so finalize replays them even without one.
                 self.capture_stop_sequence(choice.get("stop_sequence"))
                 self.capture_stop_details(choice.get("stop_details"))
                 self.capture_container(choice.get("container"))
-                # Server-side auto mode: classifier results arrive on the
-                # canonical terminal chunk (from the provider converter) and
-                # are replayed inside the terminal message_delta delta.
+                # Server-side auto mode: classifier results on the terminal chunk,
+                # replayed inside the terminal message_delta.
                 self.capture_safeguard_results(choice.get("safeguard_results"))
 
         return "".join(result_chunks) if result_chunks else None
 
     def _map_finish_reason(self, finish_reason: str) -> str:
-        """Map OpenAI finish_reason to an official Anthropic stop_reason.
+        """Map to an official ``stop_reason``.
 
-        Unknown upstream values (OpenRouter ``eos``, legacy OpenAI
-        ``function_call``, the internal ``error`` sentinel) collapse to
-        ``end_turn`` instead of leaking an illegal enum member.
+        Unknown values (OpenRouter ``eos``, legacy ``function_call``, the internal
+        ``error`` sentinel) collapse to ``end_turn`` instead of leaking an illegal
+        enum member.
         """
         return to_anthropic_stop_reason(finish_reason)
 
@@ -619,15 +544,12 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         return 0
 
     def _extract_input_tokens(self, usage: dict | None) -> int:
-        """Extract input token count from usage payload."""
         return self._extract_token_count(usage, "prompt_tokens", "input_tokens")
 
     def _extract_output_tokens(self, usage: dict | None) -> int:
-        """Extract output token count from usage payload."""
         return self._extract_token_count(usage, "completion_tokens", "output_tokens")
 
     def _normalize_usage(self, usage: dict) -> dict[str, Any]:
-        """Normalize provider usage keys to Anthropic-compatible usage keys."""
         normalized: dict[str, Any] = {}
 
         if "prompt_tokens" in usage and usage["prompt_tokens"] is not None:
@@ -654,11 +576,9 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         return normalized
 
     def _message_start(self, input_tokens: int = 0, output_tokens: int = 0) -> str:
-        """Generate message_start event."""
-        # Anthropic's message_start.usage carries the full usage shape. The
-        # builder owns the required-nullable fields, so what is not known yet
-        # (cache counters, thinking tokens, server-tool use) is ``null`` rather
-        # than an omitted key a client's generated type declares required.
+        # message_start.usage carries the full shape: the builder fills what is
+        # not known yet (cache counters, thinking tokens, server-tool use) with
+        # ``null``, since a generated client type declares those keys required.
         pending = dict(self._pending_usage or {})
         pending["input_tokens"] = input_tokens
         pending["output_tokens"] = output_tokens
@@ -675,20 +595,17 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
             "usage": build_usage_payload(pending),
         }
         if self._pending_diagnostics is not None:
-            # Cache-diagnostics beta: official streams attach ``diagnostics``
-            # to the message_start message.
+            # Official streams attach the beta ``diagnostics`` to this message.
             message["diagnostics"] = self._pending_diagnostics
             self._pending_diagnostics = None
         return self._sse_event("message_start", {"type": "message_start", "message": message})
 
     def _content_block_start(self, index: int, block: dict[str, Any]) -> str:
-        """Generate content_block_start event.
+        """Generate a content_block_start event.
 
-        ``citations`` is required-nullable on a text block (a
-        ``citations_delta`` later fills the list in place), so the key is
-        always emitted. ``caller`` on a tool_use block defaults to
-        ``{"type": "direct"}`` and is *not* nullable, so it is only emitted when
-        the upstream reported one.
+        ``citations`` is required-nullable on a text block, so it is always
+        emitted; ``caller`` on tool_use is not nullable and only appears when the
+        upstream reported one.
         """
         block = dict(block)
         if block.get("type") == "text":
@@ -699,34 +616,29 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         )
 
     def _content_block_delta(self, index: int, delta: dict[str, Any]) -> str:
-        """Generate content_block_delta event."""
         return self._sse_event(
             "content_block_delta", {"type": "content_block_delta", "index": index, "delta": delta}
         )
 
     def _content_block_stop(self, index: int) -> str:
-        """Generate content_block_stop event."""
         return self._sse_event("content_block_stop", {"type": "content_block_stop", "index": index})
 
     def _message_delta_with_stop_reason_and_usage(
         self, stop_reason: str, usage: dict[str, Any]
     ) -> str:
-        """Generate message_delta event with stop_reason and usage combined."""
         delta: dict[str, Any] = {"stop_reason": stop_reason}
         # Official terminal deltas always carry ``stop_sequence`` (``null`` when
-        # no custom sequence matched), so emit it on every turn rather than only
-        # when one matched.
+        # none matched), so emit it on every turn.
         delta["stop_sequence"] = self._pending_stop_sequence
         self._pending_stop_sequence = None
-        # ``MessageDelta`` declares both required-nullable: emit ``null`` when
-        # the upstream reported nothing instead of dropping the key.
+        # ``MessageDelta`` declares both required-nullable: emit ``null`` rather
+        # than dropping the key.
         delta["stop_details"] = self._pending_stop_details
         self._pending_stop_details = None
         delta["container"] = self._pending_container
         self._pending_container = None
         if self._pending_safeguard_results is not None:
-            # Server-side auto mode: Claude Code reads the classifier results
-            # from the terminal message_delta's delta.
+            # Claude Code reads the classifier results off this terminal delta.
             delta["safeguard_results"] = self._pending_safeguard_results
             self._pending_safeguard_results = None
         return self._sse_event(
@@ -739,7 +651,6 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         )
 
     def usage_delta(self, usage: dict[str, Any]) -> str:
-        """Generate message_delta event with usage only."""
         return self._sse_event(
             "message_delta",
             {
@@ -750,11 +661,11 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         )
 
     def _message_delta_with_safeguard_results(self) -> str:
-        """Generate a message_delta carrying only auto-mode classifier results.
+        """Emit a message_delta carrying only auto-mode classifier results.
 
         Degenerate fallback: the upstream sent ``safeguard_results`` with no
-        stop_reason and no usage to fold, so the terminal delta would otherwise
-        be dropped and the session would fall back to its own classifier.
+        stop_reason and no usage, and dropping the delta would make the session
+        fall back to its own classifier.
         """
         delta: dict[str, Any] = {"safeguard_results": self._pending_safeguard_results}
         self._pending_safeguard_results = None
@@ -768,7 +679,6 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         )
 
     def _message_stop(self) -> str:
-        """Generate message_stop event."""
         return self._sse_event("message_stop", {"type": "message_stop"})
 
     def web_search_result_block(
@@ -780,22 +690,11 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         query: str = "",
         error_message: str | None = None,
     ) -> str:
-        """Generate complete web_search_tool_result content block events.
+        """Generate a complete web_search_tool_result block (start + stop).
 
-        Generates: content_block_start, content_block_stop with results
-
-        Args:
-            index: Content block index
-            tool_use_id: The ID of the corresponding server_tool_use
-            results: List of web search result dicts
-            is_error: Whether this is an error result
-            query: The search query (ignored for Anthropic protocol)
-            error_message: Failure reason (ignored: the Anthropic wire error
-                object defines only ``error_code`` and clients echo it back
-                verbatim, so an extra field would break the round trip)
-
-        Returns:
-            SSE events string for the complete web_search_tool_result block
+        ``query`` and ``error_message`` are ignored: the Anthropic wire error
+        object defines only ``error_code`` and clients echo it back verbatim, so
+        an extra field would break the round trip.
         """
         events = []
         if is_error:
@@ -828,13 +727,9 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
     def _classify_tool(self, delta: CanonicalDelta) -> ToolVariant:
         """Decide a tool call's block variant at open (ADR-0031).
 
-        The upstream ``server_tool_use`` marker and the proxy-intercepted
-        ``web_search`` name both make the block a ``ServerToolUseBlock`` —
-        decided once, at open, so the wire's ``content_block_start`` and the
-        canonical block can never disagree. The old machine decided at close,
-        and only on the tool-start boundary, leaving a ``web_search`` call
-        closed by any other boundary a plain ``ToolUseBlock`` even though the
-        wire had already announced ``server_tool_use``.
+        The upstream ``server_tool_use`` marker and the intercepted ``web_search``
+        name both make it a ``ServerToolUseBlock``. Deciding once, at open, keeps
+        ``content_block_start`` and the canonical block from disagreeing.
         """
         if delta.server_tool or (
             is_web_search_tool_name(delta.tool_name or "") and self._intercept_web_search
@@ -843,12 +738,11 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         return delta.tool_variant or "function"
 
     def _open_is_suppressed(self, kind: str, frag: CanonicalDelta) -> bool:
-        """Whether a segment open renders nothing on the Anthropic wire.
+        """Whether a segment open renders nothing on the wire.
 
-        ``refusal`` and ``media`` have no wire representation at all;
-        thinking does not resume after text (the canonical model keeps it,
-        ADR-0031). A signature-only thinking fragment still renders — the
-        signature is the integrity payload clients echo back.
+        ``refusal`` and ``media`` have no wire representation; thinking does not
+        resume after text (ADR-0031), though a signature-only fragment still
+        renders, since the signature is what clients echo back.
         """
         if kind in ("refusal", "media"):
             return True
@@ -859,10 +753,9 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
     def _flush_wire_block(self, chunks: list[str]) -> None:
         """Emit ``content_block_stop`` for the wire-open block and free its slot.
 
-        The engine's lane closes arrive as ``SegmentClosed`` events and are
-        rendered by :meth:`_render_segments`; a block only the wire opened —
-        the estimated-tokens thinking corner, the citations text block — has
-        no engine lane, so the adapter closes it itself at boundaries.
+        Lane closes arrive as ``SegmentClosed`` and are rendered by
+        :meth:`_render_segments`; a block only the wire opened (estimated-tokens
+        thinking, citations text) has no lane, so the adapter closes it here.
         """
         if self._wire_open_kind is None:
             return
@@ -873,13 +766,10 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         self._wire_is_redacted = False
 
     def _open_wire_block(self, kind: str, frag: CanonicalDelta, chunks: list[str]) -> None:
-        """Start the wire block for an opened segment, unless already open.
+        """Start the wire block for an opened segment, unless one is already open.
 
-        ``refusal`` and ``media`` have no Anthropic wire representation — the
-        canonical model carries them (ADR-0031's drift rulings). Thinking is
-        suppressed once text has started, except a signature-only fragment:
-        the signature is the integrity payload clients echo back, so it still
-        gets its block. A tool call without id/name stays unopened, as before.
+        Suppressed opens (``refusal``, ``media``, thinking after text) render
+        nothing; a tool call without id and name stays unopened.
         """
         if kind in ("refusal", "media"):
             return
@@ -889,15 +779,13 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
             "wire_only",
             "adoptable",
         ):
-            # A block the wire keeps up without a live lane — a wire-only
-            # block (citations text, estimated-tokens thinking) or a text
-            # block that yielded to a suppressed segment — is adopted by the
-            # segment that just opened; its deltas keep flowing into it.
+            # A block the wire keeps up without a live lane (citations text,
+            # estimated-tokens thinking) is adopted by the segment that just
+            # opened; its deltas keep flowing into it.
             self._wire_block_state = "engine"
             return
         if self._wire_open_kind is not None:
-            # A fresh segment of a kind whose block is still up (sequential
-            # tool calls, a closed lane): close it, start the new one.
+            # A fresh segment while its kind's block is still up: close, reopen.
             self._flush_wire_block(chunks)
         self._wire_is_redacted = False
         if kind == "text":
@@ -906,10 +794,9 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
             )
         elif kind == "reasoning":
             if frag.is_redacted and (frag.encrypted_content or frag.text == REDACTED_THINKING_TEXT):
-                # The provider converter keeps "[redacted]" as a display
-                # placeholder in ``reasoning_content`` and carries the real
-                # ``data`` in ``encrypted_content``; clients must echo the
-                # real payload back.
+                # The converter keeps "[redacted]" as a display placeholder and
+                # carries the real payload in ``encrypted_content``; clients must
+                # echo the real one back.
                 self._wire_is_redacted = True
                 chunks.append(
                     self._content_block_start(
@@ -949,25 +836,19 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         chunks: list[str],
         estimated: Any = None,
     ) -> None:
-        """Render segment events onto the Anthropic wire.
+        """Render segment events onto the wire, as the engine's first event consumer.
 
-        The engine assembles the canonical blocks (ADR-0031); this adapter is
-        its first event consumer. ``estimated`` is the delta's
-        ``reasoning_estimated_tokens`` beta value: it rides the first thinking
-        delta the batch renders, or — when no reasoning text arrives — opens
-        a (possibly empty) thinking block of its own, as the
-        thinking-token-count wire contract requires.
+        ``estimated`` is the delta's ``reasoning_estimated_tokens`` beta value: it
+        rides the first thinking delta, or opens a (possibly empty) thinking block
+        of its own, as the thinking-token-count wire contract requires.
         """
         pending_estimated = estimated
         for pos, event in enumerate(events):
             if isinstance(event, SegmentClosed):
-                # Closes are lazy on this wire: the stop is emitted when a
-                # visible boundary needs the slot. One exception stays live: a
-                # TEXT block whose lane yielded to a suppressed segment (a
-                # reasoning tail after text) — the client's text block
-                # continues, so the next text segment adopts it instead of
-                # splitting it. Tool calls never adopt: two calls are two
-                # blocks, whatever the wire suppressed between them.
+                # Closes are lazy: the stop is emitted once a visible boundary needs the
+                # slot. A text block whose lane yielded to a suppressed segment stays live
+                # so the next text segment adopts it instead of splitting the client's
+                # block; tool calls never adopt.
                 if self._wire_open_kind == event.kind:
                     nxt = events[pos + 1] if pos + 1 < len(events) else None
                     if (
@@ -1059,14 +940,10 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
             )
 
     def _sse_event(self, event_type: str, data: dict[str, Any]) -> str:
-        """Create an SSE event string."""
         return f"event: {event_type}\ndata: {orjson.dumps(data).decode()}\n\n"
 
     def finalize(self) -> str:
-        """Generate stream end marker.
-
-        Sends one message_delta with latest cached usage/stop_reason and message_stop.
-        """
+        """Emit one message_delta with the cached usage/stop_reason, then message_stop."""
         result_chunks = []
 
         self._render_segments(self._segments.finish(), result_chunks)
@@ -1083,9 +960,8 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
             self._pending_stop_reason = None
             self._has_pending_usage = False
         elif self._has_pending_usage and self._pending_usage is not None:
-            # Official message_delta events always carry a stop_reason alongside
-            # usage; fall back to "end_turn" when the upstream never supplied
-            # one (degenerate truncation path).
+            # Official message_delta events carry a stop_reason alongside usage;
+            # "end_turn" is the degenerate fallback when none arrived.
             result_chunks.append(
                 self._message_delta_with_stop_reason_and_usage(
                     "end_turn",
@@ -1103,7 +979,7 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         """Anthropic SSE errors are named events (``event: error``).
 
         A bare data frame would be ignored by the SDK's event dispatcher. No
-        [DONE] marker: the Anthropic wire format terminates on connection close.
+        ``[DONE]`` marker: the wire terminates on connection close.
         """
         error_type = getattr(exc, "error_type", None) if isinstance(exc, ProviderError) else None
         error_data = {
@@ -1113,14 +989,10 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         return [f"event: error\ndata: {orjson.dumps(error_data).decode()}\n\n"]
 
     def _own_usage(self) -> Usage | None:
-        """Get accumulated usage information from streaming response.
+        """The canonical usage record, or None when the stream reported none.
 
-        The canonical chunks this transformer is fed carry their usage in the chat
-        dialect, which the intake adapter parses (ADR-0025); the ``_input_tokens`` /
-        ``_output_tokens`` counters below are emission state for the client's
-        Anthropic ``usage`` blocks, not the billing record.
-
-        Returns:
-            The canonical usage record, or None when the stream reported none.
+        The chunks fed here carry usage in the chat dialect, which the intake
+        adapter parses (ADR-0025); ``_input_tokens``/``_output_tokens`` are
+        emission state for the client's blocks, not the billing record.
         """
         return self._usage.result()

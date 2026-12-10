@@ -1,5 +1,4 @@
-# src/llm_proxy/streaming/events.py
-"""StreamEvent for unified streaming."""
+"""Protocol-neutral stream event; ``type`` selects which optional field is set."""
 
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -27,20 +26,6 @@ StreamEventType = Literal[
 
 @dataclass
 class StreamEvent:
-    """Event emitted during streaming responses.
-
-    Attributes:
-        type: The type of streaming event
-        content: Text content for text/thinking/tool_call delta events
-        block: ContentBlock for done events (ToolUseBlock, ThinkingBlock)
-        usage: Usage information for usage events
-        error: ProviderError for error events
-        response_id: Response ID for response_start events
-        model: Model name for response_start events
-        index: Index of the content block being streamed
-        metadata: Additional metadata for the event
-    """
-
     type: StreamEventType
     content: str | None = None
     block: ContentBlock | None = None

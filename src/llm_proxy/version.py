@@ -1,13 +1,9 @@
 """Single source of truth for the llm-proxy package version.
 
-``get_version`` is the plain release version (PEP 440) and the comparison
-key for update checks. ``get_display_version`` decorates it with the exact
-git commit whenever the running checkout is not an exact, clean tagged
-release.
-
-The decorated form is for human display only and is NOT PEP 440 — never
-feed it to ``packaging.version`` (e.g. ``Version("0.2.1-13-gabc-dirty")``
-raises ``InvalidVersion``); ``get_version`` is the only parseable form.
+``get_version`` is the plain PEP 440 release and the comparison key for update
+checks. ``get_display_version`` decorates it with the exact git commit when the
+checkout is not an exact, clean tagged release; that form is for display only and
+must never be parsed by ``packaging.version``.
 """
 
 import re
@@ -43,11 +39,9 @@ def _read_pyproject_version() -> str:
 def _git_describe() -> str | None:
     """Describe HEAD in the source tree, or None outside a git checkout.
 
-    Output forms: ``v0.2.1`` on an exact clean tag, ``v0.2.1-dirty`` with
-    local changes, and ``v0.2.1-<n>-g<sha>[-dirty]`` when HEAD is ahead of
-    the tag. Falls back to a bare short sha when no tag is reachable (e.g.
-    shallow clones). None when git is missing, the tree is not a checkout,
-    or git fails.
+    Forms: ``v0.2.1`` on an exact clean tag, ``v0.2.1-dirty`` with local changes,
+    ``v0.2.1-<n>-g<sha>[-dirty]`` when HEAD is ahead of the tag, and a bare short
+    sha when no tag is reachable.
     """
     if shutil.which("git") is None or not (_REPO_ROOT / ".git").exists():
         return None
@@ -75,11 +69,8 @@ def _git_describe() -> str | None:
 def get_version() -> str:
     """Return the installed distribution version, cached.
 
-    Falls back to the static version in pyproject.toml when the distribution
-    metadata is unavailable (e.g. running from an uninstalled source tree),
-    and to a placeholder when that fails too.
-
-    Always plain PEP 440: this is the comparison key for update checks.
+    Falls back to the static pyproject.toml version when distribution metadata is
+    unavailable. Always plain PEP 440: this is the comparison key for update checks.
     """
     try:
         return _distribution_version(_DIST_NAME)
@@ -89,17 +80,10 @@ def get_version() -> str:
 
 @lru_cache(maxsize=1)
 def get_display_version() -> str:
-    """Return the human-facing version, naming the exact commit whenever the
-    running checkout is not an exact, clean tagged release.
+    """Return the human-facing version, naming the exact commit when needed.
 
-    Builds on ``git describe``: a HEAD ahead of the latest tag yields
-    ``<tag>-<n>-g<sha>``, with ``-dirty`` appended when the working tree has
-    uncommitted changes, e.g. ``0.2.1-13-gd64afc23d-dirty``. An exact tagged
-    checkout reports the plain release version, matching what a wheel
-    install reports.
-
-    The result is a display string, not PEP 440; only ``get_version`` is
-    safe to parse or compare.
+    A HEAD ahead of the latest tag yields ``<tag>-<n>-g<sha>[-dirty]``. Display
+    string only; use ``get_version`` to parse or compare.
     """
     base = get_version()
     describe = _git_describe()

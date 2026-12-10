@@ -1,5 +1,3 @@
-"""Base types and interfaces for request processing."""
-
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -38,11 +36,9 @@ def mirror_conversion_tier(
 ) -> None:
     """Mirror the serving attempt's conversion tiers into logs/audit.
 
-    The request tier is stamped when the adapter builds the outbound body
-    (``core.conversion`` seam preparations or the serializer's full
-    conversion); the response tier is stamped by the response chokepoints
-    (``_build_passthrough_response`` / ``_parse_response``). The request
-    object tracks the live attempt across retries and fallbacks.
+    The request tier is stamped when the outbound body is built, the response
+    tier by the response chokepoints; the request object tracks the live attempt
+    across retries and fallbacks.
     """
     if event_context is None:
         return
@@ -72,16 +68,12 @@ class ServiceDependencies:
 
 @dataclass
 class RequestContext:
-    """Request-scoped services and hooks — the "who/what can be used" object.
+    """Request-scoped services and hooks: the "who/what can be used" object.
 
-    Owns things that exist for the whole request and are **stable**: service
-    wiring (adapter factory, config manager, tracing registry, web search
-    interceptor), middleware hooks (process_request/process_response),
-    identity/attribution fields (user, session, client_ip), and opt-in
-    features (response store, smart-routing hooks). Pipeline stages read it
-    to get capabilities; they do NOT write mutable working state here — that
-    belongs on :class:`PipelineState`. Observability capture belongs on
-    :class:`EventContext` (``context.event_context``).
+    Stable for the whole request: service wiring, middleware hooks,
+    identity/attribution fields and opt-in features. Stages read it for
+    capabilities and never write mutable working state here (that belongs on
+    :class:`PipelineState`); observability capture belongs on ``event_context``.
     """
 
     orchestrator: ProviderSelector

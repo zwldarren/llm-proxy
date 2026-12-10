@@ -1,14 +1,9 @@
 """Shared fallback plumbing for provider retry logic.
 
-Used by both the non-streaming execution path (``stages.request_execution`` /
-RetryExecutor) and the streaming path (``stages.fallback_handler`` /
-FallbackHandler) so that retry classification, role-transform detection,
-failure recording, and provider swapping behave identically across both.
-
-Lives inside the ``stages`` package so it can import the stage composition
-(``stages.composition``) at module level without an import cycle — the
-former ``core/processing/fallback.py`` was imported BY ``stages/*`` and
-therefore had to lazily import the stages it needed to re-run.
+Used by both the non-streaming execution path and the streaming path so that
+retry classification, role-transform detection, failure recording and provider
+swapping behave identically across both. It lives inside ``stages`` so it can
+import ``stages.composition`` at module level without an import cycle (ADR-0008).
 """
 
 from contextlib import AsyncExitStack, suppress
@@ -35,8 +30,6 @@ logger = get_logger(__name__)
 
 
 class FallbackAction(StrEnum):
-    """Unified fallback decision shared by the streaming and non-streaming paths."""
-
     ABORT = "abort"
     RETRY_ROLE_TRANSFORM = "retry_role_transform"
     RETRY_NEXT_PROVIDER = "retry_next_provider"
@@ -58,17 +51,10 @@ def plan_fallback(
 ) -> FallbackDecision:
     """Classify an error and decide the unified fallback action.
 
-    Wraps raw (non-``ProviderError``) exceptions into a 500 ``ProviderError`` so
-    both execution paths reason about a single error type. Delegates the retry
-    classification and role-transform detection to the shared ``ProviderSelector``
-    so streaming and non-streaming behave identically.
-
-    Returns:
-        A ``FallbackDecision`` with one of three actions:
-        - ``ABORT``: do not retry (terminal error or selector exhausted).
-        - ``RETRY_ROLE_TRANSFORM``: retry the *same* provider with the
-          ``developer`` role normalized to ``system``.
-        - ``RETRY_NEXT_PROVIDER``: fall back to the next priority provider.
+    Raw exceptions are wrapped into a 500 ``ProviderError`` so both paths reason
+    about one error type. ``RETRY_ROLE_TRANSFORM`` retries the *same* provider
+    with the ``developer`` role normalized to ``system``; ``RETRY_NEXT_PROVIDER``
+    falls back to the next priority provider; ``ABORT`` is terminal.
     """
     if isinstance(error, ProviderError):
         wrapped = error
@@ -96,10 +82,8 @@ def record_fallback(
 ) -> None:
     """Record a fallback to a *different* provider.
 
-    Updates the circuit breaker for the failed provider and appends a fallback
-    attempt record to the event context. Must only be called for
-    ``RETRY_NEXT_PROVIDER`` -- a same-provider role-transform retry is not a
-    fallback and is intentionally not recorded here.
+    Only for ``RETRY_NEXT_PROVIDER``: a same-provider role-transform retry is not
+    a fallback and is deliberately not recorded.
     """
     orchestrator.record_last_failure()
     record_fallback_attempt(
@@ -116,7 +100,6 @@ async def swap_adapters(
     old_adapter: BaseAdapter,
     new_adapter: BaseAdapter,
 ) -> None:
-    """Close the old adapter and register the new one on the exit stack."""
     await old_adapter.close()
     old = exit_stack.pop_all()
     await old.aclose()
@@ -143,8 +126,7 @@ async def execute_fallback(
     ``raw_request_data`` must be the pristine client body
     (``PipelineState.original_raw_data``), never the override-modified copy.
 
-    Returns the new ``(adapter, request)`` pair, or ``None`` when no further
-    provider is available.
+    Returns ``None`` when no further provider is available.
     """
     record_fallback(
         decision,
@@ -179,15 +161,6 @@ def record_fallback_attempt(
     status_code: int | None = None,
     provider_type: str | None = None,
 ) -> None:
-    """Record a failed provider attempt for fallback tracking.
-
-    Args:
-        event_context: Event context to record to
-        provider_name: User's configured provider name
-        error: The error that occurred
-        status_code: HTTP status code if available
-        provider_type: Provider type (e.g., "openai", "anthropic")
-    """
     if event_context is None:
         return
 
@@ -217,9 +190,8 @@ async def _create_fallback_adapter(
 ) -> BaseAdapter:
     """Create the adapter for a fallback selection and bind it to the context.
 
-    Surfaces same-provider retries from the new adapter's RetryPolicy into
-    the EventContext so they appear in log_metadata / the frontend logs page,
-    and records the selected provider on the request and context.
+    Surfaces the new adapter's same-provider retries into the ``EventContext`` so
+    they reach log_metadata and the frontend logs page.
     """
     adapter = await context.adapter_factory(req, selection)
     event_context = context.event_context
@@ -242,8 +214,8 @@ def _rebuild_fallback_request(
 ) -> tuple[dict[str, Any], InternalRequest]:
     """Re-parse the pristine body with this provider's parameter overrides.
 
-    Always re-parses — even with no overrides — so the failed provider's
-    overridden values are shed from the request object.
+    Always re-parses, even with no overrides, so the failed provider's overridden
+    values are shed from the request object.
     """
     new_raw_data, new_request = param_override_service.apply(
         raw_data=raw_request_data,
@@ -267,35 +239,17 @@ async def setup_fallback_provider(
 ) -> tuple[BaseAdapter, InternalRequest] | None:
     """Set up a fallback provider after the primary provider fails.
 
-    The request is rebuilt from ``raw_request_data``, which MUST be the
-    pristine client body (``PipelineState.original_raw_data``): each provider
-    attempt applies its own parameter overrides to the original body so the
-    failed provider's overrides never leak into the next attempt, then
-    re-runs the per-provider request stages (previous-response resolution,
-    web search) on the fresh parse via
-    :func:`rerun_per_provider_stages` — the same composition owner the main
-    pipeline consumes.
-
+    The request is rebuilt from ``raw_request_data``, which MUST be the pristine
+    client body (``PipelineState.original_raw_data``), then the per-provider
+    stages re-run on the fresh parse via :func:`rerun_per_provider_stages`.
     Providers whose stage re-run rejects the request (e.g. a proxy-local
-    ``previous_response_id`` the provider cannot resolve) are skipped and the
-    next priority provider is tried.
+    ``previous_response_id`` the upstream cannot resolve) are skipped.
 
-    Args:
-        selection: The ProviderSelectionResult from select_next_provider()
-        req: The FastAPI request
-        unified_request: The current unified request
-        raw_request_data: Pristine client request body for parameter overrides
-        context: Request context containing orchestrator and dependencies
-        param_override_service: Service to apply parameter overrides
-
-    Returns:
-        Tuple of (new_adapter, updated_unified_request), or None when no
-        viable provider remains.
+    Returns ``None`` when no viable provider remains.
     """
-    # Guard against a selector that re-offers the same provider mapping
-    # (the contract is that select_next_provider eventually exhausts; a
-    # violation would otherwise loop forever when stage re-run keeps
-    # rejecting the request).
+    # Guard against a selector that re-offers the same mapping: the contract is
+    # that it eventually exhausts, and a violation would loop forever whenever
+    # the stage re-run keeps rejecting the request.
     seen: set[tuple[Any, Any]] = set()
     while selection is not None:
         selection_key = (
@@ -324,10 +278,9 @@ async def setup_fallback_provider(
                 selection, adapter, req, new_request, new_raw_data, context
             )
         except LLMProxyError as e:
-            # This provider cannot serve the rebuilt request (e.g. an
-            # unresolvable proxy-local previous_response_id on a non-native
-            # upstream). Record the attempt and try the next provider instead
-            # of aborting the fallback chain.
+            # This provider cannot serve the rebuilt request (e.g. an unresolvable
+            # proxy-local previous_response_id on a non-native upstream), so
+            # record the attempt and try the next provider instead of aborting.
             logger.info(
                 f"Fallback provider {selection.provider_name} rejected the request "
                 f"during stage re-run: {e}; trying next provider"

@@ -110,8 +110,8 @@ def set_console_cookie(
 ) -> None:
     """Rotate the JWT cookie after a rename, preserving the CSRF token.
 
-    A rename must not invalidate an in-flight form submission that already read
-    the CSRF cookie. The token is only rotated on a fresh login.
+    A rename must not invalidate an in-flight form submission that already read the CSRF
+    cookie; the token is only rotated on a fresh login.
     """
     _set_cookie(
         response,
@@ -170,8 +170,8 @@ def validate_csrf(request: Request) -> bool:
 def csrf_rejection() -> JSONResponse:
     """The 403 both cookie transports return when double-submit CSRF fails.
 
-    Shared because the console JWT transport (``/api/*``) and the session-key
-    transport (``/v1/*``) enforce the same rule with the same body.
+    The console JWT transport (``/api/*``) and the session-key transport (``/v1/*``)
+    enforce the same rule with the same body.
     """
     return JSONResponse(
         status_code=403,

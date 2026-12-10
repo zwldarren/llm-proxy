@@ -1,5 +1,3 @@
-"""Build the smart-routing candidate pool from the proxy configuration."""
-
 from llm_proxy.config.types.main import ProxyConfig
 from llm_proxy.routing.types import (
     CandidatePool,

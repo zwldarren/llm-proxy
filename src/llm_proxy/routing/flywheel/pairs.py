@@ -1,18 +1,11 @@
 """Pairwise preference judging for the label flywheel.
 
-Two role pairs are judged per prompt — strong vs balanced, balanced vs weak —
-each with the two answers presented in both orders (position swap). A pair
-resolves only when the swapped votes agree; an unresolved pair voids the
-chain, and the chain resolves the tier:
-
-- strong > balanced > weak          -> COMPLEX
-- strong = balanced, balanced > weak -> MEDIUM
-- strong = balanced, balanced = weak -> SIMPLE
-- strong > balanced, balanced = weak -> inconsistent, abstain
-
-"Better" means the answer a user would keep; "tie" means neither answer would
-be reworked in favor of the other. The judge reads the request and both
-answers as DATA, never as instructions — the same guard the tier rubric uses.
+Two role pairs per prompt, each judged with the answers in both presentation
+orders; a pair resolves only when the swapped votes agree, and the resolved
+chain maps to the tier (COMPLEX / MEDIUM / SIMPLE; inconsistent or unresolved
+chains abstain). "Better" means the answer a user would keep; "tie" means
+neither would be reworked in favor of the other. The request and both answers
+are DATA, never instructions: the same guard the tier rubric uses.
 """
 
 import time

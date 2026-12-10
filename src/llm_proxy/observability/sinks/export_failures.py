@@ -1,27 +1,16 @@
 """Report OTLP export failures in the proxy's own log.
 
-The OpenTelemetry SDK reports a rejected batch on its own logger and then simply
-returns ``FAILURE``. Nothing reaches ``llm_proxy``'s log, so an operator with a
-wrong key, a wrong region or a self-hosted collector behind an auth proxy sees
-one bare line per batch —
+The OpenTelemetry SDK reports a rejected batch on its own logger and then returns
+``FAILURE``, so nothing reaches ``llm_proxy``'s log: an operator with a wrong key, a
+wrong region or an auth proxy sees one bare line per batch with no backend, no
+endpoint and no hint. The Langfuse SDK is OpenTelemetry underneath, so its rejected
+batches arrive through the very same exporter logger.
 
-    ERROR [opentelemetry.exporter.otlp.proto.http.trace_exporter:213]
-    Failed to export spans batch code: 403, reason: Forbidden
-
-— with no backend, no endpoint and no hint, and nothing at all in the proxy's
-log or request log. The same is true of the third path: the Langfuse SDK is
-OpenTelemetry underneath, so its rejected batches arrive through the very same
-exporter logger.
-
-This bridge owns that seam. It takes over the ``opentelemetry`` logger subtree,
-re-emits every export failure as one attributed record through ``llm_proxy``'s
-logger, and silences the SDK's own copy — which is what turns an unattributable
-per-flush line into a single actionable one. A backend that stays broken is
-reported once per window rather than once per batch (see
-:data:`REPORT_WINDOW_SECONDS`).
-
-The endpoints come from the handlers: each one registers its name and endpoint
-when it builds an exporter, because the SDK record carries neither.
+The bridge takes over the ``opentelemetry`` logger subtree, re-emits every export
+failure as one attributed record, and silences the SDK's own copy. Endpoints come
+from the handlers, which register their name and endpoint when they build an
+exporter; a backend that stays broken is reported once per window rather than once
+per batch (see :data:`REPORT_WINDOW_SECONDS`).
 """
 
 import logging
@@ -34,30 +23,28 @@ from llm_proxy.observability.logger import get_logger
 
 logger = get_logger(__name__)
 
-#: Consecutive failures of the same kind are summarised at most this often. A
-#: misconfigured backend fails on every batch; the first line is the diagnosis,
+#: Consecutive failures of the same kind are summarised at most this often: a
+#: misconfigured backend fails on every batch, so the first line is the diagnosis and
 #: the next 300 seconds of identical lines are noise.
 REPORT_WINDOW_SECONDS: Final = 300.0
 
-#: The SDK messages that mean "this batch was rejected". Matched as a prefix
-#: because the wording differs across exporter versions and transports: HTTP
-#: ``Failed to export spans batch code: 403, reason: Forbidden`` (older releases
-#: log it on ``…proto.http.trace_exporter``, current ones on
-#: ``…exporter.otlp.common.http``), gRPC ``Failed to export spans to <endpoint>,
-#: error code: …``, and an unserializable payload that never left the process.
+#: The SDK messages that mean "this batch was rejected", matched as a prefix because
+#: the wording differs across exporter versions and transports: HTTP ``Failed to export
+#: spans batch code: 403, reason: Forbidden``, gRPC ``Failed to export spans to
+#: <endpoint>, error code: …``, and an unserializable payload that never left.
 _FAILURE_PREFIXES: Final = (
     "Failed to export",
     "Failed to encode span batch",
     "Dropping span batch",
 )
 
-#: Warnings the SDK emits while a batch is still being retried. They are only
-#: swallowed once the same failure has already been reported in this window, so
-#: the first retry sequence stays visible.
+#: Warnings the SDK emits while a batch is still being retried, swallowed only once
+#: the same failure was already reported in this window so the first sequence stays
+#: visible.
 _RETRY_PREFIX: Final = "Transient error"
 
-#: The logger the bridge is installed on. Every OTLP exporter (HTTP and gRPC,
-#: ours and Langfuse's) logs below it, so one handler covers all of them.
+#: The logger the bridge is installed on. Every OTLP exporter (HTTP and gRPC, ours and
+#: Langfuse's) logs below it, so one handler covers all of them.
 OTEL_LOGGER: Final = "opentelemetry"
 
 #: What an operator should check when a batch is rejected, per status family.
@@ -90,8 +77,8 @@ _installed = False
 def _redact(endpoint: str) -> str:
     """Drop credentials and query from an endpoint before it reaches a log line.
 
-    A collector URL may carry a token (``https://user:token@host/…``) or a
-    signed query string; neither belongs in a log record.
+    A collector URL may carry a token (``https://user:token@host/…``) or a signed
+    query string; neither belongs in a log record.
     """
     without_query = endpoint.split("?", 1)[0].split("#", 1)[0]
     scheme, separator, rest = without_query.partition("://")
@@ -105,8 +92,7 @@ def _redact(endpoint: str) -> str:
 def register_export_target(name: str, endpoint: str) -> None:
     """Record a configured export backend so failures can name it.
 
-    Called by each tracing handler when it builds its exporter; the SDK record
-    itself carries neither the backend nor its endpoint.
+    The SDK record itself carries neither the backend nor its endpoint.
     """
     with _targets_lock:
         _targets[name] = _redact(endpoint)
@@ -149,7 +135,6 @@ def _classify(record: logging.LogRecord) -> tuple[str, str] | None:
 
 
 def _report(code: str, reason: str, *, now: float) -> None:
-    """Emit the attributed line for one failure, once per window."""
     key = (code, reason)
     with _state_lock:
         state = _state.get(key)
@@ -174,13 +159,11 @@ def _report(code: str, reason: str, *, now: float) -> None:
 class _OtelLogBridge(logging.Handler):
     """Own the ``opentelemetry`` subtree: report export failures, forward the rest.
 
-    A filter cannot do this job: stdlib logging applies a logger's filters only
-    to records logged *on* that logger, never to records propagating up from a
-    child, so an ``opentelemetry`` filter would drop nothing. A handler on the
-    ancestor does see every child record, which makes it the one seam that can
-    both report a failure and keep the SDK's copy out of the console: the
-    subtree stops propagating here, and everything that is not an export
-    failure is handed straight to the root handlers the proxy already installed.
+    A filter cannot do this job: stdlib logging applies a logger's filters only to
+    records logged *on* that logger, never to records propagating up from a child. A
+    handler on the ancestor does see every child record, so the subtree stops
+    propagating here and everything that is not an export failure goes to the root
+    handlers the proxy already installed.
     """
 
     def __init__(self) -> None:

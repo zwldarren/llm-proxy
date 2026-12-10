@@ -1,5 +1,3 @@
-"""Cohere v2 chat response parsing."""
-
 import json
 from typing import Any
 
@@ -12,11 +10,10 @@ from llm_proxy.models import (
 )
 from llm_proxy.serialization.usage import parse_usage as parse_wire_usage
 
-#: Cohere's documented ``finish_reason`` enum (docs.cohere.com/reference/chat),
-#: onto the canonical channel's OpenAI vocabulary. ``ERROR`` and ``TIMEOUT`` are
-#: upstream failures rather than generation stops: the response keeps its raw
-#: value in ``provider_info`` and reports ``status="error"`` / ``"incomplete"``,
-#: while the client-facing reason stays inside the OpenAI enum.
+#: Cohere's documented ``finish_reason`` enum, onto the canonical OpenAI
+#: vocabulary. ``ERROR`` and ``TIMEOUT`` are upstream failures rather than generation
+#: stops: the raw value stays in ``provider_info`` and the status flips, while the
+#: client-facing reason stays inside the OpenAI enum.
 COHERE_TO_OPENAI_FINISH_REASONS: frozendict[str, str] = frozendict(
     {
         "COMPLETE": "stop",
@@ -34,21 +31,18 @@ _COHERE_INCOMPLETE_REASONS = frozenset({"TIMEOUT", "MAX_TOKENS"})
 
 
 class CohereResponseParserMixin:
-    """Parse a Cohere v2 chat / rerank / embedding body into the internal models."""
-
     def parse_provider_response(
         self, response: dict[str, Any], model: str | None = None, **kwargs: Any
     ) -> InternalResponse:
         message = response.get("message") or {}
         content = message.get("content")
         output: list[ContentBlock] = []
-        # Citations name the content block they belong to by index; keep the
-        # text blocks addressable so each citation lands on the block it cites.
+        # Citations name their content block by index; keep the text blocks
+        # addressable so each citation lands on the block it cites.
         text_blocks: dict[int, TextBlock] = {}
 
         if isinstance(content, str):
-            # v2 accepts a bare string for an all-text answer; the documented
-            # response shape is the block list, so both are read.
+            # v2 accepts a bare string for an all-text answer; both shapes are read.
             text = TextBlock(text=content)
             output.append(text)
             text_blocks[0] = text
@@ -62,8 +56,7 @@ class CohereResponseParserMixin:
                     output.append(ThinkingBlock(thinking=thinking))
 
         tool_plan = message.get("tool_plan")
-        # The plan arrives once per turn, ahead of the calls it describes; the
-        # conversation renderer hands it back on the assistant message, so it is
+        # The plan arrives once per turn, ahead of the calls it describes, so it is
         # parked on the first call rather than repeated on every one.
         plan_extra = (
             {"cohere_tool_plan": tool_plan} if isinstance(tool_plan, str) and tool_plan else {}
@@ -120,9 +113,8 @@ class CohereResponseParserMixin:
     ) -> None:
         """Fold Cohere's citations onto the text block each one cites.
 
-        A citation carries ``content_index`` — the position of the content block
-        it was generated for — so it rides the same ``TextBlock.citations`` slot
-        an Anthropic/OpenAI citation arrives in, and the protocol formatter can
+        A citation carries ``content_index``, so it rides the same ``TextBlock.citations``
+        slot an Anthropic/OpenAI citation arrives in and the protocol formatter can
         re-emit it without knowing where it came from.
         """
         if not isinstance(citations, list) or not citations:
@@ -142,9 +134,8 @@ class CohereResponseParserMixin:
 def _parse_arguments(arguments: Any) -> dict[str, Any]:
     """Decode a tool call's ``arguments`` string; v2 always sends JSON text.
 
-    A malformed payload is surfaced as a single ``_raw`` key rather than dropped
-    or raised: the call itself is what the client must act on, and its id/name
-    are still valid.
+    A malformed payload surfaces as a single ``_raw`` key rather than being dropped
+    or raised: the call's id and name are still valid.
     """
     if isinstance(arguments, dict):
         return arguments

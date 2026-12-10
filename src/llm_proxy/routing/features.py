@@ -288,9 +288,8 @@ def _agent_state_pressure(
 ) -> tuple[int, float]:
     """Estimate how much the current agent trajectory needs stronger review.
 
-    This is deliberately continuous and model-agnostic. It does not say "use
-    Opus after N steps"; it says long tool trajectories and accumulated tool
-    failures should reduce the force of cheap/routine caps.
+    Deliberately continuous and model-agnostic: long tool trajectories and
+    accumulated tool failures reduce the force of cheap/routine caps.
     """
     if not messages:
         return 0, 0.0
@@ -410,9 +409,6 @@ def _messages_contextual_followup_floor(
         prior_text=prior_context,
         latest_text=latest,
     )
-
-
-# Public API -----------------------------------------------------------------
 
 
 def extract_routing_features(

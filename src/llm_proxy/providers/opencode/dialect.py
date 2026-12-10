@@ -1,56 +1,37 @@
 """Upstream wire dialects of the OpenCode gateway, and how to pick one.
 
-The OpenCode gateway (``https://opencode.ai``) fronts many upstream model
-families and exposes each family on the wire its upstream speaks natively
-(see the endpoint table in the Console models docs):
-
-- Chat Completions (``/chat/completions``) — DeepSeek, GLM, Kimi, MiniMax,
-  Mistral, the free/stealth models. This is also the one dialect every lane
-  serves for every model, which makes it the universal fallback.
-- OpenAI Responses (``/openai/v1/responses``) — GPT, Grok and Muse models.
-- Anthropic Messages (``/anthropic/v1/messages``) — Claude and the Qwen
-  Plus/Flash models.
-- Google generateContent (``/google/v1beta/models/{model}``) — Gemini models.
-- System One (``/systemone/v1/systemone``) — Jev evaluation models.
-
-Which dialect a model speaks is per-model data, not per-family truth: the
-same ``minimax-m2.7`` id is Chat Completions on the Console lane and
-Anthropic Messages on the Go lane, and ``grok-code`` is Chat Completions
-while the numbered Groks are Responses. The only source of that data is the
-models.dev catalog the OpenCode team itself maintains
+The gateway exposes each model family on the wire its upstream speaks natively:
+Chat Completions (DeepSeek, GLM, Kimi, MiniMax, Mistral, free models), OpenAI
+Responses (GPT, Grok, Muse), Anthropic Messages (Claude, Qwen Plus/Flash), Google
+generateContent (Gemini) and System One (Jev). The dialect is per-model data, not
+per-family truth (``minimax-m2.7`` is Chat Completions on Console and Anthropic
+Messages on Go), so it comes from the models.dev catalog
 (:mod:`llm_proxy.providers.opencode.catalog`).
 
-There is deliberately no model-id inference here. A name pattern is a guess
-that rots on the next model release, and a wrong guess does not fail loudly:
-the gateway serves every model on Chat Completions too, so guessing "chat"
-silently routes a Responses-native model onto the Chat Completions bridge,
-where it stalls after a pre-tool commentary turn with no tool call
-(``finish_reason: stop``). The adapter therefore resolves the dialect from the
-catalog *before* the conversion plan runs and reports "unresolved" when the
-catalog has no answer, instead of substituting a guess. Unresolved is not
-"chat": see ``OpenCodeGatewayAdapter.native_streaming_veto``.
-
-When nothing is known, the request still has to go somewhere, and
-:data:`DEFAULT_DIALECT` is the documented universal one.
+There is deliberately no model-id inference: a wrong guess does not fail loudly,
+because the gateway also serves every model on Chat Completions, and a
+Responses-native model routed there stalls after a pre-tool commentary turn
+(``finish_reason: stop``). The adapter resolves the dialect from the catalog before
+the conversion plan runs and reports "unresolved" when the catalog has no answer;
+unresolved is not "chat" (see ``OpenCodeGatewayAdapter.native_streaming_veto``).
+When nothing is known, :data:`DEFAULT_DIALECT` is the documented universal one.
 """
 
 import re
 from enum import StrEnum
 
-#: The v2 lane roots: the pay-as-you-go lane at ``/inference`` and the Go
-#: subscription lane at ``/inference/go``. Each wire dialect hangs off its own
-#: segment there (``/openai/v1``, ``/anthropic/v1``, ``/google/v1beta``,
-#: ``/systemone/v1``) and the model list moves to ``<root>/v1/models``. Chat
-#: Completions shares the OpenAI segment with Responses, so — unlike the
-#: legacy ``/inference/v1`` root — it is not served at the base URL itself.
+#: The v2 lane roots: ``/inference`` (pay-as-you-go) and ``/inference/go``
+#: (subscription). Each dialect hangs off its own segment there (``/openai/v1``,
+#: ``/anthropic/v1``, ``/google/v1beta``, ``/systemone/v1``) and the model list
+#: moves to ``<root>/v1/models``. Chat shares the OpenAI segment with Responses, so
+#: unlike the legacy ``/inference/v1`` root it is not served at the base URL.
 _V2_LANE_RE = re.compile(r"^(?P<root>https?://(?:[^/@]+\.)?opencode\.ai/inference(?:/go)?)/?$")
 
 #: The legacy Console root prefixes the non-chat dialects into the path
-#: (``/inference/<dialect>/<version>/...``) but keeps Chat Completions at the
-#: base; the Zen (``/zen/v1``) and legacy Go (``/zen/go/v1``,
-#: ``/inference/go/v1``) roots keep every dialect on one flat base. Only these
-#: exact documented shapes trigger derivation; anything else (mirrors) derives
-#: flat paths, and ``endpoint_base_urls`` overrides win over all of it.
+#: (``/inference/<dialect>/<version>/...``) but keeps Chat Completions at the base;
+#: the Zen (``/zen/v1``) and legacy Go roots keep every dialect on one flat base.
+#: Only these documented shapes trigger derivation; mirrors derive flat paths, and
+#: ``endpoint_base_urls`` overrides win over all of it.
 _CONSOLE_LANE_RE = re.compile(r"^https?://(?:[^/@]+\.)?opencode\.ai/inference/v1/?$")
 
 
@@ -64,10 +45,9 @@ class Dialect(StrEnum):
     SYSTEMONE = "systemone"
 
 
-#: models.dev ``provider.npm`` values mapped to the dialect the OpenCode
-#: gateway serves the model on. ``@ai-sdk/mistral`` maps to Chat Completions
-#: because the gateway's own endpoint table lists Mistral models on the Chat
-#: Completions endpoint. Anything unlisted degrades to Chat Completions.
+#: models.dev ``provider.npm`` values mapped to the dialect the gateway serves the
+#: model on. ``@ai-sdk/mistral`` maps to Chat Completions because the gateway's own
+#: endpoint table lists Mistral there. Anything unlisted degrades to Chat Completions.
 NPM_DIALECTS: dict[str, Dialect] = {
     "@ai-sdk/openai": Dialect.RESPONSES,
     "@ai-sdk/anthropic": Dialect.ANTHROPIC,
@@ -76,22 +56,19 @@ NPM_DIALECTS: dict[str, Dialect] = {
     "@ai-sdk/mistral": Dialect.CHAT,
 }
 
-#: Dialects that speak a chat-completion-shaped request the proxy can build.
-#: The System One dialect is not one of them: a Jev model never takes a chat
-#: body, and the adapter rejects such requests with a pointer at the System
-#: One endpoint instead of shipping an upstream 400.
+#: Dialects that speak a chat-completion-shaped request. System One is not one of
+#: them: a Jev model never takes a chat body, and the adapter rejects such requests
+#: with a pointer at the System One endpoint instead of shipping an upstream 400.
 CHAT_CAPABLE: frozenset[Dialect] = frozenset(
     {Dialect.CHAT, Dialect.RESPONSES, Dialect.ANTHROPIC, Dialect.GOOGLE}
 )
 
-#: The dialect every lane serves for every model, and therefore the only
-#: safe request shape when the catalog has no answer. Documented by the
-#: gateway's own endpoint table ("every text model also works through the
-#: other APIs"); it is a property of the lane, not a guess about the model.
+#: The dialect every lane serves for every model, and so the only safe request
+#: shape when the catalog has no answer: documented by the gateway's own endpoint
+#: table, a property of the lane rather than a guess about the model.
 DEFAULT_DIALECT = Dialect.CHAT
 
-#: models.dev provider entries keyed by lane. ``opencode`` is the Console
-#: pay-as-you-go lane, ``opencode-go`` the subscription lane.
+#: models.dev provider entries keyed by lane: Console pay-as-you-go and Go.
 CATALOG_ENTRY_CONSOLE = "opencode"
 CATALOG_ENTRY_GO = "opencode-go"
 
@@ -117,14 +94,10 @@ def _v2_root(base: str) -> str | None:
 def derive_dialect_roots(base_url: str | None) -> dict[Dialect, str]:
     """Derive the per-dialect endpoint roots from the configured base URL.
 
-    On the v2 lane roots (``https://opencode.ai/inference``,
-    ``https://opencode.ai/inference/go``) every dialect hangs off its own
-    segment, Chat Completions included
-    (``/openai/v1/chat/completions``). On the legacy Console root
-    (``https://opencode.ai/inference/v1``) the non-chat dialects hang off
-    their own segments while Chat Completions rides the base URL; on every
-    other lane (Zen ``/zen/v1``, legacy Go ``/zen/go/v1``) they all share one
-    flat root (``/messages``, ``/responses``, ...).
+    On the v2 lane roots every dialect hangs off its own segment, Chat Completions
+    included (``/openai/v1/chat/completions``). On the legacy Console root the
+    non-chat dialects hang off their own segments while Chat Completions rides the
+    base URL; on every other lane they all share one flat root.
     """
     base = _normalize_base(base_url)
     if root := _v2_root(base):
@@ -148,10 +121,8 @@ def derive_dialect_roots(base_url: str | None) -> dict[Dialect, str]:
 
 
 def derive_models_url(base_url: str | None) -> str:
-    """The gateway's model-list URL for one configured base URL.
-
-    The v2 lanes version it under the root (``/inference/go/v1/models``);
-    every other root serves it flat (``/zen/go/v1/models``).
+    """The gateway's model-list URL: the v2 lanes version it under the root
+    (``/inference/go/v1/models``), every other root serves it flat.
     """
     base = _normalize_base(base_url)
     if root := _v2_root(base):

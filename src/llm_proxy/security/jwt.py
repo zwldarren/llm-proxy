@@ -10,12 +10,10 @@ from llm_proxy.core.exceptions import ConfigurationError
 
 
 class JWTManager:
-    """JWT token management for admin authentication.
+    """Signs and verifies admin JWTs using the configured secret.
 
-    The JWTManager only signs and verifies tokens using the configured JWT
-    secret. Admin credential verification is performed by the login endpoint
-    against the ``users`` table (see ``UserRepository`` and
-    ``llm_proxy.security.passwords.verify_password``), not here.
+    Credential verification happens in the login endpoint against the ``users``
+    table, not here.
     """
 
     _ALGORITHM = "HS256"
@@ -34,12 +32,10 @@ class JWTManager:
         token_version: int = 0,
         session_id: str | None = None,
     ) -> str:
-        """Create a JWT token for the given username.
+        """Create a JWT for the given username.
 
-        Validates that the role is one of the allowed roles (admin, member).
-        The token embeds the user's current ``token_version`` ("tv" claim);
-        bumping the version server-side (e.g. on password change) immediately
-        invalidates all previously issued tokens.
+        The token embeds the user's current ``token_version`` ("tv" claim), so
+        bumping it server-side invalidates every previously issued token.
         """
         if role not in self._ALLOWED_ROLES:
             raise ConfigurationError(
@@ -53,7 +49,7 @@ class JWTManager:
             "role": role,
             "exp": now + self._EXPIRES_IN,
             "iat": now,
-            "type": role,  # reflects the actual role, not hardcoded "admin"
+            "type": role,
             "tv": token_version,
         }
         if session_id is not None:
@@ -72,10 +68,8 @@ class JWTManager:
         """Create a short-lived token for a multi-step flow.
 
         Used for WebAuthn challenges, OAuth state/PKCE and the 2FA login
-        challenge. The token is signed with the same secret but carries an
-        explicit purpose and a short expiry; it is never accepted as an
-        access token (the middleware requires a ``type`` of admin/viewer and
-        an access token does not carry ``purpose``).
+        challenge. It is never accepted as an access token: the middleware
+        requires a ``type`` claim and an access token carries no ``purpose``.
         """
         now = datetime.now(tz=UTC)
         payload = {
@@ -87,14 +81,12 @@ class JWTManager:
         return jwt.encode(payload, self.secret, algorithm=self._ALGORITHM)
 
     def verify_scoped_token(self, token: str, purpose: str) -> dict[str, Any]:
-        """Verify a scoped flow token and return its claims."""
         payload = self.verify_token(token)
         if payload.get("purpose") != purpose:
             raise ConfigurationError(f"Invalid token purpose: expected {purpose}")
         return payload
 
     def verify_token(self, token: str) -> dict[str, Any]:
-        """Verify JWT token and return payload."""
         if not self.secret:
             raise ConfigurationError("JWT secret not configured")
         try:

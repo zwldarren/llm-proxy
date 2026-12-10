@@ -1,17 +1,14 @@
 """Langfuse exporter: one observation per request, shaped for the SDK.
 
-The request lifecycle lives in
-``tracing/handlers/providers/langfuse/handler.py``; everything that talks to
-Langfuse lives here. The exporter reads no ``EventContext``: it receives the
-immutable :class:`RequestObservation` plus the typed wire request/response (which
-the content registry renders). That keeps the capture object out of the backend,
-and the content policy in exactly one place (ADR-0044).
+The request lifecycle lives in ``tracing/handlers/providers/langfuse/handler.py``;
+everything that talks to Langfuse lives here. The exporter reads no
+``EventContext``: it receives the immutable :class:`RequestObservation` plus the
+typed wire request/response, which keeps the capture object out of the backend and
+the content policy in one place (ADR-0044).
 
-It is a *live* exporter, not a one-call sink: Langfuse needs a span open before
-the response headers are written (the trace id they echo) and TTFT recorded while
-the stream runs. A future step can reduce this to ``emit(observation)`` once the
-content registry renders from the observation's captured bodies instead of the
-typed internals.
+It is a *live* exporter, not a one-call sink: Langfuse needs a span open before the
+response headers are written (the trace id they echo) and TTFT recorded while the
+stream runs.
 """
 
 import asyncio
@@ -45,26 +42,23 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-#: Langfuse trace ids are 32-char lowercase hex (an OTel trace id). Anything
-#: else (a proxy-generated UUID, an arbitrary correlation id) cannot be used as
-#: a ``trace_context`` and must not be handed to the SDK, which raises on it.
+#: Langfuse trace ids are 32-char lowercase hex (an OTel trace id). Anything else (a
+#: proxy-generated UUID) cannot be used as a ``trace_context``; the SDK raises on it.
 _LANGFUSE_TRACE_ID_RE = re.compile(r"[0-9a-f]{32}\Z")
 
-#: How many finished requests keep their trace ids. The response header that
-#: echoes them is written immediately after the end hook, in the same task, so
-#: this only has to cover the gap between ``finish``/``fail`` and that write.
-#: Bounding it keeps a long-running proxy from accumulating one tuple per traced
-#: request for the lifetime of the process.
+#: How many finished requests keep their trace ids. The response header that echoes
+#: them is written right after the end hook in the same task, so this only covers the
+#: gap between ``finish``/``fail`` and that write; bounding it keeps a long-running
+#: proxy from accumulating one tuple per traced request.
 _MAX_TRACE_ID_ENTRIES = 1024
 
-#: Langfuse validates propagated string attributes (user_id, session_id,
-#: trace_name, tags): US-ASCII, at most 200 characters. Invalid values are
-#: dropped server-side with a warning, so drop them here instead.
+#: Langfuse validates propagated string attributes (user_id, session_id, trace_name,
+#: tags): US-ASCII, at most 200 characters. Invalid values are dropped server-side
+#: with a warning, so drop them here instead.
 _MAX_PROPAGATED_ATTRIBUTE_LENGTH = 200
 
 
 def _sanitize_propagated_attribute(value: str | None) -> str | None:
-    """Return a value accepted by ``propagate_attributes``, or ``None``."""
     if not value or len(value) > _MAX_PROPAGATED_ATTRIBUTE_LENGTH:
         return None
     try:
@@ -77,10 +71,9 @@ def _sanitize_propagated_attribute(value: str | None) -> str | None:
 def _langfuse_trace_context(trace_id: str | None) -> TraceContext | None:
     """Build the SDK ``trace_context`` for a caller-provided Langfuse trace id.
 
-    The proxy accepts ``x-langfuse-trace-id`` (or ``x-trace-id``) so a caller can
-    nest this request's observation inside the trace it already started. Only a
-    canonical 32-char lowercase hex id is usable; the SDK logs and then raises on
-    anything else, so non-Langfuse correlation ids are ignored.
+    The proxy accepts ``x-langfuse-trace-id`` (or ``x-trace-id``) so a caller can nest
+    this request's observation inside the trace it already started. Only a canonical
+    32-char lowercase hex id is usable; non-Langfuse ids are ignored.
     """
     if trace_id and _LANGFUSE_TRACE_ID_RE.prefixmatch(trace_id):
         return {"trace_id": trace_id}
@@ -91,22 +84,20 @@ def build_usage_details(record: RequestObservation) -> dict[str, int] | None:
     """Build Langfuse ``usage_details`` as mutually exclusive buckets.
 
     Langfuse treats every key as a non-overlapping bucket: ``input`` must exclude
-    ``input_*`` values and ``output`` must exclude ``output_*`` values, or the
-    tokens are counted (and priced) twice. The proxy's own token counts are
-    inclusive — ``prompt_tokens`` already contains cache reads/writes and audio
-    tokens, ``completion_tokens`` already contains reasoning and audio tokens —
-    so each detail is subtracted from ``input``/``output`` before being emitted
-    under its own bucket (see the Langfuse token & cost tracking contract).
+    ``input_*`` values and ``output`` must exclude ``output_*`` values, or tokens are
+    counted and priced twice. The proxy's counts are inclusive, so each detail is
+    subtracted from ``input``/``output`` before being emitted under its own bucket
+    (see the Langfuse token & cost tracking contract).
 
-    Image tokens stay inside ``input``: Langfuse's image usage key varies by
-    model definition, so carving them out could silently price them at zero.
+    Image tokens stay inside ``input``: Langfuse's image usage key varies by model
+    definition, so carving them out could silently price them at zero.
     """
     usage = record.usage.usage
     if usage is None:
         return None
 
-    # Canonical fields only (CONTEXT.md "Canonical usage record"): the record holds
-    # one field per fact, and its own counters already include the detail tokens.
+    # Canonical fields only (CONTEXT.md "Canonical usage record"): the counters already
+    # include the detail tokens.
     prompt_details = usage.prompt_tokens_details
     completion_details = usage.completion_tokens_details
     cache_read = usage.cache_read_input_tokens or (
@@ -146,10 +137,8 @@ def build_usage_details(record: RequestObservation) -> dict[str, int] | None:
 def build_cost_details(record: RequestObservation) -> dict[str, float] | None:
     """Build Langfuse ``cost_details`` from the observation's cost.
 
-    Only ``total`` is emitted: the proxy computes a single USD total and does not
-    split it per usage bucket. The provider-reported cost is informational (it is
-    the same total when it wins cost precedence) and is carried in metadata
-    instead of as a phantom cost bucket.
+    Only ``total``: the proxy computes a single USD total. The provider-reported cost
+    is informational and carried in metadata rather than as a phantom cost bucket.
     """
     if record.usage.cost_usd is None:
         return None
@@ -159,9 +148,8 @@ def build_cost_details(record: RequestObservation) -> dict[str, float] | None:
 def build_embedding_usage_details(record: RequestObservation) -> dict[str, int] | None:
     """Build Langfuse ``usage_details`` for an embedding observation.
 
-    An embedding call bills input tokens only, so the ``output`` buckets a
-    ``generation`` reports would show up as zero rows that price nothing (and
-    that the call never produced).
+    An embedding call bills input tokens only, so ``output`` buckets would show up as
+    zero rows that price nothing.
     """
     details = build_usage_details(record)
     if details is None:
@@ -170,7 +158,6 @@ def build_embedding_usage_details(record: RequestObservation) -> dict[str, int] 
 
 
 def build_metadata(record: RequestObservation) -> dict[str, Any]:
-    """Build Langfuse observation metadata from the observation."""
     metadata: dict[str, Any] = {
         "request_id": record.core.request_id,
         "trace_id": record.core.trace_id,
@@ -220,11 +207,7 @@ def build_metadata(record: RequestObservation) -> dict[str, Any]:
 
 
 def build_model_parameters(params: GenerationParams | None) -> dict[str, Any] | None:
-    """Build model parameters dict for Langfuse generation.
-
-    Extracts common generation parameters (temperature, max_tokens, top_p,
-    stop sequences, etc.) from the GenerationParams object.
-    """
+    """Build the model-parameter map (temperature, max_tokens, top_p, stop, …)."""
     if params is None:
         return None
 
@@ -253,35 +236,29 @@ def build_model_parameters(params: GenerationParams | None) -> dict[str, Any] | 
 class _RequestState:
     """Per-request Langfuse state stored on the exporter.
 
-    Entries are keyed by request id and removed when the request ends. Plain
-    dicts are required here rather than ``ContextVar``s: the request's start hook
-    runs in the pipeline task (``keepalive.await_with_*`` wraps the pipeline in
-    ``ensure_future``) while a streaming request's chunk/end hooks run in the task
-    Starlette spawned for the response body — a different context, which never
-    sees a ``ContextVar.set()`` done in the pipeline task. Keying one
-    instance-level dict by request id survives that boundary; a dict mutation
-    between ``await``s on a single event loop is atomic.
+    A plain dict keyed by request id, not a ``ContextVar``: the start hook runs in the
+    pipeline task (``keepalive.await_with_*`` wraps it in ``ensure_future``) while a
+    streaming request's chunk/end hooks run in the task Starlette spawned for the
+    response body, which never sees a ``ContextVar.set()`` from the pipeline task. A
+    dict mutation between ``await``s on one event loop is atomic.
     """
 
     observation: Any
     ttft_recorded: bool = False
 
 
-#: Per-project TracerProvider holding a configured sampling rate. The SDK installs
-#: a sampler on the process-wide OpenTelemetry TracerProvider, so two users on
-#: different Langfuse projects would otherwise share whichever rate was configured
-#: first (and the later project's rate would be silently ignored).
+#: Per-project TracerProvider holding a configured sampling rate. The SDK installs a
+#: sampler on the process-wide OpenTelemetry TracerProvider, so two users on different
+#: Langfuse projects would otherwise share whichever rate was configured first.
 _SAMPLED_TRACER_PROVIDERS: dict[str, TracerProvider] = {}
 _SAMPLED_TRACER_PROVIDERS_LOCK = threading.Lock()
 
 
 def sampled_tracer_provider(public_key: str, sample_rate: float) -> TracerProvider:
-    """Return the process-wide sampled ``TracerProvider`` for a Langfuse project.
+    """The process-wide sampled ``TracerProvider`` for a Langfuse project.
 
-    Only used when a rate below 1.0 is configured: without sampling the shared
-    default provider behaves identically. Keyed by public key so repeated handler
-    rebuilds (config changes) reuse one provider instead of leaking a span-processor
-    thread each time.
+    Only used below a 1.0 rate. Keyed by public key so repeated handler rebuilds reuse
+    one provider instead of leaking a span-processor thread each time.
     """
     with _SAMPLED_TRACER_PROVIDERS_LOCK:
         provider = _SAMPLED_TRACER_PROVIDERS.get(public_key)
@@ -312,16 +289,13 @@ class LangfuseExporter(SendContentProjector):
         self.client = client
         self.version = version
         self.send_content = send_content
-        # The id of the request whose generation the *current* context created
-        # stays in a ContextVar because it is only read back in the same task
-        # that set it (the header-writing seam after ``on_request_end``).
+        # The active request id stays in a ContextVar because it is only read back in
+        # the same task that set it (the header-writing seam after ``on_request_end``).
         self._active_request_id: ContextVar[str | None] = ContextVar(
             f"langfuse_active_request_id_{id(self)}", default=None
         )
         self._request_states: dict[str, _RequestState] = {}
         self._request_trace_ids: OrderedDict[str, tuple[str, str]] = OrderedDict()
-
-    # -- per-request state ------------------------------------------------
 
     def _set_active_request_id(self, request_id: str) -> None:
         self._active_request_id.set(request_id)
@@ -356,13 +330,8 @@ class LangfuseExporter(SendContentProjector):
         ids = self._get_current_trace_ids()
         return ids[1] if ids is not None else None
 
-    # -- lifecycle --------------------------------------------------------
-
     def _span_name(self, record: RequestObservation, request: Any) -> str:
-        """Build a span name from the requested endpoint path.
-
-        Falls back to the operation name and model if the endpoint is unknown.
-        """
+        """The span name from the endpoint path, else the operation name and model."""
         endpoint_name = endpoint_display_name(record.core.endpoint)
         if endpoint_name:
             return endpoint_name
@@ -374,9 +343,8 @@ class LangfuseExporter(SendContentProjector):
     def open(self, record: RequestObservation, request: Any) -> None:
         """Open the Langfuse observation for this request.
 
-        Runs at request start because the trace/observation ids are needed while
-        the response headers are written, and the stream's TTFT is recorded on
-        this same observation.
+        Runs at request start because the trace/observation ids are needed while the
+        response headers are written, and the stream's TTFT lands on this observation.
         """
         self._set_active_request_id(record.core.request_id)
         client = self.client
@@ -384,8 +352,8 @@ class LangfuseExporter(SendContentProjector):
             return
         try:
             span_name = self._span_name(record, request)
-            # One observation profile per request type: which Langfuse
-            # observation type to open and how to render this request's input.
+            # One observation profile per request type: which Langfuse observation
+            # type to open and how to render this request's input.
             profile = self.profile(record, request)
             input_data = self.prepare(profile.build_input(request), record)
             model = getattr(request, "model", None)
@@ -402,14 +370,11 @@ class LangfuseExporter(SendContentProjector):
             }
 
             # Trace-level attributes (name, user, session) are not accepted by
-            # ``observation.update()`` in SDK v4 — it swallows unknown keyword
-            # arguments — so they are propagated when the span is created.
-            #
+            # ``observation.update()`` in SDK v4, which swallows unknown keyword
+            # arguments, so they are propagated when the span is created.
             # ``end_on_exit=False`` keeps the observation open after the context
-            # manager exits; it is ended explicitly in ``finish``/``fail``.
-            # The two ``as_type`` call sites are kept literal on purpose: the
-            # SDK's overloads are keyed on the literal, and a variable or ternary
-            # there matches no overload at all.
+            # manager exits; ``finish``/``fail`` end it. The two ``as_type`` call
+            # sites stay literal: the SDK's overloads are keyed on the literal.
             start_observation = client.start_as_current_observation
             if profile.as_type == "embedding":
                 observation = start_observation(as_type="embedding", **observation_kwargs)
@@ -476,14 +441,14 @@ class LangfuseExporter(SendContentProjector):
     ) -> None:
         """Fill in output, usage, cost and metadata, then end the observation.
 
-        ``response`` is the typed non-streaming result; a streaming request
-        carries its accumulated blocks on the observation instead.
+        ``response`` is the typed non-streaming result; a streaming request carries its
+        accumulated blocks on the observation instead.
         """
         self._set_active_request_id(record.core.request_id)
         request_id = record.core.request_id
-        # Deliberately not gated on the handler being enabled: a handler released
-        # while this request was in flight must still end the observation it
-        # already created, or the trace is never exported.
+        # Deliberately not gated on the handler being enabled: a handler released while
+        # this request was in flight must still end the observation it created, or the
+        # trace is never exported.
         observation = self._pop_observation(request_id)
         if observation is None:
             return
@@ -559,11 +524,8 @@ class LangfuseExporter(SendContentProjector):
         except Exception as e:
             self._fail_update("record error", e, observation)
 
-    # -- shaping helpers --------------------------------------------------
-
     @staticmethod
     def _format_stream_output(output_blocks: list[Any] | None) -> dict[str, Any] | None:
-        """Render accumulated streaming blocks as the observation's output."""
         if not output_blocks:
             return None
         try:
@@ -579,11 +541,10 @@ class LangfuseExporter(SendContentProjector):
     ) -> None:
         """Emit one Langfuse ``tool`` observation per tool call in the response.
 
-        The proxy is stateless across requests, so it only observes the LLM's
-        tool *invocations* (name + arguments), not the client-side execution
-        results. Recording these as dedicated ``tool`` observations makes them
-        appear in the Langfuse trace tree / agent graph and tool filtering
-        instead of being buried inside the observation output.
+        The proxy is stateless across requests, so it only sees the LLM's tool
+        *invocations* (name + arguments), not the client-side results. Dedicated
+        ``tool`` observations put them in the trace tree and tool filtering instead of
+        burying them in the observation output.
         """
         if not tool_uses or self.effective_mode(record) == "none":
             return
@@ -596,8 +557,7 @@ class LangfuseExporter(SendContentProjector):
                     input=self.prepare(tool_use.get("input"), record),
                     metadata={
                         "tool_call_id": tool_use.get("id"),
-                        # Proxy does not observe tool results; they arrive in a
-                        # subsequent request, so output is intentionally unset.
+                        # Tool results arrive in a later request, so output stays unset.
                         "result_observed": False,
                     },
                 )
@@ -614,8 +574,6 @@ class LangfuseExporter(SendContentProjector):
         logger.error(f"Langfuse exporter failed to {stage}: {error}", exc_info=True)
         with contextlib.suppress(Exception):
             observation.end()
-
-    # -- client lifetime --------------------------------------------------
 
     async def flush(self) -> None:
         client = self.client

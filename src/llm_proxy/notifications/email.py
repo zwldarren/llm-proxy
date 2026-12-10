@@ -1,9 +1,7 @@
 """Optional email delivery (SMTP or Resend) for invitations, verification and resets.
 
-Two transports share one entry point, :func:`send_email`: the classic SMTP
-block and the Resend HTTPS API. Which one a deployment uses is decided by
-``ConsoleAuthSettings.email_transport()``, so every caller reports "mail is
-configured" the same way and the transport never leaks into the routers.
+Two transports share :func:`send_email`; which one a deployment uses is decided
+by ``ConsoleAuthSettings.email_transport()``, so callers never see the transport.
 """
 
 import asyncio
@@ -44,9 +42,8 @@ def _send_sync(settings: SmtpSettings, to: str, subject: str, body: str) -> None
 async def _send_resend(settings: ResendSettings, to: str, subject: str, body: str) -> None:
     """POST one plain-text message to Resend's API.
 
-    ``raise_for_status`` is deliberate: the caller logs and reports the failure
-    instead of treating a rejected message as sent, which is what lets the
-    invite flow tell the operator to copy the link by hand.
+    ``raise_for_status`` is deliberate: the caller reports a rejected message as
+    unsent, so the invite flow can tell the operator to copy the link by hand.
     """
     async with httpx2.AsyncClient(timeout=20.0) as client:
         response = await client.post(
@@ -63,18 +60,17 @@ async def _send_resend(settings: ResendSettings, to: str, subject: str, body: st
 
 
 async def send_email(transport: EmailTransport, to: str, subject: str, body: str) -> bool:
-    """Send one plain-text email, returning False when delivery is unavailable.
+    """Send one plain-text email; False when delivery is unavailable or fails.
 
     An unconfigured transport returns ``False`` without attempting anything.
-    Delivery failures are logged and reported to the caller as ``False`` so an
-    invitation can still be copied manually; they never roll back the invite
-    row or expose transport details to the client.
+    Delivery failures never roll back the invite row or expose transport details
+    to the client.
     """
     if not transport.is_deliverable():
         return False
     try:
-        # The only place that switches on the transport: the union has no
-        # discriminator field, so the narrowing has to happen here.
+        # The only transport switch: the union has no discriminator field, so
+        # the narrowing has to happen here.
         if isinstance(transport, ResendSettings):
             await _send_resend(transport, to, subject, body)
         else:

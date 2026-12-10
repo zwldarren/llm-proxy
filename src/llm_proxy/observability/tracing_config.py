@@ -1,5 +1,3 @@
-"""Tracing configuration for LLM observability."""
-
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -11,8 +9,6 @@ logger = get_logger(__name__)
 
 @dataclass
 class TracingProviderConfig:
-    """Configuration for a single tracing backend provider."""
-
     provider: str = "langfuse"
     name: str = "langfuse"
     enabled: bool = True
@@ -49,8 +45,6 @@ class TracingProviderConfig:
 
 @dataclass
 class TracingConfig:
-    """Configuration for tracing/observability."""
-
     enabled: bool = False
     providers: list[TracingProviderConfig] = field(default_factory=list)
 
@@ -77,7 +71,6 @@ class TracingConfig:
 
 
 async def _shutdown_handler(handler: Any) -> None:
-    """Gracefully shut down a tracing handler, awaiting async cleanup."""
     shutdown = getattr(handler, "shutdown", None)
     if shutdown is None:
         return
@@ -90,9 +83,8 @@ async def _shutdown_handler(handler: Any) -> None:
 async def _release_handler(handler: Any) -> None:
     """Release a handler whose registry is being dropped (not process teardown).
 
-    Unlike :func:`_shutdown_handler`, this must not tear the backend down: a
-    request already in flight still holds the old registry and needs the handler
-    to finish recording its trace.
+    Unlike :func:`_shutdown_handler` this must not tear the backend down: a request
+    already in flight still holds the old registry and needs the handler.
     """
     release = getattr(handler, "release", None)
     if release is None:

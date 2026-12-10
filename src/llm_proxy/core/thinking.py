@@ -1,38 +1,12 @@
 """Unified thinking/reasoning parameter and content conversion.
 
-Provides bidirectional conversion between different protocol and provider
-thinking formats:
-
-1. Request parameters (ThinkingConfig): All protocol serializers normalize
-   into ThinkingConfig, and all provider serializers convert from
-   ThinkingConfig to their native format.
-
-2. Content fields: Defines how each provider's fixed-format reasoning/thinking
-   content is named. For OpenAI-compatible providers (openai, deepseek, etc.),
-   the reasoning field name (``reasoning_content`` vs ``reasoning``) is
-   dynamically detected at runtime — see ``providers/openai/adapter.py``.
-   Uses ThinkingBlock as the universal internal representation.
-
-Fixed-format provider reasoning field table:
-┌───────────┬──────────────────────┬─────────────────────┬─────────────────────┬───────────┐
-│ Provider  │ Message field        │ Stream delta field  │ Content block type  │ Signature │
-├───────────┼──────────────────────┼─────────────────────┼─────────────────────┼───────────┤
-│ anthropic │ None (content block) │ thinking_delta      │ thinking            │ Yes       │
-│ gemini    │ None (content block) │ thought             │ thought             │ Yes       │
-│ ollama    │ thinking             │ thinking            │ None (msg field)    │ No        │
-└───────────┴──────────────────────┴─────────────────────┴─────────────────────┴───────────┘
-
-OpenAI-compatible providers (openai, deepseek, openrouter, etc.):
-  Field names (reasoning_content vs reasoning) are detected dynamically at
-  runtime and cached per (base_url, model) — the convention belongs to the
-  model, so one gateway serving both conventions keeps each model's
-  preference independent. Every response path teaches the model before the
-  downstream rename: the parsed non-streaming tier (OpenAIResponseParser),
-  the verbatim wire-reuse tier, and streaming chunks
-  (adapter._stream_transform_chunk). Never-seen models default to
-  ``reasoning_content`` (OpenAI's standard) until their first response.
-  See OpenAIRequestBuilder in serialization/openai/components/request_builder.py
-  and OpenAICompatibleBase in providers/openai_compatible/_base.py.
+Request side: protocol serializers normalize into ``ThinkingConfig``, provider
+serializers convert from it to their native format. Content side:
+``PROVIDER_REASONING_FORMAT`` names each provider's fixed-format reasoning
+fields, with ``ThinkingBlock`` as the universal internal representation.
+OpenAI-compatible providers detect ``reasoning_content`` vs ``reasoning`` at
+runtime and cache the choice per (base_url, model), defaulting to
+``reasoning_content`` until a response teaches the model (ADR-0013).
 """
 
 from typing import Any
@@ -40,7 +14,7 @@ from typing import Any
 from llm_proxy.models.types import ThinkingConfig
 
 #: Keys inside ``thinking`` dicts that map onto named ``ThinkingConfig`` fields;
-#: any remaining non-None keys (e.g. GLM's ``clear_thinking``) ride ``extra``.
+#: remaining non-None keys (e.g. GLM's ``clear_thinking``) ride ``extra``.
 _KNOWN_THINKING_KEYS: frozenset[str] = frozenset(
     {
         "type",
@@ -86,23 +60,12 @@ PROVIDER_REASONING_FORMAT: frozendict[str, frozendict[str, Any]] = frozendict(
 
 
 def normalize_thinking(data: dict[str, Any]) -> ThinkingConfig | None:
-    """Normalize protocol-specific thinking parameters into ThinkingConfig.
+    """Normalize protocol-specific thinking parameters into ``ThinkingConfig``.
 
-    Handles:
-    - Anthropic / Cohere / GLM ``thinking`` dict or boolean
-    - OpenAI ``reasoning_effort`` string
-    - OpenResponses / OpenRouter ``reasoning`` dict
-    - Anthropic ``output_config.effort``
-
-    When multiple fields are present, explicit ``thinking`` wins so a provider-
-    native disable switch (``thinking: {"type": "disabled"}``) or extension key
-    (e.g. GLM ``clear_thinking``) is never overwritten by a sibling effort key.
-
-    Args:
-        data: Raw request data dict that may contain thinking parameters.
-
-    Returns:
-        ThinkingConfig if any thinking parameter is found, else None.
+    Handles Anthropic/Cohere/GLM ``thinking``, OpenAI ``reasoning_effort``,
+    OpenResponses/OpenRouter ``reasoning``, and Anthropic ``output_config.effort``.
+    An explicit ``thinking`` wins over a sibling effort key, so a provider-native
+    disable switch or extension key is never overwritten (ADR-0063).
     """
     thinking = data.get("thinking")
     if thinking is True:
@@ -195,8 +158,8 @@ def normalize_thinking(data: dict[str, Any]) -> ThinkingConfig | None:
     if isinstance(output_config, dict):
         effort = output_config.get("effort")
         if effort is not None:
-            # Bare effort without a ``thinking`` block leaves ``type=None`` so
-            # Anthropic rebuilds do not invent a ``thinking`` key the client omitted.
+            # Bare effort leaves ``type=None`` so Anthropic rebuilds do not invent
+            # a ``thinking`` key the client omitted (ADR-0063).
             return ThinkingConfig(type=None, effort=str(effort).lower())
 
     return None
@@ -211,11 +174,11 @@ def thinking_config_from_reasoning_effort(effort: str) -> ThinkingConfig:
 
 
 def thinking_config_to_reasoning_effort(config: ThinkingConfig) -> str | None:
-    """Convert ThinkingConfig to OpenAI reasoning_effort string.
+    """Convert a ``ThinkingConfig`` to an OpenAI ``reasoning_effort`` string.
 
-    Returns explicit ``effort``, ``"none"`` for ``disabled``, or bucketed effort
-    only when ``budget_tokens`` is set. Bare ``type="enabled"`` returns ``None``
-    rather than synthesizing a default effort.
+    Explicit ``effort``, ``"none"`` for ``disabled``, or a bucketed effort only
+    when ``budget_tokens`` is set; bare ``enabled`` returns None rather than
+    synthesizing one (ADR-0063).
     """
     if config.effort is not None:
         return config.effort
@@ -231,18 +194,12 @@ def thinking_config_to_reasoning_effort(config: ThinkingConfig) -> str | None:
 
 
 def resolve_thinking(request: Any) -> ThinkingConfig | None:
-    """Resolve the canonical ThinkingConfig that provider builders should use.
+    """The canonical ``ThinkingConfig`` provider builders should use.
 
-    This is the **single source of truth** for thinking parameters across
-    all provider serializers.
-
-    Precedence (highest first):
-    1. ``request.params.thinking`` — populated by every protocol parser via
-       :func:`normalize_thinking`.
-    2. ``request.params.anthropic.output_config.effort`` — direct fallback for
-       synthetically-constructed ``InternalRequest`` objects.
-    3. ``request.params.openai.reasoning_effort`` — direct fallback for
-       synthetically-constructed ``InternalRequest`` objects.
+    Precedence: ``params.thinking`` (filled by every protocol parser via
+    :func:`normalize_thinking`), then ``params.anthropic.output_config.effort``,
+    then ``params.openai.reasoning_effort``. The last two are fallbacks for
+    synthetically-constructed ``InternalRequest`` objects.
     """
     params = request.params
     if params.thinking is not None:
@@ -257,12 +214,11 @@ def resolve_thinking(request: Any) -> ThinkingConfig | None:
 
 
 def convert_to_openai(config: ThinkingConfig | None) -> dict[str, Any] | None:
-    """Convert ThinkingConfig to OpenAI Chat Completions provider format.
+    """Convert ``ThinkingConfig`` to OpenAI Chat Completions request fields.
 
-    Emits ``{"reasoning_effort": ...}`` when an effort value is explicit or
-    derivable from ``disabled`` / ``budget_tokens`` (preserving ``config.extra``
-    inside ``thinking`` if both are present), or ``{"thinking": {...}}`` when
-    only non-adaptive thinking fields are present.
+    Emits ``{"reasoning_effort": ...}`` when an effort is explicit or derivable,
+    carrying ``config.extra`` inside ``thinking`` when both exist, else
+    ``{"thinking": {...}}`` for non-adaptive fields only (ADR-0063).
     """
     if config is None:
         return None
@@ -291,11 +247,10 @@ def convert_to_openai(config: ThinkingConfig | None) -> dict[str, Any] | None:
 
 
 def convert_to_anthropic(config: ThinkingConfig | None) -> dict[str, Any] | None:
-    """Convert ThinkingConfig to Anthropic Messages provider format.
+    """Convert ``ThinkingConfig`` to Anthropic Messages request fields.
 
-    Emits ``thinking`` when ``config.type`` is present (keeping ``budget_tokens``,
-    ``display``, and ``extra`` intact) and ``output_config.effort`` whenever
-    ``config.effort`` is set, without rewriting or stripping user values.
+    Emits ``thinking`` when ``config.type`` is set and ``output_config.effort``
+    whenever ``config.effort`` is set, without rewriting or stripping user values.
     """
     if config is None:
         return None
@@ -323,11 +278,10 @@ def _include_thoughts_from_display(display: str | None) -> bool:
 
 
 def convert_to_gemini(config: ThinkingConfig | None) -> dict[str, Any] | None:
-    """Convert ThinkingConfig to Gemini 3+ ``thinkingConfig`` format.
+    """Convert ``ThinkingConfig`` to Gemini 3+ ``thinkingConfig``.
 
-    Passes explicit effort levels verbatim in uppercase without model-name
-    filtering or level rewriting. Bare ``enabled``/``adaptive`` omits
-    ``thinkingLevel`` so the upstream model's default applies.
+    Effort levels pass through verbatim in uppercase; bare
+    ``enabled``/``adaptive`` omits ``thinkingLevel`` so the model's default applies.
     """
     if config is None:
         return None
@@ -357,10 +311,10 @@ def convert_to_gemini(config: ThinkingConfig | None) -> dict[str, Any] | None:
 
 
 def convert_to_gemini_interactions(config: ThinkingConfig | None) -> dict[str, Any] | None:
-    """Convert ThinkingConfig to Gemini Interactions ``generation_config`` format.
+    """Convert ``ThinkingConfig`` to Gemini Interactions ``generation_config``.
 
-    Emits lowercase ``thinking_level`` verbatim when effort or budget is set,
-    and ``thinking_summaries`` when ``config.display`` is present.
+    ``thinking_level`` mirrors effort or budget in lowercase, ``thinking_summaries``
+    mirrors ``display``.
     """
     if config is None:
         return None
@@ -393,7 +347,7 @@ def convert_to_gemini_interactions(config: ThinkingConfig | None) -> dict[str, A
 
 
 def convert_to_gemini_legacy(config: ThinkingConfig | None) -> dict[str, Any] | None:
-    """Convert ThinkingConfig to Gemini 2.5 ``thinkingBudget`` format."""
+    """Convert ``ThinkingConfig`` to Gemini 2.5 ``thinkingBudget``."""
     if config is None:
         return None
 
@@ -426,7 +380,7 @@ def convert_to_gemini_legacy(config: ThinkingConfig | None) -> dict[str, Any] | 
 
 
 def convert_to_ollama(config: ThinkingConfig | None) -> bool | str | None:
-    """Convert ThinkingConfig to Ollama provider ``think`` parameter."""
+    """Convert ``ThinkingConfig`` to the Ollama ``think`` parameter."""
     if config is None:
         return None
 
@@ -456,17 +410,10 @@ def convert_to_ollama(config: ThinkingConfig | None) -> bool | str | None:
 def extract_reasoning_from_message(
     message: dict[str, Any], provider: str
 ) -> tuple[str | None, str | None]:
-    """Extract reasoning/thinking content and signature from a provider response message.
+    """Extract reasoning text and signature from a provider response message.
 
-    For OpenAI-compatible providers (not in PROVIDER_REASONING_FORMAT), returns (None, None)
-    — use the adapter's runtime detection instead.
-
-    Args:
-        message: Provider response message dict.
-        provider: Provider name key in PROVIDER_REASONING_FORMAT.
-
-    Returns:
-        Tuple of (reasoning_text, signature). Both may be None if no reasoning found.
+    Providers outside ``PROVIDER_REASONING_FORMAT`` return ``(None, None)``;
+    their adapters use the runtime field detection instead.
     """
     fmt = PROVIDER_REASONING_FORMAT.get(provider)
     if fmt is None:

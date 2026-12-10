@@ -1,8 +1,4 @@
-"""Shared content block parsing utilities.
-
-Extracted as standalone functions so that both ProtocolSerializer and
-ProviderSerializer classes can use them without inheriting from a common base.
-"""
+"""Shared content-block parsing helpers used by protocol and provider serializers."""
 
 from typing import Any
 
@@ -20,25 +16,19 @@ from llm_proxy.models.content_blocks.anthropic_builtin import CacheControl
 from llm_proxy.models.types import AudioSource, ImageSource, VideoSource
 
 #: Placeholder text emitted for ``RedactedThinkingBlock`` summaries on the
-#: client wire. The opaque payload rides ``encrypted_content`` (written by the
-#: OpenResponses, OpenAI and Anthropic formatters/converter), while this marker
-#: is only a display placeholder the parse side recognizes to restore the block
-#: type on round-trip. Single source for every site that emits or recognizes it.
+#: client wire; the opaque payload rides ``encrypted_content`` and this marker
+#: is only a display placeholder the parse side recognizes on round-trip.
 REDACTED_THINKING_TEXT = "[redacted]"
 
 
 def parse_reasoning_content(msg: dict) -> ThinkingBlock | RedactedThinkingBlock | None:
     """Parse OpenAI-style reasoning_content into a ThinkingBlock.
 
-    Reasoning precedes the answer text, so callers insert the result at the
-    front of the block list. Returns None when the message carries no reasoning
-    at all. Accepts both OpenAI's ``reasoning_content`` and the
-    OpenRouter/NanoGPT ``reasoning`` spelling.
-
-    A segment with no text but a ``reasoning_signature`` or ``encrypted_content``
-    is kept: those are integrity payloads the upstream verifies on replay, so
-    dropping a "signature-only" thinking block breaks interleaved-thinking
-    continuations (the Anthropic formatter preserves the same shape).
+    Callers insert the result at the front of the block list (reasoning precedes
+    the answer text). Accepts OpenRouter/NanoGPT's ``reasoning`` spelling. A
+    segment with no text but a ``reasoning_signature`` or ``encrypted_content``
+    is kept: those are integrity payloads verified on replay, so dropping a
+    signature-only block breaks interleaved-thinking continuations.
     """
     reasoning_text = msg.get("reasoning_content")
     if not isinstance(reasoning_text, str) or not reasoning_text:
@@ -54,9 +44,8 @@ def parse_reasoning_content(msg: dict) -> ThinkingBlock | RedactedThinkingBlock 
     if not isinstance(signature, str):
         signature = None
     if msg.get("reasoning_is_redacted", False):
-        # The opaque payload rides ``encrypted_content`` (written by the
-        # streaming formatter); ``reasoning_content`` is only the
-        # "[redacted]" display placeholder, so prefer the real payload.
+        # The opaque payload rides ``encrypted_content``; ``reasoning_content`` is
+        # only the "[redacted]" display placeholder, so prefer the real payload.
         data = encrypted or reasoning_text
         return RedactedThinkingBlock(data=data) if data else None
     if not reasoning_text and not signature and not encrypted:
@@ -73,13 +62,11 @@ def parse_reasoning_segments(
 ) -> list[tuple[ThinkingBlock | RedactedThinkingBlock, int]]:
     """Parse reasoning segments plus their position relative to tool calls.
 
-    Returns ``(block, after_tool_calls)`` pairs in original order. The position
-    is the number of tool calls that preceded the segment in the assistant turn
-    (written by the OpenAI protocol formatter as ``after_tool_calls``); callers
-    use it to re-interleave reasoning and tool calls the way the model emitted
-    them instead of flattening every reasoning block to the front. The
-    single-segment fallback has no recorded position and reports ``0``, which
-    keeps the historical "reasoning precedes the answer" behavior.
+    Returns ``(block, after_tool_calls)`` pairs in original order, where the
+    position is the number of tool calls that preceded the segment (written by
+    the OpenAI protocol formatter as ``after_tool_calls``); callers re-interleave
+    reasoning and tool calls as the model emitted them. The single-segment
+    fallback has no recorded position and reports ``0``.
     """
     segments = msg.get("reasoning_segments")
     if isinstance(segments, list) and segments:
@@ -117,12 +104,9 @@ def parse_reasoning_segments(
 def parse_reasoning_blocks(msg: dict) -> list[ThinkingBlock | RedactedThinkingBlock]:
     """Parse every reasoning segment from an OpenAI-format assistant message.
 
-    Prefers the proxy's multi-segment carrier ``reasoning_segments`` — written
-    by the OpenAI protocol formatter when an assistant turn interleaved several
-    thinking / redacted segments, which the single ``reasoning_content`` field
-    cannot represent — and otherwise falls back to ``parse_reasoning_content``.
-    Returns blocks in their original order; callers that do not track tool-call
-    positions prepend them (reasoning precedes the answer text).
+    Prefers ``reasoning_segments`` (the multi-segment carrier the OpenAI
+    protocol formatter writes for interleaved thinking), falling back to
+    ``parse_reasoning_content``; blocks come back in original order.
     """
     return [block for block, _ in parse_reasoning_segments(msg)]
 
@@ -143,11 +127,10 @@ def parse_text_block(part: dict) -> TextBlock | None:
 def extract_prompt_cache_breakpoint(part: dict) -> dict[str, Any] | None:
     """Return an OpenAI explicit prompt-cache breakpoint from a content part.
 
-    Both Chat Completions and the Responses API spell the per-part boundary
-    ``prompt_cache_breakpoint`` (``{"mode": "explicit"}``); on Responses it
-    also appears on the content items inside a ``function_call_output``. Kept
-    verbatim (a copy of the raw dict) so an OpenAI target re-emits the client's
-    exact boundary, while non-OpenAI targets ignore it.
+    ``prompt_cache_breakpoint`` (``{"mode": "explicit"}``) is spelled the same
+    on Chat Completions and the Responses API (also on content items inside a
+    ``function_call_output``). Kept as a verbatim copy of the raw dict so an
+    OpenAI target re-emits the client's exact boundary.
     """
     raw = part.get("prompt_cache_breakpoint")
     return dict(raw) if isinstance(raw, dict) else None
@@ -158,16 +141,10 @@ def attach_prompt_cache_breakpoint(
 ) -> None:
     """Carry an explicit OpenAI prompt-cache breakpoint onto an emitted part.
 
-    ``prompt_cache_breakpoint`` (``{"mode": "explicit"}``) is OpenAI's
-    per-content-part cache boundary. It is stored on the unified block and
-    re-emitted verbatim here; without this the breakpoint would be lost between
-    parse and emit and the client's explicit cache boundary would never reach
-    the native upstream.
-
-    ``supported`` guards the emission: only the native OpenAI provider and
-    Responses targets accept the field, while other Chat Completions providers
-    would reject the unknown content-part key. Those keep the previous behavior
-    of dropping it.
+    The breakpoint is stored on the unified block and re-emitted verbatim so the
+    client's explicit cache boundary reaches the native upstream. ``supported``
+    guards emission: only native OpenAI and Responses targets accept the field;
+    other Chat Completions providers reject the unknown content-part key.
     """
     if not supported:
         return
@@ -179,7 +156,7 @@ def attach_prompt_cache_breakpoint(
 def _parse_text_block_cache_control(part: dict) -> CacheControl | None:
     """Extract cache control for a text content part.
 
-    Supports Anthropic-style ``cache_control`` and OpenAI Responses-style
+    Anthropic-style ``cache_control`` plus OpenAI Responses-style
     ``prompt_cache_breakpoint`` (treated as an ephemeral Anthropic breakpoint).
     """
     raw = part.get("cache_control")
@@ -198,9 +175,8 @@ def _parse_text_block_cache_control(part: dict) -> CacheControl | None:
 def unparseable_image_placeholder(part_type: str) -> TextBlock:
     """Text placeholder for an image part whose source cannot be parsed.
 
-    Chosen over silently dropping the part so the client's intent (an image was
-    sent, and of what kind) stays visible to the model downstream, matching the
-    no-silent-loss behavior applied to other unrepresentable content.
+    Chosen over dropping the part so the model still sees that an image of this
+    kind was sent, matching the no-silent-loss behavior for other content.
     """
     return TextBlock(text=f"[{part_type}: unparseable image source]")
 
@@ -208,13 +184,11 @@ def unparseable_image_placeholder(part_type: str) -> TextBlock:
 def extract_image_reference(part: dict) -> tuple[str, str | None]:
     """Extract ``(url, detail)`` from an OpenAI image content part.
 
-    Accepts the documented object shape
-    (``{"image_url": {"url": ..., "detail": ...}}``) and the bare-string
-    shape some OpenAI-compatible clients emit (``{"image_url": "https://..."}``).
-    Chat Completions carries ``detail`` inside the object; the Responses API
-    carries it at the part level, so both locations are checked. A missing or
-    non-string ``image_url`` yields an empty URL, which callers treat as
-    unparseable.
+    Accepts the documented object shape and the bare-string shape some
+    OpenAI-compatible clients emit. ``detail`` lives inside the object on Chat
+    Completions but at the part level on Responses, so both locations are
+    checked. An unparseable ``image_url`` yields an empty URL, which callers
+    treat as unparseable.
     """
     raw = part.get("image_url")
     if isinstance(raw, dict):
@@ -298,9 +272,8 @@ def parse_file_block_openai(part: dict) -> FileBlock | None:
     if part.get("type") != "file":
         return None
     file_info = part.get("file") or {}
-    # Accept both the OpenAI nested shape ({"file": {...}}) and the
-    # DeepSeek top-level shape ({"file_id": ..., "file_data": ...});
-    # the nested shape wins when both are present.
+    # Accept both the OpenAI nested shape ({"file": {...}}) and the DeepSeek
+    # top-level shape ({"file_id": ..., "file_data": ...}); nested wins.
     return FileBlock(
         file_data=file_info.get("file_data") or part.get("file_data"),
         file_id=file_info.get("file_id") or part.get("file_id"),
@@ -320,7 +293,6 @@ def parse_file_block_anthropic(part: dict) -> FileBlock | None:
 
 
 def parse_video_block_openai(part: dict) -> VideoBlock | None:
-    """Parse an OpenAI-format video_url content part into a VideoBlock."""
     if part.get("type") != "video_url":
         return None
     video_url = part.get("video_url") or {}
@@ -342,14 +314,10 @@ def parse_video_block_anthropic(part: dict) -> VideoBlock | None:
     """Parse an Anthropic-format ``video`` content block into a VideoBlock.
 
     Anthropic's own API has no video block; MiniMax's Anthropic-compatible
-    Messages endpoint does (``{"type": "video", "source": {...}}``). Parsing it
-    into the shared VideoBlock keeps the video instead of degrading it to a
-    text placeholder when the request is translated to a chat wire
-    (``video_url``).
-
-    The source-level knobs MiniMax declares (``fps``, ``max_long_side_pixel``)
-    ride along in ``VideoBlock.extra`` so the Anthropic formatter can replay
-    them verbatim.
+    Messages endpoint does. Parsing to the shared VideoBlock keeps the video
+    instead of degrading to a text placeholder when translated to a chat wire.
+    MiniMax's source-level knobs (``fps``, ``max_long_side_pixel``) ride in
+    ``VideoBlock.extra`` for the Anthropic formatter to replay verbatim.
     """
     if part.get("type") != "video":
         return None

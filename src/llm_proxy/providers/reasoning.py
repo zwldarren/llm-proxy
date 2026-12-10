@@ -1,13 +1,8 @@
-"""Reasoning field normalization utilities for providers.
+"""Reasoning field normalization for providers.
 
-This module provides shared utilities for normalizing reasoning fields
-across different provider adapters. Some providers use 'reasoning' while
-others use 'reasoning_content' - these utilities handle the conversion.
-
-IMPORTANT: All functions in this module mutate their input dictionaries
-in-place AND return the mutated dict. This design enables method chaining
-while avoiding unnecessary deep copies. The return value is the same
-object that was passed in.
+Some providers emit ``reasoning``, others ``reasoning_content``. Every function
+here mutates its input dict in place and returns that same object, so callers
+can chain.
 """
 
 from typing import Any
@@ -18,19 +13,15 @@ from llm_proxy.core.thinking import resolve_thinking
 # DeepSeek's thinking-mode API returns HTTP 400 when a request that carries a
 # tool-call assistant message without ``reasoning_content`` is sent (the field
 # must be echoed back in all subsequent turns). Kimi K2.5 enforces the same
-# rule. Markers are matched case-insensitively against the model name.
+# rule. Matched case-insensitively against the model name.
 REASONING_ECHO_MODEL_MARKERS: tuple[str, ...] = ("deepseek", "kimi")
 
 
-# Fallback placeholder when a tool-call turn genuinely produced no reasoning.
 def _placeholder_for_tool_calls(tool_calls: list[dict[str, Any]] | None) -> str:
-    """Build a minimal, factual placeholder reasoning string.
+    """Build a placeholder that only states a tool call happened.
 
     DeepSeek requires a non-empty ``reasoning_content`` on tool-call assistant
-    messages, but a fabricated chain-of-thought degrades the model. The chosen
-    text only states the fact that a tool call happened (mirroring the
-    conversation transcript), so the model's subsequent reasoning is not
-    derailed by invented content.
+    messages, but a fabricated chain-of-thought degrades the model.
     """
     for tc in tool_calls or []:
         if not isinstance(tc, dict):
@@ -43,13 +34,11 @@ def _placeholder_for_tool_calls(tool_calls: list[dict[str, Any]] | None) -> str:
 
 
 def is_thinking_explicitly_disabled(request: Any) -> bool:
-    """Return True when the request explicitly disables thinking mode.
+    """Whether the request explicitly disables thinking mode.
 
-    Thinking mode defaults to enabled for thinking-capable models, so only an
-    explicit ``thinking.type == "disabled"`` or ``reasoning_effort: none``
-    (which normalizes to ``ThinkingConfig(type="disabled")``) counts as
-    disabled. When disabled, DeepSeek performs no reasoning-content validation,
-    so no echo placeholder is needed.
+    Thinking defaults to on for capable models, so only an explicit
+    ``thinking.type == "disabled"`` or ``reasoning_effort: none`` counts. No
+    reasoning-content validation runs when disabled.
     """
     config = resolve_thinking(request)
     if config is None:
@@ -63,25 +52,10 @@ def ensure_reasoning_echo(body: dict[str, Any], field: str, request: Any) -> dic
     """Guarantee every tool-call assistant message carries ``field``.
 
     The conversation serializer already restores real reasoning from the
-    call_id reasoning cache (see ``_restore_reasoning_from_cache``) and from
-    ``ThinkingBlock`` history, so this only fills the gap for turns that
-    genuinely produced no reasoning (e.g. served by another provider, or a
-    cache miss after restart). It injects a minimal factual placeholder so
-    DeepSeek-style thinking-mode validation never sees a tool-call assistant
-    message without the reasoning field.
-
-    Skipped entirely when thinking mode is explicitly disabled: no validation
-    runs in that case, and an injected placeholder would only pollute context.
-
-    Args:
-        body: The fully built OpenAI-format request body (mutated in place).
-        field: The provider's reasoning field name (``reasoning_content`` or
-            ``reasoning``) after normalization.
-        request: The internal request, used to resolve thinking mode.
-
-    Returns:
-        The same body with the reasoning field guaranteed on tool-call
-        assistant messages.
+    call_id cache and ``ThinkingBlock`` history, so this only fills turns that
+    produced none (served elsewhere, or a cache miss after restart). Skipped
+    when thinking is explicitly disabled, where no validation runs and a
+    placeholder would only pollute context.
     """
     if is_thinking_explicitly_disabled(request):
         return body
@@ -102,9 +76,7 @@ def ensure_reasoning_echo(body: dict[str, Any], field: str, request: Any) -> dic
 def detect_reasoning_field_in_message(message: dict[str, Any]) -> str | None:
     """Detect the provider's reasoning field name from a response message.
 
-    Returns ``"reasoning_content"``, ``"reasoning"``, or None when the
-    message carries no reasoning field. ``reasoning_content`` wins when
-    both fields are present.
+    ``reasoning_content`` wins when both fields are present; None means neither.
     """
     has_reasoning_content = (
         "reasoning_content" in message and message["reasoning_content"] is not None
@@ -123,8 +95,7 @@ def _detect_reasoning_field_in_first_choice(
     """Detect the reasoning field name from the first choice's container.
 
     ``container_key`` selects ``message`` (non-streaming bodies) or ``delta``
-    (streaming chunks); the field name is read from whichever container the
-    provider populated.
+    (streaming chunks).
     """
     choices = payload.get("choices", [])
     if not isinstance(choices, list) or not choices:
@@ -139,41 +110,28 @@ def _detect_reasoning_field_in_first_choice(
 
 
 def detect_reasoning_field_in_response_body(body: dict[str, Any]) -> str | None:
-    """Detect the provider's reasoning field name from a non-streaming response body.
+    """Detect the reasoning field name from a non-streaming response body.
 
-    Reads the first choice's message — the same message the
-    ``OpenAIResponseParser`` inspects to seed the preference cache on the
-    fully parsed tier.
+    Reads the first choice's message, the same message ``OpenAIResponseParser``
+    inspects to seed the preference cache on the fully parsed tier.
     """
     return _detect_reasoning_field_in_first_choice(body, "message")
 
 
 def detect_reasoning_field_in_stream_chunk(chunk: dict[str, Any]) -> str | None:
-    """Detect the provider's reasoning field name from a streaming chunk.
+    """Detect the reasoning field name from a streaming chunk.
 
-    Inspects the first choice's delta while the provider's original field
-    naming is still visible — i.e. before
-    :func:`normalize_reasoning_in_stream_chunk` renames the field for the
-    client. Mirrors :func:`detect_reasoning_field_in_response_body` for
-    the non-streaming tier.
+    Reads the first choice's delta before
+    :func:`normalize_reasoning_in_stream_chunk` renames the field.
     """
     return _detect_reasoning_field_in_first_choice(chunk, "delta")
 
 
 def normalize_reasoning_in_response_body(body: dict[str, Any]) -> dict[str, Any]:
-    """Normalize reasoning fields in a non-streaming response body.
+    """Rename ``reasoning`` to ``reasoning_content`` in every choice's message.
 
-    Converts 'reasoning' to 'reasoning_content' in every choice's message,
-    mirroring :func:`normalize_reasoning_in_stream_chunk` so the wire-reuse
-    (verbatim) response tier emits the same field names as both the streaming
-    and the fully parsed paths. Preserves existing 'reasoning_content' if
-    present.
-
-    Args:
-        body: Response body from provider API. Modified in-place.
-
-    Returns:
-        The same body object with normalized reasoning fields (mutated in-place).
+    Mirrors :func:`normalize_reasoning_in_stream_chunk` so the verbatim
+    response tier emits the same field names as the parsed paths.
     """
     choices = body.get("choices", [])
     if not isinstance(choices, list):
@@ -192,20 +150,9 @@ def normalize_reasoning_in_response_body(body: dict[str, Any]) -> dict[str, Any]
 
 
 def normalize_reasoning_in_stream_chunk(chunk: dict[str, Any]) -> dict[str, Any]:
-    """Normalize reasoning fields in streaming chunks.
+    """Rename ``reasoning`` to ``reasoning_content`` in the first choice's delta.
 
-    Converts 'reasoning' to 'reasoning_content' in streaming delta chunks.
-    Preserves existing 'reasoning_content' if present.
-
-    Note:
-        This function processes only the first choice in the chunk, as streaming
-        responses typically deliver one choice at a time.
-
-    Args:
-        chunk: Streaming chunk from provider API. Modified in-place.
-
-    Returns:
-        The same chunk object with normalized reasoning field (mutated in-place).
+    Only the first choice is inspected: streaming chunks carry one choice.
     """
     choices = chunk.get("choices", [])
     if not choices:

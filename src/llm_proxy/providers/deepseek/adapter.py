@@ -1,23 +1,13 @@
 """DeepSeek provider adapter — Chat Completions base + native Anthropic/Responses passthrough.
 
-DeepSeek serves three wire protocols natively:
-
-- Chat Completions: ``{base_url}/chat/completions`` (the translated default)
-- Anthropic Messages: ``{root}/anthropic/v1/messages``
-- OpenAI Responses: ``{root}/responses`` (stateless: no ``previous_response_id``,
-  ``store`` is always false; the stream ends with ``response.completed`` /
-  ``response.incomplete`` / ``response.failed`` — no ``[DONE]``)
-
-When the client protocol is Anthropic or OpenResponses, the raw request body and
-the SSE stream are forwarded verbatim to the matching native endpoint instead of
-round-tripping through the canonical chat format (see llm_proxy.core.conversion,
-ADR-0002). The Chat Completions client protocol never takes the native tier
-(native_protocols covers only Anthropic/OpenResponses), so the
-reasoning-echo guarantee keeps applying.
-
-The passthrough machinery lives in ``NativePassthroughChatBase`` (this adapter's
-base); this module only declares the native endpoints as data and the site-root
-derivation they hang off.
+DeepSeek serves three wire protocols natively: Chat Completions at
+``{base_url}/chat/completions``, Anthropic Messages at
+``{root}/anthropic/v1/messages``, and stateless OpenAI Responses at
+``{root}/responses`` (no ``previous_response_id``, ``store`` always false, no
+``[DONE]``: the stream ends with ``response.completed`` / ``.incomplete`` /
+``.failed``). Anthropic and OpenResponses clients forward verbatim (ADR-0002);
+Chat Completions never takes that tier, so the reasoning-echo guarantee keeps
+applying. The machinery is in ``NativePassthroughChatBase``.
 """
 
 from llm_proxy.core.adapter import register_adapter
@@ -37,46 +27,30 @@ class DeepSeekAdapter(NativePassthroughChatBase):
 
     DEFAULT_BASE_URL = "https://api.deepseek.com/v1"
 
-    #: Protocols DeepSeek speaks natively alongside Chat Completions. The
-    #: ``openai`` (Chat Completions) protocol is deliberately absent: it already
-    #: rides the wire-reuse tier, and keeping it off the
+    #: Protocols DeepSeek speaks natively alongside Chat Completions. ``openai`` is
+    #: deliberately absent: it already rides the wire-reuse tier, and staying off the
     #: verbatim path preserves the reasoning-echo guarantee (see
     #: ``_requires_reasoning_echo``).
     native_protocols = frozenset({"anthropic", "openresponses"})
 
-    #: Native endpoints live at the site root — the ``/v1`` chat base URL is
-    #: the compatibility alias that ``_native_root_base_url`` strips.
+    #: Native endpoints live at the site root; ``_native_root_base_url`` strips the
+    #: ``/v1`` compatibility alias off the chat base URL.
     ANTHROPIC_MESSAGES_PATH = "/anthropic/v1/messages"
     RESPONSES_PATH = "/responses"
 
-    # ------------------------------------------------------------------
-    # Endpoint routing
-    # ------------------------------------------------------------------
-
     def _native_root_base_url(self) -> str:
-        """Site root hosting the Anthropic/Responses endpoints.
-
-        The configured base_url typically carries the ``/v1`` compatibility
-        alias (``https://api.deepseek.com/v1``); the native endpoints live at
-        the root, so the alias is stripped.
-        """
+        """Site root hosting the native endpoints, with the ``/v1`` alias stripped."""
         base = self._base_url or self.DEFAULT_BASE_URL
         if base.endswith("/v1"):
             base = base[: -len("/v1")]
         return base
 
-    # ------------------------------------------------------------------
-    # Chat Completions path
-    # ------------------------------------------------------------------
-
     def _requires_reasoning_echo(self, request: InternalRequest) -> bool:
-        """The DeepSeek platform always enforces thinking-mode reasoning echo.
+        """DeepSeek always enforces thinking-mode reasoning echo.
 
-        Every model served through the DeepSeek adapter lives on
-        ``api.deepseek.com``, where thinking-mode validation rejects tool-call
-        assistant messages without ``reasoning_content`` (HTTP 400). The base
-        implementation matches model-name markers; the dedicated adapter opts
-        in unconditionally (thinking-mode and tool gates still apply).
+        Every model served here lives on ``api.deepseek.com``, where thinking-mode
+        validation rejects tool-call assistant messages without ``reasoning_content``
+        (HTTP 400); the base class instead matches model-name markers.
         """
         return True
 

@@ -38,65 +38,29 @@ class BaseAdapter(ABC):
 
     _provider_name: str | None = None
 
-    #: Protocols whose wire format this provider speaks natively. When the
-    #: client protocol matches, requests/responses may be forwarded verbatim
-    #: (native passthrough; see llm_proxy.core.conversion). Empty = never.
-    #:
-    #: Checklist before declaring a protocol native here — the verbatim tier
-    #: bypasses every transformation that lives on the canonical
-    #: parse/rebuild path, so confirm the provider does not rely on any of:
-    #:   * reasoning-content echo repairs (e.g. ``_requires_reasoning_echo``;
-    #:     this is why DeepSeek keeps ``openai`` off this set),
-    #:   * developer→system role normalization (post-parse mutation, defeated
-    #:     by raw reuse),
-    #:   * content-block degradation / validation (``supported_content_blocks``
-    #:     and ``unsupported_block_policy`` never run),
-    #:   * ``unknown_fields_policy`` enforcement (the raw body is not filtered),
-    #:   * parameter overrides applied after parse (they re-parse the raw
-    #:     body, so they DO reach passthrough — but anything applied only to
-    #:     the parsed request does not).
-    #: Also keep this set disjoint from the provider serializer's
-    #: ``compatible_protocols`` (wire-reuse tier); tests/core/test_conversion_tiers.py
-    #: enforces both properties.
-    #:
-    #: This list covers *repairs* the canonical path performs. It deliberately
-    #: omits fields the proxy FORCES on the outbound body (e.g.
-    #: ``stream_options.include_usage``): a forced field is tier-independent and
-    #: must be enforced on a path that every tier converges on, so it is not a
-    #: bypass-list entry in the first place. Putting one in a single tier's
-    #: builder is the bug ADR-0017 records, and
-    #: ``TestTierFieldParity`` fails if the tiers' field sets diverge.
+    #: Protocols whose wire format this provider speaks natively. A client
+    #: protocol in this set may be forwarded verbatim, which bypasses every
+    #: transformation on the canonical path: reasoning-echo repairs, role
+    #: normalization, block validation, and unknown-field filtering. Keep it
+    #: disjoint from the serializer's ``compatible_protocols`` (wire reuse);
+    #: tests/core/test_conversion_tiers.py enforces the tier invariants.
+    #: Fields the proxy forces on the outbound body (``stream_options.include_usage``)
+    #: are tier-independent and belong where every tier converges, not here;
+    #: ADR-0017 records the single-tier bug, ``TestTierFieldParity`` enforces parity.
     native_protocols: ClassVar[frozenset[str]] = frozenset()
 
-    #: Whether the upstream accepts the unified ``reasoning`` object
-    #: (``effort`` plus the Responses-only ``mode``/``context``/``summary``)
-    #: on its Chat Completions wire. Read by ``BaseHttpProvider._build_chat_context``
-    #: into ``BuildContext.reasoning_object``; adapters for multi-provider
-    #: routers (OpenRouter) declare True.
+    #: Whether the upstream accepts the unified ``reasoning`` object on its
+    #: Chat Completions wire (read into ``BuildContext.reasoning_object``).
     REASONING_OBJECT: ClassVar[bool] = False
 
     def __init__(self, **kwargs: Any) -> None:
-        """Initialize the adapter.
-
-        Args:
-            **kwargs: Subclass-specific configuration parameters.
-        """
         super().__init__()
 
     async def close(self) -> None:  # noqa: B027
-        """Clean up resources held by this adapter.
-
-        Default implementation is a no-op. Subclasses that create
-        their own HTTP clients should override this to close them.
-        """
+        """Release adapter resources. Default: no-op."""
 
     def set_retry_recorder(self, recorder: Any) -> None:  # noqa: B027
-        """Attach a same-provider retry-attempt recorder.
-
-        Adapters that own a ``RetryPolicy`` override this to forward the
-        recorder so retries are surfaced to the request pipeline. The default
-        implementation is a no-op so non-HTTP adapters are unaffected.
-        """
+        """Attach a same-provider retry-attempt recorder. Default: no-op."""
 
     async def __aenter__(self):
         return self
@@ -132,48 +96,32 @@ class BaseAdapter(ABC):
         cancel_token=None,
         **kwargs: Any,
     ) -> AsyncIterator[str | dict[str, Any]]:
-        """Process a streaming chat completion request and return chunks.
-
-        Yields either:
-        - dict: Parsed chunk for single-serialization path in protocol layer
-        - str: Special markers like "[DONE]" for stream termination
-        """
+        """Yield raw chunks (dict, or a marker such as ``[DONE]``) for the request."""
 
     def supports_native_request(
         self, protocol_name: str | None, request: InternalRequest | None = None
     ) -> bool:
         """Whether a request can be forwarded verbatim to the upstream API.
 
-        Data-driven: True when the client protocol is in ``native_protocols``
-        and the request-scoped veto ``allows_native_request`` does not fire.
-        See llm_proxy.core.conversion for the full decision.
+        Data-driven: the protocol must be in ``native_protocols`` and the
+        request-scoped veto must not fire. See ``core.conversion``.
         """
         if protocol_name is None or protocol_name not in self.native_protocols:
             return False
         return request is None or self.allows_native_request(request)
 
     def allows_native_request(self, request: InternalRequest) -> bool:
-        """Request-scoped veto for native request passthrough. Default: allow.
+        """Request-scoped veto for native passthrough. Default: allow.
 
-        Vetoes conversations materialized from the proxy's own response store
-        (``previous_response_id`` pointing at a proxy-stored response, or
-        ``item_reference`` items that reference it): the upstream has no
-        knowledge of those proxy-local ids, so the body must be rebuilt, not
-        forwarded verbatim.
+        Proxy-local ``previous_response_id`` ids force a rebuilt body.
         """
         return not request.previous_response_materialized
 
     def native_body_hook(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Family-specific repairs applied to the native passthrough body.
+        """Family-specific repairs on the native passthrough body copy.
 
-        Called once by ``core.conversion.prepare_native_body`` after the
-        shared preparation (copy, None-strip, model substitution, stream
-        flag). Default: no repairs. Adapters with native protocols override
-        this to contribute family knowledge — Anthropic-shaped bodies get
-        structural message repairs, Responses-shaped bodies get input-item id
-        stripping. The body is already a fresh copy, but nested structures
-        (e.g. the messages list) are still shared with the stashed raw body:
-        deep-copy before mutating them.
+        Called after the shared preparation. Nested structures are still shared
+        with the stash: deep-copy before mutating them. Default: no repairs.
         """
         return body
 
@@ -186,65 +134,38 @@ class BaseAdapter(ABC):
     ) -> None:
         """Learn the upstream's assistant reasoning field from a response.
 
-        The response-side sibling of ``native_body_hook``: called by
-        ``core.conversion.NativePassthroughHandler`` while a native response
-        still shows the provider's original field name, before the
-        ``reasoning`` -> ``reasoning_content`` rename for the client. The
-        learned field lets ``normalize_reasoning_for_request`` write the
-        client's echo back in the provider's own spelling next turn.
-
-        Default: no recording. OpenAI-compatible adapters cache the
-        ``(base_url, model)`` preference on their request builder.
+        Called before the ``reasoning`` -> ``reasoning_content`` rename, so the
+        next request can echo the client's reasoning back in the provider's
+        spelling. Default: no recording.
         """
         return
 
     def pop_stream_response_headers(self) -> dict[str, str]:
         """Take the upstream headers captured when the last stream started.
 
-        The streaming counterpart of the response-side hooks: adapters that
-        stash informational upstream headers (``x-request-id``,
-        ``ratelimit-*``, provider version stamps) when the upstream stream
-        opens expose them here so the API layer can forward them on the
-        client's own ``StreamingResponse``. Draining, not reading: the
-        headers belong to exactly one response, so a later request that
-        stashes nothing must not inherit them.
-
-        Default: no headers to forward.
+        Draining, not reading: the headers belong to one response, so a later
+        request that stashes nothing must not inherit them. Default: none.
         """
         return {}
 
     def supports_native_streaming(self, protocol_name: str) -> bool:
-        """Return True if this adapter can yield protocol-native SSE directly.
-
-        When True, StreamingProcessor skips the canonical dict → transformer
-        round-trip and forwards native SSE lines directly to the client.
-        """
+        """Whether the adapter can yield protocol-native SSE directly."""
         return protocol_name in self.native_protocols
 
     async def resolve_provider_wire(self, request: InternalRequest) -> None:
         """Resolve the provider-wire facts the conversion plan reads later.
 
-        Called once per attempt by ``ProviderWireStage``, after provider
-        selection and **before** any conversion-tier decision. Adapters whose
-        upstream serves several wire dialects per model (a gateway) settle the
-        model's dialect here from authoritative data and record it on the
-        request (``InternalRequest.provider_dialect``), so the synchronous plan
-        and the asynchronous body builder cannot disagree about the wire — and
-        neither has to guess when the data is missing.
-
-        Default: nothing to resolve. Adapters with a fixed wire leave
-        ``provider_dialect`` unset.
+        Called once per attempt before any tier decision. Adapters whose model
+        has several wire dialects settle it here and record
+        ``InternalRequest.provider_dialect``. Default: nothing to resolve.
         """
         return
 
     def native_streaming_veto(self, request: InternalRequest) -> bool:
-        """Request-scoped veto for the native streaming tier (default: none).
+        """Request-scoped veto for the native streaming tier. Default: none.
 
-        Consulted by ``plan_conversion`` after ``supports_native_streaming``
-        accepts the protocol, so adapters can keep specific requests on the
-        converted path — e.g. OpenAICompatibleBase vetoes reasoning-echo
-        models because the transformer's accumulation feeds the reasoning
-        cache that the next turn's request body is built from.
+        Lets an adapter keep specific requests on the converted path, e.g. when
+        the transformer's accumulation feeds the reasoning cache.
         """
         return False
 
@@ -254,12 +175,7 @@ class BaseAdapter(ABC):
         cancel_token=None,
         **kwargs: Any,
     ) -> AsyncIterator[str]:
-        """Stream chat completion yielding protocol-native SSE lines.
-
-        Only called when supports_native_streaming() returns True for the
-        current protocol. Adapters override this to skip the canonical
-        OpenAI dict intermediate format.
-        """
+        """Stream protocol-native SSE lines (only on the native tier)."""
         raise NotImplementedError(f"{self.provider_name} does not support native streaming")
 
     async def embeddings(
@@ -295,17 +211,7 @@ class BaseAdapter(ABC):
         raise NotImplementedError(f"{self.provider_name} does not support Decisions requests.")
 
     def from_image_provider_format(self, response: dict[str, Any]) -> InternalImageResponse:
-        """Convert image generation response from provider's native format to unified format.
-
-        Default implementation for OpenAI-compatible image generation responses.
-        Providers with different formats should override this method.
-
-        Args:
-            response: The raw image generation response from the provider
-
-        Returns:
-            A InternalImageResponse instance
-        """
+        """Convert an OpenAI-compatible image response to the internal shape."""
         from llm_proxy.models.image import ImageData
         from llm_proxy.models.types import Usage
 
@@ -360,10 +266,7 @@ class BaseAdapter(ABC):
         )
 
     def from_image_edit_provider_format(self, response: dict[str, Any]) -> InternalImageResponse:
-        """Convert image edit response from provider's native format to unified format.
-
-        Shares the same response format as image generation.
-        """
+        """Convert an image edit response; shares the generation format."""
         return self.from_image_provider_format(response)
 
     async def image_generation(
@@ -379,10 +282,7 @@ class BaseAdapter(ABC):
         request: InternalImageRequest,
         **kwargs: Any,
     ) -> AsyncIterator[str]:
-        """Stream image generation from a text prompt.
-
-        Yields SSE event strings (e.g., 'data: {...}\\n\\n').
-        """
+        """Stream image generation events as SSE strings."""
         raise NotImplementedError(
             f"{self.provider_name} does not support streaming image generation."
         )
@@ -392,10 +292,7 @@ class BaseAdapter(ABC):
         request: InternalImageEditRequest,
         **kwargs: Any,
     ) -> AsyncIterator[str]:
-        """Stream image edit progress events from a prompt and reference images.
-
-        Yields SSE event strings (e.g., 'data: {...}\\n\\n').
-        """
+        """Stream image edit events as SSE strings."""
         raise NotImplementedError(f"{self.provider_name} does not support streaming image editing.")
 
     async def image_edit(
@@ -430,11 +327,9 @@ class BaseAdapter(ABC):
     def speech_stream_media_type(self, request: InternalSpeechRequest) -> str | None:
         """Media type of the bytes produced by :meth:`stream_speech`.
 
-        Providers whose output format differs from the requested
-        ``response_format`` (e.g. Gemini TTS always outputs PCM, wrapped as
-        WAV) override this so the HTTP response advertises an honest
-        Content-Type. Returning None falls back to deriving the media type
-        from ``request.response_format``.
+        Override when the output format differs from ``response_format`` (e.g.
+        Gemini TTS always emits PCM wrapped as WAV). ``None`` derives it from
+        the request.
         """
         return None
 
@@ -471,11 +366,7 @@ _ADAPTER_REGISTRY = ThreadSafeRegistry[type[BaseAdapter]]()
 
 @dataclass
 class AdapterConfig:
-    """Configuration for creating an adapter instance.
-
-    This dataclass consolidates all adapter configuration parameters,
-    making the factory function cleaner and more maintainable.
-    """
+    """Configuration for creating an adapter instance."""
 
     provider_name: str | None = None
     api_key: str | None = None
@@ -489,15 +380,12 @@ class AdapterConfig:
     disable_http2: bool = True
     max_connections: int = 200
     max_keepalive: int = 200
-    # Additional provider-specific config stored here
+    # Unknown keyword arguments land here.
     extra: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_kwargs(cls, **kwargs: Any) -> AdapterConfig:
-        """Create AdapterConfig from keyword arguments.
-
-        Extracts known parameters and stores the rest in 'extra'.
-        """
+        """Split keyword arguments into known fields and ``extra``."""
         known_params = {
             "provider_name",
             "api_key",
@@ -539,20 +427,10 @@ def register_adapter(
 
 
 def get_adapter(provider: str, **kwargs: Any) -> BaseAdapter:
-    """Get or create an adapter for the specified provider.
+    """Create an adapter for a provider from the registry.
 
-    Resolves the provider against the adapter registry.
-
-    Args:
-        provider: The provider name (e.g., "openai", "anthropic", "ollama")
-        **kwargs: Additional configuration parameters
-
-    Returns:
-        A configured adapter instance
-
-    Raises:
-        ValueError: If provider is None or empty string
-        AdapterNotFoundError: If no adapter is available for the provider
+    Raises ``ValidationError`` for an empty name and ``AdapterNotFoundError``
+    when no adapter is registered.
     """
     if not provider or not provider.strip():
         raise ValidationError(
@@ -585,12 +463,10 @@ def get_adapter(provider: str, **kwargs: Any) -> BaseAdapter:
 
 @dataclass
 class ProviderTypeInfo:
-    """Branding metadata for a registered provider type (adapter).
+    """Branding metadata for a provider type, rendered by the admin UI.
 
-    Consumed by the admin UI provider catalog (``GET /api/config/provider-types``)
-    so the frontend can render provider types without a per-provider static
-    list. Adapters declare the values as classvars; adapters without metadata
-    fall back to the type name and no icon.
+    Adapters declare it as classvars; unannotated ones fall back to the type
+    name and no icon.
     """
 
     type: str
@@ -606,14 +482,7 @@ def list_providers() -> list[str]:
 
 
 def list_provider_types() -> list[ProviderTypeInfo]:
-    """Return all registered provider types with their branding metadata.
-
-    Metadata is read from optional classvars on the adapter class
-    (``DISPLAY_NAME_EN``, ``DISPLAY_NAME_ZH``, ``LOBE_ICON_ID``,
-    ``LOBE_ICON_VARIANT``). Missing names fall back to the type name and
-    missing icons to None, so unannotated adapters degrade gracefully.
-    Results are sorted by display name for a stable UI list.
-    """
+    """Return registered provider types with branding metadata, sorted for the UI."""
     types: list[ProviderTypeInfo] = []
     for name, cls in _ADAPTER_REGISTRY.get_all().items():
         icon_id = getattr(cls, "LOBE_ICON_ID", None) or None
@@ -623,9 +492,8 @@ def list_provider_types() -> list[ProviderTypeInfo]:
                 name_en=getattr(cls, "DISPLAY_NAME_EN", "") or name,
                 name_zh=getattr(cls, "DISPLAY_NAME_ZH", "") or name,
                 icon_id=icon_id,
-                # Variant is only meaningful alongside an icon; inherit
-                # pitfalls (e.g. a family base declaring a mono icon while a
-                # subclass has none) are normalized to the default.
+                # Variant only matters with an icon; inherited icons without one
+                # fall back to the default.
                 icon_variant=(getattr(cls, "LOBE_ICON_VARIANT", "") or "color")
                 if icon_id
                 else "color",

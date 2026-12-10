@@ -1,20 +1,10 @@
-"""Keyword-Free Classifier v7.
+"""Keyword-free classifier.
 
-Architecture:
-  Level 0: Structural trivial detection (token count, no keyword lists)
-  Level 1: Model prediction on structural + Unicode + n-gram features
-           N-grams learn keyword-equivalent patterns from training data
-  Level 2: Structural-only fallback (when model is unavailable)
-
-Feature groups (no keyword lists anywhere):
-  - 12 structural scores (enumeration, sentences, code symbols, math, ...)
-  - 15 Unicode block proportions (latin, cjk, hangul, arabic, ...)
-  - ~8 context features (tools_present, conversation_depth, ...)
-  - 4096 n-gram features (char 3-5 grams, learned from data)
-
-All semantic signals come from n-grams trained on data, not hardcoded
-keyword lists.  The model discovers which character patterns predict
-difficulty — no manual vocabulary maintenance needed.
+Level 0: structural trivial detection; Level 1: model prediction on
+structural + Unicode + n-gram features (n-grams learn keyword-equivalent
+patterns from training data); Level 2: structural-only fallback when the
+model is unavailable. All semantic signals come from n-grams, not keyword
+lists.
 """
 
 import math
@@ -38,27 +28,26 @@ from llm_proxy.routing.types import (
 _model: ScriptAgnosticClassifier | None = None
 _model_load_attempted = False
 
-# ─── Bounded feature extraction ───
-# Feature extraction is O(text length) in pure Python: char n-grams (~14 ms per
-# 10k chars), Unicode block proportions and the structural scores all scan the
-# text character by character, synchronously on the event loop. Beyond a few
-# thousand characters the extra text buys the classifier almost nothing — the
-# n-grams are a vocabulary proxy, not a content index, and every length-driven
-# score is saturated long before the budget (``normalized_length`` tops out at
-# 2000 tokens ≈ 8000 alphabetic chars). So the feature extractors see a
-# head+tail excerpt; the length-sensitive logic around them (trivial detection,
-# token estimate, the soften guards in :func:`classify`) keeps the full text.
-# The budget mirrors the routing judge's excerpt philosophy (``ask_chars``).
+# Feature extraction is O(text length) in pure Python (char n-grams, Unicode
+# block proportions and structural scores all scan character by character,
+# synchronously on the event loop). Beyond a few thousand characters extra text
+# buys almost nothing: n-grams are a vocabulary proxy, not a content index, and
+# every length-driven score saturates long before the budget
+# (``normalized_length`` tops out at 2000 tokens ≈ 8000 alphabetic chars). So
+# the extractors see a head+tail excerpt; the length-sensitive logic around
+# them (trivial detection, token estimate, the soften guards in
+# :func:`classify`) keeps the full text. The budget mirrors the routing judge's
+# excerpt philosophy (``ask_chars``).
 _FEATURE_BUDGET_HEAD_CHARS = 6000
 _FEATURE_BUDGET_TAIL_CHARS = 2000
 
 
 def _bounded_feature_text(text: str) -> str:
-    """Head+tail excerpt of ``text`` within the feature-extraction budget.
+    """Head+tail excerpt within the feature-extraction budget.
 
-    The tail is what keeps the end-sensitive checks the softening guards do
-    ("ends with a question mark", "contains a fenced code block") meaningful
-    for pasted-content asks.
+    The tail keeps the end-sensitive soften-guard checks ("ends with a
+    question mark", "contains a fenced code block") meaningful for
+    pasted-content asks.
     """
     budget = _FEATURE_BUDGET_HEAD_CHARS + _FEATURE_BUDGET_TAIL_CHARS
     if len(text) <= budget:
@@ -99,12 +88,9 @@ def _extract_all_features(
     system_prompt: str | None = None,
     context_features: dict[str, float] | None = None,
 ) -> dict[str, float]:
-    """Extract the complete feature vector — no keywords.
-
-    Structural features detect code/math/structure via symbols and
-    character-level statistics.  N-grams learn vocabulary-equivalent
-    patterns from training data.  Context features encode agentic
-    step information as pure numerical signals.
+    """Complete feature vector, no keywords: structural scores detect code/math
+    via symbols and character statistics, n-grams learn vocabulary-equivalent
+    patterns, context features encode agentic steps as numbers.
     """
     feature_text = _merge_feature_text(prompt, system_prompt)
     bounded = _bounded_feature_text(feature_text)
@@ -131,9 +117,6 @@ def _extract_all_features(
             key = name if name.startswith("ctx_") else f"ctx_{name}"
             features[key] = value
     return features
-
-
-# ─── Trivial Detection (structural only, no keyword lists) ───
 
 
 def _check_trivial(prompt: str, tokens: int) -> Tier | None:
@@ -196,9 +179,6 @@ def _soften_low_structure_question(
     return Tier.MEDIUM
 
 
-# ─── Structural-only fallback (when model unavailable) ───
-
-
 def _sigmoid(distance: float, steepness: float) -> float:
     clamped = max(-50.0, min(50.0, steepness * distance))
     return 1.0 / (1.0 + math.exp(-clamped))
@@ -208,7 +188,6 @@ def _rule_based_classify(
     all_features: dict[str, float],
     config: ScoringConfig,
 ) -> tuple[Tier, float]:
-    """Fallback classification using structural weights only."""
     sw = config.structural_weights
     weight_map = {
         "s_normalized_length": sw.normalized_length,
@@ -238,9 +217,6 @@ def _rule_based_classify(
 
     confidence = _sigmoid(dist, config.confidence_steepness)
     return tier, confidence
-
-
-# ─── Main Entry ───
 
 
 def classify(

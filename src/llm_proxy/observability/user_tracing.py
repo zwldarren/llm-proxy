@@ -1,19 +1,15 @@
 """Per-user tracing registry management.
 
-Tracing is strictly per-user: every user (admin included) manages their own
-tracing backends, stored on ``users.tracing_config``, and a user's config
-applies only to that user's own requests. There is no system-level tracing
-config.
+Tracing is strictly per-user: every user (admin included) manages their own backends
+on ``users.tracing_config``, and a user's config applies only to that user's own
+requests. There is no system-level tracing config.
 
-The global :class:`TracingRegistry` (singleton) holds only the always-on
-internal handlers (console logging + database audit). A user's personal
-registry, built from their config, contains their own tracing backends *plus*
-those shared internal handlers, so audit logging and console output are never
-lost.
-
-A user with no stored personal config (``NULL``) falls back to the global
-registry, which contains no tracing backends — so their requests are never
-exported to anyone else's (e.g. an admin's) Langfuse.
+The global :class:`TracingRegistry` singleton holds only the always-on internal
+handlers (console logging + database audit); a user's personal registry contains
+their own backends *plus* those shared handlers, so audit logging and console output
+are never lost. A user with no stored config (``NULL``) falls back to the global
+registry, which has no tracing backends, so their requests are never exported to
+anyone else's (e.g. an admin's) Langfuse.
 """
 
 import asyncio
@@ -48,10 +44,8 @@ _TRACING_VERSION_CHECK_INTERVAL = 1.0
 def _build_user_handlers(config: TracingConfig) -> list[TracingHandler]:
     """Create the tracing handlers defined by a user's personal config.
 
-    Only the user's own provider handlers are created here; the shared system
-    handlers (logging + audit) are added separately by the manager. Invalid or
-    unconfigured providers are skipped with a warning, mirroring the global
-    apply behaviour.
+    Only the user's own provider handlers; the shared system handlers (logging +
+    audit) are added by the manager. Invalid or unconfigured providers are skipped.
     """
     handlers: list[TracingHandler] = []
     for provider_config in config.providers:
@@ -90,19 +84,18 @@ class UserTracingManager:
     """
 
     def __init__(self) -> None:
-        # Cached registry per user. May hold None (meaning "looked up, no
-        # personal config — fall back to global") so we don't hit the DB on
-        # every request for users without a personal config.
+        # Cached registry per user, holding None for "looked up, no personal config,
+        # fall back to global" so there is no DB hit per request for such users.
         self._registries: dict[int, TracingRegistry | None] = {}
         # User-owned handlers per user, tracked so we can shut them down on
         # invalidation without touching the shared system handlers.
         self._user_handlers: dict[int, list[TracingHandler]] = {}
         self._system_handlers: list[TracingHandler] = []
         self._lock = asyncio.Lock()
-        # Cross-worker invalidation. ``_redis`` is the shared client (None when
-        # Redis is disabled — then this process is the only worker). The
-        # version token and its last-check time are tracked per user so the hot
-        # path pays at most one shared read per interval.
+        # Cross-worker invalidation. ``_redis`` is the shared client (None when Redis
+        # is disabled, so this process is the only worker). The version token and its
+        # last-check time are tracked per user, so the hot path pays at most one
+        # shared read per interval.
         self._redis: Any | None = None
         self._versions: dict[int, str] = {}
         self._version_checked_at: dict[int, float] = {}
@@ -118,9 +111,8 @@ class UserTracingManager:
     async def _read_shared_version(self, user_id: int) -> str | None:
         """Read this user's shared version token.
 
-        Returns ``""`` when the key is absent (never mutated) and ``None`` when
-        the lookup itself failed, so a transient Redis error never invalidates a
-        warm registry.
+        ``""`` means the key is absent (never mutated) and ``None`` means the lookup
+        itself failed, so a transient Redis error never invalidates a warm registry.
         """
         if self._redis is None:
             return None
@@ -158,13 +150,10 @@ class UserTracingManager:
     async def get_registry(self, user_id: int) -> TracingRegistry | None:
         """Return the user's tracing registry, or None to fall back to global.
 
-        Returns None when the user has no stored personal config. When a
-        personal config exists (even if disabled/unconfigured), a registry is
-        returned containing the user's handlers plus the shared system
-        handlers — giving the user full, independent control once they opt in.
-
-        Both the "has registry" and "no config" results are cached per user so
-        this is O(1) after the first request for a given user.
+        A personal config (even disabled or unconfigured) yields a registry with the
+        user's handlers plus the shared system handlers. Both the "has registry" and
+        "no config" results are cached per user, so this is O(1) after the first
+        request.
         """
         # A peer worker may have changed this user's config; drop the local
         # cache first so the rebuild below reads the fresh value.
@@ -176,8 +165,7 @@ class UserTracingManager:
 
             config_dict = await self._load_user_config(user_id)
             if config_dict is None:
-                # No personal config: cache the negative result and fall back
-                # to the global registry.
+                # No personal config: cache the negative result and fall back.
                 self._registries[user_id] = None
                 return None
 
@@ -248,14 +236,14 @@ class UserTracingManager:
     async def invalidate(self, user_id: int) -> None:
         """Drop the cached registry for a user and flush their handlers.
 
-        The next request for that user rebuilds the registry from the updated
-        config. The shared system handlers are left running.
+        The next request rebuilds the registry from the updated config; the shared
+        system handlers keep running.
 
-        ``release`` — not ``shutdown`` — is used deliberately: requests already in
-        flight still hold the dropped registry, and their end hooks must be able
-        to finish the generation they started. Shutting the backend down here
-        silently lost those traces (and, for Langfuse, tore down the process-wide
-        SDK resource manager shared by every handler on the project).
+        ``release`` rather than ``shutdown`` is deliberate: requests already in flight
+        still hold the dropped registry and their end hooks must finish the generation
+        they started. Shutting the backend down here silently lost those traces and,
+        for Langfuse, tore down the process-wide SDK resource manager shared by every
+        handler on the project.
         """
         async with self._lock:
             self._registries.pop(user_id, None)
@@ -281,7 +269,6 @@ _manager: UserTracingManager | None = None
 
 
 def get_user_tracing_manager() -> UserTracingManager:
-    """Get the global UserTracingManager singleton."""
     global _manager
     if _manager is None:
         _manager = UserTracingManager()

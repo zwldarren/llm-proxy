@@ -1,15 +1,11 @@
 """Routing training-data export (admin API).
 
-The offline counterpart of smart routing's measurement posture: the feedback
-labels and the judge's recorded verdicts — the corpora the third
-content-reading signal will be trained on (ADR-0029) — exported as JSONL so a
-training run reads them without touching the log store. Not a product surface
-for clients; admin-only like the settings it measures.
+The feedback labels and the judge's recorded verdicts, the corpora the third
+content-reading signal will be trained on (ADR-0029), exported as JSONL so a
+training run never touches the log store. Admin-only, not a client surface.
 
-The response streams. Rows are fetched and serialized one page at a time, so an
-export up to the cap never holds a whole corpus — whose stored request bodies
-reach a megabyte each — in memory, and a caller can consume the first lines
-while the rest is still being read.
+Rows stream one page at a time, so an export up to the cap never holds a whole
+corpus of megabyte-sized request bodies in memory.
 """
 
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -35,8 +31,7 @@ router = APIRouter(
 #: ``since``. ``format=all`` takes up to this many rows from *each* corpus.
 _MAX_EXPORT_ROWS = 50_000
 
-#: Rows per database round-trip: bounded enough that one page's raw request
-#: bodies stay cheap, large enough that the round-trips are not the bottleneck.
+#: Rows per database round-trip: one page's raw request bodies stay cheap.
 _PAGE_ROWS = 1000
 
 #: Fetch one page of a corpus as ``(page_size, offset) -> rows``.
@@ -48,12 +43,8 @@ _RowBuilder = Callable[[dict[str, Any]], dict[str, Any] | None]
 async def _pages(fetch: _PageFetcher, build: _RowBuilder, *, limit: int) -> AsyncIterator[str]:
     """Yield JSONL lines one page at a time, fetching at most ``limit`` rows.
 
-    ``limit`` bounds the rows *fetched*, not the lines yielded: a row the
-    builder drops (returns ``None``) is not replaced, so a call can return
-    fewer usable lines than ``limit``, and a ``since``-advance sweep recovers
-    the rest. Paging stops early on a short page, so a caller asking for more
-    rows than exist pays one extra query rather than walking offsets to the
-    cap.
+    ``limit`` bounds rows fetched, not lines yielded: a dropped row is not replaced,
+    which is why a ``since`` sweep recovers the rest. A short page ends the walk.
     """
     fetched = 0
     while fetched < limit:
@@ -71,8 +62,6 @@ async def _pages(fetch: _PageFetcher, build: _RowBuilder, *, limit: int) -> Asyn
 
 
 def _feedback_pages(repo: LogRepository, *, since: float | None, limit: int) -> AsyncIterator[str]:
-    """The feedback corpus, one page of rows at a time."""
-
     async def fetch(page_limit: int, offset: int) -> list[dict[str, Any]]:
         return await repo.get_feedback_dataset_rows(since=since, limit=page_limit, offset=offset)
 
@@ -85,8 +74,6 @@ def _feedback_pages(repo: LogRepository, *, since: float | None, limit: int) -> 
 def _judge_shadow_pages(
     repo: LogRepository, *, since: float | None, limit: int
 ) -> AsyncIterator[str]:
-    """The judge-shadow corpus, one page of rows at a time."""
-
     async def fetch(page_limit: int, offset: int) -> list[dict[str, Any]]:
         return await repo.get_judge_dataset_rows(since=since, limit=page_limit, offset=offset)
 
@@ -131,20 +118,10 @@ async def export_dataset(
 ) -> StreamingResponse:
     """Export routing training data as JSONL (one JSON object per line).
 
-    - ``feedback`` — one row per explicit user rating (``ok``/``weak``/``strong``)
-      on a smart-routed request, with the routed prompt and the tier decision.
-    - ``judge_shadow`` — one row per recorded judge verdict, with the ensemble's
-      decision it would have replaced, whether it owned the tier, and the
-      user's feedback signal when one was given.
-    - ``all`` — both, in that order.
-
-    Streamed, so the document is never assembled in memory. Both corpora page
-    in ascending time order, so a sweep advances by re-issuing with
-    ``since`` set to the newest row it saw.
-
-    ``limit`` bounds the rows fetched per corpus, not the usable lines: a row
-    with no usable prompt is dropped rather than replaced, so the ``since``
-    sweep is what eventually exports the remainder.
+    ``feedback`` exports one row per user rating on a smart-routed request,
+    ``judge_shadow`` one per judge verdict, ``all`` both in that order. Streamed
+    and paged in ascending time order, so a sweep re-issues with ``since`` set to
+    the newest row seen. ``limit`` bounds rows fetched per corpus, not usable lines.
     """
     repo = LogRepository(session)
     return StreamingResponse(

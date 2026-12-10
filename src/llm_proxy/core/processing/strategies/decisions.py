@@ -1,5 +1,3 @@
-"""Decisions evaluation processing strategy."""
-
 from typing import Any
 
 from llm_proxy.core.adapter import BaseAdapter
@@ -9,10 +7,9 @@ from llm_proxy.core.request_type import RequestType
 
 
 class DecisionsStrategy(ProcessingStrategy):
-    """Strategy for Decisions evaluation requests (OpenAI's /v1/decisions).
+    """Strategy for ``/v1/decisions`` evaluation requests.
 
-    Decisions is synchronous and non-streaming: the request is a single
-    evaluation, so there is no streaming marker branch here.
+    Synchronous and non-streaming, so there is no streaming marker branch.
     """
 
     request_type = RequestType.DECISIONS

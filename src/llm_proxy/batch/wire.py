@@ -1,10 +1,10 @@
 """OpenAI wire objects for the batch surface.
 
-The client dialect is OpenAI's, so the rendering is a straight projection of the
-stored rows — no protocol serializer is involved: a batch object and a file
-object are bookkeeping shapes, not model output. Field names, null-ness and the
-``object`` discriminator follow OpenAI's API reference so the official SDKs and
-``openai``-compatible clients parse them unchanged.
+The client dialect is OpenAI's, so this is a straight projection of stored rows
+(no protocol serializer involved: a batch object and a file object are
+bookkeeping shapes, not model output). Field names, null-ness and the
+``object`` discriminator follow OpenAI's API reference so the official SDKs parse
+them unchanged.
 """
 
 from typing import Any
@@ -14,7 +14,6 @@ from llm_proxy.database.tables import BatchFileRecord, BatchJobRecord
 
 
 def file_object(record: BatchFileRecord) -> dict[str, Any]:
-    """Render a stored file as an OpenAI FileObject."""
     return {
         "id": record.id,
         "object": "file",
@@ -26,17 +25,12 @@ def file_object(record: BatchFileRecord) -> dict[str, Any]:
 
 
 def deleted_file_object(file_id: str) -> dict[str, Any]:
-    """Render a deleted file as OpenAI's deletion acknowledgement."""
     return {"id": file_id, "object": "file", "deleted": True}
 
 
 def batch_object(job: BatchJobRecord) -> dict[str, Any]:
-    """Render a stored job as an OpenAI Batch object.
-
-    ``errors`` keeps OpenAI's envelope (``{object: "list", data: [...]}``) rather
-    than a bare array, because that is what the schema declares and what SDK
-    clients type against.
-    """
+    """Render a stored job as an OpenAI Batch object; ``errors`` keeps the
+    ``{object: "list", data: [...]}`` envelope SDK clients type against."""
     counts = job.request_counts or {}
     body: dict[str, Any] = {
         "id": job.id,

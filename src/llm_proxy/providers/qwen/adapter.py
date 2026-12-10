@@ -1,48 +1,18 @@
 """Qwen provider adapter — Alibaba Cloud Model Studio (DashScope), China.
 
-Alibaba Cloud Model Studio (help.aliyun.com/zh/model-studio/base-url) serves
-Qwen models from regional DashScope domains with three wire protocols:
+Model Studio serves Qwen from regional DashScope domains: OpenAI-compatible Chat
+Completions at ``{base_url}/chat/completions``, Responses at ``{base_url}/responses``
+(the older ``/api/v2/apps/protocols/...`` path is deprecated), Anthropic Messages at
+``{host}/apps/anthropic/v1/messages`` on the site root (``ANTHROPIC_AUTH_TOKEN``
+Bearer auth), and embeddings at ``{base_url}/embeddings``. The Anthropic URL derives
+from the site root, so dedicated domains and other regions work through a
+``base_url`` override; Singapore keys use ``qwen-intl``.
 
-- Chat Completions: ``{base_url}/chat/completions`` — OpenAI-compatible
-  (``https://dashscope.aliyuncs.com/compatible-mode/v1``, Beijing)
-- Anthropic Messages: ``{host}/apps/anthropic/v1/messages`` — the Anthropic
-  endpoint lives on the site root (``https://dashscope.aliyuncs.com/apps/anthropic``),
-  documented with ``ANTHROPIC_AUTH_TOKEN`` (Bearer) auth
-- OpenAI Responses: ``{base_url}/responses`` — the Responses endpoint rides
-  the OpenAI-compatible base itself
-  (``https://dashscope.aliyuncs.com/compatible-mode/v1/responses``; the older
-  ``/api/v2/apps/protocols/compatible-mode/v1/responses`` path is deprecated,
-  see help.aliyun.com/zh/model-studio/compatibility-with-openai-responses-api)
-
-The Anthropic URL derives from the site root (the ``/compatible-mode/v1``
-compatibility alias is stripped), so business-space dedicated domains
-(``{workspace}.cn-beijing.maas.aliyuncs.com``) and other regions work through
-a ``base_url`` override. International (Singapore) keys should use the
-``qwen-intl`` provider type instead.
-
-Text embeddings (``text-embedding-v1..v4``, ``qwen3.7-text-embedding``) ride
-the OpenAI-compatible ``{base_url}/embeddings`` endpoint
-(help.aliyun.com/zh/model-studio/text-embedding-synchronous-api).
-
-Image generation/editing is served by DashScope-native endpoints, and both
-image families (Wan and Qwen-Image) expose the async task API. Qwen-Image
-also has an OpenAI-compatible **synchronous** ``{base_url}/images/generations``
-surface whose vendor extension fields sit flat on the body (``image`` for
-image-to-image, ``negative_prompt``, ``seed``, ``prompt_extend``,
-``watermark`` —
-help.aliyun.com/zh/model-studio/qwen-image-generation-and-editing-api-reference).
-This adapter uses the native async task flow for every image model: it is the
-one path both families share, and it also carries the multi-reference-image
-edit shape the proxy's ``/v1/images/edits`` maps onto. It submits
-``POST {root}/api/v1/services/aigc/image-generation/generation`` with the
-``X-DashScope-Async: enable`` header, then polls
-``GET {root}/api/v1/tasks/{task_id}`` until the task reaches a terminal
-status. The task data and generated image URLs expire after 24 hours.
-
-Speech has no OpenAI-compatible surface: Qwen-Audio is DashScope-only,
-Qwen-TTS (and CosyVoice) ride the native multimodal-generation endpoint, and
-OpenAI-compatible ASR is ``/chat/completions`` with ``input_audio`` content
-parts. The inherited ``/audio/*`` endpoints are therefore blanked.
+Images use the DashScope-native async task flow for every model, the one path Wan
+and Qwen-Image share and the shape ``/v1/images/edits`` maps onto: submit with
+``X-DashScope-Async: enable``, poll ``/api/v1/tasks/{task_id}``; task data and image
+URLs expire after 24 hours. Speech has no OpenAI-compatible surface, so the
+inherited ``/audio/*`` endpoints are blanked.
 """
 
 import asyncio
@@ -74,8 +44,7 @@ _TERMINAL_TASK_STATUSES: frozenset[str] = frozenset({"SUCCEEDED", "FAILED", "CAN
 def _task_output(body: dict[str, Any]) -> dict[str, Any]:
     """The wanx task ``output`` block, normalized to a dict.
 
-    The block is absent or None until the task completes, so callers can
-    always ``.get()`` on the result.
+    The block is absent until the task completes, so callers can always ``.get()``.
     """
     return body.get("output") or {}
 
@@ -94,18 +63,18 @@ class QwenAdapter(NativePassthroughChatBase):
 
     native_protocols = frozenset({"anthropic", "openresponses"})
 
-    #: Anthropic Messages path appended to the site root (see
-    #: ``_native_root_base_url``): ``{host}/apps/anthropic/v1/messages``.
+    #: Anthropic Messages path appended to the site root
+    #: (``{host}/apps/anthropic/v1/messages``, see ``_native_root_base_url``).
     ANTHROPIC_MESSAGES_PATH = "/apps/anthropic/v1/messages"
 
     #: Documented DashScope Chat Completions thinking switches; exempt from
-    #: ``unknown_fields_policy`` stripping/rejection when narrowed by config.
+    #: ``unknown_fields_policy``.
     EXEMPT_EXTRA_KEYS = {
         RequestType.CHAT: frozenset({"enable_thinking", "thinking_budget"}),
     }
 
-    #: Wanx image task endpoints, hung off the site root (the compatible-mode
-    #: alias carries no image service). ``{root}/api/v1/services/...``.
+    #: Wanx image task endpoints on the site root (the compatible-mode alias carries
+    #: no image service): ``{root}/api/v1/services/...``.
     IMAGE_GENERATION_PATH = "/api/v1/services/aigc/image-generation/generation"
     IMAGE_TASKS_PATH = "/api/v1/tasks"
     #: Seconds between task-status polls.
@@ -113,35 +82,28 @@ class QwenAdapter(NativePassthroughChatBase):
     #: Poll cap before the task is considered hung (~10 min at 1 s).
     IMAGE_TASK_MAX_POLLS: int = 600
 
-    #: Square pixel sizes map to the recommended DashScope 1K/2K/4K specs.
-    #: Only wanx models accept these specs; qwen-image models require the
-    #: explicit ``{width}*{height}`` pixel form (see ``_dashscope_image_size``).
+    #: Square pixel sizes map to the recommended DashScope 1K/2K/4K specs. Only wanx
+    #: models accept them; qwen-image needs ``{width}*{height}`` pixels.
     _SQUARE_SIZE_SPECS: dict[int, str] = {1024: "1K", 2048: "2K", 4096: "4K"}
 
-    #: DashScope serves no OpenAI-compatible audio endpoint (see the module
-    #: docstring). Blanking the inherited constants makes every audio method
-    #: fail with a clear 400 instead of POSTing to a path the upstream does not
-    #: serve.
+    #: DashScope serves no OpenAI-compatible audio endpoint, so blanking the inherited
+    #: constants makes every audio method fail with a clear 400.
     SPEECH_ENDPOINT = ""
     TRANSCRIPTION_ENDPOINT = ""
     TRANSLATION_ENDPOINT = ""
 
     #: ``request.extra`` keys that are content rather than ``parameters``: the
-    #: OpenAI-compatible top-level ``image`` (and its ``images`` alias) selects
-    #: the reference images for image-to-image, and DashScope wants them inside
-    #: ``input.messages[].content`` as ``{"image": ...}`` entries.
+    #: top-level ``image`` (and its ``images`` alias) selects the reference images for
+    #: image-to-image, which DashScope wants inside ``input.messages[].content``.
     _CONTENT_EXTRA_KEYS: frozenset[str] = frozenset({"image", "images"})
 
-    #: Documented ``dimensions`` values across the DashScope text-embedding
-    #: family (``text-embedding-v1..v4``, ``qwen3.7-text-embedding``). The
-    #: per-model subsets are narrower; validating against the documented union
-    #: catches genuine mistakes without guessing at those subsets.
+    #: Documented ``dimensions`` values across the DashScope text-embedding family.
+    #: Per-model subsets are narrower; the union catches genuine mistakes.
     _EMBEDDING_DIMENSIONS: frozenset[int] = frozenset(
         {2560, 2048, 1536, 1024, 768, 512, 256, 128, 64}
     )
 
-    #: Maximum input rows per request by model prefix (a bare string is always
-    #: one row; lists and files cap at these counts).
+    #: Maximum input rows per request by model prefix (a bare string is one row).
     _EMBEDDING_BATCH_LIMITS: tuple[tuple[str, int], ...] = (
         ("qwen3.7-text-embedding", 20),
         ("text-embedding-v4", 10),
@@ -149,10 +111,6 @@ class QwenAdapter(NativePassthroughChatBase):
         ("text-embedding-v2", 25),
         ("text-embedding-v1", 25),
     )
-
-    # ------------------------------------------------------------------
-    # OpenAI-compatible audio surface (intentionally absent)
-    # ------------------------------------------------------------------
 
     def _audio_unsupported(self, endpoint: str) -> ValidationError:
         """Error for an audio endpoint DashScope does not expose."""
@@ -176,10 +134,6 @@ class QwenAdapter(NativePassthroughChatBase):
 
     def _translation_url(self, request: Any = None) -> str:
         raise self._audio_unsupported("/audio/translations")
-
-    # ------------------------------------------------------------------
-    # Embeddings — DashScope's documented dimension / batch limits
-    # ------------------------------------------------------------------
 
     async def embeddings(
         self, request: InternalEmbeddingRequest, **kwargs: Any
@@ -218,9 +172,8 @@ class QwenAdapter(NativePassthroughChatBase):
     def _native_root_base_url(self) -> str:
         """Site root hosting the Anthropic endpoint.
 
-        The configured base_url carries the ``/compatible-mode/v1``
-        compatibility alias (or the native ``/api/v1``); the Anthropic
-        endpoint hangs off the bare host, so the alias is stripped.
+        The configured base_url carries the ``/compatible-mode/v1`` alias (or the
+        native ``/api/v1``); the Anthropic endpoint hangs off the bare host.
         """
         base = self._base_url or self.DEFAULT_BASE_URL
         for suffix in ("/compatible-mode/v1", "/api/v1"):
@@ -231,19 +184,13 @@ class QwenAdapter(NativePassthroughChatBase):
     def _responses_url(self, model: str | None = None) -> str:
         """Responses endpoint on the OpenAI-compatible base (``{base_url}/responses``).
 
-        Unlike the Anthropic endpoint (site root), the Responses endpoint
-        keeps the ``/compatible-mode/v1`` alias (the older
-        ``/api/v2/apps/protocols/compatible-mode/v1/responses`` path is
-        deprecated per the docs), so the base URL is used as-is instead of
-        going through ``_native_root_base_url``.
+        Unlike the Anthropic endpoint, it keeps the ``/compatible-mode/v1`` alias (the
+        older ``/api/v2/apps/protocols/...`` path is deprecated), so the base URL is
+        used as-is.
         """
         if "responses" in self._endpoint_base_urls:
             return self._resolve_endpoint_url("responses", "", model=model)
         return f"{self._base_url or self.DEFAULT_BASE_URL}/responses"
-
-    # ------------------------------------------------------------------
-    # Image generation / editing (native wanx async task flow)
-    # ------------------------------------------------------------------
 
     def _image_generation_url(self, model: str | None = None) -> str:
         """Submit URL for the native wanx image task endpoint."""
@@ -263,12 +210,9 @@ class QwenAdapter(NativePassthroughChatBase):
     ) -> str | None:
         """Map the OpenAI ``{w}x{h}`` size onto a DashScope size spec.
 
-        Square 1K/2K/4K requests map to the recommended ``1K|2K|4K`` specs
-        for wanx models only; qwen-image models accept only the explicit
-        ``{width}*{height}`` pixel form (the ``1K`` spec is rejected with
-        ``InvalidParameter: Expected format: '<width>*<height>'``). Any other
-        size is passed as ``{width}*{height}`` pixels. ``auto`` / no size
-        lets the provider default (2K) apply.
+        Square 1K/2K/4K requests map to the ``1K|2K|4K`` specs for wanx models only;
+        qwen-image accepts only ``{width}*{height}``. ``auto``/no size lets the
+        provider default (2K) apply.
         """
         if request.size_auto or request.size is None:
             return None
@@ -284,9 +228,9 @@ class QwenAdapter(NativePassthroughChatBase):
     ) -> None:
         """Reject ``n`` values the target image model family cannot produce.
 
-        Only families with a documented cap are checked, so unknown models are
-        left to the upstream. Qwen-Image generates 1-6 images per request; Wan
-        1-4, or 1-12 in sequential (``enable_sequential``) mode.
+        Only families with a documented cap are checked, so unknown models are left to
+        the upstream: Qwen-Image generates 1-6 images, Wan 1-4 (1-12 in sequential
+        ``enable_sequential`` mode).
         """
         n = getattr(request, "n", 1)
         if not isinstance(n, int):
@@ -308,10 +252,9 @@ class QwenAdapter(NativePassthroughChatBase):
     def _dashscope_generation_images(self, request: InternalImageRequest) -> list[str]:
         """Reference images from the top-level ``image`` / ``images`` extension.
 
-        DashScope's OpenAI-compatible generations endpoint takes ``image`` as a
-        public URL, a base64 data URL, or an array of either; omitting it means
-        text-to-image. Values pass through verbatim — the native API accepts the
-        same encodings.
+        DashScope takes a public URL, a base64 data URL, or an array of either;
+        omitting it means text-to-image. Values pass through verbatim, since the native
+        API accepts the same encodings.
         """
         raw = request.extra.get("image")
         if raw is None:
@@ -350,21 +293,17 @@ class QwenAdapter(NativePassthroughChatBase):
         """Build the DashScope image task body (single-turn messages shape).
 
         ``request.extra`` keys (``seed``, ``watermark``, ``thinking_mode``,
-        ``color_palette``, ``bbox_list``, ``enable_sequential``, ...) are merged
-        into ``parameters`` — the DashScope parameter namespace. The
-        ``_CONTENT_EXTRA_KEYS`` reference images are excluded: they belong in the
-        message content, not in ``parameters``.
+        ``bbox_list``, ``enable_sequential``, ...) merge into ``parameters``, except the
+        ``_CONTENT_EXTRA_KEYS`` reference images, which belong in the content.
         """
         content: list[dict[str, Any]] = []
         if images:
             content.extend({"image": url} for url in images)
         content.append({"text": prompt})
         parameters: dict[str, Any] = {}
-        # DashScope's sequential (multi-panel) mode defaults to n=12, so an
-        # omitted n would silently over-deliver against the OpenAI default of 1.
-        # Every other mode defaults to 1 and older image models reject an
-        # explicit n, so n is only sent when it differs from that default or
-        # when the mode's own default does.
+        # Sequential (multi-panel) mode defaults to n=12, so an omitted n would
+        # over-deliver against the OpenAI default of 1. Older image models reject an
+        # explicit n, so it is only sent when it differs from the default.
         n = getattr(request, "n", 1)
         if n and (n > 1 or request.extra.get("enable_sequential")):
             parameters["n"] = n
@@ -474,9 +413,8 @@ class QwenAdapter(NativePassthroughChatBase):
             usage=usage,
             request_id=body.get("request_id"),
         )
-        # Stash the raw task body for debugging. Deliberately NOT under
-        # ``_raw_response_body``: that key is the native-passthrough signal
-        # that makes the protocol formatter emit the body verbatim, which
+        # Stash the raw task body for debugging, deliberately NOT under
+        # ``_raw_response_body``: that key is the native-passthrough signal, which
         # would bypass the OpenAI Images serialization of this response.
         result.provider_info["_dashscope_task_body"] = body
         return result
@@ -497,9 +435,8 @@ class QwenAdapter(NativePassthroughChatBase):
     def _dashscope_edit_images(self, request: InternalImageEditRequest) -> list[str]:
         """Map reference images to wanx ``image`` content entries.
 
-        URLs pass through; uploaded files become ``data:`` URLs. File-API ids
-        are provider-local and cannot be referenced from DashScope — reject
-        them with a clear error.
+        URLs pass through and uploaded files become ``data:`` URLs; File API ids are
+        provider-local and cannot be referenced from DashScope, so they are rejected.
         """
         if request.mask is not None and (
             request.mask.file is not None

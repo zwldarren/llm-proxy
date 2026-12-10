@@ -1,5 +1,3 @@
-"""Usage record repository for independent usage tracking."""
-
 from collections.abc import Sequence
 from typing import Any
 
@@ -10,24 +8,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from llm_proxy.database.repositories.base_usage import BaseUsageRepository
 from llm_proxy.database.tables import UsageRecord
 
-#: Log types whose cost is real spend on a key's or user's behalf, and therefore
-#: belongs in a budget window. ``judge`` is the routing judge's own row
-#: (ADR-0018): a model call made while the key's request waited, billed to the
-#: key like any other call. ``batch`` is the aggregate row a batch job writes when
-#: its results are materialized (ADR-0058) — it lands after the fact, so it
-#: consumes budget from the next request on rather than gating the batch. Request
-#: *counts* stay ``endpoint``-only — neither a judge call nor a batch is a request
-#: the client made, so counting either would inflate request volume.
+#: Log types whose cost is real spend on a key's/user's behalf, so it belongs
+#: in a budget window. ``judge`` is the routing judge's own row (ADR-0018),
+#: billed to the key like any other call. ``batch`` is the aggregate row a batch
+#: job writes at materialization (ADR-0058); it lands after the fact, so it
+#: consumes budget from the next request on rather than gating the batch.
+#: Request *counts* stay ``endpoint``-only: neither a judge call nor a batch is
+#: a request the client made, so counting either would inflate volume.
 BILLABLE_SPEND_LOG_TYPES = ("endpoint", "judge", "batch")
 
 
 class UsageRepository(BaseUsageRepository):
-    """Repository for usage records - independent from request logs.
-
-    This repository handles CRUD operations and statistics queries for the
-    UsageRecord table, which stores usage data (tokens, costs, cache metrics)
-    separately from request logs.
-    """
+    """CRUD and statistics queries over ``usage_records``, stored separately
+    from request logs."""
 
     def __init__(self, session: AsyncSession):
         super().__init__(session, UsageRecord)
@@ -72,7 +65,6 @@ class UsageRepository(BaseUsageRepository):
         api_key_name: str | None = None,
         model: str | None = None,
     ) -> dict[str, float | int]:
-        """Get aggregated usage statistics with TTFT metrics."""
         return await super().get_usage_stats(
             start_ts=start_ts,
             end_ts=end_ts,
@@ -94,7 +86,6 @@ class UsageRepository(BaseUsageRepository):
         api_key_name: str | None = None,
         model: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Get usage statistics grouped by provider with TTFT metrics."""
         return await super().get_usage_by_provider(
             start_ts=start_ts,
             end_ts=end_ts,
@@ -116,7 +107,6 @@ class UsageRepository(BaseUsageRepository):
         api_key_name: str | None = None,
         model: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Get usage statistics grouped by model with TTFT metrics."""
         return await super().get_usage_by_model(
             start_ts=start_ts,
             end_ts=end_ts,
@@ -137,7 +127,6 @@ class UsageRepository(BaseUsageRepository):
         api_key_name: str | None = None,
         model: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Get daily usage statistics, optionally scoped to a single API key."""
         return await super().get_daily_usage(
             start_ts=start_ts,
             end_ts=end_ts,
@@ -157,7 +146,6 @@ class UsageRepository(BaseUsageRepository):
         api_key_name: str | None = None,
         model: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Get hourly usage statistics, optionally scoped to a single model."""
         return await super().get_hourly_usage(
             start_ts=start_ts,
             end_ts=end_ts,
@@ -174,15 +162,11 @@ class UsageRepository(BaseUsageRepository):
         start_ts: float | None = None,
         end_ts: float | None = None,
     ) -> list[dict[str, Any]]:
-        """Get spend and request counts grouped by API key name.
+        """Spend and request counts grouped by API key name (named keys only).
 
-        Counts billable usage for named (non-NULL) keys: ``cost`` sums endpoint
-        and judge spend (both are real spend on the key's behalf), while
-        ``requests`` counts endpoint rows only — a judge call is not a request the
-        client made. ``user_id`` scopes the result to one owner's keys.
-
-        Returns:
-            List of dicts with api_key_name, requests, cost
+        ``cost`` sums endpoint and judge spend (both are real spend on the key's
+        behalf); ``requests`` counts endpoint rows only, since a judge call is
+        not a client request. ``user_id`` scopes the result to one owner's keys.
         """
         from sqlalchemy import case, func, select
 
@@ -220,12 +204,10 @@ class UsageRepository(BaseUsageRepository):
     async def get_key_spend_since(
         self, api_key_name: str, since_ts: float, *, user_id: int | None = None
     ) -> float:
-        """Return total billable spend (USD) for one key at or after ``since_ts``.
-
-        Used for budget enforcement; hits the ``ix_usage_records_api_key`` index.
-        Endpoint and judge rows both count: a judge call is spend the key caused,
-        so a budget must see it. Returns 0.0 when the key has no recorded usage in
-        the window. ``user_id`` scopes recycled key names to their current owner.
+        """Total billable spend (USD) for one key at or after ``since_ts``, for
+        budget enforcement. Judge rows count: a judge call is spend the key
+        caused, so a budget must see it. Returns 0.0 with no recorded usage;
+        ``user_id`` scopes recycled key names to their current owner.
         """
         from sqlalchemy import func, select
 
@@ -242,13 +224,11 @@ class UsageRepository(BaseUsageRepository):
     async def get_spend_since_by_api_key(
         self, windows: dict[str, float], *, user_id: int | None = None
     ) -> dict[str, float]:
-        """Return per-key billable spend (USD) at or after each key's own window start.
+        """Per-key billable spend (USD) at or after each key's own window start.
 
-        ``windows`` maps API key name -> window start unix timestamp. All keys
-        are summarized in a single grouped query, avoiding one SUM query per
-        key when summarizing budgets for many keys. Endpoint and judge rows both
-        count (see :data:`BILLABLE_SPEND_LOG_TYPES`). Keys with no usage rows at
-        or after the earliest window start are absent from the result; callers
+        ``windows`` maps API key name -> window start; all keys are summarized
+        in a single grouped query (see :data:`BILLABLE_SPEND_LOG_TYPES`). Keys
+        with no usage at or after the earliest window start are absent; callers
         should default missing keys to 0.0.
         """
         if not windows:
@@ -282,12 +262,10 @@ class UsageRepository(BaseUsageRepository):
         return {str(row[0]): float(row[1] or 0.0) for row in result.all()}
 
     async def get_user_spend_since(self, user_id: int, since_ts: float) -> float:
-        """Return total billable spend (USD) for one user at or after ``since_ts``.
-
-        Used for user-level budget enforcement; aggregates spend across all of
-        the user's API keys, endpoint and judge rows alike (a judge call is spend
-        the user's request caused). Returns 0.0 when the user has no recorded usage
-        in the window.
+        """Total billable spend (USD) for one user at or after ``since_ts``, for
+        user-level budget enforcement; aggregates across all of the user's API
+        keys, endpoint and judge rows alike (a judge call is spend the user's
+        request caused).
         """
         from sqlalchemy import func, select
 
@@ -300,12 +278,11 @@ class UsageRepository(BaseUsageRepository):
         return float(result.scalar_one())
 
     async def get_spend_since_by_user(self, windows: dict[int, float]) -> dict[int, float]:
-        """Return per-user billable spend (USD) at or after each user's own window start.
+        """Per-user billable spend (USD) at or after each user's own window start.
 
-        ``windows`` maps user id -> window start unix timestamp. All users are
-        summarized in a single grouped query. Endpoint and judge rows both count.
-        Users with no usage rows at or after the earliest window start are absent
-        from the result; callers should default missing users to 0.0.
+        ``windows`` maps user id -> window start; all users are summarized in a
+        single grouped query. Users with no usage at or after the earliest
+        window start are absent; callers should default missing users to 0.0.
         """
         if not windows:
             return {}

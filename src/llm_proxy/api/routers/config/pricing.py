@@ -1,5 +1,3 @@
-"""Model pricing sync from models.dev API."""
-
 import json
 from typing import Any
 
@@ -28,10 +26,9 @@ router = APIRouter(
     prefix="/models", tags=["configuration"], dependencies=[Depends(require_admin_role)]
 )
 
-# Token rates one overlay can price (context tier, time window, service tier).
-# models.dev's cost tiers carry no image dimension (see ``_parse_cost_tiers``),
-# so a parsed band always leaves ``image_input_cost_per_1m`` unset; keeping the
-# field here still reports a hand-edited image rate as the difference it is.
+# Token rates an overlay can price. models.dev's cost tiers carry no image
+# dimension, so a parsed band leaves ``image_input_cost_per_1m`` unset; the field
+# stays here so a hand-edited image rate is reported as the difference it is.
 _RATE_FIELDS = (
     "input_cost_per_1m",
     "output_cost_per_1m",
@@ -46,15 +43,14 @@ _RATE_FIELDS = (
 
 
 def _is_valid_pricing(input_cost: float | None, output_cost: float | None) -> bool:
-    """Check if pricing is valid (not both zero or missing)."""
+    """Pricing is valid when at least one of input/output is non-zero."""
     return bool(input_cost) or bool(output_cost)
 
 
 def _parse_cost_tiers(cost: dict[str, Any]) -> list[PricingTierOption]:
-    """Parse models.dev's ``cost.tiers`` into ordered context-pricing bands.
+    """Parse models.dev's ``cost.tiers`` into context-pricing bands by threshold.
 
-    Each entry carries a ``tier.size`` threshold where the band starts; entries
-    with a missing/foreign tier type or size are dropped rather than guessed at.
+    Entries without a ``context`` tier size are dropped rather than guessed at.
     """
     raw_tiers = cost.get("tiers")
     if not isinstance(raw_tiers, list):
@@ -71,8 +67,7 @@ def _parse_cost_tiers(cost: dict[str, Any]) -> list[PricingTierOption]:
         threshold = coerce_float(tier_info.get("size"))
         if threshold is None:
             continue
-        # models.dev's cost schema has no image-input key, so image pricing is
-        # deliberately left unset here and inherits the entry's base rate.
+        # Image pricing inherits the entry's base rate.
         tiers.append(
             PricingTierOption(
                 threshold=int(threshold),
@@ -93,13 +88,9 @@ def _parse_cost_tiers(cost: dict[str, Any]) -> list[PricingTierOption]:
 def _parse_service_tier_pricing(model_info: dict[str, Any]) -> dict[str, ServiceTierRatesOption]:
     """Parse models.dev's ``experimental.modes`` into per-service-tier rates.
 
-    A mode is a named price list the provider serves the same model at — OpenAI's
-    ``flex`` (cheaper, slower) and ``priority`` (dearer, faster) are the ones that
-    matter for a bill. Each mode's ``cost`` block has the same shape as the
-    model's, and ``provider.body`` (the request field that selects the mode) is
-    irrelevant here: the proxy forwards the client's ``service_tier`` and prices
-    the answer by its name. Modes without a usable cost are dropped rather than
-    guessed at.
+    A mode is a named price list for the same model (OpenAI's ``flex`` and
+    ``priority``). The proxy forwards the client's ``service_tier`` and prices
+    the answer by name; modes without a usable cost are dropped.
     """
     experimental = model_info.get("experimental")
     modes = experimental.get("modes") if isinstance(experimental, dict) else None
@@ -226,17 +217,10 @@ def _find_model_pricing(
     pricing_data: dict[str, list[ModelPricingInfo]],
     preferred_source: str | None = None,
 ) -> tuple[ModelPricingInfo | None, list[ModelPricingInfo]]:
-    """Find pricing for a model from the models.dev data.
+    """Find pricing for a model by ``provider_model_name``, ignoring provider.
 
-    Matches only by model ID, ignoring provider.
-
-    Args:
-        provider_model_name: The model name used with the provider
-        pricing_data: The pricing data from models.dev (dict: model_id -> list of pricing)
-        preferred_source: Optional preferred pricing source
-
-    Returns:
-        Tuple of (selected pricing, all available pricing options)
+    ``preferred_source`` picks among the matches; otherwise the first by provider
+    name wins.
     """
     all_options = pricing_data.get(provider_model_name, [])
 
@@ -257,20 +241,13 @@ async def sync_model_pricing(
     request: Request,
     session: AsyncSession = get_async_session_dep,
 ) -> SyncPricingResponse:
-    """Sync model pricing from models.dev API.
+    """Sync model pricing from models.dev into each provider mapping.
 
-    This endpoint fetches the latest model pricing data from models.dev
-    and updates the pricing for all configured models in the database.
-
-    The pricing is matched based on the provider_model_name configured
-    for each model-provider mapping. Pricing is stored at the provider
-    mapping level (per-provider pricing).
-
-    Users can specify which pricing source to use for each model via
-    the pricing_selections parameter.
+    Pricing is matched on the mapping's ``provider_model_name`` and stored per
+    provider mapping. ``pricing_selections`` picks the source per model; a dry
+    run reports results without writing.
     """
     try:
-        # Fetch pricing data from models.dev
         pricing_data = await _fetch_models_dev_pricing(request)
     except httpx2.HTTPStatusError as e:
         status_code = e.response.status_code if e.response is not None else "unknown"
@@ -296,7 +273,6 @@ async def sync_model_pricing(
             error=f"Network error when fetching pricing: {e!s}",
         )
 
-    # Build a lookup for user's pricing source selections
     selections_map: dict[str, str] = {}
     for selection in request_data.pricing_selections:
         selections_map[selection.model_name] = selection.pricing_source
@@ -312,15 +288,12 @@ async def sync_model_pricing(
     unchanged_count = 0
 
     for model in models:
-        # Check if user has specified a preferred source for this model
         preferred_source = selections_map.get(model.name)
 
-        # For each provider mapping, find and update pricing
         for mapping in model.provider_mappings:
             provider_model_name = mapping.provider_model_name or model.name
             provider_name = mapping.provider.name if mapping.provider else ""
 
-            # Get current pricing from provider mapping (per-provider pricing)
             old_input_cost = mapping.input_cost_per_1m
             old_output_cost = mapping.output_cost_per_1m
             old_cached_read = mapping.cached_read_cost_per_1m
@@ -363,12 +336,10 @@ async def sync_model_pricing(
                 )
                 continue
 
-            # Find pricing based on provider_model_name
             found_pricing, all_options = _find_model_pricing(
                 provider_model_name, pricing_data, preferred_source
             )
 
-            # Convert options to PricingOption schema
             available_sources = [
                 PricingOption(
                     source=opt.provider,
@@ -406,7 +377,6 @@ async def sync_model_pricing(
                 )
                 continue
 
-            # Check if any pricing field has changed
             pricing_changed = (
                 old_input_cost != found_pricing.input_cost_per_1m
                 or old_output_cost != found_pricing.output_cost_per_1m
@@ -457,7 +427,6 @@ async def sync_model_pricing(
                 )
                 continue
 
-            # Update pricing at the provider mapping level if not dry run
             if not request_data.dry_run:
                 await repo._models.update_model_provider_pricing(
                     mapping.id,
@@ -511,7 +480,6 @@ async def sync_model_pricing(
                 )
             )
 
-    # Commit changes and reload config if not dry run
     if not request_data.dry_run and updated_count > 0:
         await commit_and_reload(session, request)
 
@@ -535,13 +503,9 @@ async def apply_model_pricing(
 ) -> ApplyPricingResponse:
     """Apply explicitly reviewed pricing updates to model-provider mappings.
 
-    Unlike the bulk sync endpoint, this applies exactly the updates provided
-    by the caller — typically after the user has reviewed a dry-run preview
-    and selected/edited individual mappings.
-
-    For each update item, only the pricing fields explicitly provided are
-    written (a provided ``null`` clears the field); omitted fields are left
-    untouched.
+    Unlike the bulk sync, this writes exactly the updates the caller provides,
+    typically after a dry-run preview. Only fields present in an item are
+    written; a provided ``null`` clears the field.
     """
     repo = get_config_repository(session)
 

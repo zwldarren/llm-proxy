@@ -1,12 +1,10 @@
 """Project one observation through one sink's policy.
 
-The bus calls this before ``sink.emit``: it applies the sink's record sampling,
-narrows the request's content mode against the sink's requested mode, masks and
-caps the content, and scrubs content-bearing metadata when the sink may not see
-it. Sinks therefore receive a ready-to-write observation — none of them repeats
-the privacy or size rules.
-
-See ADR-0044.
+The bus calls this before ``sink.emit``: it applies record sampling, narrows the
+request's content mode against the sink's requested mode, masks and caps the
+content, and scrubs content-bearing metadata the sink may not see. Sinks receive a
+ready-to-write observation, so none of them repeats the privacy or size rules
+(ADR-0044).
 """
 
 import random
@@ -36,12 +34,10 @@ def _project_content(
     """Mask/cap one payload set according to the effective mode.
 
     Every content-bearing field is projected, not just the two bodies:
-    ``stream_output_blocks`` carries the streamed tool calls (and therefore their
-    arguments), so a sink allowed only masked content must not receive it
-    verbatim. ``raw_stream`` is the exception by construction — it is the verbatim
-    wire text, and rewriting it would destroy the one property it exists for
-    (byte-exact capture) — so it is only size-capped, and a deployment that turns
-    raw capture on is choosing to store the frames unmasked.
+    ``stream_output_blocks`` carries the streamed tool calls and their arguments.
+    ``raw_stream`` is the exception by construction: rewriting it would destroy the
+    byte-exact capture it exists for, so it is only size-capped. A deployment that
+    turns raw capture on is choosing to store the frames unmasked.
     """
     if mode == "masked":
         request_headers: Any = mask_headers(content.request_headers)
@@ -79,9 +75,8 @@ def _project_content(
 def _withheld_content(content: ContentFacts, *, mask_headers_too: bool) -> ContentFacts:
     """The same observation with its payloads removed.
 
-    Headers survive: they are diagnostic metadata (masked, never free-form
-    content) and the log store deliberately keeps them on body-less rows. Only
-    the bodies, the reassembled stream and the raw SSE buffer are dropped.
+    Headers survive: they are diagnostic metadata (masked, never free-form content)
+    and the log store deliberately keeps them on body-less rows.
     """
     return replace(
         content,

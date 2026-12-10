@@ -1,14 +1,10 @@
 """OpenRouter provider adapter.
 
-This provider uses direct HTTP calls to OpenRouter's OpenAI-compatible API.
-OpenRouter provides a unified interface to access 100+ LLM models from various providers.
-
-OpenRouter specific features:
-- Supports model routing with "provider/model" format (e.g., "anthropic/claude-3-opus")
-- Supports custom headers for analytics (HTTP-Referer, X-Title)
-- Returns `reasoning` field instead of `reasoning_content` for thinking models
-- Expects `reasoning` field in assistant messages (not `reasoning_content`)
-- Sends SSE comments (e.g., ": OPENROUTER PROCESSING") during streaming
+OpenRouter's OpenAI-compatible API routes to 100+ models: ids are
+``provider/model``, thinking models use a ``reasoning`` field in both directions
+(not ``reasoning_content``), app attribution rides ``HTTP-Referer``/
+``X-OpenRouter-Title``, and SSE comments (``: OPENROUTER PROCESSING``) appear
+during streaming.
 """
 
 import base64
@@ -37,11 +33,10 @@ from llm_proxy.streaming.sse_parse import parse_sse_data_line
 
 logger = get_logger(__name__)
 
-#: Default app-attribution values, applied when the operator has not configured
-#: their own: requests made through the proxy are credited to the LLM Proxy
-#: project on OpenRouter's rankings and analytics. Overridden per provider by
-#: the ``app_attribution`` config field or by ``HTTP-Referer`` /
-#: ``X-OpenRouter-Title`` entries in ``custom_headers``.
+#: Default app-attribution values, applied when the operator configured none. Requests
+#: through the proxy are then credited to the LLM Proxy project; the
+#: ``app_attribution`` config field or ``HTTP-Referer``/``X-OpenRouter-Title`` in
+#: ``custom_headers`` override them.
 DEFAULT_ATTRIBUTION_URL = "https://github.com/zwldarren/llm-proxy"
 DEFAULT_ATTRIBUTION_TITLE = "LLM Proxy"
 
@@ -53,12 +48,9 @@ class OpenRouterAdapter(
     SystemOneCapabilityMixin,
     NativePassthroughChatBase,
 ):
-    """OpenRouter provider using direct HTTP calls to OpenAI-compatible API.
-
-    OpenRouter provides unified access to multiple LLM providers through a
-    single API. Extends ``NativePassthroughChatBase`` with OpenRouter-specific
-    features: a native Responses endpoint, the unified ``reasoning`` request
-    object, per-request control-header forwarding, and app attribution.
+    """OpenRouter adapter: native Responses/Messages passthrough plus the unified
+    ``reasoning`` request object, per-request control-header forwarding and app
+    attribution.
     """
 
     _DEFAULT_PROVIDER_NAME = "openrouter"
@@ -74,42 +66,36 @@ class OpenRouterAdapter(
     # OpenRouter's dedicated Image API is at /images (not /images/generations).
     IMAGES_ENDPOINT = "/images"
     RERANK_ENDPOINT = "/rerank"
-    #: OpenRouter carries images in the System One envelope as ``image_url``
-    #: parts inside ``state`` (and inside a question's instructions), the same
-    #: part shape its Chat Completions route uses. Its own remote-image rule
-    #: applies unchanged: a part's URL must be a base64 data URL, since OpenRouter
-    #: does not fetch hosted ones — which is why the bridge inlines them first.
+    #: OpenRouter carries images in the System One envelope as ``image_url`` parts
+    #: inside ``state``, the same shape its Chat Completions route uses. Its
+    #: remote-image rule applies: a URL must be a base64 data URL, since OpenRouter
+    #: does not fetch hosted ones, which is why the bridge inlines them first.
     SYSTEMONE_IMAGE_CHANNEL = "state_parts"
 
-    # OpenRouter exposes native OpenAI Responses and Anthropic Messages
-    # endpoints alongside Chat Completions, so ``/v1/responses`` and
-    # ``/v1/messages`` clients are forwarded verbatim: reasoning mode/context,
-    # provider routing, plugins, transforms and usage accounting all survive
-    # instead of being dropped by the Chat Completions translation (ADR-0002).
-    # Anthropic clients otherwise pay a double translation — Messages ->
-    # Chat Completions -> Messages — on every request.
+    # OpenRouter exposes native Responses and Anthropic Messages endpoints, so those
+    # clients are forwarded verbatim and keep reasoning mode/context, provider
+    # routing, plugins, transforms and usage accounting that the Chat Completions
+    # translation drops (ADR-0002); Anthropic clients would otherwise pay a double
+    # translation on every request.
     native_protocols = frozenset({"anthropic", "openresponses"})
     RESPONSES_PATH = "/responses"
     ANTHROPIC_MESSAGES_PATH = "/messages"
 
-    # The Chat Completions wire accepts the unified ``reasoning`` object
-    # (``effort`` plus the Responses-only ``mode``/``context``/``summary``),
-    # so the request builder emits that instead of a bare ``reasoning_effort``.
+    # The Chat Completions wire accepts the unified ``reasoning`` object (``effort``
+    # plus the Responses-only ``mode``/``context``/``summary``) instead of a bare
+    # ``reasoning_effort``.
     REASONING_OBJECT = True
 
-    # A router fans out to many upstreams: the client's Codex/Claude Code
-    # fingerprint headers describe its original target, not the routed
-    # upstream, so only OpenRouter's own control headers are forwarded.
+    # A router fans out to many upstreams, so the client's Codex/Claude Code
+    # fingerprint headers describe its original target, not the routed upstream.
     FORWARD_CLIENT_HEADERS = False
 
-    #: App-attribution title headers, in precedence order. ``X-OpenRouter-Title``
-    #: is the current name; ``X-Title`` is kept for backwards compatibility.
+    #: ``X-OpenRouter-Title`` is current; ``X-Title`` is kept for compatibility.
     _ATTRIBUTION_TITLE_HEADERS = ("X-OpenRouter-Title", "X-Title")
 
-    #: Attribution headers a client must never control (``X-Title`` mirrors
-    #: ``_ATTRIBUTION_TITLE_HEADERS``; the rest complete the app identity).
-    #: They come from the operator's ``app_attribution``/``custom_headers``
-    #: only, so a client cannot spoof the app credited on OpenRouter.
+    #: Attribution headers a client must never control: they come from the operator's
+    #: ``app_attribution``/``custom_headers`` only, so a client cannot spoof the app
+    #: credited on OpenRouter.
     _ATTRIBUTION_CONTROL_HEADERS = frozenset(
         {
             "x-openrouter-title",
@@ -119,32 +105,26 @@ class OpenRouterAdapter(
         }
     )
 
-    #: Protocol-level Anthropic headers forwarded from an Anthropic-protocol
-    #: client. ``anthropic-version`` pins the API revision and
-    #: ``anthropic-beta`` opts into beta features; both describe the request,
-    #: unlike the app fingerprints (``x-app``, ``user-agent``) captured
-    #: alongside them, which describe the client's original target and stay
-    #: behind for a router.
+    #: Protocol-level Anthropic headers forwarded from an Anthropic-protocol client:
+    #: both describe the request, unlike the app fingerprints captured alongside
+    #: them, which describe the client's original target and stay behind for a router.
     _ANTHROPIC_PROTOCOL_HEADERS = frozenset({"anthropic-version", "anthropic-beta"})
 
-    #: OpenRouter request fields documented as supported on each endpoint but
-    #: absent from the OpenAI schema. Declaring them here keeps a client's
-    #: routing, fallback, plugin, caching and accounting options intact even
-    #: when ``unknown_fields_policy`` is narrowed to ``ignore`` or ``error``.
+    #: OpenRouter request fields documented on each endpoint but absent from the OpenAI
+    #: schema. Declaring them keeps a client's routing, fallback, plugin, caching and
+    #: accounting options intact under ``unknown_fields_policy: ignore``/``error``.
     EXEMPT_EXTRA_KEYS = {
         RequestType.CHAT: frozenset(
             {
-                # Provider routing and model fallbacks. ``route`` is
-                # deprecated upstream in favour of providers.sort.partition.
+                # Provider routing and model fallbacks; ``route`` is deprecated upstream
+                # in favour of providers.sort.partition.
                 "provider",
                 "models",
                 "route",
-                # Request/response extensions. ``transforms`` (middle-out),
-                # ``usage`` (include) and ``include_reasoning`` are legacy:
-                # current docs replace them with the context-compression
-                # plugin, stream_options.include_usage and reasoning.exclude.
-                # Kept so clients that still send them are not silently
-                # stripped.
+                # Request/response extensions. ``transforms`` (middle-out), ``usage``
+                # (include) and ``include_reasoning`` are legacy, replaced by the
+                # context-compression plugin, stream_options.include_usage and
+                # reasoning.exclude; kept so clients still sending them are not stripped.
                 "plugins",
                 "transforms",
                 "usage",
@@ -153,66 +133,52 @@ class OpenRouterAdapter(
                 "preset",
                 "include_reasoning",
                 "structured_outputs",
-                # Prompt caching: a top-level breakpoint covers the last
-                # cacheable block. Per-block markers need no exemption — they
-                # ride inside message content, which the wire-reuse tier
-                # forwards verbatim; only a rebuilt body drops them.
+                # Prompt caching: a top-level breakpoint covers the last cacheable
+                # block. Per-block markers ride inside message content, which the
+                # wire-reuse tier forwards verbatim; only a rebuilt body drops them.
                 "cache_control",
-                # Sampling parameters OpenRouter documents but OpenAI's schema
-                # does not have.
+                # Sampling parameters OpenRouter documents but OpenAI's schema lacks.
                 "min_p",
                 "top_k",
                 "top_a",
                 "repetition_penalty",
             }
         ),
-        # /api/v1/embeddings documents input_type, session_id and trace
-        # alongside the shared provider routing block.
+        # /api/v1/embeddings documents input_type, session_id, trace, provider and user.
         RequestType.EMBEDDING: frozenset({"input_type", "session_id", "trace", "provider", "user"}),
-        # /api/v1/rerank documents the shared provider routing block plus the
-        # session/trace/user observability fields.
+        # /api/v1/rerank documents the routing block plus session/trace/user.
         RequestType.RERANK: frozenset({"provider", "session_id", "trace", "user"}),
-        # /api/v1/images documents the normalized resolution/aspect_ratio
-        # knobs, seed, reference images and the routing block.
+        # /api/v1/images documents the normalized resolution/aspect_ratio knobs, seed,
+        # reference images and the routing block.
         RequestType.IMAGE_GENERATION: frozenset(
             {"resolution", "aspect_ratio", "seed", "input_references", "provider"}
         ),
-        # /api/v1/audio/speech takes voice-cloning references and provider
-        # options.
+        # /api/v1/audio/speech takes voice-cloning references and provider options.
         RequestType.SPEECH: frozenset({"input_references", "provider"}),
-        # /api/v1/audio/transcriptions takes provider options; routing
-        # preferences (order/only/ignore) are explicitly not applied upstream.
+        # /api/v1/audio/transcriptions takes provider options; routing preferences
+        # (order/only/ignore) are explicitly not applied upstream.
         RequestType.TRANSCRIPTION: frozenset({"provider"}),
-        # /api/v1/systemone documents the shared provider routing block plus
-        # the session/trace/user observability fields (the same superset the
-        # TypeSafe SDKs send).
+        # /api/v1/systemone documents the routing block plus session/trace/user (the
+        # same superset the TypeSafe SDKs send).
         RequestType.SYSTEMONE: frozenset({"provider", "session_id", "trace", "user"}),
     }
 
     def _models_params(self) -> dict[str, Any]:
         """List every modality, not just text.
 
-        ``/api/v1/models`` defaults to ``output_modalities=text``, which hides
-        the image, video, audio and embedding models. This adapter also serves
-        OpenRouter's image, speech and transcription endpoints, so the operator
-        picking a model here has to be able to see them.
+        ``/api/v1/models`` defaults to ``output_modalities=text``, which hides the
+        image, video, audio and embedding models this adapter can also serve.
         """
         return {"output_modalities": "all"}
 
     def _systemone_decisions_url(self: SystemOneSelf, request: InternalSystemOneRequest) -> str:
         """Keep ``/v1/decisions`` on the System One route, under its own override key.
 
-        OpenRouter serves the same envelope on a second route, ``/api/alpha/decisions``
-        — beside ``/api/v1`` rather than under it, and still alpha — so it is not the
-        default while it is alpha. A deployment reaches it by pinning the full URL,
-        which is what resolving under the ``decisions`` key buys over inheriting
-        ``systemone``'s:
-
-            endpoint_base_urls:
-              decisions: "https://openrouter.ai/api/alpha/decisions"
-
-        When that route graduates, pointing this method at it is the whole change.
-        See ADR-0019.
+        OpenRouter also serves the envelope on ``/api/alpha/decisions``, beside
+        ``/api/v1`` rather than under it and still alpha, so it is not the default; a
+        deployment pins it through the ``decisions`` key of ``endpoint_base_urls``,
+        which leaves the ``systemone`` override free. When the route graduates,
+        pointing this method at it is the whole change (ADR-0019).
         """
         return self._resolve_endpoint_url("decisions", self.SYSTEMONE_ENDPOINT, model=request.model)
 
@@ -221,17 +187,13 @@ class OpenRouterAdapter(
         auth_header: str | None = None,
         auth_prefix: str | None = None,
     ) -> dict[str, str]:
-        """Build upstream headers: provider headers + attribution + client opt-ins.
+        """Build upstream headers: provider headers + client opt-ins + attribution.
 
         Order matters. ``super()`` applies ``EXTRA_HEADERS`` and the operator's
-        ``custom_headers`` first; the client's forwarded OpenRouter control
-        headers (router metadata, response caching, ``x-session-id``,
-        ``x-anthropic-beta``) come next; the attribution defaults fill in last.
-        Both merges are non-destructive, so an operator
-        who sets ``HTTP-Referer``/``X-OpenRouter-Title`` in ``custom_headers``
-        (or through the typed attribution fields) always wins over the default
-        project link. Attribution headers are filtered out of the client set
-        first, so a client cannot spoof the app identity.
+        ``custom_headers`` first, the client's forwarded OpenRouter control headers
+        next, the attribution defaults last; both merges are non-destructive, so an
+        operator-supplied value always wins. Attribution headers are filtered out of
+        the client set, so a client cannot spoof the app identity.
         """
         headers = super()._build_headers(auth_header, auth_prefix)
         client_headers = {
@@ -274,18 +236,16 @@ class OpenRouterAdapter(
 
         visibility = attribution.get("visibility")
         if visibility == "hidden" and "x-openrouter-app-visibility" not in existing:
-            # Only meaningful alongside HTTP-Referer — and that header is always
-            # present by the time we get here (default or operator-supplied).
+            # Only meaningful alongside HTTP-Referer, which is always present by now.
             headers["X-OpenRouter-App-Visibility"] = "hidden"
 
     async def _native_completion(self, request: InternalRequest) -> InternalResponse:
         """Native Responses completion with OpenRouter cost extraction.
 
-        The base implementation carries the upstream body verbatim and parses
-        only usage; OpenRouter also reports the actual billed cost in
-        ``usage.cost``, which the billing pipeline reads from
-        ``provider_info["openrouter_cost"]``. Reusing the chat path's
-        post-processing keeps the two tiers' metadata identical.
+        The base carries the upstream body verbatim and parses only usage; OpenRouter
+        also reports the billed cost in ``usage.cost``, which billing reads from
+        ``provider_info["openrouter_cost"]``. Reusing the chat path's post-processing
+        keeps the two tiers' metadata identical.
         """
         result = await super()._native_completion(request)
         body = result.provider_info.get("_raw_response_body")
@@ -301,19 +261,15 @@ class OpenRouterAdapter(
     def _post_process_chat_response(
         self, response: dict[str, Any], result: InternalResponse
     ) -> InternalResponse:
-        """Extract provider metadata from response."""
         if "choices" in response:
-            # The chat serializer's unknown-field dump only makes sense for a
-            # Chat Completions body. A Responses or Messages body (both take the
-            # native tier) has no ``choices`` and would otherwise spill its whole
-            # envelope — ``output``, ``content``, ``stop_reason``, ... — into
-            # provider_info.
+            # The chat serializer's unknown-field dump only makes sense for a Chat
+            # Completions body; a Responses or Messages body would spill its whole
+            # envelope (``output``, ``content``, ``stop_reason``, ...) into provider_info.
             unknown_fields = self._get_serializer().extract_unknown_response_fields(response)
             if unknown_fields:
                 result.provider_info.update(unknown_fields)
 
-        # OpenRouter reports cost in usage.cost (non-streaming), on every
-        # endpoint including the native Messages one.
+        # OpenRouter reports cost in usage.cost, on every endpoint here.
         usage = response.get("usage", {})
         if isinstance(usage, dict):
             cost = reported_cost(usage)
@@ -333,14 +289,12 @@ class OpenRouterAdapter(
     def _build_image_raw(self, request: Any) -> dict[str, Any]:
         """Build the Image API body: ``output_format``, not ``response_format``.
 
-        ``/api/v1/images`` documents ``output_format`` (png/jpeg/webp/svg) and
-        always answers with base64 data, so the OpenAI-shaped
-        ``response_format`` (url|b64_json) and ``style`` are not part of its
-        schema and are dropped instead of being forwarded as unknown fields.
-        The same schema documents ``background`` and ``output_compression`` for
-        every image model, which the shared builder only emits for models whose
-        slug starts with ``gpt-image-`` — never the case here, since OpenRouter
-        slugs are namespaced (``openai/gpt-image-1``).
+        ``/api/v1/images`` documents ``output_format`` (png/jpeg/webp/svg) and always
+        answers with base64, so the OpenAI-shaped ``response_format`` and ``style`` are
+        dropped rather than forwarded as unknown fields. It also documents
+        ``background`` and ``output_compression`` for every model, which the shared
+        builder only emits for ``gpt-image-*`` slugs, never for an OpenRouter slug,
+        which is namespaced (``openai/gpt-image-1``).
         """
         body = super()._build_image_raw(request)
         body.pop("response_format", None)
@@ -359,14 +313,9 @@ class OpenRouterAdapter(
     async def image_generation(self, request: Any, **kwargs: Any) -> Any:
         """Generate images via OpenRouter's dedicated Image API.
 
-        OpenRouter's Image API is at ``/api/v1/images`` (not
-        ``/api/v1/images/generations``) and reports the actual cost in
-        ``usage.cost``.  This override:
-
-        1. Uses the correct endpoint (``/images``).
-        2. Extracts ``usage.cost`` from the raw response and stores it in
-           ``provider_info["openrouter_cost"]`` so the billing pipeline
-           can use the provider-reported cost.
+        The endpoint is ``/api/v1/images`` (not ``/images/generations``), and the
+        actual cost arrives in ``usage.cost``, stored in
+        ``provider_info["openrouter_cost"]`` for the billing pipeline.
         """
         url = self._image_generation_url(model=request.model)
         headers = self._build_headers()
@@ -376,7 +325,6 @@ class OpenRouterAdapter(
 
         response = await self._post_json_with_retry(url, headers, outbound.json_body)
 
-        # Extract OpenRouter's reported cost before parsing.
         openrouter_cost = reported_cost(response.get("usage"))
 
         result = self.from_image_provider_format(response)
@@ -385,16 +333,9 @@ class OpenRouterAdapter(
 
         return result
 
-    # ------------------------------------------------------------------
-    # Speech-to-Text — OpenRouter uses JSON with input_audio instead of
-    # multipart form data (OpenAI-compatible format difference).
-    # ------------------------------------------------------------------
-
     async def transcription(self, request: Any, **kwargs: Any) -> Any:
-        """Transcribe audio using OpenRouter's JSON-based STT API.
-
-        OpenRouter expects JSON with ``input_audio`` (base64 + format)
-        rather than OpenAI's multipart form data with a file upload.
+        """Transcribe audio through OpenRouter's JSON STT API, which takes
+        ``input_audio`` (base64 + format) rather than OpenAI's multipart upload.
         """
         if not request.file:
             raise ValueError("Audio file data is required for transcription")
@@ -423,13 +364,13 @@ class OpenRouterAdapter(
             response_data = {"text": response.text}
 
         result = self._parse_transcription_response(response_data, request.response_format)
-        # STT is billed per second upstream; ``usage.cost`` is the authoritative
-        # figure and takes precedence over the local audio-duration estimate.
+        # STT is billed per second upstream; ``usage.cost`` is authoritative and wins
+        # over the local audio-duration estimate.
         openrouter_cost = reported_cost(response_data.get("usage"))
         if openrouter_cost is not None:
             result.provider_info["openrouter_cost"] = openrouter_cost
-        # Parity with AudioCapabilityMixin.transcription, which this override
-        # replaces: carries Retry-After / X-Generation-Id to the client.
+        # Parity with AudioCapabilityMixin.transcription: carries Retry-After /
+        # X-Generation-Id to the client.
         result.provider_info["_rate_limit_headers"] = extract_rate_limit_headers(
             getattr(response, "headers", None)
         )
@@ -472,10 +413,8 @@ class OpenRouterAdapter(
     async def translation(self, request: Any, **_kwargs: Any) -> Any:
         """Reject audio translation: OpenRouter has no such endpoint.
 
-        The inherited ``AudioCapabilityMixin.translation`` posts multipart to
-        ``/audio/translations``; OpenRouter documents speech and transcriptions
-        only, so that request can only come back as an opaque upstream 404.
-        Failing here names the limitation instead.
+        The inherited mixin posts multipart to ``/audio/translations``, which here can
+        only come back as an opaque upstream 404; failing here names the limitation.
         """
         raise ValidationError(
             message=(
@@ -489,10 +428,8 @@ class OpenRouterAdapter(
     def _build_transcription_request(
         self, request: Any, *, stream: bool = False
     ) -> tuple[str, dict[str, str], dict[str, Any]]:
-        """Build URL, headers, and body for an OpenRouter transcription request.
-
-        Shared between transcription() and stream_transcription() to avoid
-        code duplication.
+        """Build URL, headers and body for an OpenRouter transcription request,
+        shared by ``transcription()`` and ``stream_transcription()``.
         """
         url = self._transcription_url(request)
         headers = self._build_headers()
@@ -529,11 +466,9 @@ class OpenRouterAdapter(
 
 
 #: ``response_format`` values OpenRouter's audio endpoints accept. TTS takes
-#: ``mp3`` or ``pcm`` (the upstream default is ``pcm``; the model layer's
-#: ``mp3`` is in range). The TTS guide's prose mentions ``wav``, but the
-#: OpenAPI schema enums only ``mp3``/``pcm``, so validation follows the
-#: schema. STT takes ``json`` or ``verbose_json`` — ``text``, ``srt`` and
-#: ``vtt`` are rejected upstream with a 400.
+#: ``mp3``/``pcm``: the TTS guide's prose mentions ``wav``, but the OpenAPI schema
+#: only enums the two, so validation follows the schema. STT takes ``json`` or
+#: ``verbose_json``; ``text``, ``srt`` and ``vtt`` are rejected upstream with a 400.
 SPEECH_RESPONSE_FORMATS = frozenset({"mp3", "pcm"})
 TRANSCRIPTION_RESPONSE_FORMATS = frozenset({"json", "verbose_json"})
 
@@ -541,8 +476,8 @@ TRANSCRIPTION_RESPONSE_FORMATS = frozenset({"json", "verbose_json"})
 def _require_response_format(value: str | None, supported: frozenset[str], endpoint: str) -> None:
     """Reject an audio ``response_format`` OpenRouter does not accept.
 
-    Validating at the proxy boundary turns an opaque upstream 400 into a
-    request error naming the endpoint and the accepted values.
+    Validating at the proxy boundary turns an opaque upstream 400 into a request error
+    naming the endpoint and the accepted values.
     """
     if value is None or value in supported:
         return

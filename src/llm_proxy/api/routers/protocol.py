@@ -1,11 +1,7 @@
 """Dynamic protocol router factory.
 
-This module provides a factory function to create routers for protocol endpoints,
-preserving OpenAPI documentation by creating specific endpoints for each protocol
-rather than using wildcard routes.
-
-The factory dynamically creates APIRouter instances with properly typed endpoints
-that integrate with the UnifiedProcessor infrastructure.
+Builds one router per registered protocol with concrete typed endpoints, so
+OpenAPI documentation survives instead of a wildcard route.
 """
 
 import asyncio
@@ -53,8 +49,7 @@ from llm_proxy.services import runtime_services
 
 logger = get_logger(__name__)
 
-# Lookup table for non-chat protocol context builders.
-# Add new protocol types here instead of adding boolean flags + elif branches.
+# Non-chat protocol context builders; add a protocol type here, not a flag + elif.
 _NON_CHAT_CONTEXT_BUILDERS: frozendict[str, Any] = frozendict(
     {
         "embeddings": build_embeddings_request_context,
@@ -78,23 +73,11 @@ def _create_endpoint_fn(
     endpoint: ProtocolEndpoint,
     middleware: list[Callable[[Any, Request], Awaitable[None]]],
 ) -> Callable[[Any, Request], Awaitable[Any]]:
-    """Create a request handler function for a protocol endpoint.
-
-    Applies protocol-specific middleware and processes the request
-    through the UnifiedProcessor.
-
-    Args:
-        endpoint: The protocol endpoint configuration
-        middleware: List of middleware functions to apply
-
-    Returns:
-        An async handler function
-    """
+    """Run one protocol request through its middleware and the UnifiedProcessor."""
     protocol_name = endpoint.name
 
     async def handle_protocol_request(request: Any, fastapi_request: Request) -> Any:
-        """Handle a protocol request using the UnifiedProcessor."""
-        # For protocols with custom request parsing (e.g., multipart uploads)
+        # Multipart protocols parse the HTTP request themselves.
         if request is None:
             if endpoint.parse_http_request is not None:
                 request = await endpoint.parse_http_request(fastapi_request)
@@ -105,8 +88,7 @@ def _create_endpoint_fn(
                 )
 
         # Stash the parsed model for early-failure logging (multipart protocols
-        # bypass the stash in create_traced_handler). Dumped lazily on the
-        # failure path; see exceptions._capture_early_failure_request_data.
+        # bypass the stash in create_traced_handler).
         if request is not None and hasattr(request, "model_dump"):
             facts_for(fastapi_request).parsed_request_body = request
 
@@ -128,9 +110,9 @@ def _create_endpoint_fn(
                 request, fastapi_request, protocol_name=protocol_name
             )
 
-        # OpenResponses ``background`` mode: return immediately with an
-        # in_progress response and run the request as a background task, then
-        # persist the result so GET /v1/responses/{id} can retrieve it.
+        # OpenResponses ``background`` mode: answer immediately with an
+        # in_progress response, run the request as a task, then persist the result
+        # so GET /v1/responses/{id} can retrieve it.
         if protocol_name == "openresponses" and getattr(request, "background", False):
             process_coro = processor.process(
                 protocol_request=request, req=fastapi_request, context=context
@@ -140,8 +122,7 @@ def _create_endpoint_fn(
             )
 
         # The proxy owns background mode (ADR-0067); ``background_options`` is
-        # only valid alongside an upstream background job and is rejected when
-        # ``background`` is false/omitted, so drop it before processing.
+        # only valid alongside an upstream background job, so drop it here.
         if (
             protocol_name == "openresponses"
             and getattr(request, "background_options", None) is not None
@@ -153,8 +134,7 @@ def _create_endpoint_fn(
         )
 
         # CDN proxies (e.g. Cloudflare) abort requests that stay silent for
-        # ~100s. Slow non-streaming requests (long-reasoning models) opt
-        # into whitespace heartbeats to survive that budget. See keepalive.py.
+        # ~100s; slow non-streaming requests opt into whitespace heartbeats.
         keepalive = resolve_keepalive_params(
             runtime_services(fastapi_request).config_manager_or_none()
         )
@@ -167,9 +147,8 @@ def _create_endpoint_fn(
                 request=fastapi_request,
             )
 
-        # Everything else (streaming, disabled keepalive, binary protocols):
-        # poll for client disconnects while the pipeline runs so abandoned
-        # requests stop generating and are logged as failures.
+        # Otherwise poll for client disconnects so abandoned requests stop
+        # generating and are logged as failures.
         return await await_with_disconnect_monitor(process_coro, fastapi_request)
 
     return handle_protocol_request
@@ -183,30 +162,25 @@ async def _run_background_openresponses(
 ) -> JSONResponse:
     """Run an OpenResponses request in the background and return immediately.
 
-    The spec's ``background`` field asks the server to run the request in the
-    background and return immediately. The proxy generates a response id
-    upfront, persists an ``in_progress`` placeholder so the id is pollable
-    right away, spawns the processing as a background task, and overwrites the
-    stored response with the final result so the client can poll
-    ``GET /v1/responses/{id}``.
+    The id is generated upfront and an ``in_progress`` placeholder is stored so
+    ``GET /v1/responses/{id}`` is pollable right away; the final result overwrites it.
     """
     response_id = f"resp_{secrets.token_hex(12)}"
     model = getattr(request, "model", "") or ""
     created_at = int(time.time())
 
-    # Background responses must be persisted for polling; force store on the
-    # request so the response body carries it. Streaming has no consumer in
-    # background mode, so the request is executed non-streaming.
+    # Background responses must be persisted for polling, so force the store flag
+    # on; streaming has no consumer in background mode, so run non-streaming.
     if hasattr(request, "store"):
         request.store = True
     if hasattr(request, "stream"):
         request.stream = False
     # The proxy runs background mode itself, so the upstream call must be
     # synchronous: a forwarded ``background`` makes a native upstream answer
-    # ``queued`` and the stored body never becomes terminal. Clear both fields
-    # to ``None`` so ``model_dump(exclude_none=True)`` omits them completely,
-    # and tell RequestExecutionStage not to persist a duplicate orphaned copy
-    # under the inner response id (ADR-0067).
+    # ``queued`` and the stored body never becomes terminal. Both fields go to
+    # ``None`` so ``model_dump(exclude_none=True)`` omits them, and the
+    # RequestExecutionStage must not persist a duplicate orphaned copy under the
+    # inner response id (ADR-0067).
     if hasattr(request, "background"):
         request.background = None
     if hasattr(request, "background_options"):
@@ -221,10 +195,9 @@ async def _run_background_openresponses(
         store = ResponseStore(redis_client=redis_client)
 
     if store is None:
-        # Background responses must be pollable via GET /v1/responses/{id};
-        # without response storage the in_progress placeholder would never
-        # resolve and the client would poll a dangling id forever. Fail fast
-        # instead of returning a 200 that can never complete.
+        # Without response storage the placeholder would never resolve and the
+        # client would poll a dangling id forever; fail fast instead of returning
+        # a 200 that can never complete.
         process_coro.close()
         raise ConfigurationError(
             message="Background mode requires response storage. Redis must be enabled "
@@ -245,8 +218,7 @@ async def _run_background_openresponses(
         "background": True,
     }
 
-    # Persist the in_progress placeholder immediately so polling
-    # GET /v1/responses/{id} succeeds while the request is still running.
+    # Persist the placeholder now so polling succeeds while the request runs.
     placeholder_stored = False
     if store is not None and api_key_name:
         try:
@@ -260,17 +232,15 @@ async def _run_background_openresponses(
             response = await process_coro
             body = orjson.loads(response.body)
         except asyncio.CancelledError:
-            # Cancelled in-flight by POST /v1/responses/{id}/cancel; the cancel
-            # endpoint already wrote the terminal ``cancelled`` body to Redis.
+            # Cancelled by POST /v1/responses/{id}/cancel, which already wrote the
+            # terminal ``cancelled`` body to Redis.
             return
         except Exception as exc:  # noqa: BLE001 - persist failures too
             logger.error(f"Background response {response_id} failed: {exc}")
             body = None
-        # The pipeline may succeed at the HTTP level while the upstream
-        # failed (provider 4xx/5xx -> error-handler body {"error": ...}).
-        # Such a body is not a response object: storing it would make
-        # GET /v1/responses/{id} 500 on missing required fields, so it is
-        # normalized into a spec-shaped failed response carrying the error.
+        # A provider 4xx/5xx leaves an error-handler body, not a response object;
+        # storing it would make GET /v1/responses/{id} 500 on missing required
+        # fields, so normalize it into a spec-shaped failed response.
         if not isinstance(body, dict) or body.get("object") != "response":
             error_payload: dict[str, Any] | None = None
             if isinstance(body, dict):
@@ -305,17 +275,16 @@ async def _run_background_openresponses(
         if body.get("status") in ("queued", "in_progress"):
             body["status"] = "completed"
             body["completed_at"] = int(time.time())
-        # Stored responses must carry the input so follow-up continuations can
-        # replay the conversation (the formatted body does not include it).
+        # Stored responses must carry the input so follow-up continuations replay
+        # the conversation (the formatted body does not include it).
         input_items = await _background_input_items(request, store, api_key_name)
         if input_items is not None:
             body["input"] = input_items
         if store is not None and api_key_name:
             try:
-                # Guard against races where cancel_response marked the response
-                # cancelled or delete_response removed it while the upstream
-                # call was finishing: never overwrite a cancelled record or
-                # resurrect a deleted one.
+                # Never overwrite a record the cancel endpoint marked cancelled, or
+                # resurrect one the delete endpoint removed while the upstream call
+                # was finishing.
                 current = await store.retrieve(api_key_name, response_id)
                 if (placeholder_stored and current is None) or (
                     isinstance(current, dict) and current.get("status") == "cancelled"
@@ -326,10 +295,9 @@ async def _run_background_openresponses(
                 logger.error(f"Failed to store background response {response_id}", exc_info=True)
 
     task = asyncio.create_task(_background_execute())
-    # Keep a strong reference to the task (the event loop only holds weak
-    # references, so an unreferenced task may be garbage collected mid-run) and
-    # retrieve its result so unexpected failures are logged instead of surfacing
-    # as "Task exception was never retrieved".
+    # Keep a strong reference (the event loop holds only weak ones) and retrieve the
+    # result so failures are logged instead of surfacing as "Task exception was
+    # never retrieved".
     services = runtime_services(fastapi_request)
     background_tasks = services.background_tasks()
     background_tasks.add(task)
@@ -349,11 +317,8 @@ async def _background_input_items(
 ) -> list[dict[str, Any]] | None:
     """Materialize the input items to store with a background response.
 
-    Mirrors the WebSocket transport's continuation logic: the previous
-    response's input + output are prepended to the new input, so a follow-up
-    ``previous_response_id`` referencing this response replays the full
-    conversation. Falls back to the raw new input when the previous response
-    cannot be resolved.
+    Mirrors the WebSocket transport: the previous response's input and output are
+    prepended, so a ``previous_response_id`` follow-up replays the conversation.
     """
     try:
         raw_input = request.model_dump(exclude_none=True).get("input")
@@ -387,7 +352,6 @@ async def _background_input_items(
 
 
 def _log_background_task_failure(task: asyncio.Task) -> None:
-    """Log unexpected background-task failures and retrieve their result."""
     if task.cancelled():
         return
     exc = task.exception()
@@ -399,10 +363,8 @@ def _with_trailing_slash_variants(paths: list[str]) -> list[str]:
     """Expand paths with their trailing-slash forms, preserving order.
 
     The SPA catch-all (``GET /{full_path:path}``) partial-matches ahead of
-    Starlette's ``redirect_slashes``, so a POST to ``/v1/messages/`` (what a
-    client sends when its base URL ends in a slash) would otherwise 405
-    instead of reaching the endpoint. Registering the trailing-slash form
-    removes that shadowing without relying on clients following a 307.
+    Starlette's ``redirect_slashes``, so a POST to ``/v1/messages/`` would
+    otherwise 405 instead of reaching the endpoint.
     """
     variants: list[str] = []
     for path in paths:
@@ -420,18 +382,9 @@ def create_protocol_router(
 ) -> APIRouter:
     """Create a FastAPI router for a protocol endpoint.
 
-    This function creates a router with endpoints that preserve OpenAPI
-    documentation by using the protocol's specific request/response models.
-
-    Args:
-        endpoint: The protocol endpoint configuration
-        include_docs_endpoint: Whether to include a protocol info endpoint
-        fast_path_registry: When provided, every JSON-body path of this endpoint
-            is registered for the exact-path ASGI fast path (see
-            :mod:`llm_proxy.api.fast_path`).
-
-    Returns:
-        Configured APIRouter instance
+    Concrete typed endpoints keep OpenAPI documentation per protocol.
+    ``fast_path_registry`` opts every JSON-body path into the exact-path fast
+    path (see :mod:`llm_proxy.api.fast_path`).
     """
     paths = endpoint.paths
     path = paths[0] if paths else ""
@@ -443,19 +396,17 @@ def create_protocol_router(
 
     endpoint_fn = _create_endpoint_fn(endpoint, middleware)
 
-    # Register the JSON-body paths for the exact-path ASGI fast path. Endpoints
-    # without a request_model (multipart uploads) parse the HTTP request
-    # themselves, so they stay on the FastAPI route.
+    # Endpoints without a request_model (multipart uploads) parse the HTTP request
+    # themselves, so only JSON-body paths join the exact-path fast path.
     if fast_path_registry is not None and request_model is not None:
         for fast_path in _with_trailing_slash_variants(paths):
             fast_path_registry[fast_path] = FastPathEntry(
                 request_model=request_model, handler=endpoint_fn
             )
 
-    # create_standard_router wraps the handler with create_traced_handler
-    # itself; pre-wrapping here would double-wrap request_model=None endpoints
-    # (the outer wrapper calls handler_func(None, request), which the inner
-    # single-argument wrapper cannot accept).
+    # create_standard_router wraps the handler with create_traced_handler itself;
+    # pre-wrapping would double-wrap request_model=None endpoints, whose outer
+    # wrapper calls handler_func(None, request).
     router = create_standard_router(
         request_name=f"{endpoint.name}_endpoint",
         request_model=request_model,
@@ -466,11 +417,9 @@ def create_protocol_router(
         dependencies=[Depends(require_any_auth)],
     )
 
-    # Register path aliases — the declared aliases (paths[1:]) plus the
-    # trailing-slash form of every path — on the same handler. Clients with a
-    # base_url that omits or double-writes /v1, or that ends in a slash, still
-    # reach the endpoint. Wrap endpoint_fn once (create_standard_router wraps
-    # its own handler; aliases need the same single wrap).
+    # Register the declared aliases and the trailing-slash forms on the same
+    # handler, wrapped once like create_standard_router does, so clients whose
+    # base_url omits or doubles /v1 (or ends in a slash) still reach the endpoint.
     for alias_path in _with_trailing_slash_variants(paths)[1:]:
         alias_handler = create_traced_handler(
             f"http_request:{endpoint.name}:alias", endpoint_fn, request_model
@@ -490,10 +439,10 @@ def create_protocol_router(
         route_response_model,
         route_handler,
     ) in endpoint.additional_routes:
-        # Additional routes run inside the same protocol middleware chain as
-        # the main endpoint: the anthropic protocol captures client headers
-        # (anthropic-beta, Claude Code fingerprint, ...) here, and
-        # count_tokens forwards them upstream.
+        # Additional routes run inside the same protocol middleware chain as the
+        # main endpoint: the anthropic protocol captures client headers
+        # (anthropic-beta, Claude Code fingerprint, ...) here, and count_tokens
+        # forwards them upstream.
         async def middleware_route_handler(
             request: Any, fastapi_request: Request, _handler=route_handler
         ) -> Any:
@@ -501,8 +450,8 @@ def create_protocol_router(
                 await mw(request, fastapi_request)
             return await _handler(request, fastapi_request)
 
-        # Trailing-slash variants ride along so the SPA catch-all cannot
-        # shadow them (see _with_trailing_slash_variants).
+        # Trailing-slash variants ride along so the SPA catch-all cannot shadow
+        # them (see _with_trailing_slash_variants).
         for variant_path in _with_trailing_slash_variants([route_path]):
             route_trace_name = f"http_request:{endpoint.name}:{variant_path}"
             traced_route_handler = create_traced_handler(
@@ -525,7 +474,6 @@ def create_protocol_router(
 
 
 def _add_protocol_info_endpoint(router: APIRouter, endpoint: ProtocolEndpoint) -> None:
-    """Add an endpoint that returns protocol information."""
     path = endpoint.paths[0] if endpoint.paths else ""
 
     info_data = {
@@ -539,14 +487,9 @@ def _add_protocol_info_endpoint(router: APIRouter, endpoint: ProtocolEndpoint) -
 
 
 def create_protocol_list_router() -> APIRouter:
-    """Create a router with an endpoint listing all registered protocols.
-
-    Returns:
-        APIRouter with a /protocols endpoint
-    """
+    """Create a router listing all registered protocols under ``/v1``."""
 
     async def list_all_protocols() -> dict[str, Any]:
-        """Return information about all registered protocols."""
         return {"protocols": get_protocols_info()}
 
     router = APIRouter(prefix="/v1", tags=["protocols"])
@@ -559,19 +502,7 @@ def create_all_protocol_routers(
     include_docs_endpoint: bool = False,
     fast_path_registry: dict[str, FastPathEntry] | None = None,
 ) -> list[APIRouter]:
-    """Create routers for all registered protocols.
-
-    This function iterates through all registered protocols and creates
-    routers for each one.
-
-    Args:
-        include_docs_endpoint: Whether to include protocol info endpoints
-        fast_path_registry: Optional sink populated with exact-path fast-path
-            entries for every JSON-body protocol endpoint.
-
-    Returns:
-        List of APIRouter instances, one per registered protocol
-    """
+    """Create one router per registered protocol."""
     from llm_proxy.protocols.registry import get_protocol
 
     routers = []
@@ -598,14 +529,7 @@ def create_all_protocol_routers(
 def import_registered_protocol_modules(
     base_module: str = "llm_proxy.protocols",
 ) -> None:
-    """Import all protocol modules from the base package.
-
-    This triggers the registration of all protocols that use the
-    @register_protocol decorator in their __init__.py files.
-
-    Args:
-        base_module: The base module name for protocol packages
-    """
+    """Import every protocol module so its ``@register_protocol`` runs."""
     import importlib
     import pkgutil
 

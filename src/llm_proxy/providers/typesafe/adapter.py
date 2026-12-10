@@ -1,9 +1,8 @@
 """TypeSafe (Jev) provider implementation.
 
-TypeSafe serves the System One evaluation API at
-``https://api.typesafe.ai/v1/systemone``. It is not a chat provider, so the
-adapter implements the mandatory chat methods with a clear error and exposes
-:class:`SystemOneCapabilityMixin` for ``/v1/systemone`` traffic.
+TypeSafe serves only the System One evaluation API at
+``https://api.typesafe.ai/v1/systemone``, so the forced chat methods raise and
+``/v1/systemone`` traffic goes through :class:`SystemOneCapabilityMixin`.
 """
 
 from collections.abc import AsyncIterator
@@ -32,10 +31,9 @@ _UNSUPPORTED_MESSAGE = (
 def _needs_image_danger_zone(request: InternalSystemOneRequest) -> bool:
     """Whether a request carries one of TypeSafe's gated image features.
 
-    ``assets`` is the image channel (the bridge fills it with a Decisions
-    request's inline images) and ``box`` is the question type that locates
-    something in one. TypeSafe documents both as early features behind a
-    ``TypeSafe-Danger-Zone-Images`` opt-in header.
+    ``assets`` is the image channel and ``box`` the question type that locates
+    something in one; TypeSafe gates both behind the ``TypeSafe-Danger-Zone-Images``
+    opt-in header.
     """
     if request.extra.get("assets"):
         return True
@@ -47,20 +45,14 @@ def _needs_image_danger_zone(request: InternalSystemOneRequest) -> bool:
 
 @register_adapter("typesafe")
 class TypeSafeAdapter(DecisionsOverSystemOneMixin, SystemOneCapabilityMixin, BaseHttpProvider):
-    """Provider adapter for TypeSafe's System One API (the Jev model).
+    """Adapter for TypeSafe's System One API (the Jev model).
 
-    TypeSafe documents ``model``/``state``/``questions`` plus ``assets``, its
-    image channel; the optional OpenRouter-only fields
-    (``provider``/``session_id``/``trace``/``user``) stay under the default
-    ``ignore`` unknown-fields policy and are stripped before the request leaves
-    the proxy. Images arrive as ``assets`` — a placeholder map the upstream
-    substitutes into ``state`` and instruction text — which is the channel
-    :attr:`SYSTEMONE_IMAGE_CHANNEL` declares, so a bridged Decisions request
-    keeps its pictures.
-
-    ``/v1/decisions`` is served by bridging onto that same System One endpoint
-    (``DecisionsOverSystemOneMixin``), so a Decisions request reaches Jev
-    through the one upstream TypeSafe documents.
+    TypeSafe documents ``model``/``state``/``questions`` plus ``assets``, its image
+    channel: a placeholder map the upstream substitutes into ``state`` and
+    instruction text. The OpenRouter-only fields (``provider``/``session_id``/
+    ``trace``/``user``) stay under the default ``ignore`` policy and are stripped.
+    ``/v1/decisions`` bridges onto the same endpoint
+    (``DecisionsOverSystemOneMixin``).
     """
 
     _DEFAULT_PROVIDER_NAME = "typesafe"
@@ -71,25 +63,21 @@ class TypeSafeAdapter(DecisionsOverSystemOneMixin, SystemOneCapabilityMixin, Bas
 
     DEFAULT_BASE_URL = "https://api.typesafe.ai/v1"
 
-    #: TypeSafe takes images as an ``assets`` map keyed by placeholder, so the
-    #: bridge renders each image as one entry and leaves the placeholder where
-    #: the image belongs in the text.
+    #: TypeSafe keys images by placeholder, so the bridge renders each image as one
+    #: ``assets`` entry and leaves the placeholder in the text.
     SYSTEMONE_IMAGE_CHANNEL = "assets"
 
-    #: ``assets`` is documented on this request type; the OpenRouter-only fields
-    #: are not, and stay under the default policy.
+    #: ``assets`` is documented on this request type; the OpenRouter-only fields are
+    #: not and stay under the default policy.
     EXEMPT_EXTRA_KEYS = {
         RequestType.SYSTEMONE: frozenset({"assets"}),
     }
 
-    #: Opt-in header TypeSafe requires on a request that carries an image asset
-    #: or a box question.
+    #: Opt-in header TypeSafe requires on a request carrying an image or box question.
     DANGER_ZONE_HEADER = "TypeSafe-Danger-Zone-Images"
 
     def _systemone_headers(self, request: InternalSystemOneRequest) -> dict[str, str]:
-        """Add TypeSafe's image opt-in when the request needs it.
-
-        The header is sent only for the requests that carry an image feature, so a
+        """Adds the image opt-in only for requests that carry an image feature, so a
         text-only evaluation keeps the default (ungated) route.
         """
         headers = super()._systemone_headers(request)

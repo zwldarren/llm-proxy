@@ -8,12 +8,9 @@ from typing import Any, Literal
 class ToolDefinition:
     """Base class for all tool definitions.
 
-    Frozen because a tool definition is a value: it is parsed once from the
-    client wire, then only read by every downstream serializer. Immutability is
-    also what lets a built-in tool class narrow ``name`` to the exact wire
-    spellings the upstream accepts (``Literal["bash"]``): reads stay covariant,
-    and there is no writable ``str`` slot a base-typed reference could fill with
-    an arbitrary name.
+    Frozen because a definition is parsed once and only read afterwards; the
+    frozen value is also what lets a built-in subclass narrow ``name`` to the
+    exact wire spellings the upstream accepts.
     """
 
     name: str
@@ -21,8 +18,6 @@ class ToolDefinition:
 
 @dataclass(frozen=True)
 class FunctionTool(ToolDefinition):
-    """Function tool definition with name, parameters, and optional description."""
-
     parameters: dict[str, Any] = field(default_factory=dict)
     description: str | None = None
     strict: bool = False
@@ -30,22 +25,18 @@ class FunctionTool(ToolDefinition):
     defer_loading: bool | None = None
     eager_input_streaming: bool | None = None
     input_examples: list[dict[str, Any]] | None = None
-    # Maps to the Responses API ``async`` tool field (the bare name is reserved
-    # in Python): the tool's output may be returned later, out of band, instead
-    # of on the next turn.
+    # Responses API ``async`` field (bare name reserved in Python): the output may
+    # be returned later, out of band, instead of on the next turn.
     async_: bool | None = None
     # JSON schema describing the JSON value encoded in this function's string
-    # output. Responses API only.
+    # output (Responses API only).
     output_schema: dict[str, Any] | None = None
-    # Anthropic prompt-cache breakpoint on the tool definition itself;
-    # dict passthrough ("ephemeral" + optional "ttl") — other providers ignore it.
+    # Anthropic prompt-cache breakpoint on the tool definition; dict passthrough.
     cache_control: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
 class CustomTool(ToolDefinition):
-    """Custom tool definition for provider-specific tool types."""
-
     description: str | None = None
     format_type: str | None = None
     grammar_definition: str | None = None
@@ -58,13 +49,9 @@ class CustomTool(ToolDefinition):
 def custom_tool_bridge_description(tool: CustomTool) -> str:
     """Description to use when bridging a ``CustomTool`` to a function tool.
 
-    Providers without freeform/grammar tool support wrap a custom tool as a
-    function tool with a single ``content`` string parameter. The grammar must
-    then travel in the description, or models that cannot enforce grammars lose
-    the expected output format (Codex's ``apply_patch``/``exec`` rely on it).
-
-    Single owner of that encoding, used by every bridge that carries the grammar:
-    the OpenAI Chat Completions tools handler and the Ollama request builder.
+    The grammar must travel in the description, or models that cannot enforce
+    grammars lose the expected output format (Codex's ``apply_patch``/``exec``
+    rely on it). Single owner of that encoding for every bridge.
     """
     description = tool.description or ""
     if tool.format_type == "grammar" and tool.grammar_definition:
@@ -73,13 +60,8 @@ def custom_tool_bridge_description(tool: CustomTool) -> str:
     return description
 
 
-# Tool choice types
-
-
 @dataclass
 class ToolChoice:
-    """Tool choice specifying the mode of tool usage."""
-
     mode: Literal["auto", "none", "required", "any"]
     name: str | None = None
     disable_parallel_tool_use: bool | None = None
@@ -87,7 +69,7 @@ class ToolChoice:
 
 @dataclass
 class ToolChoiceNamed:
-    """Tool choice specifying a specific tool by name (Anthropic type='tool')."""
+    """Anthropic ``type: "tool"`` choice, naming a specific tool."""
 
     type: Literal["tool"] = "tool"
     name: str | None = None
@@ -96,30 +78,23 @@ class ToolChoiceNamed:
 
 @dataclass
 class ToolChoiceFunction:
-    """Tool choice specifying a specific function by name."""
-
     name: str
     type: Literal["function"] = "function"
 
 
 @dataclass
 class ToolChoiceCustom:
-    """Tool choice specifying a specific custom tool by name."""
-
     name: str
     type: Literal["custom"] = "custom"
 
 
 @dataclass
 class ToolChoiceHosted:
-    """Tool choice naming a provider-run (hosted) tool, or any typed object form.
+    """A provider-hosted tool (``web_search_preview``, ``mcp``, ...) by its wire type.
 
-    Covers ``{"type": "web_search_preview"}``, ``file_search``,
-    ``code_interpreter``, ``image_generation``, computer use, ``mcp`` (with
-    ``server_label``), ``shell``, ``apply_patch`` and any type the API adds
-    later. Variant-specific keys are kept in ``params`` so a native Responses
-    upstream receives the client's object unchanged; other providers have no
-    equivalent hosted tools and degrade the choice to ``auto``.
+    Covers any typed object form, including types the API adds later. Variant
+    keys stay in ``params`` so a native Responses upstream receives the client's
+    object unchanged; other providers degrade the choice to ``auto``.
     """
 
     type: str
@@ -136,21 +111,16 @@ class ToolChoiceHosted:
 
 @dataclass
 class AllowedToolsConfig:
-    """Configuration for allowed tools constraint."""
-
     mode: Literal["auto", "required"]
     tools: list[dict[str, Any]]
 
 
 @dataclass
 class ToolChoiceAllowedTools:
-    """Tool choice that constrains available tools to a pre-defined set."""
-
     allowed_tools: AllowedToolsConfig
     type: Literal["allowed_tools"] = "allowed_tools"
 
 
-# Type alias for tool choice specification
 ToolChoiceSpec = (
     ToolChoice
     | ToolChoiceFunction
@@ -163,30 +133,15 @@ ToolChoiceSpec = (
 
 
 def is_web_search_tool_name(name: str) -> bool:
-    """Check if a tool name corresponds to web search.
-
-    Normalizes by removing underscores/hyphens and lowercasing
-    to handle model variations (e.g., "web_search", "WebSearch",
-    "WEB_SEARCH", "websearch").
-
-    Args:
-        name: The tool name to check
-
-    Returns:
-        True if the name refers to a web search tool
-    """
+    """Check if a name refers to web search, ignoring case and separators."""
     return name.lower().replace("_", "").replace("-", "") == "websearch"
 
 
 def is_web_search_tool_type(tool_type: Any) -> bool:
     """Check if a wire ``tools[].type`` names the hosted web-search tool.
 
-    The single home of the rule: besides Anthropic's ``web_search_20250305``
-    family and OpenAI's ``web_search`` / ``web_search_preview`` pair, providers
-    ship dated spellings of the same hosted tool (DeepSeek:
-    ``web_search_2025_08_26``), so the match is on the ``web_search`` prefix.
-    Used by the OpenResponses tool converter, the web-search interceptor and
-    :func:`declares_web_search_tool`.
+    Matches on the ``web_search`` prefix, covering Anthropic's dated family,
+    OpenAI's ``web_search_preview`` and provider variants (DeepSeek).
     """
     return isinstance(tool_type, str) and tool_type.startswith("web_search")
 
@@ -194,12 +149,8 @@ def is_web_search_tool_type(tool_type: Any) -> bool:
 def declares_web_search_tool(tools: Any) -> bool:
     """Whether ``tools`` already declares a web-search tool.
 
-    Covers every shape that means "search is already spoken for": both
-    families' hosted declarations (``web_search`` / ``web_search_preview`` /
-    ``web_search_20250305``) and a plain *function* tool named ``web_search`` —
-    the proxy's interception bridge, or a client that runs the search itself.
-    A request carrying one of these must not have a second one added by a
-    serializer (that would either double-search or fight the interceptor).
+    Covers hosted families and a plain function tool named ``web_search``; a
+    serializer must not add a second search tool.
     """
     for tool in tools or ():
         if isinstance(tool, dict):

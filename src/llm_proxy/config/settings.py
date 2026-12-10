@@ -23,12 +23,10 @@ if TYPE_CHECKING:
 class AuthSettings(BaseSettings):
     """Authentication-related environment variables.
 
-    Authentication is always enabled, so there is no toggle. The only env var
-    retained is ``JWT_SECRET``, which acts as an explicit override: when set
-    (>= 32 characters) it wins over the database-persisted secret managed by
-    ``config.secrets``. Admin credentials and API keys are managed from the
-    admin UI, not via environment variables.
-    """
+    Authentication is always enabled, so there is no toggle; the only env var
+    kept is ``JWT_SECRET``, an explicit override whose value (>= 32 characters)
+    wins over the database-persisted secret. Admin credentials and API keys are
+    managed from the admin UI."""
 
     model_config = SettingsConfigDict(env_prefix="", extra="ignore")
 
@@ -38,11 +36,10 @@ class AuthSettings(BaseSettings):
 class LoggingSettings(BaseSettings):
     """Request/response logging environment variables.
 
-    Only ``LOG_LEVEL`` remains an env var: the logging pipeline is built at
-    startup before the database is available. All behavioral logging fields
-    (masking, sampling, retention, sensitive keys) are UI-managed and stored
-    in the ``logging`` server_config key — see ``load_logging_config``.
-    """
+    Only ``LOG_LEVEL`` stays an env var: the logging pipeline is built at
+    startup, before the database is available. All behavioral fields (masking,
+    sampling, retention, sensitive keys) are UI-managed in the ``logging``
+    server_config key (see ``load_logging_config``)."""
 
     model_config = SettingsConfigDict(env_prefix="LOG_", extra="forbid")
 
@@ -50,8 +47,6 @@ class LoggingSettings(BaseSettings):
 
 
 class RedisSettings(BaseSettings):
-    """Redis-related environment variables."""
-
     model_config = SettingsConfigDict(env_prefix="REDIS_", extra="forbid")
 
     enabled: bool = False
@@ -72,8 +67,6 @@ class RedisSettings(BaseSettings):
 
 
 class DBSettings(BaseSettings):
-    """Database-related environment variables."""
-
     # env_ignore_empty: an exported-but-empty DB_* var (e.g. a compose overlay
     # passing ``DB_POOL_SIZE=${X:-}``) means "unset", not "0".
     model_config = SettingsConfigDict(env_prefix="", extra="forbid", env_ignore_empty=True)
@@ -99,8 +92,6 @@ _PROXY_ENV_VARS: tuple[str, ...] = (
 
 
 class HTTPSettings(BaseSettings):
-    """HTTP client-related environment variables."""
-
     model_config = SettingsConfigDict(env_prefix="HTTP_", extra="forbid")
 
     max_connections: int = Field(default=200, alias="HTTP_MAX_CONNECTIONS", ge=1)
@@ -111,51 +102,40 @@ class HTTPSettings(BaseSettings):
     )
     disable_http2: bool = Field(default=True, alias="HTTP_DISABLE_HTTP2")
     # Outbound HTTP backend. "auto" (default) picks aiohttp unless an outbound
-    # proxy is configured; "httpx2"/"aiohttp" force one implementation.
-    # aiohttp (see llm_proxy.http.aiohttp_backend) is a faster implementation
-    # of the same surface — measured at ~1.6x the throughput and ~45% lower
-    # CPU per request on the gateway hot path — but it does not honour
-    # HTTP_PROXY/HTTPS_PROXY, so "auto" falls back to httpx2 when a proxy is
-    # set. See :meth:`HTTPSettings.effective_client_backend`.
+    # proxy is configured; "httpx2"/"aiohttp" force one. aiohttp (see
+    # llm_proxy.http.aiohttp_backend) is faster on the gateway hot path but does
+    # not honour HTTP_PROXY/HTTPS_PROXY, so "auto" falls back to httpx2 when a
+    # proxy is set.
     client_backend: Literal["auto", "httpx2", "aiohttp"] = Field(
         default="auto", alias="HTTP_CLIENT_BACKEND"
     )
-    # Comma-separated hostnames/IPs exempt from the SSRF private-address ban
-    # in validate_server_url. Needed for self-hosted providers on private
-    # networks (e.g. Ollama/vLLM on a LAN host, or a fake upstream inside a
-    # docker-compose network). Off by default: every entry weakens SSRF
-    # protection, so list only what you control.
+    # Comma-separated hostnames/IPs exempt from the SSRF private-address ban,
+    # for self-hosted providers on private networks (Ollama/vLLM on a LAN host).
+    # Off by default: every entry weakens SSRF protection, so list only what
+    # you control.
     allowed_hosts: str = Field(default="", alias="HTTP_ALLOWED_HOSTS")
-    # Largest body a client-supplied image URL may make the proxy buffer.
-    # 20 MiB is the per-image ceiling of the largest mainstream vision APIs
-    # (OpenAI 20 MB, Gemini 20 MB for an inline request; Anthropic is 5 MB), so
-    # the cap never cuts a picture an upstream would have accepted, while a URL
-    # pointing at a huge file cannot exhaust proxy memory. Enforced while
+    # Largest body a client-supplied image URL may make the proxy buffer: 20 MiB
+    # is the per-image ceiling of the largest mainstream vision APIs, so the cap
+    # never cuts a picture an upstream would have accepted. Enforced while
     # streaming, so an oversized download costs a rejected request.
     max_download_bytes: int = Field(default=20 * 1024 * 1024, alias="HTTP_MAX_DOWNLOAD_BYTES", ge=1)
-    # Largest upstream response the proxy will buffer. A buffered (non-streaming)
-    # provider call is read through the streaming API and measured on the way in,
-    # so a broken or hostile endpoint cannot exhaust a worker's memory; a failed
-    # read answers 502. 64 MiB leaves room for a base64 image response while
-    # staying at the same order as the request body the proxy accepts.
+    # Largest upstream response the proxy will buffer. Buffered provider calls
+    # are read through the streaming API and measured on the way in, so a broken
+    # or hostile endpoint cannot exhaust worker memory; a failed read answers
+    # 502. 64 MiB leaves room for a base64 image response.
     max_response_bytes: int = Field(default=64 * 1024 * 1024, alias="HTTP_MAX_RESPONSE_BYTES", ge=1)
-    # Total inlined media one request may retain, across all the URLs it names.
-    # Same figure as the request body the proxy accepts (64 MiB by default), on
-    # the reasoning that a request must not grow by inlining pictures into
-    # something far larger than the body it arrived as. See
-    # llm_proxy.http.media.RequestDownloads for how it is enforced.
+    # Total inlined media one request may retain across all its URLs: the same
+    # figure as the request body (64 MiB default), so a request cannot grow by
+    # inlining pictures far beyond the body it arrived as. Enforced in
+    # llm_proxy.http.media.RequestDownloads.
     max_request_download_bytes: int = Field(
         default=64 * 1024 * 1024, alias="HTTP_MAX_REQUEST_DOWNLOAD_BYTES", ge=1
     )
 
     def effective_client_backend(self) -> Literal["httpx2", "aiohttp"]:
-        """Resolve the backend to use, applying the ``auto`` policy.
-
-        ``auto`` selects aiohttp unless an outbound proxy environment variable
-        is set: aiohttp's connector does not read the proxy variables, so
-        silently switching a proxy-routed deployment to it would bypass the
-        proxy. In that case httpx2 (which honours them) is kept.
-        """
+        """The backend in use, applying the ``auto`` policy: aiohttp unless an
+        outbound proxy variable is set, when httpx2 (which honours them) is
+        kept."""
         if self.client_backend != "auto":
             return self.client_backend
         if any(os.environ.get(var) for var in _PROXY_ENV_VARS):
@@ -164,15 +144,12 @@ class HTTPSettings(BaseSettings):
 
 
 # Networks trusted to set forwarded headers (X-Forwarded-For / X-Real-IP).
-# By default we trust the common private ranges plus loopback and link-local,
-# mirroring the posture of mature reverse-proxy-aware servers (e.g. Tomcat's
-# RemoteIpValve `internalProxies`). This makes the typical Docker / traefik /
-# same-host deployment resolve the real client IP out of the box, while public
-# peers (not in these ranges) are never trusted so IP spoofing for rate-limiting
-# and lockout attribution is still prevented.
-#
-# Set ``TRUSTED_PROXIES=`` (empty) to trust nobody and always use the TCP peer
-# IP — the strictest posture, suitable for direct public exposure.
+# By default the common private ranges plus loopback and link-local are trusted,
+# mirroring mature reverse-proxy-aware servers, so the typical Docker/traefik
+# same-host deployment resolves the real client IP out of the box and public
+# peers are never trusted (IP spoofing cannot poison rate-limiting or lockout
+# attribution). Set ``TRUSTED_PROXIES=`` (empty) to trust nobody, suitable for
+# direct public exposure.
 DEFAULT_TRUSTED_PROXIES: list[str] = [
     "10.0.0.0/8",
     "172.16.0.0/12",
@@ -188,12 +165,10 @@ DEFAULT_TRUSTED_PROXIES: list[str] = [
 class SecuritySettings(BaseSettings):
     """Security environment variables.
 
-    Only ``TRUSTED_PROXIES`` remains an env var: it feeds uvicorn's
-    ``forwarded_allow_ips`` startup parameter, so it cannot be hot-reloaded.
-    All other security / rate-limiting parameters (lockout policy, HSTS, body
-    size limit, failure delays) are UI-managed via the ``security``
-    server_config key — see ``SecurityParams``.
-    """
+    Only ``TRUSTED_PROXIES`` is an env var: it feeds uvicorn's
+    ``forwarded_allow_ips`` startup parameter and cannot be hot-reloaded. All
+    other security / rate-limiting parameters are UI-managed via the
+    ``security`` server_config key (``SecurityParams``)."""
 
     model_config = SettingsConfigDict(env_prefix="", extra="forbid")
 
@@ -230,11 +205,8 @@ class SecuritySettings(BaseSettings):
 
 
 class BatchWriterSettings(BaseSettings):
-    """Base for background batch-writer environment variables.
-
-    Concrete subclasses (``LogBatchWriterSettings``, ``UsageBatchWriterSettings``)
-    declare their own ``env_prefix`` via ``model_config``.
-    """
+    """Base for the background batch writers; subclasses declare their own
+    ``env_prefix`` via ``model_config``."""
 
     model_config = SettingsConfigDict(extra="forbid")
 
@@ -244,21 +216,15 @@ class BatchWriterSettings(BaseSettings):
 
 
 class LogBatchWriterSettings(BatchWriterSettings):
-    """Log-specific batch-writer environment variables (``LOG_WRITE_*``)."""
-
     model_config = SettingsConfigDict(env_prefix="LOG_WRITE_", extra="forbid")
 
 
 class UsageBatchWriterSettings(BatchWriterSettings):
-    """Usage-specific batch-writer environment variables (``USAGE_WRITE_*``)."""
-
     model_config = SettingsConfigDict(env_prefix="USAGE_WRITE_", extra="forbid")
     batch_size: int = Field(default=200, ge=1)  # usage batches are larger
 
 
 class UvicornSettings(BaseSettings):
-    """Uvicorn server environment variables."""
-
     model_config = SettingsConfigDict(env_prefix="")
 
     timeout_keepalive: int = Field(default=600, alias="UVICORN_TIMEOUT_KEEPALIVE")
@@ -270,10 +236,9 @@ class UvicornSettings(BaseSettings):
 class UpdateCheckSettings(BaseSettings):
     """GitHub-based update-check environment variables.
 
-    When enabled, ``GET /api/system/info`` compares the running version
-    against the highest tag of the GitHub repository (cached in memory).
-    Disable to guarantee the server never calls out to GitHub.
-    """
+    When enabled, ``GET /api/system/info`` compares the running version against
+    the repository's highest tag (cached in memory); disabled, the server never
+    calls out to GitHub."""
 
     model_config = SettingsConfigDict(env_prefix="UPDATE_CHECK__", extra="forbid")
 
@@ -281,8 +246,6 @@ class UpdateCheckSettings(BaseSettings):
 
 
 class Settings(BaseSettings):
-    """Root settings object."""
-
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -318,13 +281,8 @@ def get_settings() -> Settings:
 
 
 def get_auth_config() -> ProxyAuthConfig:
-    """Get validated authentication configuration.
-
-    This is a convenience function that combines settings with validation logic.
-    It raises ConfigurationError if required fields are missing or invalid.
-
-    Use this instead of manually unwrapping SecretStr values.
-    """
+    """Validated authentication configuration; raises ``ConfigurationError``
+    when required fields are missing or invalid."""
     from .manager import load_auth_config
 
     return load_auth_config()
@@ -333,17 +291,12 @@ def get_auth_config() -> ProxyAuthConfig:
 def get_logging_config(
     overrides: dict[str, str | int | float | bool] | None = None,
 ) -> LoggingConfig:
-    """Get logging configuration with optional database overrides.
-
-    This is a convenience wrapper around load_logging_config().
-    """
     from .manager import load_logging_config
 
     return load_logging_config(overrides)
 
 
 def get_redis_config() -> RedisConfig:
-    """Get Redis configuration from settings."""
     from .manager import load_redis_config
 
     return load_redis_config()

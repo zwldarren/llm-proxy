@@ -52,13 +52,10 @@ class OpenAICompatibleBase(
 ):
     """Base adapter for Chat Completions API format providers.
 
-    Registered as the generic ``openai-compatible`` provider type.
-    Also used as base for DeepSeekAdapter, OpenRouterAdapter, etc.
-
-    Inherits the OpenAI-shaped wire format for every capability (chat,
-    embeddings, images, audio) — the endpoint constants below select the
-    default paths; adapters override the ones their upstream does not
-    actually serve.
+    Registered as the generic ``openai-compatible`` provider type and used as the
+    base for DeepSeekAdapter, OpenRouterAdapter, etc. Inherits the OpenAI-shaped
+    wire format for every capability; the endpoint constants below select the
+    default paths, and adapters override the ones their upstream does not serve.
     """
 
     _DEFAULT_PROVIDER_NAME = "openai-compatible"
@@ -105,26 +102,11 @@ class OpenAICompatibleBase(
     def _force_include_usage(body: dict[str, Any]) -> dict[str, Any]:
         """Force ``stream_options.include_usage`` on streaming bodies (ADR-0008).
 
-        The client must not be able to disable the terminal usage chunk: without
-        it billing silently degrades to token estimation (``observability/cost``).
-        The invariant was enforced on the rebuild tier
-        (``OpenAIRequestBuilder._build_stream_options``) and on the native-stream
-        tier (a copy in ``stream_chat_completion_native``, since removed) only, so
-        the wire-reuse tier — whose body is copied verbatim from the client stash —
-        bypassed both and dropped the chunk for every streaming request that did not
-        already ask for it (deepseek/kimi models, vLLM, SGLang). Every tier's
-        streaming body converges here, so the rule lives here rather than being
-        replicated per tier.
-
-        Rebuilds the nested ``stream_options`` dict rather than mutating it in
-        place: on the wire-reuse tier that dict is shared with the stashed raw
-        protocol body (ADR-0005, ADR-0011).
-
-        ``stream_options`` is a Chat Completions field, and the body reaching
-        this method is always this family's own Chat Completions build: a
-        verbatim native Anthropic Messages / Responses body is prepared by
-        ``prepare_native_body`` and never routed here (see
-        ``NativePassthroughChatBase._native_request_parts``).
+        The client must not be able to disable the terminal usage chunk: without it
+        billing degrades to token estimation. Every tier's streaming body converges
+        here, so the rule lives here. The nested ``stream_options`` dict is rebuilt
+        rather than mutated because on the wire-reuse tier it is shared with the
+        stashed raw protocol body (ADR-0005, ADR-0011).
         """
         if not body.get("stream"):
             return body
@@ -142,11 +124,9 @@ class OpenAICompatibleBase(
     ) -> dict[str, Any]:
         """Apply the DeepSeek-style reasoning echo guarantee for this request.
 
-        Runs after ``normalize_reasoning_for_request`` so the placeholder is
-        injected into the field the upstream model expects (``reasoning``
-        for OpenRouter/NanoGPT, ``reasoning_content`` otherwise). Skipped for
-        models that do not require the echo and when thinking mode is
-        explicitly disabled.
+        Runs after ``normalize_reasoning_for_request`` so the placeholder lands in
+        the field the upstream model expects (``reasoning`` for OpenRouter/NanoGPT,
+        ``reasoning_content`` otherwise).
         """
         if not self._requires_reasoning_echo(request):
             return body
@@ -161,28 +141,27 @@ class OpenAICompatibleBase(
         """Whether this request's model needs the reasoning echo guarantee.
 
         Default: any model whose name contains a known marker (``deepseek``,
-        ``kimi``). Adapters for platforms that always enforce the rule (e.g.
-        the dedicated DeepSeek adapter) can override to return True.
+        ``kimi``). Adapters for platforms that always enforce the rule override
+        this to return True.
         """
         model = (request.model or "").lower()
         return any(marker in model for marker in self.REASONING_ECHO_MODEL_MARKERS)
 
     def _reasoning_field_preference(self) -> str | None:
-        """Return the provider's preferred assistant reasoning field name.
+        """The provider's preferred assistant reasoning field name.
 
-        ``None`` means "use detected/cached preference, defaulting to
-        ``reasoning_content``". Adapters for providers that always expect the
-        ``reasoning`` field (e.g. OpenRouter, NanoGPT) override this.
+        ``None`` means "use the detected/cached preference, defaulting to
+        ``reasoning_content``". Adapters for providers that always expect
+        ``reasoning`` (OpenRouter, NanoGPT) override this.
         """
         return self._REASONING_FIELD
 
     def _get_request_builder(self) -> OpenAIRequestBuilder:
         """The request builder this adapter's serializer composes.
 
-        One instance, owned by the serializer: it carries the per-model
-        reasoning-field preference cache (ADR-0013), so an adapter that built
-        its own would record every learned convention into a throwaway and
-        normalize the next turn with an empty cache.
+        One instance, owned by the serializer: it carries the per-model reasoning
+        field preference cache (ADR-0013), so an adapter that built its own would
+        record every learned convention into a throwaway.
         """
         return self._get_serializer().request_builder
 
@@ -192,10 +171,9 @@ class OpenAICompatibleBase(
     async def _prepare_chat_request(self, request: InternalRequest) -> None:
         """Async preprocessing shared by every chat-body build path.
 
-        Inlines URL document/file sources for Chat Completions targets whose
-        ``file`` part accepts only base64 (OpenAI / ``openai-compatible``). The
-        body builder itself is synchronous, so the download happens here, before
-        the body is built; providers with a native URL field are unaffected.
+        Inlines URL document sources for Chat Completions targets whose ``file``
+        part accepts only base64 (OpenAI / ``openai-compatible``). The body builder
+        is synchronous, so the download happens here, before the body is built.
         """
         from llm_proxy.serialization.openai.converter import chat_document_url_needs_download
 
@@ -216,17 +194,10 @@ class OpenAICompatibleBase(
     ) -> None:
         """Teach the request side which reasoning field the upstream model uses.
 
-        Runs on the response side — streaming chunks and the wire-reuse
-        body — *before* the unconditional ``reasoning`` ->
-        ``reasoning_content`` rename hides the provider's original field
-        name. Recording it lets ``normalize_reasoning_for_request`` convert
-        the client's ``reasoning_content`` echo back to the model's field on
-        subsequent turns. This is the streaming/wire-reuse counterpart of the
-        non-stream parsed-path detection in ``OpenAIResponseParser``.
-
-        The preference is cached per model: ``model`` is the routed model id
-        (the key future requests look up), and ``response_model`` covers
-        model aliasing when the upstream reports a different id.
+        Runs on the response side (streaming chunks, the wire-reuse body) before the
+        unconditional ``reasoning`` -> ``reasoning_content`` rename hides the
+        provider's original field name. The preference is cached per routed model;
+        ``response_model`` covers aliasing when the upstream reports another id.
         """
         if detected is None:
             return
@@ -246,19 +217,15 @@ class OpenAICompatibleBase(
 
         response = await self._post_json_response_with_retry(url, headers, body)
         response_data = response.json()
-        # Some upstreams answer 200 and carry the failure in the body
-        # (MiniMax's ``base_resp``); the provider hook turns that into an
-        # error before the body is parsed into a success.
+        # Some upstreams answer 200 and carry the failure in the body (MiniMax's
+        # ``base_resp``); the hook turns that into an error before parsing.
         self._check_upstream_body_error(response_data)
         plan = plan_conversion(self, request, context=self._build_chat_context(request))
         if plan.response_mode == ConversionTier.WIRE_REUSE:
-            # Response wire-reuse: the provider answered in the client's own
-            # protocol, so the raw body rides verbatim (the strategy layer
-            # emits provider_info["_raw_response_body"] as-is). Load-bearing
-            # transforms still run, mirroring the streaming path: the
-            # reasoning-field rename (stream renames reasoning ->
-            # reasoning_content in chunks), model aliasing and usage
-            # extraction (inside _build_passthrough_response).
+            # Response wire-reuse: the upstream answered in the client's own
+            # protocol, so the raw body rides verbatim. Load-bearing transforms
+            # still run, mirroring the streaming path: the reasoning-field rename,
+            # model aliasing and usage extraction (inside _build_passthrough_response).
             self.record_reasoning_field_preference(
                 detect_reasoning_field_in_response_body(response_data),
                 model=request.model,
@@ -268,9 +235,8 @@ class OpenAICompatibleBase(
             result = self._build_passthrough_response(
                 response_data, request, tier=ConversionTier.WIRE_REUSE
             )
-            # Verbatim bodies never become parsed blocks, so write the
-            # reasoning cache straight from the wire shape — the non-stream
-            # counterpart of the streaming path's cache write. Never fatal.
+            # Verbatim bodies never become parsed blocks, so write the reasoning
+            # cache straight from the wire shape. Never fatal.
             try_cache_reasoning_from_chat_completion_body(response_data)
         else:
             result = self._parse_response(
@@ -295,11 +261,11 @@ class OpenAICompatibleBase(
     ) -> tuple[Any, dict[str, Any]]:
         """Chat-shaped usage extraction for the wire-reuse response tier.
 
-        Reuses the chat response parser's usage routine so billing is
-        identical to the parsed tier by construction (DeepSeek cache-hit
-        folding and server_tool_use web-search counts included). The base
-        default (``parse_usage_from_response``) is Responses-API-shaped and
-        would read zeros from a Chat Completions usage object.
+        Reuses the chat response parser's usage routine so billing matches the
+        parsed tier by construction (DeepSeek cache-hit folding, web-search
+        counts). The base default (``parse_usage_from_response``) is
+        Responses-API-shaped and would read zeros from a Chat Completions usage
+        object.
         """
         return OpenAIResponseParser.parse_usage(body), {}
 
@@ -321,11 +287,8 @@ class OpenAICompatibleBase(
         usage = chunk.get("usage")
         if isinstance(usage, dict):
             # SGLang reports the count top-level; fold it into the OpenAI-dialect
-            # block the client-visible chunk carries, so every protocol transformer
-            # (OpenAI, Anthropic, OpenResponses) sees the shape its own wire expects.
-            # Billing does not depend on this fold: the canonical record keeps
-            # thinking tokens flat and the intake adapter lifts either expression
-            # (ADR-0025).
+            # block the client-visible chunk carries. Billing does not depend on
+            # this fold (ADR-0025).
             chunk["usage"] = fold_top_level_reasoning_tokens(usage)
         return chunk
 
@@ -345,46 +308,35 @@ class OpenAICompatibleBase(
             self, request, cancel_token=cancel_token, context=context, **kwargs
         )
 
-    # ------------------------------------------------------------------
-    # Native chat-completions streaming (openai protocol passthrough)
-    # ------------------------------------------------------------------
-
     #: Default of the ``native_passthrough`` provider-metadata switch. Adapters
-    #: whose upstream deviates from the chat-completions wire format set this
-    #: to False, making ``native_passthrough: true`` an explicit opt-in.
+    #: whose upstream deviates from the wire format set this to False, making
+    #: ``native_passthrough: true`` an explicit opt-in.
     NATIVE_PASSTHROUGH_DEFAULT: bool = True
 
     def _native_passthrough_enabled(self) -> bool:
-        """Provider-metadata switch (``native_passthrough``) — the kill switch
-        for every native tier (request, response, stream)."""
+        """Kill switch for every native tier (request, response, stream)."""
         return bool(self._extra_config.get("native_passthrough", self.NATIVE_PASSTHROUGH_DEFAULT))
 
     def supports_native_streaming(self, protocol_name: str) -> bool:
         if protocol_name == "openai":
-            # The upstream speaks Chat Completions SSE natively by definition
-            # of this adapter family, so the openai client protocol can be
-            # served verbatim: frames are forwarded untouched except the
-            # bookkeeping in NativePassthroughHandler.handle_native_openai_chunk
-            # (model echo, usage capture, the load-bearing reasoning-field
-            # rename).
+            # This adapter family speaks Chat Completions SSE natively, so the
+            # openai client protocol can be served verbatim: frames are forwarded
+            # untouched except the bookkeeping in
+            # NativePassthroughHandler.handle_native_openai_chunk.
             return self._native_passthrough_enabled()
         return super().supports_native_streaming(protocol_name)
 
     def native_streaming_veto(self, request: InternalRequest) -> bool:
-        # Reasoning-echo models (DeepSeek-style) stay on the converted path:
-        # the streaming transformer's accumulation feeds the reasoning cache
-        # that ``_enforce_reasoning_echo`` reads when building the next turn.
+        # Reasoning-echo models (DeepSeek-style) stay on the converted path: the
+        # streaming transformer's accumulation feeds the reasoning cache that
+        # ``_enforce_reasoning_echo`` reads when building the next turn.
         #
-        # Chat Completions-only rationale: the echo guarantee is a property of
-        # the body this family *rebuilds* (``_build_request_body``). A native
-        # Anthropic Messages / Responses body forwards the client's own
-        # reasoning blocks and never passes through ``_enforce_reasoning_echo``,
-        # while the native tier already caches reasoning from the terminal
-        # snapshot (``maybe_capture_native_openresponses``) or the accumulated
-        # frames (``_cache_accumulated_reasoning``). Vetoing those protocols
-        # too would strand the request side on a native body while the stream
-        # took the converted path — and the converted path posts that body to
-        # the Chat Completions endpoint.
+        # The echo guarantee belongs to the body this family *rebuilds*, so a native
+        # Anthropic Messages / Responses body is out of scope: it forwards the
+        # client's own reasoning blocks and the native tier caches reasoning from
+        # the terminal snapshot or accumulated frames. Vetoing those protocols too
+        # would strand the request side on a native body that the converted stream
+        # posts to the Chat Completions endpoint.
         if request.protocol_name != "openai":
             return False
         return self._requires_reasoning_echo(request)
@@ -397,12 +349,9 @@ class OpenAICompatibleBase(
     ) -> AsyncIterator[str]:
         """Stream Chat Completions SSE blocks verbatim from the upstream.
 
-        The request body is built by the regular converted-path builder, so
-        provider-specific request logic (reasoning normalization, reasoning
-        echo) still applies; only the response side skips the per-chunk
-        dict → transformer round-trip. The forced ``include_usage`` is
-        inherited from ``_stream_body`` → ``_build_request_body`` — the
-        convergence point every tier shares (ADR-0017).
+        The body is built by the regular converted-path builder, so provider request
+        logic (reasoning normalization and echo) still applies; only the response
+        side skips the per-chunk transformer round-trip (ADR-0017).
         """
         url = self._stream_url(request)
         await self._prepare_chat_request(request)

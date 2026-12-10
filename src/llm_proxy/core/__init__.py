@@ -23,17 +23,14 @@ from llm_proxy.core.exceptions import (
 from llm_proxy.core.request_type import RequestType
 
 __all__ = [
-    # Adapter
     "BaseAdapter",
     "get_adapter",
     "list_providers",
     "register_adapter",
-    # Errors
     "ErrorCategory",
     "ErrorHandler",
     "classify_error",
     "get_error_handler",
-    # Exceptions
     "LLMProxyError",
     "AdapterNotFoundError",
     "ConfigurationError",
@@ -42,6 +39,5 @@ __all__ = [
     "ValidationError",
     "MCPServerNotFoundError",
     "MCPStartupError",
-    # Request Type
     "RequestType",
 ]

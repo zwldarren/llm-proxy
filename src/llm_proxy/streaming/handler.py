@@ -1,12 +1,6 @@
-"""Streaming handler for HTTP streaming responses.
-
-This module provides HTTP-level streaming functionality:
-- Client disconnect detection
-- Streaming response configuration (headers, media type)
-- Response creation utilities
-
-Note: SSE event formatting is handled by SSEBuilder (streaming/sse_builder.py).
-This module focuses only on HTTP streaming concerns.
+"""HTTP-level streaming: client-disconnect detection, SSE response headers and
+``StreamingResponse`` construction. Event formatting lives in
+``streaming/sse_builder.py``.
 """
 
 import asyncio
@@ -27,16 +21,12 @@ _DISCONNECT_RECEIVE_WAIT_SECONDS = 0.5
 
 
 async def check_client_disconnected(req: Request) -> bool:
-    """Return True when the client connection is gone.
+    """Timed poll for ``http.disconnect``; blocks up to the receive timeout.
 
-    Cannot rely on ``Request.is_disconnected()``: it only observes messages
-    that arrive without an await checkpoint (anyio pre-cancelled scope).
-    Instead, race the receive against a short wait so ``http.disconnect`` is
-    seen when the client is actually gone.
-
-    Blocking for up to ``_DISCONNECT_RECEIVE_WAIT_SECONDS`` before concluding
-    "still connected": prefer :class:`ClientDisconnectWatcher` on any path that
-    runs while a response body is being produced.
+    ``Request.is_disconnected()`` only sees messages that arrive without an
+    await checkpoint, so it misses the disconnect. Prefer
+    :class:`ClientDisconnectWatcher` on any path that runs while a response body
+    is being produced.
     """
     receive = getattr(req, "_receive", None)
     if receive is None:
@@ -56,20 +46,11 @@ async def check_client_disconnected(req: Request) -> bool:
 class ClientDisconnectWatcher:
     """Observe ``http.disconnect`` without ever blocking the response pump.
 
-    ``receive()`` blocks until the server delivers a message, and uvicorn only
-    wakes it on new client data or a disconnect. Polling it with
-    ``asyncio.wait_for(timeout=...)`` therefore costs the *full* timeout on
-    every healthy stream — the old 0.5s poll added half a second to the first
-    chunk (and every 10th chunk) of every streaming response.
-
-    Instead a single background task awaits the channel once and records the
-    verdict in an :class:`asyncio.Event`. Callers read
-    :attr:`disconnected` synchronously, so detection is immediate when the
-    client really goes away and free when it does not.
-
-    The watcher is inert (and :meth:`wait` degrades to the legacy timed poll)
-    when the request exposes no ASGI receive channel, which is the case for
-    functional middleware tests that build requests by hand.
+    ``receive()`` only wakes on new client data or a disconnect, so polling it
+    with ``asyncio.wait_for`` burns the full timeout on every healthy stream. One
+    background task awaits the channel once and records the verdict in an
+    :class:`asyncio.Event` callers read synchronously. Inert without an ASGI
+    receive channel (functional middleware tests build requests by hand).
     """
 
     def __init__(self, req: Request) -> None:
@@ -80,11 +61,10 @@ class ClientDisconnectWatcher:
 
     @property
     def disconnected(self) -> bool:
-        """True once ``http.disconnect`` has been observed."""
         return self._disconnected.is_set()
 
     def start(self) -> None:
-        """Begin watching. Idempotent, and a no-op without a receive channel."""
+        """Start the watcher task. Idempotent; no-op without a receive channel."""
         receive = self._receive
         if receive is None or self._task is not None:
             return
@@ -112,13 +92,11 @@ class ClientDisconnectWatcher:
         await self._disconnected.wait()
 
     async def poll(self) -> bool:
-        """Report whether the client has disconnected, yielding a scheduling turn.
+        """Report disconnect status after yielding one scheduling turn.
 
-        The single ``sleep(0)`` lets the watcher observe a disconnect that is
-        *already* pending (e.g. the client vanished while the pre-response
-        pipeline ran) before the first chunk is emitted. Unlike the timed poll
-        it costs one event-loop tick, not the full receive timeout, and it
-        never blocks on a healthy connection.
+        The single ``sleep(0)`` lets the watcher see a disconnect that was
+        already pending before the first chunk is emitted, and costs a tick
+        rather than the full receive timeout.
         """
         if self._receive is None:
             return await check_client_disconnected(self._req)
@@ -139,11 +117,7 @@ class ClientDisconnectWatcher:
 
 @dataclass
 class StreamingResponseConfig:
-    """Configuration for streaming HTTP response behavior.
-
-    This configures the HTTP response aspects of streaming, not the
-    SSE event format (see streaming/sse_builder.py for SSE formatting).
-    """
+    """HTTP response settings for a stream (not the SSE event format)."""
 
     media_type: str = "text/event-stream"
     cache_control: str = "no-cache"
@@ -152,47 +126,13 @@ class StreamingResponseConfig:
 
 
 class StreamingHandler:
-    """Handler for HTTP streaming responses.
-
-    Provides HTTP-level streaming functionality:
-    - Client disconnect detection with configurable check interval
-    - Standard SSE headers generation
-    - Streaming response creation
-
-    For SSE event formatting (data events, errors, done markers),
-    use SSEBuilder from streaming/sse_builder.py.
-
-    Example:
-        ```python
-        from llm_proxy.streaming.handler import StreamingHandler
-        from llm_proxy.streaming.sse_builder import SSEBuilder
-
-        handler = StreamingHandler()
-        sse = SSEBuilder()
-
-        async def generate():
-            async for data in stream:
-                yield sse.data(data)
-            yield sse.done()
-
-        response = handler.create_response(generate)
-        ```
-    """
+    """Builds ``StreamingResponse`` objects with the standard SSE headers."""
 
     def __init__(self, config: StreamingResponseConfig | None = None):
-        """Initialize the streaming handler.
-
-        Args:
-            config: Optional streaming configuration
-        """
         self.config = config or StreamingResponseConfig()
 
     def get_headers(self) -> dict[str, str]:
-        """Get standard SSE headers for streaming responses.
-
-        Returns:
-            Dictionary of headers
-        """
+        """Standard SSE headers; ``no-cache``/``keep-alive`` stop proxies buffering."""
         return {
             "Cache-Control": self.config.cache_control,
             "Connection": self.config.connection,
@@ -203,14 +143,6 @@ class StreamingHandler:
         self,
         generator: AsyncIterator[str] | Callable[[], AsyncIterator[str]],
     ) -> StreamingResponse:
-        """Create a streaming response with standard headers.
-
-        Args:
-            generator: Async generator or callable returning async generator
-
-        Returns:
-            StreamingResponse with appropriate headers
-        """
         if callable(generator):  # noqa: SIM108
             content = cast(Callable[[], AsyncIterator[str]], generator)()
         else:

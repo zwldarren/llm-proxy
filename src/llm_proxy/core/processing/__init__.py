@@ -1,8 +1,4 @@
-"""Request processing modules.
-
-This package provides modular request processing capabilities
-using the UnifiedProcessor for all v2 protocols.
-"""
+"""Request processing: the stage pipeline and per-request strategies."""
 
 from llm_proxy.core.processing.base import (
     AdapterFactoryFunc,

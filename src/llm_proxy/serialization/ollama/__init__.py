@@ -1,7 +1,5 @@
-"""Ollama provider serializer package.
-
-Mixin modules for Ollama native API format conversion.
-The OllamaProviderSerializer is registered in .serializer.
+"""Mixin modules for Ollama native API format conversion; ``OllamaProviderSerializer``
+is registered in ``.serializer``.
 """
 
 from llm_proxy.serialization.ollama.conversation import OllamaConversationMixin

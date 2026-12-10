@@ -1,11 +1,7 @@
 """NanoGPT provider adapter.
 
-This provider uses direct HTTP calls to NanoGPT's OpenAI-compatible API.
-NanoGPT provides access to various LLM models with reasoning support.
-
-Reasoning normalization and ThinkingBlock extraction are handled by
-NanoGPTProviderSerializer. This adapter handles only streaming normalization
-and pricing metadata extraction in the streaming path.
+Reasoning normalization and ``ThinkingBlock`` extraction live in
+``NanoGPTProviderSerializer``; this adapter adds streaming pricing metadata.
 """
 
 from typing import Any
@@ -24,15 +20,6 @@ _serializer = get_provider_serializer("nanogpt")
 
 @register_adapter("nanogpt")
 class NanoGPTAdapter(OpenAICompatibleBase):
-    """NanoGPT provider using direct HTTP calls to OpenAI-compatible API.
-
-    Non-streaming reasoning normalization and ThinkingBlock extraction
-    are handled by NanoGPTProviderSerializer. This adapter handles
-    streaming pricing metadata extraction; the reasoning-field
-    preference recording and chunk normalization are shared with
-    ``OpenAICompatibleBase``.
-    """
-
     _DEFAULT_PROVIDER_NAME = "nanogpt"
 
     #: Branding for the admin provider catalog (GET /api/config/provider-types).
@@ -55,8 +42,7 @@ class NanoGPTAdapter(OpenAICompatibleBase):
     def _stream_transform_chunk(
         self, chunk: dict[str, Any], context: dict[str, Any]
     ) -> dict[str, Any] | None:
-        # Shared with the base adapter: records the reasoning-field
-        # preference (per routed model + upstream alias) and normalizes
+        # Records the reasoning-field preference per model and normalizes
         # ``reasoning`` -> ``reasoning_content`` before the client sees it.
         super()._stream_transform_chunk(chunk, context)
 
@@ -72,8 +58,7 @@ class NanoGPTAdapter(OpenAICompatibleBase):
                 usage["completion_tokens"] = pricing["output_tokens"]
             if "prompt_tokens" in usage and "completion_tokens" in usage:
                 usage["total_tokens"] = usage["prompt_tokens"] + usage["completion_tokens"]
-            # Carry the full pricing envelope and any provider-specific sub-fields
-            # so streaming responses expose amount/currency/cache/webSearch/etc.
+            # Carry the full pricing envelope plus provider-specific sub-fields.
             for key, value in pricing.items():
                 if key in ("input_tokens", "output_tokens"):
                     continue

@@ -1,23 +1,8 @@
 """Web search tool implementation for LLM proxy.
 
-This module provides web search functionality for providers that don't
-natively support Anthropic's web_search tool. It intercepts web_search
-tool calls, executes the search via a configured provider (e.g., SearXNG),
-and returns results in Anthropic-compatible format.
-
-Example usage:
-
-    from llm_proxy.web_search import create_web_search_provider
-    from llm_proxy.config.types.web_search import WebSearchConfig, SearXNGConfig
-
-    config = WebSearchConfig(
-        enabled=True,
-        provider="searxng",
-        searxng=SearXNGConfig(url="http://localhost:8080"),
-    )
-
-    provider = create_web_search_provider(config)
-    response = await provider.search("what is the weather in Tokyo?")
+Intercepts ``web_search`` tool calls for providers that do not support
+Anthropic's tool natively, executes the search through a configured provider
+(SearXNG or Ollama), and returns Anthropic-compatible results.
 """
 
 from typing import TYPE_CHECKING
@@ -54,16 +39,9 @@ __all__ = [
 def create_web_search_provider(
     config: WebSearchConfig,
 ) -> WebSearchProvider | None:
-    """Create a web search provider from configuration.
+    """Create the configured provider; ``None`` when web search is not configured.
 
-    Args:
-        config: Web search configuration
-
-    Returns:
-        Configured WebSearchProvider instance, or None if not properly configured
-
-    Raises:
-        ValueError: If provider type is unknown or configuration is invalid
+    Raises ``ConfigurationError`` for an unknown provider or an incomplete one.
     """
     if not config.is_configured:
         return None

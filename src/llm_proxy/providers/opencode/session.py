@@ -1,31 +1,17 @@
 """Resolve the stable OpenCode upstream session id for one request.
 
 OpenCode Go keys conversation routing and prompt-cache affinity on
-``x-opencode-session``; a fresh value per request satisfies the header check
-but throws the cache benefit away, which is the whole reason the header
-exists. This module picks the most truthful stable id available, in order:
+``x-opencode-session``; a fresh value per request throws that benefit away. The
+most truthful stable id wins, in order: the client's own session header (see
+:mod:`llm_proxy.providers.session_headers`); request metadata (explicit
+session/conversation/thread id, Anthropic ``metadata.user_id``, then
+``prompt_cache_key``); a deterministic fingerprint of the conversation's first real
+user message, so every worker derives the same id with no stored state (identical
+client preambles such as Copilot's ``<environment_info>`` are skipped); and finally
+a freshly minted id for a sessionless utility call.
 
-1. the client's own session header (``x-opencode-session``, then the native
-   headers Codex/Claude Code/Pi/DeepSeek Harness/Goose/Amp send — see
-   :mod:`llm_proxy.providers.session_headers`);
-2. request metadata: an explicit session/conversation/thread id, then the
-   session embedded in Anthropic ``metadata.user_id``, then an explicit
-   ``prompt_cache_key`` (Kimi Code and other clients put their conversation
-   id there);
-3. a deterministic fingerprint of the conversation's first real user
-   message, so clients with no session signal still get one stable id per
-   conversation — the same value in every worker, with no state to store;
-4. a freshly minted id for the rare sessionless utility call (no header, no
-   metadata, no text to fingerprint).
-
-The fingerprint skips the near-identical preambles some clients prepend to
-every conversation (GitHub Copilot's ``<environment_info>`` / ``<context>``
-blocks) and uses the prompt that follows them in the same message. A
-conversation with only preambles still uses the first one.
-
-This is the *upstream* session id — the provider-scoped affinity key. It is
-deliberately not the request-fact ``session_id`` (ADR-0022), which carries
-the client's log-correlation id for request logs and tracing.
+This is the provider-scoped affinity key, not the request fact ``session_id``
+(ADR-0022), which carries the client's log-correlation id.
 """
 
 from llm_proxy.core.conversation_key import (

@@ -1,7 +1,4 @@
-"""Development server management for LLM Proxy.
-
-Manages the lifecycle of frontend and backend dev servers with hot module reload.
-"""
+"""Development server management for LLM Proxy."""
 
 import os
 import signal
@@ -16,12 +13,10 @@ logger = get_logger(__name__)
 
 
 def get_frontend_dir() -> Path:
-    """Get the frontend directory path."""
     return Path(__file__).parent.parent.parent.parent / "frontend"
 
 
 def ensure_frontend_deps() -> bool:
-    """Ensure frontend dependencies are installed. Returns True if successful."""
     frontend_dir = get_frontend_dir()
 
     if not frontend_dir.exists():
@@ -49,7 +44,6 @@ def ensure_frontend_deps() -> bool:
 
 
 def cleanup_processes(processes: list[subprocess.Popen[bytes]]) -> None:
-    """Clean up child processes on exit."""
     for proc in processes:
         if proc.poll() is None:
             proc.terminate()
@@ -64,7 +58,6 @@ def start_dev_servers(
     backend_host: str = "localhost",
     extra_args: list[str] | None = None,
 ) -> None:
-    """Start both frontend and backend dev servers."""
     if extra_args is None:
         extra_args = []
 

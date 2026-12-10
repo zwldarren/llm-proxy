@@ -1,25 +1,11 @@
-"""Pydantic request schemas for the Rerank protocol.
+"""Pydantic request schemas for Cohere's ``POST /v1/rerank``.
 
-The wire format is Cohere's ``POST /v1/rerank``, which OpenRouter
-(``openrouter.ai/api/v1/rerank``) and the ``openai-compatible`` family's
-``/rerank`` route also serve. OpenRouter accepts a superset: the optional
-``provider`` routing block, ``session_id``, ``trace`` and ``user``. Those fields
-are declared here so the endpoint validates and documents them, and they ride
-``InternalRerankRequest.extra`` so a provider that documents them receives them
-and one that does not can strip them under its field policy.
+Declares the union of what upstreams accept: Cohere's v2-only knobs and OpenRouter's
+``provider``/``session_id``/``trace``, so the endpoint validates and documents them
+while they still ride ``InternalRerankRequest.extra`` to providers that document them.
 
-The top-level body stays open (``extra="allow"``, as on every other
-client-facing wire schema in this package): a field this module does not model
-is not a client error, it lands in ``extra`` and the provider's
-``unknown_fields_policy`` decides what happens to it. A structured *document*
-is open for the same reason: OpenRouter's document schema sets
-``additionalProperties: false`` nowhere, so a key this proxy does not model rides
-``RerankDocument.extra`` to an upstream that documents it.
-
-Cohere's own v2-only knobs (``max_tokens_per_doc``, ``relevant_spans``,
-``priority``) are declared here as well, so the endpoint validates, documents and
-forwards them instead of treating them as opaque extras.
-"""
+The body and documents stay open (``extra="allow"``): an unmodelled field is not a
+client error, and the provider's ``unknown_fields_policy`` decides its fate."""
 
 from typing import Any
 
@@ -29,9 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 class RerankRelevantSpansSchema(BaseModel):
     """Cohere's ``relevant_spans`` request block (Rerank 5 and newer).
 
-    Turned on, the upstream also reports, per result, the spans of the document
-    that drove its score; the protocol formatter passes them through on
-    ``results[].relevant_spans``.
+    Turned on, the upstream also reports which document spans drove each score;
+    the formatter passes them through on ``results[].relevant_spans``.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -102,8 +87,7 @@ class RerankRequestSchema(BaseModel):
         None, max_length=256, description="End-user identifier (OpenRouter only)."
     )
 
-    # OpenRouter-only optional fields. Declared so they are validated and
-    # documented; forwarded upstream only where documented (see
+    # OpenRouter-only fields, forwarded only where documented (see
     # EXEMPT_EXTRA_KEYS on the OpenRouter adapter).
     provider: dict[str, Any] | None = Field(
         None, description="Provider routing preferences (OpenRouter only)."
@@ -120,9 +104,8 @@ class RerankRequestSchema(BaseModel):
         None, description="Observability/tracing metadata (OpenRouter only)."
     )
 
-    # Cohere v2 rerank fields: declared so they validate and are documented, and
-    # forwarded through ``extra`` to the providers that document them (Cohere's
-    # ``EXEMPT_EXTRA_KEYS`` whitelist).
+    # Cohere v2 fields, forwarded through ``extra`` to providers that document
+    # them (Cohere's ``EXEMPT_EXTRA_KEYS`` whitelist).
     max_tokens_per_doc: int | None = Field(
         None,
         ge=1,
@@ -141,9 +124,8 @@ class RerankRequestSchema(BaseModel):
 
     @model_validator(mode="after")
     def _clamp_top_n(self) -> RerankRequestSchema:
-        # Cohere and the vLLM/SGLang ``/rerank`` route clamp a ``top_n`` larger
-        # than the document list instead of rejecting it, so a drop-in client
-        # that relies on that keeps working here.
+        # Cohere and the vLLM/SGLang ``/rerank`` route clamp an oversized ``top_n``
+        # instead of rejecting it, so drop-in clients keep working here.
         if self.top_n is not None and self.top_n > len(self.documents):
             self.top_n = len(self.documents)
         return self

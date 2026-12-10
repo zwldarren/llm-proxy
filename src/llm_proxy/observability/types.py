@@ -1,32 +1,22 @@
-"""Log type and audit classification enumerations."""
-
 from enum import StrEnum
 
 
 class LogType(StrEnum):
-    """Log type classification."""
-
     AUDIT = "audit"
     ENDPOINT = "endpoint"
     MCP = "mcp"
     WEB_SEARCH = "web_search"
     #: An internal model call made while a client request waits: today the
-    #: routing judge (ADR-0018). It has its own row and its own usage record so
-    #: the spend is visible per model, but it is not a client request, so it is
-    #: kept out of the endpoint dashboards' request counts.
+    #: routing judge (ADR-0018). Kept out of the endpoint dashboards' request
+    #: counts.
     JUDGE = "judge"
-    #: A batch job's spend, written once per batch when its results are
-    #: materialized (ADR-0058). Usage-only: a batch has no request log of its own,
-    #: and its token counts are an aggregate of every line, so counting it as one
-    #: request would misreport both request volume and latency.
+    #: A batch job's usage-only spend, written once per batch when its results
+    #: are materialized (ADR-0058).
     BATCH = "batch"
 
 
 class EventType(StrEnum):
-    """Audit event types per industry standards.
-
-    Classification of audit events based on OWASP and NIST guidelines.
-    """
+    """Audit event types, classified after OWASP and NIST guidelines."""
 
     AUTHENTICATION = "authentication"  # Login, logout, token refresh
     AUTHORIZATION = "authorization"  # Permission checks
@@ -37,10 +27,7 @@ class EventType(StrEnum):
 
 
 class ActionCategory(StrEnum):
-    """Action categories for audit logs.
-
-    CRUD-style classification of the action performed.
-    """
+    """CRUD-style classification of the action performed."""
 
     CREATE = "create"
     READ = "read"
@@ -50,10 +37,7 @@ class ActionCategory(StrEnum):
 
 
 class ResourceType(StrEnum):
-    """Resource types for audit logs.
-
-    Classification of resources being operated on.
-    """
+    """Classification of the resource an audit event operated on."""
 
     MODEL = "model"
     API_KEY = "api_key"
@@ -65,10 +49,7 @@ class ResourceType(StrEnum):
 
 
 class Outcome(StrEnum):
-    """Outcome of an audit event.
-
-    Result classification based on NIST SP 800-92.
-    """
+    """Outcome of an audit event, classified after NIST SP 800-92."""
 
     SUCCESS = "success"
     FAILURE = "failure"
@@ -76,8 +57,6 @@ class Outcome(StrEnum):
 
 
 class McpOperationType(StrEnum):
-    """MCP operation types for logging."""
-
     TOOL_CALL = "tool_call"
     TOOL_LIST = "tool_list"
     RESOURCE_READ = "resource_read"
@@ -89,8 +68,6 @@ class McpOperationType(StrEnum):
 
 
 class McpResourceType(StrEnum):
-    """MCP resource types for logging."""
-
     TOOL = "tool"
     RESOURCE = "resource"
     PROMPT = "prompt"
@@ -98,8 +75,6 @@ class McpResourceType(StrEnum):
 
 
 class WebSearchStatus(StrEnum):
-    """Web search status for logging."""
-
     SUCCESS = "success"
     ERROR = "error"
     RATE_LIMITED = "rate_limited"

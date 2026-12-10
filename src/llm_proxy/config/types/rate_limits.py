@@ -1,11 +1,8 @@
-"""Per-bucket rate-limit grammar and the canonical server-settings model.
-
-The grammar — bucket names, their code defaults, and "N/period" spec parsing —
-is the single source shared by the rate-limiting middleware, the admin
-server-settings endpoint, and the config manager's runtime read. It lives in
-the config package so neither the API layer nor the middleware owns another
-module's data (see ADR-0026).
-"""
+"""Per-bucket rate-limit grammar: bucket names, their code defaults, and
+"N/period" spec parsing. The single source shared by the rate-limiting
+middleware, the admin server-settings endpoint and the config manager's runtime
+read; lives in the config package so neither the API layer nor the middleware
+owns another module's data (ADR-0026)."""
 
 from pydantic import BaseModel, Field
 
@@ -20,8 +17,8 @@ _PERIOD_MAP: frozendict[str, int] = frozendict(
 
 # Named rate-limit buckets with their code defaults. Decorators reference
 # buckets by name (e.g. ``@limiter.limit("auth.login")``); the effective value
-# is resolved per request so UI-managed overrides (server_config
-# ``rate_limits`` key) are hot-reloaded.
+# is resolved per request so UI-managed overrides (server_config ``rate_limits``)
+# hot-reload.
 DEFAULT_RATE_LIMITS: frozendict[str, str] = frozendict(
     {
         "auth.login": "5/minute",
@@ -47,12 +44,11 @@ def parse_limit_value(limit_value: str) -> tuple[int, int]:
     """Parse a "N/period" rate-limit spec into (limit, window_size_seconds).
 
     Both operands must be positive, and an invalid spec raises rather than
-    yielding a bucket that silently stops limiting: a ``0`` (or negative) limit
-    makes ``remaining_count < limit`` unsatisfiable, so every request is denied,
-    while a non-positive window expires each stored timestamp as it is written,
-    so every request is allowed. The admin validator persists only what parses
-    here; the middleware's fallback warns and reverts to the code default.
-    """
+    yielding a bucket that silently stops limiting: a non-positive limit makes
+    ``remaining_count < limit`` unsatisfiable (every request denied), a
+    non-positive window expires each stored timestamp as it is written (every
+    request allowed). The admin validator persists only what parses here; the
+    middleware's fallback warns and reverts to the code default."""
     limit_str, period_str = limit_value.split("/", 1)
     limit = int(limit_str)
     if limit <= 0:
@@ -74,11 +70,9 @@ def parse_limit_value(limit_value: str) -> tuple[int, int]:
 
 
 def validate_rate_limit_overrides(limits: dict[str, str]) -> None:
-    """Validate a bucket-override map, raising ValueError with an operator-facing message.
-
-    Used by the admin server-settings endpoint before persisting overrides;
-    the caller translates the error into its wire format (HTTP 422).
-    """
+    """Validate a bucket-override map, raising ValueError with an operator-facing
+    message; used by the admin server-settings endpoint before persisting
+    overrides, whose caller translates the error into its wire format."""
     unknown = sorted(set(limits) - set(DEFAULT_RATE_LIMITS))
     if unknown:
         raise ValueError(
@@ -97,10 +91,9 @@ def validate_rate_limit_overrides(limits: dict[str, str]) -> None:
 class RateLimitsConfig(BaseModel):
     """Per-bucket rate limit overrides (server_config ``rate_limits`` key).
 
-    Keys are bucket names (see DEFAULT_RATE_LIMITS); values are "N/period"
-    specs, e.g. "5/minute". Only the overrides are stored; the effective
-    limits are the code defaults merged with these.
-    """
+    Keys are bucket names (see DEFAULT_RATE_LIMITS), values "N/period" specs
+    like "5/minute". Only overrides are stored; effective limits are the code
+    defaults merged with these."""
 
     limits: dict[str, str] = Field(
         default_factory=dict,

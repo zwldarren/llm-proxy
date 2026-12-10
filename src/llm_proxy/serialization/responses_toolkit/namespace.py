@@ -1,8 +1,5 @@
-"""Namespace mapping utility for OpenResponses protocol.
-
-Provides NamespaceMapping to flatten and restore MCP namespace-prefixed tool names,
-so that nested namespace structures can round-trip through flat tool name lists.
-"""
+"""Namespace mapping: flatten/restore MCP namespace-prefixed tool names through
+flat tool name lists."""
 
 import hashlib
 from dataclasses import dataclass, field
@@ -13,11 +10,10 @@ MAX_FN = 64
 
 @dataclass
 class NamespaceMapping:
-    """Bidirectional mapping between (namespace, tool_name) tuples and flat tool names.
+    """Bidirectional mapping between (namespace, tool_name) pairs and flat names.
 
-    Used when converting namespace-structured tool definitions (e.g., MCP namespaces
-    like "mcp__github") into flat tool names for providers that don't support
-    hierarchical tool naming, and back again.
+    Namespace-structured tool definitions (e.g. MCP ``mcp__github``) flatten for
+    providers without hierarchical tool naming, and restore on the way back.
     """
 
     flat_to_original: dict[str, tuple[str, str]] = field(default_factory=dict)
@@ -25,11 +21,7 @@ class NamespaceMapping:
 
     @classmethod
     def build(cls, namespaces: list[dict[str, Any]]) -> NamespaceMapping:
-        """Build a mapping from a list of namespace dicts.
-
-        Each namespace dict has 'type': 'namespace', 'name': '<ns_name>', and
-        'tools': [{'type': 'function', 'name': '<tool_name>'}, ...].
-        """
+        """Build from namespace dicts with ``name`` and a ``tools`` list of named children."""
         m = cls()
         for ns in namespaces:
             ns_name = ns.get("name", "")
@@ -42,21 +34,18 @@ class NamespaceMapping:
         return m
 
     def flatten(self, ns: str, name: str) -> str:
-        """Flatten a namespace and name into a single flat identifier.
-
-        If the combined name exceeds MAX_FN (64) characters, the name is
-        truncated and a short hash is appended to ensure uniqueness.
-        """
+        """Flatten ``ns`` + ``name``; names over ``MAX_FN`` (64) are truncated
+        with a short hash appended for uniqueness."""
         flat = f"{ns}__{name}"
         if len(flat) > MAX_FN:
             h = hashlib.sha256(flat.encode()).hexdigest()[:8]
-            # Preserve fragments of both ns and name for readability
-            # and lower collision probability within the same namespace.
+            # Preserve fragments of both ns and name for readability and a lower
+            # collision probability within the same namespace.
             name_budget = max(1, (MAX_FN - len(h) - 4) // 2)
             ns_budget = MAX_FN - len(h) - 4 - name_budget
             flat = f"{ns[:ns_budget]}__{name[:name_budget]}__{h}"
-        # Detect hash collisions: if a different (ns, name) pair already
-        # maps to the same flat key, append a disambiguating suffix.
+        # Name/hash collisions: append a disambiguating suffix when a different
+        # (ns, name) pair maps to the same flat key.
         if flat in self.flat_to_original and self.flat_to_original[flat] != (ns, name):
             base = flat
             i = 1
@@ -69,12 +58,10 @@ class NamespaceMapping:
         return flat
 
     def to_dict(self) -> dict[str, list[str]]:
-        """Serialize the mapping to a JSON-compatible dict."""
         return {k: list(v) for k, v in self.flat_to_original.items()}
 
     @classmethod
     def from_dict(cls, d: dict | None) -> NamespaceMapping:
-        """Deserialize a NamespaceMapping from a dict."""
         m = cls()
         if not d:
             return m
@@ -89,14 +76,10 @@ class NamespaceMapping:
 def flatten_history_tool_name(namespace_map: dict[str, list[str]] | None, name: str) -> str:
     """Map a history tool-call name to its flattened tool-definition name.
 
-    Conversation history items carry the original (short) tool name while the
-    tool definitions sent upstream are flattened (``functions__exec``). Models
-    echo the history name, so provider serializers rewrite history call names
-    to the flattened form to keep the conversation internally consistent.
-
-    Names already flattened (present as keys) are returned unchanged. A short
-    name is flattened only when exactly one mapping ends with it — ambiguous
-    or unknown names are left as-is.
+    History items carry the original short name while upstream definitions are
+    flattened; models echo the history name, so provider serializers rewrite it
+    to keep the conversation consistent. Already-flattened names return as-is; a
+    short name flattens only when exactly one mapping ends with it.
     """
     if not namespace_map or not name or name in namespace_map:
         return name
@@ -109,14 +92,12 @@ def flatten_history_tool_name(namespace_map: dict[str, list[str]] | None, name: 
 def restore_tool_name(
     namespace_map: dict[str, list[str]] | None, name: str
 ) -> tuple[str, str | None]:
-    """Restore a (possibly short) tool name to its (name, namespace) pair.
+    """Restore a (possibly short) call name to its ``(name, namespace)`` pair.
 
     Response-side counterpart of ``flatten_history_tool_name``: providers may
-    echo either the flattened definition name (``mcp__github__create_issue``)
-    or the original short name (``create_issue``) when they emit a tool call.
-    Exact matches on the flattened key are restored first; otherwise a short
-    name is restored only when exactly one mapping ends with it (ambiguous or
-    unknown names are returned unchanged with no namespace).
+    echo either the flattened definition name or the original short name. Exact
+    flattened-key matches restore first; a short name restores only when exactly
+    one mapping ends with it, else it returns unchanged with no namespace.
     """
     if not namespace_map or not name:
         return name, None

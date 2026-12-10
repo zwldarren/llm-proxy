@@ -1,20 +1,12 @@
-"""Judge transports for the evaluation rig — I/O only, evaluation-only.
+"""Judge transports for the evaluation rig (I/O only, evaluation-only).
 
 The request path never reaches a judge over loopback HTTP (ADR-0018): it goes
-through the request-free core seam. This transport exists so the rig can measure
-a judge before that seam is written, and so an external evaluation script has a
-supported way to call one.
-
-Two upstreams are reachable, both plain ``/v1/systemone``:
-
-* Any proxy deployment: pass a ``--judge-url`` at the deployment and one of its
-  System One models as ``--judge-model`` — this is how the committed corpora
-  were measured (the repo's dev server, ``jev-latest``).
-* OpenRouter, whose ``/api/v1`` speaks the same envelope; its model id is the
-  floating alias ``~typesafe/jev-latest`` (the un-prefixed form 404s).
-
-Every transport returns a :class:`JudgeOutcome` and never raises: a judge that
-fails is a judge that abstains, exactly as on the request path.
+through the request-free core seam. These transports let the rig measure a
+judge directly: any proxy deployment's ``/v1/systemone`` (``--judge-url``/``--judge-model``;
+this is how the committed corpora were measured) or OpenRouter's ``/api/v1``
+(model id is the floating alias ``~typesafe/jev-latest``; the un-prefixed form
+404s). Every transport returns a :class:`JudgeOutcome` and never raises: a
+judge that fails is a judge that abstains, as on the request path.
 """
 
 import os
@@ -150,13 +142,11 @@ class SystemOneHttpJudge:
 class OllamaSystemOneJudge(SystemOneHttpJudge):
     """System One over any custom ``/v1/systemone`` HTTP endpoint.
 
-    The name is historical: the transport predates the proxy's own System One
-    route and was first pointed at a loopback daemon. The same wire format is
-    what the proxy itself exposes, so pointing ``--judge-url`` at a proxy
-    deployment routes the consultation through it and reaches whatever upstream
-    System One models the deployment serves — pass ``--judge-api-key`` for a
-    deployment that requires one. This is the shape every committed corpus was
-    measured with (the repo's dev server, ``jev-latest``).
+    The name is historical: the transport predates the proxy's own route. Point
+    ``--judge-url`` at a proxy deployment to route the consultation through it
+    and reach whatever System One models the deployment serves; pass
+    ``--judge-api-key`` for a deployment that requires one. Every committed
+    corpus was measured this way (the repo's dev server, ``jev-latest``).
     """
 
     name = "ollama"

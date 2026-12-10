@@ -1,5 +1,3 @@
-"""Model listing endpoint."""
-
 from fastapi import APIRouter, Depends, Request
 
 from llm_proxy.api.dependencies import (
@@ -15,13 +13,7 @@ router = APIRouter(prefix="/v1", tags=["models"])
 
 @router.get("/models", response_model=OpenAIModelList, dependencies=[Depends(require_any_auth)])
 async def list_available_models(request: Request) -> OpenAIModelList:
-    """List all available models from configured providers.
-
-    Returns a list of all models that are configured in the system,
-    including their provider information and type.
-
-    Requires API key authentication when auth is enabled.
-    """
+    """List configured models, plus the virtual routing models when smart routing is on."""
     config = await get_config_from_state(request)
 
     # Per-API-key model allowlist stamped by the auth gate.
@@ -43,7 +35,6 @@ async def list_available_models(request: Request) -> OpenAIModelList:
                 provider = sorted_providers[0].provider
         models.append(OpenAIModel(id=model_name, provider=provider))
 
-    # Add virtual models when smart routing is enabled
     config_manager = get_config_manager(request)
     smart_cfg = await config_manager.get_smart_routing_config()
     if smart_cfg.enabled:

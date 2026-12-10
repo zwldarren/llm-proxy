@@ -1,9 +1,7 @@
-"""OpenResponses protocol serializer.
+"""OpenResponses wire format (``POST /v1/responses``) ↔ InternalRequest/InternalResponse.
 
-Converts between OpenAI Responses API wire format and InternalRequest/InternalResponse.
-Uses the same conversion logic that was previously in
-protocols/openresponses/converters.py, now properly registered as a ProtocolSerializer.
-"""
+Stored responses keep their input items so a ``previous_response_id`` continuation
+replays them faithfully (see ``replay.replay_stored_response``)."""
 
 import logging
 import secrets
@@ -93,9 +91,8 @@ _AUDIO_FORMAT_TO_MEDIA_TYPE: frozendict[str, str] = frozendict(
     }
 )
 
-# Inverse of ``_AUDIO_FORMAT_TO_MEDIA_TYPE``: an internal AudioSource media type
-# mapped back to the Responses ``input_audio.format`` value when a materialized
-# conversation is rebuilt into stored input items.
+# Inverse of ``_AUDIO_FORMAT_TO_MEDIA_TYPE``: media type → ``input_audio.format``
+# when a materialized conversation is rebuilt into stored input items.
 _MEDIA_TYPE_TO_AUDIO_FORMAT: frozendict[str, str] = frozendict(
     {
         "audio/wav": "wav",
@@ -137,16 +134,15 @@ def _convert_input_content(content: Any) -> list[ContentBlock]:
                 TextBlock(text=part_dict.get("text", ""), prompt_cache_breakpoint=cache_breakpoint)
             )
         elif part_type == "output_text":
-            # Assistant message content round-tripped from a prior response.
-            # Must be recognized so assistant messages keep their text instead
-            # of degrading to an empty TextBlock (which yields an assistant message
-            # with no content/tool_calls that providers reject).
+            # Assistant content round-tripped from a prior response: keep the text, since an
+            # empty TextBlock yields an assistant message with no content or tool_calls, which
+            # providers reject.
             result.append(
                 TextBlock(text=part_dict.get("text", ""), prompt_cache_breakpoint=cache_breakpoint)
             )
         elif part_type == "reasoning_text":
-            # Reasoning content round-tripped from a prior reasoning item. Keep
-            # it as a ThinkingBlock so it serializes back to reasoning_content.
+            # Reasoning round-tripped from a prior item stays a ThinkingBlock so it serializes
+            # back to reasoning_content.
             result.append(ThinkingBlock(thinking=part_dict.get("text", "")))
         elif part_type == "refusal":
             from llm_proxy.models import RefusalBlock
@@ -159,10 +155,8 @@ def _convert_input_content(content: Any) -> list[ContentBlock]:
             image_url, detail = extract_image_reference(part_dict)
             file_id = part_dict.get("file_id") or ""
             if not image_url and file_id:
-                # Responses ``input_image`` may reference an uploaded file by
-                # ``file_id`` instead of ``image_url``. Keep it as a file_id
-                # source so the rebuild for a Responses upstream re-emits
-                # ``file_id`` rather than an empty ``image_url``.
+                # ``file_id`` instead of ``image_url``: keep a file_id source so the rebuild for a
+                # Responses upstream re-emits it faithfully.
                 result.append(
                     ImageBlock(
                         source=ImageSource(type="file_id", data=file_id, media_type=None),
@@ -171,14 +165,12 @@ def _convert_input_content(content: Any) -> list[ContentBlock]:
                     )
                 )
             elif not image_url:
-                # Neither an image reference nor a file id: keep a placeholder
-                # rather than dropping the part silently.
+                # Neither a reference nor a file id: keep a placeholder.
                 result.append(unparseable_image_placeholder("input_image"))
             else:
                 source = create_image_source_from_url(image_url)
                 if source is None:
-                    # Malformed data URIs (no base64 payload) cannot be
-                    # represented as a source; keep a placeholder.
+                    # A malformed data URI cannot become a source: keep a placeholder.
                     result.append(unparseable_image_placeholder("input_image"))
                 else:
                     result.append(
@@ -249,12 +241,8 @@ def _tool_search_call_item(
 ) -> dict[str, Any]:
     """Build a ``tool_search_call`` input item.
 
-    The two shapes are intentional. A ``tool_search`` call parsed as a plain
-    ``ToolUseBlock`` (Codex sends one) was executed by the client, so its item
-    carries ``call_id`` + ``status`` + ``execution``. A ``ServerToolUseBlock``
-    came from the upstream's own hosted tool_search, whose native input item
-    carries ``id`` only.
-    """
+    A client-executed ``ToolUseBlock`` carries ``call_id``/``status``/``execution``; a
+    ``ServerToolUseBlock`` from the upstream's hosted call carries ``id`` only."""
     if client_executed:
         return {
             "type": "tool_search_call",
@@ -277,25 +265,12 @@ def conversation_to_input_items(
 ) -> list[dict[str, Any]]:
     """Convert a materialized conversation back into OpenResponses input items.
 
-    Inverse of the input-item processing in ``_dispatch_input_item`` (and of
-    ``replay_stored_response``), so the result can be stored on a response
-    (``response.input``) and replayed faithfully by a follow-up request that
-    references it via ``previous_response_id``.
-
-    System/developer messages are serialized first (their natural position),
-    then reasoning blocks become ``reasoning`` items, tool calls become
-    ``function_call`` / ``custom_tool_call`` / ``tool_search_call`` items, tool
-    results become ``function_call_output`` / ``tool_search_output`` items, and
-    text/image/file/audio/refusal content becomes a ``message`` item (keeping
-    the assistant ``phase``); document blocks are re-emitted as ``input_file``
-    items so a PDF/image survives a ``previous_response_id`` continuation.
-
-    ``exclude_system_text``: skip the first system message whose text matches
-    this value. Used by storage call sites to avoid serializing the
-    request-level ``instructions`` — those are already carried by the
-    response's own ``instructions`` field and restored from there on
-    continuation, so emitting them as an input item too would duplicate them.
-    """
+    The inverse of ``_dispatch_input_item``, so the result can be stored as
+    ``response.input`` and replayed by a ``previous_response_id`` request. System and
+    developer messages come first, then reasoning, tool calls and results, then content as
+    ``message`` items keeping the assistant ``phase``; document blocks become ``input_file``.
+    ``exclude_system_text`` skips the system message carrying the request ``instructions``,
+    which the response's own field restores."""
     from llm_proxy.models import RefusalBlock
     from llm_proxy.models.content_blocks import AudioBlock, ImageBlock, RedactedThinkingBlock
 
@@ -329,12 +304,9 @@ def conversation_to_input_items(
                 reasoning_item: dict[str, Any] = {"type": "reasoning", "summary": []}
                 if block.thinking:
                     reasoning_item["summary"] = [{"type": "summary_text", "text": block.thinking}]
-                # Bridge anthropic-native verification payloads (signature) into
-                # encrypted_content — the only Responses field that round-trips.
-                # ``signature`` wins over a genuine ``encrypted_content`` when
-                # both are present; keep this order identical to
-                # ``_format_thinking_block`` so the response and the
-                # materialized input carry the same payload.
+                # Bridge Anthropic verification payloads into ``encrypted_content``, the only
+                # Responses field that round-trips them. ``signature`` wins over a genuine
+                # ``encrypted_content``; keep this order identical to ``_format_thinking_block``.
                 native_payload = block.signature or block.encrypted_content
                 if native_payload:
                     reasoning_item["encrypted_content"] = native_payload
@@ -350,10 +322,8 @@ def conversation_to_input_items(
                 )
             elif isinstance(block, ToolUseBlock):
                 if block.name == "tool_search":
-                    # A hosted tool_search call from the request input: keep its
-                    # native item type so a ``previous_response_id`` continuation
-                    # replays it as a tool_search call rather than an ordinary
-                    # function call (the client's lazy-loading semantics).
+                    # Keep the native tool_search type so a continuation replays it as a tool_search
+                    # call, preserving the client's lazy-loading semantics.
                     tool_call_items.append(
                         _tool_search_call_item(
                             block.id,
@@ -380,10 +350,8 @@ def conversation_to_input_items(
                     }
                 )
             elif isinstance(block, ServerToolUseBlock):
-                # Map server-side tools back to their native item types so the
-                # round-trip keeps the original semantics (a custom_tool_call
-                # would make the follow-up turn treat web search as an opaque
-                # custom tool instead of a completed server-side search).
+                # Native item types keep the round-trip semantics: a custom_tool_call would turn web
+                # search into an opaque client tool instead of a completed server search.
                 if is_web_search_tool_name(block.name):
                     upstream_action = block.extra.get("responses_action") if block.extra else None
                     if not isinstance(upstream_action, dict):
@@ -418,10 +386,8 @@ def conversation_to_input_items(
                     }
                 tool_call_items.append(item)
             elif isinstance(block, ToolResultBlock) and block.discovered_tools is not None:
-                # A ``tool_search_output`` result: re-emit it natively from the
-                # definitions the block carries, not from their JSON rendering
-                # in ``content`` (which is what non-Responses providers get as
-                # the tool result text).
+                # Re-emit ``tool_search_output`` from the definitions the block carries, not from
+                # their JSON rendering in ``content``.
                 tool_output_items.append(
                     {
                         "type": "tool_search_output",
@@ -482,8 +448,7 @@ def conversation_to_input_items(
                     content_parts.append(file_part)
             elif isinstance(block, AudioBlock):
                 if block.source.type == "file_id":
-                    # Responses ``input_audio`` has no file_id field; keep the
-                    # reference as text rather than dropping the block.
+                    # ``input_audio`` has no file_id field: keep the reference as text.
                     content_parts.append(
                         {"type": "input_text", "text": f"[Audio: file_id={block.source.data}]"}
                     )
@@ -501,9 +466,8 @@ def conversation_to_input_items(
                     attach_prompt_cache_breakpoint(audio_part, block)
                     content_parts.append(audio_part)
             elif isinstance(block, DocumentBlock):
-                # The Responses wire has no ``document`` content type: re-emit
-                # the payload as ``input_file`` (or ``input_text`` for a plain
-                # text source) so a routed PDF/text document survives storage.
+                # No ``document`` content type on this wire: re-emit as ``input_file`` (or
+                # ``input_text`` for a text source) so a document survives storage.
                 if block.source.type == "base64":
                     media_type = block.source.media_type or "application/pdf"
                     document_part: dict[str, Any] = {
@@ -546,17 +510,11 @@ def conversation_to_input_items(
 
 
 def _parse_tool_arguments(args: Any) -> dict[str, Any]:
-    """Parse a Responses API ``function_call`` arguments value into a dict.
+    """Parse a ``function_call`` arguments value into a dict.
 
-    ``ToolUseBlock.input`` is typed as ``dict[str, Any]``. Storing the raw
-    JSON string would cause the OpenAI Chat Completions converter to double-
-    encode it via ``orjson.dumps(block.input)`` (a JSON string literal instead
-    of a JSON object), so the upstream model receives garbage tool arguments.
-
-    Mirrors the Chat Completions request parser and the streaming transformer:
-    parse to a dict, falling back to ``{}`` on invalid JSON and wrapping
-    non-object JSON values under a ``"value"`` key.
-    """
+    ``ToolUseBlock.input`` is typed ``dict[str, Any]``; keeping the raw JSON string would
+    make the Chat converter double-encode it, so the model would receive garbage.
+    Invalid JSON becomes ``{}`` and non-object values are wrapped under ``"value"``."""
     if not args:
         return {}
     if isinstance(args, dict):
@@ -575,10 +533,8 @@ def _parse_tool_choice(choice: Any) -> ToolChoiceSpec | None:
         return None
     if isinstance(choice, str):
         return ToolChoice(mode=choice)
-    # The ResponsesRequest schema parses ``tool_choice`` into pydantic models
-    # (FunctionToolChoice / AllowedToolChoice). Normalize to a plain dict so the
-    # dict handling below applies uniformly to both pydantic objects and raw
-    # dicts coming from other call sites.
+    # The schema parses ``tool_choice`` into pydantic models; normalize to a dict so the
+    # handling below covers pydantic objects and raw dicts alike.
     if not isinstance(choice, dict):
         model_dump = getattr(choice, "model_dump", None)
         if callable(model_dump):
@@ -588,8 +544,8 @@ def _parse_tool_choice(choice: Any) -> ToolChoiceSpec | None:
     if isinstance(choice, dict):
         tc_type = choice.get("type")
         if tc_type == "function":
-            # Accept both the Responses shape ({type, name}) and the chat
-            # completions shape ({type, function: {name}}).
+            # Accept both the Responses shape ({type, name}) and the Chat shape
+            # ({type, function: {name}}).
             name = choice.get("name") or (
                 choice.get("function", {}).get("name", "")
                 if isinstance(choice.get("function"), dict)
@@ -620,9 +576,9 @@ def _parse_tool_choice(choice: Any) -> ToolChoiceSpec | None:
                     if isinstance(single, dict)
                     else getattr(single, "name", "")
                 )
-                # Only collapse to a named function choice when the lone entry
-                # is actually a named function tool; hosted-tool entries carry
-                # no ``name`` and must stay inside ToolChoiceAllowedTools.
+                # Collapse to a named choice only for a real named function tool:
+                # hosted-tool entries carry no ``name`` and must stay inside
+                # ToolChoiceAllowedTools.
                 if (
                     single_type in (None, "function")
                     and isinstance(single_name, str)
@@ -635,8 +591,8 @@ def _parse_tool_choice(choice: Any) -> ToolChoiceSpec | None:
                 allowed_tools=AllowedToolsConfig(mode=mode or "auto", tools=tools)
             )
         if isinstance(tc_type, str) and tc_type:
-            # Every other object form (hosted tools, mcp, shell, apply_patch,
-            # future types) is kept as-is; see ``ToolChoiceHosted``.
+            # Every other object form (hosted tools, mcp, shell, apply_patch, future types) is
+            # kept as-is; see ``ToolChoiceHosted``.
             from llm_proxy.models.tools import ToolChoiceHosted
 
             name = choice.get("name")
@@ -654,19 +610,16 @@ def _parse_tool_choice(choice: Any) -> ToolChoiceSpec | None:
 def _tool_call_like_item_to_use_block(
     item_dict: dict[str, Any],
 ) -> ToolUseBlock | CustomToolUseBlock | None:
-    """Map a tool-call-like Responses input item to a ToolUseBlock.
+    """Map a tool-call-like input item to a ToolUseBlock.
 
-    Covers custom_tool_call, local_shell_call and tool_search_call. function_call
-    is handled inline by callers to preserve thought_signature passthrough.
-    Returns None for unrelated types.
-    """
+    Covers custom_tool_call, local_shell_call and tool_search_call; ``function_call`` is
+    handled inline by callers to keep ``thought_signature`` passthrough."""
     item_type = item_dict.get("type")
     call_id = item_dict.get("call_id") or generate_item_id()
     if item_type == "custom_tool_call":
-        # Preserve the raw freeform input (e.g. JavaScript source for Codex's
-        # exec tool) instead of parsing it as JSON arguments. Provider
-        # serializers re-wrap it into the {"content": ...} envelope used by
-        # the custom-tool function bridge.
+        # Keep the raw freeform input (e.g. Codex's exec JavaScript) instead of parsing JSON
+        # arguments; provider serializers re-wrap it into the custom-tool bridge's
+        # {"content": ...} envelope.
         raw_input = item_dict.get("input", "")
         if not isinstance(raw_input, str):
             raw_input = orjson.dumps(raw_input).decode()
@@ -693,12 +646,10 @@ def _tool_call_like_item_to_use_block(
 
 
 def _tool_output_like_item_to_result_block(item_dict: dict[str, Any]) -> ToolResultBlock | None:
-    """Map a tool-output-like Responses input item to a ToolResultBlock.
+    """Map a tool-output-like input item to a ToolResultBlock.
 
-    Covers custom_tool_call_output, local_shell_call_output, and
-    tool_search_output. function_call_output is handled inline by callers.
-    Returns None for unrelated types.
-    """
+    Covers custom_tool_call_output, local_shell_call_output and tool_search_output;
+    ``function_call_output`` is handled inline by callers."""
     item_type = item_dict.get("type")
     if item_type in ("custom_tool_call_output", "local_shell_call_output"):
         return ToolResultBlock(
@@ -706,8 +657,8 @@ def _tool_output_like_item_to_result_block(item_dict: dict[str, Any]) -> ToolRes
             content=function_call_output_to_text(item_dict.get("output", "")),
         )
     if item_type == "tool_search_output":
-        # ``discovered_tools`` is the structured copy of these definitions, so the
-        # materialize round-trip re-emits them without re-parsing ``content``.
+        # ``discovered_tools`` is the structured copy, so the materialize round-trip re-emits
+        # them without re-parsing ``content``.
         tools = _discovered_tools_from_item(item_dict)
         return ToolResultBlock(
             tool_use_id=item_dict.get("call_id") or generate_item_id(),
@@ -718,11 +669,7 @@ def _tool_output_like_item_to_result_block(item_dict: dict[str, Any]) -> ToolRes
 
 
 def _agent_message_content_to_text(content: Any) -> str:
-    """Extract readable text from an agent_message content array.
-
-    Joins input_text items with newlines; encrypted_content items are skipped.
-    Mirrors Codex plaintext_agent_message_content.
-    """
+    """Join an ``agent_message`` content array's text; encrypted parts are skipped."""
     if not isinstance(content, list):
         return ""
     parts: list[str] = []
@@ -740,7 +687,6 @@ def _flush_pending_assistant(
     messages: list[Message],
     phase: str | None = None,
 ) -> None:
-    """Flush pending assistant blocks and web search placeholders into messages."""
     if pending_assistant_blocks:
         messages.append(
             Message(role="assistant", content=list(pending_assistant_blocks), phase=phase)
@@ -762,7 +708,6 @@ def _flush_pending_turn(
     messages: list[Message],
     pending_phase: list[str | None],
 ) -> None:
-    """Flush the pending assistant turn into messages and reset its phase."""
     _flush_pending_assistant(
         pending_assistant_blocks, pending_web_search_calls, messages, pending_phase[0]
     )
@@ -777,7 +722,6 @@ def _process_message_item(
     pending_web_search_calls: list[tuple[str, str]],
     pending_phase: list[str | None],
 ) -> None:
-    """Process a ``message`` input item."""
     role = item_dict.get("role", "")
     content = item_dict.get("content")
     if role == "system":
@@ -802,10 +746,9 @@ def _process_message_item(
     if role == "assistant":
         phase = item_dict.get("phase")
         if phase in ("commentary", "final_answer"):
-            # A phase change within one assistant turn means the turn is split
-            # into distinct items (e.g. commentary then final_answer); flush the
-            # pending blocks first so the phase boundary is preserved instead of
-            # the items being merged with the last phase winning.
+            # A phase change splits one assistant turn into distinct items (commentary then
+            # final_answer), so flush the pending blocks first instead of merging them under the
+            # last phase.
             if pending_phase[0] is not None and pending_phase[0] != phase:
                 _flush_pending_turn(
                     pending_assistant_blocks, pending_web_search_calls, messages, pending_phase
@@ -823,7 +766,6 @@ def _process_function_call_item(
     item_dict: dict[str, Any],
     pending_assistant_blocks: list[ContentBlock],
 ) -> None:
-    """Process a ``function_call`` input item."""
     pending_assistant_blocks.append(
         ToolUseBlock(
             id=item_dict.get("call_id", generate_item_id()),
@@ -840,14 +782,12 @@ def _process_tool_call_like_item(
     item_dict: dict[str, Any],
     pending_assistant_blocks: list[ContentBlock],
 ) -> None:
-    """Process a custom_tool_call, local_shell_call, or tool_search_call input item."""
     use_block = _tool_call_like_item_to_use_block(item_dict)
     if use_block is not None:
         pending_assistant_blocks.append(use_block)
 
 
 def _discovered_tools_from_item(item_dict: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return the tool definitions carried by a ``tool_search_output`` item."""
     tools = item_dict.get("tools")
     if not isinstance(tools, list):
         return []
@@ -860,12 +800,8 @@ def _convert_discovered_tools(
 ) -> tuple[list[ToolDefinition], dict[str, list[str]]]:
     """Convert ``tool_search_output`` tools into internal definitions.
 
-    Discovered definitions that duplicate a declared tool (same raw ``name``) or
-    an earlier discovered tool are dropped — the common case, where a
-    ``tool_search`` result re-lists already-declared tools, therefore adds
-    nothing. Returns the discovered ``ToolDefinition`` list plus the namespace
-    mapping they introduce (flat name -> [namespace, original_name]).
-    """
+    Definitions that duplicate a declared or earlier discovered tool (same raw ``name``)
+    are dropped. Returns the definitions plus the namespace mapping they introduce."""
     if not discovered_raw_tools:
         return [], {}
     names = {name for tool in declared_raw_tools if (name := _tool_entry_name(tool))}
@@ -879,14 +815,11 @@ def _convert_discovered_tools(
 
 
 def attach_discovered_tools(request: Any, discovered_raw_tools: list[dict[str, Any]]) -> None:
-    """Convert and attach ``tool_search``-discovered tools to a parsed request.
+    """Attach ``tool_search``-discovered tools to a parsed request.
 
-    Shared by the request-parse path and by stored-response replay. Discovered
-    definitions are converted with the same namespace flattening used for
-    declared tools (so provider-side names match) and merged into
-    ``request._discovered_tools`` / ``request._namespace_map``. The FormatContext
-    namespace map is updated too so response-side name restoration sees them.
-    """
+    Discovered definitions are flattened like declared ones and merged into
+    ``request._discovered_tools`` / ``request._namespace_map``, and the FormatContext
+    namespace map, so response-side name restoration sees them."""
     if not discovered_raw_tools:
         return
     declared = list(getattr(request, "tools", None) or [])
@@ -908,23 +841,18 @@ def attach_discovered_tools(request: Any, discovered_raw_tools: list[dict[str, A
 
 @dataclass
 class DiscoveredToolsCollector:
-    """Collects the tools that ``tool_search_output`` items make callable.
+    """Collects the tools ``tool_search_output`` items make callable.
 
-    Threaded through input-item dispatch by both the request-parse path and
-    stored-response replay, so the two paths collect and attach discoveries the
-    same way instead of each threading their own out-parameter (and repeating the
-    attach block).
-    """
+    Shared by request-parse and stored-response replay so both attach discoveries the
+    same way."""
 
     tools: list[dict[str, Any]] = field(default_factory=list)
 
     def collect(self, item_dict: dict[str, Any]) -> None:
-        """Add the definitions carried by one input item (a no-op for others)."""
         if item_dict.get("type") == "tool_search_output":
             self.tools.extend(_discovered_tools_from_item(item_dict))
 
     def attach_to(self, request: Any) -> None:
-        """Merge the collected definitions into ``request``."""
         attach_discovered_tools(request, self.tools)
 
 
@@ -932,7 +860,6 @@ def _process_function_call_output_item(
     item_dict: dict[str, Any],
     messages: list[Message],
 ) -> None:
-    """Process a ``function_call_output`` input item."""
     output = function_call_output_to_text(item_dict.get("output", ""))
     messages.append(
         Message(
@@ -952,12 +879,7 @@ def _process_tool_output_like_item(
     messages: list[Message],
     discovered: DiscoveredToolsCollector | None = None,
 ) -> None:
-    """Process a custom_tool_call_output or tool_search_output input item.
-
-    ``tool_search_output`` also carries the discovered tool definitions; they are
-    collected into ``discovered`` so the request pipeline can make them callable
-    for providers that bridge ``tool_search`` to a function tool.
-    """
+    """Process a tool-output-like item; ``tool_search_output`` also yields discovered tools."""
     result_block = _tool_output_like_item_to_result_block(item_dict)
     if result_block is not None:
         messages.append(Message(role="tool", content=[result_block]))
@@ -969,15 +891,13 @@ def _process_reasoning_item(
     item_dict: dict[str, Any],
     pending_assistant_blocks: list[ContentBlock],
 ) -> None:
-    """Process a ``reasoning`` input item."""
     thinking_text = extract_reasoning_text(item_dict.get("content", []))
     if not thinking_text:
         thinking_text = extract_summary_text(item_dict.get("summary", []))
     encrypted = item_dict.get("encrypted_content")
     if thinking_text == REDACTED_THINKING_TEXT and encrypted:
-        # Round-trip of a formatted redacted_thinking block: the opaque data
-        # rides in encrypted_content (see conversation_to_input_items /
-        # _format_thinking_block).
+        # Round-trip of a redacted_thinking block: the opaque data rides in
+        # ``encrypted_content`` (see conversation_to_input_items).
         pending_assistant_blocks.append(RedactedThinkingBlock(data=encrypted))
     elif thinking_text or encrypted:
         pending_assistant_blocks.append(
@@ -989,7 +909,6 @@ def _process_compaction_item(
     item_dict: dict[str, Any],
     pending_assistant_blocks: list[ContentBlock],
 ) -> None:
-    """Process a compaction, compaction_summary, or context_compaction input item."""
     encrypted = item_dict.get("encrypted_content")
     if encrypted:
         pending_assistant_blocks.append(ThinkingBlock(thinking="", encrypted_content=encrypted))
@@ -999,7 +918,6 @@ def _process_agent_message_item(
     item_dict: dict[str, Any],
     messages: list[Message],
 ) -> None:
-    """Process an ``agent_message`` input item."""
     text = _agent_message_content_to_text(item_dict.get("content", []))
     if text:
         messages.append(Message(role="user", content=[TextBlock(text=text)]))
@@ -1008,11 +926,8 @@ def _process_agent_message_item(
 def _web_search_result_json(sources: list[dict[str, str]]) -> str:
     """Result payload for a replayed ``web_search_call`` item.
 
-    The OpenResponses ``web_search_call`` carries no result text, only the
-    query (kept on the replayed tool call) and the source URLs/titles. Emit the
-    same ``{"results": [...]}`` shape the proxy's own continuation sends, so a
-    later turn keeps whatever the search found instead of losing it.
-    """
+    The item carries no result text, only the query and source URLs/titles, so emit the
+    ``{"results": [...]}`` shape the proxy's own continuation sends."""
     return orjson.dumps(
         {
             "results": [
@@ -1028,7 +943,6 @@ def _process_web_search_call_item(
     pending_assistant_blocks: list[ContentBlock],
     pending_web_search_calls: list[tuple[str, str]],
 ) -> None:
-    """Process a ``web_search_call`` input item."""
     action = item_dict.get("action") or {}
     ws_query = ""
     sources: list[dict[str, str]] = []
@@ -1056,14 +970,10 @@ def _process_web_search_call_item(
 
 
 def _tool_entry_name(tool: Any) -> str | None:
-    """Return a tool entry's ``name``, accepting dicts, pydantic models, and
-    internal ``ToolDefinition`` dataclasses.
+    """Return a tool entry's ``name`` for dicts, pydantic models and ``ToolDefinition``.
 
-    ``ResponsesRequest.tools`` validates into pydantic models while
-    ``additional_tools`` input items carry raw dicts; both are merged into
-    ``request.tools``, so duplicate detection must handle both shapes. Shared with
-    the FormatContext tool collection in ``handler._collect_raw_tools``.
-    """
+    ``ResponsesRequest.tools`` validates into pydantic models while ``additional_tools``
+    carry raw dicts, and both are merged into ``request.tools``."""
     if hasattr(tool, "model_dump"):
         tool = tool.model_dump()
     name = tool.get("name") if isinstance(tool, dict) else getattr(tool, "name", None)
@@ -1078,11 +988,8 @@ def _unique_raw_tools(
 ) -> list[dict[str, Any]]:
     """Filter ``candidates`` to named dicts whose name is not already in ``seen``.
 
-    ``seen`` is updated with the accepted names, so one call dedupes within the
-    candidate list and against everything the caller has seen. Callers pass
-    pydantic models or raw dicts (``_tool_entry_name`` accepts both) but only raw
-    dicts are returned.
-    """
+    ``seen`` gains the accepted names, so one call dedupes within the list and against
+    everything the caller has seen."""
     unique: list[dict[str, Any]] = []
     for tool in candidates:
         if not isinstance(tool, dict):
@@ -1099,7 +1006,6 @@ def _process_additional_tools_item(
     item_dict: dict[str, Any],
     request: Any,
 ) -> None:
-    """Process an ``additional_tools`` input item."""
     additional = item_dict.get("tools") or []
     if not additional:
         return
@@ -1125,26 +1031,15 @@ def _dispatch_input_item(
 ) -> None:
     """Dispatch a single input item dict to its processor.
 
-    Shared by the main input loop and compaction-blob rehydration so both
-    paths handle every item type identically.
-
-    ``unresolved_refs``: when provided, unresolvable ``item_reference`` items
-    are recorded as ``(message_index, ref_id)`` pairs (the message boundary
-    where the reference appeared) instead of being dropped, so the pipeline's
-    previous-response resolution can splice the referenced items in after the
-    stored previous response is materialized.
-
-    ``discovered``: when provided, ``tool_search_output`` items add their
-    definitions to it.
-    """
+    Shared by the main input loop and compaction-blob rehydration. ``unresolved_refs``
+    records unresolvable ``item_reference`` items as ``(message_index, ref_id)`` pairs for
+    the pipeline to splice in later; ``discovered`` receives ``tool_search_output`` tools."""
     item_type = item_dict.get("type")
 
     if item_type == "item_reference":
-        # Resolve against an item that appeared earlier in this input. When
-        # unresolved_refs is given, unknown references are recorded for the
-        # pipeline stage (they may point at items stored with a previous
-        # response); otherwise they are skipped with a warning (the proxy has
-        # no item-level store to hydrate them from).
+        # Resolve against an earlier item of this input. With ``unresolved_refs`` an unknown
+        # reference is recorded for the pipeline, which may find it in a previous response;
+        # otherwise it is skipped with a warning.
         ref_id = item_dict.get("id") or ""
         referenced = seen_items.get(ref_id)
         if referenced is None:
@@ -1191,9 +1086,8 @@ def _dispatch_input_item(
     elif item_type == "reasoning":
         _process_reasoning_item(item_dict, pending_assistant_blocks)
     elif item_type in ("compaction", "compaction_summary", "context_compaction"):
-        # Rehydrate proxy-produced compaction blobs (from /v1/responses/compact)
-        # into their original conversation items; foreign blobs (e.g. Codex)
-        # stay opaque encrypted content.
+        # Rehydrate proxy-produced compaction blobs into their items; foreign blobs (e.g.
+        # Codex) stay opaque encrypted content.
         from llm_proxy.protocols.openresponses.compaction import decode_compaction_blob
 
         rehydrated = decode_compaction_blob(item_dict.get("encrypted_content") or "")
@@ -1237,21 +1131,14 @@ def _convert_request_to_unified(
 ) -> InternalRequest:
     """Convert an OpenResponses request model to InternalRequest.
 
-    ``raw_text`` is the original ``text`` dict from the wire request. It is
-    passed separately because the Responses API ``text.format`` nested shape
-    (``text: {format: {type, ...}}``) is coerced into the flat ``TextFormatParam``
-    union by the Pydantic schema and loses the ``format`` key. Keeping the raw
-    value lets us read both the real nested API shape and the legacy flat shape
-    without losing the JSON schema. Used internally by ``parse_request``.
-    """
+    ``raw_text`` is the wire ``text`` dict, passed separately because the schema flattens
+    ``text.format`` into the ``TextFormatParam`` union and loses the JSON schema."""
     messages: list[Message] = []
     system_messages: list[SystemMessage] = []
-    # ``item_reference`` entries that could not be resolved within this input,
-    # recorded as (message_index, ref_id) so the pipeline can resolve them
-    # against a stored previous response.
+    # ``item_reference`` entries unresolved within this input, as
+    # (message_index, ref_id), for the pipeline to resolve against a stored response.
     unresolved_item_refs: list[tuple[int, str]] = []
-    # Tool definitions discovered by ``tool_search_output`` items, collected from
-    # the input items below.
+    # Definitions discovered by ``tool_search_output`` items.
     discovered = DiscoveredToolsCollector()
 
     if request.instructions:
@@ -1260,21 +1147,16 @@ def _convert_request_to_unified(
     if isinstance(request.input, str):
         messages.append(Message(role="user", content=[TextBlock(text=request.input)]))
     else:
-        # Accumulate blocks from consecutive assistant-turn items (reasoning,
-        # assistant message, function_call) and merge them into a single
-        # assistant Message. Chat Completions represents one assistant turn as a
-        # single message carrying reasoning_content + content + tool_calls
-        # together, while the Responses API splits the same turn into separate
-        # reasoning / message / function_call items. Merging here reconstructs the
-        # canonical Chat Completions shape and avoids emitting assistant messages
-        # that have neither content nor tool_calls — which providers reject and
-        # surface as "Upstream request failed" on multi-turn tool-calling requests.
+        # Consecutive assistant-turn items (reasoning, message, function_call) merge into one
+        # assistant Message: Chat represents a turn as a single message carrying
+        # reasoning_content + content + tool_calls, while Responses splits it into items.
+        # Merging avoids assistant messages with neither content nor tool_calls, which
+        # providers reject.
         pending_assistant_blocks: list[ContentBlock] = []
         pending_web_search_calls: list[tuple[str, str]] = []
         # Mutable holder for the phase of the assistant turn being accumulated.
         pending_phase: list[str | None] = [None]
-        # Items already seen in this input, keyed by id, so ``item_reference``
-        # entries can be resolved against them.
+        # Items seen so far, by id, for ``item_reference`` resolution.
         seen_items: dict[str, dict[str, Any]] = {}
 
         for item in request.input:
@@ -1310,12 +1192,9 @@ def _convert_request_to_unified(
         if not tools:
             tools = None
 
-    # Tools discovered by a hosted ``tool_search`` call are kept OUT of ``tools``:
-    # a native Responses provider (OpenAI) handles ``tool_search`` server-side and
-    # must not receive the discovered definitions as regular top-level tools (and
-    # namespace-typed specs are rejected at the top level). ToolSearchStage
-    # appends them for every other provider, which only sees the bridged
-    # ``tool_search`` function tool.
+    # Discovered ``tool_search`` tools stay OUT of ``tools``: a native Responses provider
+    # handles ``tool_search`` server-side and namespace specs are rejected at the top
+    # level. ToolSearchStage appends them for every other provider.
     discovered_tools, discovered_namespace_map = _convert_discovered_tools(
         raw_tools, discovered.tools
     )
@@ -1352,12 +1231,9 @@ def _convert_request_to_unified(
         has_openai_params = True
 
     response_format = None
-    # Prefer the raw ``text`` dict because the Responses API real shape nests
-    # the format under ``text.format`` (``text: {format: {type, ...}}``), while
-    # the Pydantic ``TextFormatParam`` union flattens to ``text: {type, ...}``
-    # and drops the nested ``format`` key. Supporting both shapes keeps the
-    # JSON schema intact and fixes the alias bug where ``JsonSchemaResponseFormat``
-    # serializes its field as ``schema_`` unless ``by_alias=True`` is used.
+    # The real wire shape nests ``text.format``, while the Pydantic union flattens it and
+    # drops the nested key. Supporting both keeps the JSON schema intact and avoids the
+    # ``schema_`` alias unless ``by_alias=True`` is used.
     text_source = raw_text
     if text_source is None and request.text is not None:
         text_source = (
@@ -1372,9 +1248,8 @@ def _convert_request_to_unified(
             fmt_type = fmt_dict.get("type", "text")
             json_schema: dict[str, Any] | None = None
             if fmt_type == "json_schema":
-                # Internal convention (matching the Chat Completions parser)
-                # stores the full wrapper {name, description, schema, strict}
-                # in ResponseFormat.json_schema.
+                # Internal convention (as in the Chat parser): the full wrapper
+                # {name, description, schema, strict} lives in ``ResponseFormat.json_schema``.
                 wrapper: dict[str, Any] = {
                     k: v for k, v in fmt_dict.items() if k != "type" and v is not None
                 }
@@ -1404,9 +1279,8 @@ def _convert_request_to_unified(
     extra_fields: dict[str, Any] = {}
     if request.previous_response_id is not None:
         extra_fields["previous_response_id"] = request.previous_response_id
-    # Stateful / template fields the proxy cannot resolve locally are forwarded
-    # verbatim to native Responses providers (new-api parity); the Chat
-    # Completions request builder strips them via _RESPONSES_ONLY_EXTRA_KEYS.
+    # State the proxy cannot resolve locally is forwarded verbatim to native Responses
+    # providers; the Chat builder strips it via _RESPONSES_ONLY_EXTRA_KEYS.
     if request.conversation is not None:
         extra_fields["conversation"] = request.conversation
     if request.prompt is not None:
@@ -1419,10 +1293,9 @@ def _convert_request_to_unified(
         extra_fields["truncation"] = request.truncation
     if request.include is not None:
         extra_fields["include"] = request.include
-    # Forward ``stream_options.include_obfuscation`` to providers that accept
-    # it (OpenAI Responses). ``include_usage`` is deliberately NOT forwarded:
-    # the Responses API rejects it with 400 "Unknown parameter" (usage is
-    # always included in response.completed events).
+    # Forward ``include_obfuscation`` only. ``include_usage`` is deliberately not
+    # forwarded: the Responses API rejects it with a 400, since usage always arrives in
+    # response.completed.
     if (
         request.stream_options is not None
         and request.stream_options.include_obfuscation is not None
@@ -1435,37 +1308,28 @@ def _convert_request_to_unified(
         if reasoning_dict:
             extra_fields["reasoning"] = reasoning_dict
 
-    # Forward the spec-shaped ``text`` config (``{format, verbosity}``) to
-    # providers that accept it (OpenAI Responses). The flat legacy shape
-    # (``text: {type, ...}``) is handled via ``response_format`` above and is
-    # not forwarded.
+    # Forward the spec-shaped ``text`` config (``{format, verbosity}``). The flat legacy
+    # shape is handled through ``response_format`` above.
     if isinstance(raw_text, dict) and ("format" in raw_text or "verbosity" in raw_text):
         text_extra = {k: v for k, v in raw_text.items() if v is not None}
         if text_extra:
             extra_fields["text"] = text_extra
 
-    # Preserve Responses-only tools (file_search, code_interpreter, computer_use,
-    # mcp, future built-ins) verbatim so that a native Responses provider can
-    # forward them. Non-OpenAI providers reading InternalRequest.tools will not
-    # see them and must log their own drop warning.
+    # Preserve Responses-only tools (file_search, code_interpreter, computer_use, mcp,
+    # future built-ins) verbatim for a native provider; other providers must log their own
+    # drop warning.
     if preserved_tools:
         extra_fields["responses_tools"] = preserved_tools
 
-    # Preserve raw request fields the schema does not model (extra="allow"
-    # accepts them without validation): context_management,
-    # prompt_cache_options, prompt_cache_retention, moderation, and future
-    # Responses API fields. A native Responses provider must receive them
-    # verbatim (the rebuild path would otherwise silently drop them); the
-    # Chat/Anthropic/Gemini/Ollama request builders strip the carrier key via
-    # their Responses-only denylists.
+    # Preserve request fields the schema does not model (``extra="allow"``), such as
+    # context_management, prompt_cache_options and moderation: a native provider must
+    # receive them verbatim, and the other request builders strip the carrier key.
     model_extra = getattr(request, "model_extra", None)
     if isinstance(model_extra, dict) and model_extra:
         extra_fields["responses_raw_fields"] = dict(model_extra)
 
-    # Propagate namespace_map to FormatContext for response formatting
-    # (stored here, not in extra_fields — FormatContext is the canonical place).
-    # Includes namespaces introduced by tools discovered via ``tool_search``, so
-    # response-side name restoration sees them.
+    # FormatContext is the canonical home of the namespace map; ``tool_search``
+    # namespaces ride along so response-side name restoration sees them.
     if namespace_map:
         from llm_proxy.protocols.openresponses.handler import update_format_context
 
@@ -1481,14 +1345,13 @@ def _convert_request_to_unified(
         extra=extra_fields,
     )
     if namespace_map:
-        # Provider serializers flatten history tool-call names with this map so
-        # they match the flattened tool definitions sent upstream.
+        # Provider serializers flatten history tool-call names with this map.
         req._namespace_map = namespace_map
     if discovered_tools:
         req._discovered_tools = discovered_tools
     if unresolved_item_refs:
-        # Consumed by PreviousResponseResolutionStage once the referenced
-        # previous response has been materialized into the conversation.
+        # Read by PreviousResponseResolutionStage once the previous response is materialized
+        # into the conversation.
         req._unresolved_item_references = unresolved_item_refs
     if request.metadata and request.metadata.get("user"):
         req.user = request.metadata.get("user")
@@ -1499,9 +1362,8 @@ def _convert_usage(usage: dict[str, Any] | None) -> dict[str, Any]:
     if not usage:
         usage = {}
 
-    # Spec: all five fields are required on ResponseResource.usage, including
-    # both details objects (with their own required inner fields), so the
-    # builder supplies zero-value defaults the provider details then override.
+    # Spec: all five fields are required on ResponseResource.usage, so the builder
+    # supplies zero-value defaults that provider details then override.
     input_details = usage.get("prompt_tokens_details") or usage.get("input_tokens_details")
     output_details = usage.get("completion_tokens_details") or usage.get("output_tokens_details")
     return build_usage_payload(
@@ -1514,7 +1376,6 @@ def _convert_usage(usage: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def _content_blocks_to_text(blocks: list[Any]) -> str:
-    """Convert a list of ContentBlocks to a plain text string."""
     parts: list[str] = []
     for b in blocks:
         if hasattr(b, "text"):
@@ -1531,13 +1392,8 @@ def _content_blocks_to_text(blocks: list[Any]) -> str:
 def web_search_declared_as_function(raw_tools: list[dict[str, Any]] | None) -> bool:
     """Whether the client declared ``web_search`` as a client-executed tool.
 
-    Clients with a client-side search implementation (e.g. Hermes Agent)
-    declare ``{"type": "function", "name": "web_search"}`` and expect the
-    model's call back as a ``function_call`` item they execute themselves.
-    Clients that declare the builtin ``{"type": "web_search"}`` expect the
-    search to be executed server-side and reported as ``web_search_call``
-    items.
-    """
+    Clients with their own search implementation declare it as a function tool and expect
+    the call back; clients declaring the builtin expect a server-side ``web_search_call``."""
     if not raw_tools:
         return False
     for tool in raw_tools:
@@ -1554,15 +1410,11 @@ def web_search_declared_as_function(raw_tools: list[dict[str, Any]] | None) -> b
 
 
 def extract_custom_tool_names(raw_tools: list[dict[str, Any]]) -> set[str]:
-    """Extract names of custom tools from raw request tool dicts.
+    """Extract custom tool names from raw request tool dicts.
 
-    Used by ``format_response`` and the streaming transformer to detect when a
-    ``function_call`` result should be emitted as a ``custom_tool_call`` item.
-
-    Custom tools nested inside ``namespace`` tools are flattened with the same
-    naming scheme used by ``convert_responses_tools`` so that provider-side
-    function calls can be recognized and restored correctly.
-    """
+    Used to decide when a ``function_call`` should be emitted as a ``custom_tool_call``.
+    Custom tools nested in ``namespace`` tools are flattened with the same naming scheme
+    as ``convert_responses_tools``."""
     names: set[str] = set()
     namespace_mapping: NamespaceMapping | None = None
     for tool in raw_tools:
@@ -1587,17 +1439,11 @@ def extract_custom_tool_names(raw_tools: list[dict[str, Any]]) -> set[str]:
 
 
 def match_custom_tool_name(name: str, custom_names: set[str]) -> str | None:
-    """Match a tool name against custom tool names, tolerating short names.
+    """Match a name against the custom tool names, tolerating short names.
 
-    Providers may return the flattened name (``functions__exec``) or the
-    original short name (``exec``) depending on what the model emitted —
-    models often echo the short name from the conversation history. Returns
-    the matched flattened name (for namespace restoration) or None.
-
-    Suffix candidates are matched in sorted order so the result is
-    deterministic when several namespaces declare the same short name
-    (``a__exec`` / ``b__exec``); an ambiguous match is logged.
-    """
+    Models often echo the short history name (``exec``) instead of the flattened
+    ``functions__exec``. Suffix candidates are tried in sorted order, so an ambiguous
+    match is deterministic and logged."""
     if name in custom_names:
         return name
     matches = sorted(flat for flat in custom_names if flat.endswith("__" + name))
@@ -1614,18 +1460,9 @@ def match_custom_tool_name(name: str, custom_names: set[str]) -> str | None:
 def unwrap_custom_tool_arguments(arguments: str) -> str:
     """Extract the raw input string from JSON-wrapped function-tool arguments.
 
-    The Anthropic bridge converts custom tools to function tools, so the model
-    returns arguments in one of these shapes:
-
-    - a plain JSON string (string input_schema, e.g. Codex ``exec`` raw JS)
-    - ``{"input": "..."}`` (the object wrapper the bridge schema declares)
-    - ``{"content": "..."}`` (legacy content-wrapped schema)
-    - ``{"value": "..."}`` (legacy raw-input wrapper from history blocks)
-
-    This extracts the raw string in each case. Any other shape (e.g. a native
-    passthrough input like ``{"patch": "..."}`` that the client expects to
-    receive verbatim) is returned unchanged.
-    """
+    The Anthropic bridge turns custom tools into function tools, so the model returns one
+    of a plain JSON string, ``{"input": ...}``, ``{"content": ...}`` or
+    ``{"value": ...}``. Any other shape is returned unchanged for the client."""
     if not arguments:
         return ""
     try:
@@ -1642,7 +1479,6 @@ def unwrap_custom_tool_arguments(arguments: str) -> str:
 
 
 def _resolve_format_context(context: FormatContext | None) -> FormatContext:
-    """Resolve the format context, falling back to the handler's context."""
     if context is None:
         try:
             from llm_proxy.protocols.openresponses.handler import get_format_context
@@ -1667,14 +1503,8 @@ WEB_SEARCH_ERROR_FALLBACK: tuple[str, str] = ("unavailable", "Web search failed"
 def parse_web_search_error(content: Any) -> tuple[str, str] | None:
     """Return the ``(error_code, error_message)`` behind a failed web search.
 
-    The interceptor encodes a failure as the Anthropic-compatible
-    ``web_search_tool_result_error`` object — either as the object itself
-    (native passthrough keeps the upstream/client shape) or as the JSON string
-    it stores. OpenResponses reports the reason on the
-    ``web_search_call.action`` fields, so both the non-streaming formatter and
-    the streaming transformer read it through this one verb. Returns ``None``
-    when ``content`` is not such an object.
-    """
+    The interceptor encodes a failure as a ``web_search_tool_result_error`` object or the
+    JSON string holding it; ``None`` means the content is not such an object."""
     payload = content
     if isinstance(payload, str):
         try:
@@ -1693,7 +1523,6 @@ def parse_web_search_error(content: Any) -> tuple[str, str] | None:
 
 
 def _collect_web_search_results(output: list[Any]) -> dict[str, dict[str, Any]]:
-    """First pass: collect web search results keyed by tool_use_id."""
     web_search_results: dict[str, dict[str, Any]] = {}
     for block in output:
         if isinstance(block, WebSearchToolResultBlock):
@@ -1712,8 +1541,7 @@ def _collect_web_search_results(output: list[Any]) -> dict[str, dict[str, Any]]:
                 "is_error": block.is_error,
             }
             if block.is_error:
-                # A failed search has no sources; keep its reason so the
-                # web_search_call can report why instead of looking completed.
+                # A failed search has no sources: keep the reason so the call can report it.
                 code, message = parse_web_search_error(block.content) or WEB_SEARCH_ERROR_FALLBACK
                 entry["error_code"] = code
                 entry["error_message"] = message
@@ -1724,7 +1552,6 @@ def _collect_web_search_results(output: list[Any]) -> dict[str, dict[str, Any]]:
 def _format_text_block(
     block: TextBlock, include: list[str] | None, response: InternalResponse
 ) -> dict[str, Any]:
-    """Format a text block as a completed assistant message item."""
     annotations: list[dict[str, Any]] = []
     if block.citations:
         for citation in block.citations:
@@ -1742,14 +1569,9 @@ def _format_text_block(
                     }
                 )
             elif isinstance(ctype, str) and ctype and citation.get("url"):
-                # Anthropic-native citation dicts (char_location /
-                # page_location / content_block_location /
-                # web_search_result_location / search_result_location): the
-                # Responses annotation union has no location-citation type, so
-                # project URL/title evidence onto url_citation when a real URL
-                # is present. No URL (e.g. cite_index-only references) means
-                # the annotation would carry fabricated offsets — drop it
-                # instead.
+                # The annotation union has no location-citation type, so URL/title evidence from
+                # Anthropic-native citations projects onto url_citation; without a real URL the
+                # annotation would carry fabricated offsets, so it is dropped.
                 annotations.append(
                     {
                         "type": "url_citation",
@@ -1799,18 +1621,11 @@ def _format_thinking_block(
 ) -> dict[str, Any]:
     """Format a thinking block as a completed reasoning item.
 
-    Redacted blocks surface the ``REDACTED_THINKING_TEXT`` marker in their
-    summary (the parse side restores the block type on round-trip). Anthropic
-    verification payloads (``thinking.signature`` / ``redacted_thinking.data``)
-    have no Responses-native field, so ``encrypted_content`` carries them —
-    replaying this item keeps multi-turn extended thinking working since
-    Anthropic rejects unsigned thinking blocks.
-
-    Genuine ``encrypted_content`` is include-gated while the response is stored,
-    but a stateless response (``store: false`` — or ZDR, which the proxy cannot
-    detect) returns it by default per the current OpenAI reasoning docs. The
-    legacy ``include`` value still requests it explicitly.
-    """
+    Redacted blocks carry ``REDACTED_THINKING_TEXT`` in their summary. Anthropic
+    verification payloads (signature, redacted data) have no Responses field, so
+    ``encrypted_content`` carries them ungated; replaying the item keeps multi-turn
+    extended thinking working. Genuine ``encrypted_content`` stays include-gated while the
+    response is stored."""
     text = REDACTED_THINKING_TEXT if isinstance(block, RedactedThinkingBlock) else block.thinking
     reasoning_item: dict[str, Any] = {
         "type": "reasoning",
@@ -1823,11 +1638,9 @@ def _format_thinking_block(
     requested = stateless or (bool(include) and "reasoning.encrypted_content" in include)
     encrypted = getattr(block, "encrypted_content", None)
     if native_payload:
-        # Anthropic verification payload (signature / redacted data): there is
-        # no Responses-native field for it, so ``encrypted_content`` carries it
-        # ungated — dropping it would leave the next turn's thinking block
-        # unsigned. Takes precedence over a genuine encrypted_content, which
-        # stays include-gated per the spec.
+        # No Responses field for the verification payload, so ``encrypted_content`` carries
+        # it ungated: dropping it would leave the next turn's thinking block unsigned. It wins
+        # over a genuine encrypted_content, which stays include-gated.
         reasoning_item["encrypted_content"] = native_payload
     elif encrypted and requested:
         reasoning_item["encrypted_content"] = encrypted
@@ -1840,19 +1653,15 @@ def _format_tool_use_block(
     web_search_results: dict[str, dict[str, Any]],
     context: FormatContext,
 ) -> dict[str, Any]:
-    """Format a tool-use block as a function_call / web_search_call / tool_search_call item."""
     name = block.name
     if is_web_search_tool_name(name):
         args = block.input
         query = args.get("query", "") if isinstance(args, dict) else ""
         result_data = web_search_results.get(block.id)
         if not result_data and web_search_declared_as_function(context.tools):
-            # The client declared web_search as a client-executed
-            # function tool (e.g. Hermes Agent): emit a function_call
-            # so it can run the search and return results. A
-            # web_search_call would make such clients believe the
-            # search already ran server-side and silently end the
-            # turn.
+            # web_search declared as a client function tool (e.g. Hermes Agent): emit a
+            # function_call so the client runs the search; a web_search_call would make it think
+            # the search already ran.
             if isinstance(args, dict):
                 args_str = orjson.dumps(args).decode()
             elif isinstance(args, str):
@@ -1868,13 +1677,9 @@ def _format_tool_use_block(
                 "status": "completed",
             }
 
-        # The proxy interceptor executed the search (result_data) or
-        # the client declared the builtin web_search tool: report a
-        # completed web_search_call. When the upstream itself
-        # executed the search, its full action (query/queries and,
-        # when requested via include, sources) is re-emitted
-        # verbatim so non-streaming native passthrough keeps the
-        # sources.
+        # Interceptor-executed search or a builtin declaration: report a completed
+        # web_search_call. An upstream-executed search re-emits its full action (query, and
+        # sources when included) verbatim.
         ws_item: dict[str, Any] = {
             "type": "web_search_call",
             "id": f"ws_{secrets.token_hex(12)}",
@@ -1893,8 +1698,7 @@ def _format_tool_use_block(
             }
         if result_data:
             if result_data.get("is_error"):
-                # Mirror the streaming shape: the reason travels on the action
-                # so a failed search is not reported as a completed one.
+                # The reason travels on the action, as in the streaming shape.
                 ws_item["action"]["error_code"] = result_data["error_code"]
                 ws_item["action"]["error_message"] = result_data["error_message"]
             else:
@@ -1930,11 +1734,9 @@ def _format_tool_use_block(
     if isinstance(args, dict):
         args = orjson.dumps(args).decode()
 
-    # Preserve custom tool type when the original request defined
-    # this name as a custom tool. Otherwise emit a normal function_call.
-    # Tolerant matching: models often echo the short history name
-    # (``exec``) rather than the flattened tool-definition name
-    # (``functions__exec``) carried by the custom-name set.
+    # Keep the custom tool type when the request declared this name as a custom tool;
+    # matching tolerates the short history name (``exec``) instead of the flattened
+    # ``functions__exec``.
     item_type = "function_call"
     if isinstance(block, CustomToolUseBlock) or (
         context.tools
@@ -1952,9 +1754,8 @@ def _format_tool_use_block(
     if namespace:
         func_call_item["namespace"] = namespace
     if item_type == "custom_tool_call":
-        # Unwrap the JSON {"content": "..."} wrapper that the
-        # function-tool conversion added, leaving only the raw text
-        # that Codex expects as ``input``.
+        # Unwrap the {"content": ...} wrapper the function-tool conversion added, leaving the
+        # raw text the client expects as ``input``.
         func_call_item["input"] = unwrap_custom_tool_arguments(args)
     else:
         func_call_item["arguments"] = args
@@ -1966,7 +1767,6 @@ def _format_tool_use_block(
 def _format_refusal_block(
     block: RefusalBlock, output: list[dict[str, Any]]
 ) -> dict[str, Any] | None:
-    """Format a refusal block, extending the trailing message when possible."""
     msg_content: list[dict[str, Any]] = [{"type": "refusal", "refusal": block.refusal}]
     if output and output[-1]["type"] == "message":
         output[-1]["content"].extend(msg_content)
@@ -1982,7 +1782,6 @@ def _format_refusal_block(
 
 
 def _format_media_block(block: ImageBlock | DocumentBlock | FileBlock) -> dict[str, Any]:
-    """Format image/document/file blocks as placeholder assistant messages."""
     if isinstance(block, ImageBlock):
         text = f"[Image: {block.source.media_type or 'unknown'}]"
         if block.source.type == "file_id":
@@ -2004,9 +1803,7 @@ def _format_media_block(block: ImageBlock | DocumentBlock | FileBlock) -> dict[s
 
 
 def _format_tool_result_block(block: Any) -> dict[str, Any] | None:
-    """Format tool result blocks as function_call_output / tool_search_output items."""
-    # Skip web search results — they are already represented
-    # as web_search_call items above
+    # Web search results are already emitted as web_search_call items.
     if isinstance(block, WebSearchToolResultBlock):
         return None
     if isinstance(block, ToolSearchToolResultBlock):
@@ -2050,11 +1847,10 @@ def _format_output_item(
     web_search_results: dict[str, dict[str, Any]],
     context: FormatContext,
 ) -> dict[str, Any] | None:
-    """Convert one output ContentBlock to a Responses output item.
+    """Convert one output block to a Responses item.
 
-    Returns None when the block is already represented by an earlier item
-    (web search results) or was merged into the trailing message (refusals).
-    """
+    None when the block is already represented by an earlier item (web search results) or
+    was merged into the trailing message (refusals)."""
     if isinstance(block, TextBlock):
         return _format_text_block(block, include, response)
     if isinstance(block, (ThinkingBlock, RedactedThinkingBlock)):
@@ -2082,13 +1878,7 @@ def _format_output_item(
 
 
 def incomplete_reason_from_finish(finish_reason: str | None) -> str | None:
-    """Map a finish reason to the spec's ``incomplete_details.reason`` value.
-
-    Returns ``"max_output_tokens"`` / ``"content_filter"`` when the finish
-    reason denotes an incomplete response, else None. Shared by the
-    non-streaming formatter, the streaming transformer and the event factory
-    so the finish-reason mapping lives in exactly one place.
-    """
+    """Map a finish reason to ``incomplete_details.reason``, or None for a complete turn."""
     if finish_reason == "content_filter":
         return "content_filter"
     if finish_reason == "length":
@@ -2099,7 +1889,6 @@ def incomplete_reason_from_finish(finish_reason: str | None) -> str | None:
 def _build_status_and_error(
     response: InternalResponse,
 ) -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
-    """Derive response status, error and incomplete_details from finish_reason."""
     status = "completed"
     error: dict[str, Any] | None = None
     incomplete_details: dict[str, Any] | None = None
@@ -2111,11 +1900,9 @@ def _build_status_and_error(
         incomplete_details = {"reason": incomplete_reason}
     elif finish_reason == "error":
         status = "failed"
-        # Terminal-status validation: an HTTP 2xx response object whose
-        # status is failed/cancelled must surface the upstream error
-        # instead of masquerading as a completion. The upstream error
-        # payload is carried through provider_info by the OpenAI provider
-        # serializer.
+        # A 2xx response object whose status is failed/cancelled must surface the upstream
+        # error instead of masquerading as a completion; the provider serializer carries that
+        # payload through provider_info.
         upstream_error = (response.provider_info or {}).get("upstream_error")
         if isinstance(upstream_error, dict) and (
             upstream_error.get("message") or upstream_error.get("code")
@@ -2138,7 +1925,6 @@ def _build_status_and_error(
 
 
 def _build_usage(response: InternalResponse) -> dict[str, Any]:
-    """Convert InternalResponse usage to the Responses usage payload."""
     if not response.usage:
         return _convert_usage(None)
     usage_payload: dict[str, Any] = {
@@ -2161,9 +1947,8 @@ def _build_usage(response: InternalResponse) -> dict[str, Any]:
         )
     if response.usage.cache_creation_input_tokens:
         prompt_details["cache_write_tokens"] = response.usage.cache_creation_input_tokens
-    # The long-lifetime slice of those writes: OpenAI prices a 12-hour write
-    # above a 30-minute one, and a client reading its own bill needs the split
-    # back. Nested under the write it belongs to, never added to it.
+    # The long-lifetime slice of those writes (OpenAI prices a 12-hour write above a
+    # 30-minute one); nested under the write it belongs to, never added to it.
     long_writes = (
         response.usage.prompt_tokens_details.cache_write_long_tokens
         if response.usage.prompt_tokens_details
@@ -2171,9 +1956,8 @@ def _build_usage(response: InternalResponse) -> dict[str, Any]:
     )
     if long_writes:
         prompt_details["cache_write_tokens_details"] = {"ttl_12h_tokens": long_writes}
-    # The snake_case keys are the canonical record's spelling of the facts the
-    # client reads under ``input_tokens_details``; ``asdict`` above put them
-    # under their own names, and leaving both would report one fact twice.
+    # The canonical record's snake_case keys duplicate what the client reads under
+    # ``input_tokens_details``; leaving both would report one fact twice.
     prompt_details.pop("cache_write_long_tokens", None)
     if prompt_details:
         usage_payload["prompt_tokens_details"] = prompt_details
@@ -2205,7 +1989,6 @@ def _build_response_resource(
     incomplete_details: dict[str, Any] | None,
     provider_info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Assemble the final Responses ResponseResource payload."""
     resource: dict[str, Any] = {
         "id": response_id,
         "object": "response",
@@ -2217,9 +2000,8 @@ def _build_response_resource(
         "instructions": context.instructions,
         "output": output,
         "error": error,
-        # Echo the request's tool declarations (raw Responses-shaped dicts
-        # collected by the protocol layer), as the spec's ResponseResource
-        # carries the effective tool set.
+        # Echo the request's raw tool declarations: ResponseResource carries the effective
+        # tool set.
         "tools": [t for t in (context.tools or []) if isinstance(t, dict)],
         "tool_choice": context.tool_choice if context.tool_choice is not None else "auto",
         "truncation": context.truncation or "disabled",
@@ -2227,8 +2009,7 @@ def _build_response_resource(
             True if context.parallel_tool_calls is None else context.parallel_tool_calls
         ),
         "text": context.text or {"format": {"type": "text"}},
-        # Spec: top_p/temperature are required numbers on ResponseResource;
-        # default to the OpenAI defaults (1.0) when not provided.
+        # Spec: top_p/temperature are required numbers on ResponseResource; default 1.0.
         "top_p": context.top_p if context.top_p is not None else 1.0,
         "presence_penalty": (
             context.presence_penalty if context.presence_penalty is not None else 0.0
@@ -2251,14 +2032,12 @@ def _build_response_resource(
         "incomplete_details": incomplete_details,
     }
 
-    # Echo upstream response-level fields the internal model does not carry so
-    # the converted path matches the native/wire-reuse tiers, which forward the
-    # raw body untouched. Each key is a valid ResponseResource field.
+    # Echo upstream response-level fields the internal model does not carry, so the
+    # converted path matches the tiers that forward the raw body untouched.
     for passthrough_key in RESPONSE_PASSTHROUGH_KEYS:
         value = (provider_info or {}).get(passthrough_key)
-        # access_programs is a required (nullable) field in the official
-        # Response schema: it must be present even when the upstream did not
-        # set it. The rest appear only when set.
+        # ``access_programs`` is required (nullable) on the official Response, so it is always
+        # present; the rest appear only when set.
         if value is not None or passthrough_key == "access_programs":
             resource[passthrough_key] = value
 
@@ -2267,33 +2046,18 @@ def _build_response_resource(
 
 @register_protocol_serializer("openresponses")
 class OpenResponsesProtocolSerializer(ProtocolSerializer):
-    """Protocol serializer for OpenAI Responses API format.
-
-    Converts between /v1/responses wire format and InternalRequest/InternalResponse.
-    """
-
     @property
     def protocol_name(self) -> str:
         return "openresponses"
 
     def parse_request(self, data: dict[str, Any]) -> InternalRequest:
-        """Parse OpenResponses-format request dict to InternalRequest.
-
-        For use when the request is available as a raw dict (e.g., after
-        parameter overrides). Passes the raw ``text`` dict separately so the
-        nested ``text.format`` shape is not lost by the Pydantic schema union.
-        """
+        """Parse an OpenResponses request dict; ``raw_text`` keeps the nested ``text.format``."""
         request = ResponsesRequest.model_validate(data)
         return _convert_request_to_unified(request, raw_text=data.get("text"))
 
     def format_response(
         self, response: InternalResponse, context: FormatContext | None = None
     ) -> dict[str, Any]:
-        """Format InternalResponse to OpenResponses wire format.
-
-        Unlike the old llm_response_to_openresponses_format which accessed
-        provider raw_response directly, this works from InternalResponse.
-        """
         if not isinstance(response, InternalResponse):
             logger.error("Invalid response type: %s", type(response).__name__)
             return {"error": "Invalid response type"}
@@ -2327,12 +2091,9 @@ class OpenResponsesProtocolSerializer(ProtocolSerializer):
                 }
             )
 
-        # Re-insert raw upstream items that had no internal ContentBlock
-        # equivalent (local_shell_call, agent_message, compaction, ...),
-        # keeping the native upstream round-trip lossless. ``position`` is the
-        # number of converted blocks that preceded the item, which maps 1:1 to
-        # output items for typical responses. Each insertion shifts the list,
-        # so earlier inserts are accumulated into the position of later ones.
+        # Re-insert raw upstream items with no internal block equivalent (local_shell_call,
+        # agent_message, compaction, ...), keeping the round-trip lossless. ``position``
+        # counts the converted blocks before the item; earlier insertions shift later ones.
         raw_output = getattr(response, "raw_output", None)
         if raw_output:
             for inserted, (position, raw_item) in enumerate(
@@ -2342,16 +2103,16 @@ class OpenResponsesProtocolSerializer(ProtocolSerializer):
 
         status, error, incomplete_details = _build_status_and_error(response)
         if status == "incomplete" and output:
-            # Spec: an item that ends in a terminal incomplete state MUST be the
-            # last item emitted, and the containing response MUST be incomplete.
+            # Spec: an item ending in a terminal incomplete state MUST be the last one emitted,
+            # and the response MUST be incomplete.
             output[-1]["status"] = "incomplete"
 
         completed_at = int(time.time()) if status != "in_progress" else None
 
         usage = _build_usage(response)
 
-        # Cache reasoning keyed by function call_id for next-turn restoration.
-        # Best-effort: a cache write must never fail the client response.
+        # Cache reasoning by call_id for the next turn; a write failure must never fail the
+        # response.
         try_cache_reasoning_from_responses_output(output, response_id, logger_prefix="Serializer")
 
         return _build_response_resource(

@@ -1,20 +1,12 @@
 """Secrets holder: database-authoritative storage, env vars as explicit overrides.
 
 ``JWT_SECRET`` and ``ENCRYPTION_KEY`` are resolved once at startup by
-:func:`ensure_secrets`:
-
-1. If the corresponding env var is set (>= 32 characters), it wins as an
-   explicit override. It is never written back to the database or
-   ``os.environ``.
-2. Otherwise the secret is read from ``server_config`` in the database.
-3. If none exists, a strong random secret is generated and persisted so all
-   worker processes converge on the same value (unique-key race resolved by
-   re-reading the row inserted by the winning worker).
-
-After startup, hot paths read the in-memory cache via
-:func:`get_jwt_secret` / :func:`get_encryption_key` — no DB access and no
-environment mutation.
-"""
+:func:`ensure_secrets`: an env var of at least 32 characters wins as an explicit
+override (never written back to the database or ``os.environ``); otherwise the
+value is read from ``server_config``, or a strong random secret is generated and
+persisted so all workers converge on the same value (the unique-key race
+re-reads the winning worker's row). After startup, hot paths read the in-memory
+cache: no database access, no environment mutation."""
 
 import asyncio
 import secrets
@@ -54,7 +46,6 @@ def _get_lock() -> asyncio.Lock:
 
 
 def _valid_override(value: SecretStr | None) -> str | None:
-    """Return the env-var override if set and long enough, else None."""
     v = value.get_secret_value() if value is not None else ""
     return v if len(v) >= MIN_SECRET_LENGTH else None
 
@@ -77,11 +68,9 @@ def _extract_stored_value(stored: Any, db_key: str) -> str:
 async def _load_or_generate(db_key: str, description: str) -> str:
     """Load a secret from the database, generating and persisting it if absent.
 
-    Multi-worker convergence: workers that race to generate concurrently hit
-    the unique constraint on ``server_config.key``; the loser rolls back and
-    re-reads the row persisted by the winner, so all workers end up with the
-    same secret.
-    """
+    Workers racing to generate hit the unique constraint on
+    ``server_config.key``; the loser rolls back and re-reads the winner's row,
+    so all workers converge on the same secret."""
     from sqlalchemy.exc import IntegrityError
 
     from llm_proxy.database.connection import get_async_session_context
@@ -116,12 +105,10 @@ async def _load_or_generate(db_key: str, description: str) -> str:
 async def _reencrypt_provider_key(session: Any, name: str, plaintext: str) -> bool:
     """Encrypt one provider key with a compare-and-swap update.
 
-    The CAS conditions the write on the exact plaintext that was read. An
-    administrator updating the provider while the startup pass is running
-    therefore wins: the stale write affects zero rows instead of overwriting
-    the newer credential. A savepoint keeps a single row's failure (for
-    example a database constraint) from aborting the whole batch.
-    """
+    The CAS conditions the write on the exact plaintext read, so an admin
+    editing the provider mid-pass wins (the stale write affects zero rows). A
+    savepoint keeps one row's failure (e.g. a constraint) from aborting the
+    batch."""
     from sqlalchemy import update
 
     from llm_proxy.database.tables import ProviderRecord
@@ -143,19 +130,12 @@ async def _reencrypt_provider_key(session: Any, name: str, plaintext: str) -> bo
 
 
 async def reencrypt_plaintext_provider_keys() -> int:
-    """Re-encrypt provider keys that were stored in plaintext.
-
-    Older versions decrypted provider keys in place on read; the session's
-    auto-commit then overwrote the encrypted column with plaintext. This
-    idempotent pass restores the at-rest invariant. It is a no-op when
-    encryption is disabled (the documented plaintext mode).
-
-    Each row is rewritten with a compare-and-swap so a concurrent admin edit
-    is never overwritten. A row that cannot be rewritten is logged and skipped
-    rather than aborting startup; the next boot retries it.
-
-    Returns the number of rows actually rewritten.
-    """
+    """Re-encrypt provider keys still stored in plaintext (a legacy path
+    decrypted in place on read and the session auto-commit persisted it back):
+    idempotent, and a no-op when encryption is disabled (the documented
+    plaintext mode). Each row is a compare-and-swap so a concurrent admin edit
+    is never overwritten; a row that cannot be rewritten is logged and skipped,
+    retried next boot. Returns the number of rows actually rewritten."""
     from sqlalchemy import select
 
     from llm_proxy.database.connection import get_async_session_context
@@ -194,11 +174,9 @@ async def reencrypt_plaintext_provider_keys() -> int:
 
 
 async def ensure_secrets() -> None:
-    """Resolve JWT and encryption secrets once at startup.
-
-    Populates the in-memory cache used by :func:`get_jwt_secret` and
-    :func:`get_encryption_key`. Safe to call concurrently and repeatedly.
-    """
+    """Resolve JWT and encryption secrets once at startup, populating the
+    in-memory cache used by :func:`get_jwt_secret`/:func:`get_encryption_key`.
+    Safe to call concurrently and repeatedly."""
     global _jwt_secret, _encryption_key
 
     from .settings import get_settings
@@ -221,9 +199,8 @@ async def ensure_secrets() -> None:
 def get_jwt_secret() -> str:
     """Return the resolved JWT secret.
 
-    Falls back to the env override when called before startup (e.g. in
-    tests or CLI tools) so env-only usage still works without a database.
-    """
+    Falls back to the env override when called before startup (tests, CLI
+    tools) so env-only usage works without a database."""
     if _jwt_secret is not None:
         return _jwt_secret
     from .settings import get_settings

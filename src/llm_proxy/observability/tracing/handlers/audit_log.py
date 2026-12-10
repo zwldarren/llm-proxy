@@ -1,10 +1,9 @@
 """Audit log handler for database logging via the observation pipeline.
 
-This handler connects the pipeline's lifecycle events to the Log intake verbs
-(ADR-0020). It owns only the capture that needs the live stream — arming the
-``EventContext`` for streaming and buffering raw chunks when the operator asked
-for raw capture — and hands finished requests to the intake verbs, which finalize
-the capture and emit one observation to the database sinks (ADR-0044).
+It owns only the capture that needs the live stream (arming the ``EventContext``
+for streaming, buffering raw chunks when the operator asked for raw capture) and
+hands finished requests to the intake verbs, which finalize the capture and emit
+one observation to the database sinks (ADR-0020, ADR-0044).
 """
 
 from typing import TYPE_CHECKING
@@ -36,7 +35,6 @@ class AuditLogHandler(TracingHandler):
         response: InternalResponse,
         context: EventContext,
     ) -> None:
-        """Record a completed non-streaming request."""
         if not self._enabled:
             return
         await record_request_end(request, response, context)
@@ -47,9 +45,7 @@ class AuditLogHandler(TracingHandler):
         error: Exception,
         context: EventContext,
     ) -> None:
-        """Record a failed non-streaming request.
-
-        A streaming error is recorded by :meth:`on_stream_end`, which owns the
+        """A streaming error is recorded by :meth:`on_stream_end`, which owns the
         stream's accumulated data.
         """
         if not self._enabled:
@@ -63,7 +59,6 @@ class AuditLogHandler(TracingHandler):
         request: InternalRequest,
         context: EventContext,
     ) -> None:
-        """Mark the context as streaming."""
         if not self._enabled:
             return
         context.is_streaming = True
@@ -74,7 +69,6 @@ class AuditLogHandler(TracingHandler):
         chunk: str,
         context: EventContext,
     ) -> None:
-        """Buffer a chunk when sampling allows raw capture."""
         if not self._enabled:
             return
         context.capture_streaming_chunk(chunk)
@@ -85,7 +79,6 @@ class AuditLogHandler(TracingHandler):
         context: EventContext,
         error: Exception | None = None,
     ) -> None:
-        """Record a finished stream (success or error)."""
         if not self._enabled:
             return
         await record_stream_end(request, context, error)

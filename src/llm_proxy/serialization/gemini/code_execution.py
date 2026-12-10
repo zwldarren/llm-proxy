@@ -1,19 +1,15 @@
-"""CodeExecution part conversion (shared).
-
-Converts Gemini ``executableCode`` / ``codeExecutionResult`` parts into
-display text. Used by both the non-streaming response parser and the
-streaming transformer so the two paths stay consistent.
+"""Shared ``executableCode``/``codeExecutionResult`` part-to-text conversion, used
+by both the response parser and the streaming transformer.
 """
 
 from typing import Any
 
 
 def extract_code_execution_text(part: dict[str, Any]) -> str | None:
-    """Convert a CodeExecution part into display text, or None.
+    """Convert a CodeExecution part into display text, or ``None``.
 
-    ``executableCode`` surfaces the generated code as a fenced block (the
-    language enum is PYTHON); ``codeExecutionResult`` surfaces stdout on
-    success, or stderr/a description otherwise.
+    ``executableCode`` becomes a fenced block; ``codeExecutionResult`` becomes
+    stdout, or ``[OUTCOME] output`` when the outcome is a failure.
     """
     if "executableCode" in part:
         ec = part["executableCode"]

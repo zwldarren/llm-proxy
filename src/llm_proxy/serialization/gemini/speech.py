@@ -1,37 +1,19 @@
-"""Shared helpers for Gemini text-to-speech (TTS) support.
+"""Shared helpers for Gemini text-to-speech support.
 
-Gemini TTS models (e.g. ``gemini-3.1-flash-tts-preview``) generate audio via
-the regular ``generateContent`` endpoint with
-``generationConfig.responseModalities = ["AUDIO"]`` and a ``speechConfig``
-object. The response audio is returned as base64-encoded raw PCM
-(``audio/L16;codec=pcm;rate=24000``) in ``inlineData`` parts.
-
-This module is the single source of truth for:
-- voice name resolution (OpenAI voice names -> Gemini prebuilt voices),
-- ``speechConfig`` construction (single- and multi-speaker),
-- parsing the ``audio/L16;...;rate=NNNN`` MIME type,
-- wrapping raw PCM in a WAV container (Gemini never returns WAV directly).
-
-Both the chat path (``request_builder`` translating OpenAI ``modalities:
-["audio"]`` requests) and the speech path (``GeminiAdapter.speech`` for the
-``/v1/audio/speech`` endpoint) build on these helpers so the two paths can
-never drift apart.
-
-References:
-- https://ai.google.dev/gemini-api/docs/speech-generation
-- https://ai.google.dev/api/generate-content#SpeechConfig
+Gemini TTS models generate audio through ``generateContent`` with
+``generationConfig.responseModalities = ["AUDIO"]`` and a ``speechConfig``, and
+return base64 raw PCM (``audio/L16;codec=pcm;rate=24000``) in ``inlineData``
+parts. This module is the single source for voice resolution, ``speechConfig``
+construction, MIME parsing and WAV wrapping; the chat path
+(``request_builder``) and the speech path (``GeminiAdapter.speech``) both build
+on it.
 """
 
 import struct
 from contextlib import suppress
 from typing import Any
 
-# ---------------------------------------------------------------------------
-# Voices
-# ---------------------------------------------------------------------------
-
 # The 30 prebuilt voices supported by Gemini TTS models.
-# https://ai.google.dev/gemini-api/docs/speech-generation#voice-options
 GEMINI_TTS_VOICES: tuple[str, ...] = (
     "Zephyr",
     "Puck",
@@ -67,9 +49,8 @@ GEMINI_TTS_VOICES: tuple[str, ...] = (
 
 DEFAULT_GEMINI_VOICE = "Kore"
 
-# Mapping from OpenAI voice names to Gemini prebuilt voices with a similar
-# character. Gemini voice names pass through untouched (case-insensitive);
-# anything unknown falls back to DEFAULT_GEMINI_VOICE.
+# OpenAI voice names mapped to Gemini voices with a similar character; anything
+# unknown falls back to DEFAULT_GEMINI_VOICE.
 _OPENAI_TO_GEMINI_VOICE: frozendict[str, str] = frozendict(
     {
         "alloy": "Kore",  # neutral, firm
@@ -88,11 +69,8 @@ _OPENAI_TO_GEMINI_VOICE: frozendict[str, str] = frozendict(
 
 
 def resolve_voice(voice: str | None) -> str:
-    """Resolve a client-provided voice name to a Gemini prebuilt voice.
-
-    Gemini voice names are matched case-insensitively and returned in their
-    canonical casing; known OpenAI voice names are mapped to a Gemini
-    equivalent; anything else falls back to ``DEFAULT_GEMINI_VOICE``.
+    """Resolve a client voice name to a Gemini prebuilt voice, matching Gemini
+    names case-insensitively and falling back to ``DEFAULT_GEMINI_VOICE``.
     """
     if not voice:
         return DEFAULT_GEMINI_VOICE
@@ -108,9 +86,7 @@ def build_speech_config(
     *,
     language_code: str | None = None,
 ) -> dict[str, Any]:
-    """Build a single-speaker Gemini ``speechConfig`` object.
-
-    Follows the official schema:
+    """Build a single-speaker ``speechConfig``:
     ``{"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": ...}}}``.
     """
     config: dict[str, Any] = {
@@ -122,29 +98,18 @@ def build_speech_config(
 
 
 def is_gemini_tts_model(model: str | None) -> bool:
-    """Check if the model name indicates a Gemini TTS model.
-
-    Matches names like ``gemini-2.5-flash-preview-tts``,
-    ``gemini-2.5-pro-preview-tts`` and ``gemini-3.1-flash-tts-preview``.
-    """
+    """Whether *model* is a Gemini TTS model (``-tts`` in the id)."""
     if not model:
         return False
     return "-tts" in model.lower()
 
 
-# ---------------------------------------------------------------------------
-# Audio encoding
-# ---------------------------------------------------------------------------
-
 DEFAULT_SAMPLE_RATE = 24000
 
 
 def parse_audio_mime(mime_type: str | None) -> tuple[str, int]:
-    """Parse a Gemini audio MIME type into (base type, sample rate).
-
-    Gemini returns types like ``audio/L16;codec=pcm;rate=24000``.
-    Returns (``audio/l16``, 24000); unknown/missing rates fall back to
-    ``DEFAULT_SAMPLE_RATE``.
+    """Parse ``audio/L16;codec=pcm;rate=24000`` into ``(base type, sample rate)``;
+    a missing or unparseable rate falls back to ``DEFAULT_SAMPLE_RATE``.
     """
     if not mime_type:
         return "audio/l16", DEFAULT_SAMPLE_RATE
@@ -168,13 +133,11 @@ def wav_header(
 ) -> bytes:
     """Build a 44-byte RIFF/WAV header for 16-bit PCM data.
 
-    ``data_size=None`` produces a streaming header whose size fields are
-    ``0xFFFFFFFF`` (unknown length), which common players accept for
-    chunked/streamed WAV playback.
+    ``data_size=None`` yields a streaming header whose size fields are
+    ``0xFFFFFFFF``, which players accept for chunked playback.
     """
-    # Streaming: unknown length. Both size fields must carry the "unknown"
-    # marker 0xFFFFFFFF — computing RIFF size + 36 here would wrap around to
-    # 35 (an invalid header some players reject).
+    # Both size fields must carry the "unknown" marker: computing RIFF size + 36
+    # would wrap around to 35, an invalid header some players reject.
     riff_size = 0xFFFFFFFF if data_size is None else (data_size + 36) & 0xFFFFFFFF
     byte_rate = sample_rate * channels * sample_width
     block_align = channels * sample_width
@@ -198,7 +161,6 @@ def pcm_to_wav(
     channels: int = 1,
     sample_width: int = 2,
 ) -> bytes:
-    """Wrap raw PCM bytes in a complete WAV container."""
     return (
         wav_header(len(pcm), sample_rate=sample_rate, channels=channels, sample_width=sample_width)
         + pcm

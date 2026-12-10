@@ -1,5 +1,3 @@
-"""FastAPI server package."""
-
 import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -92,9 +90,8 @@ logger = get_logger(__name__)
 class ImmutableStaticFiles(StaticFiles):
     """Static mount for content-hashed build assets.
 
-    Vite emits `name-<hash>.<ext>` filenames, so a one-year immutable cache
-    is safe: any content change produces a new URL. Without it every cold load
-    re-downloads the whole bundle.
+    Vite emits `name-<hash>.<ext>` filenames, so a one-year immutable cache is
+    safe: any content change produces a new URL.
     """
 
     async def get_response(self, path: str, scope: Scope) -> Response:
@@ -139,14 +136,7 @@ async def lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
-    """Create and configure the FastAPI application.
-
-    This function sets up the FastAPI app with all necessary middleware,
-    CORS configuration, and router registration.
-
-    Returns:
-        Configured FastAPI application instance
-    """
+    """Create and configure the FastAPI application."""
     app = FastAPI(
         title="LLM Proxy",
         description=("A proxy server that unifies different LLM providers to OpenAI format"),
@@ -157,27 +147,16 @@ def create_app() -> FastAPI:
         openapi_url=None,
     )
 
-    # All function middlewares are plain ASGI callables (see
-    # api/middleware/asgi_utils.py): Starlette's BaseHTTPMiddleware allocates a
-    # memory stream plus two task groups per request even when a middleware only
-    # passes through, which dominated the proxy's tail latency under load.
+    # All function middlewares are plain ASGI callables (api/middleware/asgi_utils.py):
+    # Starlette's BaseHTTPMiddleware allocates a task group per request even for a
+    # pass-through, which dominated tail latency under load.
     #
-    # CORS with hot-reloadable, UI-managed origins (server_config
-    # "cors_origins" key). Registered first among the function middlewares so
-    # it sits innermost, matching the previous add_middleware(CORSMiddleware)
-    # position. When no origins are configured it passes through without
-    # emitting any CORS headers.
+    # CORS origins are UI-managed and hot-reloadable; registered first so it sits
+    # innermost among the function middlewares.
     app.add_middleware(CORSMiddleware)
 
-    # Add authentication middleware chain
-    # NOTE: add_middleware inserts at position 0, so the LAST registered
-    # middleware runs FIRST on the request. Registration order is the reverse of
-    # execution order. The auth chain executes as:
-    # jwt_auth (validates JWT for /api/*, sets jwt_verified flag for client API)
-    #   -> api_key_auth (validates API keys for /v1/* if JWT not present)
-    #   -> model_restriction (checks model restrictions using api_key_auth info)
-    # http_logging and form_encoded are registered after jwt_auth, so they run
-    # before the auth chain.
+    # ``add_middleware`` inserts at position 0, so registration order is the
+    # reverse of execution order: model_restriction -> api_key_auth -> jwt_auth.
     app.add_middleware(ModelRestrictionMiddleware)
     app.add_middleware(ApiKeyAuthMiddleware)
     app.add_middleware(JWTAuthMiddleware)
@@ -186,22 +165,18 @@ def create_app() -> FastAPI:
 
     app.add_middleware(ContextResetMiddleware)
 
-    # Body size limit must run very early (before audit logging buffers the body).
-    # add_middleware inserts at position 0, so registering this after
-    # context_reset makes it the outermost layer among these.
+    # The body limit must run before audit logging buffers the body; registered
+    # after context_reset so it is the outermost of these layers.
     app.add_middleware(BodySizeLimitMiddleware)
 
-    # Content-Encoding decompression runs before the body size limit so the
-    # limit applies to the decompressed body, and before form_encoded so a
-    # compressed form body is still converted (Codex Desktop sends zstd).
+    # Decompression runs before the body limit so the limit applies to the
+    # decompressed body, and before form_encoded so a compressed form body is
+    # still converted (Codex Desktop sends zstd).
     app.add_middleware(ContentEncodingMiddleware)
 
-    # Security headers must be the OUTERMOST function-middleware layer
-    # (registered last) so that even short-circuited responses from the layers
-    # above (401/413/429) carry the full set of security headers. The only
-    # layer further out is MCPProxyMiddleware (registered via add_middleware
-    # below), a pure-ASGI short-circuit for /servers/* that adds the same
-    # header set itself (see build_security_headers).
+    # Security headers must be the outermost function-middleware layer so that
+    # short-circuited 401/413/429 responses carry them too. The only layer further
+    # out is MCPProxyMiddleware, which adds the same header set itself.
     app.add_middleware(SecurityHeadersMiddleware)
 
     from llm_proxy.api.middleware.rate_limiting import get_rate_limiter
@@ -212,7 +187,7 @@ def create_app() -> FastAPI:
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
-    # Import protocol modules to trigger registration before creating routers
+    # Registration import: protocol modules must register before routers are built.
     import_registered_protocol_modules()
 
     app.include_router(auth_router)
@@ -232,8 +207,8 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(mcp_router)
     app.include_router(mcp_public_router)
-    app.include_router(openresponses_router)  # OpenResponses GET/DELETE endpoints
-    app.include_router(openresponses_ws_router)  # OpenResponses WebSocket transport
+    app.include_router(openresponses_router)
+    app.include_router(openresponses_ws_router)
     app.include_router(realtime_ws_router)  # OpenAI Realtime API WebSocket relay
     app.include_router(team_router)
     app.include_router(me_router)
@@ -242,7 +217,7 @@ def create_app() -> FastAPI:
     app.include_router(me_tracing_router)
     app.include_router(system_router)
 
-    # Mount MCP proxy as a pure ASGI app (bypasses FastAPI middleware)
+    # Pure ASGI mount: the MCP proxy runs outside FastAPI's middleware stack.
     app.mount("/servers", mcp_proxy_app, name="mcp_proxy")
 
     app.include_router(create_protocol_list_router())
@@ -257,50 +232,43 @@ def create_app() -> FastAPI:
     if static_dir.exists():
         app.mount("/assets", ImmutableStaticFiles(directory=static_dir / "assets"), name="assets")
 
-        # Resolve the canonical static root once. This is the security boundary
-        # that the requested path must not escape.
+        # The resolved static root is the security boundary the request path
+        # must not escape.
         static_root = static_dir.resolve()
 
         @app.get("/{full_path:path}")
         async def serve_frontend(full_path: str):
-            """Serve frontend files or fallback to index.html for SPA."""
             return serve_frontend_response(static_root, full_path)
 
-    # Overhead accounting: measures wall time minus upstream wait and reports
-    # it as x-llm-proxy-overhead-duration-ms. Pure ASGI (no BaseHTTPMiddleware
-    # re-pump). Registered before MCPProxyMiddleware so it sits just inside it
-    # and covers the whole function-middleware stack.
+    # Overhead accounting (x-llm-proxy-overhead-duration-ms): wall time minus
+    # upstream wait. Registered before MCPProxyMiddleware so it sits just inside
+    # it and covers the whole function-middleware stack.
     app.add_middleware(OverheadHeaderMiddleware)
 
-    # Compression sits just inside the MCP proxy short-circuit, so /servers/*
-    # keeps its own transport untouched, and outside the rest of the stack so
-    # every API and static response benefits. Text/event-stream, fonts and
-    # images are excluded by GZipMiddleware's own defaults.
+    # Compression sits just inside the MCP proxy short-circuit so /servers/* keeps
+    # its own transport, and outside the rest so every API and static response
+    # benefits. SSE, fonts and images are excluded by GZipMiddleware's defaults.
     app.add_middleware(GZipMiddleware, minimum_size=1024)
 
-    # The MCP proxy must be handled before the main FastAPI middleware stack.
-    # StreamableHTTPSessionManager creates its own anyio task groups; wrapping
-    # it in Starlette's BaseHTTPMiddleware task groups causes cancel-scope
-    # corruption (especially on Python 3.14). This plain-ASGI middleware routes
-    # /servers/* directly to the mounted MCP proxy after API-key auth.
+    # The MCP proxy must run before the main FastAPI middleware stack:
+    # StreamableHTTPSessionManager creates its own anyio task groups, and wrapping
+    # it in BaseHTTPMiddleware task groups corrupts cancel scopes.
     app.add_middleware(
         MCPProxyMiddleware,
         main_app=app,
         mcp_app=mcp_proxy_app,
     )
 
-    # Exact-path dispatch for the hot protocol endpoints, installed on the
-    # router so it runs inside the middleware stack and FastAPI's exception
-    # middleware. See llm_proxy.api.fast_path.
+    # Installed on the router so it runs inside the middleware stack and
+    # FastAPI's exception middleware. See llm_proxy.api.fast_path.
     install_protocol_fast_path(app, fast_path_registry)
 
     return app
 
 
 def resolve_frontend_file(static_root: Path, full_path: str) -> Path:
-    """Resolve a requested frontend path, confining it to static_root.
+    """Resolve a requested frontend path, confining it to ``static_root``.
 
-    Raises NotFoundError if the resolved path escapes static_root.
     ASGI already percent-decodes the URL, so dot-dot segments are literal.
     """
     try:
@@ -317,10 +285,9 @@ def resolve_frontend_file(static_root: Path, full_path: str) -> Path:
 
 
 def serve_frontend_response(static_root: Path, full_path: str) -> FileResponse:
-    """Serve a file from static_root or fall back to index.html (SPA).
+    """Serve a file from ``static_root`` or fall back to index.html (SPA).
 
-    The requested path is always confined to static_root. Any escape
-    attempt is answered with 404.
+    Any path escaping ``static_root`` is answered with 404.
     """
     if full_path.startswith(("api/", "v1/")):
         raise NotFoundError(message="API endpoint not found")
@@ -330,14 +297,12 @@ def serve_frontend_response(static_root: Path, full_path: str) -> FileResponse:
 
     file_path = resolve_frontend_file(static_root, full_path)
     if file_path.exists() and file_path.is_file():
-        # index.html names the hashed asset URLs, so it must never be cached —
+        # index.html names the hashed asset URLs, so it must never be cached,
         # including when requested directly rather than via the SPA fallback.
         if file_path.name == "index.html":
             return FileResponse(file_path, headers={"Cache-Control": "no-cache"})
         return FileResponse(file_path)
 
-    # The shell must never be cached: it names the hashed asset URLs, so a stale
-    # copy would pin a client to an old bundle.
     index_path = resolve_frontend_file(static_root, "index.html")
     return FileResponse(index_path, headers={"Cache-Control": "no-cache"})
 

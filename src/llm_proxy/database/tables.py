@@ -1,5 +1,3 @@
-"""SQLAlchemy ORM models for LLM Proxy configuration and logging."""
-
 import time as _time
 import uuid
 from datetime import UTC, datetime
@@ -26,8 +24,6 @@ from llm_proxy.security.passwords import has_password_hash
 
 
 class ProviderRecord(Base):
-    """Database model for provider configuration."""
-
     __tablename__ = "providers"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
@@ -48,7 +44,6 @@ class ProviderRecord(Base):
     definition_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     icon_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
-    # Relationships via join table
     model_provider_mappings: Mapped[list[ModelProviderRecord]] = relationship(
         "ModelProviderRecord", back_populates="provider", cascade="all, delete-orphan"
     )
@@ -105,12 +100,10 @@ class ProviderOAuthCredentialRecord(Base):
 
 
 class ModelProviderRecord(Base):
-    """Database model for model-provider relationship with priority and weight.
+    """Join of model to provider with priority, weight and per-mapping pricing.
 
-    This join table allows a model to have multiple providers with different
-    priorities for fallback support, and a weight that splits traffic inside a
-    priority group. Each provider mapping can have its own pricing
-    (input_cost_per_1m, output_cost_per_1m).
+    Multiple providers per model give fallback support; the weight splits
+    traffic inside a priority group.
     """
 
     __tablename__ = "model_providers"
@@ -127,10 +120,9 @@ class ModelProviderRecord(Base):
         ForeignKey("providers.id", ondelete="CASCADE"), nullable=False
     )
     priority: Mapped[int] = mapped_column(default=0)
-    # Share of traffic this mapping gets inside its priority group. 1 is the
-    # neutral value (a 2 is picked twice as often as a 1); 0 keeps the mapping
-    # as a last-resort fallback only. Non-null so a mapping inserted outside the
-    # ORM still parses as "normal".
+    # Share of traffic inside this priority group: 1 is neutral (2 is picked
+    # twice as often), 0 keeps the mapping as a last-resort fallback only.
+    # Non-null so a mapping inserted outside the ORM still parses as "normal".
     weight: Mapped[float] = mapped_column(Float, default=1.0, server_default=text("1.0"))
     provider_model_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
@@ -156,10 +148,8 @@ class ModelProviderRecord(Base):
     # Per-service-tier rate overrides (models.dev experimental.modes): {"flex": {...}}
     service_tier_pricing: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
-    # Per-provider parameter overrides (applied to all requests via this provider)
     parameter_overrides: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
-    # Relationships
     model: Mapped[ModelRecord] = relationship("ModelRecord", back_populates="provider_mappings")
     provider: Mapped[ProviderRecord] = relationship(
         "ProviderRecord", back_populates="model_provider_mappings"
@@ -174,8 +164,6 @@ class ModelProviderRecord(Base):
 
 
 class ModelRecord(Base):
-    """Database model for model configuration."""
-
     __tablename__ = "models"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
@@ -238,9 +226,9 @@ class ModelRecord(Base):
         default=False, nullable=False, server_default=false()
     )
 
-    # Display-only model attributes aligned with models.dev model fields so
-    # operators familiar with models.dev can map entries 1:1. None of these
-    # gate proxy behavior (unlike the supports_* flags above).
+    # Display-only attributes aligned with models.dev model fields so
+    # operators can map entries 1:1. None of these gate proxy behavior
+    # (unlike the supports_* flags above).
     attachment: Mapped[bool] = mapped_column(default=False, nullable=False, server_default=false())
     reasoning: Mapped[bool] = mapped_column(default=False, nullable=False, server_default=false())
     tool_call: Mapped[bool] = mapped_column(default=False, nullable=False, server_default=false())
@@ -267,25 +255,25 @@ class ModelRecord(Base):
         "ModelProviderRecord",
         back_populates="model",
         cascade="all, delete-orphan",
-        # Priority is the only meaningful ordering, so mappings that share one
-        # need an explicit tiebreak: without it the order is whatever the
-        # database returns, which differs across engines, workers and after
-        # rewrites. Consumers read position — routing price estimates take the
-        # first mapping, and the provider selector derives its mapping keys
-        # from a deterministic enumeration (core/provider_selector.py).
+        # Priority is the only meaningful ordering, so mappings sharing one need
+        # an explicit tiebreak: without it the order differs across engines,
+        # workers and after rewrites. Consumers read position: routing price
+        # estimates take the first mapping, and the provider selector derives
+        # its mapping keys from a deterministic enumeration
+        # (core/provider_selector.py).
         order_by="desc(ModelProviderRecord.priority), ModelProviderRecord.id",
     )
 
     @property
     def provider_name(self) -> str:
-        """Get provider name from the highest priority provider mapping."""
+        """Name of the provider with the highest-priority mapping."""
         if self.provider_mappings:
             return self.provider_mappings[0].provider.name
         return ""
 
     @property
     def model_name(self) -> str | None:
-        """Get model name from the highest priority provider mapping."""
+        """Upstream model name of the highest-priority mapping."""
         if self.provider_mappings:
             return self.provider_mappings[0].provider_model_name
         return None
@@ -295,8 +283,6 @@ class ModelRecord(Base):
 
 
 class ServerConfigRecord(Base):
-    """Database model for server configuration."""
-
     __tablename__ = "server_config"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
@@ -309,8 +295,6 @@ class ServerConfigRecord(Base):
 
 
 class ApiKeyRecord(Base):
-    """Database model for API keys used for authentication."""
-
     __tablename__ = "api_keys"
 
     name: Mapped[str] = mapped_column(String(255), primary_key=True)
@@ -323,26 +307,26 @@ class ApiKeyRecord(Base):
     )
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
-    # NULL means the key never expires. Checked at request-auth time against the
-    # cached record, so an expired key keeps working at most for the cache TTL.
+    # NULL means the key never expires. Checked at request-auth time against
+    # the cached record, so an expired key can work up to one cache TTL longer.
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # Spending cap in USD. NULL means unlimited. When the current-period spend
-    # reaches the cap, requests are rejected (429) until the budget is raised or
-    # the period counter is manually reset.
+    # Spending cap in USD. NULL means unlimited. Reaching the cap in the
+    # current period rejects requests (429) until the budget is raised or the
+    # period counter is manually reset.
     budget_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     # Budget window: 'daily' | 'weekly' | 'monthly' (UTC calendar boundaries).
-    # NULL means a lifetime budget: the cap applies to cumulative spend since
-    # the last manual reset. Only meaningful when budget_usd is set.
+    # NULL means a lifetime budget: cumulative spend since the last manual
+    # reset. Only meaningful when budget_usd is set.
     budget_period: Mapped[str | None] = mapped_column(String(10), nullable=True)
-    # Day of the month (1-31) on which a monthly budget window restarts. NULL
-    # means the 1st. Only meaningful when budget_period == 'monthly'.
+    # Day of month (1-31) on which a monthly budget window restarts; NULL means
+    # the 1st. Only meaningful when budget_period == 'monthly'.
     budget_reset_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Manual reset point: current-period spend counts usage at or after
     # max(period_start, budget_reset_at).
     budget_reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # Per-key request rate limit in requests per minute. NULL means unlimited.
-    # Enforced at request-auth time against the cached record; only writable by
-    # admins (it is a quota tool, not a self-service preference).
+    # Per-key rate limit in requests/minute. NULL means unlimited. Enforced at
+    # request-auth time against the cached record; admin-only (a quota tool,
+    # not a self-service preference).
     rate_limit_rpm: Mapped[int | None] = mapped_column(Integer, nullable=True)
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id"), nullable=False, index=True
@@ -353,11 +337,9 @@ class ApiKeyRecord(Base):
 
 
 class UserRecord(Base):
-    """Database model for admin/UI users.
+    """Admin/UI users; the credentials that authenticate into the admin UI.
 
-    Stores the credentials used to authenticate into the admin UI. The admin
-    account is created on first run via the frontend setup screen rather than
-    via environment variables or auto-generation.
+    The admin account is created on first run via the frontend setup screen.
     """
 
     __tablename__ = "users"
@@ -365,16 +347,16 @@ class UserRecord(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     username: Mapped[str] = mapped_column(String(100), unique=True, index=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-    # Optional login alias. Stored normalized (trimmed, lowercased) so the
-    # unique index is case-insensitive without a functional index, which
-    # SQLite does not support uniformly across versions.
+    # Optional login alias, stored normalized (trimmed, lowercased) so the
+    # unique index is case-insensitive; SQLite does not support functional
+    # indexes uniformly across versions.
     email: Mapped[str | None] = mapped_column(String(320), unique=True, index=True, nullable=True)
     email_verified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    # How verification happened: ``email`` (an emailed link, whatever transport
-    # delivered it), ``invite``, ``oidc``, or ``admin`` (attested). Rows written
-    # before Resend existed carry ``smtp``, which means the same as ``email``.
+    # How verification happened: ``email`` (an emailed link, whatever
+    # transport delivered it), ``invite``, ``oidc``, or ``admin`` (attested).
+    # Pre-Resend rows carry ``smtp``, which means the same as ``email``.
     email_verified_by: Mapped[str | None] = mapped_column(String(20), nullable=True)
     # Least-privilege default: every creation path passes a role explicitly;
     # the DB-level default must never silently grant admin.
@@ -383,36 +365,36 @@ class UserRecord(Base):
     )
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
     # When true, the user must set a new password before accessing anything
-    # beyond the password-change endpoint. Set by admin-created accounts and
+    # beyond the password-change endpoint. Set on admin-created accounts and
     # admin password resets; cleared by a successful self-service change.
     must_change_password: Mapped[bool] = mapped_column(
         default=False, nullable=False, server_default=false()
     )
-    # Monotonic token version embedded in issued JWTs ("tv" claim). Bumping it
-    # (password change / admin reset) immediately invalidates all previously
+    # Monotonic token version embedded in issued JWTs ("tv" claim); bumping it
+    # (password change or admin reset) immediately invalidates all previously
     # issued tokens for this user.
     token_version: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
-    # Per-user model allowlist. NULL means unrestricted. Non-admin users may
-    # only create API keys within this set, and the effective permission of
-    # any of their keys is intersected with it at request time.
+    # Per-user model allowlist; NULL means unrestricted. Non-admin users may
+    # only create API keys within this set, and each key's effective permission
+    # is intersected with it at request time.
     allowed_models: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
-    # Admin-set account-level requests-per-minute cap, aggregated across all
-    # of the user's keys (including the UI session key). NULL means unlimited.
-    # This is the member-level quota control. Per-key limits are admin-only
-    # and can only be applied to the admin's own keys (keys are owner-scoped).
+    # Admin-set account-level requests/minute cap, aggregated across all of
+    # the user's keys (including the UI session key). NULL means unlimited.
+    # This is the member-level quota; per-key limits are admin-only (keys are
+    # owner-scoped).
     rate_limit_rpm: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Admin-set account-level spending cap in USD, aggregated across all of
-    # the user's API keys. NULL means unlimited. When the current-period spend
-    # reaches the cap, all of the user's keys are rejected (429) until the
-    # budget is raised or the period counter is manually reset. Key-level
-    # budgets are purely self-service; this is the admin-controlled envelope.
+    # the user's API keys. NULL means unlimited. Reaching the cap in the
+    # current period rejects (429) all of the user's keys until the budget is
+    # raised or the period counter is manually reset. Key-level budgets are
+    # purely self-service; this is the admin-controlled envelope.
     budget_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     # Budget window: 'daily' | 'weekly' | 'monthly' (UTC calendar boundaries).
-    # NULL means a lifetime budget: the cap applies to cumulative spend since
-    # the last manual reset. Only meaningful when budget_usd is set.
+    # NULL means a lifetime budget: cumulative spend since the last manual
+    # reset. Only meaningful when budget_usd is set.
     budget_period: Mapped[str | None] = mapped_column(String(10), nullable=True)
-    # Day of the month (1-31) on which a monthly budget window restarts. NULL
-    # means the 1st. Only meaningful when budget_period == 'monthly'.
+    # Day of month (1-31) on which a monthly budget window restarts; NULL means
+    # the 1st. Only meaningful when budget_period == 'monthly'.
     budget_reset_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Manual reset point: current-period spend counts usage at or after
     # max(period_start, budget_reset_at).
@@ -439,10 +421,7 @@ class UserRecord(Base):
 
 
 class UserSessionRecord(Base):
-    """Database model for admin UI session API keys.
-
-    Auto-generated on login, used by the frontend to authenticate /v1/* requests.
-    """
+    """Admin UI session API keys, auto-generated on login for ``/v1/*`` auth."""
 
     __tablename__ = "user_sessions"
 
@@ -457,8 +436,8 @@ class UserSessionRecord(Base):
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
-    # Last time this session satisfied a step-up challenge. Sensitive
-    # endpoints require this to be within the configured window.
+    # Last time this session satisfied a step-up challenge; sensitive
+    # endpoints require this within the configured window.
     last_verified_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -479,9 +458,9 @@ class UserSessionRecord(Base):
 class PasskeyCredentialRecord(Base):
     """A WebAuthn credential registered by a console user.
 
-    ``credential_public_key`` is the COSE public key returned by the
-    authenticator, base64url-encoded so the row is portable across SQLite and
-    PostgreSQL without a binary-column migration.
+    ``credential_public_key`` is the COSE public key, base64url-encoded so the
+    row is portable across SQLite and PostgreSQL without a binary-column
+    migration.
     """
 
     __tablename__ = "passkey_credentials"
@@ -619,8 +598,6 @@ class OAuthIdentityRecord(Base):
 
 
 class McpServerRecord(Base):
-    """Database model for MCP server configurations."""
-
     __tablename__ = "mcp_servers"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
@@ -660,8 +637,6 @@ RESOURCE_ID_MAX_LENGTH = 255
 
 
 class RequestLog(Base):
-    """Database model for request/response logs."""
-
     __tablename__ = "request_logs"
 
     __table_args__ = (
@@ -672,11 +647,9 @@ class RequestLog(Base):
         Index("ix_request_logs_model", "model"),
         Index("ix_request_logs_provider", "provider"),
         Index("ix_request_logs_timestamp_status", "timestamp", "status_code"),
-        # Composite index for common query pattern: timestamp + status_code + model
         Index("ix_request_logs_ts_status_model", "timestamp", "status_code", "model"),
         Index("ix_request_logs_cost_usd", "cost_usd"),
         Index("ix_request_logs_total_tokens", "total_tokens"),
-        # Audit field indexes
         Index("ix_request_logs_event_type", "event_type"),
         Index("ix_request_logs_outcome", "outcome"),
         Index("ix_request_logs_client_ip", "client_ip"),
@@ -688,13 +661,12 @@ class RequestLog(Base):
     timestamp: Mapped[float] = mapped_column(Float, nullable=False)
 
     request_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
-    # The correlation id the tracing backends use as their trace id. It is the
-    # only link between a stored row and an exported trace: Langfuse carries
-    # the request id in its metadata, but the reverse lookup (row -> trace, or
-    # "show me every row of this trace") needs SQL, hence a column and an index
-    # rather than a ``log_metadata`` key. NULL on rows written before it existed.
-    # Deliberately wider than the proxy's own ``uuid4().hex``: a trusted peer may
-    # hand us its own correlation id (see ``TRACE_ID_MAX_LENGTH``).
+    # The correlation id the tracing backends use as their trace id: the only
+    # SQL link between a stored row and an exported trace (Langfuse carries the
+    # request id in its metadata), hence a column and index rather than a
+    # ``log_metadata`` key. Deliberately wider than the proxy's own
+    # ``uuid4().hex``: a trusted peer may hand us its own correlation id (see
+    # ``TRACE_ID_MAX_LENGTH``). NULL on rows written before it existed.
     trace_id: Mapped[str | None] = mapped_column(String(TRACE_ID_MAX_LENGTH), nullable=True)
     endpoint: Mapped[str] = mapped_column(String(500), nullable=False)
     log_type: Mapped[str] = mapped_column(String(20), nullable=True, default="endpoint")
@@ -720,18 +692,16 @@ class RequestLog(Base):
     total_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
 
-    # Cache token tracking
     cache_creation_input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cache_read_input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cached_prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cache_savings_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
 
-    # Number of provider switches (fallbacks) this request needed before it was
-    # served. Three states, and they are not interchangeable: NULL means the row
-    # predates this column and the fact is unknown, 0 means no fallback was
-    # recorded, >0 is the count. A successful fallback row is otherwise a plain
-    # ``2xx`` with an empty ``error_message``, so this is the only column that
-    # can answer "which requests had a provider fail?" in SQL.
+    # Number of provider switches (fallbacks) needed before serving. Not
+    # interchangeable: NULL means the row predates this column (fact unknown),
+    # 0 means no fallback, >0 is the count. A successful fallback row is
+    # otherwise a plain ``2xx`` with empty ``error_message``, so this is the
+    # only column that can answer "which requests had a provider fail?" in SQL.
     fallback_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     # Audio tokens (Realtime / audio-capable models)
@@ -744,18 +714,15 @@ class RequestLog(Base):
     user_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     ttft_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)  # Time to first token
 
-    # Audit fields - Who (user/client identification)
     client_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)  # IPv6 max length
     user_agent: Mapped[str | None] = mapped_column(String(500), nullable=True)
     session_id: Mapped[str | None] = mapped_column(String(SESSION_ID_MAX_LENGTH), nullable=True)
     auth_method: Mapped[str | None] = mapped_column(String(20), nullable=True)  # api_key, jwt, none
 
-    # Audit fields - Where (service identification)
     server_hostname: Mapped[str | None] = mapped_column(String(255), nullable=True)
     service_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     service_version: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
-    # Audit fields - What (event classification)
     event_type: Mapped[str | None] = mapped_column(String(30), nullable=True)  # EventType enum
     action_category: Mapped[str | None] = mapped_column(
         String(20), nullable=True
@@ -766,16 +733,15 @@ class RequestLog(Base):
     resource_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     outcome: Mapped[str | None] = mapped_column(String(20), nullable=True)  # Outcome enum
 
-    # Audit fields - Integrity (hash chain)
+    # Integrity fields for the hash chain
     sequence_number: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)  # SHA-256 hex
-    previous_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)  # Previous entry
+    previous_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     content_hash_version: Mapped[int] = mapped_column(
         Integer, nullable=False, default=2, server_default=text("'2'")
     )  # Audit hash algorithm version. The default is an inert placeholder for
     # rows written outside the chain; writers stamp
-    # `log_repository.CONTENT_HASH_VERSION`, which is the version the hash
-    # chain itself uses.
+    # ``log_repository.CONTENT_HASH_VERSION``, the version the chain uses.
 
     def __repr__(self) -> str:
         return (
@@ -787,11 +753,8 @@ class RequestLog(Base):
 
 
 class UsageRecord(Base):
-    """Database model for usage statistics - independent from logs.
-
-    This table stores usage data (tokens, costs, cache metrics) separately from
-    request logs, ensuring usage statistics persist even when logs are deleted
-    or logging is disabled.
+    """Usage stats (tokens, costs, cache metrics), stored separately from
+    request logs so they persist when logs are deleted or logging is disabled.
     """
 
     __tablename__ = "usage_records"
@@ -811,16 +774,13 @@ class UsageRecord(Base):
     # Optional link to request log (may be None if log was deleted)
     request_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
 
-    # Model and provider info
     model: Mapped[str | None] = mapped_column(String(200), nullable=True)
     provider: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
-    # Token counts
     prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     total_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
-    # Cost
     cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     # Cache tokens (Anthropic-style)
@@ -834,7 +794,6 @@ class UsageRecord(Base):
     audio_input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     audio_output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
-    # Request metadata
     response_time_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
     user_identity: Mapped[str | None] = mapped_column(String(200), nullable=True)
@@ -843,7 +802,6 @@ class UsageRecord(Base):
         Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
 
-    # Streaming metrics
     is_streaming: Mapped[bool] = mapped_column(default=False)
     ttft_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)  # Time to first token
 
@@ -860,14 +818,10 @@ class UsageRecord(Base):
 
 
 class AuditSequence(Base):
-    """Sequence counter for audit log hash chain.
+    """Sequence counter for the audit log hash chain (log_type='audit' rows).
 
-    Maintains the current sequence number and last hash for atomic
-    hash chain updates. Only used for audit logs (log_type='audit').
-
-    This table has a single row (id=1) that tracks the current state
-    of the audit log chain. All updates use SELECT FOR UPDATE to ensure
-    atomicity when computing the next hash in the chain.
+    A single row (id=1) tracks the chain's current sequence and last hash;
+    updates take its lock so the next chain entry is computed atomically.
     """
 
     __tablename__ = "audit_sequence"
@@ -907,8 +861,8 @@ class ModelExperienceRecord(Base):
 class FeedbackRecord(Base):
     """Explicit user feedback (ok/weak/strong) on a routed request.
 
-    One row per request_id: the primary key enforces feedback idempotency.
-    Rows double as calibration eval samples (joined with the request log's
+    One row per request_id: the primary key enforces idempotency. Rows double
+    as calibration eval samples (joined with the request log's
     routing_confidence) for future Platt temperature re-fitting.
     """
 
@@ -939,17 +893,13 @@ BATCH_OWNER_MAX_LENGTH = 200
 class BatchFileRecord(Base):
     """A JSONL file the batch surface stores on the client's behalf.
 
-    OpenAI's batch API is file-based and the other two are not, so the proxy has
-    to own this storage: an uploaded input file is what a client references by
-    ``input_file_id``, and a materialized output file is what it downloads from
-    ``GET /v1/files/{id}/content``. Content is kept verbatim because the batch
-    service may translate it again on a retry (and because a client may re-download
-    its own upload).
-
-    Only the proxy's own copy lives here. The upstream keeps whatever it stored
-    (OpenAI a file, OpenRouter and Gemini nothing), and the proxy neither records
-    nor deletes it — ``batch_jobs.upstream_file_id`` is where a provider-side
-    input file id is kept, for support.
+    The OpenAI batch API is file-based and the other two are not, so the proxy
+    has to own this storage: an uploaded input file is what a client references
+    by ``input_file_id``, and a materialized output file is what it downloads
+    from ``GET /v1/files/{id}/content``. Content is kept verbatim because the
+    batch service may translate it again on a retry. Only the proxy's copy
+    lives here; ``batch_jobs.upstream_file_id`` records the upstream's own
+    (if any).
     """
 
     __tablename__ = "batch_files"
@@ -971,16 +921,12 @@ class BatchFileRecord(Base):
 class BatchJobRecord(Base):
     """A batch job as the proxy knows it: one row per client-visible batch.
 
-    ``upstream_id`` is what the provider calls the job (OpenAI's ``batch_…``,
-    OpenRouter's ``batch_…``, Gemini's operation ``batches/…``); the row's own
-    ``id`` is what the client polls. Status names are normalized to OpenAI's
-    enum (ADR-0058) and timestamps are unix seconds, so rendering the wire object
-    is a straight read.
-
-    ``results_materialized_at`` is the proxy's own bookkeeping, not a wire field:
-    the first poll that observes a terminal status claims it, so a second poll
-    never downloads the same results again — including for a batch that finished
-    with no results at all, where the two file ids stay null forever.
+    ``upstream_id`` is the provider's job id; the row's ``id`` is what the
+    client polls. Status names are normalized to OpenAI's enum (ADR-0058) and
+    timestamps are unix seconds. ``results_materialized_at`` is the proxy's
+    own bookkeeping, not a wire field: the first poll that observes a terminal
+    status claims it, so a second poll never downloads the same results again
+    (including for a batch that finished with no results).
     """
 
     __tablename__ = "batch_jobs"

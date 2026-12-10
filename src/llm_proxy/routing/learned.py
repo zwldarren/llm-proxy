@@ -1,19 +1,7 @@
-"""Script-Agnostic Learned Classifier v2.
-
-Input features (all script-agnostic):
-  1. 12 structural feature scores (enumeration, sentence_count, code, math, ...)
-  2. 15 Unicode block proportions (latin, cjk, hangul, arabic, cyrillic, ...)
-  3. 12 keyword feature scores (optional, for same-script languages)
-  Total: ~39 named features → Averaged Perceptron
-
-Why this works across scripts:
-  - Structural features are universal (commas, sentences, brackets work everywhere)
-  - Unicode block features tell the model WHAT SCRIPT without needing specific chars
-  - The model learns: "high CJK + question mark + short = SIMPLE" for ALL CJK languages
-  - Keyword features add bonus for languages with known vocabulary
-
-Weights are loaded from a bundled asset; ``predict_complexity`` scores new
-requests against the frozen weights.
+"""Script-agnostic complexity classifier (Averaged Perceptron) over 12
+structural scores, 15 Unicode block proportions and 12 keyword scores, plus
+an optional char n-gram boost. Weights load from a bundled asset;
+``predict_complexity`` scores new requests against the frozen weights.
 """
 
 import math
@@ -48,13 +36,11 @@ def _extract_ngram_features(text: str) -> dict[str, float]:
 
 
 class ScriptAgnosticClassifier:
-    """Averaged Perceptron on structured features — generalizes across scripts.
+    """Averaged Perceptron on structured features, generalizing across scripts.
 
-    Feature groups:
-      - structural_*: 12 scores from structural feature extractors
-      - unicode_*: 15 Unicode block proportions
-      - keyword_*: 12 scores from keyword extractors
-      - ngram_*: char n-gram features (optional boost, low weight for unseen scripts)
+    Groups: ``s_*`` structural scores, ``u_*`` Unicode block proportions,
+    ``ctx_*`` context scores, ``ngram_*`` char n-grams (boost; low weight for
+    unseen scripts).
     """
 
     TIERS = ("SIMPLE", "MEDIUM", "COMPLEX")
@@ -73,7 +59,6 @@ class ScriptAgnosticClassifier:
         prompt: str = "",
         context_features: dict[str, float] | None = None,
     ) -> dict[str, float]:
-        """Build the full feature vector from component parts."""
         features: dict[str, float] = {}
 
         for name, score in structural_scores.items():
@@ -108,10 +93,9 @@ class ScriptAgnosticClassifier:
     def predict_complexity(self, features: dict[str, float]) -> tuple[float, str, float]:
         """Return ``(complexity, tier, confidence)``.
 
-        ``complexity`` is a continuous 0.0–1.0 score derived from the
-        softmax probability-weighted tier anchors.  It replaces discrete
-        tier buckets with a smooth value that the selector can use to
-        interpolate scoring weights.
+        ``complexity`` is a continuous 0.0-1.0 score derived from the softmax
+        probability-weighted tier anchors, replacing discrete tier buckets so
+        the selector can interpolate scoring weights.
         """
         if not self._trained:
             return (0.33, "MEDIUM", 0.0)

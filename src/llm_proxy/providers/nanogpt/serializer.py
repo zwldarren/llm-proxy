@@ -1,8 +1,7 @@
 """NanoGPT provider serializer.
 
-NanoGPT is OpenAI-compatible for chat completions but uses `reasoning` field
-instead of `reasoning_content` in requests and responses. This serializer
-handles the normalization and NanoGPT-specific metadata extraction.
+NanoGPT is OpenAI-compatible but uses the ``reasoning`` field rather than
+``reasoning_content``, and adds pricing metadata extraction.
 """
 
 from typing import TYPE_CHECKING, Any
@@ -29,13 +28,6 @@ if TYPE_CHECKING:
 
 @register_provider_serializer("nanogpt")
 class NanoGPTProviderSerializer(ProviderSerializer):
-    """NanoGPT provider serializer.
-
-    Uses composition with OpenAI components, adding NanoGPT-specific:
-    - reasoning field normalization (reasoning_content <-> reasoning)
-    - NanoGPT pricing metadata extraction
-    """
-
     _DEFAULT_PROVIDER_NAME = "nanogpt"
 
     def __init__(self) -> None:
@@ -49,7 +41,6 @@ class NanoGPTProviderSerializer(ProviderSerializer):
     def _build_provider_request(
         self, request: InternalRequest, context: BuildContext
     ) -> dict[str, Any]:
-        """Build the NanoGPT request body."""
         return self.request_builder.build(request, context)
 
     def parse_provider_response(
@@ -66,8 +57,7 @@ class NanoGPTProviderSerializer(ProviderSerializer):
             if "output_tokens" in pricing:
                 result.usage.output_tokens = pricing["output_tokens"]
             result.usage.total_tokens = result.usage.input_tokens + result.usage.output_tokens
-            # Merge all non-usage pricing fields into provider_info so
-            # amount/currency/error/paymentSource/cache tokens/etc. are preserved.
+            # Merge non-usage pricing fields into provider_info.
             for key, value in pricing.items():
                 if key in ("input_tokens", "output_tokens"):
                     continue
@@ -79,7 +69,7 @@ class NanoGPTProviderSerializer(ProviderSerializer):
         return result
 
     def get_chunk_converter(self, model: str = "", request_id: str = "") -> IdentityChunkConverter:
-        """Return an identity converter — NanoGPT chunks are already canonical."""
+        """NanoGPT chunks are already canonical."""
         return IdentityChunkConverter()
 
     @staticmethod

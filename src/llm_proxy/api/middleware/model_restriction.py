@@ -1,7 +1,7 @@
 """Model restriction middleware.
 
-Handles per-API-key model restrictions for client API endpoints (/v1/*,
-/servers/*, and base_url-tolerant alias paths such as /chat/completions).
+Enforces per-API-key model restrictions on client API endpoints (/v1/*, /servers/*, and
+the base_url-tolerant alias paths such as /chat/completions).
 """
 
 import orjson
@@ -24,7 +24,6 @@ logger = get_logger(__name__)
 
 
 def get_model_from_request_body(body: bytes | None) -> str | None:
-    """Extract model name from request body."""
     if not body:
         return None
     try:
@@ -39,19 +38,16 @@ def check_model_restriction(
     allowed_models: list[str] | None,
     requested_model: str | None,
 ) -> tuple[bool, str | None]:
-    """Check if requested model is allowed for the API key.
+    """Whether the requested model is allowed for the API key.
 
-    Semantics: ``None`` means unrestricted; an empty list means deny-all
-    (e.g. the key/user constraint intersection left nothing).
-
-    Returns:
-        tuple of (is_allowed, error_message)
+    ``None`` means unrestricted; an empty list means deny-all (e.g. the key/user
+    constraint intersection left nothing).
     """
     if allowed_models is None:
-        return True, None  # No restrictions, allow all
+        return True, None
 
     if not requested_model:
-        return True, None  # No model specified, allow
+        return True, None
 
     if requested_model in allowed_models:
         return True, None
@@ -78,10 +74,9 @@ def check_and_record_model_restriction(
 ) -> str | None:
     """Check the allowlist and record the rejection row when the model is denied.
 
-    Returns the operator-facing message on a miss and ``None`` when the model is
-    allowed. The HTTP transport renders the miss as a 403 body and the WebSocket
-    transport as an error frame, but the decision and the audit row are the same
-    on both, so the check and the row live here and the callers only render.
+    Returns the operator-facing message on a miss and ``None`` when the model is allowed.
+    The HTTP transport renders the miss as a 403 body and the WebSocket transport as an
+    error frame, but the decision and the audit row are the same on both, so they live here.
     ``resource_fallback`` names the row's ``resource_id`` when no model was sent.
     """
     allowed, error_message = check_model_restriction(api_key_name, allowed_models, requested_model)
@@ -101,12 +96,11 @@ def check_and_record_model_restriction(
 
 
 async def _dispatch(request: Request, body: BodyReader) -> JSONResponse | None:
-    """Check API key model restrictions.
+    """Reject a request whose model the verified API key may not use.
 
-    Validates that the requested model is allowed for the provided API key.
-    Applies to both regular API keys and session API keys (sk-ui-).
+    Applies to both regular API keys and session API keys (``sk-ui-``).
     """
-    # Skip if JWT authenticated (JWT is only for /api/* admin panel, not /v1/*)
+    # JWT is only for the /api/* admin panel, never for /v1/*.
     identity = get_request_identity(request)
     if identity.auth_method == "jwt":
         return None
@@ -118,22 +112,21 @@ async def _dispatch(request: Request, body: BodyReader) -> JSONResponse | None:
     if not is_api_path and not path.startswith("/servers/"):
         return None
 
-    # /servers/* uses JSON-RPC (no "model" field) and reading the body
-    # would starve the mounted MCP proxy ASGI app.
+    # /servers/* uses JSON-RPC (no "model" field) and reading the body would starve the
+    # mounted MCP proxy ASGI app.
     if path.startswith("/servers/"):
         return None
 
     allowed_models: list[str] | None = facts_for(request).allowed_models
 
-    # None means unrestricted; an empty list means deny-all and must still
-    # be enforced below.
+    # None means unrestricted; an empty list means deny-all and must still be enforced.
     if allowed_models is None:
         return None
 
     api_key_name: str = get_request_identity(request).api_key_name or "unknown"
 
-    # Extract model name from request body, handling both JSON and multipart/form-data.
-    # The body is always buffered first so the downstream handler still sees it.
+    # Handle both JSON and multipart/form-data. The body is always buffered first so the
+    # downstream handler still sees it.
     try:
         raw_body = await body.read()
     except Exception:
@@ -143,19 +136,18 @@ async def _dispatch(request: Request, body: BodyReader) -> JSONResponse | None:
         try:
             form = await request.form()
             model_field = form.get("model")
-            # form.get() returns UploadFile | str | None for multipart;
-            # we only want the string value.
+            # form.get() returns UploadFile | str | None for multipart; only the string
+            # value can name a model.
             requested_model = model_field if isinstance(model_field, str) else None
         except Exception:
             requested_model = None
     else:
         requested_model = get_model_from_request_body(raw_body)
-    # An authorization miss, not an authentication failure: this key has already
-    # been verified, so requesting a disallowed model must not consume the client
-    # IP's auth-failure budget (that is how one misconfigured allowlist gets the
-    # whole address locked out) and must not make the client pay the auth failure
-    # delay. Short-circuited here means no endpoint row is written later, so the
-    # rejection itself is the only record the operator will see.
+    # An authorization miss, not an authentication failure: this key has already been
+    # verified, so a disallowed model must not consume the client IP's auth-failure budget
+    # (one misconfigured allowlist would lock out the whole address) nor pay the auth delay.
+    # Short-circuited here means no endpoint row is written later, so the rejection itself is
+    # the only record the operator will see.
     rejection_message = check_and_record_model_restriction(
         request,
         api_key_name=api_key_name,
@@ -183,8 +175,6 @@ class ModelRestrictionMiddleware(CoreASGIMiddleware):
 
     def should_handle(self, scope: Scope) -> bool:
         path = scope.get("path", "")
-        # /servers/* is JSON-RPC (no "model" field); reading its body would
-        # starve the mounted MCP proxy ASGI app.
         if path.startswith("/servers/"):
             return False
         return path.startswith("/v1/") or protocol_name_for_path(path) is not None

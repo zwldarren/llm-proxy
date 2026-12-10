@@ -1,5 +1,3 @@
-"""Gemini embeddings mixin."""
-
 from typing import Any
 
 from llm_proxy.models.embedding import (
@@ -11,8 +9,6 @@ from llm_proxy.models.types import Usage
 
 
 class GeminiEmbeddingsMixin:
-    """Gemini-specific embedding request/response handling."""
-
     def parse_provider_embedding_response(
         self, response: dict[str, Any], model: str = ""
     ) -> InternalEmbeddingResponse:
@@ -36,10 +32,9 @@ class GeminiEmbeddingsMixin:
         return InternalEmbeddingResponse(model=model, data=data_list, usage=usage)
 
     def build_provider_embedding_request(self, request: InternalEmbeddingRequest) -> dict[str, Any]:
-        # EmbedContentRequest.model is Required (resource name format
-        # "models/{model}") even when the model is also in the URL. Clients reach
-        # this path with either spelling, so the prefix is normalized rather
-        # than doubled.
+        # ``EmbedContentRequest.model`` is required ("models/{model}") even though
+        # the model is also in the URL; clients send either spelling, so the
+        # prefix is normalized rather than doubled.
         model = request.model.removeprefix("models/")
         body: dict[str, Any] = {
             "model": f"models/{model}",

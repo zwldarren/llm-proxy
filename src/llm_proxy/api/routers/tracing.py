@@ -1,10 +1,9 @@
 """Shared helpers for tracing configuration endpoints.
 
-Tracing is strictly per-user: every user (admin included) manages their own
-tracing backends via ``/api/me/tracing`` and their config applies only to their
-own requests. There is no system-level tracing config. This module hosts the
-request/response helpers (masked-secret preservation, config shaping, SSRF
-validation) shared by the self-service router and tests.
+Tracing is strictly per-user: everyone, admins included, manages their own
+backends via ``/api/me/tracing``, and their config applies only to their own
+requests. This module hosts the helpers (masked-secret preservation, config
+shaping, SSRF validation) shared by the router and tests.
 """
 
 import asyncio
@@ -26,7 +25,6 @@ logger = get_logger(__name__)
 
 
 def _is_masked_key(value: Any) -> bool:
-    """Check if a value is masked (contains **** from backend response)."""
     return isinstance(value, str) and "****" in value
 
 
@@ -35,12 +33,7 @@ def _restore_masked_dict(
     existing_values: dict[str, Any],
     context: str = "",
 ) -> dict[str, Any]:
-    """Replace masked placeholders with previously stored values.
-
-    Keys whose value is a masked placeholder are replaced with the
-    corresponding value from ``existing_values`` when available, or dropped
-    when no existing value exists.
-    """
+    """Replace masked placeholders with stored values; unmatched keys are dropped."""
     result = {}
     for key, value in values.items():
         if _is_masked_key(value):
@@ -58,13 +51,7 @@ def _restore_masked_dict(
 def _preserve_masked_values(
     settings: dict[str, Any], existing_settings: dict[str, Any]
 ) -> dict[str, Any]:
-    """Restore values that were masked in the API response.
-
-    Top-level string values and nested header values equal to a masked
-    placeholder are replaced with the previously stored value when available.
-    If a value is masked and there is no existing value, the key is dropped
-    rather than storing the literal placeholder.
-    """
+    """Restore masked top-level and header values from the stored settings."""
     result = _restore_masked_dict(settings, existing_settings)
 
     headers = result.get("headers")
@@ -78,12 +65,7 @@ def _preserve_masked_values(
 
 
 def _build_config_read(config_dict: dict) -> TracingConfigRead:
-    """Build TracingConfigRead from config dict.
-
-    Secrets are masked here, once: the read shape carries the masked settings and
-    the write shape restores a masked placeholder from the stored value, so the
-    plaintext key never travels to a client (``api/schemas/tracing.py``).
-    """
+    """Build the read shape, masking secrets once; the write shape restores them."""
     config = TracingConfig.from_dict(config_dict)
     providers = [
         TracingProviderRead(
@@ -105,13 +87,13 @@ _URL_SETTING_KEYS: tuple[str, ...] = ("base_url", "endpoint")
 def _validate_tracing_provider_urls(
     providers: list[TracingProviderConfig], *, allow_private_hosts: bool = True
 ) -> None:
-    """Validate the URL settings of every tracing provider for SSRF.
+    """Validate every tracing provider URL setting for SSRF.
 
     Admin-managed tracing may point at a private/self-hosted collector, so the
-    default stays format-only. Self-service configs (any logged-in user) pass
-    ``allow_private_hosts=False``: a viewer must not be able to turn the
-    exporter into a blind SSRF primitive. Operators can still permit specific
-    internal hosts through ``HTTP_ALLOWED_HOSTS``.
+    default stays format-only. Self-service configs pass
+    ``allow_private_hosts=False``: a viewer must not turn the exporter into a
+    blind SSRF primitive. ``HTTP_ALLOWED_HOSTS`` still permits specific internal
+    hosts.
     """
     for provider in providers:
         for key in _URL_SETTING_KEYS:
@@ -131,10 +113,10 @@ async def _validate_tracing_provider_urls_async(
     allow_private_hosts: bool = True,
     executor: ThreadPoolExecutor | None = None,
 ) -> None:
-    """Async wrapper for tracing URL validation (bounded blocking DNS).
+    """Run URL validation on the lifespan-owned executor; DNS resolution blocks.
 
-    ``executor`` is the lifespan-owned pool; a caller without one (tests, early
-    startup) resolves on the loop's default executor.
+    A caller without an executor (tests, early startup) resolves on the loop's
+    default one.
     """
     loop = asyncio.get_running_loop()
     await loop.run_in_executor(
@@ -151,11 +133,7 @@ def build_persisted_tracing_dict(
     config_data: TracingConfigWrite,
     existing_config: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Build the tracing config dict to persist, preserving masked secrets.
-
-    Values masked in the API response (``****``) are restored from the
-    previously stored config so editing other fields does not wipe secrets.
-    """
+    """Build the dict to persist, restoring ``****`` values from the stored config."""
     existing_providers: list[TracingProviderConfig] = []
     if existing_config:
         existing_providers = TracingConfig.from_dict(existing_config).providers
@@ -172,7 +150,7 @@ def build_persisted_tracing_dict(
         logger.warning(f"Duplicate provider names detected in incoming config: {incoming_names}")
 
     def _find_existing_settings(p, idx):
-        """Find existing settings for a provider, matching by name or index."""
+        """Stored settings by name, or by position when the name is duplicated."""
         if p.name in existing_by_name and p.name not in duplicate_names:
             return existing_by_name[p.name].settings
         if idx < len(existing_providers):

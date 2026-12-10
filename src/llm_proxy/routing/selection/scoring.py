@@ -1,9 +1,7 @@
-"""Candidate scoring helpers: experience snapshots and dynamic weight helpers.
-
-Extracted from ``llm_proxy.routing.selector``. Owns the experience-store
-snapshots, quality priors and evidence strength, candidate-quality sampling
-gates, and the dynamic quality-alignment / quality-cost weight adjustments
-driven by mode, tier, complexity, and agent pressure.
+"""Candidate scoring helpers: experience snapshots, quality priors and
+evidence strength, candidate-quality sampling gates, and the dynamic
+quality-alignment / quality-cost weight adjustments driven by mode, tier,
+complexity and agent pressure.
 """
 
 import logging
@@ -24,11 +22,10 @@ logger = logging.getLogger("llm-proxy.routing.scoring")
 
 
 def _candidate_experience_from_model(exp: ModelExperience) -> CandidateExperience:
-    """Convert a flat per-model ``ModelExperience`` record to a ``CandidateExperience``.
+    """Flat per-model ``ModelExperience`` to ``CandidateExperience``.
 
-    Adaptation: llm-proxy's ``ModelExperienceStore`` tracks flat per-model EWMAs
-    (no per-mode/tier breakdown and no ``input_cost_multiplier``), so we map the
-    overlapping fields and default ``input_cost_multiplier`` to 1.0.
+    The store tracks no per-mode/tier breakdown and no cost multiplier, so the
+    overlapping fields map through and ``input_cost_multiplier`` defaults to 1.0.
     """
     if exp.samples == 0:
         # preference_ewma is feedback-driven and independent of request

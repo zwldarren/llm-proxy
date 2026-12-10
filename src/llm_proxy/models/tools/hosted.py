@@ -1,15 +1,10 @@
 """Provider-hosted tools that have no protocol-agnostic equivalent.
 
-OpenAI's ``web_search`` / ``file_search`` and Anthropic's ``web_search_20250305``
-family are modeled individually because several wires consume them. The rest —
-``google_search``, ``url_context``, ``google_maps``, ``x_search``,
-``web_extractor``, ``retrieval``, ``builtin_function`` — are *provider-hosted*
-tools: the upstream executes them, so the only honest handling is to forward the
-declaration to a wire that understands it and to say so loudly when none does.
-
-``HostedTool`` is that carrier. It keeps the wire fields verbatim (``params``)
-and lets the provider dialect decide, per ``type``, whether to emit or drop it
-(``llm_proxy.serialization.hosted_tools`` holds those tables).
+OpenAI's ``web_search``/``file_search`` and Anthropic's ``web_search_20250305``
+family have typed models; the rest (``google_search``, ``x_search``,
+``web_extractor``, ...) are carried by ``HostedTool`` with their wire fields
+verbatim. Per-``type`` emit-or-drop tables live in
+``llm_proxy.serialization.hosted_tools``.
 """
 
 from dataclasses import dataclass, field
@@ -17,11 +12,9 @@ from typing import Any
 
 from llm_proxy.models.tools.core import ToolDefinition
 
-#: Hosted-tool types a client may declare that are executed by an upstream
-#: rather than by the caller. ``web_search``-family, ``file_search`` and
-#: ``code_interpreter`` are excluded: they already have typed models.
-#: ``builtin_function`` is Kimi's wrapper for ``$web_search`` (deprecated by the
-#: upstream, still forwarded when a client asks for it explicitly).
+#: Hosted-tool types a client may declare that an upstream executes, excluding
+#: the typed ``web_search`` family, ``file_search`` and ``code_interpreter``.
+#: ``builtin_function`` is Kimi's wrapper for ``$web_search``.
 PROVIDER_HOSTED_TOOL_TYPES: frozenset[str] = frozenset(
     {
         "google_search",
@@ -37,8 +30,7 @@ PROVIDER_HOSTED_TOOL_TYPES: frozenset[str] = frozenset(
 )
 
 #: Hosted types the upstream has deprecated or never executes on a chat wire.
-#: Forwarding still happens (the client asked for it); the log records why the
-#: proxy does not generate them on its own.
+#: Forwarding still happens; the log records why the proxy does not generate them.
 DEPRECATED_HOSTED_TOOL_TYPES: frozendict[str, str] = frozendict(
     {
         "builtin_function": (
@@ -53,11 +45,8 @@ DEPRECATED_HOSTED_TOOL_TYPES: frozendict[str, str] = frozendict(
 class HostedTool(ToolDefinition):
     """A provider-hosted tool carried verbatim.
 
-    Attributes:
-        name: Tool name; hosted tools use their ``type`` (``x_search`` has no
-            separate name on the wire, but the response side needs one).
-        type: Wire ``type`` value, exactly as the client declared it.
-        params: The remaining wire fields, minus ``type``.
+    ``name`` mirrors ``type`` because the response side needs a name even for
+    types that have none on the wire (``x_search``); ``params`` holds the rest.
     """
 
     name: str = ""
@@ -66,11 +55,10 @@ class HostedTool(ToolDefinition):
 
     @classmethod
     def from_wire(cls, wire: dict[str, Any]) -> HostedTool:
-        """Carry a raw ``tools[]`` entry verbatim: ``type`` lifted, rest kept.
+        """Carry a raw ``tools[]`` entry verbatim: ``type`` lifted, the rest kept.
 
-        The one home of the "strip ``type``, keep everything else" rule, so the
-        intakes never re-implement it (and never drift apart on coercing a
-        non-string ``type``).
+        The one home of that rule, so intakes never drift on coercing a
+        non-string ``type``.
         """
         tool_type = wire.get("type")
         tool_type = tool_type if isinstance(tool_type, str) else str(tool_type)

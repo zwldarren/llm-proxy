@@ -1,14 +1,9 @@
-# src/llm_proxy/core/processing/unified.py
 """Unified request processor for ProtocolEndpoint classes.
 
-This processor handles InternalRequest from protocol endpoints,
-passing them directly to adapters that now accept InternalRequest.
-
-The processor uses a pipeline of stages to process requests:
-ProviderSelection -> ParameterOverride -> PreviousResponseResolution ->
-WebSearch -> RequestExecution (the per-provider block comes from
-``stages.composition``, shared with the fallback re-parse path).
-RoleNormalization is applied on-demand during retry.
+Runs an ``InternalRequest`` through a stage pipeline: ProviderSelection ->
+ParameterOverride -> the per-provider block from ``stages.composition`` ->
+RequestExecution. The composition owner is shared with the fallback re-parse
+path; role normalization is applied on-demand during retry.
 """
 
 import asyncio
@@ -58,11 +53,8 @@ logger = get_logger(__name__)
 def _requested_service_tier(unified_request: InternalRequest) -> str | None:
     """The service tier the client asked this turn to be served at.
 
-    Captured for billing: a tier the provider publishes a rate list for
-    (``flex``, ``priority``, ...) prices the turn from that list instead of the
-    standard rates. Both protocol dialects that carry the field express it as a
-    per-protocol parameter block, and the provider's own answer replaces this
-    value once the response reports it.
+    Billing reads it: a tier the provider publishes a rate list for (``flex``,
+    ``priority``, ...) prices the turn from that list instead of standard rates.
     """
     params = unified_request.params
     for protocol_params in (params.openai, params.anthropic):
@@ -73,16 +65,11 @@ def _requested_service_tier(unified_request: InternalRequest) -> str | None:
 
 
 class UnifiedProcessor:
-    """Processor for ProtocolEndpoint instances.
+    """Drive one ``InternalRequest`` through the stage pipeline.
 
-    Handles InternalRequest from protocol endpoints, passing them to adapters
-    and converting responses back to protocol-specific format.
-
-    Uses a pipeline of stages (ProviderSelection, ParameterOverride,
-    PreviousResponseResolution, WebSearch, RequestExecution) to process
-    requests; the per-provider block is composed once in
-    ``stages.composition`` and consumed by both the main pipeline and the
-    fallback re-parse. Each stage is independently testable.
+    Each stage is independently testable; the per-provider block is composed once
+    in ``stages.composition`` and consumed by the main pipeline and the fallback
+    re-parse alike.
     """
 
     def __init__(
@@ -96,7 +83,7 @@ class UnifiedProcessor:
         self.streaming_handler = streaming_handler or StreamingHandler()
         self._error_handler = get_error_handler()
 
-        # Create parameter override service (needed by both pipeline and streaming processor)
+        # Shared by the pipeline and the streaming processor.
         self._param_override_service = ParameterOverrideService(self._serializer)
         self._param_override_stage = ParameterOverrideStage(self._param_override_service)
 
@@ -107,10 +94,9 @@ class UnifiedProcessor:
             param_override_service=self._param_override_service,
         )
 
-        # Build pipeline stages. The per-provider block (previous-response
-        # resolution, web search) comes from the composition owner shared
-        # with the fallback re-parse path, so a stage added there runs on
-        # BOTH paths.
+        # The per-provider block (previous-response resolution, web search, tool
+        # search) comes from the shared composition owner, so a stage added there
+        # runs on BOTH this path and the fallback re-parse (ADR-0008).
         self._stages = [
             ProviderSelectionStage(),
             self._param_override_stage,
@@ -125,7 +111,6 @@ class UnifiedProcessor:
         ]
 
     def _handle_unexpected_error(self, e: Exception, req: Request) -> NoReturn:
-        """Handle unexpected errors."""
         facts = facts_for(req)
         request_id = facts.request_id
         provider = facts.provider
@@ -150,7 +135,6 @@ class UnifiedProcessor:
         trace_id: str,
         context: RequestContext,
     ) -> EventContext:
-        """Create EventContext with sampling decision and request metadata."""
         logging_config = context.logging_config
         if logging_config is None:
             config_manager = context.config_manager
@@ -166,14 +150,13 @@ class UnifiedProcessor:
         )
 
         should_log_input_output = logging_config.log_input_output
-        # The one content policy every observability sink reads (ADR-0044):
-        # the master switch plus the masking switch and the key set to mask.
+        # The one content policy every observability sink reads (ADR-0044): master
+        # switch plus the masking switch and the key set to mask.
         content_policy = ContentPolicy.resolve(logging_config)
 
-        # Headers are metadata, not content: always snapshot them (credentials
-        # are masked by the handler) so a body-less row — bodies off, or this
-        # request sampled out — still carries content-type, routing and
-        # attribution headers.
+        # Headers are metadata, not content: always snapshot them (credentials are
+        # masked by the handler), so a body-less row still carries content-type,
+        # routing and attribution headers.
         request_headers = dict(request.headers)
         identity = get_request_identity(request)
 
@@ -218,13 +201,7 @@ class UnifiedProcessor:
         req: Request,
         context: RequestContext,
     ) -> Response:
-        """Process a unified request through the pipeline.
-
-        1. Extract raw data and parse to unified request
-        2. Determine processing strategy
-        3. Run pipeline stages: ProviderSelection -> ParameterOverride ->
-           PreviousResponseResolution -> WebSearch -> RequestExecution
-        """
+        """Parse the protocol request and run it through the pipeline."""
         if hasattr(protocol_request, "model_dump"):
             raw_request_data = protocol_request.model_dump(exclude_none=True)
         else:
@@ -238,8 +215,8 @@ class UnifiedProcessor:
             if filename:
                 raw_request_data["filename"] = filename
 
-        # Set format context before parsing so that parse_request can
-        # enrich it (e.g., with namespace_map from tool conversion).
+        # Set format context before parsing so parse_request can enrich it (e.g.
+        # namespace_map from tool conversion).
         if self.protocol_endpoint.on_parse_request is not None:
             self.protocol_endpoint.on_parse_request(raw_request_data)
 
@@ -268,13 +245,10 @@ class UnifiedProcessor:
         req: Request,
         context: RequestContext,
     ) -> Response:
-        """Run the processing pipeline and return the response."""
-        # ``uuid4().hex`` (no dashes) is a valid OTel/Langfuse trace id, so a
-        # generated id can be handed to the Langfuse SDK as ``trace_context`` —
-        # keeping the request log's trace id and the Langfuse trace id identical.
-        # The logging middleware already minted a 32-hex request id. Reuse it
-        # as the trace id so both ids name one turn and skip a second uuid4.
-        # WebSocket turns carry a prefixed id, which is not a valid trace id.
+        # The logging middleware already minted a 32-hex request id; reuse it as the
+        # trace id (``uuid4().hex`` is a valid OTel/Langfuse trace id) so the request
+        # log and the Langfuse trace name one turn. WebSocket turns carry a prefixed
+        # id, which is not a valid trace id.
         request_id = facts_for(req).request_id
         trace_id = context.trace_id or (request_id if len(request_id) == 32 else uuid.uuid4().hex)
 
@@ -318,11 +292,10 @@ class UnifiedProcessor:
         except LLMProxyError:
             raise
         except asyncio.CancelledError:
-            # The pipeline was cancelled — for a client disconnect (see
-            # await_with_disconnect_monitor / keepalive in api/keepalive.py)
-            # this is the "invisible 524" moment: the origin keeps generating
-            # for a client that is already gone. Record the abandonment so it
-            # shows up as a failed (499) request instead of vanishing.
+            # Cancellation for a client disconnect (see
+            # await_with_disconnect_monitor / keepalive in api/keepalive.py) is the
+            # "invisible 524": the origin keeps generating for a client that is
+            # gone. Record the abandonment so it logs as a failed (499) request.
             if facts_for(req).client_disconnected:
                 error = ClientDisconnectedError()
                 tracing_registry = context.tracing_registry or get_tracing_registry()
@@ -344,7 +317,6 @@ def create_unified_processor(
     protocol_endpoint: ProtocolEndpoint,
     streaming_config: StreamingResponseConfig | None = None,
 ) -> UnifiedProcessor:
-    """Factory function to create a UnifiedProcessor."""
     streaming_handler = StreamingHandler(streaming_config) if streaming_config else None
 
     return UnifiedProcessor(

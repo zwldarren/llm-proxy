@@ -1,10 +1,6 @@
-"""OpenAI Images protocol serializer.
+"""OpenAI Images wire format ↔ InternalImageRequest/Response/EditRequest.
 
-Converts between OpenAI Images wire format and InternalImageRequest/
-InternalImageResponse/InternalImageEditRequest models.
-
-Registered as both "image_generations" and "image_edits" to resolve the
-serializer lookup crash that occurred when two endpoints shared one serializer.
+Registered as both ``image_generations`` and ``image_edits``.
 """
 
 import re
@@ -23,31 +19,28 @@ from llm_proxy.protocols.serializer_base import ProtocolSerializer
 
 
 class BaseOpenAIImagesSerializer(ProtocolSerializer):
-    """Shared logic for OpenAI Images protocol serializers."""
+    """Shared request parsing and response formatting for the image serializers."""
 
-    # GPT Image 2/2.5 accept arbitrary WIDTHxHEIGHT resolutions. OpenAI's
-    # documented universal constraints: both edges divisible by 16, max edge
-    # 3840 px, aspect ratio between 1:3 and 3:1. Model-specific pixel limits
-    # (e.g. dall-e-2 fixed sizes, gpt-image-1's resolution set) are enforced
-    # by the provider, so the proxy only validates the universal contract.
+    # GPT Image accepts arbitrary WIDTHxHEIGHT; only OpenAI's universal constraints are
+    # checked (edges divisible by 16, max edge 3840 px, aspect 1:3 to 3:1). Model-specific
+    # pixel limits stay with the provider.
     _SIZE_PATTERN = re.compile(r"^(\d{1,4})x(\d{1,4})$")
     _SIZE_MULTIPLE = 16
     _SIZE_MAX_EDGE = 3840
     _SIZE_MAX_RATIO = 3
 
-    #: Fields the concrete serializer consumes explicitly. Every other key on
-    #: the request body is a provider extension field and rides
-    #: ``InternalImageRequest.extra`` / ``InternalImageEditRequest.extra`` to
-    #: the adapter (which merges it into the upstream body).
+    #: Fields the concrete serializer consumes; every other body key is a provider
+    #: extension that rides ``InternalImageRequest.extra`` /
+    #: ``InternalImageEditRequest.extra`` to the adapter.
     _KNOWN_FIELDS: frozenset[str] = frozenset()
 
     @classmethod
     def _parse_extra(cls, data: dict[str, Any]) -> dict[str, Any]:
-        """Collect provider extension fields (unknown keys) from the body.
+        """Collect unknown body keys as provider extensions.
 
         ``None`` values are dropped: adapters merge ``extra`` straight into the
-        upstream request (e.g. DashScope's ``parameters`` block) and an explicit
-        null is not equivalent to an omitted field there.
+        upstream body (e.g. DashScope's ``parameters`` block), where an explicit
+        null is not the same as an omitted field.
         """
         return {
             key: value
@@ -96,7 +89,6 @@ class BaseOpenAIImagesSerializer(ProtocolSerializer):
         return parsed
 
     def _parse_size(self, size_str: str | None) -> ImageSize | None:
-        """Parse a size string: 'auto', a standard size, or a custom WxH."""
         if size_str is None:
             return None
         if not isinstance(size_str, str) or not size_str:
@@ -233,8 +225,6 @@ class BaseOpenAIImagesSerializer(ProtocolSerializer):
 
 @register_protocol_serializer("image_generations")
 class ImageGenerationsSerializer(BaseOpenAIImagesSerializer):
-    """Protocol serializer for /v1/images/generations."""
-
     _KNOWN_FIELDS = frozenset(
         {
             "prompt",
@@ -257,8 +247,7 @@ class ImageGenerationsSerializer(BaseOpenAIImagesSerializer):
         }
     )
 
-    #: Still-image formats. GPT Image 2.6 adds `gif` and `svg`, which OpenAI
-    #: documents for generation only — the edits endpoint stays on these three.
+    #: GPT Image 2.6 adds ``gif``/``svg`` for generation only; edits keeps these.
     _STILL_FORMATS = frozenset({"png", "jpeg", "webp"})
     _OUTPUT_FORMATS = _STILL_FORMATS | frozenset({"gif", "svg"})
     #: Formats whose envelope cannot stream, return partial images, or compress.
@@ -296,8 +285,7 @@ class ImageGenerationsSerializer(BaseOpenAIImagesSerializer):
         if stream:
             unsupported.append("stream")
         if partial_images:
-            # 0 already means "no partial images", so only a positive count
-            # contradicts the format.
+            # 0 means "no partial images", so only a positive count contradicts.
             unsupported.append("partial_images")
         if output_compression is not None:
             unsupported.append("output_compression")
@@ -407,8 +395,6 @@ class ImageGenerationsSerializer(BaseOpenAIImagesSerializer):
 
 @register_protocol_serializer("image_edits")
 class ImageEditsSerializer(BaseOpenAIImagesSerializer):
-    """Protocol serializer for /v1/images/edits."""
-
     _KNOWN_FIELDS = frozenset(
         {
             "prompt",
@@ -467,8 +453,8 @@ class ImageEditsSerializer(BaseOpenAIImagesSerializer):
             maximum=3,
         )
 
-        # The JSON body uses the ``images`` array form; multipart uploads use
-        # the ``image``/``image[]`` file fields (handled by the endpoint).
+        # JSON bodies carry ``images``; multipart ``image``/``image[]``
+        # uploads are handled by the endpoint.
         images = self._parse_images(data.get("images"))
 
         return InternalImageEditRequest(

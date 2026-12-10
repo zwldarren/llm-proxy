@@ -1,13 +1,11 @@
 """In-memory reasoning cache keyed by function call_id, with response_id scoping.
 
-Codex encrypts reasoning content with ``encrypted_content`` but preserves
-``call_id`` on the adjacent ``function_call`` item.  By caching the plaintext
-reasoning against the call_id it precedes in the response, we can restore it on
-subsequent turns even after rewind / undo / message reordering.
+Codex encrypts reasoning content but preserves ``call_id`` on the adjacent
+``function_call`` item, so caching the plaintext reasoning against the call_id
+it precedes lets later turns restore it after rewind, undo or reordering.
 
-Uses response_id-scoped storage with ambiguity detection: a call_id is only
-returned if it appears in exactly one cached response, preventing stale
-reasoning from being used after rewind/undo (cc-switch style).
+A call_id is only returned when it appears in exactly one cached response, so
+stale reasoning is never used after a rewind (cc-switch style).
 """
 
 from collections import OrderedDict, defaultdict
@@ -32,22 +30,19 @@ def store(response_id: str, call_id: str, reasoning_text: str) -> None:
     """
     if not call_id or not reasoning_text or not response_id:
         return
-    # Ensure response_id entry exists (LRU eviction at response level)
     if response_id not in _cache:
         if len(_cache) >= _MAX_ENTRIES:
             _evict_oldest_response()
         _cache[response_id] = {}
     _cache[response_id][call_id] = reasoning_text
-    # Track call_id -> response_ids for ambiguity detection
     _call_index[call_id].add(response_id)
 
 
 def _evict_oldest_response() -> None:
     """LRU-evict the oldest response, pruning its ``_call_index`` back-links.
 
-    Without this the per-call_id index would grow without bound and, worse,
-    keep pointing at evicted response ids, so ``get()`` would treat a call_id
-    as ambiguous (two response ids) and return None forever.
+    Otherwise the index keeps pointing at evicted ids, so ``get()`` sees a
+    call_id as ambiguous and returns None forever.
     """
     evicted_id, call_ids = _cache.popitem(last=False)
     for call_id in call_ids:
@@ -62,9 +57,8 @@ def _evict_oldest_response() -> None:
 def get(call_id: str) -> str | None:
     """Return cached reasoning text for a call_id, only if unique.
 
-    Returns None if the call_id appears in multiple cached responses
-    (ambiguous) or is not found at all.  This prevents stale reasoning
-    from being used after rewind/undo.
+    None when the call_id is absent or ambiguous (present in several cached
+    responses), which is what prevents stale reasoning after rewind/undo.
     """
     response_ids = _call_index.get(call_id)
     if not response_ids or len(response_ids) != 1:
@@ -76,25 +70,16 @@ def get(call_id: str) -> str | None:
 def cache_reasoning_from_blocks(blocks: list[Any] | None, response_id: str) -> None:
     """Cache real reasoning text from internal response output blocks.
 
-    Pairs each tool-use block with the nearest ``ThinkingBlock`` in the output
-    (nearest by index — parsers may emit the tool call before or after the
-    reasoning block) and stores it keyed by the tool call id. Subsequent turns
-    can then restore the real reasoning via :func:`get` even when the client
-    did not echo it — e.g. another provider served an intermediate turn, or
-    the client stripped reasoning to save tokens.
-
-    Placeholder reasoning injected for DeepSeek-style echo never appears in
-    ``InternalResponse.output``, so only genuine model reasoning is cached.
-
-    Args:
-        blocks: The response's ``output`` content blocks.
-        response_id: Response id used for ambiguity-scoped storage.
+    Each tool-use block is paired with the nearest ``ThinkingBlock`` by index,
+    because parsers may emit the tool call before or after the reasoning. Later
+    turns can then restore it via :func:`get` even when the client did not echo
+    it. Placeholder reasoning injected for DeepSeek-style echo never appears in
+    ``InternalResponse.output``, so only genuine reasoning is cached.
     """
     if not blocks or not response_id:
         return
-    # Imported lazily: core.reasoning_cache is imported from serialization code
-    # (converter, streaming paths), and content blocks live in the models layer
-    # which must not be imported at module scope here.
+    # Lazy: serialization code imports this module, and the models layer must
+    # not be imported at module scope here.
     from llm_proxy.models.content_blocks import TOOL_CALL_BLOCK_TYPES, ThinkingBlock
 
     thinking_idx = [
@@ -117,11 +102,7 @@ def cache_reasoning_from_blocks(blocks: list[Any] | None, response_id: str) -> N
 
 
 def cache_reasoning_from_response(response: Any) -> None:
-    """Cache real reasoning from a parsed ``InternalResponse``.
-
-    Convenience wrapper over :func:`cache_reasoning_from_blocks` for adapter
-    call sites that already hold a parsed response.
-    """
+    """Cache real reasoning from a parsed ``InternalResponse``."""
     if response is None:
         return
     cache_reasoning_from_blocks(
@@ -139,7 +120,6 @@ def try_cache_reasoning_from_response(response: Any) -> None:
 
 
 def _extract_responses_reasoning_text(item: dict[str, Any]) -> str:
-    """Extract reasoning text from a Responses API ``reasoning`` output item."""
     for part in item.get("content", []):
         if isinstance(part, dict) and part.get("type") == "reasoning_text":
             text = part.get("text", "")
@@ -160,11 +140,10 @@ def cache_reasoning_from_responses_output(
 ) -> None:
     """Cache reasoning from raw Responses API output items (native paths).
 
-    A model may emit the function_call before its reasoning (or carry
-    reasoning in ``summary``), so each function_call is associated with the
-    nearest reasoning text in either direction. Used by the native
-    passthrough paths — verbatim bodies never become parsed blocks, so the
-    cache is written straight from the wire shape.
+    Verbatim bodies never become parsed blocks, so the cache is written straight
+    from the wire shape. A model may emit the function_call before its reasoning
+    (or carry reasoning in ``summary``), so each call is paired with the nearest
+    reasoning text in either direction.
     """
     if not response_id or not output:
         return
@@ -207,8 +186,8 @@ def cache_reasoning_from_responses_output(
             response_id=response_id,
         )
     else:
-        # The common case: most responses carry no reasoning items, so this
-        # is only useful when debugging reasoning restoration.
+        # Most responses carry no reasoning items, so this only helps when
+        # debugging reasoning restoration.
         logger.debug(
             f"{logger_prefix}: no reasoning items to cache for response_id={response_id} "
             f"(output has {len(output)} items)",
@@ -220,11 +199,9 @@ def cache_reasoning_from_responses_output(
 def cache_reasoning_from_chat_completion_body(body: dict[str, Any]) -> None:
     """Cache reasoning from a raw Chat Completions response body.
 
-    Wire-reuse responses never become parsed blocks, so the cache is written
-    straight from the wire shape: the message's ``reasoning_content`` (after
-    the response-side reasoning-field rename) pairs with its ``tool_calls``
-    ids. Built as blocks so the pairing rules stay in one place
-    (:func:`cache_reasoning_from_blocks`).
+    Wire-reuse bodies never become parsed blocks: the message's
+    ``reasoning_content`` is built into blocks so the pairing rules stay in
+    :func:`cache_reasoning_from_blocks`.
     """
     if not isinstance(body, dict):
         return
@@ -261,8 +238,8 @@ def cache_reasoning_from_chat_completion_body(body: dict[str, Any]) -> None:
 def try_cache_reasoning_from_blocks(blocks: list[Any] | None, response_id: str) -> None:
     """Best-effort variant of :func:`cache_reasoning_from_blocks`; never raises.
 
-    The reasoning cache is an optimization — a write failure must never fail
-    a request — so every raw/stream write site shares this contract.
+    The cache is an optimization, so a write failure must never fail a request;
+    every raw/stream write site shares this contract (ADR-0012).
     """
     with suppress(Exception):
         cache_reasoning_from_blocks(blocks, response_id)
@@ -273,19 +250,13 @@ def try_cache_reasoning_from_responses_output(
     response_id: str,
     logger_prefix: str = "ReasoningCache",
 ) -> None:
-    """Best-effort variant of :func:`cache_reasoning_from_responses_output`.
-
-    Never raises — see :func:`try_cache_reasoning_from_blocks`.
-    """
+    """Best-effort variant of :func:`cache_reasoning_from_responses_output`; never raises."""
     with suppress(Exception):
         cache_reasoning_from_responses_output(output, response_id, logger_prefix=logger_prefix)
 
 
 def try_cache_reasoning_from_chat_completion_body(body: dict[str, Any]) -> None:
-    """Best-effort variant of :func:`cache_reasoning_from_chat_completion_body`.
-
-    Never raises — see :func:`try_cache_reasoning_from_blocks`.
-    """
+    """Best-effort variant of :func:`cache_reasoning_from_chat_completion_body`; never raises."""
     with suppress(Exception):
         cache_reasoning_from_chat_completion_body(body)
 

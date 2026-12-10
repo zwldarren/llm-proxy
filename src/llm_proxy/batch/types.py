@@ -1,14 +1,11 @@
-"""Batch-mode vocabulary shared by the service, storage, and provider seam.
+"""Batch vocabulary shared by the service, storage, and provider seam.
 
-Batch is the asynchronous, discounted half of the inference APIs: a client
-uploads many requests, gets a job id back, and collects the answers later. The
-proxy normalizes every upstream to OpenAI's vocabulary (statuses, counts, result
-lines) — see ADR-0058 — so these types are that normalized middle.
-
-The provider side (``providers/capabilities/batch.py``) produces
-:class:`BatchSnapshot` and :class:`BatchResultItem` values; the batch service
-(``llm_proxy.batch.service``) persists them and renders OpenAI wire objects.
-Nothing here knows about files, HTTP, or the database.
+Batch is the asynchronous, discounted half of the inference APIs; the proxy
+normalizes every upstream to OpenAI's vocabulary (statuses, counts, result lines,
+ADR-0058). Provider code (``providers/capabilities/batch.py``) produces
+:class:`BatchSnapshot`/``BatchResultItem`` values; the batch service
+(``llm_proxy.batch.service``) persists and renders OpenAI wire objects. Nothing
+here knows about files, HTTP, or the database.
 """
 
 from dataclasses import dataclass, field
@@ -74,10 +71,9 @@ class BatchTarget:
 class BatchOwner:
     """The storage scope a batch file or job belongs to.
 
-    An API key's name is the scope for ``/v1/*`` traffic; a console user gets the
-    ``user:`` prefix so the two namespaces cannot collide. The scope is what the
-    database stores, while :attr:`api_key_name` / :attr:`user` are what a usage row
-    needs, so both encodings live here rather than in the router and accounting.
+    An API key's name scopes ``/v1/*`` traffic; a console user gets the ``user:``
+    prefix so the namespaces cannot collide. The scope is what the database
+    stores, while :attr:`api_key_name`/:attr:`user` are what a usage row needs.
     """
 
     api_key_name: str | None = None
@@ -89,12 +85,10 @@ class BatchOwner:
 
     @classmethod
     def for_api_key(cls, name: str) -> BatchOwner:
-        """The owner scope for an API-key-authenticated caller."""
         return cls(api_key_name=name)
 
     @classmethod
     def for_user(cls, name: str) -> BatchOwner:
-        """The owner scope for a console-JWT caller."""
         return cls(user=name)
 
     @classmethod
@@ -131,12 +125,10 @@ class BatchOwner:
 class BatchRequestItem:
     """One request inside a batch, as the provider needs to receive it.
 
-    ``body`` is provider-shaped: an OpenAI chat-completions body for the
-    verbatim upstreams (OpenAI, OpenRouter), the provider serializer's output
-    for a dialect that has to be translated (Gemini). ``custom_id`` rides
-    alongside because the client's id is a proxy concept some upstreams carry in
-    a field (OpenAI, OpenRouter) and others in per-request metadata or not at
-    all (Gemini).
+    ``body`` is provider-shaped: an OpenAI chat-completions body for the verbatim
+    upstreams, the provider serializer's output for a dialect that must be
+    translated. ``custom_id`` rides alongside because some upstreams carry it in
+    a field and others (Gemini) in metadata or not at all.
     """
 
     custom_id: str
@@ -147,12 +139,10 @@ class BatchRequestItem:
 class BatchResultItem:
     """One finished request from a batch, in OpenAI result-line terms.
 
-    ``body`` is still provider-shaped when the adapter translates results
-    (``BATCH_FORWARDS_CHAT_BODY = False``); the service converts it through
-    ``adapter.parse_batch_result`` before writing the output file. ``index`` is
-    the position in the submitted batch, which is what Gemini results are keyed
-    by — its inline responses carry no client id (the documented metadata echo
-    is not reliable).
+    ``body`` is still provider-shaped when the adapter translates results; the
+    service converts it through ``adapter.parse_batch_result`` before writing the
+    output file. ``index`` is the position in the submitted batch, what Gemini
+    keys results by (its inline responses carry no reliable client id).
     """
 
     index: int
@@ -167,9 +157,8 @@ class BatchResultItem:
 class BatchSnapshot:
     """A provider's current view of a batch, normalized.
 
-    ``results`` is set when the upstream returns results with the status
-    (OpenRouter, Gemini); ``output_file_id``/``error_file_id`` are set when it
-    hands back file ids instead (OpenAI). The service decides where to read from.
+    ``results`` is set when the upstream returns results with the status;
+    ``output_file_id``/``error_file_id`` when it hands back file ids instead.
     """
 
     status: str
@@ -184,7 +173,6 @@ class BatchSnapshot:
 
     @property
     def terminal(self) -> bool:
-        """Whether this status is final (no further upstream change expected)."""
         return self.status in TERMINAL_BATCH_STATUSES
 
 
@@ -192,9 +180,9 @@ class BatchSnapshot:
 class BatchSubmission:
     """What a provider returns after accepting a batch.
 
-    ``upstream_file_id`` is the input file the provider stored, when it stores
-    one (OpenAI); it is kept for diagnostics and provider-side cleanup, not for
-    serving clients — clients only ever see the proxy's own file ids.
+    ``upstream_file_id`` is the input file the provider stored, kept for
+    diagnostics and provider-side cleanup; clients only ever see the proxy's
+    own file ids.
     """
 
     upstream_id: str

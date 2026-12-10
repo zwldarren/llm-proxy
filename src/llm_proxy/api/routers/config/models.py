@@ -1,5 +1,3 @@
-"""Model configuration API endpoints."""
-
 from typing import Any
 
 from fastapi import APIRouter, Depends, Path, Request
@@ -43,11 +41,9 @@ router = APIRouter(
 )
 
 
-# Public, read-only endpoint accessible to any authenticated user (admin or
-# viewer). It exposes only model names so non-admin users can populate the
-# API-key model allowlist dropdown without seeing full config (pricing,
-# provider mappings, etc.). A non-admin with a per-user model allowlist sees
-# only the names within that allowlist (filtered to configured models).
+# Public read-only endpoint for any authenticated user. It exposes only model
+# names, so non-admins can populate the API-key model allowlist; a per-user
+# allowlist narrows the result to configured models.
 public_router = APIRouter(
     prefix="/model-names", tags=["configuration"], dependencies=[Depends(require_authenticated)]
 )
@@ -60,10 +56,8 @@ async def list_model_names(
 ) -> list[str]:
     """List model names available to the current user for API-key configuration.
 
-    Accessible to any authenticated user. Admins and unrestricted users see
-    every configured model name; a non-admin with a per-user model allowlist
-    sees only the names within that allowlist (filtered to models that still
-    exist, preserving the admin-defined order).
+    Admins see every configured model; a non-admin with a per-user allowlist
+    sees only those names, in the admin-defined order.
     """
     repo = get_config_repository(session)
     models = await repo.get_all_models()
@@ -79,7 +73,6 @@ async def list_model_names(
 
 
 def model_record_to_read(model) -> ModelRead:
-    """Convert a ModelRecord to ModelRead schema with provider mappings."""
     providers_list = [
         ModelProviderMapping(
             provider_name=mapping.provider.name,
@@ -167,7 +160,6 @@ def model_record_to_read(model) -> ModelRead:
 def _build_providers_list(
     providers_data: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Convert provider data from API schema to repository format."""
     return [
         {
             "provider_name": p["provider_name"],
@@ -234,7 +226,6 @@ async def list_models(
     request: Request,
     session: AsyncSession = get_async_session_dep,
 ) -> list[ModelRead]:
-    """List all models with their provider mappings."""
     repo = get_config_repository(session)
     models = await repo.get_all_models()
     return [model_record_to_read(m) for m in models]
@@ -363,7 +354,7 @@ async def batch_update_models(
     request: Request,
     session: AsyncSession = get_async_session_dep,
 ) -> ModelBatchUpdateResponse:
-    """Apply partial field updates and/or a provider mapping mutation to multiple models."""
+    """Apply partial field updates or a provider mapping mutation to many models."""
     repo = get_config_repository(session)
 
     raw_updates = body.model_dump(exclude_unset=True)
@@ -524,7 +515,6 @@ async def get_model(
     session: AsyncSession = get_async_session_dep,
     name: str = Path(...),
 ) -> ModelRead:
-    """Get a specific model with its provider mappings."""
     repo = get_config_repository(session)
     model = await repo.get_model_with_provider(name)
     if not model:
@@ -538,7 +528,6 @@ async def create_model(
     request: Request,
     session: AsyncSession = get_async_session_dep,
 ) -> ModelRead:
-    """Create a new model with multi-provider support."""
     repo = get_config_repository(session)
     try:
         data = model_data.model_dump()
@@ -589,10 +578,6 @@ async def update_model(
     session: AsyncSession = get_async_session_dep,
     name: str = Path(...),
 ) -> ModelRead:
-    """Update a model configuration.
-
-    Can update providers list to add/remove/reorder providers.
-    """
     repo = get_config_repository(session)
     data = model_data.model_dump(exclude_unset=True)
 
@@ -617,7 +602,6 @@ async def delete_model(
     session: AsyncSession = get_async_session_dep,
     name: str = Path(...),
 ) -> dict[str, str]:
-    """Delete a model."""
     repo = get_config_repository(session)
     success = await repo.delete_model(name)
     if not success:

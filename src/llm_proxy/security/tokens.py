@@ -23,10 +23,9 @@ def generate_invite_token() -> str:
 
 
 def hash_token(token: str) -> str:
-    """SHA-256 hex digest used for at-rest token storage.
+    """SHA-256 hex digest used for at-rest storage of high-entropy tokens.
 
-    Only for high-entropy tokens (invitations): nothing can brute-force a
-    256-bit random value, so no work factor is needed here.
+    Nothing can brute-force a 256-bit random value, so no work factor is needed.
     """
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -34,9 +33,8 @@ def hash_token(token: str) -> str:
 def generate_recovery_codes(count: int = 10) -> list[str]:
     """Generate human-readable one-time recovery codes.
 
-    The format is ``XXXXX-XXXXX`` using an unambiguous alphabet (no lowercase,
-    no ``0``/``O``/``1``/``I``/``L``). The caller displays them once and stores
-    only :func:`hash_recovery_code` of each.
+    Format is ``XXXXX-XXXXX`` over an unambiguous alphabet. The caller displays
+    them once and stores only :func:`hash_recovery_code` of each.
     """
     codes: list[str] = []
     for _ in range(count):
@@ -46,15 +44,14 @@ def generate_recovery_codes(count: int = 10) -> list[str]:
 
 
 def normalize_recovery_code(code: str) -> str:
-    """Normalize a user-entered recovery code before hashing."""
     return code.strip().upper().replace(" ", "").replace("-", "")
 
 
 def hash_recovery_code(code: str) -> str:
     """Hash a normalized recovery code with the recovery-code KDF.
 
-    Deterministic (fixed salt), because a code is looked up by hash in SQL;
-    the cost comes from the iteration count, not from a per-row salt.
+    Deterministic (fixed salt) because a code is looked up by hash in SQL; the
+    cost comes from the iteration count.
     """
     return hashlib.pbkdf2_hmac(
         "sha256",

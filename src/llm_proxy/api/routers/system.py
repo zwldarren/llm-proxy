@@ -28,8 +28,6 @@ _FORCE_COOLDOWN_SECONDS: Final[float] = 60.0
 
 
 class SystemInfoResponse(BaseModel):
-    """Version and update-check state reported to the admin UI."""
-
     version: str
     update_check_enabled: bool
     latest_version: str | None = None
@@ -61,8 +59,7 @@ def _reset_cache() -> None:
 def _is_fresh(now: datetime, *, force: bool) -> bool:
     """Whether the cached state may be served instead of calling GitHub.
 
-    A forced refresh bypasses the TTL but is still rate-limited by a short
-    cooldown from the last attempt.
+    A forced refresh bypasses the TTL but stays rate-limited by a short cooldown.
     """
     if _state.checked_at is None:
         return False
@@ -73,10 +70,7 @@ def _is_fresh(now: datetime, *, force: bool) -> bool:
 
 
 def _highest_version(tags: Any) -> Version | None:
-    """Pick the highest valid PEP 440 version among GitHub tag names.
-
-    Tag names may carry a leading ``v``; anything unparseable is ignored.
-    """
+    """Highest valid PEP 440 version among GitHub tag names, or ``None``."""
     if not isinstance(tags, list):
         return None
     best: Version | None = None
@@ -103,18 +97,16 @@ def _current_version() -> Version | None:
 
 
 async def _fetch_latest_version(client: AsyncSession) -> Version | None:
-    """Fetch repository tags from GitHub and return the highest version.
+    """Highest version among the repository's GitHub tags.
 
-    Returns None when the repository has no (valid) version tags. Raises on
-    network/HTTP errors; the caller converts any failure into silent state.
+    ``None`` when no valid version tag exists; raises on network/HTTP errors.
     """
     response = await client.get(
         _GITHUB_TAGS_URL,
         params={"per_page": 100},
         headers={
             "Accept": "application/vnd.github+json",
-            # GitHub requires a User-Agent; set it explicitly so the check
-            # keeps working even with a client built without the default one.
+            # GitHub requires a User-Agent; set it even if the client has no default.
             "User-Agent": DEFAULT_USER_AGENT,
         },
         timeout=_CHECK_TIMEOUT_SECONDS,
@@ -124,10 +116,9 @@ async def _fetch_latest_version(client: AsyncSession) -> Version | None:
 
 
 async def _perform_check(client: AsyncSession, now: datetime) -> None:
-    """Run one update-check attempt and store the outcome in the cache.
+    """Run one update-check attempt and store the outcome; never raises.
 
-    All exceptions are caught: an update check must never break the endpoint.
-    ``checked_at`` records the last *attempt*, successful or not.
+    ``checked_at`` records the last attempt, successful or not.
     """
     try:
         latest = await _fetch_latest_version(client)
@@ -160,11 +151,10 @@ async def _refresh_update_state(client: AsyncSession, *, force: bool) -> None:
 async def get_system_info(request: Request, force: bool = False) -> SystemInfoResponse:
     """Report the running version and, when enabled, update-check state.
 
-    The check compares the running version against the highest GitHub tag.
-    It runs lazily on request, cached for 6 hours; ``?force=true`` bypasses
-    the TTL but is limited to one attempt per 60 seconds. Outbound failures
-    are silent: ``check_failed`` distinguishes "couldn't check" from
-    "up to date".
+    The check compares the running version against the highest GitHub tag, lazily
+    and cached for 6 hours. ``?force=true`` bypasses the TTL at most once per 60
+    seconds. Outbound failures are silent: ``check_failed`` separates "couldn't
+    check" from "up to date".
     """
     if not get_settings().update_check.enabled:
         return SystemInfoResponse(version=get_display_version(), update_check_enabled=False)

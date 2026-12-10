@@ -24,32 +24,16 @@ T = TypeVar("T")
 # exponential backoff ceiling (30s + jitter). Values above this are clamped.
 MAX_RETRY_AFTER_SECONDS = 60.0
 
-# Transport-level exceptions that indicate a transient connection problem and
-# are safe to retry mid-stream. Classification is by exception type, never by
-# message text, so it is robust to provider/httpx2 wording changes. httpx2
-# mirrors httpx's hierarchy:
-# - NetworkError covers ConnectError, ReadError, WriteError, CloseError
-# - TimeoutException covers ConnectTimeout, ReadTimeout, WriteTimeout, PoolTimeout
-# - RemoteProtocolError covers a peer closing the connection mid-stream or
-#   sending a malformed response
-# asyncio.TimeoutError (== builtin TimeoutError, an OSError subclass) covers
-# client-side timeouts raised outside httpx2; OSError covers raw socket errors
-# (ConnectionResetError, ConnectionRefusedError, BrokenPipeError, ...).
-#
-# Deliberate exclusions (trade-off vs. the old message matching):
-# - asyncio.CancelledError derives from BaseException, so `except Exception`
-#   never catches it; it must never be classified as retryable.
-# - httpx2.StreamError / LocalProtocolError are client-side misuse errors
-#   ("the developer made an error"), not transport failures; retrying them
-#   would only burn attempts. The old message matching could retry a
-#   StreamError whose text mentioned "connection" -- that was a
-#   misclassification.
-# - httpx2.ProxyError is a configuration-level failure, not a transient
-#   transport error; it propagates immediately.
-# - Provider-specific details embedded in error *messages* (e.g. a provider
-#   saying "connection reset" inside a JSON error body) are no longer retried
-#   unless the exception type itself is transport-level. Such messages are
-#   surfaced to the caller as-is instead.
+# Transport-level exceptions that indicate a transient connection problem and are
+# safe to retry mid-stream. Classification is by exception type, never by message
+# text, so upstream wording changes cannot shift it. httpx2 mirrors httpx:
+# NetworkError covers Connect/Read/Write/CloseError, TimeoutException covers the
+# four timeouts, RemoteProtocolError covers a peer closing mid-stream or sending a
+# malformed response. asyncio.TimeoutError (== builtin TimeoutError, an OSError
+# subclass) covers client-side timeouts outside httpx2; OSError covers raw socket
+# errors. Excluded on purpose: asyncio.CancelledError derives from BaseException and
+# must never be retried, httpx2.StreamError / LocalProtocolError are client-side
+# misuse errors, and httpx2.ProxyError is a configuration failure.
 RETRYABLE_STREAM_EXCEPTIONS = (
     httpx2.NetworkError,
     httpx2.TimeoutException,
@@ -62,21 +46,18 @@ logger = get_logger(__name__)
 
 
 def _is_retryable_stream_error(error: Exception) -> bool:
-    """Return True when *error* is a transient transport-level failure.
+    """Whether *error* is a transient transport-level failure.
 
-    Used by ``execute_generator`` to decide whether a stream that failed
-    before yielding any data can be retried. Classification is purely by
-    exception type (see ``RETRYABLE_STREAM_EXCEPTIONS``); message text is
-    never inspected.
+    Used by ``execute_generator`` to decide whether a stream that failed before
+    yielding any data can be retried. Type-only; message text is never inspected.
     """
     return isinstance(error, RETRYABLE_STREAM_EXCEPTIONS)
 
 
 def _in_test_mode() -> bool:
-    """Check if we are running under pytest.
+    """Whether we are running under pytest (``PYTEST_RUNNING=1``).
 
-    Returns True when PYTEST_RUNNING env var is set (e.g. via pyproject.toml
-    addopts or CI workflow). Tests can also set this explicitly.
+    Set via pyproject addopts or the CI workflow; tests may set it explicitly.
     """
     return os.environ.get("PYTEST_RUNNING") == "1"
 
@@ -84,13 +65,10 @@ def _in_test_mode() -> bool:
 class RetryPolicy:
     """Retry operations with exponential backoff.
 
-    Handles both single-shot operations (_with_retry) and stream generators
-    (_with_retry_generator), using ErrorTranslator to map transport exceptions
-    into ProviderError before deciding whether to retry.
-
-    When ``_testing_disable_backoff=True`` or the environment variable
-    ``PYTEST_RUNNING=1`` is set, ``_backoff()`` becomes a no-op so that
-    retry tests complete quickly without real wall-clock delays.
+    Handles single-shot operations (``execute``) and stream generators
+    (``execute_generator``), using ErrorTranslator to map transport exceptions into
+    ProviderError before deciding whether to retry. Under ``PYTEST_RUNNING=1``, or
+    with ``_testing_disable_backoff``, backoff becomes a no-op so tests run fast.
     """
 
     def __init__(
@@ -103,7 +81,6 @@ class RetryPolicy:
         self._max_retries = max_retries
         self._provider_name = provider_name
         self._error_translator: ErrorTranslator | None = error_translator
-        # Disable backoff when running under pytest or when explicitly requested.
         if _testing_disable_backoff is None:
             _testing_disable_backoff = _in_test_mode()
         self._testing_disable_backoff = _testing_disable_backoff
@@ -112,8 +89,8 @@ class RetryPolicy:
     def set_recorder(self, recorder: Callable[[dict[str, Any]], None] | None) -> None:
         """Attach (or clear) a retry-attempt recorder.
 
-        The recorder receives one dict per failed retryable attempt and is
-        typically wired to append to ``EventContext.retry_attempts``.
+        The recorder receives one dict per failed retryable attempt and is typically
+        wired to append to ``EventContext.retry_attempts``.
         """
         self._recorder = recorder
 
@@ -128,8 +105,7 @@ class RetryPolicy:
         """Decide whether to retry the same provider after *error*.
 
         An explicit ``retryable_errors`` override (used by some tests) takes
-        precedence; otherwise the central ``is_same_provider_retryable``
-        classifier decides (transient + 5xx/408/429).
+        precedence; otherwise ``is_same_provider_retryable`` decides.
         """
         if retryable_errors is not None:
             return error.error_type in retryable_errors
@@ -138,9 +114,9 @@ class RetryPolicy:
     def _record_attempt(self, attempt: int, error: ProviderError, will_retry: bool) -> None:
         """Emit an INFO log and record a same-provider retry attempt.
 
-        ``attempt`` is 0-indexed; the recorded ``attempt`` field is 1-indexed
-        for human readability. ``will_retry`` is False on the final (exhausted)
-        attempt so consumers can distinguish a retry from a terminal failure.
+        ``attempt`` is 0-indexed; the recorded field is 1-indexed for readability.
+        ``will_retry`` is False on the exhausted attempt, so consumers can tell a
+        retry from a terminal failure.
         """
         if will_retry:
             logger.info(
@@ -212,10 +188,10 @@ class RetryPolicy:
         retryable_errors: set[str] | None = None,
         cancel_token=None,
     ) -> AsyncIterator[T]:
-        """Execute a stream generator with retry logic for connection errors only.
+        """Execute a stream generator, retrying only connection failures.
 
-        Once data has been yielded, subsequent errors are raised immediately
-        to prevent duplicate data on retry.
+        Once data has been yielded, later errors are raised immediately to prevent
+        duplicate data on retry.
         """
         last_error: Exception | None = None
         yielded_data = False
@@ -284,11 +260,11 @@ class RetryPolicy:
 
     @staticmethod
     def _extract_retry_after(error: Exception | None) -> float | None:
-        """Return the upstream Retry-After delay in seconds, if present and valid.
+        """The upstream Retry-After delay in seconds, if present and valid.
 
-        Looks at the ProviderError's ``original_error`` payload (populated by
-        ErrorHandler for HTTP status errors) for a ``retry_after`` value. The
-        value may be an integer seconds string or an HTTP date string.
+        Reads the ProviderError's ``original_error`` payload (populated by ErrorHandler
+        for HTTP status errors) for a ``retry_after`` value: integer seconds or an HTTP
+        date string.
         """
         if not isinstance(error, ProviderError):
             return None
@@ -302,11 +278,9 @@ class RetryPolicy:
 
     @staticmethod
     def _parse_retry_after(value: Any) -> float | None:
-        """Parse a Retry-After value into seconds, clamped to a maximum.
+        """Parse a Retry-After value into seconds, clamped to the maximum.
 
-        Supports integer seconds ("5") and HTTP date strings
-        ("Wed, 21 Oct 2025 07:28:00 GMT"). Values above
-        ``MAX_RETRY_AFTER_SECONDS`` are clamped.
+        Accepts integer seconds ("5") and HTTP dates ("Wed, 21 Oct 2025 07:28:00 GMT").
         """
         if value is None:
             return None

@@ -1,13 +1,9 @@
 """Build a :class:`RequestObservation` from the request's captured state.
 
 This is the **only** module that reads :class:`EventContext` on a sink's behalf.
-Sinks never see the mutable capture object: the collector copies what it needs
-into the frozen observation once, and the rest of the observability path works
-from that snapshot. That is what keeps a new backend from having to learn the
-request lifecycle, and a change to the capture object from rippling into every
-sink.
-
-See ADR-0044.
+Sinks never see the mutable capture object: the collector copies what it needs into
+the frozen observation once, so a change to the capture object does not ripple
+into every sink (ADR-0044).
 """
 
 from collections.abc import Awaitable, Callable, Mapping
@@ -47,7 +43,6 @@ def _copy_usage(usage: Usage | None) -> Usage | None:
 
 
 def _stream_output_blocks(context: EventContext) -> Any:
-    """The stream transformer's accumulated blocks, when there is one."""
     transformer = getattr(context, "transformer", None)
     accumulated = getattr(transformer, "get_accumulated_output", None)
     if accumulated is None or not callable(accumulated):
@@ -84,7 +79,6 @@ def _content_from(context: EventContext) -> ContentFacts:
 
 
 def _operation_from(kind: ObservationKind, attributes: Mapping[str, Any]) -> OperationFacts | None:
-    """The operation-specific facts, when the attributes carry them."""
     if kind is ObservationKind.REQUEST:
         return None
     return OperationFacts(
@@ -123,13 +117,8 @@ def collect(
 ) -> RequestObservation:
     """Snapshot one finished request into an immutable observation.
 
-    Args:
-        context: The request's capture object. Read once, here.
-        kind: What kind of operation this is.
-        error: The exception that ended the request, if any. Its type and message
-            are recorded on the outcome so no sink has to see the exception.
-        attributes: Extra operation facts (tool name, search query, …). Merged
-            over the context's own metadata, which is copied rather than shared.
+    ``attributes`` merge over the context's own metadata, which is copied rather
+    than shared; ``error`` is folded into the outcome so no sink has to see it.
     """
     merged_attributes: dict[str, Any] = dict(context.metadata)
     if attributes:
@@ -205,7 +194,6 @@ def collect(
 
 
 def _fold_error(context: EventContext, error: Exception) -> None:
-    """Record what ended the request: the status, message, stack and details."""
     context.error_message = str(error)
     if isinstance(error, ProviderError):
         context.response_status_code = error.status_code
@@ -236,30 +224,16 @@ async def capture_request_end(
 ) -> RequestObservation:
     """Finalize the endpoint lifecycle's end state, then snapshot it.
 
-    This is the preparation that used to live in the intake verbs, moved to the
-    capture side so the facts a row depends on are settled once, before any sink
-    sees them:
+    Folds the response's usage (or the transformer's accumulated usage for a
+    stream) into the capture, defaults the status, records an error's message and
+    stack, and finalizes cost through ``ensure_cost``. The asymmetry is deliberate:
+    a non-streaming error does not force a cost calculation, a finished stream does.
 
-    - the response's usage (non-streaming) or the transformer's accumulated usage
-      (streaming) folds into the capture;
-    - the status defaults — ``200`` for a finished request, the error's own status
-      (or ``500``) for a failed one — and an error records its message, stack and
-      details;
-    - cost is finalized through ``ensure_cost``, the caller's access to the
-      pricing config. The pre-migration asymmetry is kept deliberately: a
-      non-streaming error does not force a cost calculation, a finished stream
-      does.
-
-    **Contract:** this writes the final state onto ``context`` (it is the
-    request's capture buffer) and is therefore idempotent, because more than one
-    lifecycle adapter calls it for the same request — the Langfuse handler's end
-    hooks and the intake verb. Every fold assigns the same values on a second
-    call: usage is folded, never added; a status already set is kept. Callers may
-    thus finalize early (to read the facts) without taking the row away from the
-    sink that writes it.
-
-    A streaming body is not assembled here: the row sink derives it from the
-    captured raw frames or the lifecycle's reassembled body.
+    **Contract:** this writes the final state onto ``context`` and is idempotent,
+    because more than one lifecycle adapter calls it for the same request (the
+    Langfuse end hooks and the intake verb). Every fold assigns the same values on a
+    second call, so callers may finalize early without taking the row away from the
+    sink that writes it. A streaming body is not assembled here.
     """
     if error is not None:
         _fold_error(context, error)

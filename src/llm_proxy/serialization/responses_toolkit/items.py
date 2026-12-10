@@ -1,10 +1,3 @@
-"""Shared Responses-shaped item helpers.
-
-Helpers for working with Responses-API-shaped items (item ids, reasoning
-text extraction) that are used by the OpenResponses protocol module and by
-provider-family serializers alike.
-"""
-
 import secrets
 from typing import Any
 
@@ -29,12 +22,11 @@ def extract_reasoning_text(content: Any) -> str:
 
 
 def extract_summary_text(summary: Any) -> str:
-    """Extract reasoning summary text from a reasoning item's ``summary`` list.
+    """Reasoning summary text from a reasoning item's ``summary`` list.
 
-    The OpenResponses/OpenAI reasoning item can carry its visible reasoning as
-    ``summary`` parts (``summary_text``) instead of, or alongside, ``content``.
-    Used as a fallback when ``content`` is empty so the reasoning context still
-    round-trips to the provider.
+    Fallback when ``content`` is empty: the item may carry its visible reasoning
+    as ``summary`` parts (``summary_text``) instead of, or alongside, ``content``,
+    and the reasoning context still round-trips to the provider.
     """
     if not isinstance(summary, list):
         return ""

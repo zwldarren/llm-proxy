@@ -1,5 +1,3 @@
-"""Logging system"""
-
 import contextlib
 import logging
 import logging.handlers
@@ -16,8 +14,6 @@ from pydantic import BaseModel, Field
 
 
 class LogLevel(StrEnum):
-    """Log levels with string values."""
-
     DEBUG = "DEBUG"
     INFO = "INFO"
     WARNING = "WARNING"
@@ -26,8 +22,6 @@ class LogLevel(StrEnum):
 
 
 class LogFormat(StrEnum):
-    """Available log formats."""
-
     SIMPLE = "simple"
     DETAILED = "detailed"
     JSON = "json"
@@ -35,8 +29,6 @@ class LogFormat(StrEnum):
 
 
 class LoggingConfig(BaseModel):
-    """Configuration for the logging system."""
-
     level: LogLevel = LogLevel.INFO
     format: LogFormat = LogFormat.DETAILED
     enable_file_logging: bool = False
@@ -50,8 +42,6 @@ class LoggingConfig(BaseModel):
 
 
 class StructuredLogger:
-    """Structured logger for better observability."""
-
     def __init__(self, name: str, level: LogLevel = LogLevel.INFO):
         self.logger = logging.getLogger(name)
         self.logger.setLevel(getattr(logging, level.value))
@@ -67,10 +57,8 @@ class StructuredLogger:
     ) -> None:
         """Log with context and additional fields.
 
-        ``exc_info`` is the one keyword that does not become a structured field:
-        the stdlib log record owns the traceback, and both formatters render it
-        from there. Turning it into a field instead would put an exception object
-        into the payload a formatter has to serialize.
+        ``exc_info`` is the one keyword that does not become a structured field: the
+        log record owns the traceback and both formatters render it from there.
         """
         log_data = {
             "timestamp": time.time(),
@@ -83,32 +71,23 @@ class StructuredLogger:
         self.logger.log(level, log_data, exc_info=exc_info)
 
     def log(self, level: int, message: str, **kwargs) -> None:
-        """Log at specified level with context."""
         self._log_with_context(level, message, **kwargs)
 
     def debug(self, message: str, **kwargs) -> None:
-        """Log debug message."""
         self._log_with_context(logging.DEBUG, message, **kwargs)
 
     def info(self, message: str, **kwargs) -> None:
-        """Log info message."""
         self._log_with_context(logging.INFO, message, **kwargs)
 
     def warning(self, message: str, **kwargs) -> None:
-        """Log warning message."""
         self._log_with_context(logging.WARNING, message, **kwargs)
 
     def error(self, message: str, **kwargs) -> None:
-        """Log error message."""
         self._log_with_context(logging.ERROR, message, **kwargs)
 
 
 class JSONFormatter(logging.Formatter):
-    """JSON formatter for structured logging."""
-
     def format(self, record: logging.LogRecord) -> str:
-        """Format log record as JSON."""
-
         log_data = {
             "timestamp": record.created,
             "level": record.levelname,
@@ -119,11 +98,9 @@ class JSONFormatter(logging.Formatter):
             "line": record.lineno,
         }
 
-        # Add exception info if present
         if record.exc_info:
             log_data["exception"] = self.formatException(record.exc_info)
 
-        # Add extra fields
         for key, value in record.__dict__.items():
             if key not in {
                 "name",
@@ -156,8 +133,6 @@ class JSONFormatter(logging.Formatter):
 
 
 class DetailedFormatter(logging.Formatter):
-    """Detailed formatter for better debugging."""
-
     def __init__(self):
         super().__init__(
             fmt="[%(asctime)s] %(levelname)s [%(name)s:%(lineno)s] %(message)s",
@@ -193,10 +168,9 @@ class DetailedFormatter(logging.Formatter):
             record.args = {k: self._escape_control(v) for k, v in record.args.items()}
         try:
             formatted = super().format(record)
-            # Escape after interpolation: exception objects and formatted
-            # tracebacks are appended by super().format() and can carry CR/LF
-            # from upstream-controlled messages. Plain-text logs must stay one
-            # record per line.
+            # Escape after interpolation: exception objects and formatted tracebacks
+            # are appended by super().format() and can carry CR/LF from
+            # upstream-controlled messages. Plain-text logs stay one record per line.
             return formatted.replace("\r", "\\r").replace("\n", "\\n")
         finally:
             record.msg = original_msg
@@ -204,22 +178,17 @@ class DetailedFormatter(logging.Formatter):
 
 
 class SimpleFormatter(logging.Formatter):
-    """Simple formatter for clean output."""
-
     def __init__(self):
         super().__init__(fmt="%(levelname)s: %(message)s")
 
 
 class LoggingManager:
-    """Enhanced logging manager with multiple handlers and formatters."""
-
     def __init__(self, config: LoggingConfig | None = None):
         self.config = config or LoggingConfig()
-        # LLM_PROXY_LOG_LEVEL is an internal propagation channel (set by
-        # __main__ from LOG_LEVEL/--log-level), not a user-facing config entry.
-        # This is essential for uvicorn --reload: the worker process imports the
-        # app directly (bypassing main()), so the env var is the only reliable
-        # way to propagate the desired log level.
+        # LLM_PROXY_LOG_LEVEL is an internal propagation channel (set by __main__ from
+        # LOG_LEVEL/--log-level), not user-facing config: under uvicorn --reload the
+        # worker imports the app directly, bypassing main(), so the env var is the
+        # only reliable way to propagate the level.
         env_level = os.environ.get("LLM_PROXY_LOG_LEVEL")
         if env_level:
             with contextlib.suppress(ValueError):
@@ -233,7 +202,6 @@ class LoggingManager:
             self.enable_file_logging(env_log_file)
 
     def _create_formatter(self) -> logging.Formatter:
-        """Create a formatter based on the current config format."""
         if self.config.format == LogFormat.JSON:
             return JSONFormatter()
         if self.config.format == LogFormat.SIMPLE:
@@ -241,15 +209,12 @@ class LoggingManager:
         return DetailedFormatter()
 
     def _setup_root_logger(self) -> None:
-        """Setup the root logger with handlers."""
         root_logger = logging.getLogger()
         root_logger.setLevel(getattr(logging, self.config.level.value))
 
-        # Clear existing handlers
         root_logger.handlers.clear()
 
-        # Suppress noisy third-party loggers — keep them at WARNING so
-        # errors are still visible, but DEBUG/INFO chatter is hidden.
+        # Noisy third-party loggers stay at WARNING: errors visible, chatter hidden.
         _NOISY_LOGGERS = [
             # HTTP connection / transport noise
             "httpcore.http11",
@@ -271,14 +236,12 @@ class LoggingManager:
         for name in _NOISY_LOGGERS:
             logging.getLogger(name).setLevel(logging.WARNING)
 
-        # Setup console handler
         if self.config.enable_console_logging:
             console_handler = logging.StreamHandler(sys.stdout)
             console_handler.setFormatter(self._create_formatter())
             root_logger.addHandler(console_handler)
             self._handlers.append(console_handler)
 
-        # Setup file handler
         if self.config.enable_file_logging and self.config.file_path:
             file_path = Path(self.config.file_path)
             file_path.parent.mkdir(parents=True, exist_ok=True)
@@ -326,19 +289,16 @@ class LoggingManager:
         self.config.file_path = file_path
 
     def get_logger(self, name: str) -> StructuredLogger:
-        """Get a structured logger instance."""
         if name not in self._loggers:
             self._loggers[name] = StructuredLogger(name, self.config.level)
         return self._loggers[name]
 
 
-# Module-level global logging manager
 _logging_manager: LoggingManager | None = None
 _logging_manager_lock = Lock()
 
 
 def get_logging_manager() -> LoggingManager:
-    """Get the global logging manager."""
     global _logging_manager
     if _logging_manager is None:
         with _logging_manager_lock:
@@ -348,5 +308,4 @@ def get_logging_manager() -> LoggingManager:
 
 
 def get_logger(name: str) -> StructuredLogger:
-    """Get a structured logger."""
     return get_logging_manager().get_logger(name)

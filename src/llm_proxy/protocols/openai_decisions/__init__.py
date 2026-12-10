@@ -1,8 +1,7 @@
-"""OpenAI Decisions protocol package.
+"""OpenAI Decisions protocol package: the ``/v1/decisions`` endpoint and serializer.
 
-Registers the ``/v1/decisions`` endpoint and its protocol serializer. Upstream
-support lives in the ``openai`` adapter (native Decisions) and, through the
-System One bridge, in the ``typesafe``, ``openrouter`` and ``ollama`` adapters.
+Native upstream support lives in the ``openai`` adapter; the System One bridge
+covers ``typesafe``, ``openrouter`` and ``ollama``.
 """
 
 from llm_proxy.protocols.openai_decisions.handler import openai_decisions_protocol

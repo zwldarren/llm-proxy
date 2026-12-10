@@ -19,8 +19,8 @@ class TeamMemberCreate(BaseModel):
     )
 
     _validate_password = field_validator("password")(validate_password_strength)
-    # Creation uses the same format as rename/self-rename: the UI documents
-    # letters, digits, underscores and hyphens only.
+    # Creation uses the same format as rename/self-rename: the UI documents letters,
+    # digits, underscores and hyphens only.
     _validate_username = field_validator("username")(validate_username_format)
 
 
@@ -38,11 +38,9 @@ class TeamMemberRoleUpdate(BaseModel):
 class TeamMemberBudgetUpdate(BaseModel):
     """Set or clear a member's account-level budget (admin-only).
 
-    Only explicitly provided fields are changed. Explicit ``null`` for
-    ``budget_usd`` clears the budget (and its window configuration).
-    Contradictory combinations — window fields alongside a cap clear, or a
-    reset day without a monthly window — are rejected by the endpoint with
-    400, against the *effective* values (request merged over stored).
+    Only explicitly provided fields are changed; explicit ``null`` for ``budget_usd``
+    clears the budget and its window configuration. Contradictory combinations are rejected
+    by the endpoint with 400, against the *effective* values (request merged over stored).
     """
 
     budget_usd: float | None = Field(
@@ -134,9 +132,8 @@ class TeamMemberUsernameUpdate(BaseModel):
 class TeamMemberUsernameUpdateResponse(TeamMemberRead):
     """The renamed member, plus a fresh JWT when the admin renamed themselves.
 
-    A self-rename invalidates the admin's current token (its `sub` claim still
-    references the old username), so a replacement token is included in that
-    case. It is None when renaming another member.
+    A self-rename invalidates the admin's current token (its ``sub`` claim still references
+    the old username), so a replacement token is included in that case.
     """
 
     access_token: str | None = None

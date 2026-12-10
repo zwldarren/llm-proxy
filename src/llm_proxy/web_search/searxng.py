@@ -23,21 +23,13 @@ logger = get_logger(__name__)
 class SearXNGProvider(WebSearchProvider):
     """SearXNG web search provider.
 
-    SearXNG is an open-source metasearch engine that aggregates results from
-    multiple search engines. This provider executes searches via SearXNG's
-    JSON API.
-
-    See: https://docs.searxng.org/dev/search_api.html
+    An open-source metasearch engine aggregating several engines behind a JSON
+    API: https://docs.searxng.org/dev/search_api.html
     """
 
     name = "searxng"
 
     def __init__(self, config: SearXNGConfig):
-        """Initialize SearXNG provider.
-
-        Args:
-            config: SearXNG configuration containing URL and settings
-        """
         self._config = config
         self._base_url = config.url.rstrip("/")
         self._http_client: HTTPClient | None = None
@@ -65,23 +57,11 @@ class SearXNGProvider(WebSearchProvider):
         config: WebSearchToolConfig | None = None,
         **kwargs: Any,
     ) -> WebSearchResponse:
-        """Execute a search via SearXNG API.
+        """Execute a search via SearXNG's JSON API.
 
-        Args:
-            query: The search query
-            config: Optional tool configuration (allowed_domains, blocked_domains, user_location)
-            **kwargs: Additional SearXNG-specific options:
-                - engines: Comma-separated list of engines
-                - lang: Language code
-                - safesearch: 0=off, 1=moderate, 2=strict
-
-        Returns:
-            WebSearchResponse with search results
-
-        Raises:
-            WebSearchError: If the search fails
+        Extra kwargs map to SearXNG parameters: ``engines``, ``lang``,
+        ``safesearch`` (0=off, 1=moderate, 2=strict) and ``page``.
         """
-        # Validate query length
         if len(query) > self.MAX_QUERY_LENGTH:
             raise WebSearchError(
                 message=f"Query exceeds maximum length of {self.MAX_QUERY_LENGTH} characters",
@@ -97,30 +77,23 @@ class SearXNGProvider(WebSearchProvider):
                 "format": "json",
             }
 
-            # Add configured engines
             if self._config.engines:
                 params["engines"] = ",".join(self._config.engines)
 
-            # Add optional engines from kwargs
             if "engines" in kwargs and kwargs["engines"]:
                 params["engines"] = kwargs["engines"]
 
-            # Add language from config or kwargs
             if "lang" in kwargs:
                 params["language"] = kwargs["lang"]
 
-            # Add safesearch from config
             if "safesearch" in kwargs:
                 params["safesearch"] = kwargs["safesearch"]
 
-            # Add pagenum for pagination
             if "page" in kwargs:
                 params["pageno"] = kwargs["page"]
 
-            # Add user location for localized results
             if config and config.user_location:
                 location = config.user_location
-                # SearXNG supports location via query parameter
                 location_parts = []
                 if location.get("city"):
                     location_parts.append(location["city"])
@@ -161,11 +134,9 @@ class SearXNGProvider(WebSearchProvider):
 
             data = response.json()
 
-            # Parse results with domain filtering
             results = []
             raw_results = data.get("results", [])
 
-            # Extract domain filter sets
             allowed_domains: set[str] | None = None
             blocked_domains: set[str] | None = None
             if config:
@@ -175,25 +146,15 @@ class SearXNGProvider(WebSearchProvider):
                     blocked_domains = set(d.lower() for d in config.blocked_domains)
 
             for item in raw_results:
-                # Apply domain filtering
                 url = item.get("url", "")
                 if url:
                     domain = self._extract_domain(url)
-                    # Check blocked domains
                     if blocked_domains and domain in blocked_domains:
                         continue
-                    # Check allowed domains (whitelist)
                     if allowed_domains and domain not in allowed_domains:
                         continue
 
-                # SearXNG result format:
-                # {
-                #   "title": "...",
-                #   "url": "...",
-                #   "content": "...",
-                #   "engine": "google",
-                #   "published_date": "2024-01-15T10:30:00Z"
-                # }
+                # SearXNG fields: title, url, content, engine, published_date.
                 result = SearchResult(
                     url=url,
                     title=item.get("title", ""),
@@ -203,7 +164,6 @@ class SearXNGProvider(WebSearchProvider):
                 )
                 results.append(result)
 
-                # Stop when we reach max_results
                 if len(results) >= self._config.max_results:
                     break
 
@@ -231,21 +191,19 @@ class SearXNGProvider(WebSearchProvider):
             ) from e
 
     async def close(self) -> None:
-        """Close the HTTP client."""
         if self._http_client is not None:
             await self._http_client.__aexit__(None, None, None)
             self._http_client = None
             self._client = None
 
     def _map_http_error(self, status_code: int) -> str:
-        """Map HTTP status code to Anthropic error code."""
         if status_code == 429:
             return "too_many_requests"
         if status_code == 400:
             return "invalid_input"
-        # SearXNG itself does not authenticate; a 401 comes from the reverse
-        # proxy in front of it or from a wrong api_key/basic-auth credential.
-        # Reporting it as "unavailable" hid that from the client.
+        # SearXNG does not authenticate itself: a 401 comes from the reverse proxy
+        # in front of it or from a wrong api_key/basic-auth credential, so it must
+        # not be reported as "unavailable".
         if status_code == 401:
             return "invalid_api_key"
         if status_code >= 500:
@@ -254,20 +212,12 @@ class SearXNGProvider(WebSearchProvider):
 
     @staticmethod
     def _extract_domain(url: str) -> str:
-        """Extract the domain from a URL.
-
-        Args:
-            url: The URL to extract domain from
-
-        Returns:
-            Lowercase domain name (e.g., "example.com" from "https://www.example.com/path")
-        """
+        """Lowercase host of ``url`` without ``www.``; empty on a parse failure."""
         from urllib.parse import urlparse
 
         try:
             parsed = urlparse(url)
             domain = parsed.netloc or parsed.path
-            # Remove www. prefix if present
             if domain.startswith("www."):
                 domain = domain[4:]
             return domain.lower()

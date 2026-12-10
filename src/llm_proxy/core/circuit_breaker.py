@@ -1,13 +1,9 @@
 """Circuit breaker for provider fallback protection.
 
-Prevents repeated requests to failing providers by temporarily
-removing them from the selection pool after consecutive failures.
-
-Standard three-state circuit breaker:
-- CLOSED: Normal operation, failures counted toward threshold
-- OPEN: Provider skipped entirely, no requests allowed
-- HALF_OPEN: Single probe request allowed after cooldown;
-  success resets to CLOSED, failure reopens immediately
+Standard three-state breaker: CLOSED counts failures toward the threshold, OPEN
+skips the provider entirely, HALF_OPEN allows a single probe after the cooldown
+(success closes, failure reopens). Repeatedly failing providers drop out of the
+selection pool instead of being retried.
 """
 
 import time
@@ -20,24 +16,17 @@ logger = get_logger(__name__)
 
 
 class CircuitState(Enum):
-    """Circuit breaker states."""
-
-    CLOSED = auto()  # Normal operation, failures being counted
-    OPEN = auto()  # Circuit is open, provider is skipped
-    HALF_OPEN = auto()  # Allowing one probe request
+    CLOSED = auto()
+    OPEN = auto()
+    HALF_OPEN = auto()
 
 
 @dataclass
 class CircuitBreakerConfig:
-    """Configuration for the circuit breaker.
+    """Circuit breaker tuning.
 
-    Attributes:
-        enabled: Whether the circuit breaker is active. When False,
-            is_available() always returns True.
-        failure_threshold: Number of consecutive failures before the
-            circuit transitions from CLOSED to OPEN. Must be >= 1.
-        cooldown_seconds: Time in seconds the circuit stays OPEN before
-            transitioning to HALF_OPEN. Must be > 0.
+    ``enabled=False`` makes :meth:`CircuitBreakerStore.is_available` always return
+    True. Values are validated in ``__post_init__``.
     """
 
     enabled: bool = True
@@ -53,8 +42,6 @@ class CircuitBreakerConfig:
 
 @dataclass
 class _Circuit:
-    """Internal state for a single provider's circuit breaker."""
-
     state: CircuitState = CircuitState.CLOSED
     failure_count: int = 0
     last_failure_time: float = 0.0
@@ -63,14 +50,11 @@ class _Circuit:
 
 
 class CircuitBreakerStore:
-    """Shared store for circuit breaker states across requests.
+    """Shared circuit state across requests, one circuit per provider mapping key.
 
-    Designed as an application-level singleton, installed on the app's
-    process-lifetime services (:mod:`llm_proxy.services`).
-    Each provider is keyed by its unique mapping key (provider:model:index).
-
-    Thread-safety: asyncio is cooperative single-threaded; this store
-    does not need explicit locking for typical FastAPI use.
+    An application-level singleton installed on the process-lifetime services
+    (:mod:`llm_proxy.services`). No locking: asyncio is cooperative and
+    single-threaded.
     """
 
     def __init__(self, config: CircuitBreakerConfig | None = None):
@@ -82,11 +66,6 @@ class CircuitBreakerStore:
         return self._config
 
     def update_config(self, config: CircuitBreakerConfig) -> None:
-        """Update the circuit breaker configuration at runtime.
-
-        Args:
-            config: New configuration to apply.
-        """
         self._config = config
         logger.info(
             f"Circuit breaker config updated: enabled={config.enabled}, "
@@ -94,14 +73,10 @@ class CircuitBreakerStore:
             f"cooldown_seconds={config.cooldown_seconds}"
         )
 
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
-
     def is_available(self, provider_key: str) -> bool:
-        """Check whether *provider_key* can receive a request.
+        """Whether *provider_key* can receive a request.
 
-        May transition OPEN → HALF_OPEN when the cooldown has elapsed.
+        May transition OPEN -> HALF_OPEN when the cooldown has elapsed.
         """
         if not self._config.enabled:
             return True
@@ -123,7 +98,6 @@ class CircuitBreakerStore:
                     f"Circuit breaker for '{provider_key}' transitioning "
                     f"OPEN → HALF_OPEN after {elapsed:.1f}s cooldown"
                 )
-                # Fall through to HALF_OPEN handling below
             else:
                 return False
 
@@ -132,9 +106,8 @@ class CircuitBreakerStore:
             if circuit.half_open_request_allowed:
                 circuit.half_open_request_allowed = False
                 return True
-            # Probe already in-flight; if it has been running longer than
-            # cooldown_seconds, assume it was lost (e.g. client disconnect)
-            # and allow another probe.
+            # A probe already in flight is presumed lost after ``cooldown_seconds``
+            # (e.g. a client disconnect), so a fresh probe is allowed.
             elapsed = time.time() - circuit.last_state_change
             if elapsed >= self._config.cooldown_seconds:
                 circuit.half_open_request_allowed = True
@@ -171,7 +144,6 @@ class CircuitBreakerStore:
                     f"{circuit.failure_count} consecutive failures"
                 )
         elif circuit.state == CircuitState.HALF_OPEN:
-            # Probe request failed → immediately reopen
             circuit.state = CircuitState.OPEN
             circuit.last_state_change = now
             circuit.failure_count = self._config.failure_threshold
@@ -195,11 +167,6 @@ class CircuitBreakerStore:
         circuit.half_open_request_allowed = True
 
     def reset(self, provider_key: str | None = None) -> None:
-        """Reset circuit breaker state.
-
-        Args:
-            provider_key: Specific provider to reset, or ``None`` to reset all.
-        """
         if provider_key is None:
             count = len(self._circuits)
             self._circuits.clear()
@@ -210,13 +177,8 @@ class CircuitBreakerStore:
             if removed:
                 logger.info(f"Circuit breaker reset for '{provider_key}'")
 
-    # ------------------------------------------------------------------
-    # Observability helpers
-    # ------------------------------------------------------------------
-
     @property
     def circuit_count(self) -> int:
-        """Return the number of tracked circuits."""
         return len(self._circuits)
 
     def get_state(self, provider_key: str) -> dict | None:

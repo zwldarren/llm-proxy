@@ -1,24 +1,10 @@
-"""Streaming response lifecycle classes.
+"""Streaming response lifecycle for chat completions and generic streams.
 
-Extracted from ``core/processing/streaming_processor.py`` (issue LLMP-3):
-the streaming response lifecycle was a ~265-line closure with 20
-default-parameter captures, so heartbeat gating, disconnect marking,
-native passthrough, web-search continuation, finalize and persistence
-could only be tested by driving the full SSE harness. The closures are
-now classes whose captured variables are named constructor fields and
-whose concerns are methods:
-
-- :class:`StreamLifecycle` — the chat-completions lifecycle (first-chunk
-  replay, heartbeat-gated pump, native passthrough, web-search
-  continuation, finalize + reasoning cache, persistence, error framing,
-  teardown).
-- :class:`GenericStreamLifecycle` — the same lifecycle skeleton for the
-  generic streams (image, speech, transcription): raw provider chunks
-  pass through unchanged, with an optional per-chunk observer for
-  billing capture.
-
-Each instance drives exactly one response; :meth:`events` is the SSE
-async generator handed to the ``StreamingHandler``.
+``StreamLifecycle`` owns the chat-completions SSE response: first-chunk
+replay, heartbeat-gated provider pump, native passthrough shaping, web-search
+continuation, finalize/persistence, error framing, and teardown.
+``GenericStreamLifecycle`` is the same skeleton for image, speech, and
+transcription streams, passing raw provider chunks through unchanged.
 """
 
 import asyncio
@@ -60,9 +46,8 @@ from llm_proxy.streaming.sse_parse import contains_sse_event
 
 logger = get_logger(__name__)
 
-# SSE comment frame emitted (and ignored by every SSE parser per the WHATWG
-# spec) when the upstream stream falls silent, so fronting CDNs such as
-# Cloudflare keep the connection open while a model ponders its next token.
+# Emitted while the upstream is silent so fronting CDNs (e.g. Cloudflare) keep
+# the connection open while the model ponders.
 SSE_KEEPALIVE_COMMENT = ": keep-alive\n\n"
 
 # Default heartbeat interval, overridden by the UI-managed keepalive config.
@@ -94,8 +79,7 @@ async def close_stream_quietly(stream: Any) -> None:
 def _experience_counts_as_success(error: Exception | None) -> bool:
     """Whether a finished stream counts as a success for model-experience EWMA.
 
-    The hook measures provider health, and a client walking away mid-response
-    is not the model failing — so a recorded abandonment still counts as one.
+    A client walking away mid-response is not the model failing.
     """
     return error is None or isinstance(error, ClientDisconnectedError)
 
@@ -106,22 +90,11 @@ async def check_client_disconnect(
     interval: int = DEFAULT_DISCONNECT_CHECK_INTERVAL,
     watcher: ClientDisconnectWatcher | None = None,
 ) -> bool:
-    """Poll the client connection every *interval* chunks (always on the first).
+    """Poll the client connection every *interval* chunks (and on the first).
 
-    Reports the disconnect only; stopping the provider is the caller's job
-    (``StreamLifecycle._poll_disconnect`` signals the cancel token once the
-    abandonment verdict is on record). Signalling here would corrupt that
-    verdict: the provider loops react to the token by breaking out of their
-    read loop, which reaches the pump as a natural end-of-stream.
-
-    When *watcher* is supplied the check is a synchronous flag read on a
-    background receive task — see :class:`ClientDisconnectWatcher`. Without
-    it, this falls back to the legacy timed poll, which blocks the response
-    pump for ``_DISCONNECT_RECEIVE_WAIT_SECONDS`` on every healthy stream.
+    Reports the disconnect only; stopping the provider is the caller's job.
     """
-    # Always check the very first chunk: a client that vanished while the
-    # (potentially minutes-long) pre-response pipeline ran would otherwise
-    # serve an entire stream into the void before the interval check fires.
+    # Check the first chunk too: the pre-response pipeline can run for minutes.
     if req is None or (chunk_count % interval != 0 and chunk_count != 1):
         return False
     try:
@@ -142,14 +115,10 @@ async def check_client_disconnect(
 
 @dataclass
 class StreamPumpExhaustion:
-    """Whether the pump behind :func:`iterate_chunks_with_comments` is done.
+    """Liveness of the pump behind :func:`iterate_chunks_with_comments`.
 
-    The pump records its own exhaustion — the moment the upstream iterator has
-    pumped every chunk it holds — because state owned by the pump *task* (its
-    done flag) is already gone by the time a client close is processed: the
-    wrapper cancels the task while unwinding. Streams whose wire format carries
-    no recognizable terminal marker (binary payloads) need exactly this to tell
-    a clean client close from a mid-generation abandonment.
+    The pump records exhaustion itself because its task state is gone by the
+    time a client close is processed.
     """
 
     provider_done: bool = False
@@ -167,25 +136,14 @@ class StreamPumpExhaustion:
     async def settle(self) -> None:
         """Give a pump that is at its very end a bounded moment to record it.
 
-        A close verdict can land one task step before the pump records its own
-        exhaustion: the consumer takes the last chunk, and only then does the
-        pump's ``__anext__`` return ``StopAsyncIteration``. Waiting for that
-        step is what keeps a client that hung up on the last chunk from being
-        logged as an abandonment it never was. The task is awaited, never
-        cancelled or interrupted — teardown owns stopping it.
-
-        The wait is bounded on purpose: a provider that idles on its connection
-        for longer than the grace after its last chunk (trailing usage frame,
-        slow ``[DONE]``) reads as an abandonment, because the client is missing
-        frames and nothing here can tell that apart from a genuinely stalled
-        upstream.
+        A close can land one task step before exhaustion; waiting that step
+        keeps the last delivered chunk from being logged as an abandonment.
+        The wait is bounded so an idle provider still reads as abandoned.
         """
         task = self.task
         if self.provider_done or task is None or task.done():
             return
-        # ``asyncio.wait`` neither raises on timeout nor re-raises the awaited
-        # task's exception (it reports done/pending sets), and CancelledError
-        # is a BaseException that must propagate, so no guard is needed here.
+        # ``asyncio.wait`` reports done/pending and never re-raises the task's error.
         await asyncio.wait({task}, timeout=_PUMP_SETTLE_GRACE_SECONDS)
 
 
@@ -196,19 +154,11 @@ async def iterate_chunks_with_comments(
     comment: str | None,
     exhaustion: StreamPumpExhaustion | None = None,
 ):
-    """Iterate stream chunks, emitting an SSE comment during silent gaps.
+    """Iterate chunks, emitting an SSE comment frame during silent gaps.
 
-    A single pump task owns the upstream iterator and feeds a bounded queue,
-    so the per-chunk cost is a queue handoff rather than a fresh task plus
-    ``asyncio.wait`` per chunk. The upstream iterator itself is never
-    cancelled mid-stream: the pump is only cancelled here in the teardown
-    path (equivalent to the stream close the lifecycle performs anyway), and
-    heartbeat timeouts only interrupt the consumer's ``queue.get``, which is
-    cancellation-safe and loses no data. The bounded queue preserves
-    backpressure for slow clients.
-
-    ``exhaustion`` is optional: a caller that does not track liveness gets a
-    private copy, which keeps the pump and drain loops free of ``None`` checks.
+    One pump task owns the upstream iterator and feeds a bounded queue, so slow
+    clients still backpressure the provider. ``exhaustion`` may be shared with
+    the caller to read liveness at teardown.
     """
     if interval <= 0:
         interval = DEFAULT_HEARTBEAT_INTERVAL_SECONDS
@@ -222,8 +172,7 @@ async def iterate_chunks_with_comments(
             async for chunk in stream:
                 exhaustion.pending += 1
                 await queue.put(("chunk", chunk))
-            # Recorded BEFORE the end marker: the pump task's own state is not
-            # observable after a teardown cancel, but this latch is.
+            # Recorded before the end marker: the latch survives a teardown cancel.
             exhaustion.provider_done = True
             await queue.put(("end", None))
         except Exception as e:
@@ -237,14 +186,11 @@ async def iterate_chunks_with_comments(
                 kind, payload = await asyncio.wait_for(queue.get(), timeout=interval)
             except TimeoutError:
                 if pump_task.done() and queue.empty():
-                    # The pump died without delivering end/error (only
-                    # possible via external cancellation): stop instead of
-                    # heartbeating forever. A done pump with a non-empty
-                    # queue is just a consumer lagging behind — drain on.
+                    # Dead pump without end/error (external cancel): stop
+                    # instead of heartbeating forever.
                     return
                 if comment is not None:
-                    # Comments bypass the chunk transformer: they are not
-                    # protocol data, just raw SSE comment frames.
+                    # Comments are raw SSE, not protocol data.
                     yield ("comment", comment)
                 continue
             if kind == "end":
@@ -255,11 +201,8 @@ async def iterate_chunks_with_comments(
             yield ("chunk", payload)
     finally:
         if not pump_task.done():
-            # The provider may be one event-loop turn from recording its
-            # exhaustion (StopAsyncIteration only lands once its own close
-            # reaches us), so give it that window before cancelling: a clean
-            # client close that raced the provider's EOF must not be misread as
-            # an abandonment (see StreamPumpExhaustion).
+            # Give a provider one event-loop turn to record exhaustion, so a
+            # clean close racing EOF is not logged as an abandonment.
             if not exhaustion.provider_done:
                 with suppress(Exception, asyncio.CancelledError):
                     await asyncio.wait_for(
@@ -272,19 +215,10 @@ async def iterate_chunks_with_comments(
 
 
 class StreamLifecycle:
-    """Lifecycle of a streaming chat-completion response.
+    """SSE lifecycle for a streaming chat-completion response.
 
-    Extracted from the ``stream_generator`` closure in
-    ``StreamingProcessor._create_streaming_response`` (issue LLMP-3):
-    every captured variable is a named constructor field, and every
-    branch of the old closure is a method — first-chunk replay
-    (:meth:`_replay_first_chunks`), heartbeat-gated provider pump
-    (:meth:`_pump_provider_stream`), native passthrough chunk shaping
-    (:meth:`_shape_native_chunk`), web-search continuation
-    (:meth:`_pump_web_search_continuation`), finalize + reasoning cache
-    (:meth:`_finalize_and_cache`), persistence (:meth:`_persist_response`),
-    error framing (:meth:`_handle_stream_error`), and best-effort teardown
-    (:meth:`_teardown`).
+    Every branch of the old ``stream_generator`` closure is a method here; one
+    instance drives exactly one response.
     """
 
     def __init__(
@@ -323,8 +257,8 @@ class StreamLifecycle:
         self.exit_stack = exit_stack
         self.req = req
         self.cancel_token = cancel_token
-        # Watches the ASGI receive channel on a background task so the chunk
-        # pump never blocks waiting for a disconnect that is not coming.
+        # Watches the ASGI receive channel on a background task, so the pump
+        # never blocks on a disconnect that is not coming.
         self.disconnect_watcher = ClientDisconnectWatcher(req) if req is not None else None
         self.native_streaming = native_streaming
         self.protocol_name = protocol_name
@@ -343,30 +277,20 @@ class StreamLifecycle:
 
         # Mutable lifecycle state (one instance drives exactly one response).
         self.stream_error: Exception | None = None
-        # The socket is gone: stop pumping and skip the client-facing work only
-        # a live client can use (the finalize frame).
+        # The socket is gone: stop pumping and skip client-facing work.
         self.client_gone = False
-        # The abandonment verdict: a close that actually cost the client output,
-        # recorded as a 499 (see _markable_abandonment). Distinct from
-        # ``client_gone`` on purpose — a client that hangs up holding the whole
-        # answer is gone but not abandoned, and its request keeps the
-        # non-client-facing work (finalize, reasoning cache, persistence).
+        # The abandonment verdict (a 499): a close that actually cost the client
+        # output, unlike a clean close after the full payload.
         self.client_disconnected = False
         self.chunk_count = 0
         self.first_chunk_time: datetime | None = None
-        # Set once every frame the protocol emits on success has been yielded:
-        # a client close from then on is a clean close, so it must not be
-        # recorded as a 499 (see _note_terminal_frame/_markable_abandonment).
+        # All success frames yielded: a close from here is clean, not a 499.
         self._terminal_frames_delivered = False
-        # Terminal stop/finish reason read before ``finalize()`` clears it
-        # (protocols flush and reset their pending reason there).
+        # Read before ``finalize()`` clears it (protocols reset their pending reason there).
         self._finish_reason: str | None = None
-        # Provider extras (stop_sequence, stop_details, container,
-        # diagnostics) read at the same moment, for the same reason.
+        # Provider extras (stop_sequence, stop_details, container, diagnostics).
         self._terminal_provider_info: dict[str, Any] | None = None
-        # The pump's liveness, read at teardown: a provider whose stream was
-        # fully pumped and drained when the close lands delivered its complete
-        # output (see _markable_abandonment).
+        # Read at teardown to tell a complete delivery from an abandonment.
         self._pump_exhaustion = StreamPumpExhaustion()
         self.state = ContinuationState(transformer=transformer, stream_request=stream_request)
 
@@ -376,10 +300,8 @@ class StreamLifecycle:
             if self.event_context is not None:
                 self.event_context.is_streaming = True
                 self.event_context.transformer = self.transformer
-                # Native passthrough frames bypass the transformer entirely.
-                # Protocols whose transformer rebuilds a body from those frames
-                # still get a reassembled log body; the rest keep the raw SSE
-                # rather than losing it.
+                # Native frames bypass the transformer; protocols that cannot
+                # reassemble a log body keep raw SSE instead.
                 if (
                     self.native_streaming
                     and self._native_raw_capture_needed()
@@ -403,52 +325,31 @@ class StreamLifecycle:
                 and not self._cancel_requested()
                 and not self.client_gone
             ):
-                # Spec: the terminal event MUST be the literal string
-                # [DONE]. The native Responses upstream ends its stream
-                # after response.completed without one; append it so the
-                # passthrough path terminates exactly like the
-                # transformer path.
+                # The native Responses upstream ends after response.completed
+                # without the spec-mandated literal ``[DONE]``.
                 yield "data: [DONE]\n\n"
 
             if not self.native_streaming and not self.client_disconnected:
-                # The finalize frame carries the protocol's terminal marker
-                # (``data: [DONE]``) — the frame plenty of SSE SDKs act on by
-                # dropping the TCP connection on the spot, whose racing FIN
-                # cancels this task while the proxy is still finalizing.
-                # Everything that frame depends on is already complete, so arm
-                # the verdict BEFORE yielding it: a cancellation from here on
-                # is a clean close and the request logs as a success.
+                # The finalize frame carries [DONE], which some SDKs act on by
+                # dropping the socket while persistence is still running. Arm
+                # the verdict before yielding: the work it depends on is done.
                 self._terminal_frames_delivered = True
                 async for frame in self._finalize_and_cache():
-                    # The gate above is the verdict; this one is socket
-                    # liveness. A client that hung up holding a complete
-                    # response gets no more bytes, but finalizing (finish
-                    # reason, reasoning cache) is not client-facing work and
-                    # still has to happen for a request logged as a success.
+                    # A client that hung up holding the full response gets no
+                    # more bytes, but finalizing still runs and logs a success.
                     if not self.client_gone:
                         yield frame
             elif self.native_streaming and not self.client_disconnected:
-                # Native tiers skip _finalize_and_cache, but the transformer
-                # still accumulated the forwarded frames for the request log;
-                # cache the real reasoning from them too — same rule, a
-                # complete delivery caches even when the client already left.
+                # Native tiers skip ``_finalize_and_cache`` but still cache the
+                # reasoning accumulated from the forwarded frames.
                 self._cache_native_reasoning()
 
-            # Persist store=true streamed responses so follow-up
-            # previous_response_id continuations and GET /v1/responses/{id}
-            # work, matching the non-streaming path. The persistence rules
-            # are protocol knowledge owned by the transformer; protocols
-            # without response storage no-op. Skipped when the client
-            # disconnected mid-stream (the snapshot would be partial) and
-            # best-effort otherwise.
+            # Persist store=true responses for previous_response_id and
+            # GET /v1/responses/{id}. Skipped on abandonment (partial snapshot).
             await self._persist_response()
         except asyncio.CancelledError, GeneratorExit:
-            # The response task was cancelled, or the response was closed
-            # before it ended. Record a client abandonment (499) only when the
-            # client could actually have lost output: a teardown that lands
-            # after the terminal frame is the SDK that dropped the socket on
-            # [DONE] while the proxy was still persisting — a successful
-            # request, logged as one (see _markable_abandonment).
+            # A close after the full payload is a success, even if the SDK
+            # dropped the socket on [DONE] while persistence was still running.
             if self._markable_abandonment():
                 self._mark_disconnected()
             raise
@@ -464,10 +365,8 @@ class StreamLifecycle:
     def _is_terminal_frame(frame: str) -> bool:
         """Whether an SSE frame is a protocol terminal, not model text.
 
-        A plain substring search over the whole frame lets a model-author's
-        content delta containing ``data: [DONE]`` (or ``message_stop``) fake a
-        clean completion and suppress the 499/abandonment accounting. Match
-        SSE field lines and the parsed event type instead.
+        Matching whole-frame substrings would let model-authored text fake a
+        completion and suppress the abandonment accounting.
         """
         for raw_line in frame.splitlines():
             line = raw_line.strip()
@@ -491,9 +390,8 @@ class StreamLifecycle:
                 "response.completed",
                 "response.done",
                 "message_stop",
-                # A truncated or failed turn still arrives complete as a frame:
-                # the client holds the whole answer (or the whole error), so a
-                # socket dropped after it is a clean close, not an abandonment.
+                # A truncated or failed turn still arrives as a complete frame:
+                # the client holds the whole answer (or error), so it is clean.
                 "response.incomplete",
                 "response.failed",
             ):
@@ -501,12 +399,10 @@ class StreamLifecycle:
         return False
 
     def _note_terminal_frame(self, frame: Any) -> None:
-        """Arm the delivered verdict when the frame about to yield is terminal.
+        """Arm the delivered verdict before a terminal frame is yielded.
 
-        The arm happens BEFORE the frame is yielded: with the terminal frame in
-        the response pipe the client holds the whole response, so a socket it
-        drops afterwards (the SDK acting on [DONE]/message_stop, whose FIN
-        cancels this task) is a clean close, not a 499 abandonment.
+        Once the client holds the full response, a socket it drops afterwards
+        (the SDK acting on [DONE]/message_stop) is a clean close, not a 499.
         """
         if self._terminal_frames_delivered or self.client_gone:
             return
@@ -514,13 +410,10 @@ class StreamLifecycle:
             self._terminal_frames_delivered = True
 
     def _markable_abandonment(self) -> bool:
-        """Whether a premature close/cancellation is a real abandonment.
+        """Whether a premature close is a real abandonment.
 
-        False once every frame the protocol emits on success has been handed to
-        the streaming response, and false once the provider pump ran dry with
-        everything it queued delivered: either way the client has the full
-        response and the teardown cancellation its own close caused must not
-        be blamed on it as a 499.
+        False once every success frame was delivered, or once the pump ran dry
+        with everything it queued delivered: the client has the full response.
         """
         if self._terminal_frames_delivered:
             return False
@@ -539,11 +432,9 @@ class StreamLifecycle:
     def _stop_provider(self) -> None:
         """Tell the provider-side stream loops to stop pushing data.
 
-        Signalled only once the abandonment verdict is on record: those loops
-        react to the token by breaking out of their read loop, which reaches
-        the pump as a natural end-of-stream and would forge exactly the
-        exhaustion :meth:`_markable_abandonment` reads. A clean close needs no
-        signal at all — the pump is dry, and teardown closes the stream.
+        Only safe after the abandonment verdict is on record: the loops react
+        by breaking out of their read loop, which reaches the pump as a natural
+        end-of-stream and would forge the exhaustion the verdict reads.
         """
         if self.cancel_token is not None:
             self.cancel_token.set()
@@ -553,8 +444,7 @@ class StreamLifecycle:
     async def _replay_first_chunks(self) -> AsyncIterator[str]:
         for chunk in self.first_chunks:
             if self.native_streaming:
-                # Peeked native blocks must get the same bookkeeping as
-                # pumped ones (model-alias rewrite, usage capture).
+                # Peeked native blocks need the same bookkeeping as pumped ones.
                 chunk = self._shape_native_chunk(chunk)
                 if chunk is None:
                     continue
@@ -588,8 +478,7 @@ class StreamLifecycle:
             if self.native_streaming:
                 chunk = self._shape_native_chunk(chunk)
                 if chunk is None:
-                    # Bookkeeping-only frame (e.g. a usage frame the client
-                    # did not ask for): captured, not emitted.
+                    # Bookkeeping-only frame (e.g. usage the client did not ask for).
                     continue
                 self._note_terminal_frame(chunk)
                 await self.tracing_registry.on_stream_chunk(
@@ -612,36 +501,27 @@ class StreamLifecycle:
                 if await self._poll_disconnect():
                     return
 
-        # Only reached when the provider stream ran to its natural end: every
-        # early exit above returned, so no frames were lost. Providers whose
-        # terminal event is free-form may never match the marker check in
-        # _note_terminal_frame, but with the pump drained the client has
-        # everything either way. Transformed protocols still owe the finalize()
-        # frame after this pump — that call site arms the verdict itself — and
-        # a web-search continuation round to come manages the verdict on its
-        # own.
+        # Reached only on natural exhaustion. Transformed protocols still owe
+        # the finalize() frame, whose call site arms the verdict itself.
         if self.native_streaming and not self.should_intercept_web_search:
             self._terminal_frames_delivered = True
 
     def _shape_native_chunk(self, chunk: Any) -> Any:
         """Rewrite a native passthrough chunk per protocol before emitting.
 
-        Returns the frame to emit, or None to swallow it (bookkeeping-only
-        frames).
+        Returns the frame to emit, or ``None`` for bookkeeping-only frames.
         """
         handler = self.native_passthrough_handler
         if isinstance(chunk, str) and contains_sse_event(chunk, "message_start"):
-            # Mask the upstream's internal model name with the
-            # client-requested alias (see InternalRequest.echo_model).
+            # Mask the upstream's internal model name with the client's alias.
             chunk = handler.inject_model_into_anthropic_message_start(
                 chunk, self.stream_request.echo_model
             )
-        # Feed the request-log accumulator for every native tier; each
-        # transformer decides what it can rebuild from the frames (see
-        # ``native_frame_accumulation``).
+        # Feed the request-log accumulator; each transformer decides what it can
+        # rebuild from native frames.
         self._accumulate_native_chunk(chunk)
-        # Native tiers skip the transformer, so the terminal reason is read off
-        # the wire frame itself, before the protocol branches below.
+        # Native tiers skip the transformer, so read the terminal reason off
+        # the wire frame before the protocol branches below.
         if self.event_context is not None:
             record_native_frame_finish_reason(self.event_context, self.protocol_name, chunk)
         if self.protocol_name == "anthropic":
@@ -651,9 +531,7 @@ class StreamLifecycle:
                 chunk, self.stream_request, self.event_context, self.current_adapter
             )
         elif self.protocol_name == "openresponses":
-            # The snapshot's model is rewritten to the client-requested
-            # alias (see InternalRequest.echo_model) so the native stream
-            # echoes the same name as the transformer path.
+            # Rewrite the snapshot's model to the client-requested alias.
             rewritten = handler.maybe_capture_native_openresponses(
                 chunk,
                 self.transformer,
@@ -667,14 +545,10 @@ class StreamLifecycle:
     def _accumulate_native_chunk(self, chunk: Any) -> None:
         """Feed a native frame to the transformer's accumulator.
 
-        Runs for the request log (only when full-body capture is on and raw SSE
-        capture is off — reassembly would be wasted work otherwise) and always
-        for the reasoning cache on delta protocols, whose accumulation is the
-        only reasoning source at stream end (``_cache_native_reasoning``). The
-        cache must not depend on the log-sampling decision, or a lower
-        ``sampling_rate`` silently stops teaching it. Snapshot protocols
-        (``openresponses``) write the cache from their terminal snapshot, so
-        their accumulation stays gated on logging.
+        Runs for the request log when full-body capture is on, and always for
+        the reasoning cache on delta protocols (whose accumulation is the only
+        reasoning source at stream end). Snapshot protocols write the cache
+        from their terminal snapshot, so their accumulation stays log-gated.
         """
         context = self.event_context
         if context is None:
@@ -690,31 +564,17 @@ class StreamLifecycle:
         accumulate_native_frame(self.transformer, chunk)
 
     def _native_raw_capture_needed(self) -> bool:
-        """Whether a native stream has to buffer its raw SSE for the log.
-
-        Only when the protocol's transformer cannot rebuild a body from the
-        native frames; otherwise the reassembled body is stored and per-chunk
-        buffering is skipped entirely.
+        """Whether a native stream must buffer raw SSE because its transformer
+        cannot rebuild a body from native frames.
         """
         return not can_accumulate_native_frames(self.transformer)
 
     async def _poll_disconnect(self) -> bool:
         """Check for client disconnect; on a real abandonment, record it.
 
-        Screened by the same verdict teardown uses (see
-        :meth:`_markable_abandonment`), not by the terminal frame alone: once
-        every frame the provider sent has been handed to the response, a FIN is
-        a clean close — the pump stops pumping without labelling a complete
-        request a 499. The poll fires on the first chunk and every
-        ``DEFAULT_DISCONNECT_CHECK_INTERVAL`` chunks, so a client that hangs up
-        after the last chunk lands exactly here, one task step before the pump
-        records its exhaustion: :meth:`StreamPumpExhaustion.settle` closes that
-        race before the verdict is taken.
-
-        The provider is stopped only *after* that verdict: the cancel token
-        makes a provider read loop break cleanly, which the pump records as a
-        natural end-of-stream — the very state the verdict reads. Signalling
-        first would let a mid-generation abandonment pass as an exhausted pump.
+        Uses the teardown verdict, and settles the pump race first, so a client
+        that hangs up after the last chunk is a clean close. The provider is
+        stopped only after the verdict is on record.
         """
         disconnected = await check_client_disconnect(
             self.req, self.chunk_count, watcher=self.disconnect_watcher
@@ -731,9 +591,8 @@ class StreamLifecycle:
     async def _pump_web_search_continuation(self) -> AsyncIterator[str]:
         if not self.should_intercept_web_search or self.client_gone:
             return
-        # A continuation round generates MORE provider tokens: a client close
-        # from here on is a real abandonment again, until the round's own
-        # frames are all out.
+        # A continuation round generates more tokens: a close from here is a
+        # real abandonment until the round's frames are all out.
         self._terminal_frames_delivered = False
         self._pump_exhaustion = StreamPumpExhaustion()
         async for kind, payload in iterate_chunks_with_comments(
@@ -752,16 +611,14 @@ class StreamLifecycle:
             exhaustion=self._pump_exhaustion,
         ):
             if kind == "comment":
-                # Same gating as the main loop: comments stop
-                # flowing once the client is gone.
+                # Same gating as the main loop: comments stop once the client is gone.
                 if not self.client_gone and not self._cancel_requested():
                     yield payload
                 continue
             if self._cancel_requested():
                 return
             yield payload
-        # The continuation round finished pumping: its frames are all out, the
-        # client has the full response again.
+        # The continuation round finished: its frames are all out.
         self._terminal_frames_delivered = True
 
     async def _finalize_and_cache(self) -> AsyncIterator[str]:
@@ -769,13 +626,10 @@ class StreamLifecycle:
         if state.depth > 0 and self.transformer is not state.transformer:
             merge_continuation_usage(self.transformer, state.transformer)
 
-        # Read before finalize(): protocols flush and clear their pending stop
-        # reason there, and the reassembled log body needs the real reason
-        # (``length``, ``max_tokens``) rather than the formatter's default.
+        # Read before finalize(): protocols clear their pending stop reason there.
         self._finish_reason = terminal_finish_reason(state.transformer)
         self._terminal_provider_info = terminal_provider_info(state.transformer)
-        # The converted tier's reason is already in the client's vocabulary;
-        # record it so a truncated turn is readable from the row alone.
+        # The converted tier's reason is already in the client's vocabulary.
         if self.event_context is not None:
             self.event_context.record_finish_reason(self._finish_reason)
         final_chunk = state.transformer.finalize()
@@ -785,23 +639,16 @@ class StreamLifecycle:
             )
             yield final_chunk
 
-        # The accumulated output is complete after finalize(). Cache real
-        # reasoning paired with its tool calls so subsequent turns can
-        # restore it (DeepSeek-style echo) even when the client strips
-        # reasoning or another provider served an intermediate turn.
-        # Web-search continuations keep the final output split across two
-        # transformers, so cache both.
+        # Cache real reasoning paired with its tool calls so a later turn can
+        # restore it even when the client strips reasoning. Continuations split
+        # the output across two transformers, so cache both.
         self._cache_accumulated_reasoning(state.transformer, self.transformer)
 
     def _cache_native_reasoning(self) -> None:
         """Cache reasoning accumulated from native-passthrough frames.
 
-        Native tiers skip ``_finalize_and_cache``, so streamed reasoning would
-        never reach the reasoning cache; but the transformer still accumulates
-        the forwarded frames for the request log. Finalize that accumulation
-        (idempotent) and cache the real reasoning paired with its tool calls, so
-        a later turn can restore it when the client strips reasoning or another
-        provider served the intermediate turn.
+        Native tiers skip ``_finalize_and_cache``, so the reasoning cache is
+        fed from the frames accumulated for the request log.
         """
         transformers = [self.state.transformer, self.transformer]
         flush_pending_accumulation(transformers)
@@ -810,9 +657,8 @@ class StreamLifecycle:
     def _cache_accumulated_reasoning(self, *transformers: Any) -> None:
         """Cache reasoning from each transformer's accumulated output.
 
-        The final output can be split across two transformers (web-search
-        continuations), and the same transformer may be passed more than once;
-        cache each one exactly once. Never fatal.
+        The output can be split across two transformers, and the same
+        transformer may be passed twice; cache each exactly once. Never fatal.
         """
         seen: set[int] = set()
         for target in transformers:
@@ -825,10 +671,9 @@ class StreamLifecycle:
             )
 
     async def _persist_response(self) -> None:
-        # Gated on the abandonment verdict, not on socket liveness: a response
-        # the client received in full is persisted even when it hung up on the
-        # last frame, so a stored response stays reachable by a follow-up
-        # ``previous_response_id`` continuation.
+        # Gated on the abandonment verdict, not socket liveness: a fully
+        # received response is persisted even if the client hung up on the last
+        # frame, so previous_response_id continuations remain reachable.
         if (
             self.response_store is not None
             and not self.client_disconnected
@@ -848,10 +693,7 @@ class StreamLifecycle:
         if self.event_context is not None:
             self.event_context.error_message = str(e)
         await self.tracing_registry.on_error(self.state.stream_request, e, self.event_context)
-        # Error wire shaping is protocol knowledge owned by each
-        # protocol-side transformer (OpenResponses: response.failed +
-        # [DONE]; Anthropic: named ``event: error``; default: generic
-        # chat-completions error frame + [DONE]).
+        # Error wire shaping is owned by each protocol-side transformer.
         for frame in self.transformer.error_frames(e):
             yield frame
         if self.should_intercept_web_search:
@@ -870,12 +712,8 @@ class StreamLifecycle:
     def _assemble_logged_response_body(self) -> None:
         """Reassemble the streamed response for the request log.
 
-        Stored in place of the raw SSE text unless the operator opted into raw
-        capture (``logging.log_raw_stream``), the client forced it with
-        ``x-log-full``, or the request took a native-passthrough tier whose
-        transformer cannot rebuild the body from native frames. Best-effort:
-        when reassembly fails the audit handler stores a marker rather than
-        dropping the log row.
+        Skipped when raw capture is on, or when the native tier cannot rebuild
+        the body. Best-effort: a marker is stored if reassembly fails.
         """
         context = self.event_context
         if context is None or not context.should_capture_full_body:
@@ -884,18 +722,12 @@ class StreamLifecycle:
             # Per-chunk capture already holds the raw SSE text.
             return
         transformers = [self.transformer, self.state.transformer]
-        # Content buffered by a stream that ended before its terminal event
-        # (client abort, upstream cut) has to be flushed on every tier: the
-        # converted path skips ``_finalize_and_cache`` — and with it
-        # ``finalize()`` — on exactly those paths. No-op once ``finalize()``
-        # ran (it clears the buffers) and where a transformer buffers nothing.
+        # A stream cut before its terminal event (client abort, upstream cut)
+        # must flush its buffered content; finalize() clears the buffers.
         flush_pending_accumulation(transformers)
         if self.native_streaming:
             # A protocol that carries the whole response on its terminal event
-            # needs no reassembly at all. A native tier whose transformer cannot
-            # rebuild the body from frames buffered the raw SSE instead, which
-            # ``events`` recorded by arming ``should_capture_raw_stream`` (and
-            # this method returned on above).
+            # needs no reassembly; the raw-capture case returned above.
             snapshot = first_native_log_body(transformers)
             if snapshot is not None:
                 context.assembled_response_body = snapshot
@@ -931,9 +763,7 @@ class StreamLifecycle:
                 finalize_event_cost(self.event_context, self.config_manager),
                 "Failed to finalize event cost",
             )
-        # Fire the post-request hook (model-experience observation) once
-        # the stream has actually finished; the early return in process()
-        # never reaches the hook call that covers setup failures.
+        # Fire the post-request hook only after the stream finished.
         if self.event_context is not None and self.on_request_completed is not None:
             await safe_cleanup(
                 self.on_request_completed(
@@ -941,9 +771,7 @@ class StreamLifecycle:
                 ),
                 "Failed to call on_request_completed",
             )
-        # Reassemble the streamed body for the request log. No-op when raw
-        # capture is enabled or the body was sampled out; runs after cost
-        # finalization so token usage is already on the context.
+        # Reassemble the body after cost finalization, so usage is on the context.
         self._assemble_logged_response_body()
         await safe_cleanup(
             self.tracing_registry.on_stream_end(
@@ -958,17 +786,9 @@ class StreamLifecycle:
 class GenericStreamLifecycle:
     """Lifecycle for the generic streams: image, speech, transcription.
 
-    Reuses the same lifecycle skeleton as :class:`StreamLifecycle` (issue
-    LLMP-3) — tracing start/chunk/end, best-effort teardown, and the
-    post-request hook — but pumps raw provider chunks unchanged: generic
-    streams have no transformer (they may carry binary audio payloads) and
-    emit no heartbeat comment, so the shared queue pump is a pass-through with
-    an optional per-chunk observer used for billing capture.
-
-    Logging is raw where a protocol handler asked for it: with
-    ``trace_chunks`` the lifecycle arms ``should_capture_raw_stream`` (nothing
-    here can reassemble a body), so the frames the client received are what the
-    request log stores.
+    Reuses the ``StreamLifecycle`` skeleton (tracing, teardown, post-request
+    hook) but passes raw provider chunks through: generic streams have no
+    transformer and may carry binary payloads.
     """
 
     def __init__(
@@ -995,23 +815,16 @@ class GenericStreamLifecycle:
         self.chunk_observer = chunk_observer
         # Capture the stream error so it can be forwarded to on_stream_end.
         self.stream_error: Exception | None = None
-        # The provider payload was fully handed to the client once the pump
-        # delivered its last chunk: from that point a client close is a clean
-        # close, not an abandonment — the same verdict StreamLifecycle reaches
-        # from its terminal frames (see _record_abandonment).
+        # The last payload was handed over: a close from here is clean.
         self._response_fully_delivered = False
-        # The pump's liveness, read at teardown; one stream per instance.
+        # Read at teardown; one stream per instance.
         self._pump_exhaustion = StreamPumpExhaustion()
 
     def _record_abandonment(self) -> None:
         """Record a client abandonment (499) when the payload was cut short.
 
-        The exhaustion state is read at cancellation/teardown time, after the
-        close itself already went through the event loop: a provider whose
-        stream was fully pumped and drained (every chunk it queued was handed
-        to the response) delivered its complete output — the close is clean.
-        Only a still-open or under-drained pump means the generation was
-        actually cut short and becomes a ClientDisconnectedError.
+        A fully pumped and drained stream delivered its complete output; only a
+        still-open or under-drained pump becomes a ClientDisconnectedError.
         """
         if self._response_fully_delivered or self._pump_exhaustion.exhausted:
             return
@@ -1022,11 +835,7 @@ class GenericStreamLifecycle:
     async def events(self) -> AsyncIterator[Any]:
         if self.event_context is not None and self.trace_chunks:
             # Generic streams have no transformer and no reassembly step, so the
-            # SSE frames are the only body the request log can store: raw
-            # capture is what makes them reach it, exactly as a native tier
-            # whose transformer cannot rebuild the body arms it. ``trace_chunks``
-            # is set by the protocol handler that asked for per-chunk capture;
-            # the sampling decision has already gated it on full-body capture.
+            # raw SSE frames are the only body the request log can store.
             self.event_context.should_capture_raw_stream = (
                 self.event_context.should_capture_full_body
             )
@@ -1034,9 +843,7 @@ class GenericStreamLifecycle:
         try:
             async for kind, payload in iterate_chunks_with_comments(
                 self.stream,
-                # Generic streams emit no heartbeat comment (binary payloads):
-                # this interval only paces the queue read, and the pump exists
-                # to report the stream's liveness (see _record_abandonment).
+                # No heartbeat comment: this interval only paces the queue read.
                 interval=DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
                 comment=None,
                 exhaustion=self._pump_exhaustion,
@@ -1051,15 +858,10 @@ class GenericStreamLifecycle:
                     with suppress(Exception):
                         self.chunk_observer(payload)
                 yield payload
-            # The provider stream was fully pumped and every frame it sent was
-            # handed to the response: the client has the complete output.
+            # Fully pumped and drained: the client has the complete output.
             self._response_fully_delivered = True
         except asyncio.CancelledError, GeneratorExit:
-            # The response task was cancelled, or the response was closed
-            # before it ended. A generation the client actually lost is recorded
-            # so the log shows a 499 instead of a phantom success; a close that
-            # lands after the full payload was handed over stays a clean
-            # success.
+            # A close after the full payload stays a clean success.
             self._record_abandonment()
             raise
         except Exception as e:
@@ -1074,8 +876,7 @@ class GenericStreamLifecycle:
                     await asyncio.shield(quiet_aclose(self.stream))
                 if self.event_context is not None:
                     await finalize_event_cost(self.event_context, self.config_manager)
-                # Post-request hook (model-experience observation) for
-                # generic streams; see StreamLifecycle._teardown.
+                # Post-request hook (model-experience observation).
                 if self.event_context is not None and self.on_request_completed is not None:
                     await self.on_request_completed(
                         self.event_context, _experience_counts_as_success(self.stream_error)

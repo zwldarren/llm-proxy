@@ -1,8 +1,4 @@
-"""Request/response logging service.
-
-This module provides database-backed storage for request logs and a small
-service layer used by middleware and API routes.
-"""
+"""Database-backed request-log and usage storage, with background batch writers."""
 
 import asyncio
 import threading
@@ -35,15 +31,11 @@ logger = get_logger(__name__)
 
 
 class _BackgroundBatchWriter[T](ABC):
-    """Base class for background batch writers with dynamic batch sizing.
+    """Base class for the background batch writers.
 
-    Provides common functionality for:
-    - Queue management with configurable size
-    - Dynamic batch sizing based on queue depth
-    - Writer loop with timeout-based batching
-    - Start/stop lifecycle management
-    - Exponential backoff on failures
-    - Circuit breaker pattern for degraded mode
+    Owns the queue, dynamic batch sizing from queue depth, timeout-based batching,
+    start/stop lifecycle, exponential backoff on failures and the circuit breaker for
+    degraded mode.
     """
 
     MIN_BATCH_SIZE = 100
@@ -63,14 +55,10 @@ class _BackgroundBatchWriter[T](ABC):
     # records (notably audit logs) are not lost when the process exits.
     SHUTDOWN_DRAIN_TIMEOUT_S: float = 5.0
 
-    # Subclasses provide their concrete batch settings via _get_batch_settings().
-
     @abstractmethod
     def _get_batch_settings(
         self, settings: Settings
-    ) -> LogBatchWriterSettings | UsageBatchWriterSettings:
-        """Return the appropriate batch settings for this writer."""
-        ...
+    ) -> LogBatchWriterSettings | UsageBatchWriterSettings: ...
 
     def __init__(self) -> None:
         self._logger = get_logger(__name__)
@@ -117,9 +105,8 @@ class _BackgroundBatchWriter[T](ABC):
             self._cleanup_task.cancel()
             with suppress(Exception, asyncio.CancelledError):
                 await self._cleanup_task
-        # Let the writer finish its current iteration and drain any items still
-        # queued, bounded so a stuck write cannot hang shutdown. The writer loop
-        # exits once _stop_event is set, then runs _drain_remaining().
+        # Let the writer finish its iteration and drain what is queued, bounded so a
+        # stuck write cannot hang shutdown; it runs _drain_remaining() on exit.
         if self._writer_task is not None:
             try:
                 await asyncio.wait_for(self._writer_task, timeout=self.SHUTDOWN_DRAIN_TIMEOUT_S)
@@ -135,23 +122,19 @@ class _BackgroundBatchWriter[T](ABC):
     def request_retention_sweep(self) -> None:
         """Ask the cleanup loop to sweep now instead of at its next tick.
 
-        Called from the config reload listener when the operator shortens a
-        retention window: the loops re-read the window on every sweep, but
-        their next tick is up to a day away, so a shortened window would
-        otherwise look like it did nothing. The flag is sticky, so a request
-        made while a sweep is running (or before ``start``) is honored on the
-        next iteration.
+        Called from the config reload listener when the operator shortens a retention
+        window: the loops re-read the window on every sweep, but their next tick is up
+        to a day away. The flag is sticky, so a request made during a sweep or before
+        ``start`` is honored on the next iteration.
         """
         self._sweep_event.set()
 
     async def _wait_for_next_sweep(self, interval: float) -> bool:
         """Wait for the sweep interval, an explicit sweep request, or stop.
 
-        Returns ``False`` when the writer is stopping (the caller's loop must
-        end), ``True`` when the next sweep should run now. Both events are
-        awaited together: ``stop`` cancels the cleanup task anyway, but a
-        stop that arrives between ticks must not make the loop wait out a
-        whole (up to 24-hour) interval first.
+        Returns ``False`` when the writer is stopping, ``True`` when the next sweep
+        should run now. Both events are awaited together: a stop arriving between ticks
+        must not make the loop wait out a whole (up to 24-hour) interval first.
         """
         if self._stop_event.is_set():
             return False
@@ -274,9 +257,9 @@ class _BackgroundBatchWriter[T](ABC):
     async def _drain_remaining(self) -> None:
         """Flush queued items remaining after the writer loop exits (shutdown).
 
-        Each drain batch is written in its own transaction so one failure does
-        not lose the whole queue. Failures are logged but not re-enqueued — the
-        process is shutting down and re-enqueueing could hang.
+        Each drain batch is written in its own transaction so one failure does not lose
+        the whole queue. Failures are logged but not re-enqueued: the process is
+        shutting down and re-enqueueing could hang.
         """
         batch: list[T] = []
         while True:
@@ -351,10 +334,9 @@ class _BackgroundBatchWriter[T](ABC):
     async def _reclaim_free_space(self) -> None:
         """Reclaim pages freed by a retention sweep (no-op off SQLite).
 
-        A plain ``DELETE`` never returns space to the filesystem: the file keeps
-        its size and the freed pages only get reused by later writes. Called
-        only when a sweep actually deleted rows, and failures are non-fatal —
-        the space is reclaimed by a later sweep or a manual ``VACUUM``.
+        A plain ``DELETE`` never returns space to the filesystem: the file keeps its size
+        and the freed pages are only reused by later writes. Called only when a sweep
+        deleted rows; failures are non-fatal.
         """
         try:
             async with get_async_session_context() as session:
@@ -372,18 +354,17 @@ class _BackgroundLogWriter(_BackgroundBatchWriter["RequestLogCreate"]):
     def __init__(self, config: LoggingConfig, config_manager: Any = None) -> None:
         self._config = config
         self._config_manager = config_manager
-        # Guards ``_config_manager``: the startup thread adopts a manager on a
-        # writer born lazily from a request path, while the writer's own thread
-        # reads it on every batch (``_effective_config``).
+        # Guards ``_config_manager``: the startup thread adopts a manager on a writer
+        # born lazily from a request path while the writer's own thread reads it on
+        # every batch (``_effective_config``).
         self._config_lock = threading.Lock()
         super().__init__()
 
     def adopt_config_manager(self, config_manager: Any) -> None:
         """Adopt the startup config manager when born without one.
 
-        Idempotent: never overwrites an already-resolved manager with ``None``,
-        and a no-op once a manager has been adopted. Synchronized with
-        :meth:`_effective_config` so the read is never seen half-applied.
+        Idempotent: never overwrites an already-resolved manager with ``None``.
+        Synchronized with :meth:`_effective_config` so the read is never half-applied.
         """
         with self._config_lock:
             if self._config_manager is None and config_manager is not None:
@@ -392,12 +373,10 @@ class _BackgroundLogWriter(_BackgroundBatchWriter["RequestLogCreate"]):
     def _effective_config(self) -> LoggingConfig:
         """Resolve the logging config for one write/sweep.
 
-        The startup ``config`` is only a fallback for callers without a config
-        manager (tests, lazy/embedded use). With a manager, the UI-managed
-        config is re-read on every batch from the manager's cache — refreshed
-        on each settings change — so the master body switch, body-size cap and
-        retention window apply without a restart. The writers used to hold the
-        startup snapshot forever, which silently froze all three.
+        The startup ``config`` is only a fallback for callers without a manager. With
+        one, the UI-managed config is re-read on every batch from the manager's cache,
+        so the master body switch, body-size cap and retention window apply without a
+        restart.
         """
         with self._config_lock:
             config_manager = self._config_manager
@@ -446,9 +425,8 @@ class _BackgroundLogWriter(_BackgroundBatchWriter["RequestLogCreate"]):
         await asyncio.sleep(1)
         while not self._stop_event.is_set():
             # One guard around the whole iteration, not just the delete: config
-            # resolution sits outside the per-type try, and an exception there
-            # used to end the task silently, freezing retention for the rest of
-            # the process lifetime.
+            # resolution sits outside the per-type try, and an exception there would
+            # end the task silently and freeze retention for the process lifetime.
             try:
                 await self._sweep_expired()
             except Exception as e:  # noqa: BLE001 - a failed sweep retries next tick
@@ -492,13 +470,11 @@ class _BackgroundLogWriter(_BackgroundBatchWriter["RequestLogCreate"]):
 class _BackgroundAuditLogWriter(_BackgroundLogWriter):
     """Dedicated background writer for AUDIT (hash-chain) logs.
 
-    AUDIT logs are compliance-critical and must not be crowded out of a shared
-    queue by high-volume ENDPOINT traffic, so they get their own queue and
-    writer task. Hash-chain writes are sequential (row lock on
-    ``audit_sequence``), so batches are kept small for faster visibility, and
-    each batch is its own transaction to isolate integrity failures from
-    ENDPOINT logs. Drops (queue full / circuit open) are logged at ERROR level
-    because losing an audit record is a compliance concern.
+    AUDIT logs are compliance-critical and must not be crowded out of a shared queue by
+    high-volume ENDPOINT traffic, so they get their own queue and writer task. Hash-chain
+    writes are sequential (row lock on ``audit_sequence``), so batches stay small and
+    each is its own transaction, isolating integrity failures from ENDPOINT logs. Drops
+    are logged at ERROR because losing an audit record is a compliance concern.
     """
 
     MIN_BATCH_SIZE = 1
@@ -540,15 +516,13 @@ _background_audit_writer: _BackgroundAuditLogWriter | None = None
 def start_background_log_writer(config: LoggingConfig, config_manager: Any = None) -> None:
     """Start the endpoint/audit log writers (idempotent).
 
-    ``config_manager`` is kept by the writers so each batch resolves the
-    current UI-managed :class:`LoggingConfig` (master body switch, body cap,
-    retention) instead of the startup snapshot. ``config`` is the fallback used
-    when no manager is available.
+    ``config_manager`` is kept by the writers so each batch resolves the current
+    UI-managed :class:`LoggingConfig` (master body switch, body cap, retention) instead
+    of the startup snapshot; ``config`` is the fallback when no manager is available.
 
     A writer created lazily from a request path (``RequestLogService`` passes no
-    manager) later adopts the manager from app startup, mirroring
-    :func:`start_background_usage_writer`; without that it would stay frozen on
-    the snapshot it was born with — the exact failure this parameter fixes.
+    manager) later adopts the startup manager, mirroring
+    :func:`start_background_usage_writer`.
     """
     global _background_writer, _background_audit_writer
     if _background_writer is None:
@@ -578,8 +552,8 @@ async def stop_background_log_writer() -> None:
 def request_log_retention_sweep() -> None:
     """Wake the log writer's retention sweep (used by the reload listener).
 
-    A no-op before the writers start (tests, embedded callers) and after they
-    stop, so a settings change outside the server lifespan stays harmless.
+    A no-op before the writers start and after they stop, so a settings change outside
+    the server lifespan stays harmless.
     """
     if _background_writer is not None:
         _background_writer.request_retention_sweep()
@@ -587,15 +561,12 @@ def request_log_retention_sweep() -> None:
 
 @dataclass(frozen=True)
 class RequestLogCreate:
-    """Input data for creating a request log entry."""
-
     request_id: str
     timestamp: float
     endpoint: str
     method: str
-    #: The trace id the tracing backends were handed for this request. It is
-    #: what joins a stored row to an exported trace, so it is a first-class
-    #: field of the row rather than a ``log_metadata`` entry.
+    #: The trace id the tracing backends were handed for this request. It joins a
+    #: stored row to an exported trace, so it is a field, not a ``log_metadata`` entry.
     trace_id: str | None = None
     status_code: int | None = None
     response_time_ms: int | None = None
@@ -648,19 +619,15 @@ class RequestLogCreate:
 def _json_safe(value: Any) -> Any:
     """Recursively convert values that JSON serializers cannot handle.
 
-    Binary payloads (multipart uploads for image edit / audio transcription
-    endpoints, raw file bytes in tool results) must never reach the JSON
-    columns of ``request_logs`` — asyncpg raises
-    ``TypeError: Object of type bytes is not JSON serializable`` and the
-    whole batch write fails, eventually tripping the writer's circuit
-    breaker. Binary values are replaced with a small placeholder that keeps
-    the byte count for forensics without bloating the log row.
+    Binary payloads (multipart uploads, raw file bytes in tool results) must never
+    reach the JSON columns of ``request_logs``: asyncpg raises
+    ``TypeError: Object of type bytes is not JSON serializable`` and the whole batch
+    write fails, tripping the writer's circuit breaker. Binary values become a
+    placeholder that keeps the byte count for forensics.
 
-    Containers that need no substitution are returned as the *same object*
-    (no defensive copy): this runs on every log row and most payloads are
-    plain JSON scalars/nested dicts with no bytes, so avoiding the recursion
-    and the copies is a measurable hot-path saving. Callers must therefore
-    treat the result as read-only when they also hold the input.
+    Containers that need no substitution are returned as the *same object*: this runs on
+    every log row and most payloads hold no bytes, so the hot path skips the copies.
+    Callers must treat the result as read-only when they also hold the input.
     """
     if isinstance(value, (bytes, bytearray)):
         return {"$binary": True, "size": len(value)}
@@ -706,8 +673,8 @@ def _request_log_from_create(
 ) -> RequestLog:
     """Build a RequestLog ORM instance from a RequestLogCreate DTO.
 
-    Kept for the audit path, whose integrity helper needs an instance. Bulk
-    writers call :func:`_request_log_values` and skip the ORM constructor.
+    Kept for the audit path, whose integrity helper needs an instance; bulk writers call
+    :func:`_request_log_values` and skip the ORM constructor.
     """
     return RequestLog(**_request_log_values(data, config=config))
 
@@ -717,38 +684,30 @@ def _request_log_values(
 ) -> dict[str, Any]:
     """Apply the log-store policies and return one row's INSERT values.
 
-    ``config`` is the log store's ``LoggingConfig``. Two policies are enforced
-    here, at the single choke point every writer (endpoint, audit, MCP, web
-    search, realtime, middleware) builds its row through:
+    ``config`` is the log store's ``LoggingConfig``. Two policies are enforced here, at
+    the single choke point every writer (endpoint, audit, MCP, web search, realtime,
+    middleware) builds its row through: ``max_logged_body_bytes`` caps bodies
+    (``{"_truncated": true, "size": N}``), and ``log_input_output``, the master switch,
+    replaces bodies and content-bearing metadata with an explained marker, so no writer,
+    present or future, can opt out by forgetting to check it.
 
-    - ``max_logged_body_bytes`` caps bodies — bodies over it are stored as
-      ``{"_truncated": true, "size": N}``.
-    - ``log_input_output`` (the master switch) replaces bodies and
-      content-bearing metadata with an explained marker. A writer cannot opt
-      out by forgetting to check the setting, and a writer added later is
-      covered automatically.
-
-    The audit content hash is computed downstream from the ORM object
-    (``create_audit_log_with_integrity``), so it always covers the payload the
-    row actually stores. A ``config`` of ``None`` means "no policy" (tests and
-    direct calls), matching the historical treatment of the byte cap.
+    The audit content hash is computed downstream from the ORM object, so it always
+    covers the payload the row stores. ``config=None`` means "no policy" (tests).
     """
     max_body_bytes = config.max_logged_body_bytes if config is not None else 0
     request_headers = _json_safe(data.request_headers)
     response_headers = _json_safe(data.response_headers)
     if config is not None and not config.log_input_output:
-        # Body logging is off. Keep the row (metadata, tokens, cost, routing,
-        # headers and audit fields are unaffected) and replace every content
-        # payload with a marker the Logs UI explains.
+        # Body logging is off: keep the row and replace every content payload with a
+        # marker the Logs UI explains.
         #
-        # ``error_message`` / ``error_stack_trace`` are deliberately kept: they
-        # are the diagnostic reason (rate limit vs budget vs upstream failure)
-        # and the rejection rows depend on that text, while the content-bearing
-        # upstream error payload lives in ``log_metadata["error_details"]``,
-        # which ``scrub_log_metadata`` replaces above. For the same reason the
-        # per-attempt ``error_message`` in ``fallback_attempts`` /
-        # ``retry_attempts`` survives — it is the only record of why an earlier
-        # provider failed when a later one served the request.
+        # ``error_message`` / ``error_stack_trace`` are deliberately kept: they are the
+        # diagnostic reason (rate limit vs budget vs upstream failure) that rejection
+        # rows depend on, while the upstream payload lives in
+        # ``log_metadata["error_details"]``, which ``scrub_log_metadata`` replaces. The
+        # per-attempt ``error_message`` in ``fallback_attempts`` / ``retry_attempts``
+        # survives for the same reason: it is the only record of why an earlier provider
+        # failed when a later one served the request.
         request_body = dict(BODIES_DISABLED_MARKER)
         response_body = dict(BODIES_DISABLED_MARKER)
         log_metadata = _json_safe(scrub_log_metadata(data.log_metadata))
@@ -817,12 +776,9 @@ class RequestLogService:
     async def create_log(self, data: RequestLogCreate) -> None:
         """Create a new log entry. Safe to call from request paths.
 
-        Note: AUDIT log entries MUST go through the background writer
-        (``create_log_background``) so that the hash chain integrity is
-        applied. If called directly with ``log_type=AUDIT``, this method
-        delegates to the background writer automatically.
+        AUDIT entries must go through the background writer so the hash chain is
+        applied; calling this with ``log_type=AUDIT`` delegates automatically.
         """
-        # AUDIT logs must go through the background writer for hash chain integrity
         if data.log_type == LogType.AUDIT:
             self.create_log_background(data)
             return
@@ -838,9 +794,9 @@ class RequestLogService:
     def create_log_background(self, data: RequestLogCreate) -> None:
         """Create a log entry using a background queue. MUST NOT block."""
 
-        # AUDIT logs go to a dedicated writer/queue so high-volume ENDPOINT
-        # traffic cannot crowd out compliance-critical audit records, and so
-        # each audit batch is its own hash-chain transaction.
+        # AUDIT logs go to a dedicated writer/queue so high-volume ENDPOINT traffic
+        # cannot crowd out compliance-critical records, and each audit batch is its own
+        # hash-chain transaction.
         start_background_log_writer(self._config)
         writer = _background_audit_writer if data.log_type == LogType.AUDIT else _background_writer
         if writer is None:
@@ -865,8 +821,6 @@ def format_exception_stacktrace(exc: Exception) -> str:
 
 @dataclass(frozen=True)
 class UsageRecordCreate:
-    """Input data for creating a usage record."""
-
     timestamp: float
     request_id: str | None = None
     model: str | None = None
@@ -894,9 +848,8 @@ class UsageRecordCreate:
     def from_request_log(cls, log: RequestLogCreate) -> UsageRecordCreate:
         """Derive the usage record from a request log.
 
-        The request log is the source of truth for the token/cost facts; the
-        usage record mirrors the subset the budget/spend aggregations read.
-        Deriving it here keeps both records in lockstep on the shared fields.
+        The log is the source of truth for the token/cost facts; the usage record mirrors
+        the subset the budget and spend aggregations read.
         """
         return cls(
             timestamp=log.timestamp,
@@ -938,10 +891,9 @@ class _BackgroundUsageWriter(_BackgroundBatchWriter["UsageRecordCreate"]):
     def _effective_retention_days(self) -> int:
         """Resolve the retention window for one sweep.
 
-        The startup ``retention_days`` is only a fallback for when no config
-        manager is available (lazy/embedded callers). With a manager, the
-        UI-managed logging config — re-read from the manager's cache, which is
-        refreshed on every settings change — governs the window.
+        The startup ``retention_days`` is only a fallback when no config manager is
+        available. With one, the UI-managed logging config governs the window and is
+        re-read from the manager's cache on every sweep.
         """
         if self._config_manager is not None:
             return resolve_logging_config(self._config_manager).retention_days
@@ -1015,11 +967,9 @@ _background_usage_writer: _BackgroundUsageWriter | None = None
 def start_background_usage_writer(retention_days: int, config_manager: Any = None) -> None:
     """Start the usage writer, which prunes usage records past the retention window.
 
-    Fixed at startup: the fallback ``retention_days`` (used only when no config
-    manager is available, e.g. lazy/embedded callers) and the config manager
-    itself. The effective window is re-resolved from the manager on every sweep,
-    so UI-managed changes to the logging retention apply to usage records without
-    a restart. ``0`` still keeps rows indefinitely.
+    ``retention_days`` is the fallback used when no config manager is available. The
+    effective window is re-resolved from the manager on every sweep, so UI-managed
+    retention changes apply without a restart. ``0`` keeps rows indefinitely.
     """
     global _background_usage_writer
     if _background_usage_writer is None:
@@ -1050,9 +1000,9 @@ def request_usage_retention_sweep() -> None:
 class UsageService:
     """Service for recording usage statistics.
 
-    Unlike RequestLogService, this service always records usage data
-    regardless of whether logging is enabled or not. Retention is owned by the
-    background writer, which app startup configures from the logging config.
+    Unlike :class:`RequestLogService`, usage is always recorded whether logging is
+    enabled or not. Retention belongs to the background writer, which app startup
+    configures from the logging config.
     """
 
     def create_usage_background(self, data: UsageRecordCreate) -> None:

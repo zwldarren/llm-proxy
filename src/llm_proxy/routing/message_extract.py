@@ -1,12 +1,8 @@
 """Protocol-agnostic message extraction for the routing engine.
 
-Returns the request messages as a list of ``{"role", "content"}`` dicts,
-preserving the original ``content`` shape (strings, multimodal arrays, tool
-blocks). Signal helpers flatten content to text when they need it; smart
-routing does not transform multimodal or tool-call payloads.
-
-Supports both ``/v1/chat/completions`` (``messages`` field) and
-``/v1/responses`` (``input`` field as ``str | list[ItemParam]``).
+Returns ``{"role", "content"}`` dicts preserving the original ``content``
+shape; signal helpers flatten content to text when they need it. Supports
+``/v1/chat/completions`` (``messages``) and ``/v1/responses`` (``input``).
 """
 
 import json
@@ -14,7 +10,6 @@ from typing import Any
 
 
 def extract_messages_for_routing(request: Any) -> list[dict[str, Any]]:
-    # ── /v1/chat/completions path: ``messages`` field ──
     messages = getattr(request, "messages", None)
     if messages:
         out: list[dict[str, Any]] = []
@@ -24,7 +19,6 @@ def extract_messages_for_routing(request: Any) -> list[dict[str, Any]]:
             out.append({"role": role, "content": content})
         return out
 
-    # ── /v1/responses path: ``input`` field (str | list[ItemParam]) ──
     inp = getattr(request, "input", None)
     if inp is None:
         return []
@@ -52,7 +46,6 @@ def extract_messages_for_routing(request: Any) -> list[dict[str, Any]]:
                 content = _extract_text_from_content_list(content_list)
             elif item_type == "function_call":
                 role = "assistant"
-                # Function call: name in 'name', arguments in 'arguments'
                 name = item_dict.get("name", "")
                 args = item_dict.get("arguments", "{}")
                 content = f"{name}({args})"
@@ -83,7 +76,6 @@ def extract_messages_for_routing(request: Any) -> list[dict[str, Any]]:
                 # No useful routing text / no Chat Completions equivalent.
                 continue
             else:
-                # Unknown type, try generic extraction
                 role = item_dict.get("role", "user")
                 content = item_dict.get("content", item_dict.get("output", ""))
 
@@ -103,7 +95,6 @@ def _extract_text_from_content_list(content_list: Any) -> str:
         parts = []
         for part in content_list:
             if isinstance(part, dict):
-                # Handle output_text, input_text, etc.
                 part_type = part.get("type", "")
                 if "text" in part_type:
                     parts.append(part.get("text", ""))
@@ -116,13 +107,10 @@ def _extract_text_from_content_list(content_list: Any) -> str:
 def function_call_output_to_text(output: Any) -> str:
     """Flatten a ``function_call_output.output`` value to plain text.
 
-    Per the OpenAI Responses API (and the Codex wire format), ``output`` may be
-    either a plain string or an array of structured content items
-    (``input_text`` / ``input_image`` / ``encrypted_content``). Text is extracted
-    from ``input_text`` items and joined with newlines; image and encrypted
-    content items are skipped (they carry no renderable text for the downstream
-    Chat Completions tool result). This mirrors Codex's
-    ``function_call_output_content_items_to_text``.
+    Per the OpenAI Responses API (and the Codex wire format), ``output`` is a
+    plain string or an array of content items; only ``input_text`` entries
+    carry renderable text for the downstream Chat Completions tool result.
+    Mirrors Codex's ``function_call_output_content_items_to_text``.
     """
     if isinstance(output, str):
         return output

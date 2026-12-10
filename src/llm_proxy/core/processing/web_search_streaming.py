@@ -1,8 +1,8 @@
-"""Web search processing for streaming responses.
+"""Web search continuation subsystem for streaming responses.
 
-Handles detection and execution of web search tool calls
-during streaming, generating appropriate SSE events, and
-building continuation requests for multi-turn web search.
+Detects web search tool calls in a stream, executes the searches, emits the
+result SSE events, and builds the follow-up requests of a multi-turn search
+(ADR-0007).
 """
 
 import asyncio
@@ -37,14 +37,11 @@ def _normalize_tool_name(name: str) -> str:
 
 
 def _absolute_block_cursor(transformer: Any) -> int | None:
-    """Return the transformer's absolute block/item cursor, or None when the
-    transformer tracks no cursor.
+    """The transformer's absolute block/item cursor, or None when it has none.
 
-    Goes through the transformer's public ``block_cursor()`` verb; the cursor
-    position semantics (Anthropic: next free block index, OpenResponses: last
-    emitted item) are resolved by the concrete transformer — see
-    ``continuation_start_index``. Duck-typed fakes without the verb report no
-    cursor.
+    Reads the public ``block_cursor()`` verb; per-protocol cursor position
+    semantics are resolved by ``continuation_start_index`` (ADR-0007). Fakes
+    without the verb report no cursor.
     """
     getter = getattr(transformer, "block_cursor", None)
     if callable(getter):
@@ -53,7 +50,7 @@ def _absolute_block_cursor(transformer: Any) -> int | None:
 
 
 class WebSearchStreamProcessor:
-    """Process web search tool calls in streaming responses."""
+    """Result processing, continuation request building, and the continuation loop."""
 
     async def process_streaming_web_search(
         self,
@@ -62,29 +59,17 @@ class WebSearchStreamProcessor:
         web_search_tool_config: Any,
         user: RequestUserContext | None = None,
     ) -> tuple[str | None, list[tuple[ServerToolUseBlock, Any]], int]:
-        """Process web search tool calls in streaming response.
+        """Execute the web search calls found in the transformer's accumulated output.
 
-        Inspects accumulated transformer output for web search tool use blocks,
-        executes searches via the interceptor, and generates SSE events.
+        Emits only ``web_search_tool_result`` blocks and the ``message_delta``
+        usage: the provider stream's own tool_use blocks already serve as the
+        tool-call indicator. A transformer that does not declare
+        ``supports_web_search_continuation`` cannot be continued, so no search
+        runs at all.
 
-        *user* carries the request identity by argument: this method runs in
-        the response task, a different asyncio task than the pipeline that
-        captured the identity, so module-level request ContextVars do not
+        *user* carries the request identity by argument because this runs in the
+        response task, not the pipeline task, so request ContextVars do not
         reach it (see the Langfuse handler's ``_RequestState``).
-
-        Does NOT emit server_tool_use SSE events because the original tool_use
-        blocks from the provider stream already serve as the tool call indicator.
-        Only emits web_search_tool_result blocks + message_delta with usage.
-
-        A transformer participates by declaring
-        ``supports_web_search_continuation``; the result block and the usage
-        delta are then its own public verbs (``web_search_result_block``,
-        ``usage_delta``). A transformer that does not declare the capability
-        cannot be continued, so the search is not executed at all.
-
-        Returns:
-            Tuple of (SSE events str or None, list of (ServerToolUseBlock, result) pairs,
-            total_search_count)
         """
         accumulated_output = transformer.get_accumulated_output()
         if not accumulated_output:
@@ -105,12 +90,10 @@ class WebSearchStreamProcessor:
             )
             return None, [], 0
 
-        # Web-search result blocks are emitted at explicit content-block/item
-        # indices. ``len(accumulated_output)`` is only absolute for the
-        # original transformer: continuation transformers start with an empty
-        # accumulated output, so their length is relative to their own start
-        # index. Start from the transformer's cursor to keep indices
-        # collision-free across multi-turn continuations.
+        # Result blocks are emitted at explicit content-block/item indices.
+        # ``len(accumulated_output)`` is only absolute for the original
+        # transformer: a continuation starts empty, so its length is relative.
+        # Starting from the cursor keeps indices collision-free across turns.
         block_cursor = _absolute_block_cursor(transformer)
         current_index = block_cursor if block_cursor is not None else len(accumulated_output)
         total_search_count = 0
@@ -136,9 +119,7 @@ class WebSearchStreamProcessor:
 
             if result.result_block.is_error:
                 # Pass the interceptor's error payload through untouched: the
-                # protocol transformers own its wire shape (Anthropic emits the
-                # object verbatim, OpenResponses maps it onto the
-                # ``web_search_call.action`` fields).
+                # protocol transformers own its wire shape.
                 events.append(
                     transformer.web_search_result_block(
                         current_index,
@@ -163,10 +144,9 @@ class WebSearchStreamProcessor:
             current_index += 1
 
             if isinstance(accumulated_output[idx], ToolUseBlock):
-                # Engine-backed transformers hold the canonical list behind
-                # ``blocks()`` (a copy); the substitution goes through the
-                # transformer's typed ``supersede`` verb so the reassembled
-                # log body sees the ServerToolUseBlock too (ADR-0031).
+                # The substitution goes through the typed ``supersede`` verb so
+                # the reassembled log body sees the ServerToolUseBlock too
+                # (ADR-0031).
                 transformer.supersede(idx, server_tool_use)
 
             search_results.append((server_tool_use, result))
@@ -193,36 +173,15 @@ class WebSearchStreamProcessor:
         *,
         stream: bool = True,
     ) -> InternalRequest:
-        """Build a continuation request with web search results in conversation.
+        """Build the follow-up request carrying the searches and their results.
 
-        Constructs a new InternalRequest that includes the original conversation
-        plus the assistant's tool calls and the tool results from web search.
-        This is sent back to the provider so the model can generate a text
-        response based on the search results.
-
-        Args:
-            original_request: The original InternalRequest
-            accumulated_output: Content blocks from the provider's response
-            search_results: List of (ServerToolUseBlock, WebSearchExecutionResult) pairs
-            web_search_interceptor: The web search interceptor for decoding results
-            stream: Whether the continuation request should stream (default
-                True for the streaming path; the non-streaming path passes
-                False so the follow-up call returns a complete response).
-
-        Returns:
-            New InternalRequest ready for continuation
+        *stream* is False on the non-streaming path, where the follow-up call
+        must return a complete response (ADR-0007).
         """
-        # Start with original conversation messages
         new_messages = list(original_request.conversation.messages)
 
-        # Build assistant message content from accumulated output.
-        # Only include web_search tool calls — non-web_search tool calls
-        # are handled by the client and have no matching tool results here.
-        # Including them would produce an invalid conversation where the
-        # assistant message has tool_calls without corresponding tool messages,
-        # which strict providers (e.g. DeepSeek) reject with:
-        #   "An assistant message with 'tool_calls' must be followed by
-        #    tool messages responding to each 'tool_call_id'."
+        # Only web_search calls: other tool calls belong to the client and have
+        # no tool results here, which strict providers (e.g. DeepSeek) reject.
         assistant_content: list[Any] = []
         for block in accumulated_output:
             if isinstance(block, TextBlock):
@@ -237,20 +196,13 @@ class WebSearchStreamProcessor:
                     )
                 else:
                     assistant_content.append(block)
-            # Skip other block types (thinking, non-web_search tool calls, etc.)
 
         if assistant_content:
             new_messages.append(Message(role="assistant", content=assistant_content))
 
-        # Build tool result messages (one per web_search call). Tool results
-        # use the canonical internal ``role="tool"`` representation (what the
-        # protocol parsers produce for tool messages); provider serializers
-        # map it to their own wire format (Anthropic: user message with a
-        # tool_result block, Gemini Interactions: function_result step,
-        # OpenAI: tool role message). A ``role="user"`` message carrying a
-        # ToolResultBlock would be dropped by serializers that only look for
-        # tool results on ``role="tool"`` messages (e.g. the Gemini
-        # Interactions converter), silently losing the search results.
+        # Results ride the canonical ``role="tool"`` representation, which
+        # serializers map to their wire format; a ``role="user"`` message would
+        # be dropped by those that only look for tool results on "tool".
         for server_tool_use, exec_result in search_results:
             if exec_result.result_block.is_error:
                 decoded = exec_result.result_block.content
@@ -286,9 +238,8 @@ class WebSearchStreamProcessor:
             messages=new_messages,
         )
 
-        # Once proxy-side web search has executed and results are injected,
-        # relax a tool_choice that forced web_search back to "auto" so the
-        # continuation turn can answer from the results instead of looping.
+        # Once the results are injected, relax a tool_choice that forced
+        # web_search to "auto" so the continuation turn answers instead of looping.
         continuation_tool_choice = original_request.tool_choice
         if continuation_tool_choice is not None:
             from llm_proxy.models.tools.core import (
@@ -325,20 +276,11 @@ class WebSearchStreamProcessor:
     def needs_continuation(
         accumulated_output: list[Any],
     ) -> bool:
-        """Check whether the model needs continuation after web search.
+        """Whether the model ended its turn waiting for search results.
 
-        Returns True if there are web_search tool use blocks without
-        any trailing text blocks, indicating the model ended its turn
-        after issuing search calls and is waiting for results.
-
-        Args:
-            accumulated_output: Content blocks from the provider's response
-
-        Returns:
-            True if continuation is needed
+        True when web_search calls are present and no non-empty text block
+        follows the last one.
         """
-
-        # Find the last web_search block index
         last_ws_idx = -1
         for idx, block in enumerate(accumulated_output):
             is_ws = isinstance(block, (ToolUseBlock, ServerToolUseBlock))
@@ -348,7 +290,6 @@ class WebSearchStreamProcessor:
         if last_ws_idx < 0:
             return False
 
-        # Check if any text block appears after the last web_search block
         for block in accumulated_output[last_ws_idx + 1 :]:
             if isinstance(block, TextBlock) and block.text.strip():
                 return False
@@ -369,17 +310,14 @@ class WebSearchStreamProcessor:
     ) -> AsyncGenerator[str]:
         """Yield SSE chunks from web search processing and continuations.
 
-        The continuation loop: while the model ended its turn waiting for
-        search results, inject the results, re-call the provider, and pump
-        the follow-up stream through a fresh continuation transformer.
-
-        Mutates *state* in-place so the caller can use the updated
-        transformer, depth, and stream_request for finalize/usage-merge.
+        While the model keeps ending its turn on search calls, inject the
+        results and re-call the provider through a fresh continuation
+        transformer. Mutates *state* in place so the caller can finalize with
+        the transformer, depth, and stream request that actually ended the stream.
         """
-        # The transformer the caller reads usage from after the stream ends
-        # (``event_context.transformer``): every continuation hop's canonical
-        # record is folded into it, because the hop's own transformer is
-        # discarded when the next one takes over.
+        # The transformer the caller reads usage from after the stream ends:
+        # every hop's record is folded into it, because the hop's own transformer
+        # is discarded when the next one takes over.
         billing_transformer = state.transformer
         user = (
             RequestUserContext.from_event_context(event_context)
@@ -397,7 +335,6 @@ class WebSearchStreamProcessor:
             await tracing_registry.on_stream_chunk(state.stream_request, ws_events, event_context)
             yield ws_events
 
-        # Write web search count to event_context for billing
         if total_search_count > 0 and event_context is not None:
             event_context.web_search_requests = total_search_count
 
@@ -420,33 +357,28 @@ class WebSearchStreamProcessor:
                 continuation_req, cancel_token=cancel_token
             )
 
-            # Absolute start index for the next continuation transformer.
-            # ``len(accumulated)`` is only absolute for the first
-            # continuation: each continuation transformer starts with an empty
-            # accumulated output, so its length is relative to its own start
-            # index. The transformer's cursor tracks the absolute position
-            # instead; ``continuation_start_index`` resolves the
-            # protocol-specific cursor semantics (Anthropic: result blocks
-            # don't advance the next-free-index cursor; OpenResponses: the
-            # cursor rests on the last emitted result item).
+            # Absolute start index for the next continuation transformer: each
+            # one starts with an empty accumulated output, so its length is
+            # relative. The cursor tracks the absolute position, and
+            # ``continuation_start_index`` resolves the protocol-specific
+            # semantics (ADR-0007).
             next_index = state.transformer.continuation_start_index(
                 len(ws_results), fallback=len(accumulated) + len(ws_results)
             )
             cont_cls = type(state.transformer)
             cont_kwargs = dict(
-                # Echo the client-requested alias (see InternalRequest.echo_model)
-                # so continuation chunks agree with the main stream; the upstream
-                # call itself still uses the resolved provider model name.
+                # Echo the client-requested alias so continuation chunks agree
+                # with the main stream; the upstream call uses the resolved model.
                 model=state.stream_request.echo_model,
                 request_id=state.transformer.response_id,
                 start_index=next_index,
-                # The continuation is the same logical request: it intercepts
-                # web search on exactly the same terms as the original hop.
+                # The same logical request: intercept web search on the same
+                # terms as the original hop.
                 intercept_web_search=proxy_web_search_active,
             )
             cont_transformer = cont_cls.continuation(**cont_kwargs)
-            # The hops are separate objects: hand the previous one's cross-turn
-            # state over explicitly (protocols that carry none inherit a no-op).
+            # Hops are separate objects: hand the previous one's cross-turn state
+            # over explicitly (protocols that carry none inherit a no-op).
             cont_transformer.adopt_continuation_state(state.transformer)
 
             try:
@@ -475,15 +407,13 @@ class WebSearchStreamProcessor:
                     )
                     yield ws_events
 
-                # Accumulate web search count for billing
                 if ws_search_count > 0 and event_context is not None:
                     current_count = event_context.web_search_requests or 0
                     event_context.web_search_requests = current_count + ws_search_count
 
                 # The hop is an independent billed upstream call (ADR-0007), so
-                # its usage adds to the turn's record; the transformer the
-                # lifecycle reads is the one that started the stream, not this
-                # hop's (which is discarded below).
+                # its record adds to the turn's usage on the pinned transformer,
+                # not on this hop's, which is discarded below.
                 absorb = getattr(billing_transformer, "absorb_usage_record", None)
                 if callable(absorb):
                     absorb(cont_transformer)
@@ -497,12 +427,10 @@ class WebSearchStreamProcessor:
 
 @dataclass
 class ContinuationState:
-    """Mutable state shared between the streaming processor and the
-    web-search continuation loop.
+    """Hand-off record between the streaming processor and the continuation loop.
 
-    The continuation phase may replace the transformer and the stream
-    request; this object carries those mutations back to the caller so the
-    finalize / usage-merge phases use the correct objects.
+    The loop may replace the transformer and the stream request; this object
+    carries those mutations back so finalize and the usage merge see them.
     """
 
     transformer: Any
@@ -511,20 +439,13 @@ class ContinuationState:
 
 
 def merge_continuation_usage(original: Any, continuation: Any) -> None:
-    """Merge pending stop_reason and usage from original into continuation transformer.
+    """Merge pending stop_reason and client-wire usage into the continuation.
 
-    Delegates to the continuation transformer's public
-    ``merge_terminal_state`` verb (ADR-0007): the merge rule — stop_reason
-    adopted only when absent, usage summed because the turns are independent
-    billed calls — lives with the pending terminal state it operates on.
-    Transformers without the verb (duck-typed fakes with no terminal state)
-    are skipped.
-
-    The canonical usage record is *not* merged here: each hop's record is
-    folded into the billing transformer where the hop is consumed
-    (``absorb_usage_record``), so summing it again would double-count the
-    independent calls. This verb carries the client wire's pending usage and
-    the stop_reason only.
+    Delegates to the continuation transformer's public ``merge_terminal_state``
+    verb (ADR-0007); fakes without it are skipped. The canonical usage record is
+    not merged here: each hop's record is absorbed by the billing transformer
+    where the hop is consumed, so summing it again would double-count the
+    independent calls.
     """
     merge = getattr(continuation, "merge_terminal_state", None)
     if callable(merge):

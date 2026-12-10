@@ -1,12 +1,9 @@
-"""Shared helpers for the proxy's WebSocket transports.
+"""Shared helpers for the proxy's two WebSocket transports.
 
-Both WebSocket transports (OpenResponses ``/v1/responses`` and the Realtime
-relay ``/v1/realtime``) authenticate through the API-key gate
-(:mod:`llm_proxy.api.gate`, with each router's own extraction policy and
-rejection rendering), enforce the same 64 MiB per-message cap and 60-minute
-connection cap, and speak one close-code language (4401 auth failure, 4403
-forbidden, 1011 upstream/provider failure). The shared pieces live here so
-the two routers cannot drift apart.
+The OpenResponses transport (``/v1/responses``) and the Realtime relay
+(``/v1/realtime``) authenticate through the API-key gate and enforce the same
+caps and close-code language, so those pieces live here rather than in the
+routers.
 """
 
 import asyncio
@@ -18,15 +15,14 @@ from starlette.requests import Request as StarletteRequest
 
 from llm_proxy.core.request_facts import MINT_PREFIX_WS, facts_for, mint_request_id
 
-# Connection age cap shared by both WebSocket transports (60 minutes).
+# Connection age cap (60 minutes).
 WS_MAX_CONNECTION_SECONDS = 60 * 60
 
-# Per-message cap for client messages shared by both WebSocket transports
-# (64 MiB; conversation items can carry full audio).
+# Per-message cap for client messages (64 MiB; conversation items can carry full
+# audio).
 WS_MAX_MESSAGE_BYTES = 64 * 1024 * 1024
 
-# Proxy close-code language shared by both WebSocket transports (RFC 6455
-# private-use range, matching the OpenResponses WebSocket transport).
+# RFC 6455 private-use range, matching the OpenResponses WebSocket transport.
 WS_CLOSE_AUTH_FAILED = 4401
 WS_CLOSE_FORBIDDEN = 4403
 WS_CLOSE_UPSTREAM_FAILURE = 1011
@@ -39,13 +35,11 @@ class WebSocketConnectionLimitError(TimeoutError):
 def build_ws_request(websocket: Any) -> StarletteRequest:
     """Build an HTTP Request from a WebSocket scope for shared accessors.
 
-    Config/dependency accessors expect an HTTP request; this fakes one from
-    the websocket scope (a GET on the same path) and mints a per-connection
-    request id so downstream code (model resolution, usage logging) works
-    unchanged. The identity is *not* stamped here: the API-key gate stamps it
-    into the request's facts after verification, like on every transport.
-    The state dict is shared with the websocket's own scope, so the record
-    stays reachable for the connection's lifetime.
+    Config/dependency accessors expect an HTTP request, so this fakes a GET on the
+    same path and mints a per-connection request id. The identity is *not*
+    stamped here: the API-key gate stamps it after verification, like on every
+    transport. The state dict is shared with the websocket's own scope, so the
+    record stays reachable for the connection's lifetime.
     """
     scope = dict(websocket.scope)
     scope["type"] = "http"
@@ -61,8 +55,7 @@ def ws_rejection_close(status_code: int, *, unavailable: int | None) -> tuple[st
 
     ``unavailable`` is the close code for a gate that could not reach its
     accounting (503): the accept path closes the socket with an upstream-failure
-    code, while a turn keeps the socket open — the next turn may succeed — and
-    passes ``None``.
+    code, while a turn keeps the socket open for the next one and passes ``None``.
     """
     if status_code == 401:
         return "authentication_failed", WS_CLOSE_AUTH_FAILED
@@ -80,8 +73,7 @@ async def receive_with_connection_cap[T](
     """Receive one message, failing fast when the connection age cap is hit.
 
     A non-positive remaining budget raises immediately, so an idle socket can
-    never outlive the cap. Raises :class:`WebSocketConnectionLimitError` when
-    the cap is reached before a message arrives.
+    never outlive the cap.
     """
     remaining = max_seconds - (time.monotonic() - connected_at)
     if remaining <= 0:

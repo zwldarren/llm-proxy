@@ -61,20 +61,18 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-# Legacy generateContent serializer (embeddings, models list, and the default
-# chat dialect). The Interactions dialect is selected per-instance when the
-# provider's metadata.api_variant is "interactions".
+# Legacy generateContent serializer (embeddings, models list, and the default chat
+# dialect). The Interactions dialect is selected per instance by ``api_variant``.
 _serializer = get_provider_serializer("gemini")
 
 #: Provider metadata key selecting the upstream API dialect.
 #: "generate_content" (default) | "interactions"
 _API_VARIANT_EXTRA_KEY = "api_variant"
 
-#: Path suffix appended to the base URL for the Interactions dialect.
-#: The docs migration guide shows v1beta2/interactions while the API
-#: reference serves the beta under v1beta/interactions; the configured
-#: base URL already carries the version segment, so only the resource path
-#: is appended here.
+#: Path suffix appended to the base URL for the Interactions dialect. The docs
+#: migration guide shows v1beta2/interactions while the API reference serves the
+#: beta under v1beta/interactions; the configured base URL carries the version
+#: segment, so only the resource path is appended here.
 _INTERACTIONS_PATH = "/interactions"
 
 # Gemini ImageConfig.aspectRatio supports a fixed set of ratios. OpenAI sizes
@@ -111,11 +109,11 @@ _IMAGE_MIME_TO_OUTPUT_FORMAT: frozendict[str, str] = frozendict(
 )
 
 
-#: Guidance appended to Gemini's "User location is not supported" error.
-#: Google geolocates API requests by their source IP and the Gemini API is
-#: not available in every country; this usually means the proxy's egress IP
-#: resolved to an unsupported region (or Google misclassified a datacenter
-#: IP). Operators fix it by changing the egress path, not the request.
+#: Guidance appended to Gemini's "User location is not supported" error. Google
+#: geolocates API requests by source IP and the API is not available in every
+#: country, so this usually means the proxy's egress IP resolved to an unsupported
+#: region (or Google misclassified a datacenter IP). Operators fix the egress path,
+#: not the request.
 _LOCATION_BLOCK_HINT = (
     "Google geolocates API requests by their source IP, and the Gemini API is "
     "not available in every country. This usually means the proxy's egress IP "
@@ -176,11 +174,10 @@ class GeminiAdapter(
 
     DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 
-    #: Gemini Decision 1 serves its evaluation models on ``POST /decisions``, so
-    #: that is the route the System One capability posts to — and the one the
-    #: bridged ``/v1/decisions`` direction reaches too, because ``DEFAULT_BASE_URL``
-    #: ends at ``/v1beta``. Gemini publishes one evaluation surface under the
-    #: Decisions name, with the System One question vocabulary; see
+    #: Gemini Decision 1 serves its evaluation models on ``POST /decisions``, so that
+    #: is the route the System One capability posts to and the one the bridged
+    #: ``/v1/decisions`` direction reaches too. Gemini publishes one evaluation
+    #: surface under the Decisions name with the System One question vocabulary; see
     #: :mod:`llm_proxy.serialization.gemini.evaluation`.
     SYSTEMONE_ENDPOINT = "/decisions"
 
@@ -192,24 +189,23 @@ class GeminiAdapter(
     _MAX_THOUGHT_SIGNATURE_CACHE = 1000
 
     # Class-level cache: thought_signatures from Gemini responses keyed by tool_call_id.
-    # Shared across all adapter instances since get_adapter() creates a new instance
-    # per request. Gemini requires thoughtSignature in functionCall parts when continuing
-    # a conversation with tool calls. Since clients may drop this non-standard field,
-    # we cache it at the class level and re-attach when building subsequent requests.
-    # Uses OrderedDict for LRU eviction: on overflow, only the oldest entry is removed.
+    # Shared across adapter instances because get_adapter() creates a new instance per
+    # request. Gemini requires thoughtSignature in functionCall parts when continuing a
+    # conversation with tool calls; since clients may drop this non-standard field, it is
+    # cached here and re-attached when building subsequent requests. OrderedDict gives
+    # LRU eviction: on overflow only the oldest entry is removed.
     _thought_signature_cache: OrderedDict[str, str] = OrderedDict()
-    # Built-in tool context: the ``toolCall`` / ``toolResponse`` parts Gemini 3
-    # returns beside a function call, keyed by that call's id. The OpenAI and
-    # Anthropic wires have no field for them, so without this cache the client's
-    # next turn could never return them (which loses the grounding context and
-    # can fail thought-signature validation).
+    # Built-in tool context: the ``toolCall`` / ``toolResponse`` parts Gemini 3 returns
+    # beside a function call, keyed by that call's id. The OpenAI and Anthropic wires
+    # have no field for them, so without this cache the client's next turn could never
+    # return them (losing the grounding context, and possibly failing signature checks).
     _tool_context_cache: OrderedDict[str, list[dict[str, Any]]] = OrderedDict()
-    # Gemini thoughtSignature issued on a text part, keyed by that exact text:
-    # the text is the only handle the client sends back on the next turn.
+    # Gemini thoughtSignature issued on a text part, keyed by that exact text: the text
+    # is the only handle the client sends back on the next turn.
     _text_signature_cache: OrderedDict[str, str] = OrderedDict()
-    #: Longest text allowed as a text-signature cache key. Very long replies are
-    #: rare, and these signatures are a documented *recommendation* (only the
-    #: functionCall ones are validated), so the cache stays bounded in bytes.
+    #: Longest text allowed as a text-signature cache key. Very long replies are rare,
+    #: and these signatures are a documented *recommendation* (only the functionCall ones
+    #: are validated), so the cache stays bounded in bytes.
     _MAX_TEXT_SIGNATURE_KEY_CHARS = 4096
     _thought_signature_cache_lock: Lock = Lock()
 
@@ -222,22 +218,20 @@ class GeminiAdapter(
         # provider_name / base_url defaults handled by BaseHttpProvider.
         super().__init__(config=config, **kwargs)
 
-        # Upstream API dialect switch (metadata.api_variant). Defaults to the
-        # legacy generateContent dialect; "interactions" selects Google's GA
-        # Interactions API (see docs/adr/0010-gemini-interactions-variant.md).
-        # The choice is per provider instance, so operators can grayscale per
-        # provider and roll back instantly.
+        # Upstream API dialect switch (metadata.api_variant). Defaults to the legacy
+        # generateContent dialect; "interactions" selects Google's GA Interactions API
+        # (see docs/adr/0010-gemini-interactions-variant.md). The choice is per provider
+        # instance, so operators can grayscale per provider and roll back instantly.
         self._api_variant = str(self._extra_config.get(_API_VARIANT_EXTRA_KEY, "generate_content"))
-        # Family-version pins (metadata.model_family_overrides): exact model id
-        # → family version, for ids the proxy cannot parse (Google aliases like
+        # Family-version pins (metadata.model_family_overrides): exact model id → family
+        # version, for ids the proxy cannot parse (Google aliases like
         # "gemini-flash-latest", aggregator nicknames). Invalid entries are
         # warn-and-dropped once, here, where the operator's config is read.
         self._model_family_overrides = normalize_family_overrides(
             self._extra_config.get("model_family_overrides")
         )
-        # Acquired through the registry, never by direct import (CONTEXT.md):
-        # the registry applies its post-create hook (_registered_provider_name)
-        # and is the single source of truth for provider serializer keys.
+        # Acquired through the registry, never by direct import (CONTEXT.md): the
+        # registry applies its post-create hook (_registered_provider_name).
         self._serializer = (
             get_provider_serializer("gemini-interactions")
             if self._api_variant == "interactions"
@@ -246,7 +240,6 @@ class GeminiAdapter(
 
     @property
     def api_variant(self) -> str:
-        """The upstream API dialect selected for this adapter instance."""
         return self._api_variant
 
     def _build_chat_context(self, request: Any) -> Any:
@@ -269,22 +262,14 @@ class GeminiAdapter(
     ) -> dict[str, Any]:
         """Enforce the Interactions extra whitelist on every body path.
 
-        The chat serializer already filters ``request.extra`` itself
-        (``EXTRA_ALLOWED_KEYS``) and consumes the whitelisted keys into the
-        body; speech/image bodies go through the generic ``_finalize_body``
-        merge instead. The serializer owns the whitelist policy
-        (``filter_extra_for_body``): under the Interactions variant only
-        whitelisted keys may reach the body — the API rejects unknown
-        top-level fields, unlike generateContent. Whitelisted keys are also
-        exempt from the unknown-fields policy (they are supported fields),
-        so the default "ignore" policy cannot strip them from the body and
-        the "error" policy cannot reject them.
+        The chat serializer filters ``request.extra`` itself, but speech and image
+        bodies go through the generic merge, and the Interactions API rejects unknown
+        top-level fields. The serializer owns the policy (``filter_extra_for_body``);
+        whitelisted keys are exempt from the unknown-fields policy, so "ignore" cannot
+        strip them and "error" cannot reject them.
 
-        Evaluation requests are the exception: the ``/decisions`` route is one
-        resource regardless of the chat dialect, and its body carries none of the
-        Interactions chat extras, so the whitelist must not rewrite it — the
-        generic merge plus the unknown-fields policy is what an evaluation body
-        needs (Gemini documents no extra field there).
+        Evaluation requests are the exception: the ``/decisions`` route is one resource
+        regardless of chat dialect and carries none of the chat extras.
         """
         if not self._is_interactions_variant() or _is_evaluation_request(request):
             return super()._finalize_body(
@@ -328,9 +313,7 @@ class GeminiAdapter(
     ) -> list[dict[str, Any]]:
         """Download HTTP(S) image/audio URLs in contents and replace with base64 inline_data.
 
-        Walks the serializer-produced contents structure, finds any file_data parts
-        with HTTP(S) file_uri, downloads them, and replaces with inline_data.
-        Video URLs are passed through as-is since Gemini fetches them server-side.
+        Video URLs pass through as-is: Gemini fetches them server-side.
         """
         download_tasks: list[tuple[int, int, str, str]] = []
 
@@ -342,7 +325,7 @@ class GeminiAdapter(
                     file_uri = file_data.get("file_uri", "")
                     mime_type = file_data.get("mime_type", "")
                     if isinstance(file_uri, str) and file_uri.startswith(("http://", "https://")):
-                        # Skip video URLs - Gemini fetches them server-side
+                        # Gemini fetches video URLs server-side.
                         if mime_type.startswith("video/"):
                             continue
                         download_tasks.append((msg_idx, part_idx, file_uri, mime_type))
@@ -368,9 +351,8 @@ class GeminiAdapter(
                         data_url = url_to_data[file_uri]
                         if data_url is None:
                             # The download failed: drop this one part and let the
-                            # request through (ADR-0046). Forwarding the URL would
-                            # hand the upstream a reference the proxy already
-                            # refused to fetch.
+                            # request through (ADR-0046). Forwarding the URL would hand
+                            # the upstream a reference the proxy already refused to fetch.
                             needs_copy = True
                             continue
                         needs_copy = True
@@ -391,10 +373,9 @@ class GeminiAdapter(
     ) -> list[dict[str, Any]]:
         """Download HTTP(S) image/audio URLs in an Interactions input Step array.
 
-        Steps carry ``content`` arrays of typed Content items; URL-sourced
-        images/audio are emitted as ``{"type": …, "uri": …}`` items and get
-        replaced with inline ``data`` items here. Video/document URIs pass
-        through (server-side fetch).
+        Steps carry ``content`` arrays of typed Content items; URL-sourced images and
+        audio arrive as ``{"type": …, "uri": …}`` items and get replaced with inline
+        ``data`` items here. Video and document URIs pass through (server-side fetch).
         """
         download_tasks: list[tuple[int, int, str, str]] = []
 
@@ -463,9 +444,9 @@ class GeminiAdapter(
     async def _prepare_input_images(self, body: dict[str, Any], client: AsyncSession) -> None:
         """Pre-download HTTP(S) image/audio URLs in the request body, in place.
 
-        Dispatches on the active API variant: the legacy dialect walks
-        ``contents[].parts[].file_data`` while the Interactions dialect walks
-        the Step-array ``input`` content items.
+        Dispatches on the active dialect: legacy walks
+        ``contents[].parts[].file_data``, Interactions walks the Step-array ``input``
+        content items.
         """
         if self._is_interactions_variant():
             body["input"] = await self._download_images_in_interactions_input(
@@ -491,19 +472,12 @@ class GeminiAdapter(
     def _enrich_conversation_with_thought_signatures(self, conversation) -> None:
         """Re-attach the caches' per-turn facts to the conversation blocks.
 
-        Three facts the client cannot echo on a protocol that has no field for
-        them are cached server-side and put back here, before the request is
-        built:
-
-        - ``thought_signature`` on every tool-use block. Handles both
-          ToolUseBlock and CustomToolUseBlock: the Interactions stateless replay
-          requires the signature on every function_call step, and custom tools
-          (e.g. codex's ``exec``) parse as CustomToolUseBlock.
-        - ``gemini_tool_parts`` — the built-in tools' ``toolCall`` /
-          ``toolResponse`` parts, keyed by the function call they preceded
-          (Gemini 3 tool context circulation).
-        - the Gemini ``thoughtSignature`` issued on a *text* part, keyed by the
-          text itself, which is the only handle the client sends back.
+        Three facts the client cannot echo on a protocol with no field for them are
+        cached server-side and restored before the request is built:
+        ``thought_signature`` on every tool-use block (required on every
+        function_call step for Interactions stateless replay), ``gemini_tool_parts``
+        (the built-in tools' parts, Gemini 3 tool context circulation), and the
+        signature issued on a text part, keyed by that text.
         """
         with self._thought_signature_cache_lock:
             signature_cache = self._thought_signature_cache
@@ -530,8 +504,7 @@ class GeminiAdapter(
     def _cache_thought_signatures(self, blocks: list[ToolUseBlock | CustomToolUseBlock]) -> None:
         """Cache thought_signatures from tool use blocks for follow-up requests.
 
-        Uses LRU eviction via OrderedDict: on overflow, only the oldest entry
-        is removed instead of clearing the entire cache.
+        LRU eviction via OrderedDict: on overflow only the oldest entry is removed.
         """
         with self._thought_signature_cache_lock:
             cache = self._thought_signature_cache
@@ -550,9 +523,8 @@ class GeminiAdapter(
     def _cache_text_signatures(self, blocks: list[Any]) -> None:
         """Cache text-part thoughtSignatures keyed by the text they signed.
 
-        A signature on a text part has no id to key it on, and the client only
-        ever sends the text back; the exact text is therefore the handle the
-        next turn's history can be matched against.
+        A text-part signature has no id to key it on and the client only ever sends the
+        text back, so the exact text is the handle the next turn is matched against.
         """
         with self._thought_signature_cache_lock:
             for block in blocks:
@@ -573,9 +545,8 @@ class GeminiAdapter(
     def _cache_tool_context(self, tool_context: dict[str, list[dict[str, Any]]]) -> None:
         """Cache built-in tool ``toolCall``/``toolResponse`` parts per call id.
 
-        The streaming converter collects them while the stream runs (it owns the
-        part order); this stores them under the same id the client receives as
-        ``tool_call_id``, so the next turn's replay finds them.
+        The streaming converter collects them while the stream runs (it owns the part
+        order); they are stored under the id the client receives as ``tool_call_id``.
         """
         if not tool_context:
             return
@@ -615,10 +586,9 @@ class GeminiAdapter(
             message = str(error_data) if error_data else str(error_body)
             error_type = get_error_type_for_status(status_code)
 
-        # Invalid API keys surface as HTTP 400 + INVALID_ARGUMENT ("API key
-        # not valid. Please pass a valid API key."), which would otherwise be
-        # classified as invalid_request_error; it is an authentication
-        # failure so key rotation/alerting can react.
+        # Invalid API keys surface as HTTP 400 + INVALID_ARGUMENT ("API key not
+        # valid."), which would otherwise be classified as invalid_request_error; it
+        # is an authentication failure, so key rotation/alerting can react.
         if "api key not valid" in message.lower():
             error_type = "authentication_error"
 
@@ -702,7 +672,6 @@ class GeminiAdapter(
                     json=body,
                     timeout=stream_timeout,
                 ) as response:
-                    # Base helper parses the provider error body and preserves Retry-After.
                     await self._raise_for_stream_status(response)
 
                     async for line in cast(
@@ -727,10 +696,8 @@ class GeminiAdapter(
                         except orjson.JSONDecodeError:
                             continue
 
-                # The converter's segment engine assembles the canonical
-                # blocks (ADR-0031); tool-call thought signatures ride the
-                # blocks' ``extra`` — read through the public verb, not a
-                # private attribute probe.
+                # The converter's segment engine assembles the canonical blocks
+                # (ADR-0031); tool-call thought signatures ride the blocks' ``extra``.
                 blocks = converter.get_accumulated_output()
                 self._cache_thought_signatures(
                     [b for b in blocks if isinstance(b, (ToolUseBlock, CustomToolUseBlock))]
@@ -751,14 +718,9 @@ class GeminiAdapter(
 
         return self._with_retry_generator(_stream_generator, cancel_token=cancel_token)
 
-    # ------------------------------------------------------------------
-    # Speech (TTS)
-    # https://ai.google.dev/gemini-api/docs/speech-generation
-    # ------------------------------------------------------------------
-
-    # Gemini TTS returns raw PCM (audio/L16). We can serve it as-is ("pcm")
-    # or wrap it in a WAV container; every other requested format falls back
-    # to WAV (never mislabeled as mp3/aac/etc.).
+    # Gemini TTS returns raw PCM (audio/L16). We serve it as-is ("pcm") or wrap it
+    # in a WAV container; every other requested format falls back to WAV (never
+    # mislabeled as mp3/aac/etc.). Docs: https://ai.google.dev/gemini-api/docs/speech-generation
     _SPEECH_PCM_CONTENT_TYPE = "audio/L16"
     _SPEECH_WAV_CONTENT_TYPE = "audio/wav"
 
@@ -783,10 +745,9 @@ class GeminiAdapter(
     def _build_speech_raw(self, request: InternalSpeechRequest) -> dict[str, Any]:
         """Build a Gemini body for TTS, per the active API variant.
 
-        Provider-consumed extension keys (``speech_config``,
-        ``language_code``) are popped from ``request.extra`` so the
-        dispatch's extra merge cannot leak them as invalid top-level
-        Gemini fields.
+        Provider-consumed extension keys (``speech_config``, ``language_code``) are
+        popped from ``request.extra`` so the dispatch's extra merge cannot leak them as
+        invalid top-level Gemini fields.
         """
         extra_speech_config = request.extra.pop("speech_config", None)
         language_code = request.extra.pop("language_code", None)
@@ -798,9 +759,8 @@ class GeminiAdapter(
                 language_code=language_code if isinstance(language_code, str) else None,
             )
 
-        # Explicit SpeechConfig wins: params.gemini.speech_config (typed
-        # channel) first, then the extra escape hatch; otherwise derive one
-        # from the requested voice.
+        # Explicit SpeechConfig wins: params.gemini.speech_config first, then the
+        # extra escape hatch; otherwise derive one from the requested voice.
         if request.params.gemini and request.params.gemini.speech_config:
             speech_config = request.params.gemini.speech_config
         elif isinstance(extra_speech_config, dict):
@@ -811,8 +771,8 @@ class GeminiAdapter(
                 language_code=language_code if isinstance(language_code, str) else None,
             )
 
-        # Gemini TTS is prompt-steerable: OpenAI's ``instructions`` map
-        # naturally onto a directorial prefix.
+        # Gemini TTS is prompt-steerable: OpenAI's ``instructions`` map onto a
+        # directorial prefix.
         text = request.input
         if request.instructions:
             text = f"{request.instructions}\n\n{text}"
@@ -834,12 +794,11 @@ class GeminiAdapter(
     ) -> dict[str, Any]:
         """Build an Interactions body for TTS.
 
-        The Interactions dialect takes ``response_format`` (audio) plus
-        ``generation_config.speech_config`` as an ARRAY of
-        ``{language, speaker, voice}`` objects. OpenAI's ``instructions`` are a
-        turn-level style: they ride the text as a ``speech_metadata``
-        annotation (the documented mechanism) instead of being prepended to
-        the transcript, where the model would read them aloud.
+        The dialect takes ``response_format`` (audio) plus
+        ``generation_config.speech_config`` as an ARRAY of ``{language, speaker,
+        voice}`` objects. OpenAI's ``instructions`` ride the text as a
+        ``speech_metadata`` annotation (the documented mechanism) instead of being
+        prepended to the transcript, where the model would read them aloud.
         """
         text_item: dict[str, Any] = {"type": "text", "text": request.input}
         input_payload: list[dict[str, Any]]
@@ -882,8 +841,8 @@ class GeminiAdapter(
     ) -> tuple[list[bytes], int | None]:
         """Extract (audio chunks, sample rate) from a Gemini payload.
 
-        Works for complete responses and streaming chunks of BOTH dialects:
-        legacy ``candidates[].content.parts[].inlineData`` and Interactions
+        Works for complete responses and streaming chunks of both dialects: legacy
+        ``candidates[].content.parts[].inlineData`` and Interactions
         ``steps[].content[].audio`` items / ``step.delta`` audio events.
         """
         chunks: list[bytes] = []
@@ -932,8 +891,8 @@ class GeminiAdapter(
                     try:
                         chunks.append(base64.b64decode(data))
                     except ValueError:
-                        # binascii.Error subclasses ValueError; skip malformed
-                        # chunks instead of crashing the whole request.
+                        # binascii.Error subclasses ValueError; skip malformed chunks rather than
+                        # crashing the whole request.
                         logger.warning("Skipping malformed base64 audio chunk from Gemini TTS")
         return chunks, sample_rate
 
@@ -997,9 +956,8 @@ class GeminiAdapter(
     ) -> AsyncIterator[bytes]:
         """Stream speech via Gemini's streamGenerateContent endpoint.
 
-        Gemini streams JSON SSE chunks with base64 PCM inlineData; this
-        decodes them into a raw audio byte stream (with a WAV header first
-        unless raw PCM was requested).
+        Gemini streams JSON SSE chunks with base64 PCM inlineData; these are decoded
+        into a raw audio byte stream (WAV header first unless raw PCM was requested).
         """
         url = self._speech_url(request, stream=True)
         headers = self._build_headers()
@@ -1019,7 +977,6 @@ class GeminiAdapter(
                 async with self._streaming_post(
                     client, url, headers=headers, json=body, timeout=stream_timeout
                 ) as response:
-                    # Base helper parses the provider error body and preserves Retry-After.
                     await self._raise_for_stream_status(response)
 
                     async for line in cast(AsyncIterator[bytes], response.iter_lines()):
@@ -1038,8 +995,8 @@ class GeminiAdapter(
                         if not header_sent:
                             header_sent = True
                             if not wants_pcm:
-                                # Streaming WAV: header with unknown length,
-                                # then raw PCM frames.
+                                # Streaming WAV: header with unknown length, then
+                                # raw PCM frames.
                                 yield wav_header(None, sample_rate=sample_rate or 24000)
                         for chunk in chunks:
                             yield chunk
@@ -1112,7 +1069,7 @@ class GeminiAdapter(
             response = await self._embed_single(model, url, headers, body)
             return serializer.parse_provider_embedding_response(response, model=request.model)
 
-        # Multiple inputs: try batchEmbedContents first
+        # Multiple inputs: batchEmbedContents first, falling back to single calls.
         _FALLBACK_STATUSES = (400, 401, 403, 404, 405)
 
         try:
@@ -1126,7 +1083,6 @@ class GeminiAdapter(
                 f"falling back to individual embedContent calls: {e.message}",
             )
 
-        # Fallback: individual embedContent calls
         from llm_proxy.models.embedding import EmbeddingData
         from llm_proxy.models.types import Usage
 
@@ -1172,8 +1128,7 @@ class GeminiAdapter(
             )
             aspect_ratio = mapped
 
-        # Map max dimension to Gemini imageSize using the supported 512/1K/2K/4K
-        # shorthand. See Gemini ImageConfig docs for valid values.
+        # Map max dimension onto the supported 512/1K/2K/4K shorthand.
         max_dim = max(w, h)
         if max_dim <= 512:
             image_size = "512"
@@ -1226,10 +1181,9 @@ class GeminiAdapter(
     ) -> dict[str, Any]:
         """Build a Gemini body for image generation, per the active variant.
 
-        Does NOT merge request.extra — the dispatch's _finalize_body handles that.
-
-        ``background`` becomes generateContent's ``imageConfig.background``
-        and the Interactions dialect's ``response_format.background``.
+        Does NOT merge request.extra; the dispatch's _finalize_body does that.
+        ``background`` becomes generateContent's ``imageConfig.background`` and the
+        Interactions dialect's ``response_format.background``.
         """
         gemini_size = self._parse_image_size_to_gemini(size)
 
@@ -1268,11 +1222,8 @@ class GeminiAdapter(
         }
 
     def _build_image_raw(self, request: Any) -> dict[str, Any]:
-        """Build raw Gemini image body without extra merge or field policy.
-
-        Overrides BaseProvider._build_image_raw so the dispatch can route
-        image_generation/stream_image_generation through the chokepoint.
-        """
+        """Build the Gemini image body; the dispatch's _finalize_body merges extra and
+        applies the field policy."""
         self._warn_unsupported_image_params(request, edit=False)
         self._warn_unsupported_image_count(request, edit=False)
         return self._build_gemini_image_request(
@@ -1290,8 +1241,8 @@ class GeminiAdapter(
     ) -> InternalImageResponse:
         """Parse a Gemini response into InternalImageResponse (both dialects).
 
-        ``background`` echoes the request; ``output_format`` is the returned MIME
-        type, which may differ from the requested format.
+        ``background`` echoes the request; ``output_format`` is the returned MIME type,
+        which may differ from the requested format.
         """
         images: list[ImageData] = []
         revised_prompt: str | None = None
@@ -1363,9 +1314,8 @@ class GeminiAdapter(
         """Build the canonical Usage record from an image response.
 
         Dispatches on the active dialect: the Interactions vocabulary
-        (``total_input_tokens`` / ``total_output_tokens``) or the legacy
-        ``usageMetadata`` dict. Returns None when the response carries no
-        usage.
+        (``total_input_tokens`` / ``total_output_tokens``) or legacy ``usageMetadata``.
+        Returns None when the response carries no usage.
         """
         from llm_proxy.models.types import Usage
         from llm_proxy.serialization.usage import parse_usage as parse_wire_usage
@@ -1426,11 +1376,9 @@ class GeminiAdapter(
     ) -> AsyncIterator[str]:
         """Stream image generation using Gemini's stream endpoint.
 
-        The legacy dialect streams ``streamGenerateContent`` chunks while the
-        Interactions dialect streams typed SSE events on the single
-        ``/interactions`` endpoint (``step.delta`` image events +
-        ``interaction.completed`` usage). Both are normalized to the same
-        OpenAI Images event shape.
+        The legacy dialect streams ``streamGenerateContent`` chunks; the Interactions
+        dialect streams typed SSE events on ``/interactions``. Both are normalized to
+        the OpenAI Images event shape.
         """
         url = self._build_url(request.model, stream=True)
         headers = self._build_headers()
@@ -1454,7 +1402,6 @@ class GeminiAdapter(
                 async with self._streaming_post(
                     client, url, headers=headers, json=body, timeout=stream_timeout
                 ) as response:
-                    # Base helper parses the provider error body and preserves Retry-After.
                     await self._raise_for_stream_status(response)
 
                     async for line in cast(AsyncIterator[bytes], response.iter_lines()):
@@ -1526,10 +1473,9 @@ class GeminiAdapter(
     ) -> list[dict[str, Any]]:
         """Normalize Interactions SSE events into OpenAI Images event dicts.
 
-        Mirrors ``normalize_image_stream_chunk`` for the Interactions dialect:
-        ``step.delta`` image events become ``image_generation.partial_image``
-        and ``interaction.completed`` becomes ``image_generation.completed``
-        with mapped usage.
+        ``step.delta`` image events become ``image_generation.partial_image`` and
+        ``interaction.completed`` becomes ``image_generation.completed`` with mapped
+        usage, mirroring ``normalize_image_stream_chunk``.
         """
         normalized: list[dict[str, Any]] = []
         event_type = data.get("type") or data.get("event_type")
@@ -1581,12 +1527,8 @@ class GeminiAdapter(
         return normalized
 
     def _build_image_edit_raw(self, request: Any) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Build raw Gemini image edit body without extra merge or field policy.
-
-        Overrides BaseProvider._build_image_edit_raw so the dispatch routes
-        image_edit through the chokepoint.  Downloads are handled separately
-        in image_edit() after the chokepoint (mirroring the chat pattern).
-        """
+        """Build the Gemini image edit body; the dispatch routes image_edit through
+        the chokepoint, and downloads happen in image_edit() afterwards."""
         self._warn_unsupported_image_params(request, edit=True)
         self._warn_unsupported_image_count(request, edit=True)
 
@@ -1725,8 +1667,8 @@ class GeminiAdapter(
     ) -> AsyncIterator[str]:
         """Gemini does not support streaming image edits.
 
-        Raising a clean ProviderError (instead of NotImplementedError) keeps
-        the failure a 400 invalid_request_error rather than a 500.
+        Raising ProviderError instead of NotImplementedError keeps the failure a 400
+        invalid_request_error rather than a 500.
         """
         raise ProviderError(
             message=(

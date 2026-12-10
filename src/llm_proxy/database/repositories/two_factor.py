@@ -1,5 +1,3 @@
-"""Repository for TOTP secrets and one-time recovery codes."""
-
 from datetime import UTC, datetime
 
 from sqlalchemy import delete, func, select, update

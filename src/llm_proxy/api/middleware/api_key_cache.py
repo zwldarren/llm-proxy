@@ -1,7 +1,4 @@
-"""API key cache module.
-
-In-memory cache for API keys with TTL to reduce database lookups.
-"""
+"""In-memory API key cache with TTL, to reduce database lookups."""
 
 import asyncio
 import time
@@ -12,29 +9,24 @@ from threading import Lock
 from llm_proxy.core.budget import BudgetEnvelope
 from llm_proxy.core.constants import API_KEY_CACHE_TTL_SECONDS
 
-# TTL for the per-key budget-spend cache. Budget enforcement queries the
-# usage table on cache miss only, bounding the extra load to one indexed SUM
-# per key per TTL window. A short TTL keeps the enforced spend close to the
-# real (asynchronously written) usage.
+# TTL for the per-key budget-spend cache: budget enforcement queries the usage table on
+# cache miss only, bounding the extra load to one indexed SUM per key per TTL window. A
+# short TTL keeps the enforced spend close to the asynchronously written usage.
 BUDGET_SPEND_CACHE_TTL_SECONDS = 15.0
 
-# Short-lived negative cache for keys that failed verification. Repeating the
-# same bogus key (the cheap form of an auth-flood) must not re-run the
-# verification against every stored key each time. Kept deliberately short so
-# a newly created key is never locked out for long even if a cache
-# invalidation is missed.
+# Short-lived negative cache for keys that failed verification: repeating the same bogus
+# key (the cheap form of an auth-flood) must not re-run the verification against every
+# stored key. Kept short so a newly created key is never locked out for long.
 NEGATIVE_KEY_CACHE_TTL_SECONDS = 10.0
 NEGATIVE_KEY_CACHE_MAX = 4096
 
-# ``last_used_at`` is purely informational (the admin UI's "last used" column).
-# Persisting it on every authenticated request cost one pooled DB connection
-# per request and, under sustained load, let connection-checkout waiters pile
-# up faster than the pool could drain — a 30s checkout timeout death spiral
-# that surfaced as 500s and multi-second tail latency. Updates are throttled
-# per key, per process, instead.
+# ``last_used_at`` is purely informational (the admin UI's "last used" column). Persisting
+# it on every authenticated request cost one pooled DB connection per request and, under
+# sustained load, a 30s connection-checkout death spiral. Updates are throttled per key, per
+# process, instead.
 LAST_USED_UPDATE_INTERVAL_S = 60.0
-# Bound on the throttle map: a long tail of one-off key names must not grow it
-# without limit. Clearing loses only throttling state, never correctness.
+# Bound on the throttle map: a long tail of one-off key names must not grow it without
+# limit. Clearing loses only throttling state, never correctness.
 LAST_USED_TRACKED_MAX = 100_000
 _last_used_updates: dict[str, float] = {}
 _last_used_updates_lock = Lock()
@@ -43,9 +35,8 @@ _last_used_updates_lock = Lock()
 def claim_last_used_update(key_name: str) -> bool:
     """Return True when ``last_used_at`` for *key_name* is due for persistence.
 
-    Marks the key as updated, so concurrent callers inside the interval are
-    rejected. Callers must only schedule the DB write when this returns True;
-    a throttled call must not create a background task or open a session.
+    Marks the key as updated, so concurrent callers inside the interval are rejected.
+    Callers must only schedule the DB write when this returns True.
     """
     now = time.monotonic()
     with _last_used_updates_lock:
@@ -61,9 +52,8 @@ def claim_last_used_update(key_name: str) -> bool:
 async def persist_key_last_used(key_name: str) -> None:
     """Persist ``last_used_at`` for *key_name* (unthrottled).
 
-    Callers must gate scheduling with :func:`claim_last_used_update` *before*
-    creating a background task, so throttled requests never pay task-creation
-    cost. Prefer this over :func:`update_key_last_used` on hot paths.
+    Callers must gate scheduling with :func:`claim_last_used_update` *before* creating a
+    background task, so throttled requests never pay task-creation cost.
     """
     from llm_proxy.database import ApiKeyRepository, get_async_session_context
     from llm_proxy.observability.logger import get_logger
@@ -79,23 +69,19 @@ async def update_key_last_used(key_name: str) -> None:
     """Persist ``last_used_at`` for *key_name*, throttled per key.
 
     Compatibility wrapper: claims the throttle slot and then persists.
-    Hot-path callers should claim synchronously and schedule
-    :func:`persist_key_last_used` only when the claim succeeds.
     """
     if claim_last_used_update(key_name):
         await persist_key_last_used(key_name)
 
 
-# Single-flight guards: when a TTL window rolls over, every in-flight request
-# on a worker sees the same expired cache. Without these locks each one would
-# independently refresh from the DB / re-run bcrypt, multiplying the burst by
-# the concurrency level.
+# Single-flight guards: when a TTL window rolls over, every in-flight request on a worker
+# sees the same expired cache. Without these locks each one would independently refresh from
+# the DB / re-run bcrypt, multiplying the burst by the concurrency level.
 _api_key_refresh_lock: asyncio.Lock | None = None
 _key_verification_lock: asyncio.Lock | None = None
 
 
 def get_api_key_refresh_lock() -> asyncio.Lock:
-    """Process-wide lock serializing API-key cache refreshes."""
     global _api_key_refresh_lock
     if _api_key_refresh_lock is None:
         _api_key_refresh_lock = asyncio.Lock()
@@ -103,7 +89,6 @@ def get_api_key_refresh_lock() -> asyncio.Lock:
 
 
 def get_key_verification_lock() -> asyncio.Lock:
-    """Process-wide lock serializing key verification on cache misses."""
     global _key_verification_lock
     if _key_verification_lock is None:
         _key_verification_lock = asyncio.Lock()
@@ -112,16 +97,14 @@ def get_key_verification_lock() -> asyncio.Lock:
 
 @dataclass
 class CachedApiKey:
-    """Cached API key record."""
-
     name: str
     key_hash: str
     is_active: bool
     allowed_models: list[str] | None
     allowed_mcp_servers: list[str] | None = None
     user_id: int | None = None
-    # Owner-user snapshot used to enforce account status and user-level model
-    # constraints at request time without a per-request database join.
+    # Owner snapshot used to enforce account status and user-level model constraints at
+    # request time without a per-request database join.
     user_allowed_models: list[str] | None = None
     user_is_active: bool = True
     # A forced password change blocks every credential owned by the user,
@@ -130,22 +113,19 @@ class CachedApiKey:
     # Expiry and budget configuration, enforced at request time.
     expires_at: datetime | None = None
     budget: BudgetEnvelope = field(default_factory=BudgetEnvelope)
-    # Admin-set account-level budget envelope for the key's owner, enforced
-    # at request time across all of the owner's keys (empty = unlimited).
+    # Admin-set account-level budget envelope for the key's owner, enforced at request time
+    # across all of the owner's keys (empty = unlimited).
     user_budget: BudgetEnvelope = field(default_factory=BudgetEnvelope)
-    # Per-key requests-per-minute cap (None = unlimited), enforced at
-    # request-auth time from this snapshot.
+    # Per-key requests-per-minute cap (None = unlimited).
     rate_limit_rpm: int | None = None
-    # Admin-set account-level requests-per-minute cap for the key's owner,
-    # enforced across every key the owner has (None = unlimited).
+    # Admin-set account-level requests-per-minute cap for the key's owner, enforced across
+    # every key the owner has (None = unlimited).
     user_rate_limit_rpm: int | None = None
     cached_at: float = field(default_factory=time.time)
 
 
 @dataclass
 class VerifiedKeyInfo:
-    """Information about a verified API key."""
-
     name: str
     allowed_models: list[str] | None
     allowed_mcp_servers: list[str] | None = None
@@ -159,10 +139,9 @@ class VerifiedKeyInfo:
     # Snapshot of the owner's forced-password-change flag at verification.
     must_change_password: bool = False
     verified_at: float = field(default_factory=time.time)
-    # The stored ``key_hash`` this record matched: the key's digest, or a
-    # legacy bcrypt hash. Retained so an expired entry can be re-validated by
-    # looking the value up in the refreshed key snapshot instead of re-running
-    # the comparison.
+    # The stored ``key_hash`` this record matched: the key's digest, or a legacy bcrypt
+    # hash. Retained so an expired entry can be re-validated against the refreshed snapshot
+    # instead of re-running the comparison.
     key_hash: str | None = None
 
 
@@ -170,9 +149,9 @@ class VerifiedKeyInfo:
 class ApiKeyCache:
     """In-memory cache for API keys with TTL.
 
-    Thread-safe with two-level caching:
-    1. _all_keys: All API keys from database (for verification)
-    2. _verified_keys: digest -> verified key info (fast path for repeat requests)
+    Thread-safe, with two levels: ``_all_keys`` holds every key from the database (for
+    verification) and ``_verified_keys`` maps a digest to the verified info (the fast path
+    for repeat requests).
     """
 
     ttl: float = API_KEY_CACHE_TTL_SECONDS
@@ -183,18 +162,15 @@ class ApiKeyCache:
     _lock: Lock = field(default_factory=Lock)
 
     def is_expired(self) -> bool:
-        """Check if the cache has expired."""
         return time.time() - self._last_refresh > self.ttl
 
     def get_all_keys(self) -> list[CachedApiKey] | None:
-        """Get all cached keys if cache is valid."""
         with self._lock:
             if self.is_expired():
                 return None
             return self._all_keys.copy()
 
     def set_all_keys(self, keys: list[CachedApiKey]) -> None:
-        """Update the cache with new keys."""
         with self._lock:
             self._all_keys = keys
             self._last_refresh = time.time()
@@ -237,7 +213,6 @@ class ApiKeyCache:
         key_hash: str | None = None,
         must_change_password: bool = False,
     ) -> None:
-        """Cache a verified API key for fast future lookups."""
         with self._lock:
             self._verified_keys[api_key_sha256] = VerifiedKeyInfo(
                 name=name,
@@ -254,7 +229,6 @@ class ApiKeyCache:
             )
 
     def evict_verified_key(self, api_key_sha256: str) -> None:
-        """Drop a verified-key entry (e.g., when the key has expired)."""
         with self._lock:
             self._verified_keys.pop(api_key_sha256, None)
 
@@ -278,7 +252,6 @@ class ApiKeyCache:
             self._negative_keys[api_key_sha256] = time.monotonic() + NEGATIVE_KEY_CACHE_TTL_SECONDS
 
     def invalidate(self) -> None:
-        """Invalidate the cache."""
         with self._lock:
             self._all_keys = []
             self._verified_keys = {}
@@ -286,13 +259,11 @@ class ApiKeyCache:
             self._last_refresh = 0.0
 
 
-# Global API key cache
 _api_key_cache: ApiKeyCache | None = None
 _api_key_cache_lock = Lock()
 
 
 def get_api_key_cache() -> ApiKeyCache:
-    """Get the global API key cache instance."""
     global _api_key_cache
     if _api_key_cache is None:
         with _api_key_cache_lock:
@@ -305,8 +276,8 @@ def get_api_key_cache() -> ApiKeyCache:
 def invalidate_api_key_cache() -> None:
     """Invalidate the global API key cache.
 
-    Call this when API keys are created, updated, or deleted. Also drops the
-    budget spend cache so budget edits / resets take effect immediately.
+    Call this when API keys are created, updated, or deleted. Also drops the budget spend
+    cache so budget edits and resets take effect immediately.
     """
     cache = get_api_key_cache()
     cache.invalidate()
@@ -334,8 +305,8 @@ def _user_snapshot(user_map: dict[int, UserSnapshot], user_id: int | None) -> Us
 async def get_cached_api_keys() -> list[CachedApiKey]:
     """Get API keys from cache or database.
 
-    A miss triggers one refresh; concurrent callers wait on a single-flight
-    lock and then re-read the cache rather than each issuing their own query.
+    A miss triggers one refresh; concurrent callers wait on a single-flight lock and then
+    re-read the cache rather than each issuing their own query.
     """
     cache = get_api_key_cache()
     cached_keys = cache.get_all_keys()
@@ -362,8 +333,8 @@ async def _refresh_cached_api_keys(cache: ApiKeyCache) -> list[CachedApiKey]:
         repo = ApiKeyRepository(session)
         all_keys = await repo.list_api_keys()
 
-        # Snapshot the owning users' status and model constraints so request
-        # authentication can enforce them without an extra per-request join.
+        # Snapshot the owning users' status and model constraints so request authentication
+        # can enforce them without an extra per-request join.
         from sqlalchemy import select
 
         from llm_proxy.database.tables import UserRecord
@@ -418,17 +389,13 @@ async def _refresh_cached_api_keys(cache: ApiKeyCache) -> list[CachedApiKey]:
         return cached_keys
 
 
-# --- Budget spend cache ------------------------------------------------------
-
-
 @dataclass
 class BudgetSpendCache:
     """Short-TTL spend cache for budget enforcement.
 
-    Avoids running a SUM query against the usage table on every request for
-    budget-limited keys/accounts. Staleness up to ``ttl`` seconds is
-    acceptable: usage records themselves are written asynchronously, so
-    enforcement is best-effort either way.
+    Avoids a SUM query against the usage table on every request for budget-limited
+    keys/accounts. Staleness up to ``ttl`` seconds is acceptable: usage records are written
+    asynchronously, so enforcement is best-effort either way.
     """
 
     ttl: float = BUDGET_SPEND_CACHE_TTL_SECONDS
@@ -440,12 +407,11 @@ class BudgetSpendCache:
     def get(self, key_name: str, window_start: float | None = None) -> float | None:
         """Return the cached spend for ``key_name`` if still fresh.
 
-        ``window_start`` is the unix timestamp of the budget window the caller
-        is enforcing. An entry recorded for a *different* window (a calendar
-        rollover or a manual reset since it was cached) is treated as a miss
-        and dropped, so a previous window's spend is never enforced against
-        the current one. Entries cached without a window identity match any
-        window.
+        ``window_start`` is the unix timestamp of the budget window the caller is enforcing.
+        An entry recorded for a *different* window (a calendar rollover or a manual reset
+        since it was cached) is treated as a miss and dropped, so a previous window's spend
+        is never enforced against the current one. Entries cached without a window identity
+        match any window.
         """
         with self._lock:
             entry = self._spend.get(key_name)
@@ -461,12 +427,10 @@ class BudgetSpendCache:
             return spend
 
     def set(self, key_name: str, spend: float, window_start: float | None = None) -> None:
-        """Cache the current-period spend for ``key_name``."""
         with self._lock:
             self._spend[key_name] = (spend, time.time(), window_start)
 
     def invalidate(self, key_name: str | None = None) -> None:
-        """Drop cached spend for one key (or all keys)."""
         with self._lock:
             if key_name is None:
                 self._spend.clear()
@@ -479,7 +443,6 @@ _budget_spend_cache_lock = Lock()
 
 
 def get_budget_spend_cache() -> BudgetSpendCache:
-    """Get the global budget spend cache instance."""
     global _budget_spend_cache
     if _budget_spend_cache is None:
         with _budget_spend_cache_lock:

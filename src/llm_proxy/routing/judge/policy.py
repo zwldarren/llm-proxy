@@ -1,32 +1,13 @@
 """When the routing judge is consulted, and what a consultation leaves behind.
 
-Pure policy, no I/O (ADR-0018). It lives here rather than in the request path so
-the evaluation rig can measure the *same* rule the proxy ships — a gate that is
-only approximated offline is a gate nobody has evidence for.
-
-Three questions, in order:
-
-1. **May the judge speak at all?** Enabled, configured with a model, and the
-   request's virtual model is listed in ``modes``.
-2. **Is this turn one the judge can actually judge?** Only the first turn of a
-   conversation qualifies, and never a background call: the client is not waiting
-   on the answer, so there is no client latency budget to spend (ADR-0018 names
-   tool-loop steps, subagents and background calls as non-judged callers). The
-   judge is shown user turns and capability flags
-   but never assistant or tool content, so from turn two onward it cannot see the
-   agent state that decides difficulty — the ensemble can, and it keeps the call.
-3. **Does the gate fire?** Predicates are measured, not assumed: the rig reports
-   candidate triggers side by side (``GateSpec`` in
-   :mod:`llm_proxy.routing.eval.harness`). Every recorded corpus prefers that the
-   gate stay *closed* once the ensemble's over-tier distortion is fixed
-   (ADR-0029): no predicate set leaves the judge in shadow-only sampling, and
-   ``always=True`` is the operator's deliberate open-gate override.
-   ``not_low_anchor`` is configurable — the measured default of ADR-0028, kept
-   for deployments whose rig run shows a judge-only band.
-
-Shadow mode is expressed here too, because "consult but do not obey" is a
-property of the consultation, not of the caller: a shadow consultation records a
-verdict and its cost, and :attr:`JudgeConsultation.owns_tier` stays false.
+Pure policy, no I/O (ADR-0018), shared with the evaluation rig so the gate that
+ships is the gate that was measured. Questions, in order: may the judge speak
+(enabled, configured, mode listed); may this turn be judged (first turn only,
+never background: from turn two onward the judge cannot see the agent state
+that decides difficulty); does the gate fire (predicates measured; every
+recorded corpus prefers the gate closed once the ensemble's over-tier
+distortion is fixed, ADR-0029, with the operator's open-gate override).
+Shadow consultations record and never obey, so ``owns_tier`` stays false.
 """
 
 from dataclasses import dataclass
@@ -41,13 +22,11 @@ _FOLLOWUP_ROLES = frozenset({"assistant", "tool"})
 
 
 def complexity_band_fires(complexity: float, band: tuple[float, float]) -> bool:
-    """Whether ``complexity`` lands inside the half-open band ``[low, high)``.
+    """Whether ``complexity`` lands in the half-open band ``[low, high)``.
 
-    Half-open to match the public tier mapping the band is read from
-    (:func:`llm_proxy.routing.selector._derive_tier` maps ``[0.33, 0.67)`` to
-    MEDIUM) and ADR-0018, which writes the band ``[0.33, 0.67)``. Configuration
-    rejects a degenerate band, because a band this predicate can never fire was
-    a trigger nobody measured.
+    Half-open, matching the public tier mapping (``_derive_tier`` maps
+    ``[0.33, 0.67)`` to MEDIUM) and ADR-0018's band. Configuration rejects a
+    degenerate band, which would be a trigger nobody measured.
     """
     low, high = band
     return low <= complexity < high
@@ -56,12 +35,11 @@ def complexity_band_fires(complexity: float, band: tuple[float, float]) -> bool:
 def not_low_anchor_fires(complexity: float) -> bool:
     """Whether the ensemble placed the turn anywhere but the trivial low anchor.
 
-    The ensemble's complexity snaps to the tier anchors ``{0.00, 0.40, 0.68,
-    0.90}``, so "not the low anchor" is the same predicate the rig reports as
-    ``not_low_anchor``: every turn the ensemble did not already call trivial.
-    It consults 80–96% of eligible turns — the ship-measured default of
-    ADR-0028 that was amended off by default once the recorded corpora showed
-    the judge below the fixed ensemble on every high-call gate (ADR-0029).
+    Ensemble complexity snaps to the anchors ``{0.00, 0.40, 0.68, 0.90}``, so
+    this is the same predicate the rig reports as ``not_low_anchor``. Consults
+    80-96% of eligible turns: the ship-measured default of ADR-0028, amended
+    off once the corpora showed the judge below the fixed ensemble on every
+    high-call gate (ADR-0029).
     """
     return complexity > 0.0
 
@@ -74,20 +52,13 @@ def verdict_consumable(
 ) -> bool:
     """Whether a non-abstaining verdict may own the tier (the consumption bar).
 
-    A consulted verdict is not automatically right: on the recorded corpora the
-    judge's confident verdicts are far more accurate than its hedged ones, and
-    its escalation probability carries independent signal (ADR-0029). The bar is
-    the judge's *own* meta-confidence, never the ensemble's: the tier
-    probability mass on the option it chose (``verdict.confidence``) or the
-    probability it puts on "a frontier model would measurably beat a cheap one"
-    (``verdict.escalation_probability``). Configuring either threshold applies
-    the verdict when **either** bar is met; both unset apply every
-    non-abstaining verdict — the behavior the bars amend.
-
-    The thresholds live on the consultation (carried from configuration at
-    consult time), so the same pure rule decides ownership on the request path
-    and in the rig — a consumption policy approximated only offline is a policy
-    nobody has evidence for, exactly as for the gate.
+    The bar is the judge's own meta-confidence, never the ensemble's: the
+    probability mass on the option it chose (``verdict.confidence``) or on
+    "a frontier model would beat a cheap one" (``escalation_probability``);
+    the corpora show confident verdicts far more accurate than hedged ones
+    (ADR-0029). Either configured bar met applies the verdict; both unset apply
+    every non-abstaining verdict. The bars ride the consultation, so the same
+    pure rule decides ownership on the request path and in the rig.
     """
     if verdict.tier is None:
         return False
@@ -243,10 +214,9 @@ class JudgeConsultation:
     def owns_tier(self) -> bool:
         """True when this verdict replaces the ensemble's tier for this turn.
 
-        Three ways not to own it: the consultation is shadow (never obeyed),
-        the verdict abstained, or the verdict cleared neither consumption bar
-        (ADR-0029). A held verdict is still recorded in full — it is evidence
-        for the next consumption-policy measurement, not waste.
+        Not owning it: shadow (never obeyed), an abstained verdict, or neither
+        consumption bar cleared (ADR-0029). A held verdict is recorded in full
+        as evidence for the next consumption-policy measurement.
         """
         if self.plan.shadow or self.verdict is None:
             return False
@@ -259,13 +229,10 @@ class JudgeConsultation:
     def as_meta(self) -> dict[str, Any]:
         """Flatten the consultation into the decision's telemetry record.
 
-        ``confidence`` here is the judge's own mass on the option it chose, kept
-        for measurement only: it is a distribution-peakiness statistic, not
-        P(correct), and it must never reach a :class:`TierVote`.
-
-        ``rubric_version`` pins the verdict to the rubric that produced it: the
-        rubric module bumps the constant on any incompatible edit precisely so
-        logged verdicts stay comparable within one version.
+        ``confidence`` is the judge's own mass on its chosen option, a
+        distribution-peakiness statistic for measurement only, never a
+        :class:`TierVote` input. ``rubric_version`` pins logged verdicts to the
+        rubric that produced them so verdicts stay comparable within one version.
         """
         verdict = self.verdict
         return {

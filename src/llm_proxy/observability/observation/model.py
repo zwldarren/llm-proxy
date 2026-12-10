@@ -1,25 +1,16 @@
 """The one normalized fact set every observability sink reads.
 
-An :class:`EventContext` is the collector's working state — mutable, with
-streaming buffers and provider-specific fields. A :class:`RequestObservation` is
-the finished, immutable snapshot taken at the end of a request: it is neither a
-database row nor a Langfuse payload, but the upstream fact both are projected
-from. Adding a backend must not require understanding the request lifecycle;
-adding a field must not require touching every sink.
+A :class:`RequestObservation` is the finished, immutable snapshot taken at the end
+of a request: neither a database row nor a Langfuse payload, but the upstream fact
+both are projected from. Adding a backend must not require understanding the
+request lifecycle; adding a field must not require touching every sink.
 
 Sections are grouped by the question they answer (who / where / what / how much /
-how long / how it ended), so a sink declares which sections it consumes. Audit
-classification (``event_type``, ``outcome`` …) and the hash chain are *not* here:
-they are the request-log sink's projection of these facts, not part of the
-generic observation — an OTLP or Phoenix backend must not have to understand
-them.
-
-``content`` is captured only when the request paid to capture it; whether a sink
-is allowed to *see* it is a separate decision, made by
-:mod:`llm_proxy.observability.observation.policy`. The collector records what
-exists; the policy narrows it per sink.
-
-See ADR-0044.
+how long / how it ended). Audit classification (``event_type``, ``outcome`` …) and
+the hash chain are the request-log sink's projection of these facts, not part of
+the generic observation. Content is captured only when the request paid for it;
+whether a sink may *see* it is
+:mod:`llm_proxy.observability.observation.policy` (ADR-0044).
 """
 
 from collections.abc import Mapping
@@ -36,13 +27,9 @@ class ObservationKind(StrEnum):
     """What kind of operation an observation describes.
 
     The endpoint lifecycle is ``REQUEST``; the standalone situations (tool calls,
-    proxy-executed web searches, judge consultations, realtime turns) each have
-    their own kind so a sink can subscribe to the ones it understands.
-
-    Only ``REQUEST`` is produced today: the remaining situations still build their
-    rows in the intake and adopt the bus one at a time (ADR-0044, migration step
-    6). The other kinds are declared so that adoption is a producer change, not a
-    protocol change.
+    proxy-executed web searches, judge consultations, realtime turns) get their own
+    kind so a sink can subscribe to the ones it understands. Only ``REQUEST`` is
+    produced today: the rest adopt the bus one at a time (ADR-0044).
     """
 
     REQUEST = "request"
@@ -59,8 +46,8 @@ class CoreFacts:
     request_id: str
     trace_id: str | None
     #: The pipeline's request type, or ``None`` when it never set one. Kept
-    #: distinct from the "chat" default a log row shows, because a backend
-    #: profile must not guess a type the pipeline did not declare.
+    #: distinct from the "chat" default a log row shows, so a backend profile never
+    #: guesses a type the pipeline did not declare.
     request_type: str | None
     log_type: str
     endpoint: str
@@ -158,10 +145,8 @@ class ContentFacts:
     response_body: Any = None
     assembled_response_body: Any = None
     #: The buffered raw SSE text, verbatim. This is the one content field a
-    #: projection does not rewrite: it exists for byte-exact replay, so masking
-    #: it would defeat its purpose. A policy can only cap it (see
-    #: ``projection``); turning raw capture on is the operator's decision to store
-    #: the frames as they arrived.
+    #: projection does not rewrite: it exists for byte-exact replay, so masking it
+    #: would defeat its purpose and a policy can only cap it.
     raw_stream: bytes | None = None
     #: Whether raw SSE capture was requested (``None`` raw frames then mean
     #: "nothing arrived", not "raw capture was off").
@@ -169,7 +154,7 @@ class ContentFacts:
     raw_stream_truncated: bool = False
     #: The transformer's accumulated blocks for a finished stream, for a backend
     #: that renders richer output than the reassembled body (tool calls, …). It
-    #: carries tool arguments, so it is content: a projection masks it.
+    #: carries tool arguments, so a projection masks it as content.
     stream_output_blocks: Any = None
     streaming: bool = False
     #: Whether the capture actually kept the payloads (the sampling decision).
@@ -195,9 +180,9 @@ class RequestObservation:
     """One finished operation, normalized for every sink.
 
     ``attributes`` carries the residual, non-content metadata a sink may publish
-    as-is (endpoint, request type, routing details, fallback entries). It is a
-    plain mapping because sinks render it differently: the log store persists it
-    as ``log_metadata``, Langfuse merges it into ``metadata``.
+    as-is (endpoint, request type, routing details, fallback entries). It is a plain
+    mapping because sinks render it differently: the log store persists it as
+    ``log_metadata``, Langfuse merges it into ``metadata``.
     """
 
     kind: ObservationKind

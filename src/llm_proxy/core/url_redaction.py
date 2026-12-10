@@ -1,9 +1,7 @@
 """URL rendering for log lines and operator-visible messages.
 
-A URL the operator configured can carry a credential: userinfo on a Redis or
-provider URL, an API key in a query string. The whole URL is useless in a log
-line anyway, so every rendering drops credentials, query and fragment and keeps
-only scheme, host, port and path.
+A URL the operator configured can carry a credential: userinfo, or an API key in
+its query string. Every rendering keeps only scheme, host, port and path.
 """
 
 from urllib.parse import urlsplit, urlunsplit
@@ -12,11 +10,9 @@ from urllib.parse import urlsplit, urlunsplit
 def redact_url(url: str, *, empty_host: str = "<url>") -> str:
     """Render ``url`` without userinfo, query or fragment.
 
-    ``empty_host`` names the placeholder returned when the value carries no
-    hostname at all — a relative path, or something that is not a URL.
-
-    Raises nothing: a value ``urlsplit`` cannot parse, or whose port is not a
-    number, renders as the placeholder rather than as a traceback in the caller.
+    ``empty_host`` is returned when the value has no hostname (a relative path,
+    or not a URL), and for anything ``urlsplit`` cannot parse or whose port is
+    not a number: never raises.
     """
     try:
         parsed = urlsplit(url)

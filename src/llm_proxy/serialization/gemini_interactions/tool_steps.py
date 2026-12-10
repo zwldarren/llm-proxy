@@ -1,17 +1,11 @@
 """Built-in (server-side) tool steps in the Interactions timeline.
 
-Gemini 3+ *tool context circulation* returns built-in tool invocations and
-results as their own steps (``google_search_call`` / ``google_search_result``,
-``code_execution_call`` / ``code_execution_result``, ``url_context_*``,
-``mcp_server_tool_*``, ``file_search_*``, ``google_maps_*``, ``tool_search_*``,
-``retrieval_*``, ``processing_*``). The docs require stateless clients to pass
-those steps back verbatim on the next turn, signatures included, or the tool
-context is lost. ``interactions.create`` responses therefore keep them, and the
-request builder replays them right before the ``function_call`` step of the
-turn they preceded (the block the client's next request anchors on).
-
-Both the non-streaming response parser and the streaming converter use this
-module so the two paths cache the same request-safe shape.
+Gemini 3+ tool context circulation returns built-in tool invocations and results
+as their own steps (``google_search_*``, ``code_execution_*``, ``url_context_*``,
+``mcp_server_tool_*`` ...). Stateless clients must pass them back verbatim,
+signatures included, or the tool context is lost, so the request builder replays
+them right before the ``function_call`` step they preceded. The response parser
+and the streaming converter share this module to cache one request-safe shape.
 """
 
 from typing import Any
@@ -46,14 +40,13 @@ _RESPONSE_ONLY_KEYS: frozenset[str] = frozenset({"status", "error", "created", "
 
 
 def is_replayable_step(step: Any) -> bool:
-    """Whether *step* is a built-in tool step that belongs in stateless history."""
     return isinstance(step, dict) and step.get("type") in REPLAY_STEP_TYPES
 
 
 def replay_step(step: Any) -> dict[str, Any] | None:
-    """Return a request-safe copy of a built-in step, or None when unusable.
+    """Return a request-safe copy of a built-in step, or ``None`` when unusable.
 
-    Response-only bookkeeping (``status``, ``error`` …) is stripped; everything
+    Response-only bookkeeping (``status``, ``error`` ...) is stripped; everything
     else, notably ``signature``, ``id`` and ``call_id``, is carried verbatim.
     """
     if not is_replayable_step(step):
@@ -65,10 +58,9 @@ def replay_step(step: Any) -> dict[str, Any] | None:
 def merge_step_delta(step: dict[str, Any], delta: dict[str, Any]) -> None:
     """Merge one streamed ``step.delta`` payload into its in-progress step.
 
-    Streams deliver a built-in step as ``step.start`` + deltas; the exact delta
-    shape varies per tool, so the merge is structural: content lists append,
-    objects merge, string fragments (``arguments`` / ``result``) concatenate,
-    and any other value replaces the previous one.
+    The delta shape varies per tool, so the merge is structural: lists append,
+    objects merge, ``arguments``/``result`` fragments concatenate, and any other
+    value replaces the previous one.
     """
     for key, value in delta.items():
         if key == "type":

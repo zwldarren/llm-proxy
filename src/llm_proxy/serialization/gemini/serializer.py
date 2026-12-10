@@ -1,7 +1,5 @@
-"""Gemini provider serializer.
-
-Registered here (ADR-0003); mixin modules live alongside in this package.
-The GeminiStreamingTransformer lives in .streaming_converter.
+"""Gemini provider serializer, registered here (ADR-0003). Mixin modules live
+alongside in this package; the streaming transformer is in ``.streaming_converter``.
 """
 
 from typing import Any
@@ -27,12 +25,6 @@ class GeminiProviderSerializer(
     GeminiRequestBuilderMixin,
     ProviderSerializer,
 ):
-    """Gemini Provider serializer.
-
-    Handles Unified -> Gemini conversion for provider requests,
-    and Gemini -> Unified conversion for provider responses.
-    """
-
     _DEFAULT_PROVIDER_NAME = "gemini"
 
     @classmethod
@@ -40,11 +32,7 @@ class GeminiProviderSerializer(
         return sanitize_gemini_schema(schema)
 
     def get_chunk_converter(self, model: str = "", request_id: str = ""):
-        """Return a Gemini-specific chunk converter.
-
-        Converts Gemini native streaming chunks to canonical OpenAI
-        ``chat.completion.chunk`` dicts.
-        """
+        """Return a converter from Gemini native chunks to OpenAI ``chat.completion.chunk``."""
         from llm_proxy.serialization.gemini.streaming_converter import GeminiStreamingTransformer
 
         return GeminiStreamingTransformer(model=model, request_id=request_id)

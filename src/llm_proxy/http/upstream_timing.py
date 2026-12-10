@@ -1,19 +1,16 @@
 """Per-request upstream-wait accounting for the overhead response header.
 
 A mutable ``UpstreamTimer`` is bound to a ContextVar by the outermost ASGI
-middleware at request start. ContextVar semantics give every task spawned
-within the request (BaseHTTPMiddleware task groups, detached tasks) a *copy*
-of the binding — but the bound object is shared by reference, so the HTTP
-client wrapper can accumulate upstream wait time from any descendant task and
-the middleware still sees the total when the response starts.
+middleware at request start. Every task spawned within the request gets a
+*copy* of the binding but shares the bound object by reference, so the HTTP
+client wrapper accumulates from any descendant task and the middleware reads
+the total when the response starts.
 """
 
 import contextvars
 
 
 class UpstreamTimer:
-    """Mutable accumulator for time spent waiting on upstream provider calls."""
-
     __slots__ = ("total_ms",)
 
     def __init__(self) -> None:

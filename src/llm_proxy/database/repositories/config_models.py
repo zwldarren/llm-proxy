@@ -1,5 +1,3 @@
-"""Model configuration repository operations."""
-
 from typing import Any
 
 from sqlalchemy import delete
@@ -30,19 +28,13 @@ def _mapping_weight(prov_config: dict[str, Any]) -> float:
 
 
 class ModelRepository(BaseRepository):
-    """Repository for model configuration operations."""
-
     def __init__(self, session) -> None:
-        """Initialize with session and provider repository."""
         super().__init__(session)
         self._provider_repo = ProviderRepository(session)
 
     def _prepare_model_data(self, **kwargs: Any) -> dict[str, Any]:
-        """Prepare model data for database storage.
-
-        Moves parameter_overrides into model_metadata and
-        removes cost fields that are stored on provider mappings instead.
-        """
+        """Moves parameter_overrides into model_metadata, stripping fields stored
+        on provider mappings instead."""
         return self._prepare_metadata_data(
             kwargs,
             parameter_overrides_key="parameter_overrides",
@@ -55,10 +47,7 @@ class ModelRepository(BaseRepository):
         model_id: int,
         providers: list[dict[str, Any]],
     ) -> int:
-        """Create ModelProviderRecord entries for a model.
-
-        Returns the number of valid mappings created.
-        """
+        """Create ``ModelProviderRecord`` entries; returns the count of valid mappings."""
         provider_names: list[str] = [
             name
             for prov_config in providers
@@ -108,23 +97,10 @@ class ModelRepository(BaseRepository):
         providers: list[dict[str, Any]],
         **kwargs: Any,
     ) -> ModelRecord | None:
-        """Create a new model configuration.
-
-        Args:
-            name: The model name (proxy-facing name)
-            providers: List of provider configurations with priorities.
-                Each dict should have: provider_name (str), priority (int, default 0),
-                weight (float, default 1.0), provider_model_name (str | None),
-                input_cost_per_1m (float | None), output_cost_per_1m (float | None),
-                cached_read_cost_per_1m (float | None), cached_write_cost_per_1m (float | None),
-                audio_input_cost_per_1m (float | None), audio_output_cost_per_1m (float | None),
-                reasoning_cost_per_1m (float | None), pricing_tiers (list[dict] | None),
-                pricing_time_windows (list[dict] | None), service_tier_pricing (dict | None),
-                parameter_overrides (dict | None)
-            **kwargs: Additional model configuration options
-
-        Returns:
-            The created ModelRecord or None if no valid providers found
+        """``providers`` dicts carry: provider_name, priority (default 0), weight
+        (default 1.0), provider_model_name, per-1M costs, pricing_tiers,
+        pricing_time_windows, service_tier_pricing, parameter_overrides.
+        Returns None (and deletes the row) when no valid provider is found.
         """
         if not providers:
             return None
@@ -151,13 +127,11 @@ class ModelRepository(BaseRepository):
         return model
 
     async def get_model(self, name: str) -> ModelRecord | None:
-        """Get a model by name."""
         stmt = select(ModelRecord).where(ModelRecord.name == name)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
     async def get_model_with_provider(self, name: str) -> ModelRecord | None:
-        """Get a model with its provider mappings loaded."""
         stmt = (
             select(ModelRecord)
             .options(
@@ -171,7 +145,6 @@ class ModelRepository(BaseRepository):
         return result.scalar_one_or_none()
 
     async def get_all_models(self) -> list[ModelRecord]:
-        """Get all models with their provider mappings."""
         stmt = (
             select(ModelRecord)
             .options(
@@ -191,27 +164,11 @@ class ModelRepository(BaseRepository):
         new_name: str | None = None,
         **kwargs: Any,
     ) -> ModelRecord | None:
-        """Update a model configuration.
-
-        Args:
-            name: The model name to update
-            providers: Optional list of provider configurations to replace existing mappings.
-                Each dict should have: provider_name (str), priority (int, default 0),
-                weight (float, default 1.0), provider_model_name (str | None),
-                input_cost_per_1m (float | None), output_cost_per_1m (float | None),
-                cached_read_cost_per_1m (float | None), cached_write_cost_per_1m (float | None),
-                audio_input_cost_per_1m (float | None), audio_output_cost_per_1m (float | None),
-                image_input_cost_per_1m (float | None), cost_per_image (float | None),
-                audio_cost_per_minute (float | None), tts_cost_per_1m_chars (float | None),
-                web_search_cost_per_1k (float | None), reasoning_cost_per_1m (float | None),
-                pricing_tiers (list[dict] | None),
-                pricing_time_windows (list[dict] | None),
-                service_tier_pricing (dict | None), parameter_overrides (dict | None)
-            new_name: Optional new name to rename the model
-            **kwargs: Additional model configuration options (any ModelRecord column,
-                including the unit-based pricing fields cost_per_image,
-                audio_cost_per_minute, tts_cost_per_1m_chars, web_search_cost_per_1k,
-                image_input_cost_per_1m)
+        """``providers`` (when given) replaces the existing mappings, same dict
+        shape as :meth:`create_model`. ``kwargs`` accept any ModelRecord column,
+        including the unit-based pricing fields (cost_per_image,
+        audio_cost_per_minute, tts_cost_per_1m_chars, web_search_cost_per_1k,
+        image_input_cost_per_1m).
         """
         model = await self.get_model_with_provider(name)
         if not model:
@@ -247,7 +204,6 @@ class ModelRepository(BaseRepository):
         return model
 
     async def _delete_model_provider_mappings(self, model_id: int) -> None:
-        """Delete all provider mappings for a model."""
         stmt = delete(ModelProviderRecord).where(ModelProviderRecord.model_id == model_id)
         await self.session.execute(stmt)
 
@@ -266,38 +222,15 @@ class ModelRepository(BaseRepository):
         pricing_time_windows: list[dict[str, Any]] | None | sentinel = _UNSET,
         service_tier_pricing: dict[str, Any] | None = None,
     ) -> ModelProviderRecord | None:
-        """Update the pricing for a specific model-provider mapping.
+        """Update a mapping's pricing.
 
-        Args:
-            mapping_id: The ID of the ModelProviderRecord to update
-            input_cost_per_1m: New input cost per 1M tokens
-            output_cost_per_1m: New output cost per 1M tokens
-            cached_read_cost_per_1m: New cached read cost per 1M tokens
-                (only updated when not None)
-            cached_write_cost_per_1m: New cached write cost per 1M tokens
-                (only updated when not None)
-            cached_write_long_cost_per_1m: New cached write cost per 1M tokens for
-                long-lifetime writes (only updated when not None)
-            audio_input_cost_per_1m: New audio input cost per 1M tokens
-                (only updated when not None)
-            audio_output_cost_per_1m: New audio output cost per 1M tokens
-                (only updated when not None)
-            reasoning_cost_per_1m: New reasoning-token cost per 1M tokens
-                (only updated when not None)
-            pricing_tiers: New context tiers, replacing the stored list (an
-                empty/None value clears it so stale tiers never linger)
-            pricing_time_windows: New time-of-day windows, replacing the stored
-                list. Omitting it leaves the stored list untouched, which is how
-                the models.dev sync keeps hand-authored windows: the catalog
-                cannot express them, so a sync must not drop them. An explicit
-                ``None`` stores "inherit the model-level list"; an explicit empty
-                list stores "this provider has no windows", which is not the same
-                thing and must not be collapsed into ``None``.
-            service_tier_pricing: New per-service-tier rates, replacing the stored
-                map (an empty/None value clears it)
-
-        Returns:
-            The updated ModelProviderRecord or None if not found
+        Cached/audio/reasoning costs are updated only when not None. ``pricing_tiers``
+        and ``service_tier_pricing`` replace the stored value (empty/None clears
+        it). ``pricing_time_windows`` is sentinel-guarded: omitting it leaves the
+        stored list untouched (the models.dev sync must keep hand-authored
+        windows the catalog cannot express); explicit ``None`` inherits the
+        model-level list and explicit ``[]`` means "no windows", which are not
+        collapsed. Returns None when the mapping does not exist.
         """
         stmt = select(ModelProviderRecord).where(ModelProviderRecord.id == mapping_id)
         result = await self.session.execute(stmt)
@@ -355,18 +288,9 @@ class ModelRepository(BaseRepository):
         mapping_id: int,
         updates: dict[str, Any],
     ) -> ModelProviderRecord | None:
-        """Apply explicit pricing updates to a model-provider mapping.
-
-        Only the keys present in ``updates`` are written (a present ``None``
-        clears the field); absent keys are left untouched. Unknown keys are
-        silently ignored.
-
-        Args:
-            mapping_id: The ID of the ModelProviderRecord to update
-            updates: Mapping of pricing field name to new value (or None to clear)
-
-        Returns:
-            The updated ModelProviderRecord or None if not found
+        """Apply explicit pricing updates: keys present in ``updates`` are written
+        (a present ``None`` clears the field); absent and unknown keys are
+        ignored. Returns None when the mapping does not exist.
         """
         stmt = select(ModelProviderRecord).where(ModelProviderRecord.id == mapping_id)
         result = await self.session.execute(stmt)
@@ -406,18 +330,9 @@ class ModelRepository(BaseRepository):
         name: str,
         updates: dict[str, Any],
     ) -> ModelRecord | None:
-        """Apply explicit metadata updates to a model.
-
-        Only the keys present in ``updates`` are written (a present ``None``
-        clears the field); absent keys are left untouched. Unknown keys are
-        silently ignored.
-
-        Args:
-            name: The model name to update
-            updates: Mapping of metadata field name to new value (or None to clear)
-
-        Returns:
-            The updated ModelRecord or None if not found
+        """Apply explicit metadata updates: keys present in ``updates`` are written
+        (a present ``None`` clears the field); absent and unknown keys are
+        ignored. Returns None when the model does not exist.
         """
         stmt = select(ModelRecord).where(ModelRecord.name == name)
         result = await self.session.execute(stmt)
@@ -435,7 +350,6 @@ class ModelRepository(BaseRepository):
         return model
 
     async def delete_model(self, name: str) -> bool:
-        """Delete a model configuration."""
         model = await self.get_model(name)
         if not model:
             return False

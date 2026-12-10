@@ -1,17 +1,15 @@
 """OpenCode Go provider adapter (the subscription lane).
 
-Serves the Go subscription catalog (models.dev entry ``opencode-go``) on the
-v2 Go root, shaped like the Zen lane: each wire dialect hangs off its own
-path segment (``/openai/v1/chat/completions``, ``/openai/v1/responses``,
+Serves the Go subscription catalog (models.dev entry ``opencode-go``) on the v2 Go
+root, shaped like the Zen lane: each wire dialect hangs off its own path segment
+(``/openai/v1/chat/completions``, ``/openai/v1/responses``,
 ``/anthropic/v1/messages``, ``/google/v1beta/models/{model}:generateContent``,
-``/systemone/v1/systemone``) and the model list lives at ``/v1/models``. The
-Go lane serves OpenAI Responses natively — including for models the Zen lane
-only serves over Chat Completions — and the per-model dialect dispatch
-(``llm_proxy.providers.opencode.adapter``) resolves each model from the Go
-catalog entry, which disagrees with the Console entry on purpose
-(``minimax-m2.7`` / ``qwen3.8-max`` are Anthropic Messages here and Chat
-Completions there). Operators pointing at the legacy flat root set
-``base_url`` to ``https://opencode.ai/zen/go/v1``.
+``/systemone/v1/systemone``) and the model list lives at ``/v1/models``. Go serves
+OpenAI Responses natively, including for models the Zen lane only serves over Chat
+Completions; its per-model dialects come from the Go catalog entry, which disagrees
+with the Console entry on purpose (``minimax-m2.7`` / ``qwen3.8-max`` are Anthropic
+Messages here, Chat Completions there). The legacy flat root is
+``https://opencode.ai/zen/go/v1`` via ``base_url``.
 """
 
 from llm_proxy.core.adapter import register_adapter
@@ -33,9 +31,9 @@ class OpenCodeGoAdapter(OpenCodeGatewayAdapter):
     #: The Go subscription models have their own catalog entry.
     CATALOG_ENTRY = "opencode-go"
 
-    #: The Go docs ask clients to identify themselves with their own
-    #: User-Agent instead of a generic SDK or HTTP-library name. Zen keeps the
-    #: CLI stamp because its free tier only accepts the OpenCode identity.
+    #: The Go docs ask clients to identify with their own User-Agent rather than a
+    #: generic SDK name; Zen keeps the CLI stamp because its free tier only accepts
+    #: the OpenCode identity.
     IDENTIFY_AS_LLM_PROXY = True
 
 

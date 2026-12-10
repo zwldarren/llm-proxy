@@ -1,23 +1,15 @@
 """Middleware decompressing Content-Encoding request bodies.
 
-Codex clients (especially Desktop with login state) may compress request
-bodies (zstd/gzip/br/deflate, possibly stacked). Decode the body before the
-JSON parser runs, strip the now-inaccurate entity headers
-(content-encoding / content-length / transfer-encoding), and reject
-unsupported encodings with a 400 ``invalid_request`` error instead of
-letting the downstream parser fail with a confusing 422.
+Codex clients (especially Desktop with login state) may compress request bodies
+(zstd/gzip/br/deflate, possibly stacked). Decode before the JSON parser runs, rewrite the
+entity headers (content-encoding / content-length / transfer-encoding) to match the plain
+body, and reject an unsupported encoding with a 400 ``invalid_request`` instead of letting
+the parser fail with a confusing 422.
 
-Decompression output is capped at the configured request body limit (the
-same value :class:`~llm_proxy.api.middleware.body_limit.BodySizeLimitMiddleware`
-enforces) as a zip-bomb guard; overflow is rejected with 413 in the same
-envelope as the size limiter. The compressed *input* is read with the same cap
-(``read_limited``), so a stream that declares no trustworthy length — chunked,
-or a highly compressed body — is abandoned mid-read instead of being buffered
-in full first.
-
-Registered to run before ``BodySizeLimitMiddleware`` so the size check
-applies to the decompressed body, and before ``FormEncodedMiddleware``
-so a compressed form-encoded body is still converted.
+Both the compressed input and the decompressed output are capped at the configured
+request body limit (the value :class:`BodySizeLimitMiddleware` enforces) as a zip-bomb
+guard. Registered to run before that limiter, so the limit applies to the decompressed
+body, and before ``FormEncodedMiddleware`` so a compressed form body is still converted.
 """
 
 import asyncio
@@ -46,18 +38,15 @@ _IDENTITY = "identity"
 # against zip bombs.
 _MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024  # 64 MiB
 
-# The decoder runs before authentication (the auth gates only look at
-# headers), so an unauthenticated client can otherwise start arbitrarily many
-# simultaneous decompressions. A small per-worker admission limit bounds peak
-# memory without rejecting legitimate requests: excess requests wait for a
-# slot, they are not refused.
+# The decoder runs before authentication (the auth gates only look at headers), so an
+# unauthenticated client can otherwise start arbitrarily many simultaneous decompressions.
+# A small per-worker admission limit bounds peak memory; excess requests wait, not fail.
 _MAX_CONCURRENT_DECOMPRESSIONS = 4
 _decompress_limiter: asyncio.Semaphore | None = None
 _decompress_limiter_loop: asyncio.AbstractEventLoop | None = None
 
 
 def _get_decompress_limiter() -> asyncio.Semaphore:
-    """Return the per-event-loop decompression semaphore."""
     global _decompress_limiter, _decompress_limiter_loop
     try:
         loop = asyncio.get_running_loop()
@@ -174,12 +163,11 @@ def _error_response(status: int, message: str, type_: str, code: str) -> JSONRes
 async def _run_decompression(limiter: asyncio.Semaphore, decode: Callable[[], bytes]) -> bytes:
     """Run a native decoder off-loop while holding its admission permit.
 
-    ``asyncio.to_thread`` cancellation cannot stop a decoder already running
-    in its worker thread. Releasing the semaphore in a ``finally`` would let a
-    new decoder start while that thread still holds its input/output buffers.
-    Hand release to the executor future's completion callback instead, and
-    shield the future so cancellation of this coroutine does not cancel the
-    future (which would release the permit immediately).
+    ``asyncio.to_thread`` cancellation cannot stop a decoder already running in its worker
+    thread, so releasing the semaphore in a ``finally`` would let a new decoder start while
+    that thread still holds its buffers. Release is handed to the executor future's
+    completion callback, and the future is shielded so cancelling this coroutine does not
+    release the permit immediately.
     """
     loop = asyncio.get_running_loop()
     try:
@@ -194,8 +182,8 @@ async def _run_decompression(limiter: asyncio.Semaphore, decode: Callable[[], by
 async def _dispatch(request: Request, body: BodyReader) -> JSONResponse | None:
     """Decompress request bodies carrying a Content-Encoding header.
 
-    Stacked encodings (e.g. ``gzip, zstd``) are listed in application order
-    per RFC 9110 and are decoded in reverse.
+    Stacked encodings (e.g. ``gzip, zstd``) are listed in application order per RFC 9110
+    and are decoded in reverse.
     """
     if request.method not in ("POST", "PUT", "PATCH"):
         return None
@@ -213,9 +201,8 @@ async def _dispatch(request: Request, body: BodyReader) -> JSONResponse | None:
                 "unsupported_content_encoding",
             )
 
-    # Enforce the configured body limit on both the compressed input and the
-    # decompressed output (zip-bomb guard). A limit of 0 disables the
-    # configured cap and falls back to a fixed safety ceiling.
+    # Enforce the configured body limit on both the compressed input and the decompressed
+    # output (zip-bomb guard). A limit of 0 falls back to a fixed safety ceiling.
     from llm_proxy.config.manager import resolve_security_params
 
     max_size = resolve_security_params(
@@ -226,15 +213,15 @@ async def _dispatch(request: Request, body: BodyReader) -> JSONResponse | None:
     needs_decode = any(encoding != _IDENTITY for encoding in encodings)
     limiter: asyncio.Semaphore | None = None
     if needs_decode:
-        # Admit before reading: otherwise every queued request first buffers
-        # up to ``cap`` compressed bytes while waiting for a decode slot.
+        # Admit before reading: otherwise every queued request first buffers up to
+        # ``cap`` compressed bytes while waiting for a decode slot.
         limiter = _get_decompress_limiter()
         await limiter.acquire()
 
     try:
         try:
-            # Bounded read: the compressed stream is dropped as soon as it
-            # crosses the cap rather than being materialised in full first.
+            # Bounded read: the compressed stream is dropped as soon as it crosses the
+            # cap rather than being materialised in full first.
             body_bytes = await body.read_limited(cap)
         except BodyTooLargeError:
             return _error_response(
@@ -258,8 +245,8 @@ async def _dispatch(request: Request, body: BodyReader) -> JSONResponse | None:
 
         try:
             if limiter is not None:
-                # Ownership of the permit moves to the worker-completion
-                # callback; do not release it in the outer finally.
+                # Ownership of the permit moves to the worker-completion callback; do not
+                # release it in the outer finally.
                 owned_limiter = limiter
                 limiter = None
                 data = await _run_decompression(owned_limiter, _decode_all)

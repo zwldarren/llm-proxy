@@ -1,4 +1,4 @@
-"""Anthropic protocol serializer."""
+"""Anthropic Messages protocol serializer."""
 
 from typing import TYPE_CHECKING, Any
 
@@ -22,11 +22,6 @@ if TYPE_CHECKING:
 
 @register_protocol_serializer("anthropic")
 class AnthropicProtocolSerializer(AnthropicContentMixin, ProtocolSerializer):
-    """Anthropic protocol serializer.
-
-    Handles bidirectional conversion between Unified models and Anthropic API format.
-    """
-
     @property
     def protocol_name(self) -> str:
         return "anthropic"
@@ -64,10 +59,9 @@ class AnthropicProtocolSerializer(AnthropicContentMixin, ProtocolSerializer):
 
         from llm_proxy.models import RequestMetadata
 
-        # Back-compat for non-SDK clients: legacy ``output_format`` aliases
-        # ``output_config.format`` (structured-outputs pre-rename). Body-level
-        # ``betas`` is handled by the protocol's ``on_parse_request`` hook,
-        # which owns the header-context side effect (ADR-0009).
+        # Back-compat: legacy ``output_format`` aliases ``output_config.format``;
+        # body-level ``betas`` belongs to the ``on_parse_request`` hook, which owns
+        # the header-context side effect (ADR-0009).
         if isinstance(data.get("output_format"), dict) and not (
             isinstance(data.get("output_config"), dict)
             and data["output_config"].get("format") is not None
@@ -115,26 +109,24 @@ class AnthropicProtocolSerializer(AnthropicContentMixin, ProtocolSerializer):
             role = msg.get("role", "user")
             content = self.parse_content_blocks(msg.get("content", []))
 
-            # Accept OpenAI-format reasoning_content as a convenience for clients
-            # that mix protocols — parse it into ThinkingBlock / RedactedThinkingBlock.
-            # Reasoning precedes the answer text, so insert at the front of the
-            # block list (see protocols/openai/parsing.py for the same fix).
+            # Accept OpenAI-format reasoning_content from clients that mix
+            # protocols. Reasoning precedes the answer text, so it goes at the
+            # front of the block list (as in protocols/openai/parsing.py).
             if role == "assistant":
                 reasoning_blocks = parse_reasoning_blocks(msg)
                 for reasoning_block in reversed(reasoning_blocks):
                     content.insert(0, reasoning_block)
 
             if role == "user":
-                # Exact-type check: subclasses (CodeExecutionToolResultBlock,
-                # BashCodeExecutionToolResultBlock, ...) are server-side tool
-                # results that must stay in the user turn, not become tool turns.
+                # Exact type: subclasses (CodeExecutionToolResultBlock, ...) are
+                # server-side results that must stay in the user turn.
                 tool_results = [b for b in content if type(b) is ToolResultBlock]
                 if tool_results:
                     for tr in tool_results:
                         conv.messages.append(Message(role="tool", content=[tr]))
-                    # Server-tool result blocks (web_fetch_tool_result, ...)
-                    # share the user turn with client tool_result blocks; keep
-                    # them in a same-role user message instead of dropping them.
+                    # Server-tool results (web_fetch_tool_result, ...) share the
+                    # turn with client tool_result blocks; keep them in a
+                    # same-role user message instead of dropping them.
                     tool_result_ids = {id(b) for b in tool_results}
                     rest = [b for b in content if id(b) not in tool_result_ids]
                     if rest:
@@ -142,10 +134,9 @@ class AnthropicProtocolSerializer(AnthropicContentMixin, ProtocolSerializer):
                 else:
                     conv.messages.append(Message(role="user", content=content))
             else:
-                # Anthropic mid-conversation ``role: "system"`` messages carry
-                # the message-level ``clear_at`` and per-message
-                # ``output_config`` fields; they are not content blocks, so keep
-                # them separately for the provider builder to re-emit.
+                # Mid-conversation ``role: "system"`` messages carry ``clear_at``
+                # and ``output_config``, which are not content blocks: keep them
+                # separately for the provider builder to re-emit.
                 anthropic_extra = None
                 if role == "system":
                     anthropic_extra = {
@@ -164,7 +155,6 @@ class AnthropicProtocolSerializer(AnthropicContentMixin, ProtocolSerializer):
         response,
         context: FormatContext | None = None,
     ) -> dict[str, Any]:
-        """Format InternalResponse to Anthropic response format."""
         content = self.format_content_blocks(response.output)
 
         result: dict[str, Any] = {
@@ -178,10 +168,9 @@ class AnthropicProtocolSerializer(AnthropicContentMixin, ProtocolSerializer):
             else "end_turn",
         }
 
-        # One builder owns the Anthropic usage shape (see
-        # ``protocols/anthropic/usage_payload.py``): exclusive ``input_tokens``,
-        # the cache split, thinking tokens, and the required-nullable fields a
-        # client's generated types expect to be present.
+        # One builder owns the usage shape (``anthropic/usage_payload.py``):
+        # exclusive ``input_tokens``, the cache split, thinking tokens and the
+        # required-nullable fields a generated client type expects.
         usage_source: dict[str, Any] = canonical_usage(response.usage) if response.usage else {}
         for key in (
             "cache_creation",
@@ -197,26 +186,23 @@ class AnthropicProtocolSerializer(AnthropicContentMixin, ProtocolSerializer):
         result["usage"] = build_usage_payload(usage_source)
 
         stop_seq = response.provider_info.get("stop_sequence")
-        # Official messages always carry ``stop_sequence`` — ``null`` when no
-        # custom stop sequence matched — so the field is emitted on every turn
-        # instead of only when one matched.
+        # Official messages always carry ``stop_sequence`` (``null`` when none
+        # matched), so the field is emitted on every turn.
         result["stop_sequence"] = stop_seq
 
-        # Both are required-nullable on ``Message``: the key must be present,
-        # so an unreported value is ``null``, never an omitted field.
+        # Required-nullable on ``Message``: an unreported value is ``null``, not
+        # an omitted key.
         result["stop_details"] = response.provider_info.get("stop_details")
         result["container"] = response.provider_info.get("container")
 
-        # Cache-diagnostics beta: meaningful ``null`` must survive, so key on
+        # Cache-diagnostics beta: a meaningful ``null`` must survive, so key on
         # presence rather than truthiness.
         if "diagnostics" in response.provider_info:
             result["diagnostics"] = response.provider_info["diagnostics"]
 
-        # Server-side auto mode: the classifier results (and the tool-use ids
-        # they key on) must survive the converted path exactly as the native
-        # passthrough tier forwards them, or Claude Code falls back to its own
-        # classifier. Presence-keyed: an explicit empty list is a real result
-        # set, not absence.
+        # Server-side auto mode: classifier results (and the tool-use ids they key on)
+        # must survive the converted path as the native tier forwards them, or Claude
+        # Code falls back to its own classifier. Presence-keyed, not truthiness.
         if "safeguard_results" in response.provider_info:
             result["safeguard_results"] = response.provider_info["safeguard_results"]
 

@@ -1,8 +1,4 @@
-"""Pipeline stages for request processing.
-
-Each stage is an independent class that can be tested in isolation.
-The UnifiedProcessor orchestrates stages in sequence via PipelineState.
-"""
+"""Pipeline stages, run in sequence by UnifiedProcessor over PipelineState."""
 
 from llm_proxy.core.processing.stages.base import PipelineStage, PipelineState
 from llm_proxy.core.processing.stages.composition import create_per_provider_stages

@@ -1,5 +1,3 @@
-"""FastAPI router for OpenResponses protocol endpoints."""
-
 import logging
 import time
 from contextlib import suppress
@@ -53,14 +51,12 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["responses"], dependencies=[Depends(require_any_auth)])
 
-# WebSocket transport router: no router-level HTTP auth dependency (the
-# WebSocket endpoint authenticates the connection itself after accept).
-#: The OpenResponses WebSocket transport's gate policy: auth + budget. The
-#: budget check runs on the handshake and again before every
-#: ``response.create`` turn, so an already-exhausted key cannot keep spending
-#: through the long-lived transport. Per-key RPM/lockout stay off: turns on a
-#: socket are not HTTP request-rate units, and the pre-gate transport was
-#: deliberately permissive there.
+# WebSocket transport router: no router-level HTTP auth; the endpoint
+# authenticates the connection itself after accept.
+#: The OpenResponses WebSocket transport's gate policy: auth + budget. The budget
+#: check runs on the handshake and before every ``response.create`` turn, so an
+#: exhausted key cannot keep spending through the long-lived transport. Per-key RPM
+#: and lockout stay off: socket turns are not HTTP request-rate units.
 OPENRESPONSES_WS_POLICY = GatePolicy(
     extraction=KeyExtraction.WEBSOCKET,
     lockout=False,
@@ -69,15 +65,13 @@ OPENRESPONSES_WS_POLICY = GatePolicy(
     budget=True,
     claim_last_used=False,
 )
-#: The rejection kinds this transport's policy can produce: auth failure and
-#: budget (429/503). The renderer below maps both; the contract test in
-#: ``test_key_gate_contract.py`` pins the policy.
+#: The rejection kinds this transport's policy can produce: auth failure and budget
+#: (429/503); ``test_key_gate_contract.py`` pins the policy.
 
 ws_router = APIRouter(tags=["responses"])
 
 
 async def require_api_key_name(request: Request) -> str:
-    """Require API key authentication and return the authenticated key name."""
     identity = get_request_identity(request)
     api_key_name = identity.api_key_name
     if not api_key_name:
@@ -89,17 +83,7 @@ ApiKeyNameDep = Annotated[str, Depends(require_api_key_name)]
 
 
 def get_response_store_required(request: Request) -> ResponseStore:
-    """Dependency to get ResponseStore instance from app state (required).
-
-    Args:
-        request: The FastAPI request object
-
-    Returns:
-        ResponseStore instance with Redis client from app state
-
-    Raises:
-        HTTPException: 503 if Redis is not available
-    """
+    """ResponseStore backed by Redis; 503 when Redis is not available."""
     redis_client = runtime_services(request).redis_client()
     if redis_client is None:
         raise ConfigurationError(
@@ -116,10 +100,9 @@ ResponseStoreRequiredDep = Annotated[ResponseStore, Depends(get_response_store_r
 class CompactionRequest(BaseModel):
     """Request body for POST /v1/responses/compact.
 
-    Accepts the OpenResponses spec fields plus the Codex client extras
-    (tools / reasoning / text / service_tier / parallel_tool_calls / cache
-    knobs) so real-world clients such as Codex are not rejected. Compaction is
-    performed locally by the proxy, so the extras are accepted but not used.
+    Accepts the spec fields plus the Codex client extras (tools / reasoning / text /
+    service_tier / parallel_tool_calls / cache knobs) so real-world clients such as
+    Codex are not rejected; compaction runs locally, so the extras are unused.
     """
 
     model: str = Field(..., description="Model ID used to generate the response")
@@ -135,7 +118,6 @@ class CompactionRequest(BaseModel):
     prompt_cache_key: str | None = Field(
         None, description="A key to use when reading from or writing to the prompt cache"
     )
-    # ── Codex client parity ──
     tools: list[ToolParam] | None = Field(None, description="Tools available to the model")
     parallel_tool_calls: bool | None = Field(
         None, description="Whether the model may call multiple tools in parallel"
@@ -154,12 +136,9 @@ class CompactionRequest(BaseModel):
 async def _try_native_compact_passthrough(request: Request) -> JSONResponse | None:
     """Forward a compact request to a native Responses upstream when possible.
 
-    When the selected provider speaks the Responses API natively, the
-    upstream performs real model-driven compaction, so the raw
-    request body is forwarded verbatim and the upstream response (status +
-    body) is returned as-is. Returns None for non-native providers (or when
-    the passthrough attempt itself fails), letting the caller fall back to
-    the proxy's local lossless packing.
+    The upstream performs real model-driven compaction, so the raw body is forwarded
+    verbatim and its status and body returned as-is. Returns ``None`` for non-native
+    providers or when the attempt fails, letting the caller fall back to local packing.
     """
     from llm_proxy.core.processing.stages.base import is_native_responses_upstream
 
@@ -169,11 +148,10 @@ async def _try_native_compact_passthrough(request: Request) -> JSONResponse | No
         return None
     if not isinstance(raw_body, dict) or not raw_body.get("model"):
         return None
-    # A previous_response_id that the proxy holds in its own store may be
-    # unknown to the upstream (store=false request, upstream TTL expiry, or a
-    # response created before the proxy). Forwarding it would make the
-    # upstream answer 400 previous_response_not_found; the local compaction
-    # below can materialize it from the store, so skip the passthrough.
+    # A previous_response_id the proxy holds in its own store may be unknown to the
+    # upstream (store=false, TTL expiry, or a response created before the proxy), and
+    # forwarding it would answer 400 previous_response_not_found. Local compaction can
+    # materialize it from the store, so skip the passthrough.
     prev_id = raw_body.get("previous_response_id")
     api_key_name = get_request_identity(request).api_key_name
     if prev_id and api_key_name:
@@ -187,9 +165,8 @@ async def _try_native_compact_passthrough(request: Request) -> JSONResponse | No
                     return None
             except Exception:
                 logger.debug("Failed to check local store for compact passthrough")
-    # Capture Codex client headers so the adapter can forward them upstream
-    # (the compact endpoint bypasses the protocol middleware that normally
-    # does this).
+    # Capture Codex client headers so the adapter can forward them upstream: the
+    # compact endpoint bypasses the protocol middleware that normally does this.
     capture_client_headers(request.headers)
     try:
         context = await build_request_context(
@@ -206,9 +183,8 @@ async def _try_native_compact_passthrough(request: Request) -> JSONResponse | No
             if compact is None:
                 return None
             status, payload = await compact(raw_body)
-        # Upstream 4xx (e.g. previous_response_not_found for an id the proxy
-        # does not hold either): the local lossless packing is a strictly
-        # better answer than surfacing the upstream error, so fall back to it.
+        # An upstream 4xx (e.g. previous_response_not_found for an id nobody holds):
+        # local lossless packing is a better answer than the upstream error.
         if status >= 400:
             logger.warning(
                 "Native compact passthrough returned %s; falling back to local compaction",
@@ -232,12 +208,12 @@ async def compact_response(
 ) -> Any:
     """Compact a conversation into a reusable compaction item.
 
-    Returns a ``response.compaction`` object whose output carries a single
-    ``compaction`` item with an opaque ``encrypted_content`` blob. Sending that
-    item back as input on a follow-up request rehydrates the conversation.
+    Returns a ``response.compaction`` object whose output carries one ``compaction``
+    item with an opaque ``encrypted_content`` blob; sending that item back as input
+    on a follow-up request rehydrates the conversation.
     """
-    # Native upstream passthrough first (real model-driven compaction);
-    # the local packing below remains the fallback for non-native providers.
+    # Native passthrough first (real model-driven compaction); the local packing
+    # below stays the fallback for non-native providers.
     passthrough = await _try_native_compact_passthrough(request)
     if passthrough is not None:
         return passthrough
@@ -255,8 +231,7 @@ async def compact_response(
         store = ResponseStore(redis_client=redis_client)
         prev = await store.retrieve(api_key_name, body.previous_response_id)
         if prev is None:
-            # OpenAI parity: previous_response_not_found is an HTTP 400 error
-            # (matching the WebSocket transport's error envelope status).
+            # OpenAI parity: previous_response_not_found is an HTTP 400.
             raise NotFoundError(
                 message=f"Previous response with id '{body.previous_response_id}' not found.",
                 code="previous_response_not_found",
@@ -270,14 +245,13 @@ async def compact_response(
     return build_compaction_response(model=body.model, items=items)
 
 
-# Path aliases: clients whose base_url omits /v1 or double-writes it
-# still reach the compact endpoint.
+# Path aliases: clients whose base_url omits /v1 or double-writes it still reach
+# the compact endpoint.
 router.post("/responses/compact")(compact_response)
 router.post("/v1/v1/responses/compact")(compact_response)
 
 
 def _response_not_found(response_id: str) -> NotFoundError:
-    """Build the standard not-found error for a missing or expired stored response."""
     return NotFoundError(
         message=f"Response '{response_id}' not found or expired. "
         "Stored responses expire after 24 hours."
@@ -287,10 +261,8 @@ def _response_not_found(response_id: str) -> NotFoundError:
 def _stripped_response(stored: dict[str, Any]) -> dict[str, Any]:
     """Drop the internal materialized ``input`` from a stored response body.
 
-    The stored body carries ``input`` so follow-up previous_response_id
-    continuations (and /v1/responses/compact) can replay the conversation. The
-    spec's ResponseResource has no ``input`` field, so endpoints strip it
-    before returning the body to clients.
+    The stored body keeps ``input`` so previous_response_id continuations and
+    /v1/responses/compact can replay, but ResponseResource has no ``input`` field.
     """
     return {k: v for k, v in stored.items() if k != "input"}
 
@@ -301,19 +273,7 @@ async def get_response(
     response_store: ResponseStoreRequiredDep,
     api_key_name: ApiKeyNameDep,
 ) -> ResponsesResponse:
-    """Retrieve a stored response by ID.
-
-    Args:
-        response_id: The response ID
-        response_store: Response storage backend
-        api_key_name: Name of the API key that owns this response
-
-    Returns:
-        The stored response
-
-    Raises:
-        HTTPException: 404 if not found
-    """
+    """Retrieve a stored response by ID (404 when missing or expired)."""
     stored = await response_store.retrieve(api_key_name, response_id)
     if stored is None:
         raise _response_not_found(response_id)
@@ -327,16 +287,7 @@ async def delete_response(
     response_store: ResponseStoreRequiredDep,
     api_key_name: ApiKeyNameDep,
 ) -> dict:
-    """Delete a stored response by ID.
-
-    Args:
-        response_id: The response ID
-        response_store: Response storage backend
-        api_key_name: Name of the API key that owns this response
-
-    Returns:
-        Deletion confirmation
-    """
+    """Delete a stored response and cancel its in-flight background task."""
     deleted = await response_store.delete(api_key_name, response_id)
     if not deleted:
         # OpenAI parity: deleting an unknown/expired response id is a 404,
@@ -363,12 +314,10 @@ async def cancel_response(
 ) -> dict:
     """Cancel a stored response by ID.
 
-    Per the spec, only responses created with ``background=true`` whose status
-    is still queued/in_progress can be cancelled, and cancelling an
-    already-cancelled response is idempotent (the stored response object is
-    returned). When the background task is running in this worker, it is also
-    cancelled in-flight so it stops generating and cannot overwrite the
-    ``cancelled`` record on completion.
+    Only a ``background=true`` response whose status is still queued/in_progress can
+    be cancelled, and cancelling twice is idempotent: the stored response object is
+    returned. A background task running in this worker is cancelled in-flight too, so
+    it cannot overwrite the ``cancelled`` record on completion.
     """
     stored = await response_store.retrieve(api_key_name, response_id)
     if stored is None:
@@ -397,10 +346,10 @@ async def cancel_response(
     )
 
 
-#: Spec include values for the input-items endpoint. The stored items already
-#: carry whatever the client sent (e.g. ``reasoning.encrypted_content``), so
-#: every supported includable is honored by returning the stored data verbatim;
-#: values outside this set are rejected per the spec.
+#: Spec include values for the input-items endpoint. Stored items already carry
+#: whatever the client sent (e.g. ``reasoning.encrypted_content``), so every supported
+#: includable is honored by returning the stored data; values outside this set are
+#: rejected per the spec.
 _INPUT_ITEMS_INCLUDE_VALUES = frozenset(
     {
         "file_search_call.results",
@@ -429,10 +378,9 @@ async def list_input_items(
 ) -> dict:
     """List the input items of a stored response.
 
-    The stored body carries the materialized ``input`` items (reconciled with
-    previous_response_id continuations), which is exactly the item list this
-    endpoint returns. ``after`` is an item cursor: items following that item in
-    the requested order are returned; an unknown cursor is rejected.
+    The stored body carries the materialized ``input`` (reconciled with
+    previous_response_id continuations), which is exactly this item list. ``after``
+    is an item cursor: items following it in the requested order; unknown is rejected.
     """
     stored = await response_store.retrieve(api_key_name, response_id)
     if stored is None:
@@ -472,7 +420,6 @@ async def list_input_items(
 
 
 def _item_id(item: Any) -> str | None:
-    """Item ID accessor for raw input item dicts (ids are optional)."""
     if isinstance(item, dict):
         return item.get("id")
     return None
@@ -481,8 +428,8 @@ def _item_id(item: Any) -> str | None:
 def _as_input_items(value: Any) -> list[Any]:
     """Normalize a raw ``input`` value (string or item list) into an item list.
 
-    A plain-string input must be wrapped, not extended — extending a string
-    would shred it into individual characters.
+    A plain string must be wrapped, not extended, which would shred it into
+    individual characters.
     """
     if isinstance(value, str):
         return [{"type": "message", "role": "user", "content": value}]
@@ -492,12 +439,11 @@ def _as_input_items(value: Any) -> list[Any]:
 
 
 def _without_reasoning_encrypted_content(item: Any) -> Any:
-    """Return an input item with a reasoning item's ``encrypted_content`` removed.
+    """Strip a reasoning item's ``encrypted_content``.
 
-    Proxy-materialized input may carry encrypted reasoning the client never
-    received (an Anthropic signature bridged into ``encrypted_content``, or a
-    blob stored from the model output). The spec gates it behind the
-    ``reasoning.encrypted_content`` include value, so it must not leak by
+    Proxy-materialized input may carry encrypted reasoning the client never received
+    (an Anthropic signature bridged into ``encrypted_content``, or a blob stored from
+    model output). The spec gates it behind an include value, so it must not leak by
     default from ``GET /v1/responses/{id}/input_items``.
     """
     if not isinstance(item, dict) or item.get("type") != "reasoning":
@@ -507,15 +453,9 @@ def _without_reasoning_encrypted_content(item: Any) -> Any:
     return {key: value for key, value in item.items() if key != "encrypted_content"}
 
 
-# =============================================================================
-# WebSocket transport (spec 2026-04-24)
-# =============================================================================
-
-
 def _ws_error_envelope(
     status: int, code: str, message: str, param: str | None = None
 ) -> dict[str, Any]:
-    """Build the WebSocket error envelope per the spec."""
     error: dict[str, Any] = {"code": code, "message": message}
     if param is not None:
         error["param"] = param
@@ -525,7 +465,6 @@ def _ws_error_envelope(
 async def _ws_send_error(
     websocket: WebSocket, status: int, code: str, message: str, param: str | None = None
 ) -> None:
-    """Send a WebSocket error envelope, swallowing send failures."""
     with suppress(Exception):
         await websocket.send_json(_ws_error_envelope(status, code, message, param))
 
@@ -533,10 +472,9 @@ async def _ws_send_error(
 def _parse_sse_blocks(buffer: str) -> tuple[list[dict[str, Any]], str]:
     """Parse complete SSE blocks from a buffer, returning (events, remainder).
 
-    Handles both ``event: x\ndata: {...}`` and ``data: {...}`` blocks. The
-    ``[DONE]`` terminal marker is an SSE transport artifact and is skipped on
-    the WebSocket transport. Blocks may arrive split across multiple chunks, so
-    the trailing partial block is kept as the remainder for the next chunk.
+    Handles both ``event: x\ndata: {...}`` and bare ``data: {...}`` blocks; the
+    ``[DONE]`` marker is an SSE transport artifact and is skipped here. Blocks may
+    arrive split across chunks, so a trailing partial block stays as the remainder.
     """
     if "\n\n" not in buffer:
         return [], buffer
@@ -572,9 +510,8 @@ def _validate_continuation_call_ids(items: list[dict[str, Any]]) -> str | None:
     """Validate function_call_output items against the materialized context.
 
     On a continuation turn, every ``function_call_output`` must reference a
-    ``function_call`` present in the effective context (previous input +
-    previous output + new input). Returns the offending ``call_id`` when a
-    dangling tool output is found, else None.
+    ``function_call`` present in the effective context (previous input + output + new
+    input). Returns the dangling ``call_id``, or ``None``.
     """
     known_call_ids: set[str] = set()
     for item in items:
@@ -599,10 +536,10 @@ async def _ws_resolve_previous_response(
 ) -> bool:
     """Resolve previous_response_id against connection-local state, then Redis.
 
-    On success, prepends the prior input+output to ``body["input"]`` and drops
-    ``previous_response_id`` (the context is materialized). On failure, sends
-    the ``previous_response_not_found`` error and evicts the id from the
-    connection-local cache (spec: failed continuations evict).
+    On success, the prior input and output are prepended to ``body["input"]`` and
+    ``previous_response_id`` is dropped (the context is materialized). On failure, the
+    ``previous_response_not_found`` error is sent and the id evicted from the
+    connection-local cache, as the spec requires for a failed continuation.
 
     Returns True when the turn may proceed.
     """
@@ -637,10 +574,10 @@ async def _ws_resolve_previous_response(
     body["input"] = [*prev_input, *(prev.get("output") or []), *input_items]
     body.pop("previous_response_id", None)
 
-    # Spec: continuation turns that fail must evict the referenced id from the
+    # Spec: a continuation turn that fails must evict the referenced id from the
     # connection-local cache. A dangling function_call_output (no matching
-    # function_call in the materialized context) is such a failure: reject it
-    # with an invalid_request error before the model is called.
+    # function_call in the materialized context) is such a failure, rejected with
+    # invalid_request before the model is called.
     dangling = _validate_continuation_call_ids(body["input"])
     if dangling is not None:
         local_state.pop(prev_id, None)
@@ -665,9 +602,9 @@ async def _ws_handle_response_create(
     api_key_name: str,
 ) -> None:
     """Process a single response.create turn over the WebSocket."""
-    # Each turn is a distinct billable request: it gets its own row id and its
-    # own audit latch, then the gate runs again so a key that exhausts its
-    # budget mid-session stops spending.
+    # Each turn is a distinct billable request: it gets its own row id and audit
+    # latch, then the gate runs again so a key that exhausts its budget mid-session
+    # stops spending.
     facts = facts_for(request)
     facts.begin_new_turn(MINT_PREFIX_WS)
     rejection = await gate.gate_request(request, OPENRESPONSES_WS_POLICY)
@@ -680,8 +617,7 @@ async def _ws_handle_response_create(
         return
 
     # HTTP/SSE transport-specific fields MUST NOT be sent on WebSocket requests.
-    # ``background_options`` is HTTP-background-only too (and is rejected upstream
-    # unless ``background`` is set), so it is dropped with the rest.
+    # ``background_options`` is HTTP-background-only too, so it goes with the rest.
     body = {
         k: v
         for k, v in msg.items()
@@ -689,9 +625,8 @@ async def _ws_handle_response_create(
     }
     body["stream"] = True
 
-    # Enforce the effective per-key/user model allowlist on every turn. The
-    # HTTP path does this in middleware, which never sees WebSocket scopes; the
-    # decision and the audit row are shared with it.
+    # Enforce the effective per-key/user model allowlist on every turn: the HTTP path
+    # does this in middleware, which never sees WebSocket scopes.
     allowed_models = facts.allowed_models
     if isinstance(allowed_models, list):
         identity = get_request_identity(request)
@@ -723,8 +658,7 @@ async def _ws_handle_response_create(
         if referenced_previous_id:
             local_state.pop(referenced_previous_id, None)
         if _exception_status_code(exc) >= 500:
-            # Keep the route-level diagnostic even though the client only
-            # receives the generic message.
+            # Keep the route-level diagnostic; the client only gets the generic message.
             logger.warning("WebSocket response setup failed", exc_info=exc)
         await _ws_send_error(
             websocket,
@@ -750,8 +684,7 @@ async def _ws_handle_response_create(
                 elif event_type == "response.completed":
                     final_output = (event.get("response") or {}).get("output")
                 elif event_type == "response.failed" and referenced_previous_id:
-                    # A failed continuation turn also evicts the referenced
-                    # previous_response_id from the connection-local cache.
+                    # A failed continuation also evicts the referenced id on this socket.
                     local_state.pop(referenced_previous_id, None)
                 await websocket.send_json(event)
     except WebSocketDisconnect:
@@ -761,8 +694,8 @@ async def _ws_handle_response_create(
         await _ws_send_error(websocket, 500, "server_error", "Internal server error")
         return
 
-    # Keep the most recent previous-response state in connection-local memory
-    # so store=false continuations work on the same socket.
+    # Keep the most recent previous-response state in connection-local memory so
+    # store=false continuations work on the same socket.
     if response_id and final_output is not None:
         local_state[response_id] = {
             "input": body.get("input"),
@@ -774,15 +707,12 @@ async def _ws_handle_response_create(
 async def responses_websocket(websocket: WebSocket) -> None:
     """OpenResponses WebSocket transport.
 
-    Clients start each turn with ``{"type": "response.create", ...}``. Progress
-    is sent using the same streaming event objects as text/event-stream
-    responses; failures use the error envelope. At most one in-flight response
-    is processed at a time; messages are handled sequentially.
+    Each turn starts with ``{"type": "response.create", ...}`` and is answered with
+    the same streaming events as text/event-stream responses, failures with an error
+    envelope. At most one response is in flight; messages are handled sequentially.
     """
     await websocket.accept()
 
-    # Auth only: the OpenResponses WebSocket transport carries no budget or
-    # rate-limit enforcement (matching its pre-gate behavior).
     request = build_ws_request(websocket)
     rejection = await gate.gate_request(request, OPENRESPONSES_WS_POLICY)
     if rejection is not None:
@@ -805,8 +735,8 @@ async def responses_websocket(websocket: WebSocket) -> None:
         await websocket.close()
         return
 
-    # Connection-local previous-response state (spec: keeps store=false
-    # continuations working on the same socket without persisted storage).
+    # Connection-local previous-response state, so store=false continuations work
+    # on the same socket without persisted storage.
     local_state: dict[str, dict[str, Any]] = {}
     connected_at = time.monotonic()
 
@@ -826,11 +756,10 @@ async def responses_websocket(websocket: WebSocket) -> None:
                     "WebSocket connection limit of 60 minutes reached.",
                 )
                 break
-            # NOTE: ASGI delivers each WebSocket message fully assembled, so
-            # the size check runs after the message is already in memory. The
-            # limit guards against accidental oversized turns, not against a
-            # deliberate memory-exhaustion attack — operators needing the
-            # latter should also enforce a body/message cap at the edge.
+            # NOTE: ASGI delivers each WebSocket message fully assembled, so the size
+            # check runs after the message is already in memory. It guards against
+            # accidental oversized turns, not deliberate memory exhaustion; that needs a
+            # body/message cap at the edge.
             if len(raw.encode("utf-8")) > WS_MAX_MESSAGE_BYTES:
                 await _ws_send_error(
                     websocket,

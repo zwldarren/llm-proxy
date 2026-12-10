@@ -1,8 +1,6 @@
-"""OpenAI streaming transformer.
+"""OpenAI SSE wire for canonical ``chat.completion.chunk`` payloads.
 
-Converts canonical ``chat.completion.chunk`` dicts into OpenAI SSE wire
-format. Protocol-side transformer — lives next to the OpenAI protocol
-module; the provider-side chunk converters stay in
+Protocol-side transformer; provider-side chunk converters live in
 ``serialization/<family>/streaming_converter.py``.
 """
 
@@ -22,23 +20,15 @@ from llm_proxy.streaming.accumulation import SegmentAccumulator
 from llm_proxy.streaming.sse_parse import iter_sse_data_events
 from llm_proxy.streaming.transformer import StreamingTransformer
 
-# Keys prefixed with ``_`` are proxy-internal and are stripped at every level
-# the transformer traverses (chunk, choice, delta, tool call, usage). Unknown
-# pass-through structures are not walked: only the proxy introduces ``_``
-# keys, and never there. Everything else passes through: the transformer is
-# fidelity-first (unknown provider fields reach the client verbatim) and only
-# applies load-bearing transforms — user-facing model aliasing,
-# custom→function tool-call normalization, and obfuscation injection.
+# ``_``-prefixed keys are proxy-internal and stripped at every level the
+# transformer traverses (chunk, choice, delta, tool call, usage); pass-through
+# structures are not walked because only the proxy introduces them. Everything
+# else reaches the client verbatim: only load-bearing transforms run.
 _INTERNAL_KEY_PREFIX = "_"
 
 
 def _strip_internal_keys(mapping: dict[str, Any]) -> dict[str, Any]:
-    """Return ``mapping`` without None values and proxy-internal keys.
-
-    Keys prefixed with ``_`` are proxy bookkeeping, stripped at every level
-    the transformer traverses; ``None`` values are dropped to match the
-    canonical Chat Completions shape.
-    """
+    """Drop proxy-internal (``_``-prefixed) keys and ``None`` values."""
     return {
         key: value
         for key, value in mapping.items()
@@ -46,26 +36,23 @@ def _strip_internal_keys(mapping: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-# Standard chunk-envelope fields: present on every chunk, so a chunk reduced
-# to only these (no choices, no usage, no extension fields) carries nothing
-# the client can act on and is skipped.
+# Envelope fields present on every chunk: a chunk reduced to only these carries
+# nothing the client can act on and is skipped.
 _CHUNK_ENVELOPE_FIELDS = frozenset(
     {"id", "object", "created", "model", "system_fingerprint", "service_tier"}
 )
 
 
 class OpenAIStreamingTransformer(StreamingTransformer):
-    """Transform StreamEvents to OpenAI SSE format."""
+    """Transform canonical chunks to OpenAI SSE frames."""
 
-    # Native Chat Completions frames carry the same ``choices[].delta`` payloads
-    # the canonical path accumulates, so the native-passthrough tier can be
-    # logged as a reassembled body too (see accumulate_native_frame).
+    # Native frames carry the same ``choices[].delta`` payloads the canonical path
+    # accumulates, so the native tier can log a reassembled body too.
     native_frame_accumulation = True
 
-    # Chat Completions participates in the continuation but renders neither the
-    # result blocks nor the usage delta on the client wire: the search results
-    # reach the client through the continuation request, and ``finalize``
-    # already reports the accumulated usage.
+    # Chat participates in the continuation but renders neither result blocks nor
+    # a usage delta: results reach the client through the continuation request
+    # and ``finalize`` already reports the accumulated usage.
     supports_web_search_continuation = True
 
     def __init__(
@@ -74,28 +61,18 @@ class OpenAIStreamingTransformer(StreamingTransformer):
         request_id: str | None = None,
         include_obfuscation: bool | None = None,
     ):
-        """Initialize the streaming transformer.
-
-        Args:
-            model: Model name for this response
-            request_id: Request ID for this response
-            include_obfuscation: Whether to include obfuscation strings in delta chunks
-        """
         super().__init__(
             model=model,
             request_id=request_id,
         )
         self._pending_usage: dict[str, Any] | None = None
-        # The canonical parse of the provider's usage frames (ADR-0025), kept
-        # beside the verbatim copy above: that one is served to the client and
-        # stays byte-faithful, this one is what the proxy bills from.
+        # Canonical parse of the provider's usage frames (ADR-0025). The verbatim
+        # copy above is served to the client; this one is what billing reads.
         self._usage = UsageAccumulator("chat")
         self._emitted_usage_chunk: bool = False
-        # The segment engine assembles the canonical blocks (ADR-0031); the
-        # Chat Completions policy is the default one: parallel tool lanes,
-        # no cursor, structural tool classification. The events it returns
-        # are ignored — this protocol's wire is a fidelity-first passthrough
-        # and derives nothing from the assembly decisions.
+        # Segment engine for the canonical blocks (ADR-0031), on the default Chat
+        # policy (parallel tool lanes, no cursor, structural classification). Its
+        # events are ignored: this wire derives nothing from the decisions.
         self._segments = SegmentAccumulator()
         self._include_obfuscation: bool | None = include_obfuscation
         self._finish_reason: str | None = None
@@ -107,12 +84,10 @@ class OpenAIStreamingTransformer(StreamingTransformer):
         return self._finish_reason
 
     def get_terminal_provider_info(self) -> dict[str, Any] | None:
-        """Envelope fields for the reassembled request-log body.
+        """Envelope fields for the reassembled log body.
 
-        Mirrors the non-streaming OpenAI response's ``provider_info`` (see
-        ``response_parser.parse_provider_response``) so a streamed and a
-        non-streamed call log the same fields. Read before ``finalize``,
-        which flushes the pending terminal state.
+        Mirrors the non-streamed response's ``provider_info`` so both log the
+        same fields; read before ``finalize`` flushes the terminal state.
         """
         info: dict[str, Any] = {}
         if self._system_fingerprint:
@@ -122,18 +97,12 @@ class OpenAIStreamingTransformer(StreamingTransformer):
         return info or None
 
     def accumulate_native_frame(self, frame: str | dict[str, Any]) -> None:
-        """Accumulate a protocol-native chat-completions frame for logging.
+        """Feed one native frame to the bookkeeping :meth:`transform` does as a side effect.
 
-        The native-passthrough tier forwards upstream frames verbatim (see
-        ``NativePassthroughHandler.handle_native_openai_chunk``), so the
-        accumulation that :meth:`transform` performs as a side effect never runs
-        for those requests. The frames are ordinary ``chat.completion.chunk``
-        payloads, so they feed the same bookkeeping — letting the request log
-        store the reassembled body instead of the raw SSE text.
-
-        Args:
-            frame: One native SSE frame (``data: {...}\n\n``, possibly carrying
-                several data lines) or an already-parsed chunk dict.
+        Native-passthrough requests forward upstream frames verbatim, so that
+        path never runs; feeding them here lets the log store a reassembled body
+        instead of raw SSE text. Accepts one SSE frame (possibly several data
+        lines) or a parsed chunk dict.
         """
         if isinstance(frame, dict):
             self._accumulate_from_chunk(frame)
@@ -145,12 +114,11 @@ class OpenAIStreamingTransformer(StreamingTransformer):
                 self._accumulate_from_chunk(payload)
 
     def flush_pending_accumulation(self) -> None:
-        """Finalize content still buffered when the stream ended early.
+        """Finalize buffered content when a native stream ends early.
 
-        Called before the response log is reassembled: a native stream that
-        never delivered a terminal ``finish_reason`` (client abort, upstream
-        cut) would otherwise log nothing. ``finalize`` flushes the same
-        buffers on the converted path, which is skipped for native streams.
+        A native stream with no terminal ``finish_reason`` (client abort,
+        upstream cut) would otherwise log nothing; ``finalize`` does this on
+        the converted path, which native streams skip.
         """
         self._segments.finish()
 
@@ -165,33 +133,17 @@ class OpenAIStreamingTransformer(StreamingTransformer):
     ) -> OpenAIStreamingTransformer:
         """Create a transformer that continues an existing stream.
 
-        OpenAI chat-completion chunks are self-contained (each carries its
-        own id/object/created/model), so a fresh transformer instance is
-        sufficient for the web-search continuation loop; ``start_index`` is
-        accepted for interface compatibility with the continuation seam
-        (Anthropic uses it for content-block indices, OpenAI has none), and so
-        is ``intercept_web_search`` (Chat Completions has no proxy-side search
-        interception to carry).
+        Chat chunks are self-contained (each carries id/object/created/model), so
+        a fresh instance suffices. ``start_index`` and ``intercept_web_search``
+        are accepted for interface compatibility with the continuation seam.
         """
         return cls(model=model, request_id=request_id)
 
     def transform(self, chunk: str | dict) -> str | None:
-        """Transform chunks to OpenAI SSE format.
+        """Transform a chunk to an SSE frame, or None when it should be filtered.
 
-        Fidelity-first: unknown provider fields (e.g. OpenRouter's
-        ``reasoning_details``) pass through verbatim — the proxy is a
-        faithful wire, consistent with the native passthrough tiers. Only
-        load-bearing transforms run (model aliasing, custom→function
-        tool-call normalization, obfuscation injection); ``_``-prefixed
-        proxy-internal keys and null values are stripped at every level.
-
-        Args:
-            chunk: Dict input from adapter (single serialization path),
-                   or pre-encoded SSE string from adapters using native
-                   streaming (e.g. OpenAI Responses provider).
-
-        Returns:
-            Normalized chunk string, or None if chunk should be filtered
+        Unknown provider fields (e.g. OpenRouter's ``reasoning_details``) pass
+        through verbatim; only ``_``-prefixed keys and nulls are stripped.
         """
         if isinstance(chunk, dict):
             normalized = self._normalize_chunk(chunk)
@@ -199,13 +151,11 @@ class OpenAIStreamingTransformer(StreamingTransformer):
                 return None
             return f"data: {orjson.dumps(normalized).decode()}\n\n"
 
-        # Handle SSE string input from adapters that yield pre-encoded SSE
-        # (e.g. OpenAI Responses provider's stream_chat_completion)
+        # Pre-encoded SSE from adapters such as the OpenAI Responses provider.
         if isinstance(chunk, str):
             chunk = chunk.strip()
             if not chunk or chunk == "[DONE]":
                 return None
-            # Extract data payload from SSE format
             if chunk.startswith("data:"):
                 payload = chunk[5:].strip()
                 if payload == "[DONE]":
@@ -215,20 +165,12 @@ class OpenAIStreamingTransformer(StreamingTransformer):
                     return self.transform(data)
                 except JSONDecodeError:
                     return None
-            # Non-data SSE lines (e.g. "event: ...") are filtered
             return None
 
         return None
 
     def _normalize_chunk(self, chunk: dict | None) -> dict | None:
-        """Normalize a parsed chunk for the wire, passing unknown fields through.
-
-        Args:
-            chunk: Parsed JSON chunk dictionary (may be None if provider sent 'null')
-
-        Returns:
-            Normalized chunk dictionary, or None if chunk should be skipped
-        """
+        """Normalize a parsed chunk for the wire, passing unknown fields through."""
         if chunk is None or not isinstance(chunk, dict):
             return None
 
@@ -237,8 +179,7 @@ class OpenAIStreamingTransformer(StreamingTransformer):
         result.pop("choices", None)
         result.pop("usage", None)
 
-        # Override model with the user-facing model name (self.model),
-        # not the provider-specific model from the raw chunk.
+        # Alias the provider-specific model to the user-facing name.
         if self.model:
             result["model"] = self.model
 
@@ -251,8 +192,7 @@ class OpenAIStreamingTransformer(StreamingTransformer):
             if normalized_choices:
                 result["choices"] = normalized_choices
             elif "usage" in chunk:
-                # Usage-only chunk: keep the (empty) choices array, matching
-                # the canonical usage-chunk shape.
+                # Usage-only chunk: keep the empty choices array, as canonical.
                 result["choices"] = []
 
         has_choices = bool(result.get("choices"))
@@ -260,20 +200,18 @@ class OpenAIStreamingTransformer(StreamingTransformer):
             normalized_usage = self._normalize_usage(chunk["usage"])
             if normalized_usage:
                 self._pending_usage = normalized_usage
-                # Read the ORIGINAL chunk, like the accumulation below: the wire
-                # copy above is normalized for the client, not for billing.
+                # Billing reads the original chunk, not the client-normalized copy.
                 self._usage.observe(chunk)
                 if not has_choices:
                     result["usage"] = normalized_usage
                     self._emitted_usage_chunk = True
 
-        # Bookkeeping (accumulation for tracing/logging) reads the ORIGINAL
-        # chunk, so it is unaffected by wire normalization.
+        # Accumulation for tracing reads the original chunk, never the wire copy.
         self._accumulate_from_chunk(chunk)
 
-        # Fidelity-first: any surviving field beyond the standard envelope
-        # (provider extension fields, encrypted_content) is deliverable
-        # content; a chunk reduced to envelope-only metadata is skipped.
+        # Any field beyond the standard envelope (provider extensions,
+        # encrypted_content) is deliverable content; envelope-only chunks are
+        # skipped.
         has_content = (
             result.get("choices")
             or "usage" in result
@@ -287,20 +225,17 @@ class OpenAIStreamingTransformer(StreamingTransformer):
     def _accumulate_from_chunk(self, original_chunk: dict | None) -> None:
         """Feed one canonical chunk's segments to the accumulator.
 
-        Envelope facts (``system_fingerprint``, ``service_tier``) and the
-        terminal ``finish_reason`` stay here — they are chunk-envelope
-        knowledge, not segment assembly. The encrypted reasoning blob the
-        OpenAI Responses bridge attaches at the chunk's top level feeds as a
-        synthetic delta; the engine holds it for the next reasoning segment
-        instead of opening an empty one (ADR-0031).
+        Envelope facts and the terminal ``finish_reason`` stay here; they are
+        chunk knowledge, not assembly. The Responses bridge's top-level
+        ``encrypted_content`` feeds as a synthetic delta, held for the next
+        reasoning segment instead of opening an empty one (ADR-0031).
         """
         if not original_chunk:
             return
 
-        # Captured for the reassembled log body: the OpenAI formatter emits
-        # system_fingerprint/service_tier from provider_info, which reassembly
-        # has no provider response to fill — the transformer supplies the
-        # values seen on the chunk envelope instead. First non-empty wins.
+        # For the reassembled log body: the formatter reads these from
+        # provider_info, which reassembly has no response to fill, so the values
+        # seen on the chunk envelope supply them. First non-empty wins.
         fingerprint = original_chunk.get("system_fingerprint")
         if fingerprint and self._system_fingerprint is None:
             self._system_fingerprint = fingerprint
@@ -308,10 +243,9 @@ class OpenAIStreamingTransformer(StreamingTransformer):
         if service_tier and self._service_tier is None:
             self._service_tier = service_tier
 
-        # Capture encrypted reasoning state from OpenAI Responses provider.
-        # This can arrive as a top-level field (response.completed fallback)
-        # or inside a delta; either way it must survive to the reasoning
-        # segment it belongs to.
+        # The Responses provider sends encrypted reasoning state either as a
+        # top-level field (response.completed fallback) or inside a delta; either
+        # way it must survive to the reasoning segment it belongs to.
         encrypted = original_chunk.get("encrypted_content")
         if isinstance(encrypted, str) and encrypted:
             self._segments.feed({"encrypted_content": encrypted})
@@ -330,15 +264,10 @@ class OpenAIStreamingTransformer(StreamingTransformer):
             if not isinstance(delta, dict):
                 continue
 
-            # The engine assembles the canonical blocks (ADR-0031); the
-            # returned segment events are ignored — this protocol's wire is
-            # a fidelity-first passthrough and derives nothing from the
-            # assembly decisions.
             self._segments.feed(delta)
 
             if finish_reason:
-                # Kept for the reassembled log body: the wire finish_reason is
-                # otherwise discarded, and the formatter would default it to
+                # Kept for the log body: the formatter would otherwise default to
                 # "stop" even for a truncated (``length``) stream.
                 self._finish_reason = finish_reason
                 self._segments.finish()
@@ -348,25 +277,22 @@ class OpenAIStreamingTransformer(StreamingTransformer):
         return self._segments.blocks()
 
     def supersede(self, index: int, block: ContentBlock) -> None:
-        """Replace a closed block in the engine's canonical list (ADR-0031).
+        """Replace a closed block in the engine's list (ADR-0031).
 
-        The web-search interception's ``ToolUseBlock → ServerToolUseBlock``
-        substitution; the base verb, delegating to the same engine this
-        transformer reads through.
+        Used for web-search interception's ``ToolUseBlock → ServerToolUseBlock``
+        substitution.
         """
         self._segments.supersede(index, block)
 
     def _normalize_choice(self, choice: dict) -> dict | None:
-        """Normalize a choice object, passing unknown fields through."""
         if choice is None or not isinstance(choice, dict):
             return None
         result = _strip_internal_keys(choice)
         result.pop("delta", None)
 
-        # Canonical-channel extras (Anthropic ``compaction``/``stop_sequence``,
-        # the internal ``context_length`` sentinel) are not members of the
-        # official OpenAI enum; clamp at the wire. Legal values — including the
-        # legacy ``function_call`` — pass untouched.
+        # Canonical extras (Anthropic ``compaction``/``stop_sequence``, the
+        # internal ``context_length`` sentinel) are not in the OpenAI enum and are
+        # clamped here; legal values, including legacy ``function_call``, pass.
         if "finish_reason" in result:
             result["finish_reason"] = to_openai_finish_reason(result["finish_reason"])
 
@@ -380,8 +306,7 @@ class OpenAIStreamingTransformer(StreamingTransformer):
         return result if result else None
 
     def _normalize_delta(self, delta: dict) -> dict:
-        """Normalize a delta object: unknown fields pass through, tool calls
-        get their own normalization, obfuscation is injected when enabled."""
+        """Normalize a delta: unknown fields pass through, tool calls and obfuscation handled."""
         result = _strip_internal_keys(delta)
         tool_calls = result.get("tool_calls")
         if isinstance(tool_calls, list):
@@ -397,9 +322,8 @@ class OpenAIStreamingTransformer(StreamingTransformer):
                 result["tool_calls"] = normalized_tool_calls
             else:
                 del result["tool_calls"]
-        # Inject obfuscation when enabled to mitigate timing-based inference attacks.
-        # Only applied to content/reasoning deltas where token-timing inference applies;
-        # structured fields (tool_calls, refusal) have less timing variance.
+        # Obfuscation mitigates timing-based inference, which only applies to
+        # content/reasoning deltas; structured fields have little variance.
         if self._include_obfuscation and (result.get("content") or result.get("reasoning_content")):
             length = secrets.randbelow(5) + 2  # 2..6 inclusive
             result["obfuscation"] = "".join(
@@ -408,18 +332,12 @@ class OpenAIStreamingTransformer(StreamingTransformer):
         return result
 
     def _normalize_tool_call(self, tool_call: dict) -> dict | None:
-        """Normalize a tool call object, passing unknown fields through.
+        """Normalize a tool call, passing unknown fields through.
 
-        Custom tool calls (a Responses-API concept) are normalized to function
-        tool calls because Chat Completions clients reject ``type: "custom"``
-        with "unknown variant `custom`, expected `function`". The freeform
-        ``custom.input`` delta fragments map onto ``function.arguments``; the
-        ``{"content": ...}`` bridge envelope is applied by the producer when it
-        emits complete arguments. Function-typed calls without a ``function``
-        payload are invalid mid-stream and dropped, to prevent client-side
-        validation errors.
-        """
-        # Normalize custom tool call deltas to function shape before cleaning.
+        Custom tool calls (a Responses concept) become function calls, because Chat clients
+        reject ``type: "custom"``. Freeform ``custom.input`` fragments map onto
+        ``function.arguments``; function-typed calls without a ``function`` payload are invalid
+        mid-stream and dropped."""
         if tool_call.get("type") == "custom" or "custom" in tool_call:
             custom = tool_call.get("custom") or {}
             function = dict(tool_call.get("function") or {})
@@ -448,10 +366,8 @@ class OpenAIStreamingTransformer(StreamingTransformer):
     def _normalize_usage(self, usage: dict) -> dict:
         """Normalize a usage object, passing unknown fields through.
 
-        Provider-reported cost fields (OpenRouter ``cost``, NanoGPT
-        ``nanogpt_cost``) and ``server_tool_use`` (web search billing) flow
-        through like any other field; billing reads the known keys via
-        :meth:`get_usage` regardless.
+        Provider cost fields (OpenRouter ``cost``, NanoGPT ``nanogpt_cost``) and
+        ``server_tool_use`` flow through untouched; billing reads known keys.
         """
         result = _strip_internal_keys(usage)
         for details_key in ("prompt_tokens_details", "completion_tokens_details"):
@@ -465,7 +381,6 @@ class OpenAIStreamingTransformer(StreamingTransformer):
         return result
 
     def _make_chunk(self, data: dict[str, Any]) -> str:
-        """Create an SSE chunk string."""
         chunk = {
             "id": self.response_id,
             "object": "chat.completion.chunk",
@@ -476,10 +391,9 @@ class OpenAIStreamingTransformer(StreamingTransformer):
         return f"data: {orjson.dumps(chunk).decode()}\n\n"
 
     def finalize(self) -> str:
-        """Generate stream end marker."""
-        # Flush every non-empty lane — media included. The old gate checked
-        # only the text/reasoning/tool buffers, so a turn that produced only
-        # images or audio lost them from the reassembled log (ADR-0031).
+        # Flush every non-empty lane, media included: gating on the text,
+        # reasoning and tool buffers alone lost image-only or audio-only turns
+        # from the reassembled log (ADR-0031).
         self._segments.finish()
         chunks: list[str] = []
         if self._pending_usage is not None and not self._emitted_usage_chunk:
@@ -490,9 +404,8 @@ class OpenAIStreamingTransformer(StreamingTransformer):
     def _own_usage(self) -> Usage | None:
         """The turn's canonical usage record, from the shared intake accumulator.
 
-        The provider's frames are parsed by the seam (ADR-0025), so the dialect
-        decisions — the cache-alias lift, the DeepSeek fold, the cost precedence —
-        live once, in the chat adapter, instead of here.
+        The seam parses provider frames (ADR-0025), so the dialect decisions (cache
+        alias lift, DeepSeek fold, cost precedence) live in the chat adapter.
         """
         return self._usage.result()
 
@@ -505,21 +418,13 @@ class OpenAIStreamingTransformer(StreamingTransformer):
         query: str = "",
         error_message: str | None = None,
     ) -> str:
-        """Emit a web search result block in OpenAI Chat Completions SSE format.
+        """Emit nothing: the continuation consumes the results and sends them upstream.
 
-        For Chat Completions the search results are consumed by the
-        continuation mechanism — the proxy sends a second request with
-        the results as tool messages and the model's text response is
-        what the user sees.  We therefore return an empty string so that
-        no intermediate SSE chunks are emitted to the client.
+        Chat clients see only the model's text response to the continuation
+        request, so no intermediate SSE chunk is emitted.
         """
         return ""
 
     def usage_delta(self, usage: dict[str, Any]) -> str:  # noqa: ARG002
-        """Emit a message delta with server-side tool usage.
-
-        For Chat Completions the usage delta emitted by :meth:`finalize`
-        already covers the accumulated usage across the original request
-        and any continuation turns, so we return an empty string here.
-        """
+        """Emit nothing: :meth:`finalize` already reports usage across continuation turns."""
         return ""

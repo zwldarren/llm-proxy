@@ -1,16 +1,10 @@
 """Web search tool interceptor for request/response processing.
 
-This module intercepts web_search tool calls in LLM requests/responses,
-executes the search via a configured provider, and injects the results
-in Anthropic-compatible format.
-
-When the interceptor is active (web_search enabled in proxy configuration):
-- web_search tools are converted to a plain function tool for every provider
-- The proxy intercepts tool calls and executes searches itself
-- Results are injected back into the response
-
-This intentionally replaces any native web search implementation provided
-by the upstream model or provider."""
+When web search is enabled, ``web_search`` tools are converted to a plain
+function tool for every provider; the proxy intercepts the tool calls, executes
+the searches itself, and injects the results in Anthropic-compatible format.
+This replaces any native web search implementation the upstream offers.
+"""
 
 import base64
 import hashlib
@@ -45,14 +39,10 @@ logger = get_logger(__name__)
 
 
 class WebSearchInterceptor:
-    """Handles web search tool interception and execution.
+    """Detects web_search tool calls, executes them, and formats the results.
 
-    This class is responsible for:
-    1. Detecting web_search tool definitions in requests
-    2. Detecting server_tool_use blocks for web_search in responses
-    3. Executing web searches via the configured provider
-    4. Formatting results as Anthropic-compatible web_search_tool_result blocks
-    5. Tracking and reporting usage for billing
+    Results become Anthropic-compatible ``web_search_tool_result`` blocks and
+    feed the usage counters billing reads.
     """
 
     # JSON schema for web_search function tool
@@ -68,33 +58,21 @@ class WebSearchInterceptor:
     }
 
     def __init__(self, provider: WebSearchProvider):
-        """Initialize the web search interceptor.
-
-        Args:
-            provider: The web search provider to use for executing searches
-        """
         self._provider = provider
 
     def _get_search_state(self, search_state: dict[str, int] | None) -> dict[str, int]:
         """Return a mutable per-request search counter.
 
-        ``search_state`` is supplied by callers that need to enforce ``max_uses``
-        across multiple searches within the same request. If not provided, a fresh
-        counter is returned so that standalone calls are still validated.
+        Callers enforcing ``max_uses`` across several searches pass the same
+        dict; standalone calls get a fresh counter so they are still validated.
         """
         return search_state if search_state is not None else {"count": 0}
 
     def has_web_search_tool(self, tools: list[Any] | None) -> bool:
-        """Check whether the tools list contains a web search tool.
+        """Check whether the tools list carries a web search tool.
 
-        Supports both Anthropic and OpenAI WebSearchTool dataclasses,
-        plus dict passthrough formats.
-
-        Args:
-            tools: List of tool definitions from the request
-
-        Returns:
-            True if a web_search tool is present, False otherwise
+        Accepts both the Anthropic and OpenAI dataclasses, plus raw dict
+        passthrough definitions.
         """
         if not tools:
             return False
@@ -113,14 +91,7 @@ class WebSearchInterceptor:
     def convert_web_search_to_function(
         self, tool_config: WebSearchToolConfig | None = None
     ) -> FunctionTool:
-        """Convert web_search server tool to a function tool for non-Anthropic providers.
-
-        Args:
-            tool_config: Optional configuration from the original tool definition
-
-        Returns:
-            FunctionTool that models can call
-        """
+        """Build the function tool that replaces the server tool upstream."""
         return FunctionTool(
             name="web_search",
             parameters=self.WEB_SEARCH_FUNCTION_SCHEMA,
@@ -131,14 +102,7 @@ class WebSearchInterceptor:
         )
 
     def extract_web_search_tool_config(self, tools: list[Any] | None) -> WebSearchToolConfig | None:
-        """Extract configuration from web_search tool definition.
-
-        Args:
-            tools: List of tool definitions from the request
-
-        Returns:
-            WebSearchToolConfig if found, None otherwise
-        """
+        """Extract configuration from the request's web_search definition, if any."""
         if not tools:
             return None
 
@@ -200,16 +164,9 @@ class WebSearchInterceptor:
         return None
 
     def filter_web_search_tools(self, tools: list[Any] | None) -> list[Any] | None:
-        """Remove web_search tools from the tools list.
+        """Remove web_search tools so non-Anthropic providers never see the type.
 
-        This is used before sending the request to non-Anthropic providers
-        that don't recognize web_search tool type.
-
-        Args:
-            tools: List of tool definitions
-
-        Returns:
-            Filtered list without web_search tools, or None if input was None
+        Returns ``None`` for an empty result, matching an absent tools list.
         """
         if not tools:
             return None
@@ -227,20 +184,11 @@ class WebSearchInterceptor:
         return filtered if filtered else None
 
     def is_web_search_server_tool_use(self, block: ContentBlock) -> bool:
-        """Check if a content block is a web_search server_tool_use or tool_use.
+        """True for a web_search call: a ``ServerToolUseBlock`` or a named ``ToolUseBlock``.
 
-        For Anthropic, web_search calls appear as ServerToolUseBlock.
-        For non-Anthropic providers, they appear as ToolUseBlock with name="web_search".
-
-        Note: The comparison normalizes both case and underscores to handle
-        models that output tool names in different formats (e.g., "WebSearch",
-        "web_search", "WEB_SEARCH" are all treated as web_search).
-
-        Args:
-            block: Content block to check
-
-        Returns:
-            True if this is a web_search tool call
+        Anthropic reports it as ``ServerToolUseBlock``, other providers as
+        ``ToolUseBlock`` with name ``web_search``. The comparison normalizes case
+        and underscores, so "WebSearch" and "WEB_SEARCH" match too.
         """
         if isinstance(block, ServerToolUseBlock):
             return is_web_search_tool_name(block.name)
@@ -256,19 +204,10 @@ class WebSearchInterceptor:
         search_state: dict[str, int] | None = None,
         user: RequestUserContext | None = None,
     ) -> WebSearchExecutionResult:
-        """Execute a web search and return the execution result.
+        """Execute one search and return its result block plus usage.
 
-        Args:
-            tool_use: The server_tool_use block containing the search query
-            tool_config: Optional configuration from the original tool definition
-            request_id: Request ID for tracking search count
-            search_state: Optional per-request counter dict used to enforce
-                ``max_uses`` across multiple searches in the same request.
-                Callers should pass the same dict for all searches within a
-                single request.
-
-        Returns:
-            WebSearchExecutionResult containing the result block and usage info
+        ``search_state`` is the shared per-request counter that enforces
+        ``max_uses``; pass the same dict for every search in one request.
         """
         query = tool_use.input.get("query", "")
         start_time = time.time()
@@ -335,8 +274,7 @@ class WebSearchInterceptor:
                     # Official Anthropic field name: clients echo this verbatim
                     # on later turns, so it must match the wire schema.
                     "encrypted_content": self._encode_content(result.snippet),
-                    # Generate a unique encoded_index for each result
-                    # This is used for multi-turn citation references
+                    # Unique per result; multi-turn citations reference it.
                     "encoded_index": self._generate_encoded_index(result.url, idx),
                 }
                 if result.page_age:
@@ -345,7 +283,6 @@ class WebSearchInterceptor:
                 # Collect results for logging (without snippets for privacy)
                 results_for_log.append({"url": result.url, "title": result.title})
 
-            # Log successful search
             self._log_search(
                 query=query,
                 status=WebSearchStatus.SUCCESS,
@@ -372,13 +309,12 @@ class WebSearchInterceptor:
         except Exception as e:
             # ``WebSearchError`` carries the Anthropic-compatible code on
             # ``.code`` (set by ``LLMProxyError.__init__``); reading
-            # ``.error_code`` never matched it, so every failure was reported as
-            # "unavailable" — a 401 API-key rejection looked like a 5xx outage.
+            # ``.error_code`` never matched, so a 401 rejection was reported as
+            # an "unavailable" outage.
             error_code = getattr(e, "code", None) or "unavailable"
             error_message = str(e) if str(e) else "Search failed"
             logger.error(f"Web search failed: query='{query}', error={e}", exc_info=True)
 
-            # Determine status based on error type
             status = WebSearchStatus.ERROR
             status_code = 500
             if "rate" in error_message.lower() or "limit" in error_message.lower():
@@ -420,10 +356,8 @@ class WebSearchInterceptor:
         """Log a web search operation if logging is configured."""
         try:
             # Identity arrives by argument, deliberately NOT from a request
-            # ContextVar: the streaming continuation runs in the response
-            # task, a different asyncio task than the pipeline that captured
-            # the identity (see the Langfuse handler's ``_RequestState`` for
-            # this bug class).
+            # ContextVar: the streaming continuation runs in the response task,
+            # a different asyncio task than the pipeline that captured it.
             user_id = user.user_id if user else None
             user_identity = user.user_identity if user else None
             api_key_name = user.api_key_name if user else None
@@ -459,27 +393,12 @@ class WebSearchInterceptor:
         search_state: dict[str, int] | None = None,
         user: RequestUserContext | None = None,
     ) -> tuple[InternalResponse, list[tuple[ServerToolUseBlock, WebSearchExecutionResult]]]:
-        """Inject web search results into a InternalResponse.
+        """Execute the response's web_search calls and inject their result blocks.
 
-        This method finds all server_tool_use blocks for web_search in the response,
-        executes the searches, and injects web_search_tool_result blocks.
-        It also updates usage tracking for billing.
-
-        Args:
-            response: The response to modify
-            tool_config: Optional configuration from the original tool definition
-            request_id: Request ID for tracking
-            search_state: Optional per-request counter dict used to enforce
-                ``max_uses`` across multiple searches in the same request.
-
-        Returns:
-            Tuple of (modified response, list of (ServerToolUseBlock,
-            WebSearchExecutionResult) pairs). The pairs let callers build a
-            continuation request so the model can answer from the results
-            (the non-streaming counterpart of the streaming continuation
-            loop).
+        Returns the modified response and the ``(ServerToolUseBlock, result)``
+        pairs callers use to build a continuation request (the non-streaming
+        counterpart of the streaming continuation loop).
         """
-        # Find all web_search server_tool_use blocks
         web_search_blocks = []
         other_blocks = []
 
@@ -492,7 +411,6 @@ class WebSearchInterceptor:
         if not web_search_blocks:
             return response, []
 
-        # Execute searches and collect results
         output_blocks: list[ContentBlock] = []
         search_results: list[tuple[ServerToolUseBlock, WebSearchExecutionResult]] = []
         total_search_count = 0
@@ -514,12 +432,10 @@ class WebSearchInterceptor:
             output_blocks.append(execution_result.result_block)
             total_search_count += execution_result.web_search_count
 
-        # Rebuild output with proper ordering:
-        # Anthropic expects: text blocks -> tool_use -> tool_result -> remaining text
-        # For simplicity, we interleave tool_use and tool_result
+        # Rebuild output: Anthropic expects text blocks before the
+        # tool_use/tool_result pairs, and this interleaves each use with its result.
         response.output = other_blocks + output_blocks
 
-        # Update usage tracking for server tool use
         if total_search_count > 0:
             server_tool_use = response.provider_info.get("server_tool_use", {})
             current_count = server_tool_use.get("web_search_requests", 0)
@@ -534,15 +450,9 @@ class WebSearchInterceptor:
         error_code: str,
         error_message: str,
     ) -> WebSearchToolResultBlock:
-        """Create an error result block.
+        """Build the Anthropic error result block for a failed search.
 
-        Args:
-            tool_use_id: The tool_use_id to reference
-            error_code: Anthropic-compatible error code
-            error_message: Human-readable error message
-
-        Returns:
-            WebSearchToolResultBlock with error content
+        ``error_code`` must be one of the wire's Anthropic-compatible codes.
         """
         error_content = orjson.dumps(
             {
@@ -579,44 +489,22 @@ class WebSearchInterceptor:
         return orjson.dumps({"results": results}).decode()
 
     def _encode_content(self, content: str) -> str:
-        """Encode content as base64 for Anthropic compatibility.
+        """Base64-encode a snippet for the wire's ``encrypted_content`` field.
 
-        Note: This is encoding, not encryption. Anthropic uses a more
-        sophisticated encryption scheme for multi-turn conversation support.
-        For now, we use base64 encoding as a placeholder.
-
-        Args:
-            content: The content to encode
-
-        Returns:
-            Base64-encoded content string
+        Encoding, not encryption: Anthropic's own scheme is more elaborate.
         """
         return base64.b64encode(content.encode("utf-8")).decode("utf-8")
 
     def _generate_encoded_index(self, url: str, index: int) -> str:
-        """Generate an encoded index for citation references.
+        """Opaque per-result id that multi-turn citations reference.
 
-        The encoded_index is used in multi-turn conversations to reference
-        specific search results in citations. This implementation generates
-        a deterministic but unique identifier based on the URL and index.
-
-        Note: This is encoding, not encryption. Anthropic uses a more
-        sophisticated encryption scheme for multi-turn citation support.
-
-        Args:
-            url: The URL of the search result
-            index: The index of the result in the results list
-
-        Returns:
-            Encoded index string (base64 encoded)
+        Encoding, not encryption; the random nonce keeps ids unique across
+        repeated searches of the same URL.
         """
-        # Generate a unique but deterministic identifier
-        # Combine URL, index, and a random nonce for uniqueness
         nonce = secrets.token_hex(8)
         data = f"{url}:{index}:{nonce}"
         hashed = hashlib.sha256(data.encode()).digest()
         return base64.b64encode(hashed).decode("utf-8")
 
     async def close(self) -> None:
-        """Clean up resources."""
         await self._provider.close()

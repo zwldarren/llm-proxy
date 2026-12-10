@@ -1,31 +1,13 @@
 """Exact-path ASGI fast path for protocol endpoints.
 
-FastAPI's router walks every candidate route before it dispatches a request,
-and FastAPI 0.14x adds per-candidate scope/version bookkeeping on top of that
-(``_match``, ``matches``, ``_get_fastapi_scope``, ``_get_routes_version``). On
-the proxy's hot surface — a handful of exact ``POST /v1/...`` protocol paths —
-that scan is ~18% of per-request CPU, yet the routing result is a constant.
-
-This module installs a dict-lookup dispatcher *inside* FastAPI's exception
-middleware, by wrapping ``app.router.middleware_stack``. A matched request:
-
-1. reads its body through a :class:`~llm_proxy.api.middleware.asgi_utils.BodyBuffer`;
-2. validates it with the **same** Pydantic request model the FastAPI route
-   declares (so validation/coercion and ``extra="allow"`` semantics match);
-3. calls the **same** endpoint handler the FastAPI route wraps (so the pipeline,
-   protocol middleware, keepalive/disconnect handling and error propagation are
-   unchanged);
-4. writes the handler's response back through the ASGI channel.
-
-Every mismatch — unknown path, non-POST, non-JSON content type, undecodable
-body, or a validation error — falls back to the original router with the body
-replayed, so error responses (FastAPI's 422 and friends) are byte-for-byte the
-ones FastAPI would have produced. Exceptions raised by the handler propagate to
-FastAPI's ``ExceptionMiddleware`` exactly as before, because the dispatcher sits
-inside it.
-
-The routes stay registered on the FastAPI app, so OpenAPI generation, route
-introspection and ``url_path_for`` are untouched.
+FastAPI walks every candidate route before dispatch, which is ~18% of per-request
+CPU on the proxy's hot surface of a handful of exact ``POST /v1/...`` paths. This
+module installs a dict-lookup dispatcher inside FastAPI's exception middleware
+(wrapping ``app.router.middleware_stack``). A matched request is validated with the
+same Pydantic model and dispatched to the same endpoint handler the FastAPI route
+declares. Every mismatch (unknown path, non-POST, non-JSON, undecodable body,
+validation error) falls back to the original router with the body replayed, so error
+responses are byte-for-byte FastAPI's own.
 """
 
 from collections.abc import Awaitable, Callable, Mapping
@@ -58,10 +40,10 @@ class FastPathEntry:
 
 
 def _is_json_request(scope: Scope) -> bool:
-    """Whether the request body should be parsed as JSON by the fast path.
+    """Whether the fast path should parse the request body as JSON itself.
 
-    A missing content type is treated as JSON (FastAPI still parses the body);
-    an explicit non-JSON type falls back so FastAPI's media-type handling runs.
+    A missing content type is treated as JSON (FastAPI still parses the body); an
+    explicit non-JSON type falls back so FastAPI's media-type handling runs.
     """
     content_type = get_scope_header(scope, "content-type")
     if not content_type:
@@ -96,8 +78,8 @@ class ProtocolFastPath:
         receive: Receive,
         send: Send,
     ) -> None:
-        # Buffer the body so a validation/parse miss can hand the *same* bytes
-        # to the original router for FastAPI's canonical error response.
+        # Buffer the body so a validation/parse miss can hand the *same* bytes to
+        # the original router for FastAPI's canonical error response.
         body = BodyBuffer(receive)
         try:
             raw = await body.read()
@@ -126,13 +108,13 @@ class ProtocolFastPath:
             return
 
         request = Request(scope, body)
-        # Mirrors create_traced_handler: early-failure logging reads the parsed
-        # body off the request's facts, so stash it here too.
+        # Mirrors create_traced_handler: early-failure logging reads the parsed body
+        # off the request's facts.
         facts_for(request).parsed_request_body = protocol_request
 
-        # The FastAPI route declares `Depends(require_any_auth)`; auth normally
-        # already ran in ApiKeyAuthMiddleware, but re-checking here keeps the
-        # fast path behaviour-identical for any path the middleware does not gate.
+        # The FastAPI route declares `Depends(require_any_auth)`; auth already ran in
+        # ApiKeyAuthMiddleware, but re-checking keeps the fast path behaviour-identical
+        # for any path the middleware does not gate.
         from llm_proxy.api.dependencies import require_api_key_auth
 
         if not get_request_identity(request).is_authenticated:
@@ -145,9 +127,9 @@ class ProtocolFastPath:
 def install_protocol_fast_path(app: Any, entries: Mapping[str, FastPathEntry]) -> None:
     """Wrap the app router's entry point with the fast-path dispatcher.
 
-    ``router.middleware_stack`` is what ``starlette.routing.Router.__call__``
-    invokes, and it sits inside FastAPI's ``ExceptionMiddleware``, so wrapping
-    it keeps exception handlers and the outer ASGI middleware stack in play.
+    ``router.middleware_stack`` is what ``starlette.routing.Router.__call__`` invokes,
+    and it sits inside FastAPI's ``ExceptionMiddleware``, so exception handlers and the
+    outer ASGI middleware stack stay in play.
     """
     if not entries:
         return

@@ -44,11 +44,9 @@ def _decrypt_secret(secret: str) -> str:
 async def _lock_account(session: AsyncSession, user: UserRecord) -> None:
     """Serialize factor changes for one account.
 
-    Every TOTP endpoint here reads current state (is it enrolled? is it
-    confirmed?) and then writes. Locking the account row keeps a double-click
-    from running two of those sequences at once, which would otherwise let a
-    code be accepted twice or rotate the recovery codes the user is currently
-    copying.
+    Every endpoint here reads state (enrolled? confirmed?) and then writes; the row
+    lock keeps a double-click from running two sequences at once, which could accept
+    a code twice or rotate recovery codes the user is copying.
     """
     if await UserRepository(session).get_for_update(user.id) is None:
         raise NotFoundError(message="User not found")

@@ -1,5 +1,3 @@
-"""Circuit breaker configuration and observation API endpoints."""
-
 import dataclasses
 
 from fastapi import APIRouter, Depends, Request
@@ -16,8 +14,6 @@ router = APIRouter(
 
 
 class CircuitStateResponse(BaseModel):
-    """Response schema for a single circuit state."""
-
     key: str
     provider: str
     model: str
@@ -30,19 +26,13 @@ class CircuitStateResponse(BaseModel):
 
 
 class CircuitBreakerListResponse(BaseModel):
-    """Response schema for listing all circuit states."""
-
     enabled: bool
     config: dict
     circuits: list[CircuitStateResponse]
 
 
 def _parse_provider_key(key: str) -> tuple[str, str, int]:
-    """Parse provider key into components.
-
-    Key format: "provider:model:index"
-    Note: model can be empty string (represented as '' in the key).
-    """
+    """Split ``"provider:model:index"``; ``model`` may be empty."""
     try:
         parts = key.rsplit(":", 2)
         if len(parts) == 3:
@@ -50,17 +40,12 @@ def _parse_provider_key(key: str) -> tuple[str, str, int]:
             return provider, model, int(index_str)
     except ValueError:
         pass
-    # Fallback for malformed keys
     return key, "", 0
 
 
 @router.get("")
 async def list_circuit_states(request: Request) -> CircuitBreakerListResponse:
-    """List all circuit breaker states.
-
-    Returns the current state of each tracked provider circuit,
-    including OPEN/HALF_OPEN/CLOSED status and failure counts.
-    """
+    """List tracked circuit breaker states, OPEN first."""
     store = runtime_services(request).circuit_breaker()
     if store is None:
         return CircuitBreakerListResponse(
@@ -88,7 +73,7 @@ async def list_circuit_states(request: Request) -> CircuitBreakerListResponse:
             )
         )
 
-    # Sort by state (OPEN first) then by provider name
+    # OPEN first, then by provider.
     circuits.sort(key=lambda c: (c.state != "OPEN", c.provider))
 
     return CircuitBreakerListResponse(
@@ -109,11 +94,7 @@ async def reset_all_circuits(request: Request) -> dict:
 
 @router.post("/reset/{provider_key:path}")
 async def reset_one_circuit(provider_key: str, request: Request) -> dict:
-    """Reset a specific circuit breaker by provider key.
-
-    Args:
-        provider_key: The provider key in format "provider:model:index"
-    """
+    """Reset one circuit by its ``provider:model:index`` key."""
     store = runtime_services(request).circuit_breaker()
     if store is not None:
         store.reset(provider_key)

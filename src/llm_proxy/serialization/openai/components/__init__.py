@@ -1,5 +1,3 @@
-"""OpenAI provider components used for composition."""
-
 from llm_proxy.serialization.openai.components.request_builder import (
     OpenAIRequestBuilder,
 )

@@ -1,10 +1,4 @@
-"""Parse provider SSE chunks for transcription billing data.
-
-Extracted from ``core/processing/streaming_processor.py`` (issue LLMP-3):
-billing is not a streaming-processor concern — this module is public so
-tests and callers import the tracker by name instead of reaching for a
-processor-private class.
-"""
+"""Parse provider SSE chunks for transcription billing data."""
 
 from typing import Any
 
@@ -16,12 +10,10 @@ from llm_proxy.serialization.usage import parse_usage as parse_wire_usage
 
 
 class TranscriptionStreamUsageTracker:
-    """Parse provider SSE chunks for transcription billing data.
+    """Parse SSE chunks for OpenAI streaming transcription billing.
 
-    OpenAI streaming transcription: ``data: {...,"usage":{...}}`` in
-    ``transcript.text.done`` events (when ``include[]=usage`` is used).
-    The usage dict may be token-based (gpt-4o-transcribe) or duration-based
-    (whisper: ``{"type":"duration","seconds":N}``).
+    Usage arrives in ``transcript.text.done`` events (``include[]=usage``) and
+    is token-based (gpt-4o-transcribe) or duration-based (whisper).
     """
 
     def __init__(self) -> None:
@@ -58,7 +50,7 @@ class TranscriptionStreamUsageTracker:
         """Write the captured usage into an ``EventContext`` through the seam.
 
         The audio dialect adapter is the single parser of the shape (ADR-0025),
-        so a streamed transcription and a non-streaming one bill the same way.
+        so a streamed transcription bills the same as a non-streaming one.
         """
         if self._payload is None:
             return

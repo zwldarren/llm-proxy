@@ -1,10 +1,6 @@
-"""OpenAI Decisions protocol serializer.
+"""OpenAI Decisions wire format (``POST /v1/decisions``) ↔ InternalDecision* models.
 
-Converts between the Decisions wire format (``POST /v1/decisions``) and
-:class:`InternalDecisionRequest` / :class:`InternalDecisionResponse`. The
-upstream-facing counterpart for a provider that speaks Decisions natively is
-:class:`llm_proxy.serialization.providers.base.ProviderSerializer`; a provider
-that speaks System One instead is bridged by
+A provider that speaks System One instead is bridged by
 :mod:`llm_proxy.models.decisions_bridge`.
 """
 
@@ -21,13 +17,10 @@ from llm_proxy.protocols.serializer_base import ProtocolSerializer
 
 
 def _decisions_usage_object(usage: Usage | None) -> dict[str, Any]:
-    """Build the Decisions usage object from the canonical usage record.
+    """Build the Decisions usage object; cache and reasoning tokens are nested details.
 
-    Decisions reports cache and reasoning tokens as nested details rather than
-    the canonical flat fields, so the mapping is explicit here. Usage is
-    required on the wire: an upstream that reported none still yields a zeroed
-    object rather than dropping the field, which the zeroed record produces
-    through the same mapping.
+    Usage is required on the wire, so an absent record yields a zeroed object
+    rather than a dropped field.
     """
     if usage is None:
         usage = Usage()
@@ -50,14 +43,11 @@ def _decisions_usage_object(usage: Usage | None) -> dict[str, Any]:
 
 @register_protocol_serializer("openai_decisions")
 class OpenAIDecisionsProtocolSerializer(ProtocolSerializer):
-    """OpenAI Decisions protocol serializer."""
-
     @property
     def protocol_name(self) -> str:
         return "openai_decisions"
 
     def parse_request(self, data: dict[str, Any]) -> InternalDecisionRequest:
-        """Parse a Decisions request from the wire format."""
         model = data.get("model")
         if not model:
             raise ValidationError(
@@ -90,11 +80,9 @@ class OpenAIDecisionsProtocolSerializer(ProtocolSerializer):
         )
 
     def format_response(self, response: object, context: object | None = None) -> dict[str, Any]:
-        """Format a Decisions response for the client wire format."""
         if isinstance(response, InternalDecisionResponse):
-            # The upstream's own usage object is echoed verbatim when it
-            # reported one, so a field the proxy does not model still reaches
-            # the client (same contract as the System One formatter).
+            # Echo the upstream's own usage object verbatim when it reported one,
+            # so a field the proxy does not model still reaches the client.
             usage = response.provider_info.get("decisions_usage")
             if usage is None:
                 usage = _decisions_usage_object(response.usage)
@@ -109,11 +97,7 @@ class OpenAIDecisionsProtocolSerializer(ProtocolSerializer):
 
     @staticmethod
     def _known_request_fields() -> set[str]:
-        """Fields handled explicitly; every other top-level key rides ``extra``.
-
-        ``extra`` is forwarded to the upstreams that document it and stripped
-        from those that do not.
-        """
+        """Fields handled explicitly; every other key rides ``extra``."""
         return {"model", "input", "questions"}
 
 

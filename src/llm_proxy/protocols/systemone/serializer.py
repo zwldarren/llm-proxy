@@ -1,9 +1,4 @@
-"""System One protocol serializer.
-
-Converts between the System One wire format (shared by TypeSafe's Jev and
-OpenRouter) and :class:`InternalSystemOneRequest` /
-:class:`InternalSystemOneResponse`.
-"""
+"""System One wire format (TypeSafe's Jev, OpenRouter) ↔ InternalSystemOne models."""
 
 from typing import Any
 
@@ -18,14 +13,11 @@ from llm_proxy.protocols.serializer_base import ProtocolSerializer
 
 @register_protocol_serializer("systemone")
 class SystemOneProtocolSerializer(ProtocolSerializer):
-    """System One protocol serializer."""
-
     @property
     def protocol_name(self) -> str:
         return "systemone"
 
     def parse_request(self, data: dict[str, Any]) -> InternalSystemOneRequest:
-        """Parse a System One request from the wire format."""
         model = data.get("model")
         if not model:
             raise ValidationError(
@@ -59,7 +51,6 @@ class SystemOneProtocolSerializer(ProtocolSerializer):
         )
 
     def format_response(self, response: object, context: object | None = None) -> dict[str, Any]:
-        """Format a System One response for the client wire format."""
         if isinstance(response, InternalSystemOneResponse):
             result: dict[str, Any] = {
                 "model": response.model,
@@ -86,11 +77,7 @@ class SystemOneProtocolSerializer(ProtocolSerializer):
 
     @staticmethod
     def _known_request_fields() -> set[str]:
-        """Fields handled explicitly; every other top-level key rides ``extra``.
-
-        ``extra`` is forwarded to the upstreams that document it and stripped
-        from those that do not.
-        """
+        """Fields handled explicitly; every other key rides ``extra``."""
         return {"model", "state", "questions"}
 
 

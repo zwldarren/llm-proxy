@@ -1,5 +1,3 @@
-"""Repository for provider-level OAuth credentials."""
-
 from datetime import UTC, datetime
 
 from sqlalchemy.exc import IntegrityError

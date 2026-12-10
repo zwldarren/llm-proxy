@@ -20,24 +20,17 @@ logger = get_logger(__name__)
 
 
 class OllamaProvider(WebSearchProvider):
-    """Ollama web search provider.
+    """Ollama web search provider over its REST API.
 
-    Uses Ollama's web search REST API to perform searches.
     See: https://docs.ollama.com/capabilities/web-search
 
-    Note: Unlike SearXNG, the Ollama API does not support domain filtering
-    (allowed_domains, blocked_domains) or user_location parameters.
-    These tool config fields are ignored when using this provider.
+    Unlike SearXNG, the Ollama API supports neither domain filtering nor
+    ``user_location``, so those tool-config fields are ignored.
     """
 
     name = "ollama"
 
     def __init__(self, config: OllamaConfig):
-        """Initialize Ollama provider.
-
-        Args:
-            config: Ollama configuration containing API key and settings
-        """
         self._config = config
         self._base_url = config.base_url.rstrip("/")
         self._max_results = min(config.max_results, 10)
@@ -63,25 +56,12 @@ class OllamaProvider(WebSearchProvider):
         config: WebSearchToolConfig | None = None,
         **kwargs: Any,
     ) -> WebSearchResponse:
-        """Execute a search via Ollama web search API.
-
-        Args:
-            query: The search query
-            config: Optional tool configuration
-            **kwargs: Additional options (ignored for Ollama)
-
-        Returns:
-            WebSearchResponse with search results
-
-        Raises:
-            WebSearchError: If the search fails
-        """
+        """Execute a search via Ollama's web search API (kwargs are ignored)."""
         try:
             client = await self._ensure_client()
 
             body: dict[str, Any] = {"query": query}
 
-            # Apply max_results from provider config
             body["max_results"] = self._max_results
 
             headers = {
@@ -111,7 +91,6 @@ class OllamaProvider(WebSearchProvider):
                 )
                 results.append(result)
 
-                # Stop when we reach max_results
                 if len(results) >= self._max_results:
                     break
 
@@ -139,14 +118,12 @@ class OllamaProvider(WebSearchProvider):
             ) from e
 
     async def close(self) -> None:
-        """Close the HTTP client."""
         if self._http_client is not None:
             await self._http_client.__aexit__(None, None, None)
             self._http_client = None
             self._client = None
 
     def _map_http_error(self, status_code: int) -> str:
-        """Map HTTP status code to error code."""
         if status_code == 429:
             return "too_many_requests"
         if status_code == 401:

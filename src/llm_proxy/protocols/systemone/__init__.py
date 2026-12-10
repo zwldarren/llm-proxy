@@ -1,8 +1,7 @@
-"""System One protocol package.
+"""System One protocol package: the ``/v1/systemone`` endpoint and its serializer.
 
-Registers the ``/v1/systemone`` endpoint and its protocol serializer. Upstream
-support lives in the ``typesafe`` provider, the ``openrouter`` adapter and the
-``ollama`` adapter (local models, v0.35+).
+Upstream support lives in the ``typesafe`` provider and the ``openrouter`` and
+``ollama`` adapters.
 """
 
 from llm_proxy.protocols.registry import register_protocol

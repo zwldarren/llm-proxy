@@ -1,10 +1,6 @@
-"""Candidate constraint application and infeasibility reporting.
-
-Extracted from ``llm_proxy.routing.selector``. These helpers filter the
-candidate pool against hard routing constraints (allowed models/providers,
-max cost) and raise structured :class:`RoutingInfeasibleError` failures when
-no candidate remains.
-"""
+"""Candidate constraint application and infeasibility reporting: filters the
+candidate pool against hard constraints (allowed models/providers, max cost)
+and raises structured :class:`RoutingInfeasibleError` failures."""
 
 from llm_proxy.routing.types import (
     RoutingConstraints,

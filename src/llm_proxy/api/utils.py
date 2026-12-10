@@ -1,5 +1,3 @@
-"""API utility functions."""
-
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -17,16 +15,7 @@ def create_traced_handler(
     handler_func: Callable[[Any, Request], Awaitable[Any]],
     request_model: type[BaseModel] | None,
 ) -> Callable[..., Awaitable[Any]]:
-    """Create a handler function.
-
-    Args:
-        name: The name for the handler (e.g., "openai", "image_generation")
-        handler_func: The async handler function
-        request_model: The Pydantic model for request validation, or None for no body parsing
-
-    Returns:
-        An async handler function
-    """
+    """Wrap a handler so the parsed request model is recorded on the request facts."""
     if request_model is None:
 
         async def traced_handler(
@@ -41,10 +30,8 @@ def create_traced_handler(
         fastapi_request: Request,
     ) -> Any:
         # Stash the parsed model for early-failure logging (before
-        # processor.process() runs). The dump is deferred to the failure path
-        # (see exceptions._capture_early_failure_request_data) so the happy
-        # path pays for a single model_dump — the one in
-        # UnifiedProcessor.process.
+        # processor.process() runs). The dump itself is deferred to the failure path, so
+        # the happy path pays for a single model_dump, inside UnifiedProcessor.process.
         facts_for(fastapi_request).parsed_request_body = request
         return await handler_func(request, fastapi_request)
 
@@ -62,20 +49,9 @@ def create_standard_router(
     prefix: str = "",
     dependencies: list[Any] | None = None,
 ) -> APIRouter:
-    """Create a standard FastAPI router with a single endpoint.
+    """Build an APIRouter with a single POST endpoint wrapping ``handler``.
 
-    Args:
-        request_name: The name for tracing (e.g., "openai", "image_generation")
-        request_model: The Pydantic model for request validation, or None for no body parsing
-        path: The endpoint path
-        handler: The async handler function
-        response_model: Optional response model
-        tags: Optional list of tags for documentation
-        prefix: Optional router prefix
-        dependencies: Optional list of dependencies (e.g., authentication)
-
-    Returns:
-        Configured APIRouter instance with a single endpoint
+    ``request_model=None`` means the route takes no validated body.
     """
     if tags is None:
         tags = [request_name]
@@ -109,15 +85,7 @@ def add_info_endpoint(
     info_data: dict[str, Any],
     info_tags: list[str] | None = None,
 ) -> None:
-    """Add a generic info endpoint to a router.
-
-    Args:
-        router: The router to add the endpoint to
-        prefix: The path prefix (e.g., "/info/")
-        info_name: The name for the endpoint path
-        info_data: Dictionary of info data to return
-        info_tags: Optional list of tags for documentation
-    """
+    """Add a GET endpoint returning ``info_data`` at ``{prefix}{info_name}``."""
 
     async def info() -> dict[str, Any]:
         return info_data

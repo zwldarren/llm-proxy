@@ -1,15 +1,11 @@
 """Audio capability mixin — speech, transcription, and translation.
 
-Owns the OpenAI-shaped wire format for the audio endpoints: raw body
-builders (``_build_speech_raw`` / ``_build_transcription_raw`` /
-``_build_translation_raw`` plus the multipart data builders), endpoint URL
-resolution, and the HTTP execution methods (``speech`` / ``stream_speech`` /
-``transcription`` / ``stream_transcription`` / ``translation``).
-
-Adapters include this mixin when they speak the OpenAI audio wire format
-(OpenAI, Gemini, the openai-compatible family). Providers with a different
-audio dialect override the execution methods (e.g. Gemini's
-``_build_speech_raw`` / ``speech``).
+Owns the OpenAI-shaped wire format of the audio endpoints: raw body builders, the
+multipart data builders, endpoint URL resolution, and the HTTP execution methods
+(``speech`` / ``stream_speech`` / ``transcription`` / ``stream_transcription`` /
+``translation``). Adapters include it when they speak the OpenAI audio format
+(OpenAI, Gemini, the openai-compatible family); other dialects override the
+builders and execution methods.
 """
 
 from collections.abc import AsyncIterator
@@ -29,22 +25,14 @@ from llm_proxy.serialization.usage import parse_usage as parse_wire_usage
 
 
 class AudioCapabilityMixin:
-    """Mixin for provider adapters that support speech, transcription, and translation.
-
-    Endpoint constants are overridden by subclasses (e.g. OpenAI's
-    ``SPEECH_ENDPOINT = "/audio/speech"``).
-    """
+    """Mixin for provider adapters that support speech, transcription, and translation."""
 
     SPEECH_ENDPOINT: str = ""
     TRANSCRIPTION_ENDPOINT: str = ""
     TRANSLATION_ENDPOINT: str = ""
 
     def _build_speech_raw(self: AudioSelf, request: InternalSpeechRequest) -> dict[str, Any]:
-        """Build raw speech body without extra merge or field policy.
-
-        The dispatch's _finalize_body handles merging request.extra and
-        applying the configured field policy.
-        """
+        """Build the speech body; _finalize_body merges extra and applies field policy."""
         body: dict[str, Any] = {
             "model": request.model,
             "input": request.input,
@@ -63,13 +51,11 @@ class AudioCapabilityMixin:
     def _build_transcription_raw(
         self: AudioSelf, request: Any, stream: bool = False
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Build raw transcription data + files."""
         return self._build_transcription_data(request, stream=stream)
 
     def _build_translation_raw(
         self: AudioSelf, request: Any
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Build raw translation data + files."""
         return self._build_translation_data(request)
 
     def _speech_url(self: AudioSelf, request: InternalSpeechRequest | None = None) -> str:
@@ -119,10 +105,9 @@ class AudioCapabilityMixin:
                 data.setdefault("include[]", []).append(i)
         if stream:
             data["stream"] = "true"
-            # Ensure usage tracking in the SSE stream. OpenAI's streaming
-            # transcription only includes usage when `include[]=usage` is
-            # present (gpt-4o-transcribe family). Harmless for providers
-            # that ignore unknown include values.
+            # OpenAI's streaming transcription only includes usage when
+            # `include[]=usage` is present (gpt-4o-transcribe family). Harmless for
+            # providers that ignore unknown include values.
             includes: list[str] = data.setdefault("include[]", [])
             if "usage" not in includes:
                 includes.append("usage")
@@ -154,9 +139,9 @@ class AudioCapabilityMixin:
             segments=data.get("segments"),
             words=data.get("words"),
             logprobs=data.get("logprobs"),
-            # The audio dialect's usage block, through the same seam every other
-            # tier reads (ADR-0025): token-based and duration-based shapes, and
-            # the audio/text input split, are the adapter's business.
+            # The audio dialect's usage block through the same seam every other tier
+            # reads (ADR-0025): token-based and duration-based shapes, and the
+            # audio/text input split, are the adapter's business.
             usage=parse_wire_usage("audio", data),
         )
         response._response_format = format_type
@@ -239,8 +224,8 @@ class AudioCapabilityMixin:
     ) -> tuple[dict[str, Any], dict[str, str]]:
         """Shared multipart POST for transcription/translation.
 
-        Returns the decoded response body (parsed JSON, or ``{"text": ...}``
-        for plain-text responses) plus the extracted rate-limit headers.
+        Returns the decoded body (parsed JSON, or ``{"text": ...}`` for plain-text
+        responses) plus the extracted rate-limit headers.
         """
         headers = self._build_headers()
         headers.pop("Content-Type", None)
@@ -282,7 +267,6 @@ class AudioCapabilityMixin:
         if outbound.form_data is None:
             raise ValueError("Expected form_data for transcription request, got None")
         data, files = outbound.form_data, outbound.files
-        # stream flag is already set by _build_outbound_body with stream=True
         stream_timeout = self._get_stream_timeout()
 
         async def _generator():

@@ -1,19 +1,12 @@
 """智谱 Zhipu provider adapter (bigmodel.cn, pay-as-you-go).
 
-The general 智谱 platform documents two wire protocols
-(docs.bigmodel.cn/cn/guide/develop/{openai,claude}/introduction):
-
-- Chat Completions: ``https://open.bigmodel.cn/api/paas/v4/chat/completions``
-  (translated default; thinking mode streams ``reasoning_content`` — the
-  default reasoning field handling applies)
-- Anthropic Messages: ``https://open.bigmodel.cn/api/anthropic/v1/messages``
-
-When the client protocol is Anthropic, the raw request body and SSE stream
-are forwarded verbatim to the native endpoint (see
-llm_proxy.core.conversion, ADR-0002). The Anthropic path is documented with
-``x-api-key`` auth — ``GLMBase._build_headers`` sends both ``x-api-key`` and
-``Authorization: Bearer``. GLM Coding Plan subscribers should use the
-``zhipu-coding`` provider type instead.
+The general 智谱 platform serves Chat Completions at
+``https://open.bigmodel.cn/api/paas/v4/chat/completions`` (thinking mode streams
+``reasoning_content``, so the default reasoning-field handling applies) and Anthropic
+Messages at ``https://open.bigmodel.cn/api/anthropic/v1/messages``, which Anthropic
+clients forward verbatim (ADR-0002). The Anthropic path documents ``x-api-key`` auth;
+``GLMBase._build_headers`` sends ``x-api-key`` and ``Authorization: Bearer``. GLM
+Coding Plan subscribers use the ``zhipu-coding`` provider type.
 """
 
 from llm_proxy.core.adapter import register_adapter

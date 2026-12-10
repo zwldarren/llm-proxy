@@ -1,17 +1,15 @@
 """NanoGPT pricing metadata extraction.
 
-NanoGPT responses include an ``x_nanogpt_pricing`` envelope carrying billing
-metadata beyond the basic token counts (amount, currency, payment source,
-cache/web-search counters, ...). This shared helper preserves the full
-envelope plus known sub-fields so streaming and non-streaming paths surface
-the same provider-specific billing details.
+NanoGPT responses carry an ``x_nanogpt_pricing`` envelope with billing metadata
+beyond token counts (amount, currency, payment source, cache/web-search counters,
+...). The helper preserves the full envelope plus known sub-fields so streaming
+and non-streaming paths surface the same details.
 """
 
 from typing import Any
 
-# Known sub-fields mirrored out of the pricing envelope for convenient
-# provider_info / usage access. The full envelope is also kept under
-# ``nanogpt_pricing``.
+# Sub-fields mirrored out of the envelope for convenient usage access; the full
+# envelope is also kept under ``nanogpt_pricing``.
 _NANOGPT_PRICING_SUBFIELDS = (
     "inputTokens",
     "outputTokens",
@@ -32,8 +30,8 @@ _NANOGPT_PRICING_SUBFIELDS = (
 def extract_nanogpt_pricing(response: dict[str, Any]) -> dict[str, Any] | None:
     """Extract ``x_nanogpt_pricing`` from a NanoGPT response/chunk.
 
-    Returns ``None`` when the envelope is missing or not a dict. Token counts
-    are validated (non-negative ints) and the cost is only kept when positive.
+    Returns ``None`` when the envelope is missing or not a dict. Token counts are
+    validated (non-negative ints) and the cost is kept only when positive.
     """
     pricing = response.get("x_nanogpt_pricing")
     if not pricing or not isinstance(pricing, dict):
@@ -51,7 +49,7 @@ def extract_nanogpt_pricing(response: dict[str, Any]) -> dict[str, Any] | None:
     if isinstance(cost, int | float) and cost > 0:
         result["nanogpt_cost"] = cost
 
-    # Preserve the full pricing envelope and any provider-specific sub-fields.
+    # Preserve the full envelope plus provider-specific sub-fields.
     result["nanogpt_pricing"] = pricing
     for key in _NANOGPT_PRICING_SUBFIELDS:
         if key in pricing:
