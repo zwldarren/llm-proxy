@@ -18,10 +18,7 @@ vi.mock("@/components/ui/select", () => ({
 }));
 
 import type { AutoSaveState } from "@/composables/useSettingAutoSave";
-import type {
-  WebSearchConfig,
-  WebSearchProviderDetails,
-} from "@/types/schemas";
+import type { WebSearchConfig, WebSearchProviderDetails } from "@/types/schemas";
 import WebSearchSection from "./WebSearchSection.vue";
 
 const PROVIDERS: WebSearchProviderDetails[] = [
@@ -108,9 +105,9 @@ describe("WebSearchSection", () => {
     expect((fieldInput(wrapper, "alpha", "api_key").element as HTMLInputElement).type).toBe(
       "password"
     );
-    expect(
-      (fieldInput(wrapper, "alpha", "api_key").element as HTMLInputElement).value
-    ).toBe("****");
+    expect((fieldInput(wrapper, "alpha", "api_key").element as HTMLInputElement).value).toBe(
+      "****"
+    );
     expect(fieldInput(wrapper, "beta", "base_url").exists()).toBe(false);
   });
 
@@ -136,9 +133,9 @@ describe("WebSearchSection", () => {
     expect(state.value.provider).toBe("beta");
     expect(state.value.beta).toEqual({ base_url: "https://beta.example" });
     expect(state.value.alpha).toEqual({ url: "https://search.example", api_key: "" });
-    expect(
-      (fieldInput(wrapper, "beta", "base_url").element as HTMLInputElement).value
-    ).toBe("https://beta.example");
+    expect((fieldInput(wrapper, "beta", "base_url").element as HTMLInputElement).value).toBe(
+      "https://beta.example"
+    );
   });
 
   it("writes boolean and text edits into the selected block", async () => {

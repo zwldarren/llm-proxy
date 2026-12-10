@@ -1314,11 +1314,8 @@ export default {
         placeholder: "Optional password",
       },
       base_url: { label: "Base URL" },
+      include_content: { label: "Fetch Full Page Content" },
       max_results: { label: "Max Results" },
-      need_content: {
-        label: "Fetch Full Page Content",
-        help: "Return extracted page body instead of summary/snippet only.",
-      },
       timeout: { label: "Timeout (seconds)" },
       url: { label: "Instance URL", placeholder: "http://localhost:8080" },
     },

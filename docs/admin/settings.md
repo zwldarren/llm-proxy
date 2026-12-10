@@ -37,14 +37,18 @@ Controls are grouped into **Capture**, **Retention**, and **Audit**:
 Usage records share the **Log Retention Period** window (set to `0` to keep both
 forever). Batch files and job rows follow **Batch Retention Period**.
 
-### Web Search
+### Web Search {#web-search}
 
 | Field | Notes |
 | --- | --- |
 | **Enabled** | Off by default. When on, the proxy intercepts `web_search` tool calls for providers without native search |
-| **Provider** | `searxng` or `ollama` |
+| **Provider** | `searxng`, `ollama`, `deepseek`, `brave`, `exa`, or `firecrawl` |
 | **SearXNG** | `url` (required), optional `api_key` or basic-auth username/password, `engines` list, `timeout` (default 30 s), `max_results` (default 10, max 10) |
-| **Ollama** | `api_key` (required), `base_url` (default `https://ollama.com`), `timeout`, `max_results` (max 10) |
+| **Ollama** | `api_key` (required), `base_url` (default `https://ollama.com`), `timeout` (default 30 s), `max_results` (default 10, max 10) |
+| **DeepSeek** | `api_key` (required), `base_url` (default `https://api.deepseek.com`), `timeout` (default 30 s), `max_results` (default 10, max 50), `include_content` (default off) |
+| **Brave** | `api_key` (required), `base_url` (default `https://api.search.brave.com/res/v1`), `timeout` (default 30 s), `max_results` (default 10, max 20) |
+| **Exa** | `api_key` (required), `base_url` (default `https://api.exa.ai`), `timeout` (default 30 s), `max_results` (default 10, max 100), `include_content` (default off) |
+| **Firecrawl** | `api_key` (required), `base_url` (default `https://api.firecrawl.dev/v2`), `timeout` (default 30 s), `max_results` (default 10, max 100), `include_content` (default off) |
 
 Search credentials are write-only: they are encrypted at rest when `ENCRYPTION_KEY` is
 set and displayed as `****`. Leaving the mask or a blank field keeps the stored

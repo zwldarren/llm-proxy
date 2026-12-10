@@ -52,11 +52,8 @@ const FIELD_I18N: Record<string, Partial<Record<FieldTextKind, string>>> = {
     placeholder: "settings.webSearchFields.basic_auth_password.placeholder",
   },
   base_url: { label: "settings.webSearchFields.base_url.label" },
+  include_content: { label: "settings.webSearchFields.include_content.label" },
   max_results: { label: "settings.webSearchFields.max_results.label" },
-  need_content: {
-    label: "settings.webSearchFields.need_content.label",
-    help: "settings.webSearchFields.need_content.help",
-  },
   timeout: { label: "settings.webSearchFields.timeout.label" },
   url: {
     label: "settings.webSearchFields.url.label",
@@ -185,11 +182,7 @@ function fieldInputId(field: WebSearchProviderField): string {
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem
-                v-for="provider in providers"
-                :key="provider.name"
-                :value="provider.name"
-              >
+              <SelectItem v-for="provider in providers" :key="provider.name" :value="provider.name">
                 {{ provider.label }}
               </SelectItem>
             </SelectContent>
@@ -197,10 +190,7 @@ function fieldInputId(field: WebSearchProviderField): string {
         </template>
       </SettingsItem>
 
-      <div
-        v-if="activeProvider"
-        class="border-t border-border/40 bg-muted/20 p-5 space-y-4"
-      >
+      <div v-if="activeProvider" class="border-t border-border/40 bg-muted/20 p-5 space-y-4">
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <template v-for="field in activeFields" :key="field.name">
             <!-- Boolean -->
@@ -209,7 +199,10 @@ function fieldInputId(field: WebSearchProviderField): string {
               class="md:col-span-2 flex items-center justify-between gap-4"
             >
               <div class="space-y-0.5">
-                <Label :for="fieldInputId(field)" class="text-xs font-semibold text-muted-foreground">
+                <Label
+                  :for="fieldInputId(field)"
+                  class="text-xs font-semibold text-muted-foreground"
+                >
                   {{ fieldLabel(field) }}
                 </Label>
                 <p v-if="fieldHelp(field)" class="text-xs text-muted-foreground">

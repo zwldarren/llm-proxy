@@ -1389,12 +1389,7 @@ export interface McpServerCapabilities {
 }
 
 // Web Search Types
-export type WebSearchProviderFieldType =
-  | "text"
-  | "password"
-  | "select"
-  | "number"
-  | "boolean";
+export type WebSearchProviderFieldType = "text" | "password" | "select" | "number" | "boolean";
 
 export interface WebSearchProviderField {
   name: string;

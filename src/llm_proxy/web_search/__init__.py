@@ -1,8 +1,8 @@
 """Web search tool implementation for LLM proxy.
 
 Intercepts ``web_search`` tool calls for providers that do not support
-Anthropic's tool natively, executes the search through a configured provider
-(SearXNG, Ollama, or DeepSeek), and returns Anthropic-compatible results.
+Anthropic's tool natively, executes the search through a configured provider,
+and returns Anthropic-compatible results.
 """
 
 from typing import TYPE_CHECKING
@@ -10,8 +10,11 @@ from typing import TYPE_CHECKING
 from llm_proxy.config.types.web_search import get_web_search_provider_definition
 from llm_proxy.core.exceptions import ConfigurationError, WebSearchError
 
+from .brave import BraveSearchProvider
 from .counter import SearchCounter
 from .deepseek import DeepSeekSearchProvider
+from .exa import ExaSearchProvider
+from .firecrawl import FirecrawlSearchProvider
 from .interceptor import WebSearchInterceptor
 from .ollama import OllamaProvider
 from .provider import (
@@ -37,6 +40,9 @@ __all__ = [
     "SearXNGProvider",
     "OllamaProvider",
     "DeepSeekSearchProvider",
+    "BraveSearchProvider",
+    "ExaSearchProvider",
+    "FirecrawlSearchProvider",
     "WebSearchInterceptor",
 ]
 

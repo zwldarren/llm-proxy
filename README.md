@@ -46,7 +46,7 @@
 | Routing and resilience | Named model mappings, `auto` / `fast` / `best` virtual models, retries, fallback, and circuit breaking. |
 | Cost and access control | Usage accounting, input/output/cached/audio/image pricing, API key and user budgets, and rate limits. |
 | Observability | Request logs, usage dashboards, and configurable tracing. |
-| MCP and tools | Hosted MCP servers with the same keys, budgets, and logs as model traffic, plus SearXNG or Ollama web search. |
+| MCP and tools | Hosted MCP servers with the same keys, budgets, and logs as model traffic, plus `web_search` interception through SearXNG, Ollama, or a hosted search API. |
 | Live administration | Database-backed providers, models, pricing, keys, MCP servers, per-account tracing, and policy without a restart. Import models from an upstream provider in bulk and edit them in batches. |
 
 LLM Proxy runs in your infrastructure. Credentials, request logs, and provider configuration stay under your control.
@@ -90,7 +90,7 @@ LLM Proxy used 3.3–3.8 ms of CPU per request and 1.2 GiB of memory; LiteLLM us
 
 Built-in adapters cover OpenAI, Anthropic, Gemini, DeepSeek, xAI, Qwen, Moonshot, MiniMax, Z.ai, Mistral, Cohere, OpenRouter, Chutes, NanoGPT, Ollama, vLLM, SGLang, the OpenCode Zen/Go lanes, the System One (`typesafe`) evaluation provider, and a generic `openai-compatible` type. Native passthrough forwards Anthropic or Responses requests verbatim when the upstream speaks the same protocol. See the [capability matrix](https://zwldarren.github.io/llm-proxy/api/endpoints.html#capability-matrix) for which provider serves which modality.
 
-The proxy also hosts MCP servers at `/servers/<name>/mcp` with the same keys, budgets, and logs as model traffic, and intercepts `web_search` tool calls through your own SearXNG or Ollama backend.
+The proxy also hosts MCP servers at `/servers/<name>/mcp` with the same keys, budgets, and logs as model traffic, and intercepts `web_search` tool calls through SearXNG, Ollama, or a hosted search API.
 
 ## Quick start
 

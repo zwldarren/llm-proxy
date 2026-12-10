@@ -85,15 +85,10 @@ Anthropic 时可能被拒绝。尽量让特定提供商的推理留在同一个�
 
 ### 启用
 
-1. 设置 → 常规 → 网络搜索：打开拦截并配置搜索提供商：
-   - SearXNG：`url` 必填；可选的 API 密钥或 basic auth；`engines` 列表；
-     `timeout`（默认 30 秒）；`max_results`（默认 10，最多 10）。超过 4000 字符的
-     查询会被拒绝。
-   - Ollama：`api_key` 必填；`base_url` 默认 `https://ollama.com`；`timeout`；
-     `max_results`（最多 10）。
-   - DeepSeek：`api_key` 必填；`base_url` 默认 `https://api.deepseek.com`；
-     `timeout`；`max_results`（默认 10，最多 50）；`need_content`（返回完整网页
-     正文而非仅摘要）。超过 128 字符的查询会被拒绝。
+1. 设置 → 常规 → 网络搜索：打开拦截并配置一个搜索提供商。各提供商可填的字段见
+   [网络搜索](/zh/admin/settings#web-search)。查询长度上限因提供商而异：SearXNG
+   超过 4000 字符、DeepSeek 超过 128 字符、Brave 超过 600 字符或 75 个词、
+   Firecrawl 超过 500 字符都会被拒绝。
 2. 保存设置。改动会热加载。
 
 ### 拦截的工作方式
@@ -110,11 +105,11 @@ Anthropic 时可能被拒绝。尽量让特定提供商的推理留在同一个�
 
 拦截器还会读取工具的其他选项，但只有一部分会传给搜索提供商：
 
-| 选项 | 行为 |
-| --- | --- |
-| `allowed_domains`、`blocked_domains` | SearXNG 和 DeepSeek 会把结果限定在这些域名内/外；Ollama 忽略 |
-| `user_location` | SearXNG：作为 `location`（城市/地区/国家）传入，`language` 由 `timezone` 推导；Ollama 与 DeepSeek 忽略 |
-| `search_context_size`、`external_web_access`、`return_token_budget`、`search_content_types` | 从工具定义中读取，但没有任何搜索提供商执行 |
+| 选项 | 行为 | 不支持的提供商 |
+| --- | --- | --- |
+| `allowed_domains`、`blocked_domains` | 把结果限定在这些域名内/外 | Ollama |
+| `user_location` | 作为 `location`（城市/地区/国家）传入，`language` 由 `timezone` 推导 | Ollama、DeepSeek、Brave、Exa、Firecrawl |
+| `search_context_size`、`external_web_access`、`return_token_budget`、`search_content_types` | 从工具定义中读取，但没有任何搜索提供商执行 | 全部提供商 |
 
 ### 客户端看到什么
 
@@ -126,8 +121,8 @@ Anthropic 时可能被拒绝。尽量让特定提供商的推理留在同一个�
 - 搜索失败**不会**让 HTTP 请求失败：模型会收到带错误码的
   `web_search_tool_result_error`，错误码包括：
   `too_many_requests`（429/超时）、`invalid_input`（400/413）、`query_too_long`、
-  `unavailable`（5xx 与 408）、`invalid_api_key`（搜索提供商返回 401）、
-  `max_uses_exceeded`。
+  `unavailable`（5xx 与 408）、`invalid_api_key`（搜索提供商返回 401，或 Brave 的
+  422 订阅 token 错误）、`max_uses_exceeded`。
   同一个错误码和搜索提供商的错误消息会体现在客户端可见的
   `web_search_call.action` 上（`error_code` / `error_message`，条目的 `status` 为
   `failed`）；Anthropic 协议的客户端则在 `web_search_tool_result_error` 对象里拿到
@@ -138,7 +133,7 @@ Anthropic 时可能被拒绝。尽量让特定提供商的推理留在同一个�
 每次被拦截的搜索都会记录（日志 → **网络搜索**）：查询语句、提供商、状态、结果数量，
 以及当前使用次数与上限。查询语句按原文存储，属于内容字段，因此**日志输入/输出**总
 开关会连同其他请求体一起把它擦除。`provider` 列里是搜索提供商的协议名称
-（`searxng` / `ollama` / `deepseek`）。
+（`searxng` / `ollama` / `deepseek` / `brave` / `exa` / `firecrawl`）。
 
 ## MCP 是另一回事
 

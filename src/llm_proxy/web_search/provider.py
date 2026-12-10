@@ -1,6 +1,7 @@
 """Abstract web search provider interface."""
 
 import asyncio
+import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -78,8 +79,43 @@ class WebSearchProvider(ABC):
         pass
 
 
+#: HTTP status a search provider's failure maps to, as the Anthropic wire's
+#: ``web_search_tool_result_error`` codes. One table for every provider: the
+#: codes are protocol vocabulary, not provider vocabulary, so a provider that
+#: invents its own mapping drifts from the others and from the wire (ADR-0007).
+_SEARCH_HTTP_ERROR_CODES: frozendict[int, str] = frozendict(
+    {
+        400: "invalid_input",
+        # 413 is the same caller mistake on a wire that sizes the body itself.
+        413: "invalid_input",
+        # A 401 is a bad key, including the one on the reverse proxy in front of a
+        # self-hosted instance: reporting it as ``unavailable`` hides the fix.
+        401: "invalid_api_key",
+        429: "too_many_requests",
+    }
+)
+
+
+def search_http_error_code(status_code: int) -> str:
+    """Wire error code for a failed provider HTTP status.
+
+    408 and 504 stay ``unavailable``: they are timeouts to retry, not a rate
+    limit to back off from.
+    """
+    return _SEARCH_HTTP_ERROR_CODES.get(status_code, "unavailable")
+
+
 class HttpWebSearchProvider(WebSearchProvider):
-    """Shared lazy ``HTTPClient`` lifecycle for HTTP-backed search providers."""
+    """Shared HTTP lifecycle and result postlude for HTTP-backed search providers.
+
+    Subclasses own the provider-specific request and result mapping. The empty
+    query guard, the search id, the completion log line and the usage count are
+    the same for every provider, so they live here and cannot drift apart.
+    """
+
+    #: Human-readable name for log lines and error messages. Set alongside
+    #: ``name`` so the wire spelling (``searxng``) never reaches a human.
+    display_name: str = ""
 
     def __init__(self) -> None:
         self._http_client: HTTPClient | None = None
@@ -107,6 +143,58 @@ class HttpWebSearchProvider(WebSearchProvider):
             await self._http_client.__aexit__(None, None, None)
             self._http_client = None
             self._client = None
+
+    @property
+    def _log_name(self) -> str:
+        return self.display_name or self.name
+
+    def _require_query(self, query: str) -> None:
+        """Reject a blank query before any upstream call.
+
+        Raises ``WebSearchError`` with ``invalid_input``, the code the wire uses
+        for a tool call the proxy could not act on.
+        """
+        if not query.strip():
+            raise WebSearchError(
+                message="Search query cannot be empty",
+                error_code="invalid_input",
+                provider_name=self.name,
+            )
+
+    def _finish_search(self, query: str, results: list[SearchResult]) -> WebSearchResponse:
+        """Mint the search id, log the completion line, and build the response.
+
+        Every provider reports one web search against the usage budget, so the
+        count is set here rather than at each call site.
+        """
+        search_id = f"ws_{uuid.uuid4().hex[:24]}"
+        logger.info(
+            f"{self._log_name} search completed: query='{query}', "
+            f"results={len(results)}, search_id={search_id}"
+        )
+        return WebSearchResponse(
+            results=results,
+            search_id=search_id,
+            usage={"web_search_requests": 1},
+        )
+
+    def _translate_error(
+        self,
+        exc: Exception,
+        query: str,
+        *,
+        timeout: float,
+        map_http_error: Callable[[int], str] = search_http_error_code,
+    ) -> WebSearchError:
+        """``translate_web_search_error`` with this provider's own names."""
+        return translate_web_search_error(
+            exc,
+            provider_name=self.name,
+            display_name=self._log_name,
+            query=query,
+            timeout=timeout,
+            map_http_error=map_http_error,
+        )
 
 
 def extract_domain(url: str) -> str:
@@ -145,32 +233,6 @@ def is_url_allowed(
     if blocked_domains and domain in blocked_domains:
         return False
     return not (allowed_domains and domain not in allowed_domains)
-
-
-#: HTTP status a search provider's failure maps to, as the Anthropic wire's
-#: ``web_search_tool_result_error`` codes. One table for every provider: the
-#: codes are protocol vocabulary, not provider vocabulary, so a provider that
-#: invents its own mapping drifts from the others and from the wire (ADR-0007).
-_SEARCH_HTTP_ERROR_CODES: frozendict[int, str] = frozendict(
-    {
-        400: "invalid_input",
-        # 413 is the same caller mistake on a wire that sizes the body itself.
-        413: "invalid_input",
-        # A 401 is a bad key, including the one on the reverse proxy in front of a
-        # self-hosted instance: reporting it as ``unavailable`` hides the fix.
-        401: "invalid_api_key",
-        429: "too_many_requests",
-    }
-)
-
-
-def search_http_error_code(status_code: int) -> str:
-    """Wire error code for a failed provider HTTP status.
-
-    408 and 504 stay ``unavailable``: they are timeouts to retry, not a rate
-    limit to back off from.
-    """
-    return _SEARCH_HTTP_ERROR_CODES.get(status_code, "unavailable")
 
 
 def translate_web_search_error(

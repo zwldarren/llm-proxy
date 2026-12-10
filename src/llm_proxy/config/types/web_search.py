@@ -8,9 +8,16 @@ provider for compatibility; ``WebSearchConfig`` resolves those blocks through
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -19,6 +26,9 @@ if TYPE_CHECKING:
 
 DEFAULT_OLLAMA_BASE_URL = "https://ollama.com"
 DEFAULT_DEEPSEEK_SEARCH_BASE_URL = "https://api.deepseek.com"
+DEFAULT_BRAVE_SEARCH_BASE_URL = "https://api.search.brave.com/res/v1"
+DEFAULT_EXA_SEARCH_BASE_URL = "https://api.exa.ai"
+DEFAULT_FIRECRAWL_SEARCH_BASE_URL = "https://api.firecrawl.dev/v2"
 DEFAULT_WEB_SEARCH_PROVIDER = "searxng"
 
 
@@ -83,7 +93,47 @@ class SearXNGConfig(BaseModel):
     )
 
 
-class OllamaConfig(BaseModel):
+class HostedSearchConfig(BaseModel):
+    """Fields every hosted provider shares.
+
+    ``api_key`` and ``base_url`` carry provider-specific titles, descriptions
+    and defaults, so each subclass redeclares those two. ``timeout`` and
+    ``max_results`` are overridden only where a provider is stricter than the
+    ``le=100`` ceiling below.
+    """
+
+    api_key: str = Field(..., title="API Key")
+    base_url: str = Field(
+        ...,
+        title="Base URL",
+        json_schema_extra={"web_search": {"url": True}},
+    )
+    timeout: float = Field(
+        30.0,
+        title="Timeout (seconds)",
+        ge=1.0,
+        le=300.0,
+        description="Request timeout in seconds",
+    )
+    max_results: int = Field(
+        10,
+        title="Max results",
+        ge=1,
+        le=100,
+        description="Maximum number of results to return",
+    )
+
+    #: Fallback for a blank ``base_url``; every subclass sets its hosted default.
+    default_base_url: ClassVar[str] = ""
+
+    @field_validator("base_url")
+    @classmethod
+    def _default_blank_base_url(cls, value: str) -> str:
+        """Use the hosted default when blank so the request URL cannot become relative."""
+        return (value or "").strip() or cls.default_base_url
+
+
+class OllamaConfig(HostedSearchConfig):
     api_key: str = Field(
         ...,
         title="API Key",
@@ -102,13 +152,6 @@ class OllamaConfig(BaseModel):
         description="Ollama API base URL",
         json_schema_extra={"web_search": {"url": True}},
     )
-    timeout: float = Field(
-        30.0,
-        title="Timeout (seconds)",
-        ge=1.0,
-        le=300.0,
-        description="Request timeout in seconds",
-    )
     max_results: int = Field(
         10,
         title="Max results",
@@ -117,14 +160,10 @@ class OllamaConfig(BaseModel):
         description="Maximum number of results to return",
     )
 
-    @field_validator("base_url")
-    @classmethod
-    def _default_blank_base_url(cls, value: str) -> str:
-        """Use the hosted default when blank so the request URL cannot become relative."""
-        return (value or "").strip() or DEFAULT_OLLAMA_BASE_URL
+    default_base_url: ClassVar[str] = DEFAULT_OLLAMA_BASE_URL
 
 
-class DeepSeekConfig(BaseModel):
+class DeepSeekConfig(HostedSearchConfig):
     api_key: str = Field(
         ...,
         title="API Key",
@@ -143,13 +182,6 @@ class DeepSeekConfig(BaseModel):
         description="DeepSeek API base URL",
         json_schema_extra={"web_search": {"url": True}},
     )
-    timeout: float = Field(
-        30.0,
-        title="Timeout (seconds)",
-        ge=1.0,
-        le=300.0,
-        description="Request timeout in seconds",
-    )
     max_results: int = Field(
         10,
         title="Max results",
@@ -157,17 +189,102 @@ class DeepSeekConfig(BaseModel):
         le=50,
         description="Maximum number of results to return",
     )
-    need_content: bool = Field(
+    include_content: bool = Field(
         False,
         title="Fetch full page content",
         description="Request full page content from DeepSeek instead of snippet/summary only",
+        # Stored configs predate the rename from DeepSeek's own `need_content`
+        # spelling, so both keys are accepted and only the new one is written.
+        validation_alias=AliasChoices("include_content", "need_content"),
     )
 
-    @field_validator("base_url")
-    @classmethod
-    def _default_blank_base_url(cls, value: str) -> str:
-        """Use the hosted default when blank so the request URL cannot become relative."""
-        return (value or "").strip() or DEFAULT_DEEPSEEK_SEARCH_BASE_URL
+    default_base_url: ClassVar[str] = DEFAULT_DEEPSEEK_SEARCH_BASE_URL
+
+
+class BraveConfig(HostedSearchConfig):
+    api_key: str = Field(
+        ...,
+        title="API Key",
+        description="Brave Search API subscription token",
+        json_schema_extra={
+            "web_search": {
+                "secret": True,
+                "validation_label": "API key",
+                "placeholder": "Your Brave Search API key",
+            }
+        },
+    )
+    base_url: str = Field(
+        DEFAULT_BRAVE_SEARCH_BASE_URL,
+        title="Base URL",
+        description="Brave Search API base URL",
+        json_schema_extra={"web_search": {"url": True}},
+    )
+    max_results: int = Field(
+        10,
+        title="Max results",
+        ge=1,
+        le=20,
+        description="Maximum number of results to return",
+    )
+
+    default_base_url: ClassVar[str] = DEFAULT_BRAVE_SEARCH_BASE_URL
+
+
+class ExaConfig(HostedSearchConfig):
+    api_key: str = Field(
+        ...,
+        title="API Key",
+        description="Exa API key",
+        json_schema_extra={
+            "web_search": {
+                "secret": True,
+                "validation_label": "API key",
+                "placeholder": "Your Exa API key",
+            }
+        },
+    )
+    base_url: str = Field(
+        DEFAULT_EXA_SEARCH_BASE_URL,
+        title="Base URL",
+        description="Exa API base URL",
+        json_schema_extra={"web_search": {"url": True}},
+    )
+    include_content: bool = Field(
+        False,
+        title="Fetch full page content",
+        description="Request full page text in addition to query-relevant highlights",
+    )
+
+    default_base_url: ClassVar[str] = DEFAULT_EXA_SEARCH_BASE_URL
+
+
+class FirecrawlConfig(HostedSearchConfig):
+    api_key: str = Field(
+        ...,
+        title="API Key",
+        description="Firecrawl API key",
+        json_schema_extra={
+            "web_search": {
+                "secret": True,
+                "validation_label": "API key",
+                "placeholder": "Your Firecrawl API key",
+            }
+        },
+    )
+    base_url: str = Field(
+        DEFAULT_FIRECRAWL_SEARCH_BASE_URL,
+        title="Base URL",
+        description="Firecrawl API base URL, including the /v2 prefix",
+        json_schema_extra={"web_search": {"url": True}},
+    )
+    include_content: bool = Field(
+        False,
+        title="Fetch full page content",
+        description="Scrape each result as markdown in addition to its title and description",
+    )
+
+    default_base_url: ClassVar[str] = DEFAULT_FIRECRAWL_SEARCH_BASE_URL
 
 
 def _create_searxng(config: BaseModel) -> WebSearchProvider:
@@ -186,6 +303,24 @@ def _create_deepseek(config: BaseModel) -> WebSearchProvider:
     from llm_proxy.web_search.deepseek import DeepSeekSearchProvider
 
     return DeepSeekSearchProvider(cast(DeepSeekConfig, config))
+
+
+def _create_brave(config: BaseModel) -> WebSearchProvider:
+    from llm_proxy.web_search.brave import BraveSearchProvider
+
+    return BraveSearchProvider(cast(BraveConfig, config))
+
+
+def _create_exa(config: BaseModel) -> WebSearchProvider:
+    from llm_proxy.web_search.exa import ExaSearchProvider
+
+    return ExaSearchProvider(cast(ExaConfig, config))
+
+
+def _create_firecrawl(config: BaseModel) -> WebSearchProvider:
+    from llm_proxy.web_search.firecrawl import FirecrawlSearchProvider
+
+    return FirecrawlSearchProvider(cast(FirecrawlConfig, config))
 
 
 def _ui_metadata(field: Any) -> dict[str, Any]:
@@ -247,6 +382,24 @@ WEB_SEARCH_PROVIDERS: frozendict[str, WebSearchProviderDefinition] = frozendict(
                 label="DeepSeek",
                 config_model=DeepSeekConfig,
                 factory=_create_deepseek,
+            ),
+            WebSearchProviderDefinition(
+                name="brave",
+                label="Brave",
+                config_model=BraveConfig,
+                factory=_create_brave,
+            ),
+            WebSearchProviderDefinition(
+                name="exa",
+                label="Exa",
+                config_model=ExaConfig,
+                factory=_create_exa,
+            ),
+            WebSearchProviderDefinition(
+                name="firecrawl",
+                label="Firecrawl",
+                config_model=FirecrawlConfig,
+                factory=_create_firecrawl,
             ),
         )
     }

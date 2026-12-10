@@ -1,12 +1,10 @@
 """SearXNG web search provider implementation."""
 
 import base64
-import uuid
 from typing import Any
 
 from llm_proxy.config.types.web_search import SearXNGConfig
 from llm_proxy.core.exceptions import WebSearchError
-from llm_proxy.observability.logger import get_logger
 
 from .provider import (
     HttpWebSearchProvider,
@@ -15,11 +13,7 @@ from .provider import (
     WebSearchToolConfig,
     domain_filters_from_config,
     is_url_allowed,
-    search_http_error_code,
-    translate_web_search_error,
 )
-
-logger = get_logger(__name__)
 
 
 class SearXNGProvider(HttpWebSearchProvider):
@@ -30,6 +24,7 @@ class SearXNGProvider(HttpWebSearchProvider):
     """
 
     name = "searxng"
+    display_name = "SearXNG"
 
     #: SearXNG rejects longer queries; the provider enforces its own cap so the
     #: caller gets ``query_too_long`` instead of an opaque upstream 400.
@@ -144,25 +139,7 @@ class SearXNGProvider(HttpWebSearchProvider):
                 if len(results) >= self._config.max_results:
                     break
 
-            search_id = f"ws_{uuid.uuid4().hex[:24]}"
-
-            logger.info(
-                f"SearXNG search completed: query='{query}', "
-                f"results={len(results)}, search_id={search_id}"
-            )
-
-            return WebSearchResponse(
-                results=results,
-                search_id=search_id,
-                usage={"web_search_requests": 1},
-            )
+            return self._finish_search(query, results)
 
         except Exception as e:
-            raise translate_web_search_error(
-                e,
-                provider_name="searxng",
-                display_name="SearXNG",
-                query=query,
-                timeout=self._config.timeout,
-                map_http_error=search_http_error_code,
-            ) from e
+            raise self._translate_error(e, query, timeout=self._config.timeout) from e

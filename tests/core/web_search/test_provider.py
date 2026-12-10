@@ -797,7 +797,7 @@ class TestDeepSeekSearchProvider:
             base_url="https://api.deepseek.com",
             timeout=30.0,
             max_results=10,
-            need_content=False,
+            include_content=False,
         )
 
     @pytest.fixture
@@ -855,9 +855,9 @@ class TestDeepSeekSearchProvider:
             }
 
     @pytest.mark.asyncio
-    async def test_search_need_content_uses_full_content(self):
+    async def test_search_include_content_uses_full_content(self):
         provider = DeepSeekSearchProvider(
-            DeepSeekConfig(api_key="key", need_content=True, max_results=20)
+            DeepSeekConfig(api_key="key", include_content=True, max_results=20)
         )
         mock_response = MagicMock()
         mock_response.json = MagicMock(

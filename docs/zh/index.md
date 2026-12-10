@@ -24,7 +24,7 @@ features:
   - title: 控制台管理配置
     details: 提供商、模型、定价、密钥、MCP 服务器、追踪和策略都存在数据库里，修改后自动重载，不需要重启，也不需要改配置文件。
   - title: MCP 托管与网络搜索
-    details: 在 /servers/<name>/mcp 暴露 MCP 服务器，团队成员用同一套密钥访问；web_search 调用交给你的 SearXNG 或 Ollama 后端。
+    details: 在 /servers/<name>/mcp 暴露 MCP 服务器，团队成员用同一套密钥访问；web_search 调用交给 SearXNG、Ollama 或托管搜索 API。
 footer: MIT 许可 · LLM Proxy
 ---
 
@@ -73,8 +73,8 @@ Cohere rerank 协议         路由：映射、重试、回退、熔断         
 
 - 以 stdio 或 HTTP 接入 MCP 服务器后，团队成员在 `/servers/<name>/mcp` 使用同一套
   API 密钥、预算、限流和日志。按密钥的白名单和默认拒绝策略限制进程与外发请求。
-- 任意客户端的 `web_search` 调用由你的 SearXNG 或 Ollama 后端回答，再按客户端格式
-  （包括 Anthropic）返回。
+- 任意客户端的 `web_search` 调用由 SearXNG、Ollama 或托管搜索 API 回答，再按客户端
+  格式（包括 Anthropic）返回。提供商列表及其可填字段见[网络搜索](/zh/admin/settings#web-search)。
 
 ## 成本控制与计费
 

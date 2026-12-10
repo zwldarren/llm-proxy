@@ -24,7 +24,7 @@ features:
   - title: Console-managed configuration
     details: Providers, models, pricing, keys, MCP servers, tracing, and policy are stored in the database and reloaded when changed. No restart or config file is needed.
   - title: MCP hosting and web search
-    details: Expose MCP servers at /servers/<name>/mcp for every client in your team, and answer web_search calls through your own SearXNG or Ollama backend.
+    details: Expose MCP servers at /servers/<name>/mcp for every client in your team, and answer web_search calls through SearXNG, Ollama, or a hosted search API.
 footer: MIT licensed · LLM Proxy
 ---
 
@@ -82,8 +82,9 @@ The full route list, auth column, and provider capability matrix are in the
   `/servers/<name>/mcp` with the same API keys, budgets, rate limits, and logs as model
   traffic. Per-key allowlists and a deny-by-default policy limit process execution and
   outbound requests.
-- `web_search` calls from any client are answered through your SearXNG or Ollama backend
-  and returned in the client's format, including Anthropic.
+- `web_search` calls from any client are answered through SearXNG, Ollama, or a hosted
+  search API and returned in the client's format, including Anthropic. The provider list
+  and its settings fields are in [Web search](./admin/settings.md#web-search).
 
 ## Cost control and billing
 

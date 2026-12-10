@@ -31,6 +31,7 @@ from llm_proxy.config.server_settings import (
 )
 from llm_proxy.config.types.rate_limits import DEFAULT_RATE_LIMITS
 from llm_proxy.config.types.smart_routing import SmartRoutingConfig
+from llm_proxy.config.types.web_search import WEB_SEARCH_PROVIDERS
 
 BASE = "/api/config/server"
 
@@ -348,12 +349,15 @@ def test_web_search_persists_masks_and_rejects_edited_deepseek_key(client, repo,
             "base_url": "https://api.deepseek.com",
             "timeout": 30,
             "max_results": 20,
+            # Stored under DeepSeek's older spelling; the model still accepts it
+            # and rewrites it as ``include_content``.
             "need_content": True,
         },
     }
     res = client.put(f"{BASE}/web-search", json=payload)
     assert res.status_code == 200
     assert repo.rows["web_search_config"]["deepseek"]["api_key"] == "enc:ds-secret"
+    assert repo.rows["web_search_config"]["deepseek"]["include_content"] is True
     assert res.json()["deepseek"]["api_key"] == "****"
 
     # Echoed mask keeps stored ciphertext.
@@ -493,12 +497,23 @@ def test_web_search_provider_catalog_is_derived_from_config_models(client):
 
     assert res.status_code == 200
     providers = {provider["name"]: provider for provider in res.json()["providers"]}
-    assert list(providers) == ["searxng", "ollama", "deepseek"]
+    assert list(providers) == ["searxng", "ollama", "deepseek", "brave", "exa", "firecrawl"]
 
     searxng_fields = {field["name"]: field for field in providers["searxng"]["fields"]}
     assert "engines" not in searxng_fields
     assert searxng_fields["url"]["required"] is True
-    assert searxng_fields["api_key"]["type"] == "password"
+
+    # Every rendered bound and default comes from the model's own schema, so a
+    # changed ceiling or base URL cannot leave a stale literal behind here.
+    for name, definition in WEB_SEARCH_PROVIDERS.items():
+        schema = definition.config_model.model_json_schema()["properties"]
+        fields = {field["name"]: field for field in providers[name]["fields"]}
+        for field_name, field_schema in schema.items():
+            if field_name not in fields:
+                continue
+            assert fields[field_name]["default"] == field_schema.get("default")
+            assert fields[field_name]["min"] == field_schema.get("minimum")
+            assert fields[field_name]["max"] == field_schema.get("maximum")
 
     ollama_fields = {field["name"]: field for field in providers["ollama"]["fields"]}
     assert ollama_fields["api_key"] == {
@@ -507,14 +522,15 @@ def test_web_search_provider_catalog_is_derived_from_config_models(client):
         "required": True,
         "default": None,
     }
-    assert ollama_fields["base_url"]["default"] == "https://ollama.com"
-    assert ollama_fields["timeout"]["default"] == 30.0
-    assert (ollama_fields["timeout"]["min"], ollama_fields["timeout"]["max"]) == (1.0, 300.0)
 
-    deepseek_fields = {field["name"]: field for field in providers["deepseek"]["fields"]}
-    assert deepseek_fields["max_results"]["max"] == 50
-    assert deepseek_fields["need_content"]["type"] == "boolean"
-    assert deepseek_fields["need_content"]["default"] is False
+    for name in WEB_SEARCH_PROVIDERS:
+        fields = {field["name"]: field for field in providers[name]["fields"]}
+        assert fields["api_key"]["type"] == "password"
+
+    for name in ("deepseek", "exa", "firecrawl"):
+        fields = {field["name"]: field for field in providers[name]["fields"]}
+        assert fields["include_content"]["type"] == "boolean"
+        assert fields["include_content"]["default"] is False
 
 
 def test_web_search_put_dumps_provided_sub_config_in_full(client, repo):
@@ -644,6 +660,9 @@ def test_web_search_delete_removes_row(client, repo):
         "searxng": None,
         "ollama": None,
         "deepseek": None,
+        "brave": None,
+        "exa": None,
+        "firecrawl": None,
     }
 
 

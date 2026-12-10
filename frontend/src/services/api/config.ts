@@ -126,8 +126,7 @@ export const meTracingApi = {
 
 export const webSearchApi = {
   getConfig: () => http.get<WebSearchConfig>(`${BASE_URL}/server/web-search`),
-  getProviders: () =>
-    http.get<WebSearchProviders>(`${BASE_URL}/server/web-search/providers`),
+  getProviders: () => http.get<WebSearchProviders>(`${BASE_URL}/server/web-search/providers`),
   updateConfig: (data: WebSearchConfigUpdate) =>
     http.put<WebSearchConfig>(`${BASE_URL}/server/web-search`, data),
 };

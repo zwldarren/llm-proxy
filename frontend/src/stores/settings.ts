@@ -108,8 +108,7 @@ export const useSettingsStore = defineStore("settings", () => {
     return {
       ...data,
       enabled: Boolean(data.enabled ?? DEFAULT_WEB_SEARCH.enabled),
-      provider:
-        typeof data.provider === "string" ? data.provider : DEFAULT_WEB_SEARCH.provider,
+      provider: typeof data.provider === "string" ? data.provider : DEFAULT_WEB_SEARCH.provider,
     };
   }
 

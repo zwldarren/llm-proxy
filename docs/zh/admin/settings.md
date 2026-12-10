@@ -28,14 +28,18 @@
 
 用量记录与日志共用 **日志保留期**（设为 `0` 可同时永久保留）。批量文件和作业记录使用 **批量任务保留期**。
 
-### 网络搜索
+### 网络搜索 {#web-search}
 
 | 字段 | 说明 |
 | --- | --- |
 | **启用** | 默认关闭。开启后，代理会拦截不支持原生搜索的提供商的 `web_search` 工具调用 |
-| **提供商** | `searxng` 或 `ollama` |
+| **提供商** | `searxng`、`ollama`、`deepseek`、`brave`、`exa` 或 `firecrawl` |
 | **SearXNG** | `url`（必填）、可选的 `api_key` 或 basic-auth 用户名/密码、`engines` 列表、`timeout`（默认 30 秒）、`max_results`（默认 10，最大 10） |
-| **Ollama** | `api_key`（必填）、`base_url`（默认 `https://ollama.com`）、`timeout`、`max_results`（最大 10） |
+| **Ollama** | `api_key`（必填）、`base_url`（默认 `https://ollama.com`）、`timeout`（默认 30 秒）、`max_results`（默认 10，最大 10） |
+| **DeepSeek** | `api_key`（必填）、`base_url`（默认 `https://api.deepseek.com`）、`timeout`（默认 30 秒）、`max_results`（默认 10，最大 50）、`include_content`（默认关闭） |
+| **Brave** | `api_key`（必填）、`base_url`（默认 `https://api.search.brave.com/res/v1`）、`timeout`（默认 30 秒）、`max_results`（默认 10，最大 20） |
+| **Exa** | `api_key`（必填）、`base_url`（默认 `https://api.exa.ai`）、`timeout`（默认 30 秒）、`max_results`（默认 10，最大 100）、`include_content`（默认关闭） |
+| **Firecrawl** | `api_key`（必填）、`base_url`（默认 `https://api.firecrawl.dev/v2`）、`timeout`（默认 30 秒）、`max_results`（默认 10，最大 100）、`include_content`（默认关闭） |
 
 搜索凭据为只写字段：配置了 `ENCRYPTION_KEY` 时落盘加密，界面显示 `****`。保持掩码或留空会保留现有密钥；轮换时清空字段并输入新密钥；删除时清空整个提供商配置块。
 

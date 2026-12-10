@@ -335,9 +335,10 @@ family-override row above).
 Two systems can answer a `web_search` tool, and one runs per request:
 
 - Proxy-side (default): with a search provider configured under **Settings → General
-  → Web search** (SearXNG, Ollama, or DeepSeek), the proxy rewrites the hosted tool into a
-  function tool, executes the searches itself, and injects the results. This works
-  for every provider, including Chat-Completions-only upstreams.
+  → Web search**, the proxy rewrites the hosted tool into a function tool, executes the
+  searches itself, and injects the results. This works for every provider, including
+  Chat-Completions-only upstreams. The optional providers are listed under
+  [Web search](settings.md#web-search).
 - Native (per provider): enable **Use Native Web Search** on the provider to let the
   upstream execute the tool. The proxy forwards the tool declaration in that
   upstream's format (`enable_search` on Qwen, `web_search` body object on NanoGPT,

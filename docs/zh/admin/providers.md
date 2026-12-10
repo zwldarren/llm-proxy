@@ -154,7 +154,7 @@ MiniMax 提供 Chat Completions（`https://api.minimax.io/v1/chat/completions`�
 
 应答 `web_search` 工具的机制有两套，每个请求只运行其中一套：
 
-- 代理侧（默认）：在**设置 → 常规 → 网络搜索**配置搜索提供商（SearXNG、Ollama 或 DeepSeek）后，代理把托管工具改写为普通函数工具，自己执行搜索并注入结果。适用于所有提供商，包括纯 Chat Completions 上游。
+- 代理侧（默认）：在**设置 → 常规 → 网络搜索**配置搜索提供商后，代理把托管工具改写为普通函数工具，自己执行搜索并注入结果。适用于所有提供商，包括纯 Chat Completions 上游。可选的提供商见[网络搜索](/zh/admin/settings#web-search)。
 - 原生（按提供商）：开启提供商的**使用原生联网搜索**，让上游自行执行搜索。代理会按该上游的格式转发工具声明（例如 Qwen 的 `enable_search`、NanoGPT 的 `web_search` 请求体对象、Z.ai 的 `web_search.search_engine`）并转发结果。
 
 两者都配置时，以提供商的**使用原生联网搜索**开关为准。

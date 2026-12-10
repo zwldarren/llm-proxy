@@ -94,16 +94,10 @@ web-aware through your own search provider.
 
 ### Enable
 
-1. Settings → General → Web Search: turn on interception and configure a search provider:
-   - SearXNG: `url` required; optional API key or basic auth; `engines` list;
-     `timeout` (default 30 s); `max_results` (default 10, max 10). Queries over 4000
-     characters are rejected.
-   - Ollama: `api_key` required; `base_url` default `https://ollama.com`;
-     `timeout`; `max_results` (max 10).
-   - DeepSeek: `api_key` required; `base_url` default `https://api.deepseek.com`;
-     `timeout`; `max_results` (default 10, max 50); `need_content` (return full
-     page content instead of summary/snippet). Queries over 128 characters are
-     rejected.
+1. Settings → General → Web Search: turn on interception and configure a search provider.
+   The fields each provider takes are listed under [Web search](../admin/settings.md#web-search).
+   Query-length limits are provider-specific: SearXNG rejects over 4000 characters,
+   DeepSeek over 128, Brave over 600 characters or 75 words, and Firecrawl over 500.
 2. Save the settings. Changes are hot-reloaded.
 
 ### How interception works
@@ -122,11 +116,11 @@ web-aware through your own search provider.
 
 The interceptor also reads further per-tool options; only some reach the search provider:
 
-| Option | Behavior |
-| --- | --- |
-| `allowed_domains`, `blocked_domains` | SearXNG and DeepSeek filter results to/excluding these domains; ignored by Ollama |
-| `user_location` | SearXNG: passed as `location` (city/region/country) with `language` derived from `timezone`; ignored by Ollama and DeepSeek |
-| `search_context_size`, `external_web_access`, `return_token_budget`, `search_content_types` | Captured from the tool definition but not enforced by any search provider |
+| Option | Behavior | Not honoured by |
+| --- | --- | --- |
+| `allowed_domains`, `blocked_domains` | Filter results to/excluding these domains | Ollama |
+| `user_location` | Passed as `location` (city/region/country) with `language` derived from `timezone` | Ollama, DeepSeek, Brave, Exa, Firecrawl |
+| `search_context_size`, `external_web_access`, `return_token_budget`, `search_content_types` | Captured from the tool definition but not enforced by any search provider | all providers |
 
 ### What clients see
 
@@ -139,8 +133,8 @@ The interceptor also reads further per-tool options; only some reach the search 
 - Search failures do **not** fail the HTTP request: the model receives a
   `web_search_tool_result_error` with one of these codes:
   `too_many_requests` (429/timeout), `invalid_input` (400/413), `query_too_long`,
-  `unavailable` (5xx and 408), `invalid_api_key` (401 from the search provider), or
-  `max_uses_exceeded`.
+  `unavailable` (5xx and 408), `invalid_api_key` (401 from the search provider, or
+  Brave's 422 subscription-token error), or `max_uses_exceeded`.
   The same code and the search provider's message are reported on the client-visible
   `web_search_call.action` (`error_code` / `error_message`, item `status`
   `failed`); Anthropic-protocol clients get the code inside the
@@ -152,7 +146,7 @@ Every intercepted search is logged (Logs → **Web Search**): query, provider, s
 result count, and current-vs-maximum use. The query is stored verbatim; it is a
 content field, so the **Log Input/Output** master switch scrubs it together with
 the other bodies. The `provider` column holds the search provider's wire name
-(`searxng` / `ollama` / `deepseek`).
+(`searxng` / `ollama` / `deepseek` / `brave` / `exa` / `firecrawl`).
 
 ## MCP is separate
 

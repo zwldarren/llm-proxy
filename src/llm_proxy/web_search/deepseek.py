@@ -5,12 +5,10 @@ This is DeepSeek's own search endpoint, independent of its chat wire: the
 (``serialization/hosted_tools.py``, ADR-0038).
 """
 
-import uuid
 from typing import Any
 
 from llm_proxy.config.types.web_search import DeepSeekConfig
 from llm_proxy.core.exceptions import WebSearchError
-from llm_proxy.observability.logger import get_logger
 
 from .provider import (
     HttpWebSearchProvider,
@@ -19,11 +17,7 @@ from .provider import (
     WebSearchToolConfig,
     domain_filters_from_config,
     is_url_allowed,
-    search_http_error_code,
-    translate_web_search_error,
 )
-
-logger = get_logger(__name__)
 
 
 def _normalize_deepseek_root(base_url: str) -> str:
@@ -41,6 +35,7 @@ class DeepSeekSearchProvider(HttpWebSearchProvider):
     """
 
     name = "deepseek"
+    display_name = "DeepSeek"
     MAX_QUERY_LENGTH = 128
 
     def __init__(self, config: DeepSeekConfig) -> None:
@@ -56,13 +51,7 @@ class DeepSeekSearchProvider(HttpWebSearchProvider):
         **kwargs: Any,
     ) -> WebSearchResponse:
         """Execute a search via DeepSeek's standalone Search API."""
-        stripped = query.strip()
-        if not stripped:
-            raise WebSearchError(
-                message="Search query cannot be empty",
-                error_code="invalid_input",
-                provider_name=self.name,
-            )
+        self._require_query(query)
         if len(query) > self.MAX_QUERY_LENGTH:
             raise WebSearchError(
                 message=f"Query exceeds maximum length of {self.MAX_QUERY_LENGTH} characters",
@@ -76,7 +65,7 @@ class DeepSeekSearchProvider(HttpWebSearchProvider):
             body: dict[str, Any] = {
                 "query": query,
                 "count": self._max_results,
-                "need_content": self._config.need_content,
+                "need_content": self._config.include_content,
             }
             ori_question = kwargs.get("ori_question")
             if isinstance(ori_question, str) and ori_question.strip():
@@ -110,7 +99,7 @@ class DeepSeekSearchProvider(HttpWebSearchProvider):
                 if not is_url_allowed(url, allowed_domains, blocked_domains):
                     continue
 
-                if self._config.need_content and item.get("content"):
+                if self._config.include_content and item.get("content"):
                     snippet = str(item["content"])
                 else:
                     snippet = str(item.get("summary") or item.get("snippet") or "")
@@ -127,24 +116,7 @@ class DeepSeekSearchProvider(HttpWebSearchProvider):
                 if len(results) >= self._max_results:
                     break
 
-            search_id = f"ws_{uuid.uuid4().hex[:24]}"
-            logger.info(
-                f"DeepSeek search completed: query='{query}', "
-                f"results={len(results)}, search_id={search_id}"
-            )
-
-            return WebSearchResponse(
-                results=results,
-                search_id=search_id,
-                usage={"web_search_requests": 1},
-            )
+            return self._finish_search(query, results)
 
         except Exception as e:
-            raise translate_web_search_error(
-                e,
-                provider_name=self.name,
-                display_name="DeepSeek",
-                query=query,
-                timeout=self._config.timeout,
-                map_http_error=search_http_error_code,
-            ) from e
+            raise self._translate_error(e, query, timeout=self._config.timeout) from e

@@ -1252,11 +1252,8 @@ export default {
         placeholder: "可选密码",
       },
       base_url: { label: "基础地址" },
+      include_content: { label: "获取完整网页正文" },
       max_results: { label: "最大结果数" },
-      need_content: {
-        label: "获取完整网页正文",
-        help: "返回提取后的完整网页内容，而非仅返回摘要。",
-      },
       timeout: { label: "超时时间（秒）" },
       url: { label: "实例地址", placeholder: "http://localhost:8080" },
     },
