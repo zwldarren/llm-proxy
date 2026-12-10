@@ -99,12 +99,16 @@ A generic `openai-compatible` provider pointed at `opencode.ai` does not send th
 gateway's identity and session headers.
 
 The OpenCode gateway fronts model families whose upstreams speak different wire
-protocols. The dialect is resolved per model from learned corrections, the
-models.dev catalog (cached for 6 hours), and then model-ID prefix heuristics (Chat
-Completions by default). Claude models use Anthropic Messages, GPT/Grok use OpenAI
-Responses, Gemini uses `generateContent`, Jev uses System One (`/v1/systemone` only;
-chat requests for Jev models are rejected), and everything else uses Chat
-Completions.
+protocols. The dialect is per-model data from the models.dev catalog (cached for
+6 hours) — the catalog's own `provider.npm` marker, never a guess from the model
+name. The proxy resolves it before it decides how to translate a request, so a
+Chat Completions client asking for a Responses-native model is translated onto
+the Responses wire instead of riding the gateway's Chat Completions bridge.
+Claude models use Anthropic Messages, GPT/Grok/Muse use OpenAI Responses, Gemini
+uses `generateContent`, Jev uses System One (`/v1/systemone` only; chat requests
+for Jev models are rejected), and everything else uses Chat Completions — the
+one dialect every lane serves for every model, and therefore the fallback when
+the catalog has no entry for a model.
 
 - Lanes: `opencode-zen` is the Console pay-as-you-go lane
   (`https://opencode.ai/inference`), and `opencode-go` is the subscription lane
@@ -132,8 +136,9 @@ Completions.
   `x-opencode-session` in **Custom headers** to pin a fixed ID and disable
   per-conversation affinity.
 - Self-healing: if the gateway rejects a model with a model-related 400 or 404, the
-  proxy retries on the remaining dialects (Chat Completions first) and remembers the
-  working dialect for the process lifetime.
+  proxy retries on the remaining dialects (Chat Completions first) for that
+  request. Nothing is remembered: the catalog stays the only source of truth, so
+  a corrected catalog entry takes effect on the next request.
 - Model list: `/v1/models` returns bare IDs; display names, context windows, and
   pricing come from the models.dev catalog. Set provider metadata
   `opencode_catalog_url` to a mirror URL to pin the catalog, or to an empty value to

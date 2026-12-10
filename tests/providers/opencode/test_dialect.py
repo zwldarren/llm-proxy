@@ -1,4 +1,4 @@
-"""Dialect vocabulary and pure inference — no network, no catalog."""
+"""Dialect vocabulary and lane-root derivation — no network, no catalog."""
 
 import pytest
 
@@ -6,7 +6,7 @@ from llm_proxy.providers.opencode.dialect import (
     Dialect,
     derive_dialect_roots,
     derive_models_url,
-    infer_dialect_from_id,
+    dialect_from_npm,
 )
 
 CONSOLE_BASE = "https://opencode.ai/inference/v1"
@@ -17,51 +17,27 @@ V2_CONSOLE_BASE = "https://opencode.ai/inference"
 V2_GO_BASE = "https://opencode.ai/inference/go"
 
 
-class TestInferDialectFromId:
-    """The prefix heuristics, compiled from the catalog snapshot."""
+class TestDialectFromNpm:
+    """The catalog's own ``provider.npm`` marker is the only dialect source."""
 
     @pytest.mark.parametrize(
-        ("model", "expected"),
+        ("npm", "expected"),
         [
-            # Anthropic family (Claude).
-            ("claude-opus-4-5", Dialect.ANTHROPIC),
-            ("claude-sonnet-5", Dialect.ANTHROPIC),
-            ("claude-fable-5-1", Dialect.ANTHROPIC),
-            # OpenAI Responses family: GPT, Grok, Muse Spark.
-            ("gpt-5.5", Dialect.RESPONSES),
-            ("gpt-5-codex", Dialect.RESPONSES),
-            ("grok-4.7", Dialect.RESPONSES),
-            ("grok-build-0.1", Dialect.RESPONSES),
-            ("muse-spark-1.3", Dialect.RESPONSES),
-            # Google.
-            ("gemini-3.6-flash", Dialect.GOOGLE),
-            ("gemini-3.1-pro", Dialect.GOOGLE),
-            # System One evaluation models.
-            ("jev-1.13", Dialect.SYSTEMONE),
-            ("jev-1.13-free", Dialect.SYSTEMONE),
-            # Everything catalog-served on Chat Completions: DeepSeek, GLM,
-            # Kimi, MiniMax, Mistral, the stealth/free models.
-            ("glm-5.3", Dialect.CHAT),
-            ("kimi-k2.7-code", Dialect.CHAT),
-            ("deepseek-v4-pro", Dialect.CHAT),
-            ("minimax-m3", Dialect.CHAT),
-            ("mistral-large-4", Dialect.CHAT),
-            ("big-pickle", Dialect.CHAT),
-            ("step-5-preview", Dialect.CHAT),
-            ("qwen3.8-max", Dialect.CHAT),
-            # ``grok-code`` is Chat Completions while the numbered Groks are
-            # Responses — the one same-family split in the snapshot.
-            ("grok-code", Dialect.CHAT),
-            # Unknowable ids fall back to the universal dialect, never raise.
-            ("some-future-model", Dialect.CHAT),
+            ("@ai-sdk/openai", Dialect.RESPONSES),
+            ("@ai-sdk/anthropic", Dialect.ANTHROPIC),
+            ("@ai-sdk/google", Dialect.GOOGLE),
+            ("@ai-sdk/openai-compatible", Dialect.CHAT),
+            ("@ai-sdk/mistral", Dialect.CHAT),
         ],
     )
-    def test_family_mapping(self, model: str, expected: Dialect):
-        assert infer_dialect_from_id(model) is expected
+    def test_known_markers(self, npm: str, expected: Dialect):
+        assert dialect_from_npm(npm) is expected
 
-    def test_empty_and_none(self):
-        assert infer_dialect_from_id("") is Dialect.CHAT
-        assert infer_dialect_from_id(None) is Dialect.CHAT
+    @pytest.mark.parametrize("npm", [None, "", "@ai-sdk/unknown"])
+    def test_unlisted_markers_degrade_to_the_universal_lane(self, npm: str | None):
+        """An unlisted marker is not a model guess: it is the lane's universal
+        dialect, the one every lane serves for every model."""
+        assert dialect_from_npm(npm) is Dialect.CHAT
 
 
 class TestDeriveDialectRoots:

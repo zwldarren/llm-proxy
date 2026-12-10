@@ -15,13 +15,23 @@ families and exposes each family on the wire its upstream speaks natively
 
 Which dialect a model speaks is per-model data, not per-family truth: the
 same ``minimax-m2.7`` id is Chat Completions on the Console lane and
-Anthropic Messages on the Go lane. Static prefix tables rot exactly there,
-so the adapter resolves the dialect from data first (the models.dev catalog
-the OpenCode team itself maintains — :mod:`llm_proxy.providers.opencode.catalog`)
-and falls back to the prefix heuristics in this module only when the catalog
-is unavailable or the model is unknown to it. Heuristics are compiled from
-the catalog snapshot this module was written against and err toward Chat
-Completions, the dialect the gateway normalizes everything to.
+Anthropic Messages on the Go lane, and ``grok-code`` is Chat Completions
+while the numbered Groks are Responses. The only source of that data is the
+models.dev catalog the OpenCode team itself maintains
+(:mod:`llm_proxy.providers.opencode.catalog`).
+
+There is deliberately no model-id inference here. A name pattern is a guess
+that rots on the next model release, and a wrong guess does not fail loudly:
+the gateway serves every model on Chat Completions too, so guessing "chat"
+silently routes a Responses-native model onto the Chat Completions bridge,
+where it stalls after a pre-tool commentary turn with no tool call
+(``finish_reason: stop``). The adapter therefore resolves the dialect from the
+catalog *before* the conversion plan runs and reports "unresolved" when the
+catalog has no answer, instead of substituting a guess. Unresolved is not
+"chat": see ``OpenCodeGatewayAdapter.native_streaming_veto``.
+
+When nothing is known, the request still has to go somewhere, and
+:data:`DEFAULT_DIALECT` is the documented universal one.
 """
 
 import re
@@ -74,36 +84,16 @@ CHAT_CAPABLE: frozenset[Dialect] = frozenset(
     {Dialect.CHAT, Dialect.RESPONSES, Dialect.ANTHROPIC, Dialect.GOOGLE}
 )
 
-#: ``(pattern, dialect)`` rules consulted in order when the catalog has no
-#: entry for a model. First match wins; the default is Chat Completions.
-#: Compiled from the catalog snapshot below — the catalog overrides these at
-#: runtime, so a new family that lands in models.dev needs no code change.
-_ID_DIALECT_RULES: tuple[tuple[re.Pattern[str], Dialect], ...] = (
-    (re.compile(r"^jev[-_.]"), Dialect.SYSTEMONE),
-    (re.compile(r"^claude[-_.]"), Dialect.ANTHROPIC),
-    (re.compile(r"^gemini[-_.]"), Dialect.GOOGLE),
-    (re.compile(r"^(?:gpt[-_.]|grok[-_.](?!code)|muse[-_.]spark)"), Dialect.RESPONSES),
-)
-
-#: Dialect assumed when nothing else knows: the one every lane serves for
-#: every model.
+#: The dialect every lane serves for every model, and therefore the only
+#: safe request shape when the catalog has no answer. Documented by the
+#: gateway's own endpoint table ("every text model also works through the
+#: other APIs"); it is a property of the lane, not a guess about the model.
 DEFAULT_DIALECT = Dialect.CHAT
 
 #: models.dev provider entries keyed by lane. ``opencode`` is the Console
 #: pay-as-you-go lane, ``opencode-go`` the subscription lane.
 CATALOG_ENTRY_CONSOLE = "opencode"
 CATALOG_ENTRY_GO = "opencode-go"
-
-
-def infer_dialect_from_id(model: str | None) -> Dialect:
-    """Guess the dialect from the model id alone (no catalog, no network)."""
-    if not model:
-        return DEFAULT_DIALECT
-    lowered = model.lower()
-    for pattern, dialect in _ID_DIALECT_RULES:
-        if pattern.match(lowered):
-            return dialect
-    return DEFAULT_DIALECT
 
 
 def dialect_from_npm(npm: str | None) -> Dialect:
@@ -179,5 +169,4 @@ __all__ = [
     "dialect_from_npm",
     "derive_dialect_roots",
     "derive_models_url",
-    "infer_dialect_from_id",
 ]

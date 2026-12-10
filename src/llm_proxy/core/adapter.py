@@ -221,6 +221,22 @@ class BaseAdapter(ABC):
         """
         return protocol_name in self.native_protocols
 
+    async def resolve_provider_wire(self, request: InternalRequest) -> None:
+        """Resolve the provider-wire facts the conversion plan reads later.
+
+        Called once per attempt by ``ProviderWireStage``, after provider
+        selection and **before** any conversion-tier decision. Adapters whose
+        upstream serves several wire dialects per model (a gateway) settle the
+        model's dialect here from authoritative data and record it on the
+        request (``InternalRequest.provider_dialect``), so the synchronous plan
+        and the asynchronous body builder cannot disagree about the wire — and
+        neither has to guess when the data is missing.
+
+        Default: nothing to resolve. Adapters with a fixed wire leave
+        ``provider_dialect`` unset.
+        """
+        return
+
     def native_streaming_veto(self, request: InternalRequest) -> bool:
         """Request-scoped veto for the native streaming tier (default: none).
 

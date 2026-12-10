@@ -142,6 +142,17 @@ class InternalRequest:
     # cannot resolve proxy-local response/item ids).
     previous_response_materialized: bool = field(default=False, repr=False)
 
+    # The wire dialect the selected upstream serves this model on (e.g.
+    # "chat", "responses"), resolved from authoritative per-model data by the
+    # adapter's ``resolve_provider_wire`` before the conversion plan runs.
+    #
+    # ``None`` means **unresolved**, not "chat": the plan must not assume the
+    # client's own wire (or the universal one) just because nothing resolved
+    # it. Re-resolved per attempt, so a provider fallback cannot carry the
+    # previous provider's answer (the fallback re-parse starts from the
+    # pristine client body and re-runs the stage).
+    provider_dialect: str | None = field(default=None, repr=False)
+
     # Which conversion tier produced the outbound body for the live attempt
     # (observability only; None until the body is built).
     conversion_tier: ConversionTier | None = field(default=None, repr=False)

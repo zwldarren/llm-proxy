@@ -1,10 +1,14 @@
-"""The OpenCode adapter: per-model dialect dispatch, native gating, corrections.
+"""The OpenCode adapter: per-model dialect dispatch, native gating, fallback.
 
 The adapter serves one gateway whose models speak different wire dialects.
 The dispatch is the behavior under test: which URL, which serializer, which
-auth shape each model lands on — plus the runtime correction that heals a
-wrong inference, and the native-passthrough gates that keep a client's wire
-format from reaching a model that does not speak it.
+auth shape each model lands on — plus the per-request fallback that survives a
+wrong catalog entry, and the native-passthrough gates that keep a client's
+wire format from reaching a model that does not speak it.
+
+Dialects come from the catalog (models.dev) and nowhere else, so the tests pin
+one: :func:`make_adapter` primes the adapter's own catalog table from
+:data:`DIALECTS` instead of relying on an id-pattern guess.
 """
 
 import pytest
@@ -34,6 +38,21 @@ from llm_proxy.providers.session_headers import (
     capture_session_headers,
     clear_session_headers,
 )
+
+#: The per-model wire facts the catalog would report, for the ids these tests
+#: drive. A test model absent from here is *unresolved* — the state the
+#: production catalog reports for a model it does not know.
+DIALECTS: dict[str, Dialect] = {
+    "claude-opus-4-5": Dialect.ANTHROPIC,
+    "claude-x": Dialect.ANTHROPIC,
+    "claude-y": Dialect.ANTHROPIC,
+    "gpt-5.5": Dialect.RESPONSES,
+    "muse-ember-1.1-free": Dialect.RESPONSES,
+    "gemini-3.6-flash": Dialect.GOOGLE,
+    "jev-1.13": Dialect.SYSTEMONE,
+    "glm-5.3": Dialect.CHAT,
+    "qwen3.8-max": Dialect.CHAT,
+}
 
 #: The Zen lane's v2 root: each dialect hangs off its own path segment.
 ZEN_BASE = "https://opencode.ai/inference"
@@ -85,11 +104,34 @@ def _clean_session_headers():
     clear_session_headers()
 
 
-def make_adapter(mock_response_cls, mock_client, **config) -> OpenCodeZenAdapter:
-    """Zen adapter with the catalog disabled (dispatch tests pin dialects by id)."""
+def pinned_adapter(**config) -> OpenCodeZenAdapter:
+    """A Zen adapter with the test dialect table pinned and no transport."""
+    adapter = OpenCodeZenAdapter(api_key="k", opencode_catalog_url="", **config)
+    pin_dialects(adapter, DIALECTS)
+    return adapter
+
+
+def make_adapter(mock_response_cls, mock_client, *, dialects=None, **config) -> OpenCodeZenAdapter:
+    """Zen adapter whose per-model dialect table is pinned by the test.
+
+    The catalog is disabled (no network); the dialect table is what the catalog
+    would have answered, installed on the adapter instance so each test states
+    the wire it is exercising. ``dialects`` replaces :data:`DIALECTS` for a test
+    that needs its own table.
+    """
     adapter = OpenCodeZenAdapter(api_key="sk-test", opencode_catalog_url="", **config)
     adapter._http_client = mock_client
+    pin_dialects(adapter, DIALECTS if dialects is None else dialects)
     return adapter
+
+
+def pin_dialects(adapter: OpenCodeGatewayAdapter, dialects: dict[str, Dialect]) -> None:
+    """Install a per-model dialect table as the adapter's catalog answer."""
+    adapter._catalog_tables = {
+        adapter._catalog_entry: {
+            model: CatalogModel(dialect=dialect) for model, dialect in dialects.items()
+        }
+    }
 
 
 def post_url(adapter: OpenCodeGatewayAdapter) -> str:
@@ -713,7 +755,7 @@ class TestNativePassthrough:
         assert str(request.response_tier) == "wire_reuse"
 
     async def test_streaming_veto_keeps_dialect_mismatch_on_the_converted_path(self):
-        adapter = OpenCodeZenAdapter(api_key="k", opencode_catalog_url="")
+        adapter = pinned_adapter()
         claude = make_request(
             raw_anthropic(model="claude-opus-4-5"),
             model="claude-opus-4-5",
@@ -743,8 +785,8 @@ class TestNativePassthrough:
         assert adapter.native_streaming_veto(glm) is False  # glm speaks chat natively
 
 
-class TestDialectCorrection:
-    """A model-flavored rejection self-heals through the fallback chain."""
+class TestDialectFallback:
+    """A model-flavored rejection walks the chain for that request only."""
 
     def _mismatch(self, mock_response_cls, model="claude-x"):
         return mock_response_cls(
@@ -755,7 +797,8 @@ class TestDialectCorrection:
             ),
         )
 
-    async def test_falls_back_to_chat_and_learns(self, mock_response_cls, make_mock_client):
+    async def test_falls_back_to_chat(self, mock_response_cls, make_mock_client):
+        """A catalog entry the gateway rejects still serves the request."""
         adapter = make_adapter(
             mock_response_cls,
             make_mock_client(
@@ -768,20 +811,33 @@ class TestDialectCorrection:
 
         await adapter.chat_completion(chat_request("claude-x"))
 
-        assert adapter_module._corrected_dialect(ZEN_BASE, "claude-x") is Dialect.CHAT
         assert post_url(adapter) == CHAT_URL
 
-    async def test_learned_correction_skips_the_failed_dialect(
-        self, mock_response_cls, make_mock_client
-    ):
+    async def test_the_fallback_is_not_remembered(self, mock_response_cls, make_mock_client):
+        """Nothing is learned, so the next request asks the catalog again.
+
+        The process-wide memory this replaced could pin a model to a stale wire
+        long after the catalog was corrected; the catalog stays the only
+        authority.
+        """
         adapter = make_adapter(
-            mock_response_cls, make_mock_client(mock_response_cls(json_data=CHAT_UPSTREAM))
+            mock_response_cls,
+            make_mock_client(
+                [
+                    # First request: the catalog's dialect is rejected, chat serves it.
+                    self._mismatch(mock_response_cls),
+                    mock_response_cls(json_data=CHAT_UPSTREAM),
+                    # Second request: the catalog's dialect is tried again.
+                    mock_response_cls(json_data=ANTHROPIC_UPSTREAM),
+                ]
+            ),
         )
-        adapter_module._remember_correction(ZEN_BASE, "claude-x", Dialect.CHAT)
 
         await adapter.chat_completion(chat_request("claude-x"))
+        await adapter.chat_completion(chat_request("claude-x"))
 
-        assert post_url(adapter) == CHAT_URL
+        assert post_url(adapter) == ANTHROPIC_URL
+        assert adapter._dialect_for_request(chat_request("claude-x")) is Dialect.ANTHROPIC
 
     async def test_chain_continues_past_a_chat_rejection(self, mock_response_cls, make_mock_client):
         """A model served only on a native dialect is found below chat."""
@@ -789,17 +845,16 @@ class TestDialectCorrection:
             mock_response_cls,
             make_mock_client(
                 [
-                    self._mismatch(mock_response_cls, "claude-y"),  # origin: chat
-                    mock_response_cls(json_data=ANTHROPIC_UPSTREAM),  # fallback 1: anthropic
+                    self._mismatch(mock_response_cls, "glm-5.3"),  # origin: chat
+                    self._mismatch(mock_response_cls, "glm-5.3"),  # anthropic
+                    mock_response_cls(json_data=RESPONSES_UPSTREAM),  # responses
                 ]
             ),
         )
-        # Pin the inference to chat so the chain starts there.
-        adapter_module._remember_correction(ZEN_BASE, "claude-y", Dialect.CHAT)
 
-        await adapter.chat_completion(chat_request("claude-y"))
+        await adapter.chat_completion(chat_request("glm-5.3"))
 
-        assert adapter_module._corrected_dialect(ZEN_BASE, "claude-y") is Dialect.ANTHROPIC
+        assert post_url(adapter) == RESPONSES_URL
 
     async def test_exhausted_chain_raises_the_first_error(
         self, mock_response_cls, make_mock_client
@@ -811,8 +866,6 @@ class TestDialectCorrection:
 
         with pytest.raises(Exception, match="ghost-model"):
             await adapter.chat_completion(chat_request("ghost-model"))
-        # Nothing learned: the model is served nowhere.
-        assert adapter_module._corrected_dialect(ZEN_BASE, "ghost-model") is None
 
     @pytest.mark.parametrize(
         ("status", "message", "expected"),
@@ -836,6 +889,81 @@ class TestDialectCorrection:
             provider_name="opencode",
         )
         assert adapter_module._is_dialect_mismatch(error) is expected
+
+
+class TestWireResolution:
+    """The dialect comes from the catalog, before any conversion-tier decision."""
+
+    async def test_resolution_records_the_request_fact(self):
+        adapter = pinned_adapter()
+        request = chat_request("muse-ember-1.1-free")
+
+        await adapter.resolve_provider_wire(request)
+
+        assert request.provider_dialect == "responses"
+        assert adapter._dialect_for_request(request) is Dialect.RESPONSES
+
+    async def test_an_unknown_model_stays_unresolved(self):
+        """A catalog miss is not a guess: the request fact stays None."""
+        adapter = pinned_adapter()
+        request = chat_request("some-future-model")
+
+        await adapter.resolve_provider_wire(request)
+
+        assert request.provider_dialect is None
+        assert adapter._dialect_for_request(request) is None
+
+    def test_an_unresolved_model_is_not_assumed_to_speak_chat(self):
+        """The chat wire is the gateway's universal fallback, not a fact.
+
+        Treating "unresolved" as chat is what forwarded a Responses-native
+        model onto the Chat Completions bridge, where multi-turn tool sessions
+        stall. The veto keeps the distinction, so the turn is converted instead.
+        """
+        adapter = pinned_adapter()
+        request = chat_request("some-future-model")
+
+        assert adapter.native_streaming_veto(request) is True
+        assert plan_conversion(adapter, request).stream_mode is ConversionTier.FULL_CONVERSION
+
+    def test_a_resolved_responses_model_vetoes_the_chat_fast_path(self):
+        """The regression this ADR fixes: Muse Ember must not ride chat SSE."""
+        adapter = pinned_adapter()
+        request = chat_request("muse-ember-1.1-free")
+        request.provider_dialect = "responses"
+
+        assert adapter.native_streaming_veto(request) is True
+        assert plan_conversion(adapter, request).stream_mode is ConversionTier.FULL_CONVERSION
+
+    async def test_a_chat_client_is_built_on_the_responses_wire(self):
+        """The point of the veto: the *body* moves too, not just the stream mode.
+
+        A Chat Completions client asking for a Responses-native model gets a
+        Responses body posted to the Responses endpoint, translated back to chat
+        chunks — instead of riding the gateway's Chat Completions bridge.
+        """
+        adapter = pinned_adapter()
+        request = chat_request("muse-ember-1.1-free")
+
+        await adapter.resolve_provider_wire(request)
+        body = adapter._stream_body(request)
+
+        assert "input" in body
+        assert "messages" not in body
+
+    def test_a_resolved_chat_model_keeps_the_fast_path(self):
+        adapter = pinned_adapter()
+        request = chat_request("glm-5.3")
+        request.provider_dialect = "chat"
+
+        assert adapter.native_streaming_veto(request) is False
+
+    async def test_stage_runs_before_the_plan(self):
+        """ProviderWireStage is the seam that makes the plan data-driven."""
+        from llm_proxy.core.processing.stages.composition import create_per_provider_stages
+        from llm_proxy.core.processing.stages.provider_wire import ProviderWireStage
+
+        assert isinstance(create_per_provider_stages()[0], ProviderWireStage)
 
 
 class TestStreaming:
@@ -874,7 +1002,7 @@ class TestStreaming:
     async def test_converted_anthropic_stream(self, mock_response_cls):
         from providers.helpers import MockStreamResponse
 
-        adapter = OpenCodeZenAdapter(api_key="k", opencode_catalog_url="")
+        adapter = pinned_adapter()
         self._streaming_transport(adapter, MockStreamResponse(self._anthropic_frames()))
 
         chunks = []
@@ -887,7 +1015,7 @@ class TestStreaming:
     async def test_native_anthropic_stream(self):
         from providers.helpers import MockStreamResponse
 
-        adapter = OpenCodeZenAdapter(api_key="k", opencode_catalog_url="")
+        adapter = pinned_adapter()
         # httpx-style iter_lines: one item per line, no trailing newline, the
         # blank line separates frames.
         frame = (
@@ -1006,7 +1134,7 @@ class TestCatalogIntegration:
     async def test_catalog_url_metadata_can_disable_the_fetch(
         self, mock_response_cls, make_mock_client
     ):
-        adapter = OpenCodeZenAdapter(api_key="k", opencode_catalog_url="")
+        adapter = pinned_adapter()
         client = make_mock_client(mock_response_cls(json_data=CHAT_UPSTREAM))
         adapter._http_client = client
 

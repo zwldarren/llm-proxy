@@ -29,6 +29,7 @@ from llm_proxy.core.processing.stages.base import PipelineStage, PipelineState
 from llm_proxy.core.processing.stages.previous_response import (
     PreviousResponseResolutionStage,
 )
+from llm_proxy.core.processing.stages.provider_wire import ProviderWireStage
 from llm_proxy.core.processing.stages.role_normalization import normalize_developer_roles
 from llm_proxy.core.processing.stages.tool_search import ToolSearchStage
 from llm_proxy.core.processing.stages.web_search import WebSearchStage
@@ -49,8 +50,16 @@ def create_per_provider_stages() -> list[PipelineStage]:
     are intentionally NOT part of this list: the fallback path handles each
     through its specialized path (``select_next_provider`` /
     ``_rebuild_fallback_request``).
+
+    ``ProviderWireStage`` leads because the per-provider dialect is an input to
+    every later decision — the conversion plan reads it to decide whether the
+    client's own wire can be reused, and re-running the list on fallback is
+    what re-resolves it for the new provider.
     """
     return [
+        # First: the selected adapter settles its per-model wire dialect, which
+        # every conversion-tier decision below reads (see ProviderWireStage).
+        ProviderWireStage(),
         PreviousResponseResolutionStage(),
         WebSearchStage(),
         ToolSearchStage(),

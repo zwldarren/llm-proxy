@@ -6,8 +6,11 @@ Accepted (2026-10). The lane base URLs and the flat-root URL shape settled here
 were superseded by [ADR-0055](0055-opencode-v2-lane-roots.md): the lanes default
 to the v2 roots (`/inference`, `/inference/go`), where every dialect — Chat
 Completions included — owns a path segment. The decision below to route by
-model rather than by adapter type stands, as does the per-model dialect
-resolution it describes.
+model rather than by adapter type stands. Its *resolution order* — a learned
+correction, then the catalog, then model-id prefix heuristics — and its
+"remember the fallback's winner" rule are superseded by
+[ADR-0069](0069-catalog-only-wire-dialect-before-the-plan.md): the catalog is now
+the only source, resolved before the conversion plan runs.
 
 ## Context
 

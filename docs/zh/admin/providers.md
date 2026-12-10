@@ -74,12 +74,12 @@
 
 接入 OpenCode 网关请使用专用的 `opencode-zen` 或 `opencode-go` 类型。通用的 `openai-compatible` 提供商不会发送网关要求的身份头和会话头。
 
-OpenCode 网关背后包含多个使用不同协议的模型系列。代理按以下顺序为每个模型确定协议：已学习到的纠正、models.dev 目录（缓存 6 小时）、模型 ID 前缀启发式（默认 Chat Completions）。Claude 模型走 Anthropic Messages，GPT/Grok 走 OpenAI Responses，Gemini 走 `generateContent`，Jev 走 System One（仅 `/v1/systemone` 端点，聊天请求会被拒绝），其余走 Chat Completions。
+OpenCode 网关背后包含多个使用不同协议的模型系列。协议是按模型从 models.dev 目录（缓存 6 小时）中读取的数据 —— 目录自带的 `provider.npm` 标记，而不是根据模型名猜测。代理在决定如何翻译请求之前就完成解析，因此 Chat Completions 客户端请求一个 Responses 原生模型时，会被翻译到 Responses 线上，而不是走网关的 Chat Completions 桥。Claude 模型走 Anthropic Messages，GPT/Grok/Muse 走 OpenAI Responses，Gemini 走 `generateContent`，Jev 走 System One（仅 `/v1/systemone` 端点，聊天请求会被拒绝），其余走 Chat Completions —— 这是每条线路对每个模型都提供的唯一协议，因此也是目录中没有该模型时的回落选择。
 
 - 线路：`opencode-zen` 是 Console 按量付费线路（`https://opencode.ai/inference`），`opencode-go` 是订阅线路（`https://opencode.ai/inference/go`），两条线路的模型目录不同。每条线路根路径下按协议分段（`/openai/v1`、`/anthropic/v1`、`/google/v1beta`、`/systemone/v1`，模型列表位于 `<root>/v1/models`）。旧的扁平根路径（`https://opencode.ai/zen/v1`、`https://opencode.ai/zen/go/v1`）和旧 Console 根路径（`https://opencode.ai/inference/v1`）仍可通过 **Base URL** 使用。
 - 请求头：统一发送 `Authorization: Bearer`，并在需要时附带对应协议的鉴权头（Anthropic 用 `x-api-key`，Google 用 `x-goog-api-key`）。默认发送身份头（`x-opencode-client`、`x-opencode-project`、按会话固定的 `x-opencode-session`、每次请求新生成的 `x-opencode-request`）。Zen 线路保留 `User-Agent: opencode/...` 以满足免费额度要求，Go 线路发送 `User-Agent: llm-proxy/<version>`。这些头均可通过**自定义请求头**覆盖（包括设为空值）。
 - 会话亲和：`x-opencode-session` 标识同一段对话，便于 OpenCode 固定后端并复用提示缓存。代理按顺序取用客户端会话头（`x-opencode-session`、`x-claude-code-session-id`、Codex `session_id` / `thread-id`、`x-session-affinity`、`x-deepseek-harness-session-id`、`agent-session-id`、`x-amp-thread-id`）、请求体 `session_id` / `conversation_id` / `thread_id`、Anthropic `metadata.user_id` 或 `prompt_cache_key`，最后取首条真实用户消息的确定性指纹（自动剥离 Copilot 风格的 `<environment_info>` / `<context>` 块）。在**自定义请求头**中设置 `x-opencode-session` 可固定 ID 并关闭按对话亲和。
-- 自愈：当网关以模型相关的 400 或 404 拒绝请求时，代理会在其余协议上重试（优先 Chat Completions），并在进程存活期内记住可用协议。
+- 自愈：当网关以模型相关的 400 或 404 拒绝请求时，代理会在本次请求内改用其余协议重试（优先 Chat Completions）。不会记住任何结果：目录是唯一的依据，纠正后的目录条目在下一次请求即生效。
 - 模型列表：`/v1/models` 只返回裸 ID，显示名、上下文窗口和定价从 models.dev 目录补充。把提供商元数据 `opencode_catalog_url` 设为镜像 URL 可固定目录，设为空值则关闭目录查询。
 
 ### OpenRouter 专属说明

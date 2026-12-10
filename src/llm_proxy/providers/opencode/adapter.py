@@ -4,20 +4,31 @@ The OpenCode gateway fronts model families whose upstreams speak different
 wire protocols: Claude (and the Qwen Plus/Flash models) on Anthropic
 Messages, GPT/Grok/Muse on OpenAI Responses, Gemini on generateContent, Jev
 on System One, and everything else on Chat Completions — which is also the
-one dialect every lane serves for every model. The dialect a request takes
-is therefore a property of the *model*, resolved per request from, in
-order:
+one dialect every lane serves for every model.
 
-1. a learned correction (a dialect the gateway rejected before, see below),
-2. the models.dev catalog (``provider.npm`` per model — the OpenCode team's
-   own data, so new families route correctly with no code change),
-3. the model-id prefix heuristics in :mod:`.dialect` (Chat Completions by
-   default — the universal dialect).
+The dialect a request takes is therefore a property of the *model*, and it
+comes from per-model data: the models.dev catalog (``provider.npm`` — the
+OpenCode team's own data), read through :mod:`.catalog`. There is no
+model-id inference: a name pattern is a guess, and a wrong guess does not
+fail loudly, because the gateway also serves every model on Chat
+Completions. Guessing "chat" therefore routes a Responses-native model onto
+the gateway's Chat Completions bridge, where multi-turn tool sessions stall
+after a pre-tool commentary turn with ``finish_reason: stop`` and no tool
+call.
 
-A dialect the gateway rejects with a model-flavored 400/404 is corrected at
-runtime: the request is rebuilt for Chat Completions and re-sent once, and
-the correction is remembered for the process lifetime, so an unknown or
-reclassified model self-heals instead of failing.
+Ordering matters as much as the source. The resolution is asynchronous (it
+may fetch the catalog), while the conversion plan that decides whether the
+client's own wire can be reused is not, so the adapter resolves the dialect
+in :meth:`OpenCodeGatewayAdapter.resolve_provider_wire` — a pipeline stage
+that runs before any plan — and stores the answer on the request
+(``InternalRequest.provider_dialect``). Sync hooks then read that fact, and
+"unresolved" stays distinguishable from "chat"
+(:meth:`OpenCodeGatewayAdapter.native_streaming_veto`).
+
+A dialect the gateway rejects with a model-flavored 400/404 falls back
+along :func:`_fallback_dialects` for that request only; nothing is
+remembered, so a stale catalog entry costs one failed attempt instead of
+pinning the model to the wrong wire for the process lifetime.
 
 Lanes. The v2 lane roots serve each dialect from its own path segment:
 ``https://opencode.ai/inference`` (pay-as-you-go) and
@@ -51,8 +62,6 @@ session header when it carries the same id. All of these are defaults:
 ``custom_headers`` wins over any of them.
 """
 
-import threading
-from collections import OrderedDict
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -76,7 +85,6 @@ from llm_proxy.providers.opencode.dialect import (
     Dialect,
     derive_dialect_roots,
     derive_models_url,
-    infer_dialect_from_id,
 )
 from llm_proxy.providers.opencode.identity import (
     identity_headers,
@@ -133,7 +141,7 @@ _DIALECT_OVERRIDE_KEYS: dict[Dialect, str] = {
 }
 
 #: Message fragments (lowercased) that identify a "this model is not served
-#: on this endpoint" rejection — the trigger for the dialect correction.
+#: on this endpoint" rejection — the trigger for the dialect fallback chain.
 _MISMATCH_MARKERS = (
     "not found",
     "no such",
@@ -146,30 +154,6 @@ _MISMATCH_MARKERS = (
     "not available for",
 )
 
-# Learned dialect corrections, process-wide: (base_url, model) -> dialect.
-# Bounded FIFO — the gateway's catalog is a few hundred models, so the bound
-# is never hit in practice; it exists so a hostile model stream cannot grow
-# the table unboundedly.
-_CORRECTIONS: OrderedDict[tuple[str, str], Dialect] = OrderedDict()
-_CORRECTIONS_MAX = 512
-_CORRECTIONS_LOCK = threading.Lock()
-
-
-def _remember_correction(base_url: str, model: str, dialect: Dialect) -> None:
-    key = (base_url or "", model)
-    with _CORRECTIONS_LOCK:
-        _CORRECTIONS.pop(key, None)
-        _CORRECTIONS[key] = dialect
-        while len(_CORRECTIONS) > _CORRECTIONS_MAX:
-            _CORRECTIONS.popitem(last=False)
-
-
-def _corrected_dialect(base_url: str, model: str | None) -> Dialect | None:
-    if not model:
-        return None
-    with _CORRECTIONS_LOCK:
-        return _CORRECTIONS.get((base_url or "", model))
-
 
 def _fallback_dialects(origin: Dialect) -> tuple[Dialect, ...]:
     """Dialects to try after ``origin`` is rejected, most likely first.
@@ -177,7 +161,11 @@ def _fallback_dialects(origin: Dialect) -> tuple[Dialect, ...]:
     Chat Completions comes first: it is the one dialect every lane serves for
     every model. The remaining chat-capable dialects follow, so a model that
     lives only on a native dialect (an Anthropic-only Qwen, say) is still
-    found when the catalog is unreachable and the heuristics guessed wrong.
+    found when the catalog has no entry for it.
+
+    This is a per-request recovery path, not a second source of truth: nothing
+    about a rejection is remembered, so a stale catalog entry costs one failed
+    attempt rather than silently pinning the model to the wrong wire forever.
     """
     if origin is Dialect.CHAT:
         return (Dialect.ANTHROPIC, Dialect.RESPONSES, Dialect.GOOGLE)
@@ -333,59 +321,87 @@ class OpenCodeGatewayAdapter(
             return catalog.DEFAULT_CATALOG_URL
         return str(value)
 
-    def _dialect_for_request(self, request: InternalRequest | None) -> Dialect:
-        """Synchronous dialect resolution: corrections, warm catalog, heuristics.
+    def _dialect_for_request(self, request: InternalRequest | None) -> Dialect | None:
+        """Synchronous dialect read — the resolved fact, else the warm catalog.
 
         Runs inside sync hooks the pipeline reaches before the adapter's async
-        entry points (the streaming plan's veto) — it never fetches, only
-        reads what is already cached process-wide.
+        entry points (the streaming plan's veto), so it never fetches. It reads
+        the fact :meth:`resolve_provider_wire` stored on the request, falling
+        back to the process-wide catalog cache for callers that never ran that
+        stage (direct adapter use in tests, WebSocket handshakes).
+
+        ``None`` means **unresolved** — not "chat". The distinction is
+        load-bearing: the gateways serve every model on Chat Completions, so
+        substituting the universal dialect here would silently route a
+        Responses-native model onto the bridge that stalls it.
         """
-        model = request.model if request is not None else None
-        corrected = _corrected_dialect(self._base_url or "", model)
-        if corrected is not None:
-            return corrected
+        if request is None:
+            return None
+        if request.provider_dialect:
+            try:
+                return Dialect(request.provider_dialect)
+            except ValueError:
+                logger.warning(
+                    f"{self.provider_name}: ignoring unknown provider dialect "
+                    f"'{request.provider_dialect}' on model '{request.model}'"
+                )
+                return None
         tables = self._catalog_tables or catalog.peek()
-        if tables:
-            entry = catalog.lookup(tables, self._catalog_entry, model)
-            if entry is not None:
-                return entry.dialect
-        return infer_dialect_from_id(model)
+        entry = catalog.lookup(tables, self._catalog_entry, request.model)
+        return entry.dialect if entry is not None else None
 
-    async def _resolve_dialect(self, request: InternalRequest) -> Dialect:
-        """Async dialect resolution — the per-request entry point.
+    async def _resolve_dialect(self, request: InternalRequest) -> Dialect | None:
+        """Resolve the model's dialect from the catalog; ``None`` when unknown.
 
-        Warms the catalog (single-flight, timeout-guarded; failures degrade
-        to heuristics) before the model is looked up, so the first request of
-        a process resolves against live data rather than the compiled
-        snapshot.
+        The catalog is the only source. A miss (no entry for the model, or an
+        unavailable catalog) returns ``None`` and the caller decides what the
+        request may assume — never this method.
         """
         model = request.model
-        corrected = _corrected_dialect(self._base_url or "", model)
-        if corrected is not None:
-            return corrected
         url = self._catalog_url
         if url:
             client = await self._get_client()
             self._catalog_tables = await catalog.load_catalog(client, url=url)
-            entry = catalog.lookup(self._catalog_tables, self._catalog_entry, model)
-            if entry is not None:
-                return entry.dialect
-        return infer_dialect_from_id(model)
+        tables = self._catalog_tables or catalog.peek()
+        entry = catalog.lookup(tables, self._catalog_entry, model)
+        if entry is None:
+            logger.debug(
+                f"{self.provider_name}: no catalog dialect for model '{model}' "
+                f"(entry '{self._catalog_entry}'); the request is unresolved"
+            )
+            return None
+        return entry.dialect
 
-    def _current_dialect(self, request: InternalRequest | None) -> Dialect:
+    async def resolve_provider_wire(self, request: InternalRequest) -> None:
+        """Resolve the model's wire dialect before any conversion-tier decision.
+
+        The conversion plan runs synchronously and decides whether the client's
+        own wire may be reused; it must see the same dialect the attempt will
+        build for. Resolving here — in the pipeline, before the plan — is what
+        keeps the two from disagreeing, and it is why the resolution no longer
+        has to be re-derived (or guessed) inside the sync hooks afterwards.
+
+        An unresolved model (catalog miss) leaves ``provider_dialect`` as
+        ``None``; the plan treats that as "do not assume chat".
+        """
+        dialect = await self._resolve_dialect(request)
+        request.provider_dialect = dialect.value if dialect is not None else None
+        self._active_dialect = dialect
+
+    def _current_dialect(self, request: InternalRequest | None) -> Dialect | None:
         """The dialect for sync body/header building this request."""
         return self._active_dialect or self._dialect_for_request(request)
 
-    def _remember_chat_correction(self, model: str | None, dialect: Dialect) -> None:
-        """Record the dialect a model was actually served on after a fallback.
+    def _effective_dialect(self, request: InternalRequest | None) -> Dialect:
+        """The dialect to build for, defaulting to the lane's universal one.
 
-        The gateway's own catalog data overrides this on the next TTL window;
-        until then the correction spares every later request the failed
-        attempts. Only fallback successes are recorded, so an auth failure or
-        a genuine bad request can never poison the table.
+        Only for building a body to send: an unresolved model still has to go
+        somewhere, and Chat Completions is the dialect every lane serves for
+        every model. Never use this to decide whether the client's own wire may
+        be reused — that is :meth:`native_streaming_veto`'s job, and it must
+        keep "unresolved" distinct from "chat".
         """
-        if model:
-            _remember_correction(self._base_url or "", model, dialect)
+        return self._current_dialect(request) or DEFAULT_DIALECT
 
     # ------------------------------------------------------------------
     # Dialect endpoints
@@ -545,7 +561,7 @@ class OpenCodeGatewayAdapter(
     def _build_chat_context(self, request: InternalRequest) -> BuildContext:
         """Dialect-aware build context: the serializer, wire compatibility and
         target endpoint follow the model's dialect, not the adapter's."""
-        dialect = self._current_dialect(request)
+        dialect = self._effective_dialect(request)
         if dialect not in CHAT_CAPABLE:
             _raise_systemone_chat_error(request.model)
         serializer = _DIALECT_SERIALIZERS[dialect]
@@ -568,7 +584,7 @@ class OpenCodeGatewayAdapter(
 
     def _build_chat_raw(self, request: InternalRequest, context: BuildContext) -> dict[str, Any]:
         """Full conversion through the model's dialect serializer."""
-        dialect = self._current_dialect(request)
+        dialect = self._effective_dialect(request)
         if dialect is Dialect.CHAT:
             return super()._build_chat_raw(request, context)
         return _DIALECT_SERIALIZERS[dialect].build_provider_request(request, context)
@@ -592,7 +608,7 @@ class OpenCodeGatewayAdapter(
         build through their serializer. Native-tier requests arrive prepared
         by the passthrough seam.
         """
-        dialect = self._current_dialect(request)
+        dialect = self._effective_dialect(request)
         if dialect is Dialect.CHAT:
             return super()._stream_body(request)
         plan = plan_conversion(self, request, context=self._build_chat_context(request))
@@ -625,13 +641,27 @@ class OpenCodeGatewayAdapter(
         return self._dialect_for_request(request) is _PROTOCOL_DIALECT.get(protocol_name or "")
 
     def native_streaming_veto(self, request: InternalRequest) -> bool:
-        """Veto native streaming when the model's dialect mismatches the protocol."""
+        """Veto native streaming unless the model is known to speak that wire.
+
+        A native stream forwards the upstream's frames verbatim, so it is only
+        sound when the upstream is known to answer in the client's protocol.
+        The dialect must therefore *match* the protocol's dialect — and an
+        **unresolved** model (``None``, a catalog miss) counts as no match.
+
+        The chat branch is where the distinction earns its keep: the gateway
+        serves every model on Chat Completions, so treating "unresolved" as
+        "chat" would forward a Responses-native model's turn onto the Chat
+        Completions bridge — the configuration where such models stall after a
+        pre-tool commentary turn with zero tool calls. Vetoing sends the turn
+        down the converted path instead, which re-resolves and otherwise falls
+        back to the lane's documented universal dialect explicitly.
+        """
         dialect = self._dialect_for_request(request)
         expected = _PROTOCOL_DIALECT.get(request.protocol_name or "")
-        if expected is not None and dialect is not expected:
-            return True
-        if request.protocol_name == "openai" and dialect is not Dialect.CHAT:
-            return True
+        if expected is not None:
+            return dialect is not expected
+        if request.protocol_name == "openai":
+            return dialect is not Dialect.CHAT
         return super().native_streaming_veto(request)
 
     def _native_request_parts(
@@ -681,11 +711,10 @@ class OpenCodeGatewayAdapter(
 
     async def chat_completion(self, request: InternalRequest, **kwargs: Any) -> InternalResponse:
         self._bind_upstream_session(request)
-        dialect = await self._resolve_dialect(request)
-        self._active_dialect = dialect
-        if dialect not in CHAT_CAPABLE:
+        dialect = await self._resolve_and_record_dialect(request)
+        if dialect is not None and dialect not in CHAT_CAPABLE:
             _raise_systemone_chat_error(request.model)
-        if dialect is not Dialect.CHAT:
+        if dialect is not None and dialect is not Dialect.CHAT:
             # Native verbatim forwarding for a matching client protocol (an
             # Anthropic client against a Claude model, an OpenResponses client
             # against a GPT model); everything else is translated. The chat
@@ -694,17 +723,35 @@ class OpenCodeGatewayAdapter(
             plan = plan_conversion(self, request, context=self._build_chat_context(request))
             if plan.request_tier == ConversionTier.NATIVE_PASSTHROUGH:
                 return await self._native_completion(request)
-        return await self._complete_with_dialect(request, dialect)
+        return await self._complete_with_dialect(request, dialect or DEFAULT_DIALECT)
+
+    async def _resolve_and_record_dialect(self, request: InternalRequest) -> Dialect | None:
+        """Resolve the dialect and make it the request's wire fact.
+
+        Direct adapter entry points (non-pipeline callers, tests) still resolve
+        here, so the body builder and the plan read the same answer the
+        pipeline stage would have written. An unresolved model stays ``None``:
+        the builders fall back to the lane's universal dialect, while the
+        native gate keeps treating it as unknown.
+        """
+        dialect = await self._resolve_dialect(request)
+        request.provider_dialect = dialect.value if dialect is not None else None
+        self._active_dialect = dialect
+        return dialect
 
     async def _complete_with_dialect(
         self, request: InternalRequest, dialect: Dialect
     ) -> InternalResponse:
-        """Converted completion on a non-chat dialect, with dialect-chain fallback.
+        """Converted completion, with per-request dialect-chain fallback.
 
-        The inferred dialect is tried first; a model-flavored rejection walks
+        The resolved dialect is tried first; a model-flavored rejection walks
         the fallback chain (Chat Completions, then the remaining dialects).
         The first error is re-raised when every attempt is rejected — it is
         the truthful diagnostic; the later ones are this adapter's speculations.
+
+        A fallback success is **not** remembered (ADR-0069): the catalog is the
+        only dialect authority, and the process-wide memory this used to write
+        could pin a model to a stale wire long after the catalog was updated.
         """
         first_error: ProviderError | None = None
         for attempt in (dialect, *_fallback_dialects(dialect)):
@@ -713,9 +760,7 @@ class OpenCodeGatewayAdapter(
                 if attempt is Dialect.CHAT:
                     # The full Chat Completions path — wire-reuse tiers and
                     # reasoning normalization included — not a bare rebuild.
-                    result = await super().chat_completion(request)
-                    self._learn_served_dialect(request, dialect, attempt)
-                    return result
+                    return await super().chat_completion(request)
                 result = await self._post_dialect_attempt(request, attempt)
             except ProviderError as exc:
                 if not _is_dialect_mismatch(exc):
@@ -723,7 +768,6 @@ class OpenCodeGatewayAdapter(
                 if first_error is None:
                     first_error = exc
                 continue
-            self._learn_served_dialect(request, dialect, attempt)
             return result
         assert first_error is not None
         raise first_error
@@ -761,12 +805,13 @@ class OpenCodeGatewayAdapter(
         **kwargs: Any,
     ) -> AsyncIterator[str | dict[str, Any]]:
         self._bind_upstream_session(request)
-        dialect = await self._resolve_dialect(request)
-        self._active_dialect = dialect
-        if dialect not in CHAT_CAPABLE:
+        dialect = await self._resolve_and_record_dialect(request)
+        if dialect is not None and dialect not in CHAT_CAPABLE:
             _raise_systemone_chat_error(request.model)
         return self._with_retry_generator(
-            lambda: self._stream_dialect(request, dialect, cancel_token, context, kwargs),
+            lambda: self._stream_dialect(
+                request, dialect or DEFAULT_DIALECT, cancel_token, context, kwargs
+            ),
             cancel_token=cancel_token,
         )
 
@@ -781,12 +826,15 @@ class OpenCodeGatewayAdapter(
         """Converted streaming, with the dialect-chain fallback.
 
         Every origin walks the same chain (its own dialect first, then the
-        rest), so a correction that lands on Chat Completions still finds a
+        rest), so a fallback that lands on Chat Completions still finds a
         native-dialect-only model when the gateway rejects it there. The
         chain fires only before the first chunk is yielded — an upstream
         rejection surfaces in the stream status check, so a fallback never
         interleaves with bytes already delivered. After the first chunk the
         stream belongs to the client and every error propagates.
+
+        Nothing about a fallback is remembered (ADR-0069): the catalog stays the
+        only dialect authority.
         """
         kwargs = kwargs or {}
         first_error: ProviderError | None = None
@@ -800,12 +848,10 @@ class OpenCodeGatewayAdapter(
                     ):
                         chunks_yielded = True
                         yield chunk
-                    self._learn_served_dialect(request, dialect, attempt)
                     return
                 async for chunk in self._stream_dialect_attempt(request, attempt, cancel_token):
                     chunks_yielded = True
                     yield chunk
-                self._learn_served_dialect(request, dialect, attempt)
                 return
             except ProviderError as exc:
                 if chunks_yielded or not _is_dialect_mismatch(exc):
@@ -815,18 +861,6 @@ class OpenCodeGatewayAdapter(
                 continue
         assert first_error is not None
         raise first_error
-
-    def _learn_served_dialect(
-        self, request: InternalRequest, inferred: Dialect, served: Dialect
-    ) -> None:
-        """Record a fallback success so later requests skip the failed attempts."""
-        if served is inferred:
-            return
-        logger.info(
-            f"{self.provider_name}: model '{request.model}' is served on the "
-            f"{served.value} endpoint, not {inferred.value}; correction learned"
-        )
-        self._remember_chat_correction(request.model, served)
 
     async def _stream_dialect_attempt(
         self,
