@@ -247,6 +247,32 @@ class EventContext:
             if isinstance(ws_count, int) and ws_count is not None:
                 self.web_search_requests = _monotonic(self.web_search_requests, ws_count)
 
+    def record_finish_reason(self, finish_reason: str | None, *, native: str | None = None) -> None:
+        """Record how the turn ended, for the row's ``log_metadata``.
+
+        A turn's token counts do not say whether the model finished or the
+        gateway cut it, and that distinction is not recoverable later from the
+        stored body (streaming bodies are reassembled, and a truncated turn's
+        text simply stops). The terminal reason is therefore captured as it is
+        observed, whichever tier served the request, and lands on the row as
+        ``finish_reason``.
+
+        ``native`` keeps the upstream's own reason when it differs from the
+        normalized one — OpenRouter's ``native_finish_reason`` makes a Gemini
+        ``MALFORMED_RESPONSE`` visible where the normalized reason is a plain
+        ``stop``; a Responses ``incomplete_details.reason`` names
+        ``max_output_tokens``.
+
+        Later observations win: providers repeat the terminal reason on more
+        than one frame (a chat chunk, then the trailing usage frame), and the
+        repeated value is the same one. An observation with no reason never
+        withdraws an earlier one.
+        """
+        if finish_reason:
+            self.metadata["finish_reason"] = finish_reason
+        if native:
+            self.metadata["native_finish_reason"] = native
+
     @property
     def latency_ms(self) -> float:
         """Calculate latency from start time.

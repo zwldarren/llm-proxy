@@ -50,13 +50,22 @@ decision for smart-routed requests.
 | Token counts | Prompt, completion, total; cache creation/read; cached prompt; audio in/out |
 | `cost_usd` / `cache_savings_usd` | Billed cost and net cache saving (reads saved minus write premiums) |
 | `fallback_count` | Number of provider switches before a provider answered (`0` = none) |
-| `log_metadata` | Fallback/retry attempts, routing details, `provider_model_name` |
+| `log_metadata` | Fallback/retry attempts, routing details, `provider_model_name`, and the terminal `finish_reason` / `native_finish_reason` (see below) |
 | `client_ip`, `user_agent`, `auth_method` | Client attribution |
 | Bodies | JSON, or `{"$binary": true, "size": N}` for binary payloads. Streaming responses are reassembled into non-streaming JSON unless **Log Raw Stream** is on |
 
 Reported `0` values are kept distinct from unreported values: `0` means the provider
 reported zero (such as a fully cached prompt or free request), while unreported
 values display as `-` with a "Not reported" tooltip.
+
+### Terminal finish reason
+
+`log_metadata` records how the turn ended. `finish_reason` is the reason the
+client saw (`stop`, `length`, `tool_calls`, an Anthropic `max_tokens`, a
+Responses `incomplete`), and `native_finish_reason` carries the upstream's own
+reason when it reports one (`MALFORMED_RESPONSE`, `max_output_tokens`). The value
+is taken from whichever tier served the request, so a truncated or filtered turn
+stays distinguishable from one the model finished even with bodies turned off.
 
 You can filter logs by search text, date range, status code or range, model,
 provider, user, API key, endpoint, log type, `had_fallback`, and `trace_id` (via the

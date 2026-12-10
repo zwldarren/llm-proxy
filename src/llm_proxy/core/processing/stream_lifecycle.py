@@ -34,6 +34,7 @@ from llm_proxy.core.constants import DEFAULT_DISCONNECT_CHECK_INTERVAL
 from llm_proxy.core.context import RequestUserContext
 from llm_proxy.core.conversion import NativePassthroughHandler
 from llm_proxy.core.exceptions import ClientDisconnectedError
+from llm_proxy.core.processing.finish_reason import record_native_frame_finish_reason
 from llm_proxy.core.processing.stream_assembly import (
     accumulate_native_frame,
     assemble_stream_response_body,
@@ -639,6 +640,10 @@ class StreamLifecycle:
         # transformer decides what it can rebuild from the frames (see
         # ``native_frame_accumulation``).
         self._accumulate_native_chunk(chunk)
+        # Native tiers skip the transformer, so the terminal reason is read off
+        # the wire frame itself, before the protocol branches below.
+        if self.event_context is not None:
+            record_native_frame_finish_reason(self.event_context, self.protocol_name, chunk)
         if self.protocol_name == "anthropic":
             handler.maybe_capture_native_streaming_usage(chunk, self.event_context)
         elif self.protocol_name == "openai":
@@ -769,6 +774,10 @@ class StreamLifecycle:
         # (``length``, ``max_tokens``) rather than the formatter's default.
         self._finish_reason = terminal_finish_reason(state.transformer)
         self._terminal_provider_info = terminal_provider_info(state.transformer)
+        # The converted tier's reason is already in the client's vocabulary;
+        # record it so a truncated turn is readable from the row alone.
+        if self.event_context is not None:
+            self.event_context.record_finish_reason(self._finish_reason)
         final_chunk = state.transformer.finalize()
         if final_chunk:
             await self.tracing_registry.on_stream_chunk(

@@ -41,11 +41,15 @@
 | Token 数 | 提示、补全、总计；缓存创建/读取；缓存提示；音频输入/输出 |
 | `cost_usd` / `cache_savings_usd` | 计费费用与缓存净节省（读取节省减去写入溢价） |
 | `fallback_count` | 成功响应前切换提供商的次数（`0` = 未切换） |
-| `log_metadata` | 回退/重试记录、路由详情、`provider_model_name` |
+| `log_metadata` | 回退/重试记录、路由详情、`provider_model_name`，以及终帧 `finish_reason` / `native_finish_reason`（见下文） |
 | `client_ip`、`user_agent`、`auth_method` | 客户端归属信息 |
 | 正文 | JSON，二进制负载存为 `{"$binary": true, "size": N}`。流式响应默认重组成非流式 JSON，除非开启**记录原始流** |
 
 界面区分「上报为 0」和「未上报」：`0` 表示提供商明确上报了 0（如全缓存命中或免费请求），未上报的值显示为 `-` 并带「未上报」提示。
+
+### 终帧结束原因
+
+`log_metadata` 记录本轮如何结束。`finish_reason` 是客户端看到的结束原因（`stop`、`length`、`tool_calls`、Anthropic 的 `max_tokens`、Responses 的 `incomplete`），`native_finish_reason` 在上游另外上报了自有原因时保留该值（`MALFORMED_RESPONSE`、`max_output_tokens`）。该值取自实际服务本轮的层级，因此即使关闭正文存储，也能区分被截断或被过滤的一轮和模型正常结束的一轮。
 
 支持按关键词、日期范围、状态码或区间、模型、提供商、用户、API 密钥、端点、日志类型、`had_fallback` 和 `trace_id`（通过追踪徽标或 `/logs?trace_id=<id>`）筛选。非管理员仅能看到自己的记录。
 

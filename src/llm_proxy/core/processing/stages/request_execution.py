@@ -14,6 +14,7 @@ from llm_proxy.core.exceptions import (
     ProviderError,
 )
 from llm_proxy.core.processing.base import RequestContext, mirror_conversion_tier
+from llm_proxy.core.processing.finish_reason import record_response_finish_reason
 from llm_proxy.core.processing.stages.base import PipelineStage, PipelineState
 from llm_proxy.core.processing.stages.fallback import (
     FallbackAction,
@@ -364,6 +365,9 @@ class RequestExecutionStage(PipelineStage):
                 state.event_context.update_usage(result.usage)
             if hasattr(result, "provider_info") and result.provider_info:
                 state.event_context.update_provider_info(result.provider_info)
+            # How the turn ended is a log fact of its own: token counts and the
+            # reassembled body cannot tell a finished turn from a truncated one.
+            record_response_finish_reason(state.event_context, result, self.protocol_name)
             self._populate_response_billing_dimensions(state, result)
             state.event_context.response_status_code = 200
 
