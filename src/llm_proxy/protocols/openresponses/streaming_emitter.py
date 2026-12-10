@@ -307,9 +307,11 @@ class StreamingContentEmitter:
 
             tc_index = self._get_output_index_for_tool_call(tc.get("index"))
             tc_id = tc.get("id")
-            function = tc.get("function", {})
+            raw_function = tc.get("function")
+            function = raw_function if isinstance(raw_function, dict) else {}
             thought_sig = tc.get("thought_signature")
-            tool_name = function.get("name", "")
+            raw_name = function.get("name")
+            tool_name = raw_name if isinstance(raw_name, str) else ""
 
             is_web_search = is_web_search_tool_name(tool_name)
             # Tolerant matching: models often echo the short history name (``exec``)

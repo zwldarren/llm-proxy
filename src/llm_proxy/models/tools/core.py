@@ -132,9 +132,9 @@ ToolChoiceSpec = (
 )
 
 
-def is_web_search_tool_name(name: str) -> bool:
+def is_web_search_tool_name(name: str | None) -> bool:
     """Check if a name refers to web search, ignoring case and separators."""
-    return name.lower().replace("_", "").replace("-", "") == "websearch"
+    return isinstance(name, str) and name.lower().replace("_", "").replace("-", "") == "websearch"
 
 
 def is_web_search_tool_type(tool_type: Any) -> bool:

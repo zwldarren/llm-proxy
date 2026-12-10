@@ -652,3 +652,104 @@ class TestOpenResponsesToolCallStreaming:
         delta_events = [e for e in parsed if e["type"] == "response.function_call_arguments.delta"]
         assert len(delta_events) == 2
         assert {e["output_index"] for e in delta_events} == {0}
+
+    def test_tool_call_chunks_with_explicit_null_name_and_function(self):
+        """Chat-completions argument chunks often serialize ``name: null`` or ``function: null``."""
+        from llm_proxy.models.tools import is_web_search_tool_name
+
+        assert is_web_search_tool_name(None) is False
+
+        transformer = OpenResponsesStreamingTransformer(
+            model="gpt-4o",
+            request_id="test-null-name",
+        )
+
+        chunks = [
+            {
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": "call_null_1",
+                                    "type": "function",
+                                    "function": {"name": "get_weather", "arguments": ""},
+                                }
+                            ]
+                        },
+                        "finish_reason": None,
+                    }
+                ]
+            },
+            {
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": None,
+                                    "type": "function",
+                                    "function": {"name": None, "arguments": '{"city":'},
+                                }
+                            ]
+                        },
+                        "finish_reason": None,
+                    }
+                ]
+            },
+            {
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": None,
+                                    "type": "function",
+                                    "function": None,
+                                }
+                            ]
+                        },
+                        "finish_reason": None,
+                    }
+                ]
+            },
+            {
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": None,
+                                    "type": "function",
+                                    "function": {"name": None, "arguments": '"Paris"}'},
+                                }
+                            ]
+                        },
+                        "finish_reason": None,
+                    }
+                ]
+            },
+            {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
+        ]
+
+        events = ""
+        for chunk in chunks:
+            events += transformer.transform(chunk) or ""
+        events += transformer.finalize()
+
+        parsed = _parse_events(events)
+        completed_event = next(e for e in parsed if e["type"] == "response.completed")
+        output = completed_event["response"]["output"]
+        assert len(output) == 1
+        assert output[0]["type"] == "function_call"
+        assert output[0]["call_id"] == "call_null_1"
+        assert output[0]["name"] == "get_weather"
+        assert output[0]["arguments"] == '{"city":"Paris"}'

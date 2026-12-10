@@ -1444,6 +1444,8 @@ def match_custom_tool_name(name: str, custom_names: set[str]) -> str | None:
     Models often echo the short history name (``exec``) instead of the flattened
     ``functions__exec``. Suffix candidates are tried in sorted order, so an ambiguous
     match is deterministic and logged."""
+    if not name:
+        return None
     if name in custom_names:
         return name
     matches = sorted(flat for flat in custom_names if flat.endswith("__" + name))
