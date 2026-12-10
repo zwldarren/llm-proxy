@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-embeddings
 aside: false
+title: 生成向量嵌入 (/v1/embeddings)
+description: 兼容 OpenAI 的 POST /v1/embeddings 向量嵌入端点，支持用量计费与跨提供商回退。
 ---
 
 # 创建 Embeddings

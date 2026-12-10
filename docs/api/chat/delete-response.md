@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-chat
 aside: false
+title: "Delete Response (DELETE /v1/responses/{id})"
+description: Delete a stored OpenAI Responses API response by ID in LLM Proxy.
 ---
 
 # Delete response

@@ -1,3 +1,7 @@
+---
+description: Deploy LLM Proxy with Docker Compose, prebuilt GHCR container images, PostgreSQL 18, Redis 8, health checks, and persistent volumes.
+---
+
 # Docker Compose
 
 The shipped `docker-compose.yaml` starts the proxy with PostgreSQL, Redis, persistent volumes, and health-gated startup.

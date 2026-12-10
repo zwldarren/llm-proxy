@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-overview
 aside: false
+title: 错误与速率限制
+description: LLM Proxy 的错误响应格式、HTTP 状态码、重试与熔断触发条件以及 RPM/TPM 限流响应头说明。
 ---
 
 # 错误与速率限制

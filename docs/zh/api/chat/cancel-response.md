@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-chat
 aside: false
+title: "取消响应 (POST /v1/responses/{id}/cancel)"
+description: 按 ID 取消正在后台执行的 OpenAI Responses API 请求。
 ---
 
 # 取消响应

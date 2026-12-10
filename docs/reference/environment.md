@@ -1,3 +1,7 @@
+---
+description: Complete reference of LLM Proxy startup environment variables for database, Redis, ports, logging, security, and runtime defaults.
+---
+
 # Environment Variables
 
 Environment variables are read **once at startup** from the process environment and a `.env` file in the current working directory. Changing them requires a restart. Runtime settings (providers, models, limits, logging policy, and security thresholds) are configured in the [admin console](../admin/overview.md) and hot-reloaded without a restart.

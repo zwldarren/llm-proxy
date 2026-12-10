@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-chat
 aside: false
+title: Compact Response (/v1/responses/compact)
+description: Compact long OpenAI Responses API conversation histories into summarized state.
 ---
 
 # Compact response

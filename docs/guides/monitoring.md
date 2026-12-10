@@ -1,3 +1,7 @@
+---
+description: "Monitor LLM Proxy health, readiness probes, provider stats, circuit breaker status, and cursor-paginated logs for alerts and dashboards."
+---
+
 # Monitoring & Alerting
 
 LLM Proxy exposes health and traffic data through its API so you can build dashboards and alerts on top of them.

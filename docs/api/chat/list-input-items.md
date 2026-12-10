@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-chat
 aside: false
+title: List Response Input Items
+description: List stored input items for an OpenAI Responses API response by ID.
 ---
 
 # List input items

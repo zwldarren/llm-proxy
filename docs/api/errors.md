@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-overview
 aside: false
+title: "Errors & Rate Limits"
+description: Error response formats, HTTP status codes, upstream retry triggers, circuit breaker behavior, and RPM/TPM rate limit headers in LLM Proxy.
 ---
 
 # Errors & Rate Limits

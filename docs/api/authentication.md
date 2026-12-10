@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-overview
 aside: false
+title: API Authentication
+description: "Authenticate LLM Proxy API requests using Authorization Bearer sk-... or x-api-key headers across OpenAI, Anthropic, and MCP routes."
 ---
 
 # Authentication

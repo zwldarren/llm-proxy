@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-audio
 aside: false
+title: 音频翻译 (/v1/audio/translations)
+description: 兼容 OpenAI 的 POST /v1/audio/translations 音频翻译端点。
 ---
 
 # 语音翻译

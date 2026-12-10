@@ -1,3 +1,8 @@
+---
+title: 安装 LLM Proxy（Docker Compose 与源码部署）
+description: 使用 Docker Compose（内置 PostgreSQL 18 与 Redis 8）在 30 秒内启动 LLM Proxy，或通过 Python 3.15+ 与 uv 从源码运行。
+---
+
 # 安装
 
 运行 LLM Proxy 有两种方式：预构建的 Docker 镜像（推荐），或从源码运行。两种方式装完

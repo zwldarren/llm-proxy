@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-overview
 aside: false
+title: 端点索引与提供商能力矩阵
+description: "LLM Proxy 所有 /v1/*、/servers/* 与 /api/* 端点索引，以及各上游提供商的协议与模态支持矩阵。"
 ---
 
 # 端点索引

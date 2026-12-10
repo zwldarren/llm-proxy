@@ -1,3 +1,7 @@
+---
+description: "Harden self-hosted LLM Proxy deployments: Argon2id auth, SSRF protection, TLS, cookie security, key scoping, and audit logging."
+---
+
 # Security Hardening
 
 LLM Proxy sits between your applications and paid upstream APIs, stores provider credentials, and serves an admin console. Review these settings before exposing it to the internet.

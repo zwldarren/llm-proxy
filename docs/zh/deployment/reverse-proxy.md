@@ -1,3 +1,7 @@
+---
+description: 在 LLM Proxy 前配置 Nginx、Caddy 或 Cloudflare 实现 TLS 终止、关闭流式缓冲并支持 WebSocket 升级。
+---
+
 # 反向代理与 TLS
 
 LLM Proxy 只监听纯 HTTP，TLS 终止交给前置反向代理处理。

@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-chat
 aside: false
+title: Create Response (/v1/responses)
+description: OpenAI Responses API POST /v1/responses endpoint supporting SSE, WebSocket, stateful previous_response_id, tools, and Anthropic/Gemini translation.
 ---
 
 # Create response

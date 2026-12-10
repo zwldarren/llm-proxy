@@ -1,6 +1,8 @@
 ---
 pageClass: api-openapi
 aside: false
+title: OpenAPI 3.1 规范
+description: LLM Proxy 全量 /v1 接口的 OpenAPI 3.1 交互式文档与可下载 JSON Schema。
 ---
 
 # OpenAPI 规范

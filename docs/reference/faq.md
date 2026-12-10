@@ -1,3 +1,8 @@
+---
+title: Frequently Asked Questions (FAQ)
+description: "Answers to common LLM Proxy questions: API keys vs console login, fallback priority/weights, media conversion, MCP endpoints, multi-replica scaling, and recovery."
+---
+
 # FAQ
 
 ## Can I use my console login as an API key?

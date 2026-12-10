@@ -1,3 +1,7 @@
+---
+description: Create the first admin account, add an upstream LLM provider, import or map models, and generate API keys in the LLM Proxy console.
+---
+
 # First Setup
 
 The first time you open the proxy there are no accounts, so the console shows a

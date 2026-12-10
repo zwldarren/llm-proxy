@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-systemone
 aside: false
+title: System One Evaluation (/v1/systemone)
+description: POST /v1/systemone evaluation endpoint with image channel and usage tracking.
 ---
 
 # System One evaluation

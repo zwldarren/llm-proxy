@@ -1,3 +1,7 @@
+---
+description: 为 LLM Proxy 配置 SQLite 或 PostgreSQL 与 Redis，支持多副本水平扩展、分布式限流与熔断器状态共享。
+---
+
 # PostgreSQL 与 Redis
 
 ## 数据库

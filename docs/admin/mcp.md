@@ -1,3 +1,8 @@
+---
+title: "Self-Hosted MCP Gateway & Server Proxy"
+description: "Host and proxy stdio or HTTP Model Context Protocol (MCP) servers at /servers/<name>/mcp with shared API keys, allowlists, rate limits, and logs."
+---
+
 # MCP Servers
 
 LLM Proxy can host [Model Context Protocol](https://modelcontextprotocol.io) servers

@@ -1,3 +1,7 @@
+---
+description: "Configure SQLite or PostgreSQL and Redis for multi-replica LLM Proxy deployments, distributed rate limiting, and circuit breaker state."
+---
+
 # PostgreSQL & Redis
 
 ## Database

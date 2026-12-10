@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-images
 aside: false
+title: Create Image (/v1/images/generations)
+description: "OpenAI-compatible POST /v1/images/generations endpoint for image generation across supported upstream providers."
 ---
 
 # Create image

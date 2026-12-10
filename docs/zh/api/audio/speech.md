@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-audio
 aside: false
+title: 生成语音 (/v1/audio/speech)
+description: 兼容 OpenAI 的 POST /v1/audio/speech 文本转语音端点。
 ---
 
 # 生成语音

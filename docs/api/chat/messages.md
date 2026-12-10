@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-chat
 aside: false
+title: Anthropic Messages (/v1/messages)
+description: "Anthropic-compatible POST /v1/messages endpoint for the Anthropic SDK and Claude Code, with native passthrough or translation to OpenAI, Gemini, and DeepSeek."
 ---
 
 # Anthropic Messages

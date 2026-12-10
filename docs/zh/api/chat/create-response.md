@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-chat
 aside: false
+title: 创建响应 (/v1/responses)
+description: 支持 OpenAI Responses API 的 POST /v1/responses 端点，包含 SSE、WebSocket、多轮状态与跨协议转换。
 ---
 
 # 创建响应

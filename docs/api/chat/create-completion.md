@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-chat
 aside: false
+title: Create Chat Completion (/v1/chat/completions)
+description: "OpenAI-compatible POST /v1/chat/completions endpoint with streaming, tools, vision, reasoning, and cross-provider translation."
 ---
 
 # Create chat completion

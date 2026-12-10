@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-chat
 aside: false
+title: Count Tokens (/v1/messages/count_tokens)
+description: "Anthropic-compatible POST /v1/messages/count_tokens endpoint for estimating input token counts before sending Messages requests."
 ---
 
 # Count tokens

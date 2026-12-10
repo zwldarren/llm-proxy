@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-rerank
 aside: false
+title: "Rerank Documents (/v1/rerank & /v2/rerank)"
+description: "Cohere-compatible POST /v1/rerank and /v2/rerank endpoint for document reranking across Cohere, Ollama, and compatible upstreams."
 ---
 
 # Rerank documents

@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-audio
 aside: false
+title: 音频转录 (/v1/audio/transcriptions)
+description: 兼容 OpenAI 的 POST /v1/audio/transcriptions 语音转文字端点。
 ---
 
 # 语音转写

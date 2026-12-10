@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-chat
 aside: false
+title: "Retrieve Response (GET /v1/responses/{id})"
+description: Retrieve a stored OpenAI Responses API response object by ID through LLM Proxy.
 ---
 
 # Retrieve response

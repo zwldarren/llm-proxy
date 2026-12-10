@@ -1,3 +1,7 @@
+---
+description: Map client model names to multiple providers with priority fallback, traffic weights, capability flags, bulk import, and models.dev pricing sync.
+---
+
 # Models & Pricing
 
 A **model record** is what clients send as `model`: a name you choose, mapped to one

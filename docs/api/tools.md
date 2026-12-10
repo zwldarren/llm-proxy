@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-advanced
 aside: false
+title: "Tools, Reasoning & Web Search"
+description: "Cross-protocol function/tool calling, reasoning/thinking parameters, and web_search interception via SearXNG, Ollama, Brave, Exa, Firecrawl, or DeepSeek."
 ---
 
 # Tools, Reasoning & Web Search

@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-chat
 aside: false
+title: 压缩响应 (/v1/responses/compact)
+description: 将较长的 OpenAI Responses API 对话历史压缩为紧凑状态。
 ---
 
 # 压缩响应

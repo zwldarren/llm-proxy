@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-audio
 aside: false
+title: Create Speech (/v1/audio/speech)
+description: "OpenAI-compatible text-to-speech POST /v1/audio/speech endpoint."
 ---
 
 # Create speech

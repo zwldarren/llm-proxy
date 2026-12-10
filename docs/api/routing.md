@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-advanced
 aside: false
+title: "Virtual Models & Smart Routing"
+description: Route requests automatically with auto, fast, and best virtual models, local complexity classification, cascade mode, and shadow routing judge.
 ---
 
 # Virtual Models & Routing

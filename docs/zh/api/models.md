@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-models
 aside: false
+title: 列出模型 (/v1/models)
+description: "通过 GET /v1/models 与 GET /v1/models/{model_id} 查询当前 API 密钥允许访问的模型目录。"
 ---
 
 # 列出模型

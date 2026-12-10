@@ -1,3 +1,7 @@
+---
+description: Troubleshoot LLM Proxy startup failures, database migrations, 403 allowlist rejections, streaming timeouts, and upstream provider errors.
+---
+
 # Troubleshooting
 
 Start with the health endpoints, then check startup logs and request-level errors.

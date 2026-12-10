@@ -1,4 +1,9 @@
-import { defineConfig, type MarkdownOptions } from 'vitepress'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { defineConfig, type HeadConfig, type MarkdownOptions } from 'vitepress'
+
+const docsRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 const repo = 'https://github.com/zwldarren/llm-proxy'
 const siteOrigin = 'https://zwldarren.github.io'
@@ -434,6 +439,7 @@ export default defineConfig({
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}favicon.svg` }],
     ['meta', { name: 'theme-color', content: '#0f172a' }],
+    ['meta', { name: 'google-site-verification', content: 'YJrujTeCj64etb19YIm6Nb_qqmEg86C87hzBKn7Xryk' }],
   ],
   transformHead({ page, title, description, siteConfig }) {
     if (page === '404.md') return
@@ -451,7 +457,7 @@ export default defineConfig({
         ? '可自托管的 LLM 网关：OpenAI、Anthropic 与 Cohere 兼容 rerank 协议接入，内置提供商适配器出站。'
         : 'Self-hostable LLM gateway — OpenAI, Anthropic, and Cohere-compatible rerank wire formats in; built-in provider adapters out.')
 
-    return [
+    const headEntries: HeadConfig[] = [
       ['link', { rel: 'canonical', href: canonicalUrl }],
       ['link', { rel: 'alternate', hreflang: 'en', href: `${siteUrl}${enRelUrl}` }],
       ['link', { rel: 'alternate', hreflang: 'zh-CN', href: `${siteUrl}${zhRelUrl}` }],
@@ -463,11 +469,90 @@ export default defineConfig({
       ['meta', { property: 'og:description', content: resolvedDesc }],
       ['meta', { property: 'og:url', content: canonicalUrl }],
       ['meta', { property: 'og:image', content: ogImage }],
+      ['meta', { property: 'og:image:width', content: '1280' }],
+      ['meta', { property: 'og:image:height', content: '640' }],
+      ['meta', { property: 'og:image:alt', content: 'LLM Proxy — Self-Hosted LLM API Gateway' }],
       ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
       ['meta', { name: 'twitter:title', content: resolvedTitle }],
       ['meta', { name: 'twitter:description', content: resolvedDesc }],
       ['meta', { name: 'twitter:image', content: ogImage }],
     ]
+
+    if (page === 'index.md' || page === 'zh/index.md') {
+      const softwareSchema = {
+        '@context': 'https://schema.org',
+        '@type': 'SoftwareApplication',
+        name: 'LLM Proxy',
+        applicationCategory: 'DeveloperApplication',
+        operatingSystem: 'Linux, macOS, Windows, Docker',
+        url: canonicalUrl,
+        codeRepository: repo,
+        license: 'https://opensource.org/licenses/MIT',
+        inLanguage: isZh ? 'zh-CN' : 'en-US',
+        description: resolvedDesc,
+        image: ogImage,
+        offers: {
+          '@type': 'Offer',
+          price: '0',
+          priceCurrency: 'USD',
+        },
+      }
+      headEntries.push(['script', { type: 'application/ld+json' }, JSON.stringify(softwareSchema)])
+    } else if (page === 'reference/faq.md' || page === 'zh/reference/faq.md') {
+      const faqText = fs.readFileSync(path.join(docsRoot, page), 'utf-8')
+      const sections = faqText.split(/\r?\n## /).slice(1)
+      const mainEntity = sections
+        .map((section) => {
+          const [rawHeading, ...rest] = section.split(/\r?\n/)
+          const question = rawHeading.replace(/\s*\{#[^}]+\}\s*$/, '').trim()
+          const answer = rest
+            .join('\n')
+            .replace(/```[\s\S]*?```/g, '')
+            .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+            .replace(/[*`]/g, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+          if (!question || !answer) return null
+          return {
+            '@type': 'Question',
+            name: question,
+            acceptedAnswer: { '@type': 'Answer', text: answer },
+          }
+        })
+        .filter(Boolean)
+      if (mainEntity.length > 0) {
+        headEntries.push([
+          'script',
+          { type: 'application/ld+json' },
+          JSON.stringify({
+            '@context': 'https://schema.org',
+            '@type': 'FAQPage',
+            mainEntity,
+          }),
+        ])
+      }
+    } else if (
+      enRelUrl.startsWith('guides/') ||
+      enRelUrl.startsWith('getting-started/') ||
+      enRelUrl.startsWith('deployment/')
+    ) {
+      headEntries.push([
+        'script',
+        { type: 'application/ld+json' },
+        JSON.stringify({
+          '@context': 'https://schema.org',
+          '@type': 'TechArticle',
+          headline: resolvedTitle,
+          description: resolvedDesc,
+          url: canonicalUrl,
+          image: ogImage,
+          inLanguage: isZh ? 'zh-CN' : 'en-US',
+          author: { '@type': 'Person', name: 'Darren Zeng', url: 'https://github.com/zwldarren' },
+        }),
+      ])
+    }
+
+    return headEntries
   },
   // English is the source language and lives at the site root; Chinese translations
   // live under /zh/. Untranslated pages are linked from the Chinese navigation to

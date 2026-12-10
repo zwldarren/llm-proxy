@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-audio
 aside: false
+title: Create Transcription (/v1/audio/transcriptions)
+description: "OpenAI-compatible speech-to-text POST /v1/audio/transcriptions endpoint."
 ---
 
 # Create transcription

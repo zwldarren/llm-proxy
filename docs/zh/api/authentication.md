@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-overview
 aside: false
+title: API 认证
+description: "在 OpenAI、Anthropic 与 MCP 路由中使用 Authorization Bearer sk-... 或 x-api-key 请求头进行身份验证。"
 ---
 
 # 认证

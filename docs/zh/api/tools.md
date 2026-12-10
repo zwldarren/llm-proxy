@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-advanced
 aside: false
+title: 工具调用、推理与网络搜索
+description: 跨协议工具调用、思考/推理参数映射，以及通过 SearXNG、Ollama、Brave、Exa、Firecrawl 或 DeepSeek 拦截 web_search。
 ---
 
 # 工具、推理与网络搜索

@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-chat
 aside: false
+title: "删除响应 (DELETE /v1/responses/{id})"
+description: 在 LLM Proxy 中按 ID 删除已存储的 OpenAI Responses API 响应。
 ---
 
 # 删除响应

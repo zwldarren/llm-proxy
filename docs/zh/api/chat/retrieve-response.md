@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-chat
 aside: false
+title: "检索响应 (GET /v1/responses/{id})"
+description: 通过 ID 检索已存储的 OpenAI Responses API 响应对象。
 ---
 
 # 检索响应

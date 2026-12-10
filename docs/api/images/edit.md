@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-images
 aside: false
+title: Edit Image (/v1/images/edits)
+description: "OpenAI-compatible POST /v1/images/edits endpoint for image editing and inpainting."
 ---
 
 # Edit image

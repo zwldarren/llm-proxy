@@ -1,3 +1,7 @@
+---
+description: Control LLM spend with input/output/cached/audio/image pricing, models.dev sync, hard USD budgets per user and API key, and usage analytics.
+---
+
 # Cost Control
 
 Cost control in LLM Proxy relies on model pricing, key and account budgets, and usage tracking.

@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-overview
 aside: false
+title: "Streaming (SSE & WebSocket)"
+description: "Server-Sent Events (SSE) and WebSocket streaming across OpenAI Chat Completions, Responses API, and Anthropic Messages with automatic protocol translation."
 ---
 
 # Streaming

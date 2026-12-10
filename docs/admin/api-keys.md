@@ -1,3 +1,7 @@
+---
+description: "Issue, rotate, and revoke SHA-256 hashed proxy API keys with model allowlists, USD spending budgets, and per-key RPM/TPM rate limits."
+---
+
 # API Keys
 
 Applications use API keys to call the proxy. Create one per client, service, or

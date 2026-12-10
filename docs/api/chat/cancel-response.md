@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-chat
 aside: false
+title: "Cancel Response (POST /v1/responses/{id}/cancel)"
+description: "Cancel an in-progress background OpenAI Responses API execution by ID."
 ---
 
 # Cancel response

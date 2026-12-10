@@ -1,3 +1,7 @@
+---
+description: Configure Nginx, Caddy, or Cloudflare TLS termination in front of LLM Proxy with SSE streaming buffering disabled and WebSocket upgrades enabled.
+---
+
 # Reverse Proxy & TLS
 
 LLM Proxy listens on plain HTTP and relies on a reverse proxy in front of it for TLS termination.

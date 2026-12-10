@@ -1,3 +1,7 @@
+---
+description: Upgrade LLM Proxy safely with automatic Alembic schema migrations, database backup commands, and rollback steps.
+---
+
 # Upgrades & Backups
 
 ## Upgrading

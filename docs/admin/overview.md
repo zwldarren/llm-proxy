@@ -1,3 +1,7 @@
+---
+description: "Explore the LLM Proxy Vue 3 admin console: usage dashboards, request logs, playground, providers, model mappings, API keys, MCP servers, and settings."
+---
+
 # Admin Console Overview
 
 The admin console is served directly by the proxy. Open `http://localhost:8080`

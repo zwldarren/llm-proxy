@@ -1,3 +1,7 @@
+---
+description: "Understand LLM Proxy core concepts: providers, priority model mappings, fallback chains, virtual models, API keys, USD budgets, and protocol translation."
+---
+
 # Core Concepts
 
 The rest of the documentation uses the terms on this page.

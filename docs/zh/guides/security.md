@@ -1,3 +1,7 @@
+---
+description: 加固自托管 LLM Proxy 部署：Argon2id 密码散列、SSRF 防护、TLS、Cookie 安全、密钥权限隔离与审计日志。
+---
+
 # 安全加固
 
 LLM Proxy 位于你的应用和付费上游 API 之间，保存提供商凭据并提供管理控制台。把代理暴露到公网前，请逐项检查以下配置。

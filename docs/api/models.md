@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-models
 aside: false
+title: List Models (/v1/models)
+description: "List models allowed for the authenticated API key via GET /v1/models and GET /v1/models/{model_id}."
 ---
 
 # List models

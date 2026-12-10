@@ -1,3 +1,8 @@
+---
+title: "Install LLM Proxy (Docker Compose & Source)"
+description: Install and run LLM Proxy in 30 seconds with Docker Compose, PostgreSQL 18, and Redis 8, or from source with Python 3.15+ and uv.
+---
+
 # Installation
 
 Two supported ways to run LLM Proxy: the prebuilt Docker image (recommended) or from

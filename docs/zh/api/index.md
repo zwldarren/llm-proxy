@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference
 aside: false
+title: API 参考
+description: LLM Proxy API 参考，覆盖 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Cohere Rerank、向量嵌入、图像、音频与批处理接口。
 ---
 
 # API 参考

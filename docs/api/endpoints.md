@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-overview
 aside: false
+title: "Endpoint Index & Provider Capability Matrix"
+description: "Complete index of LLM Proxy /v1/*, /servers/*, and /api/* endpoints plus the upstream provider protocol and modality capability matrix."
 ---
 
 # Endpoint Index

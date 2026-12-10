@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-embeddings
 aside: false
+title: Create Embeddings (/v1/embeddings)
+description: "OpenAI-compatible POST /v1/embeddings endpoint with usage accounting and fallback across embedding providers."
 ---
 
 # Create embeddings

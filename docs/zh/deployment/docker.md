@@ -1,3 +1,7 @@
+---
+description: 使用 Docker Compose 与预构建 GHCR 镜像部署 LLM Proxy，包含 PostgreSQL 18、Redis 8、健康检查与持久化卷配置。
+---
+
 # Docker Compose
 
 仓库自带的 `docker-compose.yaml` 包含代理、PostgreSQL 和 Redis，带有持久化卷和按健康检查控制的启动顺序。

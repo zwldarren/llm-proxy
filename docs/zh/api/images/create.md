@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-images
 aside: false
+title: 生成图像 (/v1/images/generations)
+description: 兼容 OpenAI 的 POST /v1/images/generations 图像生成端点。
 ---
 
 # 生成图像

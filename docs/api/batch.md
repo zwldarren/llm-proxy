@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-batch
 aside: false
+title: "Batch Mode (/v1/batches & /v1/files)"
+description: Asynchronous batch processing endpoints across OpenAI, Anthropic, and Gemini batch APIs through one unified gateway.
 ---
 
 # Batch mode

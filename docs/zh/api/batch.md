@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-batch
 aside: false
+title: 批处理模式 (/v1/batches 与 /v1/files)
+description: 通过统一网关接入 OpenAI、Anthropic 与 Gemini 异步批处理任务接口。
 ---
 
 # 批量模式

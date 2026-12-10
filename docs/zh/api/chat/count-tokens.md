@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-chat
 aside: false
+title: 计算 Token 数 (/v1/messages/count_tokens)
+description: 兼容 Anthropic 的 POST /v1/messages/count_tokens 端点，用于在发送请求前估算输入 Token 数量。
 ---
 
 # Token 计数

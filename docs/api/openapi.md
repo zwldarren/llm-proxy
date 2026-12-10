@@ -1,6 +1,8 @@
 ---
 pageClass: api-openapi
 aside: false
+title: OpenAPI 3.1 Specification
+description: Interactive OpenAPI 3.1 specification and downloadable JSON schema for all LLM Proxy /v1 API endpoints.
 ---
 
 # OpenAPI Specification

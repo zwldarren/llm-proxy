@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-audio
 aside: false
+title: Create Translation (/v1/audio/translations)
+description: "OpenAI-compatible audio translation POST /v1/audio/translations endpoint."
 ---
 
 # Create translation

@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-images
 aside: false
+title: 编辑图像 (/v1/images/edits)
+description: 兼容 OpenAI 的 POST /v1/images/edits 图像编辑端点。
 ---
 
 # 编辑图像

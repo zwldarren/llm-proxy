@@ -1,3 +1,8 @@
+---
+title: "Connect Claude Code, Codex & OpenCode to Any LLM"
+description: Configure Claude Code, OpenAI Codex, OpenCode, Pi, OMP, and Hermes Agent to route requests through LLM Proxy to OpenAI, Anthropic, Gemini, DeepSeek, or Ollama.
+---
+
 # Connect an AI Agent
 
 Coding agents are API clients. They work through the proxy like any SDK call. Create an [API key](../admin/api-keys.md), pick a model, then point the

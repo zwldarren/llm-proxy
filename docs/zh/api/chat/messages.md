@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-chat
 aside: false
+title: Anthropic Messages (/v1/messages)
+description: 兼容 Anthropic 的 POST /v1/messages 端点，支持 Anthropic SDK 与 Claude Code 原生透传或转换至 OpenAI、Gemini、DeepSeek。
 ---
 
 # Anthropic Messages

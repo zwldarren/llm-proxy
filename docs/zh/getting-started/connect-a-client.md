@@ -1,3 +1,7 @@
+---
+description: 只需修改 base URL 与 API 密钥，即可将 OpenAI、Anthropic、Cohere SDK、curl 或 LangChain 接入 LLM Proxy。
+---
+
 # 接入客户端
 
 OpenAI 兼容或 Anthropic 兼容的客户端都能直接用，改一下 base URL 和 API 密钥即可。

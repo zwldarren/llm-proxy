@@ -1,3 +1,7 @@
+---
+description: "Inspect request logs, token/cost usage charts, audit trails, and per-account tracing to Langfuse, OpenTelemetry, or LangSmith."
+---
+
 # Logs, Usage & Tracing
 
 Every request through the proxy produces a log row and a usage record.

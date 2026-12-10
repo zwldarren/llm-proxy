@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-decisions
 aside: false
+title: Decisions (/v1/decisions)
+description: POST /v1/decisions 结构化决策端点说明。
 ---
 
 # Decisions

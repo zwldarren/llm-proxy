@@ -1,3 +1,7 @@
+---
+description: Connect OpenAI, Anthropic, and Cohere SDKs, curl, or LangChain to LLM Proxy by updating only the base URL and API key.
+---
+
 # Connect a Client
 
 Any OpenAI-compatible or Anthropic-compatible client works: the only change is the

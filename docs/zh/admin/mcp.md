@@ -1,3 +1,8 @@
+---
+title: 自托管 MCP 网关与服务器代理
+description: "在 /servers/<name>/mcp 托管与代理 stdio 或 HTTP MCP 服务器，共享同一套 API 密钥、白名单、速率限制与审计日志。"
+---
+
 # MCP 服务器
 
 LLM Proxy 可以在网关后托管 [Model Context Protocol](https://modelcontextprotocol.io) 服务器。每个配置好的服务器都会在固定 URL 上对外提供：

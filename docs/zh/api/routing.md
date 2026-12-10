@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-advanced
 aside: false
+title: 虚拟模型与智能路由
+description: 使用 auto、fast、best 虚拟模型、本地复杂度分类、级联模式与影子路由裁判自动选择最佳上游模型。
 ---
 
 # 虚拟模型与路由

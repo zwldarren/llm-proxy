@@ -1,3 +1,8 @@
+---
+title: "LLM Proxy Performance & Benchmarks vs LiteLLM"
+description: "Reproducible Locust load tests comparing LLM Proxy vs LiteLLM 1.108.15 LTS across 400-1200 users: 4x throughput, lower latency, and 75% less memory."
+---
+
 # Performance & Benchmarks
 
 The proxy adds a measurable amount of work to every request: protocol parsing,

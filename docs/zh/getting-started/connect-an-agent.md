@@ -1,3 +1,8 @@
+---
+title: 将 Claude Code、Codex 与 OpenCode 接入任意模型
+description: 配置 Claude Code、OpenAI Codex、OpenCode、Pi、OMP 与 Hermes Agent 通过 LLM Proxy 路由至 OpenAI、Anthropic、Gemini、DeepSeek 或 Ollama。
+---
+
 # 接入 AI 编程代理
 
 编程代理也是 API 客户端，和普通 SDK 调用一样走代理。先创建一个

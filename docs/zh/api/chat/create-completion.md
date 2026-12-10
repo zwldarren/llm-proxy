@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-chat
 aside: false
+title: 创建聊天补全 (/v1/chat/completions)
+description: 兼容 OpenAI 的 POST /v1/chat/completions 端点，支持流式输出、工具调用、多模态视觉、推理参数与跨提供商转换。
 ---
 
 # 创建聊天补全

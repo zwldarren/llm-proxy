@@ -1,3 +1,7 @@
+---
+description: 安全升级 LLM Proxy，包含自动 Alembic 数据库迁移、PostgreSQL/SQLite 备份命令与回滚步骤。
+---
+
 # 升级与备份
 
 ## 升级

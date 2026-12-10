@@ -1,3 +1,7 @@
+---
+description: "Add and test OpenAI, Anthropic, Gemini, DeepSeek, Ollama, vLLM, OpenRouter, and OpenAI-compatible upstream providers with live database reload."
+---
+
 # Providers
 
 A provider is one upstream endpoint plus its credentials. Providers are independent

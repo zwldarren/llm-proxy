@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-overview
 aside: false
+title: 流式响应（SSE 与 WebSocket）
+description: OpenAI Chat Completions、Responses API 与 Anthropic Messages 的 SSE 及 WebSocket 流式输出与跨协议实时转换。
 ---
 
 # 流式响应

@@ -1,3 +1,7 @@
+---
+description: 在控制台添加并测试 OpenAI、Anthropic、Gemini、DeepSeek、Ollama、vLLM、OpenRouter 与兼容 OpenAI 的上游提供商，支持热重载。
+---
+
 # 提供商
 
 提供商由一个上游端点和对应凭据组成。提供商与客户端看到的模型名相互独立，你可以添加多个提供同一模型的提供商，由回退和优先级决定谁来应答。

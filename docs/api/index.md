@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference
 aside: false
+title: API Reference
+description: LLM Proxy API reference covering OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Cohere rerank, embeddings, images, audio, and batch.
 ---
 
 # API Reference

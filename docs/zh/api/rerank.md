@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-rerank
 aside: false
+title: 文档重排序 (/v1/rerank 与 /v2/rerank)
+description: 兼容 Cohere 的 POST /v1/rerank 与 /v2/rerank 文档重排序端点。
 ---
 
 # 重排文档

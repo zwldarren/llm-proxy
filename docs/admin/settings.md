@@ -1,3 +1,7 @@
+---
+description: "Configure live server settings in LLM Proxy: smart routing, retries, circuit breaker thresholds, web_search interception, keepalive, and email."
+---
+
 # Server Settings
 
 **Settings** holds instance-wide configuration: logging, features, resilience, and

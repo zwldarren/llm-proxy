@@ -1,3 +1,7 @@
+---
+description: "Manage console users, roles, invites, passkeys, TOTP 2FA, OIDC sign-in, per-user model allowlists, and account spending caps."
+---
+
 # Users & Roles
 
 LLM Proxy supports multiple users. Each account has its own API keys and logs, plus

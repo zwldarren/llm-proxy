@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-chat
 aside: false
+title: 列出输入条目
+description: 按 ID 列出 OpenAI Responses API 响应对应的输入条目列表。
 ---
 
 # 列出输入条目

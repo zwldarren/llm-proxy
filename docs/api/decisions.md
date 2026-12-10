@@ -1,6 +1,8 @@
 ---
 pageClass: api-reference kicker-decisions
 aside: false
+title: Decisions (/v1/decisions)
+description: POST /v1/decisions structured decision routing endpoint.
 ---
 
 # Decisions
