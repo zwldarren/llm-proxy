@@ -7,16 +7,18 @@
 
   <h1>LLM Proxy</h1>
 
-  <p><strong>A self-hosted gateway for multi-provider LLM applications.</strong></p>
+  <p><strong>A self-hosted LLM API gateway — 4x higher throughput and 75% lower memory than LiteLLM.</strong></p>
 
   <p>
-    Keep your existing OpenAI, Anthropic, or Cohere-compatible clients.<br>
-    Add protocol translation, failover, cost controls, observability, and MCP through one gateway.
+    Drop-in replacement for OpenAI, Anthropic, and Cohere clients, plus Claude Code, Codex, and OpenCode.<br>
+    Includes protocol translation, failover, USD budgets, MCP server hosting, and a live Vue 3 console.<br>
+    Starts in 30 seconds with Docker Compose (no local Python setup required).
   </p>
 
   <p>
     <a href="https://zwldarren.github.io/llm-proxy/">Documentation</a> ·
     <a href="#quick-start">Quick Start</a> ·
+    <a href="https://zwldarren.github.io/llm-proxy/guides/litellm-alternative.html">vs LiteLLM</a> ·
     <a href="https://github.com/zwldarren/llm-proxy/issues">Report Issue</a> ·
     <a href="CONTRIBUTING.md">Contribute</a>
   </p>
@@ -27,10 +29,11 @@
   </p>
 
   <p>
+    <a href="https://github.com/zwldarren/llm-proxy/stargazers"><img src="https://img.shields.io/github/stars/zwldarren/llm-proxy?color=333" alt="GitHub Stars"></a>
     <a href="https://github.com/zwldarren/llm-proxy/actions/workflows/ci.yml"><img src="https://github.com/zwldarren/llm-proxy/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <a href="https://github.com/zwldarren/llm-proxy/releases"><img src="https://img.shields.io/github/v/release/zwldarren/llm-proxy?display_name=tag&amp;sort=semver&amp;color=333" alt="Release"></a>
-    <a href="https://python.org"><img src="https://img.shields.io/badge/python-3.15+-333.svg" alt="Python 3.15+"></a>
     <a href="https://github.com/zwldarren/llm-proxy/pkgs/container/llm-proxy"><img src="https://img.shields.io/badge/docker-ghcr.io-333.svg" alt="Docker"></a>
+    <a href="https://python.org"><img src="https://img.shields.io/badge/python-3.15+-333.svg" alt="Python 3.15+"></a>
     <a href="https://zwldarren.github.io/llm-proxy/"><img src="https://img.shields.io/badge/docs-zwldarren.github.io-333.svg" alt="Documentation"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-333.svg" alt="MIT license"></a>
   </p>
@@ -75,7 +78,7 @@ Gateway overhead, measured on 2026-11-24 against LiteLLM 1.108.15 (LTS). Each ga
 
 LLM Proxy used 3.3–3.8 ms of CPU per request and 1.2 GiB of memory; LiteLLM used 24.6–27.2 ms and 5.0–5.6 GiB. Neither gateway failed a request in the 18 runs. Up to about 800 concurrent users the proxy stays within 3% of the upstream itself; at 1200 it serves 80%. A zero-latency upstream isolates gateway cost; real provider latency dominates end-to-end time and shrinks the relative gap.
 
-[Method, percentiles and reproduction steps](https://zwldarren.github.io/llm-proxy/guides/performance.html) · [Load-test harness](loadtest/README.md)
+[Method, percentiles and reproduction steps](https://zwldarren.github.io/llm-proxy/guides/performance.html) · [LLM Proxy vs LiteLLM](https://zwldarren.github.io/llm-proxy/guides/litellm-alternative.html) · [Load-test harness](loadtest/README.md)
 
 ## What it supports
 
@@ -98,7 +101,7 @@ The proxy also hosts MCP servers at `/servers/<name>/mcp` with the same keys, bu
 
 | Installation path | Requirements |
 | --- | --- |
-| Docker Compose (recommended) | Docker Engine 24+ with Compose v2 |
+| Docker Compose (recommended) | Docker Engine 24+ with Compose v2 (no local Python required) |
 | From source | Python **3.15+**, [uv](https://docs.astral.sh/uv/), and [bun](https://bun.sh) to build the admin UI |
 
 ### Docker Compose

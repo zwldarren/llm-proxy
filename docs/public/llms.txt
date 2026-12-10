@@ -1,0 +1,33 @@
+# LLM Proxy
+
+> Self-hosted multi-provider LLM API gateway with OpenAI, Anthropic, and Cohere protocol translation, streaming, failover, cost controls, MCP hosting, and a Vue 3 admin console.
+
+## Documentation
+
+- [Home](https://zwldarren.github.io/llm-proxy/)
+- [Installation](https://zwldarren.github.io/llm-proxy/getting-started/installation.html)
+- [First Setup](https://zwldarren.github.io/llm-proxy/getting-started/first-setup.html)
+- [Connect a Client](https://zwldarren.github.io/llm-proxy/getting-started/connect-a-client.html)
+- [Connect an AI Agent (Claude Code, Codex, OpenCode)](https://zwldarren.github.io/llm-proxy/getting-started/connect-an-agent.html)
+- [Core Concepts](https://zwldarren.github.io/llm-proxy/getting-started/concepts.html)
+
+## Guides & Benchmarks
+
+- [Performance & Benchmarks vs LiteLLM](https://zwldarren.github.io/llm-proxy/guides/performance.html)
+- [LLM Proxy vs LiteLLM](https://zwldarren.github.io/llm-proxy/guides/litellm-alternative.html)
+- [Cost Control](https://zwldarren.github.io/llm-proxy/guides/cost-control.html)
+- [Monitoring & Alerting](https://zwldarren.github.io/llm-proxy/guides/monitoring.html)
+- [Security Hardening](https://zwldarren.github.io/llm-proxy/guides/security.html)
+
+## API & Reference
+
+- [API Reference](https://zwldarren.github.io/llm-proxy/api/)
+- [Endpoint Index & Capability Matrix](https://zwldarren.github.io/llm-proxy/api/endpoints.html)
+- [OpenAPI 3.1 JSON](https://zwldarren.github.io/llm-proxy/v1-openapi.json)
+- [Environment Variables](https://zwldarren.github.io/llm-proxy/reference/environment.html)
+- [FAQ](https://zwldarren.github.io/llm-proxy/reference/faq.html)
+
+## Source
+
+- [GitHub Repository](https://github.com/zwldarren/llm-proxy)
+- [Chinese Documentation](https://zwldarren.github.io/llm-proxy/zh/)

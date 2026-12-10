@@ -1,7 +1,10 @@
 import { defineConfig, type MarkdownOptions } from 'vitepress'
 
 const repo = 'https://github.com/zwldarren/llm-proxy'
+const siteOrigin = 'https://zwldarren.github.io'
 const base = '/llm-proxy/'
+const siteUrl = `${siteOrigin}${base}`
+const ogImage = `${siteUrl}og-image.png`
 
 const gettingStarted = [
   { text: 'Installation', link: '/getting-started/installation' },
@@ -108,6 +111,7 @@ const guides = [
   { text: 'Monitoring & Alerting', link: '/guides/monitoring' },
   { text: 'Security Hardening', link: '/guides/security' },
   { text: 'Performance & Benchmarks', link: '/guides/performance' },
+  { text: 'LLM Proxy vs LiteLLM', link: '/guides/litellm-alternative' },
 ]
 const reference = [
   { text: 'Environment Variables', link: '/reference/environment' },
@@ -221,6 +225,7 @@ const zhGuides = [
   { text: '监控与告警', link: '/zh/guides/monitoring' },
   { text: '安全加固', link: '/zh/guides/security' },
   { text: '性能与基准测试', link: '/zh/guides/performance' },
+  { text: '对比 LiteLLM', link: '/zh/guides/litellm-alternative' },
 ]
 
 const zhReference = [
@@ -423,7 +428,47 @@ export default defineConfig({
   title: 'LLM Proxy',
   titleTemplate: ':title · LLM Proxy',
   description: 'Self-hostable LLM gateway — OpenAI, Anthropic, and Cohere-compatible rerank wire formats in; built-in provider adapters out.',
-  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}favicon.svg` }]],
+  sitemap: {
+    hostname: siteUrl,
+  },
+  head: [
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}favicon.svg` }],
+    ['meta', { name: 'theme-color', content: '#0f172a' }],
+  ],
+  transformHead({ page, title, description, siteConfig }) {
+    if (page === '404.md') return
+    const relUrl = page
+      .replace(/(^|\/)index\.md$/, '$1')
+      .replace(/\.md$/, siteConfig.cleanUrls ? '' : '.html')
+    const canonicalUrl = `${siteUrl}${relUrl}`
+    const isZh = page === 'zh/index.md' || page.startsWith('zh/')
+    const enRelUrl = isZh ? relUrl.slice(3) : relUrl
+    const zhRelUrl = isZh ? relUrl : `zh/${relUrl}`
+    const resolvedTitle = title || 'LLM Proxy'
+    const resolvedDesc =
+      description ||
+      (isZh
+        ? '可自托管的 LLM 网关：OpenAI、Anthropic 与 Cohere 兼容 rerank 协议接入，内置提供商适配器出站。'
+        : 'Self-hostable LLM gateway — OpenAI, Anthropic, and Cohere-compatible rerank wire formats in; built-in provider adapters out.')
+
+    return [
+      ['link', { rel: 'canonical', href: canonicalUrl }],
+      ['link', { rel: 'alternate', hreflang: 'en', href: `${siteUrl}${enRelUrl}` }],
+      ['link', { rel: 'alternate', hreflang: 'zh-CN', href: `${siteUrl}${zhRelUrl}` }],
+      ['link', { rel: 'alternate', hreflang: 'x-default', href: `${siteUrl}${enRelUrl}` }],
+      ['meta', { property: 'og:type', content: 'website' }],
+      ['meta', { property: 'og:site_name', content: 'LLM Proxy' }],
+      ['meta', { property: 'og:locale', content: isZh ? 'zh_CN' : 'en_US' }],
+      ['meta', { property: 'og:title', content: resolvedTitle }],
+      ['meta', { property: 'og:description', content: resolvedDesc }],
+      ['meta', { property: 'og:url', content: canonicalUrl }],
+      ['meta', { property: 'og:image', content: ogImage }],
+      ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
+      ['meta', { name: 'twitter:title', content: resolvedTitle }],
+      ['meta', { name: 'twitter:description', content: resolvedDesc }],
+      ['meta', { name: 'twitter:image', content: ogImage }],
+    ]
+  },
   // English is the source language and lives at the site root; Chinese translations
   // live under /zh/. Untranslated pages are linked from the Chinese navigation to
   // their English original rather than generated as empty mirrors.

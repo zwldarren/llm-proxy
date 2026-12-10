@@ -1,14 +1,19 @@
 ---
 home: true
 layout: home
+title: Self-Hosted LLM API Gateway (OpenAI, Anthropic, MCP)
 titleTemplate: false
+description: Self-hosted LLM API gateway with 4x higher throughput than LiteLLM. Supports OpenAI, Anthropic, and Cohere protocol translation, Claude Code & Codex, MCP hosting, USD budgets, and a Vue 3 admin console.
 hero:
   name: LLM Proxy
-  tagline: A self-hosted LLM gateway with OpenAI, Anthropic, and Cohere-compatible endpoints, routing, budgets, and an admin console.
+  tagline: A self-hosted LLM gateway with 4x the throughput of LiteLLM. OpenAI, Anthropic, and Cohere endpoints, Claude Code & Codex routing, MCP hosting, budgets, and a Vue 3 console.
   actions:
     - text: Get started
       link: /getting-started/installation
       type: primary
+    - text: vs LiteLLM
+      link: /guides/litellm-alternative
+      type: secondary
     - text: API reference
       link: /api/
       type: secondary
@@ -123,7 +128,7 @@ The full route list, auth column, and provider capability matrix are in the
 | [Deployment](deployment/docker.md) | Docker Compose, databases, reverse proxy, upgrades |
 | [Admin Console](admin/overview.md) | Every dashboard screen and server setting, explained |
 | [API Reference](api/index.md) | Endpoints, auth, streaming, tools, routing, errors, OpenAPI |
-| [Guides](guides/cost-control.md) | Cost control, monitoring, security hardening |
+| [Guides](guides/cost-control.md) | Cost control, monitoring, security hardening, benchmarks, [vs LiteLLM](guides/litellm-alternative.md) |
 | [Reference](reference/environment.md) | Environment variables, FAQ |
 
 ## License

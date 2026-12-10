@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://zwldarren.github.io/llm-proxy/sitemap.xml

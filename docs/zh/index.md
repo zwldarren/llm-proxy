@@ -1,14 +1,19 @@
 ---
 home: true
 layout: home
+title: 可自托管的高性能 LLM API 网关（OpenAI / Anthropic / MCP）
 titleTemplate: false
+description: 可自托管的多提供商 LLM API 网关，吞吐量达到 LiteLLM 的 4 倍。支持 OpenAI、Anthropic 与 Cohere 协议互转，开箱接入 Claude Code 与 Codex，内置 MCP 托管、预算控制与 Vue 3 管理控制台。
 hero:
   name: LLM Proxy
-  tagline: 可自托管的 LLM 网关，支持 OpenAI、Anthropic 与 Cohere 兼容端点，内置路由、预算与管理控制台。
+  tagline: 可自托管的高性能 LLM 网关，吞吐量达到 LiteLLM 的 4 倍。支持 OpenAI、Anthropic 与 Cohere 协议接入，开箱适配 Claude Code 与 Codex，内置 MCP 托管、预算控制与管理控制台。
   actions:
     - text: 开始使用
       link: /zh/getting-started/installation
       type: primary
+    - text: 对比 LiteLLM
+      link: /zh/guides/litellm-alternative
+      type: secondary
     - text: API 参考
       link: /zh/api/
       type: secondary
@@ -109,7 +114,7 @@ Cohere rerank 协议         路由：映射、重试、回退、熔断         
 | [部署](/zh/deployment/docker) | Docker Compose、数据库、反向代理、升级、故障排查 |
 | [管理控制台](/zh/admin/overview) | 每个控制台页面与服务器设置的说明 |
 | [API 参考](/zh/api/) | 端点、鉴权、流式、工具、路由、错误、OpenAPI |
-| [指南](/zh/guides/cost-control) | 成本控制、监控、安全加固 |
+| [指南](/zh/guides/cost-control) | 成本控制、监控、安全加固、基准测试、[对比 LiteLLM](/zh/guides/litellm-alternative) |
 | [参考](/zh/reference/environment) | 环境变量、常见问题 |
 
 ## 许可
