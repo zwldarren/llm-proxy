@@ -1,744 +1,779 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-16T01:26:57Z",
+  "generatedAt": "2026-12-10T04:27:30Z",
   "title": "Design System: LLM Proxy",
   "extensions": {
     "colorMeta": {
       "surface": {
         "role": "neutral",
-        "displayName": "Deep Cool-Neutral Void",
-        "canonical": "hsl(220 12% 4%)",
+        "displayName": "Night-Chart Void",
+        "canonical": "hsl(222 41% 10%)",
         "tonalRamp": [
-          "#22252B",
-          "#383D47",
-          "#5A6272",
-          "#7E889A",
-          "#A9AFBC",
-          "#C6CAD2",
-          "#DDDFE4",
-          "#F1F2F4"
+          "#1F2533",
+          "#313F5D",
+          "#40578C",
+          "#5673B8",
+          "#8197CA",
+          "#ABB9D8",
+          "#D1D7E6",
+          "#F0F1F5"
         ]
       },
       "ink": {
         "role": "neutral",
-        "displayName": "Crisp White / Near-Black",
-        "canonical": "hsl(0 0% 96%)",
+        "displayName": "Crisp Ink",
+        "canonical": "hsl(214 32% 95%)",
         "tonalRamp": [
-          "#262626",
-          "#404040",
-          "#666666",
-          "#8C8C8C",
-          "#B2B2B2",
-          "#CCCCCC",
-          "#E0E0E0",
-          "#F2F2F2"
+          "#212831",
+          "#364559",
+          "#496283",
+          "#6182AE",
+          "#89A2C2",
+          "#B0BFD3",
+          "#D3DAE4",
+          "#F0F2F4"
         ]
       },
       "card": {
         "role": "neutral",
-        "displayName": "Raised Slate",
-        "canonical": "hsl(220 10% 9%)",
+        "displayName": "Raised Flight Plate",
+        "canonical": "hsl(222 36% 13.5%)",
         "tonalRamp": [
-          "#22252A",
-          "#393E46",
-          "#5C6370",
-          "#818898",
-          "#ABB0BA",
-          "#C7CAD1",
-          "#DDDFE3",
-          "#F1F2F4"
+          "#202532",
+          "#34405B",
+          "#455987",
+          "#5C76B2",
+          "#8699C6",
+          "#AEBAD6",
+          "#D2D8E5",
+          "#F0F1F5"
         ]
       },
       "sidebar": {
         "role": "neutral",
-        "displayName": "Deeper Slate",
-        "canonical": "hsl(220 14% 7%)",
+        "displayName": "Navigation Rail",
+        "canonical": "hsl(223 47% 8%)",
         "tonalRamp": [
-          "#21242C",
-          "#373D49",
-          "#586174",
-          "#7C879C",
-          "#A8AFBD",
-          "#C5CAD3",
-          "#DCDFE5",
-          "#F0F2F4"
+          "#1D2434",
+          "#2E3C61",
+          "#3B5391",
+          "#4F6FBF",
+          "#7C94D0",
+          "#A8B7DC",
+          "#CFD6E7",
+          "#EFF1F5"
         ]
       },
       "sidebar-accent": {
         "role": "neutral",
-        "displayName": "Active Step",
-        "canonical": "hsl(220 12% 15%)",
+        "displayName": "Rail Active Step",
+        "canonical": "hsl(221 38% 17%)",
         "tonalRamp": [
-          "#22252B",
-          "#3B404A",
-          "#565D6C",
-          "#717B8E",
-          "#939AA9",
-          "#B2B7C2",
-          "#D1D5DB",
-          "#F1F2F4"
+          "#1F2532",
+          "#33405C",
+          "#435989",
+          "#5A76B5",
+          "#8499C8",
+          "#ADBAD7",
+          "#D2D8E5",
+          "#F0F1F5"
         ]
       },
       "sidebar-ink": {
         "role": "neutral",
         "displayName": "Rail Ink",
-        "canonical": "hsl(0 0% 92%)",
+        "canonical": "hsl(215 26% 88%)",
         "tonalRamp": [
-          "#262626",
-          "#424242",
-          "#616161",
-          "#808080",
-          "#9E9E9E",
-          "#BABABA",
-          "#D6D6D6",
-          "#F2F2F2"
+          "#22282F",
+          "#394555",
+          "#4E627E",
+          "#6882A6",
+          "#8FA2BD",
+          "#B3BFD0",
+          "#D5DAE2",
+          "#F1F2F4"
         ]
       },
       "sidebar-accent-ink": {
         "role": "neutral",
-        "displayName": "Active Rail Ink",
-        "canonical": "hsl(0 0% 94%)",
+        "displayName": "Rail Active Ink",
+        "canonical": "hsl(214 38% 96%)",
         "tonalRamp": [
-          "#262626",
-          "#424242",
-          "#616161",
-          "#808080",
-          "#9E9E9E",
-          "#BABABA",
-          "#D6D6D6",
-          "#F2F2F2"
+          "#1F2832",
+          "#33455C",
+          "#436189",
+          "#5A81B5",
+          "#84A1C8",
+          "#ADBFD7",
+          "#D2DAE5",
+          "#F0F2F5"
         ]
       },
       "sidebar-border": {
         "role": "neutral",
         "displayName": "Rail Hairline",
-        "canonical": "hsl(220 12% 20%)",
+        "canonical": "hsl(222 30% 18%)",
         "tonalRamp": [
-          "#22252A",
-          "#393E46",
-          "#5C6370",
-          "#818898",
-          "#ABB0BA",
-          "#C7CAD1",
-          "#DDDFE3",
-          "#F1F2F4"
+          "#212630",
+          "#374157",
+          "#4A5B82",
+          "#6379AB",
+          "#8B9BC1",
+          "#B1BBD2",
+          "#D4D8E3",
+          "#F0F1F4"
         ]
       },
       "secondary": {
         "role": "neutral",
-        "displayName": "Secondary",
-        "canonical": "hsl(220 10% 13%)",
+        "displayName": "Secondary Slate",
+        "canonical": "hsl(222 32% 17%)",
         "tonalRamp": [
-          "#23252A",
-          "#3C4048",
-          "#585E6A",
-          "#747C8B",
-          "#959BA7",
-          "#B4B8C0",
-          "#D2D5DA",
-          "#F1F2F3"
+          "#212631",
+          "#364159",
+          "#495A83",
+          "#6178AE",
+          "#899AC2",
+          "#B0BBD3",
+          "#D3D8E4",
+          "#F0F1F4"
         ]
       },
       "muted": {
         "role": "neutral",
         "displayName": "Muted Slate",
-        "canonical": "hsl(220 9% 15%)",
+        "canonical": "hsl(222 30% 17%)",
         "tonalRamp": [
-          "#23252A",
-          "#3A3E45",
-          "#5D636F",
-          "#828997",
-          "#ACB0B9",
-          "#C7CAD1",
-          "#DEDFE3",
-          "#F1F2F3"
+          "#212630",
+          "#374157",
+          "#4A5B82",
+          "#6379AB",
+          "#8B9BC1",
+          "#B1BBD2",
+          "#D4D8E3",
+          "#F0F1F4"
         ]
       },
       "muted-ink": {
         "role": "neutral",
         "displayName": "Soft Slate",
-        "canonical": "hsl(220 5% 62%)",
+        "canonical": "hsl(216 20% 66%)",
         "tonalRamp": [
-          "#242628",
-          "#3D3F43",
-          "#61646B",
-          "#878A92",
-          "#AFB1B6",
-          "#C9CBCF",
-          "#DFE0E2",
-          "#F2F2F3"
+          "#24282E",
+          "#3D4552",
+          "#546278",
+          "#6F829F",
+          "#94A2B8",
+          "#B7C0CD",
+          "#D6DAE0",
+          "#F1F2F4"
         ]
       },
       "accent": {
         "role": "neutral",
-        "displayName": "Accent",
-        "canonical": "hsl(220 10% 18%)",
+        "displayName": "Accent Step",
+        "canonical": "hsl(221 34% 21%)",
         "tonalRamp": [
-          "#22252A",
-          "#3C4049",
-          "#575E6A",
-          "#737B8C",
-          "#959BA8",
-          "#B3B8C1",
-          "#D2D5DA",
-          "#F1F2F4"
+          "#202631",
+          "#35415A",
+          "#475B85",
+          "#5E78B0",
+          "#879BC4",
+          "#AFBBD5",
+          "#D3D8E4",
+          "#F0F1F4"
         ]
       },
       "border": {
         "role": "neutral",
         "displayName": "Hairline Slate",
-        "canonical": "hsl(220 10% 22%)",
+        "canonical": "hsl(222 28% 23%)",
         "tonalRamp": [
-          "#22252A",
-          "#393E46",
-          "#5C6370",
-          "#818898",
-          "#ABB0BA",
-          "#C7CAD1",
-          "#DDDFE3",
-          "#F1F2F4"
+          "#222630",
+          "#384156",
+          "#4C5C80",
+          "#667AA9",
+          "#8D9CBF",
+          "#B2BCD1",
+          "#D4D8E2",
+          "#F0F2F4"
         ]
       },
       "ring": {
-        "role": "neutral",
-        "displayName": "Ring",
-        "canonical": "hsl(0 0% 98%)",
+        "role": "primary",
+        "displayName": "Cobalt Focus Ring",
+        "canonical": "hsl(217 91% 60%)",
         "tonalRamp": [
-          "#262626",
-          "#424242",
-          "#616161",
-          "#808080",
-          "#9E9E9E",
-          "#BABABA",
-          "#D6D6D6",
-          "#F2F2F2"
+          "#13243F",
+          "#173C78",
+          "#1253BA",
+          "#1A6EF4",
+          "#5593F7",
+          "#90B6F4",
+          "#C4D6F3",
+          "#ECF1F8"
         ]
       },
       "primary": {
         "role": "primary",
-        "displayName": "Console White / Near-Black Ink",
-        "canonical": "hsl(0 0% 98%)",
+        "displayName": "Aviation Cobalt",
+        "canonical": "hsl(219 86% 54%)",
         "tonalRamp": [
-          "#262626",
-          "#404040",
+          "#14223E",
+          "#193A75",
+          "#174EB5",
+          "#2068EE",
+          "#598FF3",
+          "#92B4F1",
+          "#C5D5F1",
+          "#EDF1F8"
+        ]
+      },
+      "primary-foreground": {
+        "role": "primary",
+        "displayName": "Plate White",
+        "canonical": "hsl(0 0% 100%)",
+        "tonalRamp": [
+          "#292929",
+          "#474747",
           "#666666",
-          "#8C8C8C",
-          "#B2B2B2",
-          "#CCCCCC",
-          "#E0E0E0",
+          "#878787",
+          "#A6A6A6",
+          "#C2C2C2",
+          "#DBDBDB",
           "#F2F2F2"
         ]
       },
       "primary-ink": {
         "role": "primary",
-        "displayName": "Primary Foreground",
-        "canonical": "hsl(220 15% 8%)",
+        "displayName": "Cobalt Ink",
+        "canonical": "hsl(215 88% 72%)",
         "tonalRamp": [
-          "#21242C",
-          "#363D49",
-          "#576175",
-          "#7B879D",
-          "#A7AFBE",
-          "#C4C9D4",
-          "#DCDFE5",
-          "#F0F2F4"
+          "#13253E",
+          "#184077",
+          "#1559B7",
+          "#1E76F1",
+          "#5799F4",
+          "#91BAF2",
+          "#C5D8F2",
+          "#EDF1F8"
+        ]
+      },
+      "destructive-ink": {
+        "role": "tertiary",
+        "displayName": "Destructive Ink",
+        "canonical": "hsl(4 80% 74%)",
+        "tonalRamp": [
+          "#3C1815",
+          "#72221D",
+          "#AF261D",
+          "#E73427",
+          "#ED685E",
+          "#EE9C96",
+          "#F0C9C7",
+          "#F7EEED"
+        ]
+      },
+      "corridor-magenta": {
+        "role": "tertiary",
+        "displayName": "Aviation Magenta",
+        "canonical": "hsl(330 78% 66%)",
+        "tonalRamp": [
+          "#3C1629",
+          "#711E47",
+          "#AE1E66",
+          "#E52A87",
+          "#EB60A6",
+          "#ED97C2",
+          "#EFC7DB",
+          "#F7EDF2"
         ]
       },
       "destructive": {
         "role": "tertiary",
-        "displayName": "Desaturated Rose",
-        "canonical": "hsl(4 52% 52%)",
+        "displayName": "Destructive Red",
+        "canonical": "hsl(4 72% 51%)",
         "tonalRamp": [
-          "#3A1512",
-          "#6D2722",
-          "#9F3932",
-          "#C7554D",
-          "#D7857F",
-          "#E4AEAA",
-          "#EFCFCD",
-          "#F9EDEC"
+          "#3A1A17",
+          "#6E2621",
+          "#A82D24",
+          "#DD3C31",
+          "#E66E65",
+          "#E99F9A",
+          "#EECBC9",
+          "#F7EEEE"
         ]
       },
       "action-blue": {
         "role": "tertiary",
-        "displayName": "Muted Azure (GET)",
-        "canonical": "hsl(210 26% 64%)",
+        "displayName": "Muted Azure",
+        "canonical": "hsl(212 78% 66%)",
         "tonalRamp": [
-          "#1C2630",
-          "#2F4050",
-          "#4B6681",
-          "#6E8CAA",
-          "#9FB2C6",
-          "#BFCCD9",
-          "#D8E0E8",
-          "#EFF2F6"
+          "#16283C",
+          "#1E4571",
+          "#1E61AE",
+          "#2A81E5",
+          "#60A1EB",
+          "#97BFED",
+          "#C7DAEF",
+          "#EDF2F7"
         ]
       },
       "action-violet": {
         "role": "tertiary",
-        "displayName": "Pale Iris (POST)",
-        "canonical": "hsl(260 24% 80%)",
+        "displayName": "Pale Iris",
+        "canonical": "hsl(258 68% 76%)",
         "tonalRamp": [
-          "#231D2F",
-          "#3B304F",
-          "#5E4E7E",
-          "#8371A8",
-          "#ACA0C5",
-          "#C8C0D8",
-          "#DED9E8",
-          "#F1EFF5"
+          "#221839",
+          "#39236C",
+          "#4D28A4",
+          "#6736D9",
+          "#8D69E2",
+          "#B39CE7",
+          "#D4CAED",
+          "#F1EEF7"
         ]
       },
       "action-amber": {
         "role": "tertiary",
-        "displayName": "Muted Amber (PUT/PATCH)",
-        "canonical": "hsl(35 28% 60%)",
+        "displayName": "Muted Amber",
+        "canonical": "hsl(36 74% 62%)",
         "tonalRamp": [
-          "#31281C",
-          "#52432E",
-          "#836B49",
-          "#AC926C",
-          "#C8B69D",
-          "#DACEBE",
-          "#E9E2D8",
-          "#F6F3EF"
-        ]
-      },
-      "action-rose": {
-        "role": "tertiary",
-        "displayName": "Muted Coral (DELETE)",
-        "canonical": "hsl(350 28% 64%)",
-        "tonalRamp": [
-          "#311C1F",
-          "#522E34",
-          "#834953",
-          "#AC6C77",
-          "#C89DA4",
-          "#DABEC2",
-          "#E9D8DB",
-          "#F6EFF0"
+          "#3B2C17",
+          "#6F4F20",
+          "#AA7422",
+          "#E0992E",
+          "#E8B364",
+          "#EBCA99",
+          "#EEDFC8",
+          "#F7F3EE"
         ]
       },
       "action-teal": {
         "role": "tertiary",
-        "displayName": "Muted Teal (Embedding)",
-        "canonical": "hsl(180 26% 62%)",
+        "displayName": "Muted Teal",
+        "canonical": "hsl(184 58% 58%)",
         "tonalRamp": [
-          "#1C3030",
-          "#355A5A",
-          "#4D8484",
-          "#6BA8A8",
-          "#95C1C1",
-          "#B8D5D5",
-          "#D5E6E6",
-          "#EFF6F6"
+          "#1B3537",
+          "#286266",
+          "#31949B",
+          "#42C3CD",
+          "#72D3DA",
+          "#A2DDE2",
+          "#CCE8EA",
+          "#EFF5F6"
         ]
       },
       "status-success": {
         "role": "tertiary",
         "displayName": "Sage Mint",
-        "canonical": "hsl(150 42% 58%)",
+        "canonical": "hsl(156 58% 54%)",
         "tonalRamp": [
-          "#163626",
-          "#255B40",
-          "#3B9166",
-          "#5CBC8C",
-          "#92D3B2",
-          "#B7E1CC",
-          "#D4EDE0",
-          "#EDF8F2"
+          "#1B372C",
+          "#28664E",
+          "#319B71",
+          "#42CD95",
+          "#72DAB0",
+          "#A2E2C8",
+          "#CCEADE",
+          "#EFF6F3"
         ]
       },
       "status-warning": {
         "role": "tertiary",
         "displayName": "Muted Gold",
-        "canonical": "hsl(32 42% 58%)",
+        "canonical": "hsl(36 82% 60%)",
         "tonalRamp": [
-          "#362716",
-          "#5B4225",
-          "#91693B",
-          "#BC8F5C",
-          "#D3B592",
-          "#E1CDB7",
-          "#EDE1D4",
-          "#F8F3ED"
+          "#3D2D15",
+          "#73501B",
+          "#B1751B",
+          "#E99B25",
+          "#EFB45D",
+          "#EFCB95",
+          "#F0E0C6",
+          "#F7F3ED"
         ]
       },
       "status-error": {
         "role": "tertiary",
         "displayName": "Salmon Rose",
-        "canonical": "hsl(4 52% 72%)",
+        "canonical": "hsl(4 80% 74%)",
         "tonalRamp": [
-          "#3A1512",
-          "#61231F",
-          "#9B3831",
-          "#C85951",
-          "#DA908B",
-          "#E7B5B1",
-          "#F0D3D0",
-          "#F9EDEC"
+          "#3C1815",
+          "#72221D",
+          "#AF261D",
+          "#E73427",
+          "#ED685E",
+          "#EE9C96",
+          "#F0C9C7",
+          "#F7EEED"
         ]
       },
       "status-unknown": {
         "role": "tertiary",
         "displayName": "Neutral Slate",
-        "canonical": "hsl(220 5% 58%)",
+        "canonical": "hsl(216 16% 62%)",
         "tonalRamp": [
-          "#242628",
-          "#3D3F43",
-          "#61646B",
-          "#878A92",
-          "#AFB1B6",
-          "#C9CBCF",
-          "#DFE0E2",
-          "#F2F2F3"
+          "#25282D",
+          "#3F4650",
+          "#576375",
+          "#74839A",
+          "#97A3B4",
+          "#B9C0CB",
+          "#D7DADF",
+          "#F1F2F3"
         ]
       },
       "json-string": {
         "role": "tertiary",
         "displayName": "Syntax Green",
-        "canonical": "hsl(145 55% 66%)",
+        "canonical": "hsl(152 62% 66%)",
         "tonalRamp": [
-          "#113B23",
-          "#206F41",
-          "#2FA25F",
-          "#49CA7F",
-          "#7DD9A3",
-          "#A8E6C2",
-          "#CCF0DB",
-          "#EBF9F1"
+          "#1A382A",
+          "#26694A",
+          "#2D9F6A",
+          "#3DD18C",
+          "#6EDDA9",
+          "#A0E4C4",
+          "#CBEBDC",
+          "#EEF6F3"
         ]
       },
       "json-number": {
         "role": "tertiary",
         "displayName": "Syntax Azure",
-        "canonical": "hsl(210 65% 68%)",
+        "canonical": "hsl(212 80% 70%)",
         "tonalRamp": [
-          "#0D263F",
-          "#194776",
-          "#2569AD",
-          "#3D8AD6",
-          "#74ABE2",
-          "#A2C7EB",
-          "#C8DEF3",
-          "#EAF2FB"
+          "#15273C",
+          "#1D4572",
+          "#1D61AF",
+          "#2781E7",
+          "#5EA1ED",
+          "#96BFEE",
+          "#C7DAF0",
+          "#EDF2F7"
         ]
       },
       "json-boolean": {
         "role": "tertiary",
         "displayName": "Syntax Rose",
-        "canonical": "hsl(350 70% 72%)",
+        "canonical": "hsl(330 80% 72%)",
         "tonalRamp": [
-          "#410B14",
-          "#791526",
-          "#B21F38",
-          "#DC3853",
-          "#E67084",
-          "#EEA0AD",
-          "#F5C7CE",
-          "#FBE9EC"
+          "#3C1529",
+          "#721D47",
+          "#AF1D66",
+          "#E72787",
+          "#ED5EA6",
+          "#EE96C2",
+          "#F0C7DB",
+          "#F7EDF2"
         ]
       },
       "json-null": {
         "role": "tertiary",
-        "displayName": "Syntax Slate",
-        "canonical": "hsl(220 15% 58%)",
+        "displayName": "Syntax Faint",
+        "canonical": "hsl(216 20% 62%)",
         "tonalRamp": [
-          "#21242C",
-          "#3D4452",
-          "#596378",
-          "#78849B",
-          "#9EA7B7",
-          "#BEC4CF",
-          "#D9DCE3",
-          "#F0F2F4"
+          "#24282E",
+          "#3D4552",
+          "#546278",
+          "#6F829F",
+          "#94A2B8",
+          "#B7C0CD",
+          "#D6DAE0",
+          "#F1F2F4"
         ]
       },
       "json-key": {
         "role": "tertiary",
-        "displayName": "Syntax Key Slate",
-        "canonical": "hsl(220 20% 78%)",
+        "displayName": "Syntax Key",
+        "canonical": "hsl(215 30% 82%)",
         "tonalRamp": [
-          "#1F242E",
-          "#394356",
-          "#54627D",
-          "#7282A1",
-          "#9AA5BC",
-          "#BCC3D2",
-          "#D7DCE4",
-          "#F0F1F5"
+          "#212830",
+          "#374557",
+          "#4A6182",
+          "#6381AB",
+          "#8BA1C1",
+          "#B1BFD2",
+          "#D4DAE3",
+          "#F0F2F4"
         ]
       },
       "json-keyword": {
         "role": "tertiary",
         "displayName": "Syntax Violet",
-        "canonical": "hsl(260 70% 76%)",
+        "canonical": "hsl(258 76% 78%)",
         "tonalRamp": [
-          "#1D0B41",
-          "#371579",
-          "#501FB2",
-          "#6E38DC",
-          "#9770E6",
-          "#BAA0EE",
-          "#D6C7F5",
-          "#EFE9FB"
+          "#21163B",
+          "#371F70",
+          "#4A20AC",
+          "#632CE2",
+          "#8B62EA",
+          "#B198EC",
+          "#D3C8EF",
+          "#F0EDF7"
         ]
       },
       "json-function": {
         "role": "tertiary",
-        "displayName": "Syntax Sky",
-        "canonical": "hsl(200 75% 68%)",
+        "displayName": "Syntax Cyan",
+        "canonical": "hsl(198 82% 68%)",
         "tonalRamp": [
-          "#0A3043",
-          "#12597D",
-          "#1A83B7",
-          "#32A7E2",
-          "#6CC0EA",
-          "#9DD5F1",
-          "#C5E6F7",
-          "#E9F5FC"
+          "#15313D",
+          "#1B5973",
+          "#1B84B1",
+          "#25AEE9",
+          "#5DC3EF",
+          "#95D4EF",
+          "#C6E4F0",
+          "#EDF4F7"
         ]
       },
       "code-bg": {
         "role": "neutral",
-        "displayName": "Code Surface",
-        "canonical": "hsl(220 10% 8%)",
+        "displayName": "Code Void",
+        "canonical": "hsl(223 44% 8.5%)",
         "tonalRamp": [
-          "#22252A",
-          "#40454F",
-          "#5E6573",
-          "#7E8695",
-          "#A2A8B3",
-          "#C1C5CD",
-          "#DBDDE1",
-          "#F1F2F4"
+          "#1E2434",
+          "#303D5F",
+          "#3E548E",
+          "#5270BC",
+          "#7E95CD",
+          "#AAB7DA",
+          "#D0D6E7",
+          "#EFF1F5"
         ]
       },
       "code-header-bg": {
         "role": "neutral",
-        "displayName": "Code Header",
-        "canonical": "hsl(220 10% 11.5%)",
+        "displayName": "Code Header Bar",
+        "canonical": "hsl(222 38% 12%)",
         "tonalRamp": [
-          "#22252A",
-          "#40454F",
-          "#5E6573",
-          "#7E8695",
-          "#A2A8B3",
-          "#C1C5CD",
-          "#DBDDE1",
-          "#F1F2F4"
+          "#1F2532",
+          "#333F5C",
+          "#435889",
+          "#5A75B5",
+          "#8498C8",
+          "#ADB9D7",
+          "#D2D7E5",
+          "#F0F1F5"
         ]
       },
       "code-border": {
         "role": "neutral",
-        "displayName": "Code Border",
-        "canonical": "hsl(220 10% 18%)",
+        "displayName": "Code Hairline",
+        "canonical": "hsl(222 30% 20%)",
         "tonalRamp": [
-          "#22252A",
-          "#40454F",
-          "#5E6573",
-          "#7E8695",
-          "#A2A8B3",
-          "#C1C5CD",
-          "#DBDDE1",
-          "#F1F2F4"
+          "#212630",
+          "#374157",
+          "#4A5B82",
+          "#6379AB",
+          "#8B9BC1",
+          "#B1BBD2",
+          "#D4D8E3",
+          "#F0F1F4"
         ]
       },
       "overlay": {
         "role": "neutral",
         "displayName": "Scrim Black",
-        "canonical": "hsl(0 0% 0%)",
+        "canonical": "#000000",
         "tonalRamp": [
-          "#262626",
-          "#424242",
-          "#616161",
-          "#808080",
-          "#9E9E9E",
-          "#BABABA",
-          "#D6D6D6",
+          "#292929",
+          "#474747",
+          "#666666",
+          "#878787",
+          "#A6A6A6",
+          "#C2C2C2",
+          "#DBDBDB",
           "#F2F2F2"
         ]
       },
       "error-light": {
         "role": "tertiary",
-        "displayName": "Error Brick (Light Theme)",
-        "canonical": "hsl(4 48% 62%)",
+        "displayName": "Error Light",
+        "canonical": "hsl(4 72% 66%)",
         "tonalRamp": [
-          "#391614",
-          "#6A2A25",
-          "#9B3D36",
-          "#C25951",
-          "#D38882",
-          "#E2B0AC",
-          "#EED0CE",
-          "#F8EDEC"
+          "#3A1A17",
+          "#6E2621",
+          "#A82D24",
+          "#DD3C31",
+          "#E66E65",
+          "#E99F9A",
+          "#EECBC9",
+          "#F7EEEE"
         ]
       },
       "error-dark": {
         "role": "tertiary",
-        "displayName": "Error Salmon (Dark Theme)",
-        "canonical": "hsl(4 52% 72%)",
+        "displayName": "Error Dark",
+        "canonical": "hsl(4 80% 74%)",
         "tonalRamp": [
-          "#3A1512",
-          "#6D2722",
-          "#9F3932",
-          "#C7554D",
-          "#D7857F",
-          "#E4AEAA",
-          "#EFCFCD",
-          "#F9EDEC"
+          "#3C1815",
+          "#72221D",
+          "#AF261D",
+          "#E73427",
+          "#ED685E",
+          "#EE9C96",
+          "#F0C9C7",
+          "#F7EEED"
         ]
       },
       "success-light": {
         "role": "tertiary",
-        "displayName": "Forest Mint (Light Theme)",
-        "canonical": "hsl(150 38% 48%)",
+        "displayName": "Success Light",
+        "canonical": "hsl(156 54% 48%)",
         "tonalRamp": [
-          "#183526",
-          "#2C6347",
-          "#419069",
-          "#5DB68A",
-          "#8BCBAB",
-          "#B2DCC7",
-          "#D1EADE",
-          "#EDF7F2"
+          "#1C362B",
+          "#2A644D",
+          "#349870",
+          "#46C894",
+          "#76D6AF",
+          "#A4E0C8",
+          "#CDE9DE",
+          "#EFF6F3"
         ]
       },
       "success-dark": {
         "role": "tertiary",
-        "displayName": "Sage Mint (Dark Theme)",
-        "canonical": "hsl(150 42% 58%)",
+        "displayName": "Success Dark",
+        "canonical": "hsl(156 58% 54%)",
         "tonalRamp": [
-          "#163626",
-          "#296547",
-          "#3D9469",
-          "#58BB8A",
-          "#88CEAB",
-          "#AFDEC7",
-          "#D0ECDE",
-          "#EDF8F2"
+          "#1B372C",
+          "#28664E",
+          "#319B71",
+          "#42CD95",
+          "#72DAB0",
+          "#A2E2C8",
+          "#CCEADE",
+          "#EFF6F3"
         ]
       }
     },
     "typographyMeta": {
       "display": {
         "displayName": "Display",
-        "purpose": "Page titles via .brand-heading; Space Grotesk 600, in-app."
+        "purpose": "Page titles only, via `.brand-heading`. In-app weight is 600, sizes cap at 1.5rem."
       },
       "headline": {
         "displayName": "Headline",
-        "purpose": "Large marketing-style display headlines; rarely used in-app."
+        "purpose": "Rare 2rem display line; reserved for a marketing-era headline, not in-app chrome."
       },
       "title": {
         "displayName": "Title",
-        "purpose": "Card titles and form-section headings."
+        "purpose": "Card titles and form-section headings (`text-lg font-semibold`)."
       },
       "body": {
         "displayName": "Body",
-        "purpose": "Primary reading text; max 65–75ch."
+        "purpose": "Primary reading text, measure capped at 65–75ch."
       },
       "secondary": {
         "displayName": "Secondary",
-        "purpose": "Descriptions and secondary UI text."
+        "purpose": "Descriptions and supporting copy, usually in `--muted-foreground`."
       },
       "label": {
         "displayName": "Label",
-        "purpose": "Captions, metadata, badges, form labels."
+        "purpose": "Captions, metadata, badges, form labels (`text-xs font-medium`)."
       },
-      "eyebrow": {
-        "displayName": "Label Rail",
-        "purpose": "In-panel micro-heading (11px, 600, 0.05em uppercase). Never a page-section kicker."
+      "metric-hero": {
+        "displayName": "Metric Hero",
+        "purpose": "The primary Usage KPI tier (28px), read once above the secondary telemetry rail."
       },
       "mono": {
         "displayName": "Mono",
-        "purpose": "Code and JSON payloads (.text-code / .text-code-xs): mono at 400, no tabular-nums."
-      },
-      "metric": {
-        "displayName": "Metric",
-        "purpose": "Large stats; tabular-nums + slashed-zero."
+        "purpose": "Code and JSON payloads; something you copy, not something you compare."
       },
       "data": {
         "displayName": "Data",
-        "purpose": "The technical value a label rail names (.text-data / .text-data-xs): mono at 500 with tabular-nums so columns align."
+        "purpose": "The technical value a label rail names — id, cost, latency — tabular for column comparison."
+      },
+      "metric": {
+        "displayName": "Metric",
+        "purpose": "Large stats (24px) that are not the page's hero number."
       }
     },
     "shadows": [
       {
-        "name": "rest-lift",
+        "name": "rest-card-sheen",
+        "value": "var(--sheen-card)",
+        "purpose": "The `.flight-card` panel rest state: dark mode carries `inset 0 1px 0 hsl(var(--foreground) / 0.06)` as the lit top edge; light mode resolves to `0 0 #0000` because a white card has no light to catch."
+      },
+      {
+        "name": "overlay-sheen",
+        "value": "var(--sheen-overlay)",
+        "purpose": "Every detached surface — popover, select, dropdown, tooltip, dialog, sheet. Dark: `0 18px 40px -20px hsl(0 0% 0% / 0.55), inset 0 1px 0 hsl(var(--foreground) / 0.07)`."
+      },
+      {
+        "name": "button-lift",
         "value": "0 1px 2px 0 rgb(0 0 0 / 0.05)",
-        "purpose": "shadow-xs: primary buttons, the active segmented-control segment, the sidebar collapse handle. Panels do not carry it."
+        "purpose": "`shadow-xs` on primary and outline buttons and the sidebar collapse handle. The only rest-state lift a control takes."
       },
       {
-        "name": "transient-overlay",
+        "name": "toast-shadow",
         "value": "0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)",
-        "purpose": "shadow-lg: toasts only. A detached floating layer with no tonal step beneath it may carry the system's one wide soft shadow."
+        "purpose": "Toasts only — the single surface allowed a wide, soft shadow with no tonal step beneath it."
       },
       {
-        "name": "hover-glow",
+        "name": "hover-glow-primary",
         "value": "0 0 20px -6px hsl(var(--primary) / 0.4)",
-        "purpose": "hover-glow-primary/-blue/-amber/-success — a constrained ambient halo on interactive elements."
+        "purpose": "Constrained ambient halo on interactive elements in the matching semantic color (`.hover-glow-*`). State-driven, never at rest."
       },
       {
-        "name": "inset-top-card",
-        "value": "inset 0 1px 0 hsl(var(--foreground) / 0.06)",
-        "purpose": "The single-pixel top sheen that reads as a lit edge on a raised surface."
-      },
-      {
-        "name": "inset-top-input",
+        "name": "input-highlight",
         "value": "inset 0 1px 0 hsl(var(--background) / 0.9)",
-        "purpose": "The same lit edge on a field, so the control reads as cut into the page."
+        "purpose": "The lit top edge inside a field, where the ground is the input's own fill rather than `--card`."
       },
       {
-        "name": "auth-mark",
+        "name": "auth-mark-shadow",
         "value": "0 18px 36px -20px hsl(var(--primary) / 0.55), inset 0 1px 0 hsl(var(--foreground) / 0.06)",
-        "purpose": "The floating vestibule mark — the one ambient surface shadow in the system; toasts carry the separate transient-overlay shadow."
-      },
-      {
-        "name": "auth-input-focus",
-        "value": "0 0 0 1px hsl(var(--primary) / 0.55), 0 0 0 2px hsl(var(--primary) / 0.12), inset 0 1px 0 hsl(var(--background) / 0.9)",
-        "purpose": "The vestibule field focus: the border sharpens to primary/0.65 with a 1px line, a 2px glow, and the input's top sheen instead of the console's 3px ring."
+        "purpose": "The floating vestibule mark — the one shadow that is ambient rather than state-driven, because the mark floats on the atmosphere instead of on a surface."
       },
       {
         "name": "anchor-flash",
         "value": "0 0 0 2px hsl(var(--primary) / 0.32)",
-        "purpose": "The 900ms anchor-target-flash ring marking a section reached by a deep link; static under reduced motion."
+        "purpose": "The 900ms ring that marks a section reached by a deep link; holds as a static 2px ring under reduced motion."
       }
     ],
     "motion": [
       {
-        "name": "ease-standard",
+        "name": "ease-console",
         "value": "cubic-bezier(0.16, 1, 0.3, 1)",
-        "purpose": "Exponential ease-out; default for all state transitions and entrances."
+        "purpose": "The system ease-out. Every entrance, stagger and most state transitions."
       },
       {
-        "name": "ease-in-accel",
+        "name": "ease-exit",
         "value": "cubic-bezier(0.7, 0, 0.84, 0)",
-        "purpose": "Settings-panel leave acceleration."
+        "purpose": "Exits only (fade-out, slide-out-right), so a leaving surface accelerates away."
       },
       {
         "name": "duration-fast",
         "value": "150ms",
-        "purpose": "Borders, color, small state shifts."
+        "purpose": "Exits, zoom-out, hover on compact controls."
       },
       {
         "name": "duration-base",
         "value": "200ms",
-        "purpose": "Button/control transitions."
+        "purpose": "Colour, border, shadow and background transitions; the default control transition."
       },
       {
-        "name": "stagger-step",
-        "value": "30ms",
-        "purpose": "row-stagger / list-stagger step between siblings."
+        "name": "duration-entrance",
+        "value": "350ms",
+        "purpose": "Panel and list entrances; the longest local motion."
       },
       {
         "name": "duration-auth-entrance",
         "value": "500ms",
-        "purpose": "The vestibule block fade + rise; the sign-in screen's only authored moment."
+        "purpose": "The vestibule entrance alone — the one screen that may open slowly."
       },
       {
-        "name": "duration-entrance",
-        "value": "320ms",
-        "purpose": "config-page-reveal console entrance."
+        "name": "stagger-step",
+        "value": "30ms",
+        "purpose": "Per-child delay in `.list-stagger`, `.row-stagger` and `.stagger-fast`, capped at the ninth child."
+      },
+      {
+        "name": "anchor-flash-hold",
+        "value": "900ms",
+        "purpose": "How long the deep-link landing ring is held before it is removed."
       }
     ],
     "breakpoints": [
@@ -769,137 +804,99 @@
       "name": "Primary Button",
       "kind": "button",
       "refersTo": "button-primary",
-      "description": "The highest-contrast object on screen — white-on-black in dark mode, black-on-white in light.",
-      "html": "<button class=\"ds-btn-primary\">Save changes</button>",
-      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 16px; border: 0; border-radius: 10px; background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); font-family: var(--font-sans); font-size: 14px; font-weight: 600; letter-spacing: 0.01em; box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05); transition: background-color 200ms cubic-bezier(0.16,1,0.3,1), box-shadow 200ms cubic-bezier(0.16,1,0.3,1); } .ds-btn-primary:hover { background: hsl(var(--primary) / 0.9); } .ds-btn-primary:focus-visible { outline: none; box-shadow: 0 0 0 3px hsl(var(--ring) / 0.5); } .ds-btn-primary:active { transform: scale(0.98); }"
+      "description": "The single highest-contrast object on a screen: cobalt fill, white ink, 3px focus ring.",
+      "html": "<button class=\"ds-btn-primary\" type=\"button\">Add provider</button>",
+      "css": ".ds-btn-primary{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:40px;padding:0 16px;border:0;border-radius:10px;background:hsl(var(--primary));color:hsl(var(--primary-foreground));font-family:var(--font-sans);font-size:14px;font-weight:600;letter-spacing:.01em;box-shadow:0 1px 2px 0 rgb(0 0 0/.05);cursor:pointer;transition:background-color 200ms cubic-bezier(.16,1,.3,1),box-shadow 200ms cubic-bezier(.16,1,.3,1),transform 100ms}.ds-btn-primary:hover{background:hsl(var(--primary)/.9)}.ds-btn-primary:focus-visible{outline:none;box-shadow:0 0 0 3px hsl(var(--ring)/.5),0 1px 2px 0 rgb(0 0 0/.05)}.ds-btn-primary:active{transform:scale(.98)}"
     },
     {
       "name": "Outline Button",
       "kind": "button",
       "refersTo": "button-outline",
-      "description": "Bordered control with a constrained backdrop-blur; hover tightens the border toward primary.",
-      "html": "<button class=\"ds-btn-outline\">Cancel</button>",
-      "css": ".ds-btn-outline { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 16px; border: 1px solid hsl(var(--border) / 0.8); border-radius: 10px; background: hsl(var(--background) / 0.8); color: hsl(var(--foreground)); font-family: var(--font-sans); font-size: 14px; font-weight: 600; letter-spacing: 0.01em; box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05); backdrop-filter: blur(4px); transition: border-color 200ms, background-color 200ms, color 200ms; } .ds-btn-outline:hover { border-color: hsl(var(--primary) / 0.35); background: hsl(var(--accent) / 0.7); color: hsl(var(--accent-foreground)); } .ds-btn-outline:focus-visible { outline: none; border-color: hsl(var(--ring)); box-shadow: 0 0 0 3px hsl(var(--ring) / 0.5); } .ds-btn-outline:active { transform: scale(0.98); }"
+      "description": "Hairline-edged secondary action with a translucent page-fill and one of three sanctioned `backdrop-blur` homes.",
+      "html": "<button class=\"ds-btn-outline\" type=\"button\">Cancel</button>",
+      "css": ".ds-btn-outline{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:40px;padding:0 16px;border:1px solid hsl(var(--border)/.8);border-radius:10px;background:hsl(var(--background)/.8);color:hsl(var(--foreground));font-family:var(--font-sans);font-size:14px;font-weight:600;letter-spacing:.01em;box-shadow:0 1px 2px 0 rgb(0 0 0/.05);backdrop-filter:blur(4px);cursor:pointer;transition:border-color 200ms,background-color 200ms,color 200ms,box-shadow 200ms}.ds-btn-outline:hover{border-color:hsl(var(--primary)/.35);background:hsl(var(--accent)/.7);color:hsl(var(--accent-foreground))}.ds-btn-outline:focus-visible{outline:none;border-color:hsl(var(--ring));box-shadow:0 0 0 3px hsl(var(--ring)/.5)}"
     },
     {
       "name": "Ghost Button",
       "kind": "button",
       "refersTo": "button-ghost",
-      "description": "No border, no fill at rest; hover picks up the accent fill.",
-      "html": "<button class=\"ds-btn-ghost\">Edit</button>",
-      "css": ".ds-btn-ghost { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 16px; border: 0; border-radius: 10px; background: transparent; color: hsl(var(--foreground)); font-family: var(--font-sans); font-size: 14px; font-weight: 600; letter-spacing: 0.01em; transition: background-color 200ms, color 200ms; } .ds-btn-ghost:hover { background: hsl(var(--accent) / 0.7); color: hsl(var(--accent-foreground)); } .ds-btn-ghost:focus-visible { outline: none; box-shadow: 0 0 0 3px hsl(var(--ring) / 0.5); }"
+      "description": "No border and no fill at rest; the tonal accent step appears only on hover.",
+      "html": "<button class=\"ds-btn-ghost\" type=\"button\">Edit</button>",
+      "css": ".ds-btn-ghost{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:40px;padding:0 16px;border:0;border-radius:10px;background:transparent;color:hsl(var(--foreground));font-family:var(--font-sans);font-size:14px;font-weight:600;letter-spacing:.01em;cursor:pointer;transition:background-color 200ms,color 200ms}.ds-btn-ghost:hover{background:hsl(var(--accent)/.7);color:hsl(var(--accent-foreground))}.ds-btn-ghost:focus-visible{outline:none;box-shadow:0 0 0 3px hsl(var(--ring)/.5)}"
     },
     {
       "name": "Input",
       "kind": "input",
       "refersTo": "input",
-      "description": "A lit-edge field: inset top highlight, glass fill, and the system's strongest focus signal.",
+      "description": "A lit-edge field: 40px, translucent ground, inset top highlight, and the system's strongest focus signal.",
       "html": "<input class=\"ds-input\" type=\"text\" placeholder=\"Filter by model\" />",
-      "css": ".ds-input { height: 40px; width: 260px; padding: 8px 14px; border: 1px solid hsl(var(--input) / 0.8); border-radius: 10px; background: hsl(var(--background) / 0.75); color: hsl(var(--foreground)); font-family: var(--font-sans); font-size: 14px; box-shadow: inset 0 1px 0 hsl(var(--background) / 0.9); backdrop-filter: blur(4px); transition: border-color 200ms, background-color 200ms, box-shadow 200ms; } .ds-input::placeholder { color: hsl(var(--muted-foreground)); } .ds-input:focus-visible { outline: none; border-color: hsl(var(--ring)); box-shadow: 0 0 0 3px hsl(var(--ring) / 0.5); }"
+      "css": ".ds-input{height:40px;width:260px;padding:8px 14px;border:1px solid hsl(var(--input)/.8);border-radius:10px;background:hsl(var(--background)/.75);color:hsl(var(--foreground));font-family:var(--font-sans);font-size:14px;box-shadow:inset 0 1px 0 hsl(var(--background)/.9);backdrop-filter:blur(4px);transition:border-color 200ms,background-color 200ms,box-shadow 200ms}.ds-input::placeholder{color:hsl(var(--muted-foreground))}.ds-input:hover{border-color:hsl(var(--border))}.ds-input:focus-visible{outline:none;border-color:hsl(var(--ring));box-shadow:0 0 0 3px hsl(var(--ring)/.5)}"
     },
     {
-      "name": "Auth Input",
-      "kind": "input",
-      "refersTo": "auth-input",
-      "description": "The vestibule field: the console's 44px lit-edge input, with a crisper primary focus line and faint glow instead of the 3px console ring.",
-      "html": "<label class=\"ds-auth-label\" for=\"ds-auth-user\">Username</label><input id=\"ds-auth-user\" class=\"ds-auth-input\" type=\"text\" placeholder=\"admin\" />",
-      "css": ".ds-auth-label { display: block; margin-bottom: 6px; color: hsl(var(--foreground) / 0.9); font-family: var(--font-sans); font-size: 14px; font-weight: 500; } .ds-auth-input { height: 44px; width: 100%; max-width: 320px; padding: 8px 14px; border: 1px solid hsl(var(--input) / 0.8); border-radius: 10px; background: hsl(var(--background) / 0.75); color: hsl(var(--foreground)); font-family: var(--font-sans); font-size: 16px; box-shadow: inset 0 1px 0 hsl(var(--background) / 0.9); backdrop-filter: blur(4px); transition: background-color 200ms, border-color 200ms, box-shadow 200ms; } .ds-auth-input::placeholder { color: hsl(var(--muted-foreground)); } .ds-auth-input:hover:not(:disabled):not(:focus-visible):not([aria-invalid='true']) { border-color: hsl(var(--primary) / 0.28); } .ds-auth-input:focus-visible { outline: none; border-color: hsl(var(--primary) / 0.65); box-shadow: 0 0 0 1px hsl(var(--primary) / 0.55), 0 0 0 2px hsl(var(--primary) / 0.12), inset 0 1px 0 hsl(var(--background) / 0.9); } .ds-auth-input[aria-invalid='true']:focus-visible { border-color: hsl(var(--destructive)); box-shadow: 0 0 0 1px hsl(var(--destructive) / 0.55), 0 0 0 3px hsl(var(--destructive) / 0.15), inset 0 1px 0 hsl(var(--background) / 0.9); }"
-    },
-    {
-      "name": "Auth Mark",
-      "kind": "custom",
-      "description": "The floating 48px tile at the top of every pre-console screen — a gradient light source with a hairline ring and the system's one ambient surface shadow.",
-      "html": "<div class=\"ds-auth-mark\"><svg viewBox=\"0 0 24 24\" width=\"28\" height=\"28\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3 3 7.5v9L12 21l9-4.5v-9L12 3Z\"/><path d=\"m3 7.5 9 4.5 9-4.5\"/><path d=\"M12 12v9\"/></svg></div>",
-      "css": ".ds-auth-mark { display: flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 16px; color: hsl(var(--foreground)); background: linear-gradient(135deg, hsl(var(--primary) / 0.16) 0%, hsl(var(--primary) / 0.06) 52%, hsl(var(--action-blue) / 0.12) 100%); box-shadow: 0 18px 36px -20px hsl(var(--primary) / 0.55), inset 0 1px 0 hsl(var(--foreground) / 0.06); outline: 1px solid hsl(var(--primary) / 0.25); outline-offset: 0; }"
-    },
-    {
-      "name": "Card / Panel",
+      "name": "Flight Card",
       "kind": "card",
       "refersTo": "card",
-      "description": "The panel recipe — border-first, no shadow at rest; used by settings, security, and log-detail surfaces.",
-      "html": "<section class=\"ds-panel\"><h2 class=\"ds-panel-title\">Passkeys</h2><p class=\"ds-panel-desc\">Sign in without a password on this device.</p><dl class=\"ds-panel-rows\"><div class=\"ds-panel-row\"><dt>Last used</dt><dd>2 hours ago</dd></div><div class=\"ds-panel-row\"><dt>Devices</dt><dd>3</dd></div></dl></section>",
-      "css": ".ds-panel { max-width: 380px; padding: 20px; border: 1px solid hsl(var(--border) / 0.6); border-radius: 16px; background: hsl(var(--card)); color: hsl(var(--foreground)); font-family: var(--font-sans); } .ds-panel-title { margin: 0; font-size: 16px; font-weight: 500; } .ds-panel-desc { margin: 4px 0 0; color: hsl(var(--muted-foreground)); font-size: 12px; } .ds-panel-rows { margin: 16px 0 0; display: flex; flex-direction: column; } .ds-panel-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid hsl(var(--border) / 0.5); font-size: 14px; } .ds-panel-row:first-child { border-top: 0; } .ds-panel-row dt { color: hsl(var(--muted-foreground)); } .ds-panel-row dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 12px; }"
+      "description": "The telemetry panel: 16px corner, `--card/85` over the void, hairline edge plus a per-theme lit top sheen.",
+      "html": "<section class=\"ds-flight-card\"><header class=\"ds-flight-card__header\"><span class=\"ds-flight-card__title\">Usage trends</span><span class=\"ds-flight-card__value\">1,284,902</span></header><p class=\"ds-flight-card__body\">Requests across all providers, last 7 days.</p></section>",
+      "css": ".ds-flight-card{width:420px;background:hsl(var(--card)/.85);border:1px solid hsl(var(--border)/.65);border-radius:16px;box-shadow:var(--sheen-card);overflow:hidden;color:hsl(var(--foreground));font-family:var(--font-sans)}.ds-flight-card__header{display:flex;align-items:center;justify-content:space-between;gap:12px;height:56px;padding:0 16px;border-bottom:1px solid hsl(var(--border)/.55)}.ds-flight-card__title{font-family:var(--font-display);font-size:14px;font-weight:600;letter-spacing:-.02em}.ds-flight-card__value{font-family:var(--font-mono);font-size:14px;font-weight:500;font-variant-numeric:tabular-nums}.ds-flight-card__body{margin:0;padding:16px;font-size:14px;line-height:1.5;color:hsl(var(--muted-foreground))}"
     },
     {
       "name": "Status Badge",
       "kind": "chip",
       "refersTo": "badge-status",
-      "description": "A labeled chip, not a swatch: full pill, /15 tint, /30 border, and a text label as the primary signal; static, with no live region.",
-      "html": "<span class=\"ds-badge-status\">Success</span><span class=\"ds-badge-http\">POST</span>",
-      "css": ".ds-badge-status, .ds-badge-http { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 9999px; border: 1px solid; font-family: var(--font-sans); font-size: 12px; font-weight: 500; white-space: nowrap; } .ds-badge-status { background: hsl(var(--status-success) / 0.15); border-color: hsl(var(--status-success) / 0.3); color: hsl(var(--status-success)); } .ds-badge-http { background: hsl(var(--http-post) / 0.15); border-color: hsl(var(--http-post) / 0.25); color: hsl(var(--http-post)); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }"
+      "description": "A labeled chip, not a swatch: /15 tint, /25 border, full token as text. Static, so it carries no live region.",
+      "html": "<span class=\"ds-badge\">Success</span><span class=\"ds-badge ds-badge--http\">GET</span>",
+      "css": ".ds-badge{display:inline-flex;align-items:center;gap:4px;margin-right:8px;border-radius:9999px;border:1px solid hsl(var(--status-success)/.28);background:hsl(var(--status-success)/.15);color:hsl(var(--status-success));font-family:var(--font-sans);font-size:12px;font-weight:500;line-height:1.25;padding:2px 8px;white-space:nowrap}.ds-badge--http{border-color:hsl(var(--http-get)/.28);background:hsl(var(--http-get)/.15);color:hsl(var(--http-get));font-family:var(--font-mono);font-variant-numeric:tabular-nums}"
     },
     {
       "name": "Nav Item",
       "kind": "nav",
       "refersTo": "nav-item",
-      "description": "A quiet rail item; the active one is a filled --sidebar-accent step plus aria-current, never a stripe.",
-      "html": "<nav class=\"ds-nav\"><a class=\"ds-nav-item\" href=\"#\">Dashboard</a><a class=\"ds-nav-item ds-nav-item-active\" href=\"#\" aria-current=\"page\">Providers</a><a class=\"ds-nav-item\" href=\"#\">Logs</a></nav>",
-      "css": ".ds-nav { display: flex; flex-direction: column; gap: 2px; width: 208px; padding: 8px; border-radius: 12px; background: hsl(var(--sidebar)); border: 1px solid hsl(var(--sidebar-border)); font-family: var(--font-sans); } .ds-nav-item { display: flex; align-items: center; gap: 8px; height: 32px; padding: 8px; border-radius: 10px; color: hsl(var(--sidebar-foreground)); font-size: 14px; text-decoration: none; transition: background-color 150ms, color 150ms; } .ds-nav-item:hover { background: hsl(var(--sidebar-accent)); color: hsl(var(--sidebar-accent-foreground)); } .ds-nav-item:focus-visible { outline: none; box-shadow: 0 0 0 2px hsl(var(--sidebar-ring) / 0.6); } .ds-nav-item-active { background: hsl(var(--sidebar-accent)); color: hsl(var(--sidebar-accent-foreground)); font-weight: 500; }"
-    },
-    {
-      "name": "Code Block",
-      "kind": "custom",
-      "refersTo": "code-block",
-      "description": "A quiet progressive-gray surface: header bar one step lighter than the body, mono at 13px, copy affordance right.",
-      "html": "<div class=\"ds-code\"><div class=\"ds-code-header\"><span>json</span><button class=\"ds-code-copy\" type=\"button\">Copy</button></div><pre class=\"ds-code-pre\">{\n  \"provider\": \"anthropic\",\n  \"tokens\": 1284\n}</pre></div>",
-      "css": ".ds-code { width: 360px; border-radius: 16px; background: hsl(var(--code-bg)); border: 1px solid hsl(var(--code-border)); overflow: hidden; font-family: var(--font-mono); } .ds-code-header { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; background: hsl(var(--code-header-bg)); border-bottom: 1px solid hsl(var(--code-border)); color: hsl(var(--muted-foreground)); font-family: var(--font-sans); font-size: 12px; } .ds-code-copy { border: 0; background: transparent; color: hsl(var(--muted-foreground)); font-family: inherit; font-size: 12px; cursor: pointer; padding: 2px 6px; border-radius: 8px; } .ds-code-copy:hover { background: hsl(var(--accent) / 0.7); color: hsl(var(--foreground)); } .ds-code-pre { margin: 0; padding: 16px; color: hsl(var(--foreground) / 0.9); font-size: 13px; line-height: 1.6; }"
+      "description": "The rail's control: 32px row, 10px corner, active state is a filled tonal step plus `font-medium` — never a stripe.",
+      "html": "<a class=\"ds-nav-item\" href=\"#\"><svg class=\"ds-nav-item__icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m12 14 4-4\"/><path d=\"M3.34 19a10 10 0 1 1 17.32 0\"/></svg><span>Usage</span></a><a class=\"ds-nav-item\" href=\"#\" aria-current=\"page\"><svg class=\"ds-nav-item__icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m12 14 4-4\"/><path d=\"M3.34 19a10 10 0 1 1 17.32 0\"/></svg><span>Providers</span></a>",
+      "css": ".ds-nav-item{display:flex;width:100%;align-items:center;gap:8px;min-height:32px;padding:8px;border-radius:10px;background:transparent;color:hsl(var(--sidebar-foreground));font-family:var(--font-sans);font-size:14px;text-decoration:none;transition:background-color 200ms,color 200ms}.ds-nav-item__icon{width:16px;height:16px;flex-shrink:0}.ds-nav-item:hover{background:hsl(var(--sidebar-accent));color:hsl(var(--sidebar-accent-foreground))}.ds-nav-item[aria-current]{background:hsl(var(--sidebar-accent));color:hsl(var(--sidebar-accent-foreground));font-weight:500}.ds-nav-item:focus-visible{outline:none;box-shadow:0 0 0 3px hsl(var(--sidebar-ring)/.5)}"
     },
     {
       "name": "Segmented Control",
       "kind": "custom",
       "refersTo": "segmented-control",
-      "description": "Mutually-exclusive views chosen in place: a raised track with one active tonal step and a hairline edge.",
-      "html": "<div class='ds-segmented' role='group' aria-label='View mode'><button class='ds-seg-item ds-seg-item-active' type='button' aria-pressed='true'>List</button><button class='ds-seg-item' type='button' aria-pressed='false'>Table</button></div>",
-      "css": ".ds-segmented { display: inline-flex; align-items: center; gap: 0; padding: 3px; border: 1px solid hsl(var(--border) / 0.55); border-radius: 12px; background: hsl(var(--muted) / 0.6); font-family: var(--font-sans); } .ds-seg-item { display: inline-flex; align-items: center; justify-content: center; min-height: 30px; padding: 6px 12px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: hsl(var(--muted-foreground)); font-family: inherit; font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color 200ms, color 200ms, border-color 200ms, box-shadow 200ms; } .ds-seg-item:hover { background: hsl(var(--accent) / 0.4); color: hsl(var(--foreground)); } .ds-seg-item:focus-visible { outline: none; box-shadow: 0 0 0 2px hsl(var(--ring) / 0.5); } .ds-seg-item-active { border-color: hsl(var(--border) / 0.7); background: hsl(var(--accent)); color: hsl(var(--foreground)); font-weight: 600; box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05); }"
+      "description": "Radiogroup tab strip: 12px track, 10px items, cobalt tint marks the selected segment (one selection grammar console-wide).",
+      "html": "<div class=\"ds-segmented\" role=\"radiogroup\" aria-label=\"View\"><button class=\"ds-segmented__item\" role=\"radio\" aria-checked=\"true\" type=\"button\">Table</button><button class=\"ds-segmented__item\" role=\"radio\" aria-checked=\"false\" type=\"button\">List</button></div>",
+      "css": ".ds-segmented{display:inline-flex;align-items:center;border-radius:12px;border:1px solid hsl(var(--border)/.55);background:hsl(var(--muted)/.6);padding:3px;font-family:var(--font-sans)}.ds-segmented__item{display:inline-flex;align-items:center;justify-content:center;border-radius:10px;border:1px solid transparent;padding:6px 12px;font-size:12px;font-weight:500;line-height:1.25;color:hsl(var(--muted-foreground));background:transparent;cursor:pointer;transition:background-color 200ms,border-color 200ms,color 200ms}.ds-segmented__item:hover{background:hsl(var(--primary)/.08);color:hsl(var(--foreground))}.ds-segmented__item[aria-checked=true]{border-color:hsl(var(--primary)/.45);background:hsl(var(--primary)/.15);color:hsl(var(--foreground));font-weight:600}.ds-segmented__item:focus-visible{outline:none;box-shadow:0 0 0 3px hsl(var(--ring)/.5)}"
     },
     {
-      "name": "Dialog / Sheet",
+      "name": "Dialog",
       "kind": "custom",
       "refersTo": "dialog",
-      "description": "One overlay shell for centered dialogs and edge sheets: card surface, hairline border, band header, bar footer, no resting shadow.",
-      "html": "<div class='ds-overlay'><div class='ds-dialog' role='dialog' aria-modal='true' aria-labelledby='ds-dialog-title'><div class='ds-dialog-band'><div class='ds-dialog-icon'><svg viewBox='0 0 24 24' width='20' height='20' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><rect x='3' y='4' width='18' height='6' rx='2'/><rect x='3' y='14' width='18' height='6' rx='2'/></svg></div><div class='ds-dialog-heading'><h2 id='ds-dialog-title'>Provider settings</h2><p>Update the upstream connection.</p></div><button class='ds-dialog-close' type='button' aria-label='Close'><svg viewBox='0 0 24 24' width='16' height='16' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' aria-hidden='true'><path d='M18 6 6 18M6 6l12 12'/></svg></button></div><div class='ds-dialog-body'><label class='ds-dialog-label' for='ds-dialog-url'>Base URL</label><input id='ds-dialog-url' class='ds-dialog-input' type='url' value='https://api.example.com' /></div><div class='ds-dialog-footer'><button class='ds-dialog-outline' type='button'>Cancel</button><button class='ds-dialog-primary' type='button'>Save</button></div></div></div>",
-      "css": ".ds-overlay { position: relative; display: flex; align-items: center; justify-content: center; width: 520px; min-height: 340px; padding: 24px; border-radius: 12px; background: hsl(var(--background)); font-family: var(--font-sans); } .ds-overlay::before { content: ''; position: absolute; inset: 0; border-radius: 12px; background: hsl(var(--overlay) / 0.8); } .ds-dialog { position: relative; width: 360px; overflow: hidden; border: 1px solid hsl(var(--border) / 0.6); border-radius: 16px; background: hsl(var(--card)); color: hsl(var(--foreground)); box-shadow: none; } .ds-dialog-band { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 20px 64px 20px 24px; border-bottom: 1px solid hsl(var(--border) / 0.6); background: hsl(var(--muted) / 0.1); } .ds-dialog-icon { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex: none; border: 1px solid hsl(var(--border) / 0.4); border-radius: 10px; background: hsl(var(--muted)); color: hsl(var(--muted-foreground)); } .ds-dialog-heading { min-width: 0; padding-top: 1px; } .ds-dialog-heading h2 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1; } .ds-dialog-heading p { margin: 4px 0 0; color: hsl(var(--muted-foreground)); font-size: 12px; line-height: 1.5; } .ds-dialog-close { position: absolute; top: 16px; right: 16px; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 0; border-radius: 4px; background: transparent; color: hsl(var(--muted-foreground)); cursor: pointer; opacity: 0.7; transition: background-color 150ms, color 150ms, opacity 150ms; } .ds-dialog-close:hover { background: hsl(var(--accent)); color: hsl(var(--muted-foreground)); opacity: 1; } .ds-dialog-close:focus-visible { outline: none; box-shadow: 0 0 0 2px hsl(var(--ring) / 0.5); } .ds-dialog-body { padding: 24px; } .ds-dialog-label { display: block; margin-bottom: 6px; color: hsl(var(--foreground) / 0.9); font-size: 14px; font-weight: 500; } .ds-dialog-input { width: 100%; height: 40px; padding: 8px 14px; border: 1px solid hsl(var(--input) / 0.8); border-radius: 10px; background: hsl(var(--background) / 0.75); color: hsl(var(--foreground)); font-family: inherit; font-size: 14px; box-shadow: inset 0 1px 0 hsl(var(--background) / 0.9); } .ds-dialog-input:focus-visible { outline: none; border-color: hsl(var(--ring)); box-shadow: 0 0 0 3px hsl(var(--ring) / 0.5); } .ds-dialog-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 16px 24px; border-top: 1px solid hsl(var(--border) / 0.6); background: hsl(var(--muted) / 0.1); } .ds-dialog-outline, .ds-dialog-primary { height: 40px; padding: 0 16px; border-radius: 10px; font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer; } .ds-dialog-outline { border: 1px solid hsl(var(--border) / 0.8); background: hsl(var(--background) / 0.8); color: hsl(var(--foreground)); } .ds-dialog-outline:hover { border-color: hsl(var(--primary) / 0.35); background: hsl(var(--accent) / 0.7); } .ds-dialog-outline:focus-visible, .ds-dialog-primary:focus-visible { outline: none; box-shadow: 0 0 0 3px hsl(var(--ring) / 0.5); } .ds-dialog-primary { border: 0; background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05); } .ds-dialog-primary:hover { background: hsl(var(--primary) / 0.9); }"
+      "description": "Detached surface on a scrim: `--card` ground, 16px corner, hairline edge, overlay sheen, 24px padding.",
+      "html": "<div class=\"ds-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"ds-dialog-title\"><h2 class=\"ds-dialog__title\" id=\"ds-dialog-title\">Delete provider?</h2><p class=\"ds-dialog__body\">This removes the provider and every model it serves. Existing API keys keep working for other providers.</p><div class=\"ds-dialog__actions\"><button class=\"ds-btn-ghost\" type=\"button\">Cancel</button><button class=\"ds-btn-primary\" type=\"button\">Delete</button></div></div>",
+      "css": ".ds-dialog{width:440px;max-width:100%;border:1px solid hsl(var(--border)/.6);border-radius:16px;background:hsl(var(--card));color:hsl(var(--card-foreground));box-shadow:var(--sheen-overlay);padding:24px;font-family:var(--font-sans)}.ds-dialog__title{margin:0 0 8px;font-family:var(--font-display);font-size:20px;font-weight:600;letter-spacing:-.02em}.ds-dialog__body{margin:0 0 20px;font-size:14px;line-height:1.5;color:hsl(var(--muted-foreground))}.ds-dialog__actions{display:flex;justify-content:flex-end;gap:8px}.ds-dialog .ds-btn-ghost,.ds-dialog .ds-btn-primary{display:inline-flex;align-items:center;justify-content:center;height:40px;padding:0 16px;border-radius:10px;font-family:var(--font-sans);font-size:14px;font-weight:600;cursor:pointer;border:0}.ds-dialog .ds-btn-primary{background:hsl(var(--primary));color:hsl(var(--primary-foreground))}.ds-dialog .ds-btn-ghost{background:transparent;color:hsl(var(--foreground))}"
     },
     {
-      "name": "Header Chip",
+      "name": "Code Block",
       "kind": "custom",
-      "description": "The one surface every page-header picker and popover trigger draws from, so a model picker and a date range read as the same object.",
-      "html": "<button class=\"ds-header-chip\"><span>gpt-4o-mini</span><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m6 9 6 6 6-6\"/></svg></button>",
-      "css": ".ds-header-chip { display: inline-flex; align-items: center; gap: 10px; height: 36px; cursor: pointer; white-space: nowrap; padding: 0 10px; border: 1px solid hsl(var(--border) / 0.6); border-radius: 10px; background: transparent; color: hsl(var(--foreground)); font-family: var(--font-sans); font-size: 14px; font-weight: 400; transition: border-color 200ms, background-color 200ms; } .ds-header-chip:hover { border-color: hsl(var(--border) / 0.8); background: hsl(var(--muted) / 0.1); } .ds-header-chip:focus-visible { outline: none; box-shadow: 0 0 0 1px hsl(var(--foreground)); } .ds-header-chip[data-on='true'] { background: hsl(var(--muted)); color: hsl(var(--foreground)); }"
-    },
-    {
-      "name": "Time Field",
-      "kind": "input",
-      "refersTo": "time-input",
-      "description": "A typed 24-hour clock: commits a normalized HH:MM whatever the browser locale, and reverts to the stored value on unreadable input.",
-      "html": "<label class=\"ds-time-field\"><span class=\"ds-time-label\">Start</span><input class=\"ds-time-input\" value=\"09:30\" inputmode=\"numeric\" maxlength=\"5\" autocomplete=\"off\" spellcheck=\"false\" /></label>",
-      "css": ".ds-time-field { display: flex; flex-direction: column; gap: 4px; } .ds-time-label { color: hsl(var(--muted-foreground)); font-family: var(--font-sans); font-size: 11px; font-weight: 500; } .ds-time-input { height: 32px; width: 80px; padding: 8px 14px; border: 1px solid hsl(var(--input) / 0.8); border-radius: 10px; background: hsl(var(--background) / 0.75); color: hsl(var(--foreground)); font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 500; box-shadow: inset 0 1px 0 hsl(var(--background) / 0.9); backdrop-filter: blur(4px); transition: border-color 200ms, box-shadow 200ms; } .ds-time-input:focus-visible { outline: none; border-color: hsl(var(--ring)); box-shadow: 0 0 0 3px hsl(var(--ring) / 0.5); }"
-    },
-    {
-      "name": "Pricing Time Band",
-      "kind": "custom",
-      "description": "One peak/off-peak band: a timezone, the weekdays its ranges start on, and the rates they share — a nested surface one tonal step above the panel.",
-      "html": "<fieldset class=\"ds-band\"><div class=\"ds-band-id\"><input class=\"ds-band-tz\" value=\"UTC\" /><div class=\"ds-band-days\"><button class=\"ds-day\" data-on=\"true\" aria-pressed=\"true\">Mo</button><button class=\"ds-day\" data-on=\"true\" aria-pressed=\"true\">Tu</button><button class=\"ds-day\" aria-pressed=\"false\">We</button></div></div><div class=\"ds-band-range\"><input class=\"ds-band-clock\" value=\"01:00\" inputmode=\"numeric\" maxlength=\"5\" /><span class=\"ds-band-arrow\">→</span><input class=\"ds-band-clock\" value=\"04:00\" inputmode=\"numeric\" maxlength=\"5\" /></div><div class=\"ds-band-rates\"><input class=\"ds-band-rate\" value=\"0.60\" /><input class=\"ds-band-rate\" value=\"2.40\" /></div></fieldset>",
-      "css": ".ds-band { max-width: 420px; padding: 0 12px 12px; border: 1px solid hsl(var(--border) / 0.7); border-radius: 12px; background: hsl(var(--muted) / 0.1); font-family: var(--font-sans); } .ds-band-id, .ds-band-range, .ds-band-rates { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 8px; } .ds-band-tz { height: 32px; width: 160px; padding: 0 10px; border: 1px solid hsl(var(--input) / 0.8); border-radius: 10px; background: hsl(var(--background) / 0.75); color: hsl(var(--foreground)); font-family: var(--font-mono); font-size: 12px; font-weight: 500; box-shadow: inset 0 1px 0 hsl(var(--background) / 0.9); } .ds-band-days { display: flex; gap: 4px; } .ds-day { border: 0; border-radius: 8px; padding: 2px 6px; background: transparent; color: hsl(var(--muted-foreground)); font-family: inherit; font-size: 11px; cursor: pointer; transition: background-color 150ms, color 150ms; } .ds-day:hover { background: hsl(var(--muted)); } .ds-day[data-on='true'] { background: hsl(var(--foreground)); color: hsl(var(--background)); } .ds-day:focus-visible { outline: none; box-shadow: 0 0 0 2px hsl(var(--ring) / 0.6); } .ds-band-clock { height: 32px; width: 80px; padding: 0 10px; border: 1px solid hsl(var(--input) / 0.8); border-radius: 10px; background: hsl(var(--background) / 0.75); color: hsl(var(--foreground)); font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 12px; } .ds-band-clock[aria-invalid='true'] { border-color: hsl(var(--status-warning)); } .ds-band-arrow { color: hsl(var(--muted-foreground)); font-size: 11px; } .ds-band-rate { height: 32px; flex: 1; padding: 0 10px; border: 1px solid hsl(var(--input) / 0.8); border-radius: 10px; background: hsl(var(--background) / 0.75); color: hsl(var(--foreground)); font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 12px; }"
+      "refersTo": "code-block",
+      "description": "The payload surface: `--code-bg` body under a one-step-lighter header bar, 16px corner, hairline border, mono voice.",
+      "html": "<figure class=\"ds-code\"><figcaption class=\"ds-code__header\"><span>request.json</span><span>POST /v1/chat/completions</span></figcaption><pre class=\"ds-code__body\"><span class=\"ds-code__key\">\"model\"</span>: <span class=\"ds-code__str\">\"gpt-4o\"</span>,\n<span class=\"ds-code__key\">\"stream\"</span>: <span class=\"ds-code__num\">true</span></pre></figure>",
+      "css": ".ds-code{width:460px;margin:0;border:1px solid hsl(var(--code-border));border-radius:16px;background:hsl(var(--code-bg));color:hsl(var(--foreground));overflow:hidden;font-family:var(--font-mono);font-size:13px}.ds-code__header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 12px;background:hsl(var(--code-header-bg));border-bottom:1px solid hsl(var(--code-border));font-family:var(--font-sans);font-size:12px;color:hsl(var(--muted-foreground))}.ds-code__body{margin:0;padding:16px;line-height:1.5;white-space:pre;overflow-x:auto}.ds-code__key{color:hsl(var(--json-key))}.ds-code__str{color:hsl(var(--json-string))}.ds-code__num{color:hsl(var(--json-number))}"
     }
   ],
   "narrative": {
-    "northStar": "The Operator's Console",
-    "overview": "LLM Proxy's admin UI is an infrastructure instrument panel — a dark, monochrome console an operator reads mid-incident and trusts on the first glance. It pairs the discipline of editorial typography (Space Grotesk display, Manrope body, IBM Plex Mono for every number and code value) with the restraint of a telemetry surface: tonal layering, hairline borders, and ambient glow in place of ornament. The operator is technical, time-pressed, and often a stranger deploying the proxy for the first time, so the system earns trust through precision, not decoration.\n\nThe palette is monochrome editorial — deep cool-neutral voids in dark mode, crisp near-white in light mode — with a deliberately low-chroma hue tinting system reserved for semantic differentiation only: HTTP methods, status, and action types. Saturation is deliberately low; color never decorates, it disambiguates. The atmosphere is built from two fixed layers behind every screen: a trio of soft radial foreground-glints and a faint 42px grid masked toward the viewport center — present enough to read as a designed surface, quiet enough never to compete with data.\n\nThis system explicitly rejects the generic 2026 AI-tool aesthetic (cream/sand warm-neutral bodies, gradient-text headlines, identical icon-card grids, big-number hero-metric templates), loud SaaS gradients, playful/consumer affordances, and circa-2008 enterprise chrome. It is **dark-first**: dark mode is the primary experience and the canonical reference for every token below; light mode is a complete, first-class translation, not an afterthought.",
+    "northStar": "Flight-Plate Telemetry",
+    "overview": "LLM Proxy's admin UI is a multi-provider routing switchboard modeled after an aeronautical flight-plate telemetry console — a deep night-chart indigo-slate surface an operator reads mid-incident and trusts on the first glance. It pairs editorial typography (Space Grotesk display, Manrope body, IBM Plex Mono for every number and code value) with committed color discipline: Aviation Cobalt (`--primary`) owns interactive controls and active selection, while Aviation Magenta (`--corridor-magenta`) is strictly reserved for fallback corridors and route handoffs. Translucent sticky bars (`backdrop-blur-md`), 1px specular top edges on elevated dark overlays, and a quiet cobalt/magenta horizon wash replace flat wireframe monochrome and grid-line backgrounds.\n\nDark mode is the primary night-chart experience (`#0F1624` work surface, `#0B111E` navigation rail); light mode is a crisp chart-ivory translation (`#F7F8FA` surface, `#EDEFF5` rail) with identical semantic discipline. This system rejects generic cream/sand AI templates, loud SaaS gradients, two-axis grid-line backgrounds, playful consumer affordances, and flat equal-weight KPI grids.",
     "keyCharacteristics": [
-      "Dark-first monochrome with cool-neutral (220°) undertones; light mode is a crisp mirror.",
-      "Editorial type pairing: geometric Space Grotesk display + humanist Manrope body + IBM Plex Mono for data.",
-      "Flat-by-default surfaces; depth via tonal background steps + 1px hairline borders, with ambient shadow only on the vestibule mark and transient toasts.",
-      "Low-saturation semantic tints (violet/blue/amber/rose/teal + status + syntax) — always paired with text or icon, never color-only.",
-      "Motion is exponential ease-out (`cubic-bezier(0.16, 1, 0.3, 1)`), 150–500ms, GPU-only, and globally neutralized under `prefers-reduced-motion`.",
-      "Tabular-numeric monospace for every metric, token count, cost, and timestamp.",
-      "Four structural grammars, chosen by task: the flush management console, the configuration form in a centered reading column, stacked hairline panels for personal settings, and the containerless vestibule (auth).",
-      "The 11px tracked uppercase label is a **label rail** — an in-panel micro-heading — never a page-section kicker."
+      "Dark-first night-chart indigo-slate (`hsl(222 41% 10%)`) with crisp chart-ivory light mode (`hsl(220 20% 97.5%)`).",
+      "Committed action/route accents: Aviation Cobalt (`--primary`) strictly for interactive CTAs and active states; Aviation Magenta (`--corridor-magenta`) strictly for fallback corridors and route handoffs.",
+      "Editorial type pairing: Space Grotesk display + Manrope body + IBM Plex Mono (`tabular-nums slashed-zero` for metrics and data).",
+      "Tactile surface hierarchy: translucent sticky console headers (`bg-background/85 backdrop-blur-md`), 1px top specular sheen (`inset 0 1px 0`) on elevated dark overlays/panels, and proportional inline row fills on usage breakdowns.",
+      "Two-tier Usage dashboard hierarchy: 4 hero KPIs (`28px` mono) above a compact 4-column secondary telemetry strip and horizontal route-corridor summary.",
+      "High-contrast AA error ink (`--status-error`: `#F28F88` dark / `#A92C23` light) across all inline validation messages and destructive alerts.",
+      "Quiet horizon-wash atmosphere on `body::before` and `.login-bg::before` — zero two-axis grid-line backgrounds."
     ],
     "rules": [
       {
         "name": "The Monochrome-First Rule",
-        "body": "Black, white, and the cool-neutral slate ramp carry 90%+ of any screen. The action/status tints are permitted only on badges, icon containers, metric values, and hover glows — never as section backgrounds, never as button colors (except `destructive`), never as large fills. If a screen reads as \"colorful,\" it has failed this rule.",
+        "body": "Black, white, and the cool-neutral slate ramp carry most of any screen. Action/status tints stay on badges, icon containers, metric values, hover glows and chart series; never section backgrounds and never primary button fills. The Usage chart plus its model-filter dots is the one sanctioned concentration of categorical color, and magenta stays out of that scale.",
         "section": "colors"
       },
       {
@@ -969,8 +966,13 @@
       },
       {
         "name": "The No-Stripe Rule",
-        "body": "A colored >1px stripe never marks state anywhere in the system — active nav items are a filled `--sidebar-accent` step plus `font-medium`, and the only >1px rules are the neutral 2px console header bottom rules. Never use a colored `border-left/right` accent stripe on cards, list items, or alerts.",
+        "body": "A colored >1px stripe never marks state anywhere in the system — active nav items are a filled `--sidebar-accent` step plus `font-medium`, and the only >1px rules are the neutral 2px console header bottom rules. The Logs tab strip's 2px cobalt underline is the single functional exception, because it marks the active log view. Never use a colored `border-left/right` accent stripe on cards, list items, or alerts.",
         "section": "shapes"
+      },
+      {
+        "name": "The One-Selection Rule",
+        "body": "Cobalt owns interaction, so every control that reports \"this one is selected\" wears one recipe: `border-primary/45 bg-primary/15`, label in `text-foreground` (`SELECTED_CLASS` in `frontend/src/lib/controlMetric.ts`). Segmented controls, tabs, quick-filter chips, provider-strategy cards, current-page pagination, selected reasoning keys and batch-edit capability rows all read from it. A control inside an already-tonal track drops the border and keeps the tint (`SELECTED_QUIET_CLASS`). The tonal `bg-accent`/`bg-muted` step is for containers lifting off the page, never for reporting selection. The Logs tab strip's 2px cobalt underline is the one sanctioned exception, because a tab strip arrives already understood.",
+        "section": "components"
       }
     ],
     "dos": [
@@ -982,7 +984,7 @@
       "Do hit WCAG AA on both themes: tune `--muted-foreground` for readability, never lighten muted text \"for elegance,\" and bump dark-mode body line-height to 1.55–1.6.",
       "Do keep touch targets ≥44px (`min-h-11 min-w-11`) on nav, mobile controls, and every touch-first viewport through the shared control-slot floor — tablets must clear 44px, and a mouse-driven desktop must keep its density even when the machine also has a touchscreen.",
       "Do render JSON and code with the syntax palette on code surfaces only — subtle chroma that reads as structure, never a rainbow theme.",
-      "Do build every pre-console screen through `AuthShell` and leave it containerless: one centered `max-w-sm` column, a 48px `auth-mark` locked up with the product name, 44px glass fields, and exactly one white CTA — the passkey button when the account has one, the password submit otherwise.",
+      "Do build every pre-console screen through `AuthShell` and leave it containerless: one centered `max-w-sm` column, a 48px `auth-mark` locked up with the product name, 44px glass fields, and exactly one cobalt CTA — the passkey button when the account has one, the password submit otherwise.",
       "Do pick the structural grammar by task — flush console for management tables, full-width configuration headers with centered form columns for Settings and instance policy, stacked hairline panels in a centered column for personal settings, containerless for auth — and never mix two on one screen.",
       "Do use the label rail *inside* a panel to name the value beneath it, and let a page heading stand without one.",
       "Do type every clock through `TimeInput`, never a native `type=\"time\"`: the native field follows the browser locale and renders 12-hour AM/PM on an en-US machine, while the format the operator reads beside timestamps is 24-hour `HH:MM`. The field commits a normalized clock and reverts on blur rather than passing an unreadable time to the form."
@@ -991,13 +993,13 @@
       "Don't make it playful/consumer — no cute illustrations, mascots, gamification, or celebratory confetti. This is infrastructure. *(PRODUCT.md anti-reference.)*",
       "Don't ship boring/outdated admin panels — no dense gray-on-gray tables, no circa-2008 enterprise chrome, no cluttered \"everything on one screen\" dashboards. *(PRODUCT.md anti-reference.)*",
       "Don't use loud color accents — no saturated SaaS gradients, no neon, no rainbow status badges. Color is a subtle low-saturation tinting system for semantic differentiation, never decoration. *(PRODUCT.md anti-reference.)*",
-      "Don't ship the generic 2026 AI-tool aesthetic — no cream/sand warm-neutral body backgrounds, no gradient-text headlines, no identical icon+heading+text card grids, no big-number hero-metric template. This is monochrome editorial, not warm SaaS. *(PRODUCT.md anti-reference.)*",
+      "Don't ship the generic 2026 AI-tool aesthetic — no cream/sand warm-neutral body backgrounds, no gradient-text headlines, no identical icon+heading+text card grids. Usage's four KPI tier is a compact single telemetry band, not the generic oversized hero-metric marketing template. *(PRODUCT.md anti-reference.)*",
       "Don't pair a 1px border with a 16px+ blur drop shadow on the same element (the ghost-card pattern). Pick a tonal step or `shadow-xs`, never a wide decorative shadow. The auth mark and toasts are the only ambient-shadow exceptions.",
       "Don't over-round — cards and panels cap at `rounded-xl` (16px); save full-pill for tags and status chips; nav items use `rounded-md` (10px). No 24/28/32/40px card radii.",
       "Don't use `border-left`/`border-right` greater than 1px as a colored accent stripe on cards, list items, or alerts. State is a tonal step, never a stripe.",
-      "Don't use glassmorphism decoratively. `backdrop-blur` is limited to controls and transient overlays — `outline` buttons, inputs/input groups, floating tooltips, and full-screen media lightboxes — never a default card or page treatment. (`auth-mark` carries a gradient and a shadow, not a blur.)",
+      "Don't use glassmorphism decoratively. `backdrop-blur` has exactly three sanctioned homes: **sticky console bars** (`config-header-bar` / `config-toolbar` at `backdrop-blur-md`, and the mobile header), where the blur is what lets content scroll under a bar that still reads as the page surface; **controls and transient overlays** (`outline` buttons, inputs and input groups, floating tooltips); and **full-screen media lightboxes**. It is never a card treatment, never a decorative panel, and never a second stacked blur. (`auth-mark` carries a gradient and a shadow, not a blur.)",
       "Don't use `background-clip: text` with a gradient. Display emphasis comes from weight and size, in a single solid color.",
-      "Don't put a tiny uppercase tracked eyebrow above a page or a page section. The label rail belongs inside a panel, above the value it names; a kicker above a heading is the pattern this system does not use.",
+      "Don't put a tiny uppercase tracked eyebrow above a page or a page section. The label rail belongs inside a panel, above the *value* it names; a kicker above a heading is the pattern this system does not use. It is also not a form label: a label sitting directly above an input is a **Label** (`text-xs font-medium`), and setting eight of them as eyebrows turns a filter panel into eight micro-headings competing with the values beneath them.",
       "Don't set a metric or number in Manrope, or introduce a fourth type family. Space Grotesk + Manrope + IBM Plex Mono is the whole system.",
       "Don't introduce true-gray (`0 0%`) mid-surfaces or warm-neutral (`hue 30–100`) tokens. Surface, border, and mid-tone neutrals carry the 220° undertone; only extreme ink tokens may sit at `0 0%` where hue is imperceptible.",
       "Don't reuse the JSON/code syntax tokens outside code surfaces — no rainbow syntax themes, no syntax-colored badges or chart series.",
