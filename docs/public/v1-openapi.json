@@ -7785,6 +7785,10 @@
                 "type": "string"
               },
               {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
                 "type": "null"
               }
             ],
@@ -7804,12 +7808,19 @@
             "description": "ID of an uploaded file containing the image"
           },
           "detail": {
-            "type": "string",
-            "enum": [
-              "low",
-              "high",
-              "auto",
-              "original"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "high",
+                  "auto",
+                  "original"
+                ]
+              },
+              {
+                "type": "null"
+              }
             ],
             "title": "Detail",
             "description": "Image detail level",

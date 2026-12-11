@@ -120,8 +120,11 @@ def safe_float(value: Any, default: float = 0.0) -> float:
     return default if coerced is None else coerced
 
 
-# ``data:<media_type>;base64,<data>``
-_DATA_URI_PATTERN = re.compile(r"data:([^;]+);base64,(.+)")
+# ``data:<media_type>[;param=value]*;base64,<data>``
+_DATA_URI_PATTERN = re.compile(
+    r"data:([^;,]+)(?:;[^;,]*)*;base64,(.+)",
+    re.IGNORECASE | re.DOTALL,
+)
 
 
 def parse_data_uri(url: str) -> tuple[str | None, str] | None:
@@ -129,19 +132,54 @@ def parse_data_uri(url: str) -> tuple[str | None, str] | None:
 
     ``media_type`` is None when the URI carries none.
     """
-    if not url.startswith("data:"):
+    if url[:5].lower() != "data:":
         return None
 
-    media_type = None
-    if ";" in url:
-        media_type = url.split(";")[0].split(":")[1] if ":" in url else None
-
     match = _DATA_URI_PATTERN.prefixmatch(url)
-    if match:
-        extracted_media_type = match.group(1) if match.group(1) else media_type
-        return extracted_media_type, match.group(2)
+    if not match:
+        return None
 
-    return None
+    media_type = match.group(1).strip() or None
+    data = "".join(match.group(2).split())
+    if not data:
+        return None
+    return media_type, data
+
+
+#: Filename/URL-path suffixes that carry an image, mapped to their media type.
+_IMAGE_NAME_SUFFIXES: frozendict[str, str] = frozendict(
+    {
+        ".avif": "image/avif",
+        ".bmp": "image/bmp",
+        ".gif": "image/gif",
+        ".heic": "image/heic",
+        ".heif": "image/heif",
+        ".jpeg": "image/jpeg",
+        ".jpg": "image/jpeg",
+        ".png": "image/png",
+        ".tif": "image/tiff",
+        ".tiff": "image/tiff",
+        ".webp": "image/webp",
+    }
+)
+
+#: Longer values are payloads, not names: sniffing them wastes CPU and never matches.
+_MAX_NAME_SNIFF_LENGTH = 512
+
+
+def image_media_type_from_name(value: Any) -> str | None:
+    """Guess an image media type from a filename or URL (``a.PNG?x=1`` → ``image/png``).
+
+    Providers that carry an image through a generic ``file`` part declare no media
+    type, so the name is the only signal that the part is a picture at all.
+    """
+    if not isinstance(value, str) or not value or len(value) > _MAX_NAME_SNIFF_LENGTH:
+        return None
+    path = value.split("?", 1)[0].split("#", 1)[0]
+    dot = path.rfind(".")
+    if dot == -1:
+        return None
+    return _IMAGE_NAME_SUFFIXES.get(path[dot:].lower())
 
 
 _HTTP_URL_PREFIXES = ("http://", "https://")
@@ -167,7 +205,7 @@ def create_image_source_from_url(url: str, _detail: str | None = None) -> Any:
     """Build an ``ImageSource`` from a data URI or a plain HTTP URL."""
     from llm_proxy.models.types import ImageSource
 
-    if url.startswith("data:"):
+    if url[:5].lower() == "data:":
         parsed = parse_data_uri(url)
         if parsed:
             media_type, data = parsed

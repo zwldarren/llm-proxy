@@ -14,6 +14,7 @@ from llm_proxy.core.adapter import AdapterConfig, register_adapter
 from llm_proxy.core.errors import get_error_type_for_status
 from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.core.request_type import RequestType
+from llm_proxy.core.utils import as_http_url, parse_data_uri
 from llm_proxy.http.client import AsyncSession
 from llm_proxy.http.media import RequestDownloads
 from llm_proxy.models import (
@@ -45,6 +46,7 @@ from llm_proxy.providers.capabilities import (
 )
 from llm_proxy.providers.capabilities.image import normalize_image_stream_chunk
 from llm_proxy.providers.gemini.batch import GeminiBatchMixin
+from llm_proxy.providers.gemini.media import inline_gemini_contents_media
 from llm_proxy.serialization.gemini.model_family import normalize_family_overrides
 from llm_proxy.serialization.gemini.speech import (
     build_speech_config,
@@ -74,6 +76,64 @@ _API_VARIANT_EXTRA_KEY = "api_variant"
 #: beta under v1beta/interactions; the configured base URL carries the version
 #: segment, so only the resource path is appended here.
 _INTERACTIONS_PATH = "/interactions"
+
+#: Step keys that carry a typed Content item array (user turns and tool output).
+_INTERACTIONS_CONTENT_KEYS = ("content", "result")
+
+#: ``type`` values of a flat Content item array (image generation/edit input).
+_INTERACTIONS_CONTENT_ITEM_TYPES = frozenset({"text", "image", "audio", "video", "document"})
+
+
+def _is_flat_content_items(input_items: list[dict[str, Any]]) -> bool:
+    """Whether *input_items* is a flat Content item array rather than Steps."""
+    if not input_items:
+        return False
+    return all(
+        isinstance(item, dict)
+        and item.get("type") in _INTERACTIONS_CONTENT_ITEM_TYPES
+        and not any(isinstance(item.get(key), list) for key in _INTERACTIONS_CONTENT_KEYS)
+        for item in input_items
+    )
+
+
+def _interactions_item_lists(step: dict[str, Any]) -> list[list[dict[str, Any]]]:
+    """The Content item arrays of one Interactions step, present ones only."""
+    lists: list[list[dict[str, Any]]] = []
+    for key in _INTERACTIONS_CONTENT_KEYS:
+        items = step.get(key)
+        if isinstance(items, list):
+            lists.append([item for item in items if isinstance(item, dict)])
+    return lists
+
+
+def _inline_interactions_items(
+    items: list[Any], url_to_data: dict[str, str | None]
+) -> tuple[list[Any], bool]:
+    """Replace downloaded ``uri`` items with inline ``data``, dropping failures.
+
+    Returns the rewritten list and whether anything changed. A failed download
+    drops that one item and lets the request through (ADR-0046); the URL is never
+    forwarded to an upstream that cannot fetch it.
+    """
+    rewritten: list[Any] = []
+    changed = False
+    for item in items:
+        uri = item.get("uri") if isinstance(item, dict) else None
+        if not isinstance(uri, str) or uri not in url_to_data:
+            rewritten.append(item)
+            continue
+        changed = True
+        data_url = url_to_data[uri]
+        if data_url is None:
+            continue
+        parsed = parse_data_uri(data_url)
+        mime_type, data = parsed if parsed else (None, data_url)
+        # Keep item fields (annotations, …); only the URI is replaced.
+        new_item = {**item, "data": data, "mime_type": item.get("mime_type") or mime_type}
+        new_item.pop("uri", None)
+        rewritten.append(new_item)
+    return rewritten, changed
+
 
 # Gemini ImageConfig.aspectRatio supports a fixed set of ratios. OpenAI sizes
 # like 1792x1024 (7:4) are not in it, so we map to the nearest supported one.
@@ -315,129 +375,66 @@ class GeminiAdapter(
 
         Video URLs pass through as-is: Gemini fetches them server-side.
         """
-        download_tasks: list[tuple[int, int, str, str]] = []
-
-        for msg_idx, msg in enumerate(contents):
-            parts = msg.get("parts", [])
-            for part_idx, part in enumerate(parts):
-                file_data = part.get("file_data")
-                if isinstance(file_data, dict):
-                    file_uri = file_data.get("file_uri", "")
-                    mime_type = file_data.get("mime_type", "")
-                    if isinstance(file_uri, str) and file_uri.startswith(("http://", "https://")):
-                        # Gemini fetches video URLs server-side.
-                        if mime_type.startswith("video/"):
-                            continue
-                        download_tasks.append((msg_idx, part_idx, file_uri, mime_type))
-
-        if not download_tasks:
-            return contents
-
-        outcomes = await RequestDownloads().gather(client, [url for _, _, url, _ in download_tasks])
-        url_to_data: dict[str, str | None] = {
-            url: (outcome[0] if isinstance(outcome, tuple) else None)
-            for url, outcome in outcomes.items()
-        }
-
-        new_contents = []
-        for msg in contents:
-            new_parts = []
-            needs_copy = False
-            for part in msg.get("parts", []):
-                file_data = part.get("file_data")
-                if isinstance(file_data, dict):
-                    file_uri = file_data.get("file_uri", "")
-                    if isinstance(file_uri, str) and file_uri in url_to_data:
-                        data_url = url_to_data[file_uri]
-                        if data_url is None:
-                            # The download failed: drop this one part and let the
-                            # request through (ADR-0046). Forwarding the URL would hand
-                            # the upstream a reference the proxy already refused to fetch.
-                            needs_copy = True
-                            continue
-                        needs_copy = True
-                        mime_type, data = self._parse_data_url(data_url)
-                        new_parts.append({"inline_data": {"mime_type": mime_type, "data": data}})
-                        continue
-                new_parts.append(part)
-            if needs_copy:
-                new_msg = dict(msg, parts=new_parts)
-                new_contents.append(new_msg)
-            else:
-                new_contents.append(msg)
-
-        return new_contents
+        return await inline_gemini_contents_media(contents, client)
 
     async def _download_images_in_interactions_input(
         self, input_items: list[dict[str, Any]], client: AsyncSession
     ) -> list[dict[str, Any]]:
-        """Download HTTP(S) image/audio URLs in an Interactions input Step array.
+        """Download HTTP(S) image/audio URLs in an Interactions input array.
 
-        Steps carry ``content`` arrays of typed Content items; URL-sourced images and
-        audio arrive as ``{"type": …, "uri": …}`` items and get replaced with inline
-        ``data`` items here. Video and document URIs pass through (server-side fetch).
+        Chat steps carry typed Content item arrays in ``content`` (user turns) and
+        ``result`` (tool output); image generation and editing send a flat Content
+        item array instead. Both shapes place URL media in ``{"type": ..., "uri": ...}``
+        items, replaced here with inline ``data``. Video and document URIs pass
+        through (server-side fetch).
         """
-        download_tasks: list[tuple[int, int, str, str]] = []
+        flat = _is_flat_content_items(input_items)
+        download_tasks: list[str] = []
 
-        for step_idx, step in enumerate(input_items):
-            content = step.get("content", [])
-            if not isinstance(content, list):
-                continue
-            for item_idx, item in enumerate(content):
-                if not isinstance(item, dict):
+        if flat:
+            for item in input_items:
+                if item.get("type") not in ("image", "audio"):
                     continue
-                item_type = item.get("type")
-                if item_type not in ("image", "audio"):
-                    continue
-                uri = item.get("uri")
-                if isinstance(uri, str) and uri.startswith(("http://", "https://")):
-                    download_tasks.append((step_idx, item_idx, uri, item.get("mime_type", "")))
+                uri = as_http_url(item.get("uri"))
+                if uri is not None:
+                    download_tasks.append(uri)
+        else:
+            for step in input_items:
+                for items in _interactions_item_lists(step):
+                    for item in items:
+                        if item.get("type") not in ("image", "audio"):
+                            continue
+                        uri = as_http_url(item.get("uri"))
+                        if uri is not None:
+                            download_tasks.append(uri)
 
         if not download_tasks:
             return input_items
 
-        outcomes = await RequestDownloads().gather(client, [url for _, _, url, _ in download_tasks])
+        outcomes = await RequestDownloads().gather(client, download_tasks)
         url_to_data: dict[str, str | None] = {
             url: (outcome[0] if isinstance(outcome, tuple) else None)
             for url, outcome in outcomes.items()
         }
 
+        if flat:
+            rewritten, changed = _inline_interactions_items(input_items, url_to_data)
+            return rewritten if changed else input_items
+
         new_input = []
         for step in input_items:
-            content = step.get("content", [])
-            if not isinstance(content, list):
+            step_keys = [
+                key for key in _INTERACTIONS_CONTENT_KEYS if isinstance(step.get(key), list)
+            ]
+            if not step_keys:
                 new_input.append(step)
                 continue
-            new_content = []
-            needs_copy = False
-            for item in content:
-                if not isinstance(item, dict):
-                    new_content.append(item)
-                    continue
-                uri = item.get("uri")
-                if isinstance(uri, str) and uri in url_to_data:
-                    data_url = url_to_data[uri]
-                    if data_url is None:
-                        # The download failed: drop this one item and let the
-                        # request through (ADR-0046), never forward the URL.
-                        needs_copy = True
-                        continue
-                    needs_copy = True
-                    mime_type, data = self._parse_data_url(data_url)
-                    # Keep item fields (annotations, …); only the URI is replaced.
-                    new_item = {
-                        **item,
-                        "data": data,
-                        "mime_type": item.get("mime_type") or mime_type,
-                    }
-                    new_item.pop("uri", None)
-                    new_content.append(new_item)
-                    continue
-                new_content.append(item)
-            if needs_copy:
-                new_input.append(dict(step, content=new_content))
-            else:
-                new_input.append(step)
+            updates: dict[str, Any] = {}
+            for key in step_keys:
+                items, changed = _inline_interactions_items(step[key], url_to_data)
+                if changed:
+                    updates[key] = items
+            new_input.append({**step, **updates} if updates else step)
 
         return new_input
 
@@ -446,7 +443,7 @@ class GeminiAdapter(
 
         Dispatches on the active dialect: legacy walks
         ``contents[].parts[].file_data``, Interactions walks the Step-array ``input``
-        content items.
+        content and tool-result item arrays.
         """
         if self._is_interactions_variant():
             body["input"] = await self._download_images_in_interactions_input(

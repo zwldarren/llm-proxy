@@ -1401,8 +1401,12 @@ def test_build_provider_request_tool_result_keeps_inline_image(serializer):
     assert func_resp["response"]["content"] == "screenshot\n[Image: image/png]"
 
 
-def test_build_provider_request_tool_result_url_image_degrades(serializer):
-    """URL-sourced tool-result media cannot be inlined here; keep a placeholder."""
+def test_build_provider_request_tool_result_url_image_becomes_file_reference(serializer):
+    """A URL-sourced tool-result image becomes a ``file_data`` reference.
+
+    ``FunctionResponsePart.file_data`` exists for exactly this, and the adapter
+    downloads an HTTP(S) URI there before the request is sent.
+    """
     request = InternalRequest(
         model="gemini-3-pro",
         conversation=ConversationContext(
@@ -1435,5 +1439,7 @@ def test_build_provider_request_tool_result_url_image_degrades(serializer):
     body = serializer.build_provider_request(request)
 
     func_resp = body["contents"][1]["parts"][0]["functionResponse"]
-    assert "parts" not in func_resp
+    assert func_resp["parts"] == [
+        {"file_data": {"mime_type": "image/png", "file_uri": "https://x/cat.png"}}
+    ]
     assert func_resp["response"]["content"] == "screenshot\n[Image: image]"

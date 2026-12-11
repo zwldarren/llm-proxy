@@ -96,6 +96,19 @@ class TestParseFileBlock:
         assert files[0].file_id == "file_xyz"
         assert files[0].filename is None
 
+    def test_file_with_file_url(self, serializer):
+        content = [
+            {
+                "type": "file",
+                "file": {"file_url": "https://example.com/a.png", "filename": "a.png"},
+            },
+        ]
+        blocks = serializer.parse_content_blocks(content)
+        files = [b for b in blocks if isinstance(b, FileBlock)]
+        assert len(files) == 1
+        assert files[0].file_url == "https://example.com/a.png"
+        assert files[0].file_data is None
+
 
 class TestParseInputAudio:
     def test_input_audio_wav(self, serializer):

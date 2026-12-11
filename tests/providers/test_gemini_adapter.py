@@ -1350,3 +1350,73 @@ class TestModelFamilyOverrides:
             ),
             params=GenerationParams(temperature=0.2, thinking=ThinkingConfig(type="disabled")),
         )
+
+
+class TestGeminiToolResultImageInlining:
+    """A URL image inside a tool result reaches Gemini as bytes.
+
+    ``inline_gemini_contents_media`` used to walk only a turn's own parts, so a
+    picture in ``functionResponse.parts`` was forwarded as an unfetchable URL.
+    """
+
+    async def test_tool_result_url_image_is_inlined_into_function_response_parts(self):
+        from llm_proxy.models.content_blocks import ToolResultBlock
+
+        adapter = GeminiAdapter(api_key="test-key")
+        request = InternalRequest(
+            model="gemini-3-pro",
+            conversation=ConversationContext(
+                messages=[
+                    Message(role="user", content=[TextBlock(text="take a screenshot")]),
+                    Message(
+                        role="assistant",
+                        content=[ToolUseBlock(id="c1", name="shot", input={})],
+                    ),
+                    Message(
+                        role="tool",
+                        content=[
+                            ToolResultBlock(
+                                tool_use_id="c1",
+                                content=[
+                                    TextBlock(text="taken"),
+                                    ImageBlock(
+                                        source=ImageSource(
+                                            type="url", data="https://x/shot.png", media_type=None
+                                        )
+                                    ),
+                                ],
+                            )
+                        ],
+                    ),
+                ]
+            ),
+        )
+
+        mock_client = AsyncMock()
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "candidates": [{"content": {"parts": [{"text": "ok"}]}}],
+            "usageMetadata": {
+                "promptTokenCount": 1,
+                "candidatesTokenCount": 1,
+                "totalTokenCount": 2,
+            },
+        }
+        mock_response.raise_for_status = MagicMock()
+        mock_client.post = AsyncMock(return_value=mock_response)
+
+        with (
+            patch(
+                "llm_proxy.http.media.RequestDownloads.gather",
+                return_value={"https://x/shot.png": ("data:image/png;base64,SHOT", "image/png")},
+            ),
+            patch.object(adapter, "_get_client", return_value=mock_client),
+        ):
+            await adapter.chat_completion(request)
+
+        contents = mock_client.post.call_args.kwargs["json"]["contents"]
+        func_response = contents[2]["parts"][0]["functionResponse"]
+        assert func_response["parts"] == [
+            {"inline_data": {"mime_type": "image/png", "data": "SHOT"}}
+        ]

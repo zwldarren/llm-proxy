@@ -5,6 +5,7 @@ from typing import Any
 import orjson
 
 from llm_proxy.core.exceptions import ValidationError
+from llm_proxy.core.utils import as_http_url, parse_data_uri
 from llm_proxy.models import (
     AudioBlock,
     ContentBlock,
@@ -24,6 +25,7 @@ from llm_proxy.serialization._shared_degradation import (
     degrade_block_to_text,
     should_degrade_block,
 )
+from llm_proxy.serialization.content_parsers import file_block_image_media_type
 from llm_proxy.serialization.context import BuildContext
 from llm_proxy.serialization.gemini.model_family import supports_thought_signatures
 from llm_proxy.serialization.gemini.request_builder import GeminiRequestBuilderMixin
@@ -93,19 +95,27 @@ class GeminiConversationMixin:
 
     @staticmethod
     def _tool_result_media_part(block: Any) -> dict[str, Any] | None:
-        """Build a Gemini ``FunctionResponsePart`` for inline (base64) media.
+        """Build a Gemini ``FunctionResponsePart`` for one media block.
 
-        ``FunctionResponse.parts`` has no ``file_uri`` variant, so URL-sourced
-        media is left to the caller's text degradation rather than fetched here.
+        Base64 sources become ``inline_data``; HTTP(S) URLs become a ``file_data``
+        reference that the adapter downloads and inlines before sending (Gemini only
+        fetches Files API URIs and video server-side).
         """
         if isinstance(block, FileBlock):
-            if not block.file_data:
+            if block.file_data:
+                decoded = GeminiConversationMixin._decode_data_uri(block.file_data)
+                if decoded is not None:
+                    mime_type, data = decoded
+                    return {"inline_data": {"mime_type": mime_type, "data": data}}
+            file_url = as_http_url(block.file_url) or as_http_url(block.file_data)
+            file_uri = file_url or block.file_id
+            if not file_uri:
                 return None
-            decoded = GeminiConversationMixin._decode_data_uri(block.file_data)
-            if decoded is None:
-                return None
-            mime_type, data = decoded
-            return {"inline_data": {"mime_type": mime_type, "data": data}}
+            reference: dict[str, Any] = {"file_uri": file_uri}
+            sniffed = file_block_image_media_type(block)
+            if sniffed:
+                reference["mime_type"] = sniffed
+            return {"file_data": reference}
 
         defaults = {
             ImageBlock: "image/png",
@@ -119,14 +129,14 @@ class GeminiConversationMixin:
         if default_mime is None:
             return None
         source = block.source
-        if source.type != "base64" or not source.data:
+        if not source.data:
             return None
-        return {
-            "inline_data": {
-                "mime_type": source.media_type or default_mime,
-                "data": source.data,
-            }
-        }
+        mime = source.media_type or default_mime
+        if source.type == "base64":
+            return {"inline_data": {"mime_type": mime, "data": source.data}}
+        if source.type in ("file_id", "url"):
+            return {"file_data": {"mime_type": mime, "file_uri": source.data}}
+        return None
 
     def _convert_conversation_to_gemini(
         self, conversation: ConversationContext, context: BuildContext | None = None
@@ -465,15 +475,21 @@ class GeminiConversationMixin:
     @staticmethod
     def _decode_data_uri(data_uri: str) -> tuple[str, str] | None:
         """Decode a data: URI into ``(mime_type, base64_data)``, or ``None`` when
-        it carries no base64 data. Missing padding is validated transparently;
-        the returned *b64* is the original value from the URI.
+        it is not a base64 data URI.
+
+        Header parameters are dropped (``image/png`` from ``image/png;charset=utf-8``):
+        the API rejects a media type that carries them. Missing padding is validated
+        transparently; the returned *b64* is the payload without whitespace.
         """
-        if not data_uri.startswith("data:"):
+        if data_uri[:5].lower() != "data:":
             return None
-        rest = data_uri[5:]
-        if ";base64," not in rest:
+        header_end = data_uri.find(",")
+        if header_end == -1 or ";base64" not in data_uri[:header_end].lower():
             return None
-        mime_type, b64 = rest.split(";base64,", 1)
+        parsed = parse_data_uri(data_uri)
+        if parsed is None:
+            raise ValidationError("Malformed data URI: missing media type or base64 payload")
+        mime_type, b64 = parsed
         if not mime_type or not b64:
             raise ValidationError("Malformed data URI: missing media type or base64 payload")
         # Pad for validation only; the unpadded value is what gets returned.

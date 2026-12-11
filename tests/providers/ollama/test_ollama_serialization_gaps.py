@@ -226,3 +226,126 @@ class TestOllamaCustomToolGrammar:
         )
         tools = self._build_tools([tool])
         assert tools[0]["function"]["description"] == "Run a shell command"
+
+
+class TestOllamaMultimodalToolAndFileImages:
+    def test_tool_result_images_flushed_as_user_message_after_tools(self):
+        from llm_proxy.models import FileBlock, ToolResultBlock, ToolUseBlock
+        from llm_proxy.models.types import ImageSource
+
+        serializer = OllamaProviderSerializer()
+        conv = ConversationContext(
+            messages=[
+                Message(
+                    role="assistant",
+                    content=[
+                        ToolUseBlock(id="c1", name="shot", input={}),
+                        ToolUseBlock(id="c2", name="ping", input={}),
+                    ],
+                ),
+                Message(
+                    role="tool",
+                    content=[
+                        ToolResultBlock(
+                            tool_use_id="c1",
+                            content=[
+                                TextBlock(text="captured"),
+                                ImageBlock(
+                                    source=ImageSource(
+                                        type="base64", data="AAAA", media_type="image/png"
+                                    )
+                                ),
+                            ],
+                        )
+                    ],
+                ),
+                Message(role="tool", content=[ToolResultBlock(tool_use_id="c2", content="pong")]),
+            ]
+        )
+        messages = serializer._convert_conversation_to_ollama(conv)
+        assert [m["role"] for m in messages] == ["assistant", "tool", "tool", "user"]
+        assert messages[3]["images"] == ["AAAA"]
+
+        # Image-carrying FileBlock in user message also reaches images.
+        file_conv = ConversationContext(
+            messages=[
+                Message(
+                    role="user",
+                    content=[
+                        TextBlock(text="look"),
+                        FileBlock(file_data="data:image/png;base64,BBBB", filename="a.png"),
+                    ],
+                )
+            ]
+        )
+        user_msgs = serializer._convert_conversation_to_ollama(file_conv)
+        assert user_msgs == [{"role": "user", "content": "look", "images": ["BBBB"]}]
+
+    def test_file_id_image_degrades_instead_of_dropping(self):
+        from llm_proxy.models.types import ImageSource
+
+        serializer = OllamaProviderSerializer()
+        conv = ConversationContext(
+            messages=[
+                Message(
+                    role="user",
+                    content=[
+                        TextBlock(text="look"),
+                        ImageBlock(
+                            source=ImageSource(
+                                type="file_id", data="file_123", media_type="image/png"
+                            )
+                        ),
+                    ],
+                )
+            ]
+        )
+        msgs = serializer._convert_conversation_to_ollama(conv)
+        assert len(msgs) == 1
+        assert "Image" in msgs[0]["content"]
+
+    async def test_download_images_inside_tool_result(self, mock_response_cls, make_mock_client):
+        from unittest.mock import patch
+
+        from llm_proxy.models import InternalRequest, ToolResultBlock
+        from llm_proxy.models.types import ImageSource
+        from llm_proxy.providers.ollama.adapter import OllamaAdapter
+
+        adapter = OllamaAdapter(provider_name="ollama")
+        request = InternalRequest(
+            model="llava",
+            conversation=ConversationContext(
+                messages=[
+                    Message(
+                        role="tool",
+                        content=[
+                            ToolResultBlock(
+                                tool_use_id="c1",
+                                content=[
+                                    ImageBlock(
+                                        source=ImageSource(
+                                            type="url",
+                                            data="https://example.com/a.png",
+                                            media_type=None,
+                                        )
+                                    )
+                                ],
+                            )
+                        ],
+                    )
+                ]
+            ),
+        )
+        client = make_mock_client(mock_response_cls(json_data={}))
+        with patch(
+            "llm_proxy.http.media.RequestDownloads.gather",
+            return_value={"https://example.com/a.png": ("data:image/png;base64,CCCC", "image/png")},
+        ):
+            await adapter._download_images_in_conversation(request, client)
+        tr = request.conversation.messages[0].content[0]
+        assert isinstance(tr, ToolResultBlock)
+        assert isinstance(tr.content, list)
+        img = tr.content[0]
+        assert isinstance(img, ImageBlock)
+        assert img.source.type == "base64"
+        assert img.source.data == "CCCC"

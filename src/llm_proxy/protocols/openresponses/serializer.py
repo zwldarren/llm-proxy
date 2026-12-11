@@ -14,7 +14,11 @@ import orjson
 
 from llm_proxy.core.reasoning_cache import try_cache_reasoning_from_responses_output
 from llm_proxy.core.thinking import normalize_thinking
-from llm_proxy.core.utils import create_image_source_from_url, generate_response_id
+from llm_proxy.core.utils import (
+    create_image_source_from_url,
+    generate_response_id,
+    parse_data_uri,
+)
 from llm_proxy.models import (
     ContentBlock,
     ConversationContext,
@@ -30,6 +34,7 @@ from llm_proxy.models import (
 )
 from llm_proxy.models.content_blocks import (
     TOOL_CALL_BLOCK_TYPES,
+    AudioBlock,
     CustomToolUseBlock,
     DocumentBlock,
     FileBlock,
@@ -40,6 +45,7 @@ from llm_proxy.models.content_blocks import (
     ThinkingBlock,
     ToolResultBlock,
     ToolUseBlock,
+    VideoBlock,
 )
 from llm_proxy.models.content_blocks.anthropic_builtin import (
     BashCodeExecutionToolResultBlock,
@@ -56,10 +62,10 @@ from llm_proxy.protocols.openresponses.schemas import ResponsesRequest
 from llm_proxy.protocols.openresponses.usage_payload import build_usage_payload
 from llm_proxy.protocols.registry import register_protocol_serializer
 from llm_proxy.protocols.serializer_base import ProtocolSerializer
-from llm_proxy.routing.message_extract import function_call_output_to_text
 from llm_proxy.serialization.content_parsers import (
     REDACTED_THINKING_TEXT,
     attach_prompt_cache_breakpoint,
+    collapse_text_blocks,
     extract_image_reference,
     extract_prompt_cache_breakpoint,
     unparseable_image_placeholder,
@@ -110,6 +116,95 @@ _MEDIA_TYPE_TO_AUDIO_FORMAT: frozendict[str, str] = frozendict(
 )
 
 
+def _convert_input_part(part_dict: dict[str, Any]) -> ContentBlock | None:
+    """Convert one OpenResponses input content part dict to a ContentBlock."""
+    part_type = part_dict.get("type")
+    cache_breakpoint = extract_prompt_cache_breakpoint(part_dict)
+    if part_type in ("input_text", "output_text"):
+        return TextBlock(text=part_dict.get("text", ""), prompt_cache_breakpoint=cache_breakpoint)
+    if part_type == "reasoning_text":
+        # Reasoning round-tripped from a prior item stays a ThinkingBlock so it serializes
+        # back to reasoning_content.
+        return ThinkingBlock(thinking=part_dict.get("text", ""))
+    if part_type == "refusal":
+        from llm_proxy.models import RefusalBlock
+
+        return RefusalBlock(refusal=part_dict.get("refusal", ""))
+    if part_type == "input_image":
+        from llm_proxy.models.content_blocks import ImageBlock
+        from llm_proxy.models.types import ImageSource
+
+        image_url, detail = extract_image_reference(part_dict)
+        file_id = part_dict.get("file_id") or ""
+        if not image_url and file_id:
+            # ``file_id`` instead of ``image_url``: keep a file_id source so the rebuild for a
+            # Responses upstream re-emits it faithfully.
+            return ImageBlock(
+                source=ImageSource(type="file_id", data=file_id, media_type=None),
+                detail=detail,
+                prompt_cache_breakpoint=cache_breakpoint,
+            )
+        if not image_url:
+            return unparseable_image_placeholder("input_image")
+        source = create_image_source_from_url(image_url)
+        if source is None:
+            return unparseable_image_placeholder("input_image")
+        return ImageBlock(source=source, detail=detail, prompt_cache_breakpoint=cache_breakpoint)
+    if part_type == "input_file":
+        from llm_proxy.models.content_blocks import FileBlock
+
+        return FileBlock(
+            file_data=part_dict.get("file_data"),
+            file_id=part_dict.get("file_id"),
+            file_url=part_dict.get("file_url"),
+            filename=part_dict.get("filename"),
+            detail=part_dict.get("detail"),
+            prompt_cache_breakpoint=cache_breakpoint,
+        )
+    if part_type == "input_video":
+        from llm_proxy.models.types import VideoSource
+
+        video_url = part_dict.get("video_url", "")
+        if not isinstance(video_url, str) or not video_url:
+            return None
+        if video_url[:5].lower() == "data:":
+            parsed = parse_data_uri(video_url)
+            if parsed is None:
+                return TextBlock(text=video_url)
+            media_type, data = parsed
+            return VideoBlock(source=VideoSource(type="base64", data=data, media_type=media_type))
+        return VideoBlock(source=VideoSource(type="url", data=video_url, media_type=None))
+    if part_type == "input_audio":
+        from llm_proxy.models.types import AudioSource
+
+        audio_data = part_dict.get("audio_data", "")
+        audio_url = part_dict.get("audio_url", "")
+        audio_format = part_dict.get("format", "wav")
+        media_type = _AUDIO_FORMAT_TO_MEDIA_TYPE.get(audio_format, f"audio/{audio_format}")
+
+        if audio_data:
+            return AudioBlock(
+                source=AudioSource(type="base64", data=audio_data, media_type=media_type),
+                prompt_cache_breakpoint=cache_breakpoint,
+            )
+        if audio_url.startswith("data:"):
+            data_uri = parse_data_uri(audio_url)
+            data_mime_type, data = data_uri if data_uri else (None, audio_url)
+            return AudioBlock(
+                source=AudioSource(
+                    type="base64",
+                    data=data,
+                    media_type=data_mime_type or media_type,
+                ),
+                prompt_cache_breakpoint=cache_breakpoint,
+            )
+        return AudioBlock(
+            source=AudioSource(type="url", data=audio_url, media_type=media_type),
+            prompt_cache_breakpoint=cache_breakpoint,
+        )
+    return None
+
+
 def _convert_input_content(content: Any) -> list[ContentBlock]:
     if content is None:
         return [TextBlock(text="")]
@@ -127,110 +222,45 @@ def _convert_input_content(content: Any) -> list[ContentBlock]:
         else:
             continue
 
-        part_type = part_dict.get("type")
-        cache_breakpoint = extract_prompt_cache_breakpoint(part_dict)
-        if part_type == "input_text":
-            result.append(
-                TextBlock(text=part_dict.get("text", ""), prompt_cache_breakpoint=cache_breakpoint)
-            )
-        elif part_type == "output_text":
-            # Assistant content round-tripped from a prior response: keep the text, since an
-            # empty TextBlock yields an assistant message with no content or tool_calls, which
-            # providers reject.
-            result.append(
-                TextBlock(text=part_dict.get("text", ""), prompt_cache_breakpoint=cache_breakpoint)
-            )
-        elif part_type == "reasoning_text":
-            # Reasoning round-tripped from a prior item stays a ThinkingBlock so it serializes
-            # back to reasoning_content.
-            result.append(ThinkingBlock(thinking=part_dict.get("text", "")))
-        elif part_type == "refusal":
-            from llm_proxy.models import RefusalBlock
-
-            result.append(RefusalBlock(refusal=part_dict.get("refusal", "")))
-        elif part_type == "input_image":
-            from llm_proxy.models.content_blocks import ImageBlock
-            from llm_proxy.models.types import ImageSource
-
-            image_url, detail = extract_image_reference(part_dict)
-            file_id = part_dict.get("file_id") or ""
-            if not image_url and file_id:
-                # ``file_id`` instead of ``image_url``: keep a file_id source so the rebuild for a
-                # Responses upstream re-emits it faithfully.
-                result.append(
-                    ImageBlock(
-                        source=ImageSource(type="file_id", data=file_id, media_type=None),
-                        detail=detail,
-                        prompt_cache_breakpoint=cache_breakpoint,
-                    )
-                )
-            elif not image_url:
-                # Neither a reference nor a file id: keep a placeholder.
-                result.append(unparseable_image_placeholder("input_image"))
-            else:
-                source = create_image_source_from_url(image_url)
-                if source is None:
-                    # A malformed data URI cannot become a source: keep a placeholder.
-                    result.append(unparseable_image_placeholder("input_image"))
-                else:
-                    result.append(
-                        ImageBlock(
-                            source=source, detail=detail, prompt_cache_breakpoint=cache_breakpoint
-                        )
-                    )
-        elif part_type == "input_file":
-            from llm_proxy.models.content_blocks import FileBlock
-
-            result.append(
-                FileBlock(
-                    file_data=part_dict.get("file_data"),
-                    file_id=part_dict.get("file_id"),
-                    file_url=part_dict.get("file_url"),
-                    filename=part_dict.get("filename"),
-                    detail=part_dict.get("detail"),
-                    prompt_cache_breakpoint=cache_breakpoint,
-                )
-            )
-        elif part_type == "input_video":
-            result.append(TextBlock(text=part_dict.get("video_url", "")))
-        elif part_type == "input_audio":
-            from llm_proxy.models.content_blocks import AudioBlock
-            from llm_proxy.models.types import AudioSource
-
-            audio_data = part_dict.get("audio_data", "")
-            audio_url = part_dict.get("audio_url", "")
-            audio_format = part_dict.get("format", "wav")
-            media_type = _AUDIO_FORMAT_TO_MEDIA_TYPE.get(audio_format, f"audio/{audio_format}")
-
-            if audio_data:
-                result.append(
-                    AudioBlock(
-                        source=AudioSource(type="base64", data=audio_data, media_type=media_type),
-                        prompt_cache_breakpoint=cache_breakpoint,
-                    )
-                )
-            elif audio_url.startswith("data:"):
-                data_part = audio_url.split(";base64,", 1)
-                mime_type = data_part[0].replace("data:", "") if len(data_part) == 2 else None
-                data = data_part[1] if len(data_part) == 2 else audio_url
-                result.append(
-                    AudioBlock(
-                        source=AudioSource(
-                            type="base64",
-                            data=data,
-                            media_type=mime_type or media_type,
-                        ),
-                        prompt_cache_breakpoint=cache_breakpoint,
-                    )
-                )
-            else:
-                result.append(
-                    AudioBlock(
-                        source=AudioSource(type="url", data=audio_url, media_type=media_type),
-                        prompt_cache_breakpoint=cache_breakpoint,
-                    )
-                )
+        block = _convert_input_part(part_dict)
+        if block is not None:
+            result.append(block)
     return result if result else [TextBlock(text="")]
+
+
+def _parse_tool_output_content(raw_output: Any) -> str | list[ContentBlock]:
+    """Parse ``function_call_output.output`` into a string or multimodal block list.
+
+    Text-only arrays collapse to a newline-joined string for downstream
+    compatibility; arrays carrying images, files, or cache breakpoints stay
+    structured so multimodal tool outputs survive across providers.
+    """
+    if isinstance(raw_output, str):
+        return raw_output
+    if not isinstance(raw_output, list):
+        return str(raw_output) if raw_output else ""
+
+    blocks: list[ContentBlock] = []
+    for part in raw_output:
+        if isinstance(part, str):
+            blocks.append(TextBlock(text=part))
+            continue
+        if hasattr(part, "model_dump"):
+            part_dict = part.model_dump()
+        elif isinstance(part, dict):
+            part_dict = part
+        else:
+            continue
+        if part_dict.get("type") == "encrypted_content":
+            continue
+        block = _convert_input_part(part_dict)
+        if block is not None:
+            blocks.append(block)
+
+    if not blocks:
+        return ""
+    collapsed = collapse_text_blocks(blocks)
+    return blocks if collapsed is None else collapsed
 
 
 def _tool_search_call_item(
@@ -258,6 +288,71 @@ def _tool_search_call_item(
     }
 
 
+def _content_block_to_input_part(block: ContentBlock) -> dict[str, Any] | None:
+    """Convert a content block into an OpenResponses input part."""
+    if isinstance(block, TextBlock):
+        text_part: dict[str, Any] = {"type": "input_text", "text": block.text}
+        attach_prompt_cache_breakpoint(text_part, block)
+        return text_part
+    if isinstance(block, ImageBlock):
+        source = block.source
+        if source.type == "base64":
+            media = source.media_type or "image/png"
+            image_part: dict[str, Any] = {
+                "type": "input_image",
+                "image_url": f"data:{media};base64,{source.data}",
+            }
+        elif source.type == "file_id":
+            image_part = {"type": "input_image", "file_id": source.data}
+        else:
+            image_part = {"type": "input_image", "image_url": source.data}
+        if block.detail is not None:
+            image_part["detail"] = block.detail
+        attach_prompt_cache_breakpoint(image_part, block)
+        return image_part
+    if isinstance(block, AudioBlock):
+        source = block.source
+        if source.type == "file_id":
+            # ``input_audio`` has no file_id field: keep the reference as text.
+            return {"type": "input_text", "text": f"[Audio: file_id={source.data}]"}
+        audio_part: dict[str, Any] = {
+            "type": "input_audio",
+            "format": _MEDIA_TYPE_TO_AUDIO_FORMAT.get((source.media_type or "").lower(), "wav"),
+        }
+        if source.type == "url":
+            audio_part["audio_url"] = source.data
+        else:
+            audio_part["audio_data"] = source.data
+        attach_prompt_cache_breakpoint(audio_part, block)
+        return audio_part
+    if isinstance(block, VideoBlock):
+        source = block.source
+        if source.type == "file_id":
+            # ``input_video`` has no file_id field: keep the reference as text.
+            return {"type": "input_text", "text": f"[Video: file_id={source.data}]"}
+        if source.type == "base64":
+            media = source.media_type or "video/mp4"
+            video_url = f"data:{media};base64,{source.data}"
+        else:
+            video_url = source.data
+        return {"type": "input_video", "video_url": video_url}
+    if isinstance(block, FileBlock):
+        file_part: dict[str, Any] = {"type": "input_file"}
+        for key, value in (
+            ("file_data", block.file_data),
+            ("file_url", block.file_url),
+            ("file_id", block.file_id),
+            ("filename", block.filename),
+            ("detail", block.detail),
+        ):
+            if value is not None:
+                file_part[key] = value
+        if len(file_part) > 1:
+            attach_prompt_cache_breakpoint(file_part, block)
+            return file_part
+    return None
+
+
 def conversation_to_input_items(
     conversation: ConversationContext,
     *,
@@ -272,7 +367,7 @@ def conversation_to_input_items(
     ``exclude_system_text`` skips the system message carrying the request ``instructions``,
     which the response's own field restores."""
     from llm_proxy.models import RefusalBlock
-    from llm_proxy.models.content_blocks import AudioBlock, ImageBlock, RedactedThinkingBlock
+    from llm_proxy.models.content_blocks import RedactedThinkingBlock
 
     items: list[dict[str, Any]] = []
 
@@ -400,9 +495,15 @@ def conversation_to_input_items(
             elif isinstance(block, ToolResultBlock):
                 output: Any = block.content
                 if isinstance(output, list):
-                    output = "\n".join(
-                        part.text for part in output if isinstance(part, TextBlock) and part.text
-                    )
+                    collapsed = collapse_text_blocks(output, drop_empty=True)
+                    if collapsed is not None:
+                        output = collapsed
+                    else:
+                        output = [
+                            part
+                            for part in (_content_block_to_input_part(p) for p in output)
+                            if part is not None
+                        ]
                 if output:
                     tool_output_items.append(
                         {
@@ -411,60 +512,8 @@ def conversation_to_input_items(
                             "output": output,
                         }
                     )
-            elif isinstance(block, TextBlock):
-                text_part: dict[str, Any] = {"type": "input_text", "text": block.text}
-                attach_prompt_cache_breakpoint(text_part, block)
-                content_parts.append(text_part)
-            elif isinstance(block, ImageBlock):
-                source = block.source
-                image_part: dict[str, Any]
-                if source.type == "base64":
-                    media = source.media_type or "image/png"
-                    image_part = {
-                        "type": "input_image",
-                        "image_url": f"data:{media};base64,{source.data}",
-                    }
-                elif source.type == "file_id":
-                    image_part = {"type": "input_image", "file_id": source.data}
-                else:
-                    image_part = {"type": "input_image", "image_url": source.data}
-                if block.detail is not None:
-                    image_part["detail"] = block.detail
-                attach_prompt_cache_breakpoint(image_part, block)
-                content_parts.append(image_part)
-            elif isinstance(block, FileBlock):
-                file_part: dict[str, Any] = {"type": "input_file"}
-                for key, value in (
-                    ("file_data", block.file_data),
-                    ("file_url", block.file_url),
-                    ("file_id", block.file_id),
-                    ("filename", block.filename),
-                    ("detail", block.detail),
-                ):
-                    if value is not None:
-                        file_part[key] = value
-                if len(file_part) > 1:
-                    attach_prompt_cache_breakpoint(file_part, block)
-                    content_parts.append(file_part)
-            elif isinstance(block, AudioBlock):
-                if block.source.type == "file_id":
-                    # ``input_audio`` has no file_id field: keep the reference as text.
-                    content_parts.append(
-                        {"type": "input_text", "text": f"[Audio: file_id={block.source.data}]"}
-                    )
-                else:
-                    audio_part: dict[str, Any] = {
-                        "type": "input_audio",
-                        "format": _MEDIA_TYPE_TO_AUDIO_FORMAT.get(
-                            (block.source.media_type or "").lower(), "wav"
-                        ),
-                    }
-                    if block.source.type == "url":
-                        audio_part["audio_url"] = block.source.data
-                    else:
-                        audio_part["audio_data"] = block.source.data
-                    attach_prompt_cache_breakpoint(audio_part, block)
-                    content_parts.append(audio_part)
+            elif (part := _content_block_to_input_part(block)) is not None:
+                content_parts.append(part)
             elif isinstance(block, DocumentBlock):
                 # No ``document`` content type on this wire: re-emit as ``input_file`` (or
                 # ``input_text`` for a text source) so a document survives storage.
@@ -615,6 +664,10 @@ def _tool_call_like_item_to_use_block(
     Covers custom_tool_call, local_shell_call and tool_search_call; ``function_call`` is
     handled inline by callers to keep ``thought_signature`` passthrough."""
     item_type = item_dict.get("type")
+    if item_type is None and "role" in item_dict and "content" in item_dict:
+        # EasyInputMessage omits ``type: "message"``; recover it when a nested
+        # validation miss caused ItemParam to fall back to raw dict.
+        item_type = "message"
     call_id = item_dict.get("call_id") or generate_item_id()
     if item_type == "custom_tool_call":
         # Keep the raw freeform input (e.g. Codex's exec JavaScript) instead of parsing JSON
@@ -651,10 +704,14 @@ def _tool_output_like_item_to_result_block(item_dict: dict[str, Any]) -> ToolRes
     Covers custom_tool_call_output, local_shell_call_output and tool_search_output;
     ``function_call_output`` is handled inline by callers."""
     item_type = item_dict.get("type")
+    if item_type is None and "role" in item_dict and "content" in item_dict:
+        # EasyInputMessage omits ``type: "message"``; recover it when a nested
+        # validation miss caused ItemParam to fall back to raw dict.
+        item_type = "message"
     if item_type in ("custom_tool_call_output", "local_shell_call_output"):
         return ToolResultBlock(
             tool_use_id=item_dict.get("call_id", ""),
-            content=function_call_output_to_text(item_dict.get("output", "")),
+            content=_parse_tool_output_content(item_dict.get("output", "")),
         )
     if item_type == "tool_search_output":
         # ``discovered_tools`` is the structured copy, so the materialize round-trip re-emits
@@ -860,7 +917,7 @@ def _process_function_call_output_item(
     item_dict: dict[str, Any],
     messages: list[Message],
 ) -> None:
-    output = function_call_output_to_text(item_dict.get("output", ""))
+    output = _parse_tool_output_content(item_dict.get("output", ""))
     messages.append(
         Message(
             role="tool",
@@ -1035,6 +1092,10 @@ def _dispatch_input_item(
     records unresolvable ``item_reference`` items as ``(message_index, ref_id)`` pairs for
     the pipeline to splice in later; ``discovered`` receives ``tool_search_output`` tools."""
     item_type = item_dict.get("type")
+    if item_type is None and "role" in item_dict and "content" in item_dict:
+        # EasyInputMessage omits ``type: "message"``; recover it when a nested
+        # validation miss caused ItemParam to fall back to raw dict.
+        item_type = "message"
 
     if item_type == "item_reference":
         # Resolve against an earlier item of this input. With ``unresolved_refs`` an unknown
@@ -1055,6 +1116,10 @@ def _dispatch_input_item(
             return
         item_dict = referenced
         item_type = item_dict.get("type")
+    if item_type is None and "role" in item_dict and "content" in item_dict:
+        # EasyInputMessage omits ``type: "message"``; recover it when a nested
+        # validation miss caused ItemParam to fall back to raw dict.
+        item_type = "message"
 
     if item_type == "message":
         _process_message_item(

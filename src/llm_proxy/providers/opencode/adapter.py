@@ -39,6 +39,7 @@ from llm_proxy.providers.capabilities import (
     DecisionsOverSystemOneMixin,
     SystemOneCapabilityMixin,
 )
+from llm_proxy.providers.gemini.media import inline_gemini_contents_media
 from llm_proxy.providers.openai_compatible._native import NativePassthroughChatBase
 from llm_proxy.providers.opencode import catalog
 from llm_proxy.providers.opencode.dialect import (
@@ -643,13 +644,20 @@ class OpenCodeGatewayAdapter(
         assert first_error is not None
         raise first_error
 
+    async def _prepare_dialect_body(self, body: dict[str, Any], dialect: Dialect) -> dict[str, Any]:
+        """Inline remote image/audio URLs before hitting Google generateContent."""
+        if dialect is Dialect.GOOGLE and isinstance(body.get("contents"), list):
+            client = await self._get_client()
+            body["contents"] = await inline_gemini_contents_media(body["contents"], client)
+        return body
+
     async def _post_dialect_attempt(
         self, request: InternalRequest, dialect: Dialect
     ) -> InternalResponse:
         """Build, post and parse one converted non-chat dialect attempt."""
         serializer = _DIALECT_SERIALIZERS[dialect]
         url = self._dialect_url(dialect, request.model, stream=False)
-        body = self._build_dialect_body(request)
+        body = await self._prepare_dialect_body(self._build_dialect_body(request), dialect)
         response = await self._post_json_response_with_retry(url, self._build_headers(), body)
         data = response.json()
         result = self._parse_response(
@@ -734,7 +742,7 @@ class OpenCodeGatewayAdapter(
         """One converted streaming attempt on a non-chat dialect."""
         serializer = _DIALECT_SERIALIZERS[dialect]
         url = self._dialect_url(dialect, request.model, stream=True)
-        body = self._stream_body(request)
+        body = await self._prepare_dialect_body(self._stream_body(request), dialect)
         converter = serializer.get_chunk_converter(
             model=request.model, request_id=request.request_id or ""
         )

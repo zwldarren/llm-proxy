@@ -224,6 +224,48 @@ class TestConvertInputContent:
         assert result[0].source.data == "https://x/a.png"
         assert result[0].detail == "high"
 
+    def test_input_image_with_wrapped_and_param_data_uri(self):
+        from llm_proxy.models.content_blocks import ImageBlock
+
+        for uri in (
+            "data:image/png;base64,iVBO\nRw0K",
+            "data:image/png;charset=utf-8;base64,iVBORw0K",
+            "DATA:image/png;base64,iVBORw0K",
+        ):
+            result = _convert_input_content([{"type": "input_image", "image_url": uri}])
+            assert len(result) == 1
+            assert isinstance(result[0], ImageBlock)
+            assert result[0].source.type == "base64"
+            assert result[0].source.media_type == "image/png"
+            assert result[0].source.data == "iVBORw0K"
+
+    def test_easy_input_without_type_and_detail_null_or_dict_image_url(self):
+        from llm_proxy.models.content_blocks import ImageBlock
+
+        for image_part in (
+            {"type": "input_image", "image_url": "data:image/png;base64,AAAA", "detail": None},
+            {"type": "input_image", "image_url": {"url": "data:image/png;base64,AAAA"}},
+        ):
+            parsed = _serializer.parse_request(
+                {
+                    "model": "gpt-4",
+                    "input": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "input_text", "text": "look"},
+                                image_part,
+                            ],
+                        }
+                    ],
+                }
+            )
+            assert len(parsed.conversation.messages) == 1
+            blocks = parsed.conversation.messages[0].content
+            assert isinstance(blocks[0], TextBlock) and blocks[0].text == "look"
+            assert isinstance(blocks[1], ImageBlock)
+            assert blocks[1].source.data == "AAAA"
+
     @pytest.mark.parametrize(
         "part",
         [
@@ -238,12 +280,28 @@ class TestConvertInputContent:
         assert isinstance(result[0], TextBlock)
         assert result[0].text == "[input_image: unparseable image source]"
 
-    def test_input_video_degraded_to_text(self):
+    def test_input_video_becomes_a_video_block(self):
+        from llm_proxy.models.content_blocks import VideoBlock
+
         result = _convert_input_content(
             [{"type": "input_video", "video_url": "https://example.com/video.mp4"}]
         )
         assert len(result) == 1
-        assert isinstance(result[0], TextBlock)
+        assert isinstance(result[0], VideoBlock)
+        assert result[0].source.type == "url"
+        assert result[0].source.data == "https://example.com/video.mp4"
+
+    def test_input_video_data_uri_becomes_inline_bytes(self):
+        from llm_proxy.models.content_blocks import VideoBlock
+
+        result = _convert_input_content(
+            [{"type": "input_video", "video_url": "data:video/mp4;base64,AAAA"}]
+        )
+        assert len(result) == 1
+        assert isinstance(result[0], VideoBlock)
+        assert result[0].source.type == "base64"
+        assert result[0].source.media_type == "video/mp4"
+        assert result[0].source.data == "AAAA"
 
     def test_input_file_with_file_id_through_full_request(self):
         request = ResponsesRequest(
@@ -690,13 +748,14 @@ class TestConvertOpenresponsesRequestToUnified:
         """Codex sends function_call_output.output as an array of content items
         (input_text / input_image / encrypted_content), not just a plain string.
 
-        This is the shape that triggered the 422 ``Input should be a valid
-        string`` rejection at the /v1/responses endpoint. The parser must accept
-        it and flatten input_text items into the tool result text.
+        Text-only items join with newlines; valid input_image items stay
+        structured as ImageBlock so multimodal tool outputs reach vision models,
+        while encrypted_content is skipped.
         """
-        from llm_proxy.models.content_blocks import ToolResultBlock
+        from llm_proxy.models.content_blocks import ImageBlock, ToolResultBlock
 
-        request = ResponsesRequest(
+        # Text-only + encrypted_content collapses to a plain string.
+        text_only = ResponsesRequest(
             model="gpt-4",
             input=[
                 {
@@ -705,20 +764,89 @@ class TestConvertOpenresponsesRequestToUnified:
                     "output": [
                         {"type": "input_text", "text": "ID  NAME  STATUS"},
                         {"type": "input_text", "text": "1   ci    failure"},
-                        {"type": "input_image", "image_url": "data:..."},
                         {"type": "encrypted_content", "encrypted_content": "blob"},
                     ],
                 }
             ],
         )
+        text_res = _serializer.parse_request(text_only.model_dump())
+        assert len(text_res.conversation.messages) == 1
+        text_block = text_res.conversation.messages[0].content[0]
+        assert isinstance(text_block, ToolResultBlock)
+        assert text_block.content == "ID  NAME  STATUS\n1   ci    failure"
+
+        # Valid input_image inside function_call_output is preserved as ImageBlock
+        # and survives conversation_to_input_items round-trip.
+        multimodal = ResponsesRequest(
+            model="gpt-4",
+            input=[
+                {
+                    "type": "function_call_output",
+                    "call_id": "call_img",
+                    "output": [
+                        {"type": "input_text", "text": "screenshot:"},
+                        {"type": "input_image", "image_url": "data:image/png;base64,AAAA"},
+                        {"type": "encrypted_content", "encrypted_content": "blob"},
+                    ],
+                }
+            ],
+        )
+        mm_res = _serializer.parse_request(multimodal.model_dump())
+        mm_block = mm_res.conversation.messages[0].content[0]
+        assert isinstance(mm_block, ToolResultBlock)
+        assert isinstance(mm_block.content, list)
+        assert isinstance(mm_block.content[0], TextBlock)
+        assert mm_block.content[0].text == "screenshot:"
+        assert isinstance(mm_block.content[1], ImageBlock)
+        assert mm_block.content[1].source.type == "base64"
+        assert mm_block.content[1].source.data == "AAAA"
+
+        from llm_proxy.protocols.openresponses.serializer import conversation_to_input_items
+
+        replayed = conversation_to_input_items(mm_res.conversation)
+        assert replayed == [
+            {
+                "type": "function_call_output",
+                "call_id": "call_img",
+                "output": [
+                    {"type": "input_text", "text": "screenshot:"},
+                    {
+                        "type": "input_image",
+                        "image_url": "data:image/png;base64,AAAA",
+                        "detail": "auto",
+                    },
+                ],
+            }
+        ]
+
+    def test_function_call_output_audio_survives_replay(self):
+        """Stored tool output must keep ``input_audio`` when rebuilt."""
+        from llm_proxy.models.content_blocks import ToolResultBlock
+        from llm_proxy.protocols.openresponses.serializer import conversation_to_input_items
+
+        request = ResponsesRequest(
+            model="gpt-4",
+            input=[
+                {
+                    "type": "function_call_output",
+                    "call_id": "call_audio",
+                    "output": [
+                        {"type": "input_text", "text": "clip"},
+                        {"type": "input_audio", "audio_data": "AAAA", "format": "wav"},
+                    ],
+                }
+            ],
+        )
         result = _serializer.parse_request(request.model_dump())
-        assert len(result.conversation.messages) == 1
-        msg = result.conversation.messages[0]
-        assert msg.role == "tool"
-        block = msg.content[0]
+        block = result.conversation.messages[0].content[0]
         assert isinstance(block, ToolResultBlock)
-        # input_text items are joined with newlines; image/encrypted are skipped.
-        assert block.content == "ID  NAME  STATUS\n1   ci    failure"
+        assert isinstance(block.content, list)
+
+        replayed = conversation_to_input_items(result.conversation)
+        assert replayed[0]["output"] == [
+            {"type": "input_text", "text": "clip"},
+            {"type": "input_audio", "format": "wav", "audio_data": "AAAA"},
+        ]
 
     def test_codex_turn2_payload_validates_and_parses(self):
         """Regression: a realistic Codex turn-2 /v1/responses payload (developer +

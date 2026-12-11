@@ -1,8 +1,9 @@
 """Bounded downloads of client-supplied media, one budget per request.
 
-Every path that turns a client-supplied URL into forwarded bytes goes through
-here: a chat message's ``image_url``, a document ``file_url``, a remote Gemini
-content part, a Decisions ``input_image``. Each needs the protections only a
+Every path that turns a client-supplied URL into forwarded bytes draws its
+budget here: a chat message's ``image_url``, a document ``file_url``, a Decisions
+``input_image``, a remote Gemini content part (in
+:mod:`llm_proxy.providers.gemini.media`). Each needs the protections only a
 shared object can give (a ceiling on concurrent fetches and on the media one
 request may retain) on top of the per-URL SSRF validation and size cap in
 :func:`~llm_proxy.http.client.download_image_as_base64`. A caller decides what a

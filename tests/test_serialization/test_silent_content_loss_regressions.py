@@ -327,11 +327,17 @@ class TestChatCompletionsToolResultMediaRegression:
         # A text placeholder is kept alongside for models that ignore ``parts``.
         assert func_resp["response"]["content"] == "screenshot\n[Image: image/png]"
 
-    def test_gemini_url_media_degrades_to_placeholder(self):
+    def test_gemini_url_media_becomes_a_file_reference(self):
+        """A URL image keeps its place; the adapter downloads it before sending.
+
+        ``FunctionResponsePart`` has a ``file_data`` variant, which
+        ``inline_gemini_contents_media`` rewrites to ``inline_data``.
+        """
         body = _chat_convert("openai", "gemini", self._raw("https://x/cat.png"))
         func_resp = body["contents"][1]["parts"][0]["functionResponse"]
-        assert "parts" not in func_resp
-        assert func_resp["response"]["content"] == "screenshot\n[Image: image]"
+        assert func_resp["parts"] == [
+            {"file_data": {"mime_type": "image/png", "file_uri": "https://x/cat.png"}}
+        ]
 
     def test_responses_function_call_output_is_an_array(self):
         body = _chat_convert("openai", "openai", self._raw("data:image/png;base64,AAAA"))
@@ -357,3 +363,271 @@ class TestChatCompletionsToolResultMediaRegression:
         body = _chat_convert("openai", "gemini", raw)
         func_resp = body["contents"][0]["parts"][0]["functionResponse"]
         assert func_resp["response"] == {"content": "plain result"}
+
+
+def _file_block_body(provider: str, block: dict, *, text: str = "filed") -> dict:
+    """Build *provider*'s chat body from an OpenResponses ``input_file`` part.
+
+    ``input_file`` is the canonical carrier for a file/image part; the target
+    endpoint stays Chat Completions so the ``messages`` wire is inspected.
+    """
+    internal = get_protocol_serializer("openresponses").parse_request(
+        {
+            "model": "m",
+            "input": [
+                {
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": text}, block],
+                }
+            ],
+        }
+    )
+    prov = get_provider_serializer(provider)
+    ctx = BuildContext.from_request(
+        internal,
+        provider_name=provider,
+        target_endpoint="chat_completions",
+        unknown_fields_policy="ignore",
+        unsupported_block_policy="drop",
+        supported_content_blocks=prov.supported_content_blocks,
+    )
+    return prov.build_provider_request(internal, ctx)
+
+
+class TestDataUriHeaderParameters:
+    """A data URI's header parameters must not leak into the forwarded media type.
+
+    ``data:image/png;charset=utf-8;base64,…`` is a legal URI; forwarding
+    ``image/png;charset=utf-8`` as the mime type makes the provider reject or
+    ignore the picture, and a case-variant ``DATA:`` used to drop it entirely.
+    """
+
+    def test_gemini_inlines_parameterised_and_wrapped_data_uris(self):
+        for uri in (
+            "data:image/png;charset=utf-8;base64,CCCC",
+            "DATA:image/png;base64,CCCC",
+            "data:image/png;base64,CC\nCC",
+        ):
+            body = _file_block_body(
+                "gemini",
+                {"type": "input_file", "file_data": uri, "filename": "a.png"},
+            )
+            parts = body["contents"][0]["parts"]
+            assert parts[1] == {"inline_data": {"mime_type": "image/png", "data": "CCCC"}}, uri
+
+
+class TestGeminiInteractionsImageFileBlock:
+    """An image carried in a ``file`` part is an ``image`` item, not a document."""
+
+    def test_data_uri_image_uses_the_image_content_type(self):
+        body = _file_block_body(
+            "gemini-interactions",
+            {"type": "input_file", "file_data": "data:image/png;base64,CCCC", "filename": "a.png"},
+        )
+        content = body["input"][0]["content"]
+        assert content[1] == {"type": "image", "mime_type": "image/png", "data": "CCCC"}
+
+    def test_data_uri_pdf_stays_a_document(self):
+        body = _file_block_body(
+            "gemini-interactions",
+            {
+                "type": "input_file",
+                "file_data": "data:application/pdf;base64,JVBERi0=",
+                "filename": "a.pdf",
+            },
+        )
+        content = body["input"][0]["content"]
+        assert content[1] == {
+            "type": "document",
+            "mime_type": "application/pdf",
+            "data": "JVBERi0=",
+        }
+
+    def test_url_image_by_filename_becomes_an_image_uri(self):
+        body = _file_block_body(
+            "gemini-interactions", {"type": "input_file", "file_url": "https://x/a.png"}
+        )
+        content = body["input"][0]["content"]
+        assert content[1] == {"type": "image", "uri": "https://x/a.png"}
+
+    def test_http_url_in_file_data_is_an_image_uri(self):
+        body = _file_block_body(
+            "gemini-interactions",
+            {"type": "input_file", "file_data": "https://x/a.png", "filename": "a.png"},
+        )
+        content = body["input"][0]["content"]
+        assert content[1] == {"type": "image", "uri": "https://x/a.png"}
+
+    def test_image_file_id_by_filename_is_an_image_uri(self):
+        body = _file_block_body(
+            "gemini-interactions",
+            {"type": "input_file", "file_id": "files/abc", "filename": "a.png"},
+        )
+        content = body["input"][0]["content"]
+        assert content[1] == {"type": "image", "uri": "files/abc"}
+
+
+class TestOrdinaryUrlWithBase64Suffix:
+    """A plain URL containing ``;base64,`` must not be parsed as a data URI."""
+
+    def test_gemini_leaves_it_as_a_file_uri(self):
+        from llm_proxy.serialization.gemini.conversation import GeminiConversationMixin
+
+        part = GeminiConversationMixin._make_file_part(
+            "https://example.com/download;base64,abc", None
+        )
+        assert part == {"file_data": {"file_uri": "https://example.com/download;base64,abc"}}
+
+
+class TestCohereImageVisibility:
+    """Cohere v2 carries images in user content only; ``ToolContent`` is text/doc.
+
+    An image in a ``file`` part used to be dropped whole (v2 has no ``file``
+    part), and a tool-output image used to be flattened to a placeholder.
+    """
+
+    def test_image_file_block_becomes_an_image_url_block(self):
+        body = _file_block_body(
+            "cohere",
+            {"type": "input_file", "file_data": "data:image/png;base64,CCCC", "filename": "a.png"},
+        )
+        assert body["messages"][0]["content"] == [
+            {"type": "text", "text": "filed"},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,CCCC"}},
+        ]
+
+    def test_tool_output_image_rides_a_following_user_turn(self):
+        body = _chat_convert(
+            "openai",
+            "cohere",
+            {
+                "model": "command-a-vision",
+                "messages": [
+                    {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "c1",
+                                "type": "function",
+                                "function": {"name": "shot", "arguments": "{}"},
+                            }
+                        ],
+                    },
+                    {
+                        "role": "tool",
+                        "tool_call_id": "c1",
+                        "content": [
+                            {"type": "text", "text": "taken"},
+                            {"type": "image_url", "image_url": {"url": "https://x/shot.png"}},
+                        ],
+                    },
+                ],
+            },
+        )
+        assert [m["role"] for m in body["messages"]] == ["assistant", "tool", "user"]
+        assert body["messages"][1]["content"] == "taken"
+        assert body["messages"][2]["content"] == [
+            {"type": "text", "text": "Tool output image(s):"},
+            {"type": "image_url", "image_url": {"url": "https://x/shot.png"}},
+        ]
+
+    def test_file_id_image_degrades_instead_of_faking_a_url(self):
+        body = _file_block_body(
+            "cohere",
+            {"type": "input_image", "file_id": "file_123"},
+        )
+        assert body["messages"][0]["content"] == [
+            {"type": "text", "text": "filed"},
+            {"type": "text", "text": "[Image: image]"},
+        ]
+
+
+class TestChatFileBlockImageFallback:
+    """An image ``file`` part the target cannot render still reaches the model.
+
+    DeepSeek takes images on its own ``file`` part but has no URL field, so a
+    URL-only image degraded to ``[File: …]``; and a URL parked in ``file_data``
+    without a filename was not recognisable as an image at all.
+    """
+
+    def test_deepseek_forwards_a_url_only_image_as_image_url(self):
+        body = _file_block_body(
+            "deepseek", {"type": "input_file", "file_url": "https://x/a.png", "filename": "a.png"}
+        )
+        assert body["messages"][0]["content"] == [
+            {"type": "text", "text": "filed"},
+            {"type": "image_url", "image_url": {"url": "https://x/a.png"}},
+        ]
+
+    def test_url_in_file_data_without_filename_is_an_image(self):
+        expected = {"type": "image_url", "image_url": {"url": "https://x/b.png"}}
+        for provider in ("deepseek", "nanogpt", "chutes"):
+            body = _file_block_body(
+                provider, {"type": "input_file", "file_data": "https://x/b.png"}
+            )
+            assert body["messages"][0]["content"] == [
+                {"type": "text", "text": "filed"},
+                expected,
+            ], provider
+
+
+class TestEmbeddedToolResultMediaToChat:
+    """A tool_result embedded in a user turn must not lose non-image media.
+
+    Chat Completions tool messages are string-only, so documents and audio keep a
+    placeholder in the tool text while every representable media part rides the
+    following user turn.
+    """
+
+    def test_document_keeps_a_placeholder_and_audio_is_lifted(self):
+        from llm_proxy.models import (
+            AudioBlock,
+            ConversationContext,
+            DocumentBlock,
+            DocumentSource,
+            Message,
+            TextBlock,
+            ToolResultBlock,
+        )
+        from llm_proxy.models.types import AudioSource
+        from llm_proxy.serialization.openai.converter import format_conversation
+
+        conv = ConversationContext(
+            messages=[
+                Message(
+                    role="user",
+                    content=[
+                        ToolResultBlock(
+                            tool_use_id="c1",
+                            content=[
+                                TextBlock(text="result"),
+                                DocumentBlock(
+                                    source=DocumentSource(
+                                        type="base64",
+                                        data="PDF",
+                                        media_type="application/pdf",
+                                    ),
+                                    title="d.pdf",
+                                ),
+                                AudioBlock(
+                                    source=AudioSource(
+                                        type="base64", data="AA", media_type="audio/wav"
+                                    )
+                                ),
+                            ],
+                        )
+                    ],
+                )
+            ]
+        )
+        messages = format_conversation(
+            conv, BuildContext(provider_name="openrouter", provider_type="openrouter")
+        )
+
+        assert messages[0]["content"] == "result[Document: d.pdf][Audio: audio/wav]"
+        assert messages[1]["content"][0] == {
+            "type": "text",
+            "text": "Tool output content:",
+        }
+        assert [p["type"] for p in messages[1]["content"][1:]] == ["file", "input_audio"]

@@ -476,6 +476,11 @@ class TestPerProviderDocumentFileMapping:
         parts = self._parts(self._doc("file_id", data="file_1", title="d.pdf"), "openai")
         assert parts[0]["file"]["file_id"] == "file_1"
 
+    def test_openai_image_file_id_degrades_instead_of_using_the_file_part(self):
+        result = self._parts(FileBlock(file_id="file_1", filename="a.png"), "openai-compatible")
+        assert isinstance(result, str)
+        assert "[File: a.png]" in result
+
     # -- OpenRouter: URL in file_data, broad document types -----------------
     def test_openrouter_url_uses_file_data(self):
         parts = self._parts(self._doc("url", data="https://x/d.pdf"), "openrouter")
@@ -505,6 +510,10 @@ class TestPerProviderDocumentFileMapping:
         assert parts[0]["type"] == "document_url"
         assert parts[0]["document_url"].startswith("data:application/pdf;base64,")
 
+    def test_mistral_image_url_uses_image_url_not_document_url(self):
+        parts = self._parts(FileBlock(file_url="https://x/a.png", filename="a.png"), "mistral")
+        assert parts[0] == {"type": "image_url", "image_url": {"url": "https://x/a.png"}}
+
     # -- DeepSeek: images only, no URL --------------------------------------
     def test_deepseek_document_degrades(self):
         result = self._parts(
@@ -526,9 +535,24 @@ class TestPerProviderDocumentFileMapping:
         )
         assert isinstance(result, str)
 
-    def test_deepseek_file_url_degrades(self):
-        result = self._parts(FileBlock(file_url="https://x/d.png", filename="d.png"), "deepseek")
+    def test_deepseek_image_file_url_becomes_image_url(self):
+        """DeepSeek has no URL field on its ``file`` part, but takes ``image_url``.
+
+        A URL-only image used to degrade to ``[File: d.png]``: the picture never
+        reached the model even though DeepSeek fetches image links itself.
+        """
+        parts = self._parts(FileBlock(file_url="https://x/d.png", filename="d.png"), "deepseek")
+        assert parts[0] == {"type": "image_url", "image_url": {"url": "https://x/d.png"}}
+
+    def test_deepseek_document_file_url_degrades(self):
+        result = self._parts(FileBlock(file_url="https://x/d.pdf", filename="d.pdf"), "deepseek")
         assert isinstance(result, str)
+
+    def test_naked_base64_image_is_wrapped_as_a_data_uri(self):
+        expected = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+        for provider in ("openai-compatible", "mistral", "xai"):
+            parts = self._parts(FileBlock(file_data="AAAA", filename="a.png"), provider)
+            assert parts[0] == expected, provider
 
     # -- Unknown providers stay conservative ---------------------------------
     def test_unknown_provider_degrades(self):
@@ -551,3 +575,131 @@ class TestImageDetailOmittedWhenAbsent:
         )
         parts = content_to_openai_parts([block])
         assert parts[0]["image_url"]["detail"] == "low"
+
+
+class TestToolResultAndImageFileToOpenAI:
+    def test_multimodal_tool_result_flushes_user_image_after_contiguous_tools(self):
+        from llm_proxy.models import (
+            ConversationContext,
+            Message,
+            TextBlock,
+            ToolResultBlock,
+            ToolUseBlock,
+        )
+        from llm_proxy.serialization.openai.converter import format_conversation
+
+        conv = ConversationContext(
+            messages=[
+                Message(
+                    role="assistant",
+                    content=[
+                        ToolUseBlock(id="c1", name="shot", input={}),
+                        ToolUseBlock(id="c2", name="log", input={}),
+                    ],
+                ),
+                Message(
+                    role="tool",
+                    content=[
+                        ToolResultBlock(
+                            tool_use_id="c1",
+                            content=[
+                                TextBlock(text="taken"),
+                                ImageBlock(
+                                    source=ImageSource(
+                                        type="base64", data="AAAA", media_type="image/png"
+                                    )
+                                ),
+                            ],
+                        )
+                    ],
+                ),
+                Message(
+                    role="tool",
+                    content=[ToolResultBlock(tool_use_id="c2", content="ok")],
+                ),
+            ]
+        )
+        messages = format_conversation(conv, BuildContext(provider_name="openai-compatible"))
+        assert [m["role"] for m in messages] == ["assistant", "tool", "tool", "user"]
+        assert messages[1]["tool_call_id"] == "c1"
+        assert messages[2]["tool_call_id"] == "c2"
+        assert messages[3]["content"] == [
+            {"type": "text", "text": "Tool output image(s):"},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+        ]
+
+    def test_image_file_block_becomes_image_url_for_openai_compatible(self):
+        block = FileBlock(
+            file_data="data:image/png;base64,AAAA",
+            filename="shot.png",
+        )
+        ctx = BuildContext(provider_name="openai-compatible", provider_type="openai-compatible")
+        parts = content_to_openai_parts([block], ctx)
+        assert parts == [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]
+
+    def test_tool_file_id_image_rides_a_follow_up_user_file(self):
+        from llm_proxy.models import ConversationContext, Message, ToolResultBlock
+        from llm_proxy.serialization.openai.converter import format_conversation
+
+        conv = ConversationContext(
+            messages=[
+                Message(
+                    role="tool",
+                    content=[
+                        ToolResultBlock(
+                            tool_use_id="c1",
+                            content=[FileBlock(file_id="file_1", filename="a.png")],
+                        )
+                    ],
+                )
+            ]
+        )
+        messages = format_conversation(
+            conv, BuildContext(provider_name="deepseek", provider_type="deepseek")
+        )
+        assert messages[1]["content"] == [
+            {"type": "text", "text": "Tool output image(s):"},
+            {"type": "file", "file_id": "file_1", "filename": "a.png"},
+        ]
+
+    def test_tool_document_and_audio_ride_a_follow_up_content_turn(self):
+        from llm_proxy.models import ConversationContext, Message, TextBlock, ToolResultBlock
+        from llm_proxy.serialization.openai.converter import format_conversation
+
+        conv = ConversationContext(
+            messages=[
+                Message(
+                    role="tool",
+                    content=[
+                        ToolResultBlock(
+                            tool_use_id="c1",
+                            content=[
+                                TextBlock(text="out"),
+                                DocumentBlock(
+                                    source=DocumentSource(
+                                        type="base64",
+                                        data="PDF",
+                                        media_type="application/pdf",
+                                    ),
+                                    title="d.pdf",
+                                ),
+                                AudioBlock(
+                                    source=AudioSource(
+                                        type="base64", data="AA", media_type="audio/wav"
+                                    )
+                                ),
+                            ],
+                        )
+                    ],
+                )
+            ]
+        )
+        messages = format_conversation(
+            conv, BuildContext(provider_name="openrouter", provider_type="openrouter")
+        )
+        assert messages[0]["content"] == "out [Document: d.pdf] [Audio: audio/wav]"
+        assert messages[1]["content"][0] == {
+            "type": "text",
+            "text": "Tool output content:",
+        }
+        assert [p["type"] for p in messages[1]["content"][1:]] == ["file", "input_audio"]

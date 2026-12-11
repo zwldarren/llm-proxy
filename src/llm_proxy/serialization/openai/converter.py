@@ -7,9 +7,10 @@ the provider serializer and the chat-completions request builder.
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from llm_proxy.core.utils import as_http_url, normalize_media_type
+from llm_proxy.core.utils import as_http_url, image_media_type_from_name, normalize_media_type
 from llm_proxy.models import (
     AudioBlock,
+    ContentBlock,
     ConversationContext,
     CustomToolUseBlock,
     DocumentBlock,
@@ -49,9 +50,13 @@ from llm_proxy.serialization._shared_degradation import (
     should_degrade_block,
 )
 from llm_proxy.serialization.content_parsers import (
+    LiftedMediaPart,
     attach_prompt_cache_breakpoint,
+    file_block_image_media_type,
+    lift_tool_media,
     parse_image_block_anthropic,
     parse_text_block,
+    tool_media_label,
 )
 from llm_proxy.serialization.context import BuildContext
 from llm_proxy.serialization.responses_toolkit.namespace import (
@@ -94,6 +99,74 @@ def _effective_role_for_provider(role: str, context: BuildContext | None = None)
     return "system" if context.target_endpoint == "chat_completions" else "developer"
 
 
+def _file_block_data_uri(block: FileBlock) -> str | None:
+    """The block's inline payload as a data URI, or None when it is not inline bytes.
+
+    A provider-side ``file`` part may carry raw base64 instead of the documented
+    data URI. Wrapping it needs a media type, which only the filename can supply.
+    """
+    file_data = block.file_data
+    if not file_data or as_http_url(file_data):
+        return None
+    if _data_uri_media_type(file_data):
+        return file_data
+    media_type = image_media_type_from_name(block.filename)
+    if media_type is None:
+        return None
+    return f"data:{media_type};base64,{file_data}"
+
+
+def _file_block_is_image(block: FileBlock) -> bool:
+    """Whether a ``file`` part carries an image, from its media type or its name."""
+    return file_block_image_media_type(block) is not None
+
+
+def _openai_tool_media_part(
+    block: ContentBlock, provider_name: str
+) -> LiftedMediaPart[dict[str, Any]] | None:
+    """Render one tool-output block as the Chat Completions part that carries it.
+
+    None means the target has no part for it, so the block degrades to text in the
+    ``role="tool"`` message.
+    """
+    if isinstance(block, ImageBlock):
+        if block.source.type not in ("base64", "url") or not block.source.data:
+            return None
+        part = _block_to_openai_part(block, provider_name)
+        return None if part is None else LiftedMediaPart(part, is_image=True)
+    if isinstance(block, FileBlock):
+        part = _block_to_openai_part(block, provider_name)
+        if part is None or part.get("type") not in ("file", "image_url"):
+            return None
+        return LiftedMediaPart(part, is_image=_file_block_is_image(block))
+    if isinstance(block, (AudioBlock, VideoBlock, DocumentBlock)):
+        part = _block_to_openai_part(block, provider_name)
+        if part is None or part.get("type") == "text":
+            return None
+        return LiftedMediaPart(part, is_image=False)
+    return None
+
+
+def _lift_tool_result_media(
+    msg: Message, context: BuildContext | None
+) -> list[LiftedMediaPart[dict[str, Any]]]:
+    """Media a Chat Completions tool message cannot carry.
+
+    ``role="tool"`` accepts string content only, so images, files, audio and video
+    inside multimodal tool outputs are surfaced in a following user turn.
+    """
+    provider_name = _context_provider_type(context)
+    lifted: list[LiftedMediaPart[dict[str, Any]]] = []
+    for block in msg.content:
+        if not isinstance(block, ToolResultBlock) or not isinstance(block.content, list):
+            continue
+        _, media = lift_tool_media(
+            block.content, lambda sub: _openai_tool_media_part(sub, provider_name)
+        )
+        lifted.extend(media)
+    return lifted
+
+
 def format_conversation(
     conv: ConversationContext, context: BuildContext | None = None
 ) -> list[dict[str, Any]]:
@@ -103,6 +176,22 @@ def format_conversation(
     requires that, while the unified format allows them inside user messages.
     """
     result: list[dict[str, Any]] = []
+    responses_target = context is not None and context.target_endpoint == "responses"
+    pending_tool_media: list[LiftedMediaPart[dict[str, Any]]] = []
+
+    def _flush_tool_media() -> None:
+        if not pending_tool_media:
+            return
+        result.append(
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": tool_media_label(pending_tool_media)},
+                    *(part.part for part in pending_tool_media),
+                ],
+            }
+        )
+        pending_tool_media.clear()
 
     for sys_msg in conv.system_messages:
         msg_dict: dict[str, Any] = {
@@ -117,8 +206,15 @@ def format_conversation(
         converted = _message_to_openai(msg, context)
         messages = converted if isinstance(converted, list) else [converted]
         for m in messages:
-            if not _is_empty_assistant_message(m):
-                result.append(m)
+            if _is_empty_assistant_message(m):
+                continue
+            if m.get("role") != "tool":
+                _flush_tool_media()
+            result.append(m)
+        if not responses_target:
+            pending_tool_media.extend(_lift_tool_result_media(msg, context))
+
+    _flush_tool_media()
 
     if _chat_target_forbids_file_with_media(_context_provider_type(context)):
         result = _split_mixed_file_and_media_messages(result)
@@ -541,6 +637,13 @@ def _content_to_string(content: list[Any]) -> str:
                 result.append(_content_to_string(block.content))
         elif isinstance(block, WebSearchResultContentBlock):
             result.append(f"[{block.title}]({block.url})")
+        elif not isinstance(block, ImageBlock):
+            # Chat Completions tool content is a string: a document, file, audio
+            # or video has no structured slot there, so keep a placeholder rather
+            # than dropping it silently. Images are lifted to a user turn instead.
+            degraded = degrade_block_to_text(block)
+            if degraded:
+                result.append(degraded)
     return "".join(result)
 
 
@@ -729,7 +832,7 @@ def _accepts_chat_file_media_type(target: _ChatFileTarget, media_type: str) -> b
 
 def _data_uri_media_type(value: str) -> str | None:
     """Return the media type of a ``data:`` URI, or None when it is not one."""
-    if not value.startswith("data:"):
+    if value[:5].lower() != "data:":
         return None
     header = value[5:].split(",", 1)[0]
     media_type = normalize_media_type(header)
@@ -828,28 +931,46 @@ def _block_to_openai_part(block: Any, provider_name: str) -> dict[str, Any] | No
 
     if isinstance(block, FileBlock):
         target = _CHAT_FILE_TARGETS.get(provider_name)
-        if target is not None:
-            file_data = block.file_data
-            file_url = block.file_url
-            # Chat Completions callers (and the pre-split Responses mapping)
-            # put an external URL in ``file_data``; treat it as a URL source so
-            # each provider gets it in the field it actually accepts.
-            if as_http_url(file_data):
-                file_url = file_url or file_data
-                file_data = None
-            if file_data is not None:
-                media_type = _data_uri_media_type(file_data)
-                if media_type is not None and not _accepts_chat_file_media_type(target, media_type):
-                    file_data = None
+        file_url = block.file_url
+        file_data = block.file_data
+        # Chat Completions callers (and the pre-split Responses mapping)
+        # put an external URL in ``file_data``; treat it as a URL source so
+        # each provider gets it in the field it actually accepts.
+        if as_http_url(file_data):
+            file_url = file_url or file_data
+            file_data = None
+        data_uri = _file_block_data_uri(block) if file_data is not None else None
+        media_type = _data_uri_media_type(data_uri) if data_uri is not None else None
+        is_image = _file_block_is_image(block)
+        # A provider whose ``file`` part cannot carry images must not receive one
+        # through it (Mistral's ``document_url``, OpenAI's PDF-only ``file``):
+        # fall through to ``image_url``, which every chat wire understands.
+        if target is not None and (not is_image or target.accepts_images):
+            target_file_data = data_uri
+            if (
+                target_file_data is not None
+                and media_type is not None
+                and not _accepts_chat_file_media_type(target, media_type)
+            ):
+                target_file_data = None
             part = _render_chat_file_part(
                 target,
-                data_uri=file_data,
+                data_uri=target_file_data,
                 url=file_url,
                 file_id=block.file_id,
                 filename=block.filename,
             )
             if part is not None:
                 return part
+        # No usable ``file`` part (the provider has none, or rejects this source):
+        # an image-bearing FileBlock rides as ``image_url`` instead of disappearing.
+        if is_image:
+            url = data_uri or file_url
+            if url:
+                image_url: dict[str, Any] = {"url": url}
+                if block.detail in ("low", "high", "auto"):
+                    image_url["detail"] = block.detail
+                return {"type": "image_url", "image_url": image_url}
         degraded = degrade_block_to_text(block)
         return {"type": "text", "text": degraded} if degraded else None
 

@@ -518,8 +518,16 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
 
         # Reuse the Chat Completions converter for the message body (text /
         # refusal / multimodal / tool_calls); it drops encrypted_content,
-        # handled above.
-        converted = _assistant_message_to_openai(msg, context)
+        # handled above. Tool results are pulled out first so they keep their
+        # structured ``function_call_output`` payload instead of the string-only
+        # Chat shape the converter would return.
+        tool_results = [b for b in msg.content if isinstance(b, ToolResultBlock)]
+        body_msg = (
+            replace(msg, content=[b for b in msg.content if not isinstance(b, ToolResultBlock)])
+            if tool_results
+            else msg
+        )
+        converted = _assistant_message_to_openai(body_msg, context)
         if isinstance(converted, list):
             assistant_msg = converted[0]
             extra = converted[1:]
@@ -576,6 +584,9 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
                     "output": tm.get("content", ""),
                 }
             )
+
+        for block in tool_results:
+            items.append(self._tool_result_to_function_call_output(block, context))
 
         return items
 

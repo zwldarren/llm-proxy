@@ -385,6 +385,48 @@ class TestRequestBuilder:
         assert "Tool call exec:" in text
         assert "done" in text
 
+    def test_unsigned_trailing_tool_turn_keeps_media(self, serializer):
+        """Degrading the trailing turn to text must not discard its images."""
+        request = InternalRequest(
+            model="gemini-3.7-flash",
+            conversation=ConversationContext(
+                messages=[
+                    Message(role="user", content=[TextBlock(text="Run it")]),
+                    Message(
+                        role="assistant",
+                        content=[CustomToolUseBlock(id="call_1", name="exec", input="ls")],
+                    ),
+                    Message(
+                        role="tool",
+                        content=[
+                            ToolResultBlock(
+                                tool_use_id="call_1",
+                                content=[
+                                    TextBlock(text="captured"),
+                                    ImageBlock(
+                                        source=ImageSource(
+                                            type="base64", data="AAAA", media_type="image/png"
+                                        )
+                                    ),
+                                ],
+                            )
+                        ],
+                    ),
+                ]
+            ),
+            params=GenerationParams(),
+        )
+
+        body = serializer.build_provider_request(request)
+        degraded = body["input"][-1]
+        assert degraded["content"][0]["type"] == "text"
+        assert "captured" in degraded["content"][0]["text"]
+        assert degraded["content"][1] == {
+            "type": "image",
+            "data": "AAAA",
+            "mime_type": "image/png",
+        }
+
     def test_signed_trailing_tool_turn_not_degraded(self, serializer):
         """A signed trailing function_call keeps its structured steps."""
         request = InternalRequest(

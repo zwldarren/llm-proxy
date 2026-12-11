@@ -1,3 +1,4 @@
+import dataclasses
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any, cast
 
@@ -6,6 +7,7 @@ import orjson
 from llm_proxy.core.adapter import register_adapter
 from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.core.request_type import RequestType
+from llm_proxy.core.utils import as_http_url
 from llm_proxy.http.client import AsyncSession
 from llm_proxy.models import (
     InternalEmbeddingRequest,
@@ -13,7 +15,7 @@ from llm_proxy.models import (
     InternalResponse,
     InternalSpeechRequest,
 )
-from llm_proxy.models.content_blocks import ImageBlock
+from llm_proxy.models.content_blocks import FileBlock, ImageBlock, ToolResultBlock
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.providers.base import BaseHttpProvider
 from llm_proxy.providers.capabilities import (
@@ -38,6 +40,28 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 _serializer = get_provider_serializer("ollama")
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _InlinedMedia:
+    """A downloaded image URL resolved to the two forms the bridge needs.
+
+    Ollama takes the payload alone for an ``ImageBlock`` and the whole data URL for
+    a ``FileBlock``; ``media_type`` decides whether a file part is one at all.
+    """
+
+    data_url: str
+    base64_data: str
+    media_type: str
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _PendingMediaDownload:
+    """One client-supplied URL to inline in place, and where it lands."""
+
+    container: list[Any]
+    index: int
+    url: str
 
 
 @register_adapter("ollama")
@@ -98,48 +122,63 @@ class OllamaAdapter(
         client: AsyncSession,
     ) -> None:
         """Inline URL images as base64; the native API has no URL channel."""
-        import dataclasses
-
+        from llm_proxy.core.utils import parse_data_uri
         from llm_proxy.http.media import RequestDownloads
         from llm_proxy.models.types import ImageSource
 
-        download_tasks: list[tuple[int, int, str]] = []
+        # Both top-level message blocks and ToolResultBlock.content items update
+        # in place, so the container/index pair is what the download holds onto.
+        download_tasks: list[_PendingMediaDownload] = []
 
-        for msg_idx, msg in enumerate(request.conversation.messages):
-            for block_idx, block in enumerate(msg.content):
+        def _collect_from_blocks(blocks: list[Any]) -> None:
+            for idx, block in enumerate(blocks):
                 if isinstance(block, ImageBlock) and block.source.type == "url":
-                    url = block.source.data
-                    if url and (url.startswith("http://") or url.startswith("https://")):
-                        download_tasks.append((msg_idx, block_idx, url))
+                    url = as_http_url(block.source.data)
+                    if url:
+                        download_tasks.append(_PendingMediaDownload(blocks, idx, url))
+                elif isinstance(block, FileBlock):
+                    url = as_http_url(block.file_url) or as_http_url(block.file_data)
+                    if url:
+                        download_tasks.append(_PendingMediaDownload(blocks, idx, url))
+
+        for msg in request.conversation.messages:
+            _collect_from_blocks(msg.content)
+            for block in msg.content:
+                if isinstance(block, ToolResultBlock) and isinstance(block.content, list):
+                    _collect_from_blocks(block.content)
 
         if not download_tasks:
             return
 
-        outcomes = await RequestDownloads().gather(client, [url for _, _, url in download_tasks])
-        url_to_result: dict[str, tuple[str, str]] = {}
+        outcomes = await RequestDownloads().gather(client, [task.url for task in download_tasks])
+        inlined: dict[str, _InlinedMedia] = {}
         for url, outcome in outcomes.items():
             if isinstance(outcome, BaseException) or outcome is None:
                 logger.debug(f"Failed to download image URL for Ollama: {outcome}")
                 continue
             data_url, media_type = outcome
-            # ``data_url`` is ``data:media_type;base64,DATA``; the upstream takes
-            # the payload alone.
-            url_to_result[url] = (
-                data_url.split(",", 1)[1] if "," in data_url else data_url,
-                media_type or "image/png",
+            parsed = parse_data_uri(data_url)
+            inlined[url] = _InlinedMedia(
+                data_url=data_url,
+                base64_data=parsed[1] if parsed else data_url,
+                media_type=media_type or "image/png",
             )
 
-        for msg_idx, block_idx, url in download_tasks:
-            if url in url_to_result:
-                base64_data, media_type = url_to_result[url]
-                old_block = request.conversation.messages[msg_idx].content[block_idx]
+        for task in download_tasks:
+            media = inlined.get(task.url)
+            if media is None:
+                continue
+            old_block = task.container[task.index]
+            if isinstance(old_block, ImageBlock):
                 new_source = ImageSource(
                     type="base64",
-                    data=base64_data,
-                    media_type=media_type,
+                    data=media.base64_data,
+                    media_type=media.media_type,
                 )
-                request.conversation.messages[msg_idx].content[block_idx] = dataclasses.replace(
-                    old_block, source=new_source
+                task.container[task.index] = dataclasses.replace(old_block, source=new_source)
+            elif media.media_type.startswith("image/"):
+                task.container[task.index] = dataclasses.replace(
+                    old_block, file_data=media.data_url, file_url=None
                 )
 
     #: Extra keys the request builder deliberately handles (native options, native

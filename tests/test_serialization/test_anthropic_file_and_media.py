@@ -109,6 +109,12 @@ class TestFileBlockMapping:
             {"type": "image", "source": {"type": "url", "url": "https://example.com/a.png"}}
         ]
 
+    def test_image_file_url_without_filename_uses_the_url_suffix(self):
+        content = _content([FileBlock(file_url="https://example.com/a.png")])
+        assert content == [
+            {"type": "image", "source": {"type": "url", "url": "https://example.com/a.png"}}
+        ]
+
     def test_file_id_becomes_document_file(self):
         content = _content([FileBlock(file_id="file_doc", filename="report.pdf")])
         assert content == [

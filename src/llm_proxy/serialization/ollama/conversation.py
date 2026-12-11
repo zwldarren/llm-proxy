@@ -1,14 +1,15 @@
-import re
 from typing import Any
 
 import orjson
 
 from llm_proxy.core.exceptions import ValidationError
+from llm_proxy.core.utils import parse_data_uri
 from llm_proxy.models import (
     ContentBlock,
     ConversationContext,
     CustomToolUseBlock,
     DocumentBlock,
+    FileBlock,
     ImageBlock,
     TextBlock,
     ThinkingBlock,
@@ -28,6 +29,12 @@ from llm_proxy.serialization._shared_conversion import try_convert_block
 from llm_proxy.serialization._shared_degradation import (
     degrade_block_to_text,
     should_degrade_block,
+)
+from llm_proxy.serialization.content_parsers import (
+    TOOL_MEDIA_IMAGE_LABEL,
+    LiftedMediaPart,
+    lift_tool_media,
+    tool_message_text,
 )
 from llm_proxy.serialization.context import BuildContext
 from llm_proxy.serialization.responses_toolkit.namespace import (
@@ -78,6 +85,19 @@ class OllamaConversationMixin:
                             namespace_map, block.name
                         )
 
+        pending_tool_images: list[str] = []
+
+        def _flush_tool_images() -> None:
+            if pending_tool_images:
+                prepared.append(
+                    {
+                        "role": "user",
+                        "content": TOOL_MEDIA_IMAGE_LABEL,
+                        "images": list(pending_tool_images),
+                    }
+                )
+                pending_tool_images.clear()
+
         for sys_msg in conversation.system_messages:
             text = sys_msg.text_content
             if text:
@@ -86,6 +106,7 @@ class OllamaConversationMixin:
 
         for msg in conversation.messages:
             if msg.role == "system":
+                _flush_tool_images()
                 sys_text = msg.text_content
                 wrapped = (
                     f"<system-prompt>\n{sys_text}\n</system-prompt>"
@@ -96,11 +117,14 @@ class OllamaConversationMixin:
                 continue
             # Ollama native chat only supports system/user/assistant/tool.
             role = "system" if msg.role == "developer" else msg.role
+            if role != "tool":
+                _flush_tool_images()
             out: dict[str, Any] = {"role": role}
             texts: list[str] = []
             images: list[str] = []
             tool_calls_out: list[dict[str, Any]] = []
             tool_result_msgs: list[dict[str, Any]] = []
+            msg_tool_images: list[str] = []
 
             for block in msg.content:
                 # Try lossless conversion before applying policy.
@@ -112,18 +136,29 @@ class OllamaConversationMixin:
                     if block.text:
                         texts.append(block.text)
                 elif isinstance(block, ImageBlock):
-                    if block.source.type == "base64" and block.source.data:
-                        images.append(block.source.data)
-                    elif block.source.type == "url" and block.source.data:
-                        base64_data = self._extract_base64_from_image_url(block.source.data)
-                        if base64_data:
-                            images.append(base64_data)
-                        else:
-                            texts.append(f"[Image URL: {block.source.data}]")
-                            logger.warning(
-                                "Failed to extract base64 from image URL for Ollama",
-                                extra={"url": block.source.data[:200]},
-                            )
+                    b64, fallback_text = self._extract_ollama_image(block)
+                    if b64:
+                        images.append(b64)
+                    elif fallback_text:
+                        texts.append(fallback_text)
+                elif isinstance(block, FileBlock):
+                    b64 = self._extract_ollama_image_from_file(block)
+                    if b64:
+                        images.append(b64)
+                    else:
+                        is_supported = (
+                            self.supported_content_blocks
+                            and type(block) in self.supported_content_blocks
+                        )
+                        if is_supported or should_degrade_block(
+                            policy,
+                            block,
+                            self.provider_name,
+                            supported_blocks=self.supported_content_blocks,
+                        ):
+                            degraded = degrade_block_to_text(block)
+                            if degraded:
+                                texts.append(degraded)
                 elif isinstance(block, DocumentBlock):
                     # No document part here: plain-text content is extracted when
                     # available, otherwise the block degrades to a placeholder.
@@ -162,8 +197,11 @@ class OllamaConversationMixin:
                         ToolSearchToolResultBlock,
                     ),
                 ):
-                    tool_msg = self._tool_result_to_ollama_tool_message(block, tool_id_to_name)
+                    tool_msg, tr_images = self._tool_result_to_ollama_tool_message(
+                        block, tool_id_to_name, policy
+                    )
                     tool_result_msgs.append(tool_msg)
+                    msg_tool_images.extend(tr_images)
                 else:
                     # Shared degradation for unhandled blocks. A block declared as
                     # supported but fallen through is degraded rather than dropped.
@@ -184,6 +222,7 @@ class OllamaConversationMixin:
 
             if (not texts and not images and not tool_calls_out) and "thinking" not in out:
                 prepared.extend(tool_result_msgs)
+                pending_tool_images.extend(msg_tool_images)
                 continue
 
             if texts and images:
@@ -202,30 +241,59 @@ class OllamaConversationMixin:
 
             prepared.append(out)
             prepared.extend(tool_result_msgs)
+            pending_tool_images.extend(msg_tool_images)
 
+        _flush_tool_images()
         return prepared
 
+    def _extract_ollama_image(self, block: ImageBlock) -> tuple[str | None, str | None]:
+        """Extract raw base64 for Ollama, or fallback text when unrepresentable."""
+        if block.source.type == "base64" and block.source.data:
+            return block.source.data, None
+        if block.source.type == "url" and block.source.data:
+            base64_data = self._extract_base64_from_image_url(block.source.data)
+            if base64_data:
+                return base64_data, None
+            logger.warning(
+                "Failed to extract base64 from image URL for Ollama",
+                extra={"url": block.source.data[:200]},
+            )
+            return None, f"[Image URL: {block.source.data}]"
+        return None, degrade_block_to_text(block)
+
+    def _extract_ollama_image_from_file(self, block: FileBlock) -> str | None:
+        """Extract raw base64 when a FileBlock carries an inline image data URI."""
+        if not block.file_data:
+            return None
+        parsed = parse_data_uri(block.file_data)
+        if parsed is None:
+            return None
+        media_type, data = parsed
+        if media_type and media_type.lower().startswith("image/"):
+            return data
+        return None
+
     def _tool_result_to_ollama_tool_message(
-        self, block: Any, tool_id_to_name: dict[str, str]
-    ) -> dict[str, Any]:
-        """Convert a tool result block to Ollama tool message format."""
-        content_str = ""
+        self, block: Any, tool_id_to_name: dict[str, str], policy: str
+    ) -> tuple[dict[str, Any], list[str]]:
+        """Convert a tool result block to Ollama tool message + extracted base64 images."""
         content_raw = getattr(block, "content", "")
+        extracted_images: list[str] = []
         if isinstance(content_raw, str):
             content_str = content_raw
         elif isinstance(content_raw, list):
             # Ollama tool messages carry a plain string, so multimodal tool
-            # result blocks are degraded to placeholders instead of dropped.
-            parts: list[str] = []
-            for b in content_raw:
-                if isinstance(b, TextBlock):
-                    if b.text:
-                        parts.append(b.text)
-                    continue
-                degraded = degrade_block_to_text(b)
-                if degraded:
-                    parts.append(degraded)
-            content_str = " ".join(parts)
+            # result images are returned separately for a follow-up user turn.
+            leftovers, lifted = lift_tool_media(content_raw, self._ollama_tool_media_part)
+            extracted_images = [lifted_part.part for lifted_part in lifted]
+            content_str = tool_message_text(
+                leftovers,
+                policy=policy,
+                provider_name=self.provider_name,
+                supported_blocks=self.supported_content_blocks,
+                degrade=self._ollama_tool_block_text,
+                separator=" ",
+            )
         else:
             content_str = str(content_raw) if content_raw is not None else ""
 
@@ -237,7 +305,25 @@ class OllamaConversationMixin:
         }
         if tool_name:
             tool_msg["tool_name"] = tool_name
-        return tool_msg
+        return tool_msg, extracted_images
+
+    def _ollama_tool_media_part(self, block: ContentBlock) -> LiftedMediaPart[str] | None:
+        """The raw base64 Ollama's ``images`` array takes, or None when the block is not one."""
+        if isinstance(block, ImageBlock):
+            b64, _ = self._extract_ollama_image(block)
+            return None if b64 is None else LiftedMediaPart(b64, True)
+        if isinstance(block, FileBlock):
+            b64 = self._extract_ollama_image_from_file(block)
+            return None if b64 is None else LiftedMediaPart(b64, True)
+        return None
+
+    def _ollama_tool_block_text(self, block: ContentBlock) -> str:
+        """Degrade a tool-output block, keeping Ollama's reason for an unusable image."""
+        if isinstance(block, ImageBlock):
+            _, fallback = self._extract_ollama_image(block)
+            if fallback:
+                return fallback
+        return degrade_block_to_text(block)
 
     def _extract_document_text(self, block: DocumentBlock) -> str | None:
         """Extract plain-text content from a DocumentBlock.
@@ -290,17 +376,18 @@ class OllamaConversationMixin:
         if not url:
             return None
 
-        if url.startswith("data:"):
-            match = re.prefixmatch(r"data:([^;]+);base64,(.+)", url)
-            if not match:
+        if url[:5].lower() == "data:":
+            parsed = parse_data_uri(url)
+            if not parsed:
                 raise ValidationError("Malformed data URI for image")
+            _, b64 = parsed
             import base64
 
             try:
-                base64.b64decode(match.group(2), validate=True)
+                base64.b64decode(b64, validate=True)
             except Exception as exc:
                 raise ValidationError("Invalid base64 image data in data URI") from exc
-            return match.group(2)
+            return b64
 
         # HTTP(S) and file URLs are not inline base64 data.
         if url.startswith(("http://", "https://", "file://")):

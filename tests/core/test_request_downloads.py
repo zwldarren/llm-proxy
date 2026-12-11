@@ -11,6 +11,7 @@ import pytest
 
 from llm_proxy.core.exceptions import ValidationError
 from llm_proxy.http.media import DEFAULT_DOWNLOAD_CONCURRENCY, RequestDownloads
+from llm_proxy.providers.gemini.media import inline_gemini_contents_media
 
 
 def _payload(size: int, media_type: str = "image/png") -> tuple[str, str]:
@@ -141,3 +142,72 @@ def test_defaults_come_from_the_http_settings() -> None:
     assert downloads.per_download_bytes == http.max_download_bytes
     assert downloads.total_bytes == 64 * 1024 * 1024
     assert downloads.per_download_bytes == 20 * 1024 * 1024
+
+
+class TestGeminiContentsInlining:
+    """``inline_gemini_contents_media`` reaches every part that can carry a URL."""
+
+    @staticmethod
+    def _contents() -> list[dict]:
+        return [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": "look"},
+                    {"file_data": {"mime_type": "image/png", "file_uri": "https://a/cat.png"}},
+                    {"file_data": {"mime_type": "video/mp4", "file_uri": "https://a/clip.mp4"}},
+                ],
+            },
+            {
+                "role": "user",
+                "parts": [
+                    {
+                        "functionResponse": {
+                            "name": "shot",
+                            "response": {"content": "taken"},
+                            "parts": [
+                                {
+                                    "file_data": {
+                                        "mime_type": "image/png",
+                                        "file_uri": "https://a/shot.png",
+                                    }
+                                }
+                            ],
+                        }
+                    }
+                ],
+            },
+        ]
+
+    async def test_function_response_parts_are_inlined_too(self, fake_download) -> None:
+        """A URL image inside ``functionResponse.parts`` is fetched, not forwarded."""
+        _, responses = fake_download
+        responses["https://a/shot.png"] = ("data:image/png;base64,SHOT", "image/png")
+        contents = self._contents()
+
+        result = await inline_gemini_contents_media(contents, None)
+
+        nested = result[1]["parts"][0]["functionResponse"]["parts"][0]
+        assert nested == {"inline_data": {"mime_type": "image/png", "data": "SHOT"}}
+
+    async def test_video_urls_are_left_to_the_server(self, fake_download) -> None:
+        """Gemini fetches video itself: the URL passes through untouched."""
+        calls, _ = fake_download
+
+        result = await inline_gemini_contents_media(self._contents(), None)
+
+        assert [url for url, _ in calls] == ["https://a/cat.png", "https://a/shot.png"]
+        assert result[0]["parts"][2] == {
+            "file_data": {"mime_type": "video/mp4", "file_uri": "https://a/clip.mp4"}
+        }
+
+    async def test_failed_download_drops_only_that_part(self, fake_download) -> None:
+        """A failed fetch removes the part it belonged to and keeps the rest."""
+        _, responses = fake_download
+        responses["https://a/shot.png"] = RuntimeError("boom")
+        contents = self._contents()
+
+        result = await inline_gemini_contents_media(contents, None)
+
+        assert result[1]["parts"][0]["functionResponse"]["parts"] == []
+        assert result[0]["parts"][0] == {"text": "look"}

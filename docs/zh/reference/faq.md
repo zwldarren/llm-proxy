@@ -45,7 +45,9 @@ description: LLM Proxy 常见问题解答：API 密钥与控制台登录区别�
 - Anthropic 没有 `file` 内容块。Responses 的 `input_file` 会映射到 Anthropic 原生块：`application/pdf`（base64 或 URL）和纯文本（`.txt`、`.md`、`.csv` 等）转为 `document` 块，图像转为 `image` 块，`file_id` 转为 `document` 或 `image` 文件源。不支持的媒体类型（`.docx`、`.xlsx` 等）遵循 `unsupported_block_policy`。
 - Anthropic 没有音频内容块。路由过去的音频会降级为 `[Audio: …]` 文本占位符。
 - OpenAI Responses 的消息只支持 `input_text`、`input_image` 和 `input_file`。路由到内置 `openai` 提供商（指向 `/responses`）的音频会降级为 `[Audio: …]` 文本占位符。原生 Responses 透传路径会原样保留音频，Chat Completions 上游仍支持 `input_audio`。
-- 多模态工具结果在支持的上游保持结构化（Responses 的 `function_call_output.output`、Gemini 3 的 `functionResponse.parts`），其他情况降级为文本占位符。
+- 由 `file` 部分承载的图像（Responses 的 `input_file`、Chat Completions 的 `file` 部分），在目标上游没有可放图像的 `file` 部分时，会改用它自己的图像部分：Chat Completions 的 `image_url`、Gemini Interactions 的 `image` 内容项、Cohere 的 `image` 块。DeepSeek 的 `file` 部分能放图像但没有 URL 字段，因此只有 URL 的图像会转为 `image_url`。
+- Responses 的 `input_video` 会转为视频块：接受视频的上游（Gemini）会收到视频，不支持视频输入的上游则降级为文本。
+- 多模态工具结果在支持的上游保持结构化（Responses 的 `function_call_output.output`、Gemini 3 的 `functionResponse.parts`）。工具消息里没有媒体位置的协议（Chat Completions 的 `role: "tool"`、Ollama、Cohere 的 `ToolContent`）会把可表示的媒体放进紧随其后的 user 轮次，而不是降级成文本占位符；文档、音频和视频同时会在工具消息中保留文本占位符。
 - 目标提供商完全无法表示的块遵循 `unsupported_block_policy`。**提供商默认**目前对所有提供商均解析为 `drop`，`degrade` 则保留文本占位符（`[Image: …]`、`[File: …]` 或 `[<TypeName> block]`）。
 
 ## 能把日志导出到自己的系统吗？

@@ -512,6 +512,36 @@ class TestFunctionCallOutputArrays:
         outputs = [i for i in body["input"] if i["type"] == "function_call_output"]
         assert outputs[0]["output"] == "Error: boom"
 
+    def test_assistant_embedded_tool_result_keeps_its_image(self):
+        """An assistant turn carrying a tool_result must not flatten it to text."""
+        body = _body(
+            [
+                Message(
+                    role="assistant",
+                    content=[
+                        ToolResultBlock(
+                            tool_use_id="c1",
+                            content=[
+                                ImageBlock(
+                                    source=ImageSource(
+                                        type="base64", data="AAAA", media_type="image/png"
+                                    )
+                                )
+                            ],
+                        )
+                    ],
+                )
+            ]
+        )
+        outputs = [i for i in body["input"] if i["type"] == "function_call_output"]
+        assert outputs == [
+            {
+                "type": "function_call_output",
+                "call_id": "c1",
+                "output": [{"type": "input_image", "image_url": "data:image/png;base64,AAAA"}],
+            }
+        ]
+
 
 class TestWebSearchToolType:
     def _tools(self, tool: OpenAIWebSearchTool) -> list[dict]:

@@ -511,6 +511,28 @@ class TestUrlDownload:
         # video URIs pass through (server-side fetch)
         assert result[2]["content"][0]["uri"] == "https://example.com/v.mp4"
 
+    async def test_flat_content_item_input_downloads_image_urls(self, interactions_adapter):
+        """Image generation/editing send a flat Content item array, not Steps."""
+        from unittest.mock import patch
+
+        body = {
+            "input": [
+                {"type": "text", "text": "edit"},
+                {"type": "image", "uri": "https://x/a.png", "mime_type": "image/png"},
+            ]
+        }
+        with patch(
+            "llm_proxy.http.media.RequestDownloads.gather",
+            return_value={"https://x/a.png": ("data:image/png;base64,AAAA", "image/png")},
+        ):
+            await interactions_adapter._prepare_input_images(body, None)
+
+        assert body["input"][1] == {
+            "type": "image",
+            "mime_type": "image/png",
+            "data": "AAAA",
+        }
+
 
 class TestImageStreamingBilling:
     """Image streaming usage mapping: search grounding + modality details."""
@@ -662,3 +684,64 @@ class TestExtraWhitelist:
         request.extra = {"store": True, "bogus_field": "nope"}
         with pytest.raises(ProviderError):
             adapter._build_outbound_body(request, request_type="chat")
+
+
+class TestInteractionsToolResultMediaInlining:
+    """A URL image in tool output must be fetched, not forwarded as a URI.
+
+    ``function_result.result`` carries the same typed Content items as a user
+    turn, so the inliner has to walk it too; upstream only fetches Files API
+    URIs, not arbitrary image links.
+    """
+
+    def _steps(self) -> list[dict]:
+        return [
+            {"type": "user_input", "content": [{"type": "text", "text": "shot it"}]},
+            {
+                "type": "function_result",
+                "call_id": "c1",
+                "name": "shot",
+                "result": [
+                    {"type": "text", "text": "taken"},
+                    {
+                        "type": "image",
+                        "uri": "https://x/shot.png",
+                        "annotations": [{"source": "tool"}],
+                    },
+                ],
+            },
+        ]
+
+    async def test_result_array_images_are_downloaded(self, interactions_adapter):
+        from unittest.mock import patch
+
+        with patch(
+            "llm_proxy.http.media.RequestDownloads.gather",
+            return_value={"https://x/shot.png": ("data:image/png;base64,SHOT", "image/png")},
+        ):
+            steps = await interactions_adapter._download_images_in_interactions_input(
+                self._steps(), None
+            )
+
+        items = steps[1]["result"]
+        assert items[0] == {"type": "text", "text": "taken"}
+        # Item fields survive; only the URL is replaced by the payload.
+        assert items[1] == {
+            "type": "image",
+            "data": "SHOT",
+            "mime_type": "image/png",
+            "annotations": [{"source": "tool"}],
+        }
+
+    async def test_failed_result_download_drops_only_that_item(self, interactions_adapter):
+        from unittest.mock import patch
+
+        with patch(
+            "llm_proxy.http.media.RequestDownloads.gather",
+            return_value={"https://x/shot.png": None},
+        ):
+            steps = await interactions_adapter._download_images_in_interactions_input(
+                self._steps(), None
+            )
+
+        assert steps[1]["result"] == [{"type": "text", "text": "taken"}]

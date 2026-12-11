@@ -1,10 +1,18 @@
 """Shared content-block parsing helpers used by protocol and provider serializers."""
 
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
-from llm_proxy.core.utils import create_image_source_from_url
+from llm_proxy.core.utils import (
+    create_image_source_from_url,
+    image_media_type_from_name,
+    normalize_media_type,
+    parse_data_uri,
+)
 from llm_proxy.models import (
     AudioBlock,
+    ContentBlock,
     FileBlock,
     ImageBlock,
     RedactedThinkingBlock,
@@ -14,11 +22,126 @@ from llm_proxy.models import (
 )
 from llm_proxy.models.content_blocks.anthropic_builtin import CacheControl
 from llm_proxy.models.types import AudioSource, ImageSource, VideoSource
+from llm_proxy.serialization._shared_degradation import (
+    degrade_block_to_text,
+    should_degrade_block,
+)
 
 #: Placeholder text emitted for ``RedactedThinkingBlock`` summaries on the
 #: client wire; the opaque payload rides ``encrypted_content`` and this marker
 #: is only a display placeholder the parse side recognizes on round-trip.
 REDACTED_THINKING_TEXT = "[redacted]"
+
+#: Text opening the user turn that carries media a tool message cannot hold. A
+#: turn of images only says so; anything else says "content", because the label
+#: is the sole signal telling the model why a user turn follows a tool result.
+TOOL_MEDIA_IMAGE_LABEL = "Tool output image(s):"
+TOOL_MEDIA_CONTENT_LABEL = "Tool output content:"
+
+
+def file_block_image_media_type(block: FileBlock) -> str | None:
+    """The image media type a ``file`` block carries, or None when it is not an image.
+
+    A provider-side ``file`` part declares no media type, so the payload's data URI
+    or the filename/URL suffix decides. A data URI's declared media type wins: a PDF
+    uploaded as ``scan.png`` is not a picture.
+    """
+    parsed = parse_data_uri(block.file_data) if block.file_data else None
+    if parsed is not None and parsed[0]:
+        media_type = normalize_media_type(parsed[0])
+        return media_type if media_type.startswith("image/") else None
+    return (
+        image_media_type_from_name(block.filename)
+        or image_media_type_from_name(block.file_url)
+        or image_media_type_from_name(block.file_data)
+    )
+
+
+def collapse_text_blocks(blocks: Sequence[ContentBlock], *, drop_empty: bool = False) -> str | None:
+    """The ``"\\n"``-joined text when *blocks* are all plain text, else None.
+
+    A text-only tool output travels as one string (Chat Completions tool content is
+    a string), so an array of text blocks collapses back to it; a cache breakpoint
+    or any other block type keeps the list structured.
+    """
+    if not blocks:
+        return None
+    if not all(isinstance(b, TextBlock) and not b.prompt_cache_breakpoint for b in blocks):
+        return None
+    texts = [b.text for b in blocks if isinstance(b, TextBlock)]
+    return "\n".join(text for text in texts if text) if drop_empty else "\n".join(texts)
+
+
+@dataclass(frozen=True, slots=True)
+class LiftedMediaPart[T]:
+    """One wire part lifted out of a tool result; *is_image* only labels the turn."""
+
+    part: T
+    is_image: bool
+
+
+def tool_media_label(lifted: Sequence[LiftedMediaPart[Any]]) -> str:
+    """The label opening the user turn that carries *lifted* parts."""
+    if all(part.is_image for part in lifted):
+        return TOOL_MEDIA_IMAGE_LABEL
+    return TOOL_MEDIA_CONTENT_LABEL
+
+
+def lift_tool_media[T](
+    content: Any,
+    to_media: Callable[[ContentBlock], LiftedMediaPart[T] | None],
+) -> tuple[list[ContentBlock], list[LiftedMediaPart[T]]]:
+    """Split a tool result's content into lifted media and the blocks left behind.
+
+    A wire with no media slot inside a tool message (Chat Completions
+    ``role: "tool"``, Ollama, Cohere ``ToolContent``) lifts what *to_media* renders
+    into the following user turn, so a picture in a tool output reaches the model
+    instead of a placeholder; the leftovers degrade to text in the tool message.
+    """
+    if not isinstance(content, list):
+        return [], []
+    leftovers: list[ContentBlock] = []
+    media: list[LiftedMediaPart[T]] = []
+    for block in content:
+        lifted = to_media(block)
+        if lifted is None:
+            leftovers.append(block)
+        else:
+            media.append(lifted)
+    return leftovers, media
+
+
+def tool_message_text(
+    blocks: Sequence[ContentBlock],
+    *,
+    policy: str,
+    provider_name: str,
+    supported_blocks: frozenset[type[ContentBlock]] | None = None,
+    degrade: Callable[[ContentBlock], str] = degrade_block_to_text,
+    separator: str = "\n",
+) -> str:
+    """Render the blocks a tool message must carry as text.
+
+    A block the message cannot hold is degraded rather than lost, even when its
+    type is supported (an image with no fetchable source); an unsupported type
+    still follows ``policy``, so ``drop`` and ``error`` behave as they do for a
+    whole request.
+    """
+    supported = supported_blocks or frozenset()
+    texts: list[str] = []
+    for block in blocks:
+        if isinstance(block, TextBlock):
+            if block.text:
+                texts.append(block.text)
+            continue
+        if type(block) not in supported and not should_degrade_block(
+            policy, block, provider_name, supported_blocks=supported
+        ):
+            continue
+        degraded = degrade(block)
+        if degraded:
+            texts.append(degraded)
+    return separator.join(texts)
 
 
 def parse_reasoning_content(msg: dict) -> ThinkingBlock | RedactedThinkingBlock | None:
@@ -276,6 +399,7 @@ def parse_file_block_openai(part: dict) -> FileBlock | None:
     # top-level shape ({"file_id": ..., "file_data": ...}); nested wins.
     return FileBlock(
         file_data=file_info.get("file_data") or part.get("file_data"),
+        file_url=file_info.get("file_url") or part.get("file_url"),
         file_id=file_info.get("file_id") or part.get("file_id"),
         filename=file_info.get("filename") or part.get("filename"),
         prompt_cache_breakpoint=extract_prompt_cache_breakpoint(part),

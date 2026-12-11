@@ -1142,3 +1142,57 @@ class TestCatalogIntegration:
 
         client.request.assert_not_awaited()
         client.get.assert_not_awaited()
+
+    async def test_google_dialect_inlines_http_image_urls(
+        self, mock_response_cls, make_mock_client
+    ):
+        from unittest.mock import patch
+
+        from llm_proxy.models import (
+            ConversationContext,
+            ImageBlock,
+            InternalRequest,
+            Message,
+            TextBlock,
+        )
+        from llm_proxy.models.types import ImageSource
+
+        adapter = OpenCodeGoAdapter(
+            api_key="sk-test",
+            opencode_catalog_url="",
+        )
+        pin_dialects(adapter, {"gemini-3.6-flash": Dialect.GOOGLE})
+        client = make_mock_client(mock_response_cls(json_data=GOOGLE_UPSTREAM))
+        adapter._http_client = client
+
+        request = InternalRequest(
+            model="gemini-3.6-flash",
+            conversation=ConversationContext(
+                messages=[
+                    Message(
+                        role="user",
+                        content=[
+                            TextBlock(text="describe"),
+                            ImageBlock(
+                                source=ImageSource(
+                                    type="url", data="https://example.com/pic.png", media_type=None
+                                )
+                            ),
+                        ],
+                    )
+                ]
+            ),
+        )
+        with patch(
+            "llm_proxy.http.media.RequestDownloads.gather",
+            return_value={
+                "https://example.com/pic.png": ("data:image/png;base64,DDDD", "image/png")
+            },
+        ):
+            await adapter.chat_completion(request)
+
+        sent = post_body(adapter)
+        assert sent["contents"][0]["parts"] == [
+            {"text": "describe"},
+            {"inline_data": {"mime_type": "image/png", "data": "DDDD"}},
+        ]

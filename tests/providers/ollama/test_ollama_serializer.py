@@ -889,7 +889,7 @@ class TestComplexConversations:
 class TestToolResultMedia:
     """Ollama tool messages are plain strings; media must not vanish silently."""
 
-    def test_tool_result_image_degrades_to_placeholder(self, serializer):
+    def test_tool_result_image_lifts_to_following_user_turn(self, serializer):
         conv = ConversationContext(
             messages=[
                 Message(
@@ -916,4 +916,10 @@ class TestToolResultMedia:
         )
         result = serializer._convert_conversation_to_ollama(conv, BuildContext())
         tool_msgs = [m for m in result if m["role"] == "tool"]
-        assert tool_msgs[0]["content"] == "screenshot [Image: image/png]"
+        # The tool message carries text only; the picture rides the user turn after it.
+        assert tool_msgs[0]["content"] == "screenshot"
+        assert result[-1] == {
+            "role": "user",
+            "content": "Tool output image(s):",
+            "images": ["AAAA"],
+        }

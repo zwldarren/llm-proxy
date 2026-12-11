@@ -35,6 +35,7 @@ from llm_proxy.serialization._shared_degradation import (
     degrade_block_to_text,
     should_degrade_block,
 )
+from llm_proxy.serialization.content_parsers import file_block_image_media_type
 from llm_proxy.serialization.context import BuildContext
 from llm_proxy.serialization.gemini.conversation import GeminiConversationMixin
 from llm_proxy.serialization.gemini_interactions.request_builder import (
@@ -177,14 +178,27 @@ class GeminiInteractionsConversationMixin:
                 decoded = self._decode_data_uri(block.file_data)
                 if decoded is not None:
                     mime_type, b64 = decoded
-                    return [{"type": "document", "mime_type": mime_type, "data": b64}]
-                return [{"type": "document", "uri": block.file_data}]
+                    return [
+                        {
+                            # A picture carried in a file part is an image item: the
+                            # ``document`` type does not take an image media type.
+                            "type": (
+                                "image" if mime_type.lower().startswith("image/") else "document"
+                            ),
+                            "mime_type": mime_type,
+                            "data": b64,
+                        }
+                    ]
+                # Not a data URI: an HTTP(S) URL or a Files API URI. The name is
+                # the only media-type signal for those, and an image must be an
+                # ``image`` item so the adapter downloads it.
+                return [self._file_reference_item(block, block.file_data)]
             if block.file_url:
                 # Responses ``input_file.file_url``: a remote URL, downloaded by
                 # the adapter before the request is sent.
-                return [{"type": "document", "uri": block.file_url}]
+                return [self._file_reference_item(block, block.file_url)]
             if block.file_id:
-                return [{"type": "document", "uri": block.file_id}]
+                return [self._file_reference_item(block, block.file_id)]
             return []
         if isinstance(block, (ToolUseBlock, CustomToolUseBlock)):
             # Tool calls become their own steps; see _conversation_to_steps.
@@ -209,6 +223,12 @@ class GeminiInteractionsConversationMixin:
             return []
         degraded = degrade_block_to_text(block)
         return [{"type": "text", "text": degraded}] if degraded else []
+
+    @staticmethod
+    def _file_reference_item(block: FileBlock, uri: str) -> dict[str, Any]:
+        """An ``image`` or ``document`` item for a file part's URI reference."""
+        is_image = file_block_image_media_type(block) is not None
+        return {"type": "image" if is_image else "document", "uri": uri}
 
     @staticmethod
     def _cached_builtin_steps(block: Any) -> list[dict[str, Any]]:
@@ -428,11 +448,13 @@ class GeminiInteractionsConversationMixin:
                 for s in steps[turn_start:]:
                     if s.get("type") == "function_result" and s.get("call_id"):
                         fr_by_call_id.setdefault(s["call_id"], s)
-                degraded = [
-                    self._tool_turn_to_text(s, fr_by_call_id[s["id"]])
-                    for s in steps[turn_start:]
-                    if s.get("type") == "function_call" and s.get("id") in fr_by_call_id
-                ]
+                degraded: list[str] = []
+                degraded_media: list[dict[str, Any]] = []
+                for s in steps[turn_start:]:
+                    if s.get("type") == "function_call" and s.get("id") in fr_by_call_id:
+                        text, media = self._tool_turn_to_text(s, fr_by_call_id[s["id"]])
+                        degraded.append(text)
+                        degraded_media.extend(media)
                 if degraded:
                     fc_id = steps[first_fc].get("id")
                     kept = [
@@ -445,7 +467,10 @@ class GeminiInteractionsConversationMixin:
                     steps.append(
                         {
                             "type": "user_input",
-                            "content": [{"type": "text", "text": "\n\n".join(degraded)}],
+                            "content": [
+                                {"type": "text", "text": "\n\n".join(degraded)},
+                                *degraded_media,
+                            ],
                         }
                     )
                     logger.warning(
@@ -465,18 +490,34 @@ class GeminiInteractionsConversationMixin:
         return bool(model) and ("gemini-3" in model or "gemini-4" in model)
 
     @staticmethod
-    def _tool_turn_to_text(fc: dict[str, Any], fr: dict[str, Any]) -> str:
+    def _tool_turn_to_text(
+        fc: dict[str, Any], fr: dict[str, Any]
+    ) -> tuple[str, list[dict[str, Any]]]:
+        """Render a call/result pair as text, plus media the fallback must keep."""
         name = fc.get("name", "")
         arguments = fc.get("arguments")
         if isinstance(arguments, dict):
             arguments = orjson.dumps(arguments).decode()
         result = fr.get("result")
+        media: list[dict[str, Any]] = []
         if isinstance(result, str):
             result_text = result
         elif isinstance(result, list):
-            result_text = "\n".join(
-                c.get("text", "") for c in result if isinstance(c, dict) and c.get("text")
-            )
+            texts: list[str] = []
+            for item in result:
+                if not isinstance(item, dict):
+                    continue
+                item_type = item.get("type")
+                if item_type == "text":
+                    if item.get("text"):
+                        texts.append(item["text"])
+                    continue
+                if item_type in ("image", "audio", "video", "document"):
+                    media.append(item)
+                    continue
+                # An item this fallback cannot classify stays visible as JSON.
+                texts.append(orjson.dumps(item).decode())
+            result_text = "\n".join(texts)
         elif isinstance(result, dict):
             result_text = orjson.dumps(result).decode()
         else:
@@ -485,8 +526,13 @@ class GeminiInteractionsConversationMixin:
         if arguments:
             parts.append(str(arguments))
         parts.append("Result:")
-        parts.append(result_text or "(no output)")
-        return "\n".join(parts)
+        if result_text:
+            parts.append(result_text)
+        elif media:
+            parts.append("(see attached media)")
+        else:
+            parts.append("(no output)")
+        return "\n".join(parts), media
 
     def _blocks_to_content_items(
         self, blocks: list[ContentBlock], context: BuildContext | None

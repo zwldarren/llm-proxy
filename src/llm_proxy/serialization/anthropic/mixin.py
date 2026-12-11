@@ -8,7 +8,12 @@ from typing import TYPE_CHECKING, Any
 import orjson
 
 from llm_proxy.core.exceptions import ProviderError
-from llm_proxy.core.utils import as_http_url, normalize_media_type, parse_data_uri
+from llm_proxy.core.utils import (
+    as_http_url,
+    image_media_type_from_name,
+    normalize_media_type,
+    parse_data_uri,
+)
 from llm_proxy.models import (
     AudioBlock,
     AudioSource,
@@ -802,7 +807,12 @@ class AnthropicContentMixin:
 
     def _file_uri_block(self, uri: str, filename: str | None) -> dict[str, Any]:
         """Build a URL-sourced ``image`` or ``document`` block for a file URI."""
-        if self._media_type_from_filename(filename) in _ANTHROPIC_IMAGE_MEDIA_TYPES:
+        media_type = (
+            self._media_type_from_filename(filename)
+            or image_media_type_from_name(filename)
+            or image_media_type_from_name(uri)
+        )
+        if media_type in _ANTHROPIC_IMAGE_MEDIA_TYPES:
             return {"type": "image", "source": {"type": "url", "url": uri}}
         return {
             "type": "document",
@@ -824,7 +834,7 @@ class AnthropicContentMixin:
             if as_http_url(block.file_data):
                 return self._file_uri_block(block.file_data, filename)
             parsed = parse_data_uri(block.file_data)
-            if parsed is None and block.file_data.startswith("data:"):
+            if parsed is None and block.file_data[:5].lower() == "data:":
                 # Malformed data URI (no base64 payload): let the block policy
                 # handle it rather than forwarding the URI as base64 bytes.
                 return None

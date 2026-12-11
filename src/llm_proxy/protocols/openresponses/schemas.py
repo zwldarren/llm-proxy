@@ -27,14 +27,27 @@ class InputImageContent(BaseModel):
     """
 
     type: Literal["input_image"] = "input_image"
-    image_url: str | None = Field(None, description="URL or base64 data URL of the image")
+    image_url: str | dict[str, Any] | None = Field(
+        None, description="URL or base64 data URL of the image"
+    )
     file_id: str | None = Field(None, description="ID of an uploaded file containing the image")
-    detail: Literal["low", "high", "auto", "original"] = Field(
+    detail: Literal["low", "high", "auto", "original"] | None = Field(
         "auto", description="Image detail level"
     )
     prompt_cache_breakpoint: dict[str, Any] | None = Field(
         None, description="Explicit prompt-cache breakpoint for this content part"
     )
+
+
+class _TypedItemGuard(BaseModel):
+    """Reject a bare role-bearing message dict that would otherwise match a typed item."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_untyped_message_dict(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "role" in data and "type" not in data:
+            raise ValueError("Untyped message items do not match typed non-message items")
+        return data
 
 
 class InputFileContent(BaseModel):
@@ -242,7 +255,7 @@ class FunctionCallOutputItemParam(BaseModel):
     )
 
 
-class ReasoningItemParam(BaseModel):
+class ReasoningItemParam(_TypedItemGuard):
     """Reasoning item for request."""
 
     type: Literal["reasoning"] = "reasoning"
@@ -394,13 +407,13 @@ class CompactionItemParam(BaseModel):
     )
 
 
-class CompactionTriggerItemParam(BaseModel):
+class CompactionTriggerItemParam(_TypedItemGuard):
     """Compaction trigger control item (not a durable response item)."""
 
     type: Literal["compaction_trigger"] = "compaction_trigger"
 
 
-class ContextCompactionItemParam(BaseModel):
+class ContextCompactionItemParam(_TypedItemGuard):
     """Context compaction item with optional encrypted content."""
 
     type: Literal["context_compaction"] = "context_compaction"
