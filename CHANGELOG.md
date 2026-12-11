@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.5](https://github.com/zwldarren/llm-proxy/compare/v0.6.4...v0.6.5) (2026-12-11)
+
+
+### Features
+
+* **media:** route file images, video and tool media to each upstream ([4d9baae](https://github.com/zwldarren/llm-proxy/commit/4d9baaee420793510bb60be10aaee6d55c2f11ca))
+
 ## [0.6.4](https://github.com/zwldarren/llm-proxy/compare/v0.6.3...v0.6.4) (2026-12-10)
 
 
