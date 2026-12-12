@@ -74,8 +74,9 @@ print(text.text)
 ## 提供商支持
 
 `openai`、`openai-compatible` 家族（`qwen`/`qwen-intl` 除外，它们的 OpenAI 兼容 ASR
-入口是 `/chat/completions` 加 `input_audio`）、`gemini`（原生 STT）和 `openrouter`
-（STT），见[能力矩阵](/zh/api/endpoints#capability-matrix)。
+入口是 `/chat/completions` 加 `input_audio`）和 `openrouter`。`gemini` 没有转写端点：
+请把音频作为 `input_audio` 内容块发给 `/v1/chat/completions`。
+见[能力矩阵](/zh/api/endpoints#capability-matrix)。
 
 ## 相关
 

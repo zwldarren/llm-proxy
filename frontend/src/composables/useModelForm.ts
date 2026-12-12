@@ -43,6 +43,8 @@ export function emptyModelForm(): ModelCreate {
     quality_tier: null,
     routing_assignments: null,
     supports_images: false,
+    supports_audio_input: false,
+    supports_video_input: false,
     supports_image_generation: false,
     supports_tts: false,
     supports_stt: false,
@@ -101,6 +103,8 @@ function emptyProviderMapping(): ModelProviderMapping {
  */
 const CAPABILITY_FIELD: Record<ModelCapability, string> = {
   vision: "supports_images",
+  audio_input: "supports_audio_input",
+  video_input: "supports_video_input",
   image_generation: "supports_image_generation",
   tts: "supports_tts",
   stt: "supports_stt",
@@ -288,6 +292,8 @@ export function useModelForm() {
       // Seeded normalized: see clearRoutingProfile.
       quality_tier: model.auto_eligible ? (model.quality_tier ?? null) : null,
       supports_images: model.supports_images ?? false,
+      supports_audio_input: model.supports_audio_input ?? false,
+      supports_video_input: model.supports_video_input ?? false,
       supports_image_generation: model.supports_image_generation ?? false,
       supports_tts: model.supports_tts ?? false,
       supports_stt: model.supports_stt ?? false,

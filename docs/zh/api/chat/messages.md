@@ -112,6 +112,9 @@ Anthropic API 没有音频 file_id）、`tool_use`、`tool_result`、`thinking`�
 `redacted_thinking`、`server_tool_use`、`web_search_tool_result`、
 `web_fetch_tool_result`、`search_result`、`container_upload`、`tool_reference`、
 `mid_conv_system`，以及代码执行结果。未知块类型在 Anthropic 路径上原样回放。
+音频和视频输出没有对应的 Messages 内容块，会渲染为 `[Audio: …]` / `[Video: …]`
+文本块（视频占位符保留 URL 或文件引用）；流式媒体（提供商在流中发出的音频/图像）
+同样以文本占位符呈现。
 
 当还存在其他内容时，空文本块会被移除；整个响应都为空时，则变成一个空文本块。
 

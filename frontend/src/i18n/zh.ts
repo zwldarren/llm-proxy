@@ -667,6 +667,8 @@ export default {
     capability: {
       chat: "对话",
       vision: "图像输入",
+      audioInput: "音频输入",
+      videoInput: "视频输入",
       imageGeneration: "图像生成",
       tts: "TTS",
       stt: "STT",
@@ -789,18 +791,22 @@ export default {
     orEnterManually: "或手动输入模型名称：",
     iconUrl: "图标链接",
     iconUrlHelp: "可选的模型图标图片链接",
-    // Capability settings: switches tied to proxy behavior (routing/endpoints)
-    capBoundHeader: "功能绑定能力",
+    // Capability settings: toggles that steer routing or endpoint access
+    capBoundHeader: "影响代理行为的能力",
     capBoundHint:
-      "这些开关会改变代理行为——影响路由决策和该模型可用的 API 端点。命名与 models.dev 保持一致。",
+      "图像、音频、视频输入用于过滤智能路由的候选模型；重排、评估、实时决定端点是否接受该模型；图像生成、TTS、STT、向量嵌入只用于在模型目录中标记模型。命名与 models.dev 保持一致。",
     capBoundHelp: {
       vision:
         "接受图像输入（models.dev: modalities.input · image）。请求携带图像时，智能路由会按此标记过滤候选模型。",
+      audio_input:
+        "接受音频输入（models.dev: modalities.input · audio）。请求携带音频时，智能路由会按此标记过滤候选模型。",
+      video_input:
+        "接受视频输入（models.dev: modalities.input · video）。请求携带视频时，智能路由会按此标记过滤候选模型。",
       image_generation:
-        "处理图像生成请求（models.dev: modalities.output · image），控制图像生成端点。",
-      tts: "处理语音合成请求（models.dev: modalities.output · audio），控制 /v1/audio/speech 端点。",
-      stt: "处理语音转写请求（models.dev: modalities.input · audio），控制 /v1/audio/transcriptions 端点。",
-      embedding: "处理向量嵌入请求，控制 /v1/embeddings 端点。",
+        "标记该模型为图像生成模型（models.dev: modalities.output · image）。图像端点不按此标记拦截请求。",
+      tts: "标记该模型为语音合成模型（models.dev: modalities.output · audio）。/v1/audio/speech 不按此标记拦截请求。",
+      stt: "标记该模型为语音转写模型（models.dev: modalities.input · audio）。/v1/audio/transcriptions 不按此标记拦截请求。",
+      embedding: "标记该模型为向量嵌入模型。/v1/embeddings 不按此标记拦截请求。",
       rerank: "处理重排请求：按查询对文档打分并返回最相关的文档，控制 /v1/rerank 端点。",
       realtime: "通过 Realtime WebSocket 中继提供服务（对应 models.dev 的实时语音类模型）。",
       systemone:

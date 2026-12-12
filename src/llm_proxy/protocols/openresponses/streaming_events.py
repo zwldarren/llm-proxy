@@ -330,6 +330,12 @@ class StreamingEventFactory:
             item["status"] = "completed"
             if action:
                 item["action"] = action
+        elif item_type == "output_audio":
+            # ``ResponseOutputAudio`` has neither ``id`` nor ``status``: the spec's
+            # message content cannot hold audio, so it is a standalone item.
+            item.pop("id")
+            item["data"] = ""
+            item["transcript"] = ""
 
         output_index = item_index if item_index is not None else self.state.current_item_index
         data = {
@@ -527,6 +533,39 @@ class StreamingEventFactory:
             data["item_id"] = item_id
         return self._create_sse_event("response.refusal.done", data)
 
+    def _create_audio_delta_event(self, delta: str) -> str:
+        """Create ``response.audio.delta`` for one base64 audio chunk.
+
+        The event carries no item reference in the spec: audio is its own output
+        item (``output_audio``), announced once by ``output_item.added``.
+        """
+        return self._create_sse_event(
+            "response.audio.delta",
+            {"type": "response.audio.delta", "response_id": self.response_id, "delta": delta},
+        )
+
+    def _create_audio_done_event(self) -> str:
+        return self._create_sse_event(
+            "response.audio.done",
+            {"type": "response.audio.done", "response_id": self.response_id},
+        )
+
+    def _create_audio_transcript_delta_event(self, delta: str) -> str:
+        return self._create_sse_event(
+            "response.audio.transcript.delta",
+            {
+                "type": "response.audio.transcript.delta",
+                "response_id": self.response_id,
+                "delta": delta,
+            },
+        )
+
+    def _create_audio_transcript_done_event(self) -> str:
+        return self._create_sse_event(
+            "response.audio.transcript.done",
+            {"type": "response.audio.transcript.done", "response_id": self.response_id},
+        )
+
     def _create_output_text_done_event(
         self,
         item_index: int,
@@ -633,6 +672,14 @@ class StreamingEventFactory:
         """Create response.output_item.done, filling the item shape for its type.
 
         ``annotations`` apply to the output_text part of a message item."""
+        if item_type == "output_audio":
+            data = {
+                "type": "response.output_item.done",
+                "output_index": item_index,
+                "item": self._audio_item(item_index),
+            }
+            return self._create_sse_event("response.output_item.done", data)
+
         item: dict[str, Any] = {
             "id": item_id,
             "type": item_type,
@@ -682,6 +729,15 @@ class StreamingEventFactory:
             "item": item,
         }
         return self._create_sse_event("response.output_item.done", data)
+
+    def _audio_item(self, item_index: int) -> dict[str, Any]:
+        """The spec's ``ResponseOutputAudio`` item, from the accumulated chunks."""
+        bucket = self.state.accumulated_audio.get(item_index, {})
+        return {
+            "type": "output_audio",
+            "data": bucket.get("data", ""),
+            "transcript": bucket.get("transcript", ""),
+        }
 
     def _create_response_completed_event(
         self,
@@ -778,10 +834,11 @@ class StreamingEventFactory:
     ) -> str:
         """Create response.incomplete; ``reason`` is ``max_output_tokens`` or ``content_filter``."""
         output = self._build_final_output()
-        if output:
-            # Spec: an item ending in a terminal incomplete state MUST be the last one
-            # emitted, and the response MUST be incomplete. ``format_response`` applies the
-            # same rule, and the snapshot must agree with it.
+        # Spec: an item ending in a terminal incomplete state MUST be the last one
+        # emitted, and the response MUST be incomplete. ``format_response`` applies the
+        # same rule, and the snapshot must agree with it. ``output_audio`` carries no
+        # status field, so it takes no terminal marking.
+        if output and "status" in output[-1]:
             output[-1]["status"] = "incomplete"
         response_payload = _build_openresponses_response(
             response_id=self.response_id,
@@ -822,6 +879,10 @@ class StreamingEventFactory:
         for item_index, item in sorted(self.state.pending_items.items()):
             item_id = item["id"]
             item_type = item["type"]
+
+            if item_type == "output_audio":
+                output.append(self._audio_item(item_index))
+                continue
 
             if item_type in ("custom_tool_call", "function_call", "tool_search_call"):
                 call_item: dict[str, Any] = {

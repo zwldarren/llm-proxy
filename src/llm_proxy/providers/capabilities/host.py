@@ -20,7 +20,7 @@ if TYPE_CHECKING:
         BatchSnapshot,
         BatchSubmission,
     )
-    from llm_proxy.core.exceptions import ProviderError
+    from llm_proxy.core.exceptions import ProviderError, ValidationError
     from llm_proxy.http.client import AsyncSession
     from llm_proxy.models import (
         InternalDecisionRequest,
@@ -287,6 +287,9 @@ class AudioSelf(CapabilityHost, Protocol):
     SPEECH_ENDPOINT: str
     TRANSCRIPTION_ENDPOINT: str
     TRANSLATION_ENDPOINT: str
+    AUDIO_ENDPOINT_HINTS: frozendict[str, str]
+
+    def _audio_endpoint_unsupported(self, capability: str) -> ValidationError: ...
 
     def _speech_url(self, request: InternalSpeechRequest | None = None) -> str: ...
 

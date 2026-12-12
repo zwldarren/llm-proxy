@@ -16,9 +16,15 @@ from llm_proxy.models import (
     RefusalBlock,
     TextBlock,
     ThinkingBlock,
+    VideoBlock,
 )
 from llm_proxy.models.finish_reasons import to_openai_finish_reason
 from llm_proxy.models.types import ChoiceLogprobs
+from llm_proxy.serialization._shared_degradation import (
+    document_output_placeholder,
+    file_output_placeholder,
+    media_output_placeholder,
+)
 from llm_proxy.serialization.content_parsers import REDACTED_THINKING_TEXT
 
 logger = logging.getLogger(__name__)
@@ -401,13 +407,18 @@ class OpenAIFormattingMixin:
                     image_url = self._format_image_block(block)
                     if image_url:
                         text_parts.append(f"![image]({image_url})")
+                    else:
+                        # A ``file_id`` image has no URL the Chat wire can render; keep
+                        # the reference (ADR-0071) instead of losing the turn's image.
+                        text_parts.append(media_output_placeholder(block))
+                case VideoBlock():
+                    # Chat Completions has no video output slot: keep the URL (or the
+                    # media type) visible rather than dropping the block.
+                    text_parts.append(media_output_placeholder(block))
                 case DocumentBlock():
-                    media_type = block.source.media_type or "unknown"
-                    title = f" '{block.title}'" if block.title else ""
-                    text_parts.append(f"[Document{title}: {media_type}]")
+                    text_parts.append(document_output_placeholder(block))
                 case FileBlock():
-                    name = block.filename or block.file_id or "unknown"
-                    text_parts.append(f"[File: {name}]")
+                    text_parts.append(file_output_placeholder(block))
                 case ToolResultBlock():
                     if isinstance(block.content, str):
                         text_parts.append(block.content)

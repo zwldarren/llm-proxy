@@ -18,6 +18,7 @@ from orjson import JSONDecodeError
 from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.models import CustomToolUseBlock, ToolUseBlock
 from llm_proxy.models.types import Usage
+from llm_proxy.serialization._shared_degradation import media_type_placeholder
 from llm_proxy.serialization.gemini_interactions.annotations import (
     content_annotations_to_openai,
 )
@@ -279,16 +280,14 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         )
 
     @staticmethod
-    def _image_markdown(delta: dict[str, Any]) -> str | None:
-        """Render an image delta as markdown (inline data or a URI)."""
+    def _image_url(delta: dict[str, Any]) -> str | None:
+        """The image's URL: inline data as a data URI, else the provider's URI."""
         data = delta.get("data") or ""
         if data:
             mime_type = delta.get("mime_type") or delta.get("mimeType") or "image/png"
-            return f"![image](data:{mime_type};base64,{data})"
+            return f"data:{mime_type};base64,{data}"
         uri = delta.get("uri") or ""
-        if uri:
-            return f"![image]({uri})"
-        return None
+        return uri or None
 
     def _capture_builtin_start(self, event: dict[str, Any], step: dict[str, Any]) -> None:
         if not is_replayable_step(step):
@@ -363,40 +362,37 @@ class InteractionsStreamingTransformer(StreamingTransformer):
                 return None
             audio_id = self.response_id or self._interaction_id or "0"
             mime_type = delta.get("mime_type") or delta.get("mimeType") or ""
-            # The engine stamps the logged AudioBlock with the inline MIME type
-            # (ADR-0031); it is not part of the chat-completions audio delta, so it
-            # is fed separately from the client payload.
-            self._segments.feed(
-                {
-                    "audio": {
-                        "id": f"audio_{audio_id}",
-                        "data": data,
-                        "mime_type": mime_type or None,
-                    },
-                }
-            )
+            # ``mime_type`` reaches the segment engine's AudioBlock (ADR-0031) and the
+            # protocols that render a placeholder; the Chat wire has no such field and
+            # drops it at its own boundary (ADR-0071).
             return self._make_openai_chunk(
                 {
                     "audio": {
                         "id": f"audio_{audio_id}",
                         "data": data,
+                        "mime_type": mime_type or None,
                     }
-                },
-                feed_segments=False,
+                }
             )
 
         if delta_type == "image":
-            markdown = self._image_markdown(delta)
-            if markdown is None:
+            url = self._image_url(delta)
+            if url is None:
                 return None
-            self._text_buffer += markdown
-            return self._make_openai_chunk({"content": markdown})
+            # The Chat wire has no output image field and the segment engine needs the
+            # part itself, so it rides the delta for each protocol to render at its own
+            # boundary: markdown on Chat, a placeholder elsewhere (ADR-0071).
+            return self._make_openai_chunk(
+                {"images": [{"type": "image_url", "image_url": {"url": url}}]}
+            )
 
         if delta_type in ("document", "video"):
-            # The Chat Completions wire has no media field for these; surface a
-            # readable placeholder instead of dropping the generated media.
-            mime_type = delta.get("mime_type") or delta.get("mimeType") or "unknown"
-            placeholder = f"[{'Document' if delta_type == 'document' else 'Video'}: {mime_type}]"
+            # The proxy emits no media part for these on any wire; a readable
+            # placeholder keeps the generated media visible instead of dropped.
+            mime_type = delta.get("mime_type") or delta.get("mimeType") or None
+            placeholder = media_type_placeholder(
+                "Document" if delta_type == "document" else "Video", mime_type
+            )
             self._text_buffer += placeholder
             return self._make_openai_chunk({"content": placeholder})
 

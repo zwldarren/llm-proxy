@@ -3,21 +3,30 @@
 from typing import TYPE_CHECKING, Any
 
 from llm_proxy.models import (
+    AudioBlock,
     ConversationContext,
     GenerationParams,
     InternalRequest,
     Message,
     SystemMessage,
+    TextBlock,
     ToolResultBlock,
+    VideoBlock,
 )
 from llm_proxy.protocols.anthropic.usage_payload import build_usage_payload, canonical_usage
 from llm_proxy.protocols.registry import register_protocol_serializer
 from llm_proxy.protocols.serializer_base import ProtocolSerializer
+from llm_proxy.serialization._shared_degradation import media_output_placeholder
 from llm_proxy.serialization.anthropic.mixin import AnthropicContentMixin
 from llm_proxy.serialization.content_parsers import parse_reasoning_blocks
+from llm_proxy.serialization.context import BuildContext
 
 if TYPE_CHECKING:
     from llm_proxy.serialization.format_context import FormatContext
+
+#: Rendering a *response* always tells the client what the model produced, so a block
+#: the Messages wire cannot carry degrades instead of following the request-side policy.
+_OUTPUT_RENDER_CONTEXT = BuildContext(unsupported_block_policy="degrade")
 
 
 @register_protocol_serializer("anthropic")
@@ -155,7 +164,17 @@ class AnthropicProtocolSerializer(AnthropicContentMixin, ProtocolSerializer):
         response,
         context: FormatContext | None = None,
     ) -> dict[str, Any]:
-        content = self.format_content_blocks(response.output)
+        # Output rendering always tells the client what the model produced; the
+        # request-side policy governs upstream bodies, never the response body. Audio
+        # and video have no Messages block, so they ride a text placeholder that keeps
+        # the URL or reference the client can still act on (ADR-0071).
+        blocks = [
+            TextBlock(text=media_output_placeholder(block))
+            if isinstance(block, (AudioBlock, VideoBlock))
+            else block
+            for block in response.output
+        ]
+        content = self.format_content_blocks(blocks, _OUTPUT_RENDER_CONTEXT)
 
         result: dict[str, Any] = {
             "id": response.id,

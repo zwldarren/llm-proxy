@@ -125,7 +125,9 @@ penalty、`prediction`、`modalities`、`audio` 和 `prompt_cache_retention` 会
   `reasoning_content`，不输出 `reasoning`）、`reasoning_signature`、
   `encrypted_content`（被遮蔽推理或桥接提供商签名的封装载荷）、
   `reasoning_segments`（仅交错轮次，见上文）、`refusal`、`audio`，适用时还有
-  `annotations`。生成的图像以 Markdown 形式出现在 `content` 里。
+  `annotations`。生成的图像以 Markdown 形式出现在 `content` 里。音频使用原生
+  `audio` 字段；视频块在 Chat Completions 上没有输出位，会变成 `[Video: …]` 文本；
+  `file_id` 图像没有可渲染的 URL，会变成 `[Image: …]` 占位符。
 - `usage`：`prompt_tokens`、`completion_tokens`、`total_tokens`，以及明细
   （`prompt_tokens_details.cached_tokens`/`audio_tokens`、
   `completion_tokens_details.reasoning_tokens`/`audio_tokens`/…）。`n > 1` 时产生

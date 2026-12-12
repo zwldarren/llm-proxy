@@ -11,6 +11,7 @@ builders and execution methods.
 from collections.abc import AsyncIterator
 from typing import Any, cast
 
+from llm_proxy.core.exceptions import ValidationError
 from llm_proxy.models import (
     InternalSpeechRequest,
     InternalSpeechResponse,
@@ -23,6 +24,15 @@ from llm_proxy.providers.base import extract_rate_limit_headers
 from llm_proxy.providers.capabilities.host import AudioSelf
 from llm_proxy.serialization.usage import parse_usage as parse_wire_usage
 
+#: Proxy route each audio capability is served at, keyed by capability name.
+_AUDIO_ROUTES: frozendict[str, str] = frozendict(
+    {
+        "speech": "/v1/audio/speech",
+        "transcription": "/v1/audio/transcriptions",
+        "translation": "/v1/audio/translations",
+    }
+)
+
 
 class AudioCapabilityMixin:
     """Mixin for provider adapters that support speech, transcription, and translation."""
@@ -30,6 +40,24 @@ class AudioCapabilityMixin:
     SPEECH_ENDPOINT: str = ""
     TRANSCRIPTION_ENDPOINT: str = ""
     TRANSLATION_ENDPOINT: str = ""
+
+    #: Provider-specific advice appended to the 400 for an audio capability this
+    #: adapter has no endpoint for, keyed by capability name. Which endpoint exists
+    #: instead is a property of the upstream, so each adapter states it.
+    AUDIO_ENDPOINT_HINTS: frozendict[str, str] = frozendict({})
+
+    def _audio_endpoint_unsupported(self: AudioSelf, capability: str) -> ValidationError:
+        """400 for an audio endpoint this provider does not serve.
+
+        A bare ``NotImplementedError`` would reach the client as an opaque 500; the
+        refusal names the capability and points at what the upstream serves instead
+        (endpoint existence, not capability gating - ADR-0071).
+        """
+        hint = self.AUDIO_ENDPOINT_HINTS.get(capability, "")
+        message = f"{self.provider_name} does not serve {_AUDIO_ROUTES[capability]}."
+        if hint:
+            message = f"{message} {hint}"
+        return ValidationError(message=message, code="invalid_request_error", status_code=400)
 
     def _build_speech_raw(self: AudioSelf, request: InternalSpeechRequest) -> dict[str, Any]:
         """Build the speech body; _finalize_body merges extra and applies field policy."""
@@ -62,7 +90,7 @@ class AudioCapabilityMixin:
         if self.SPEECH_ENDPOINT:
             model = request.model if request else None
             return self._resolve_endpoint_url("speech", self.SPEECH_ENDPOINT, model=model)
-        raise NotImplementedError("Subclasses must define SPEECH_ENDPOINT or override _speech_url")
+        raise self._audio_endpoint_unsupported("speech")
 
     def _transcription_url(
         self: AudioSelf, request: InternalTranscriptionRequest | None = None
@@ -72,17 +100,13 @@ class AudioCapabilityMixin:
             return self._resolve_endpoint_url(
                 "transcription", self.TRANSCRIPTION_ENDPOINT, model=model
             )
-        raise NotImplementedError(
-            "Subclasses must define TRANSCRIPTION_ENDPOINT or override _transcription_url"
-        )
+        raise self._audio_endpoint_unsupported("transcription")
 
     def _translation_url(self: AudioSelf, request: InternalTranslationRequest | None = None) -> str:
         if self.TRANSLATION_ENDPOINT:
             model = request.model if request else None
             return self._resolve_endpoint_url("translation", self.TRANSLATION_ENDPOINT, model=model)
-        raise NotImplementedError(
-            "Subclasses must define TRANSLATION_ENDPOINT or override _translation_url"
-        )
+        raise self._audio_endpoint_unsupported("translation")
 
     def _build_transcription_data(
         self: AudioSelf, request: InternalTranscriptionRequest, stream: bool = False

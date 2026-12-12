@@ -310,6 +310,8 @@ class ModelRepository(BaseRepository):
     _APPLY_METADATA_FIELDS = frozenset(
         {
             "supports_images",
+            "supports_audio_input",
+            "supports_video_input",
             "attachment",
             "reasoning",
             "tool_call",

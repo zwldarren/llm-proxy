@@ -23,6 +23,10 @@ from llm_proxy.protocols.openresponses.serializer import (
 )
 from llm_proxy.protocols.openresponses.streaming_emitter import StreamingContentEmitter
 from llm_proxy.protocols.openresponses.streaming_events import StreamingEventFactory
+from llm_proxy.serialization._shared_degradation import (
+    image_url_from_part,
+    media_url_placeholder,
+)
 from llm_proxy.serialization.responses_toolkit import generate_item_id
 from llm_proxy.serialization.usage import UsageAccumulator, merge_latest
 from llm_proxy.streaming.accumulation import CanonicalDelta, SegmentAccumulator
@@ -33,6 +37,15 @@ from llm_proxy.streaming.transformer import (
 )
 
 logger = get_logger(__name__)
+
+
+def _image_delta_placeholder(image: Any) -> str | None:
+    """Text stand-in for one streamed image, or None when it carries no source."""
+    if not isinstance(image, dict) or image.get("type") != "image_url":
+        return None
+    url = image_url_from_part(image)
+    return media_url_placeholder("Image", url) if url else None
+
 
 # Raw reasoning delta/done events become the summary event family, whose names are
 # identical in both specs.
@@ -151,6 +164,11 @@ class OpenResponsesStreamingState:
     sequence_number: int = -1
     # Track items that have been closed (emitted output_item.done)
     closed_items: set[int] = field(default_factory=set)
+    # The standalone ``output_audio`` item's slot (audio cannot ride a message
+    # item: ``ResponseOutputMessage.content`` is text or refusal), plus its
+    # accumulated base64 payload and transcript.
+    audio_item_index: int | None = None
+    accumulated_audio: dict[int, dict[str, str]] = field(default_factory=dict)
     # Provider tool_call index → output item index, so tool calls avoid pending and
     # closed content items.
     tool_call_index_map: dict[int, int] = field(default_factory=dict)
@@ -802,10 +820,33 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
         if annotations:
             events += self._emitter._emit_annotations(annotations)
 
+        events += self._emit_streamed_media(delta)
+
         tool_calls = delta.get("tool_calls")
         if tool_calls:
             events += self._emitter._emit_tool_calls(tool_calls)
 
+        return events
+
+    def _emit_streamed_media(self, delta: dict[str, Any]) -> str:
+        """Surface streamed media: images as placeholder text, audio as its item.
+
+        The Responses wire has no output part for a model-produced image, so an image
+        arrives as the same ``[Image: …]`` text stand-in the non-streaming formatter
+        emits. Audio has a real slot (``output_audio``), so it goes out as
+        ``response.audio.delta`` events instead of a placeholder.
+        """
+        events = ""
+        images = delta.get("images")
+        if isinstance(images, list):
+            for image in images:
+                placeholder = _image_delta_placeholder(image)
+                if placeholder:
+                    events += self._emitter._emit_text_content(placeholder)
+
+        audio = delta.get("audio")
+        if isinstance(audio, dict):
+            events += self._emitter._emit_audio(audio)
         return events
 
     def _process_finish(self, finish_reason: str) -> str:
@@ -878,6 +919,8 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
                     item_type=item_type,
                     status=done_status,
                 )
+            elif item_type == "output_audio":
+                events += self._emitter._close_audio_item(item_idx, status=done_status)
             else:
                 accumulated = self.state.accumulated_text.get(key, "")
                 content_type = self.state.content_types.get(key, "output_text")

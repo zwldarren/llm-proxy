@@ -1306,7 +1306,7 @@ const confirmDelete = async () => {
             </TabsContent>
 
             <TabsContent value="capabilities" class="space-y-6 mt-0">
-              <!-- Feature-bound capabilities: these gate proxy behavior -->
+              <!-- Capabilities that steer routing or endpoint access -->
               <div class="space-y-4">
                 <div>
                   <h2 class="text-sm font-semibold text-foreground border-b border-border/60 pb-2">

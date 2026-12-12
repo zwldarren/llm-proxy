@@ -15,18 +15,21 @@ or more providers with capability flags, context size, and prices.
 | --- | --- |
 | **Name** | Client-facing alias (for example `gpt-5.6-luna`). Unique, exact match only (no wildcards) |
 | **Provider mappings** | One entry per provider that can serve it: `provider_name`, upstream `provider_model_name`, `priority`, and `weight` |
-| **Capability flags** | `supports_images` (vision), `supports_image_generation`, `supports_tts`, `supports_stt`, `supports_embedding`, `supports_rerank`, `supports_realtime`, `supports_systemone` (decision models) |
+| **Capability flags** | `supports_images` (vision), `supports_audio_input`, `supports_video_input`, `supports_image_generation`, `supports_tts`, `supports_stt`, `supports_embedding`, `supports_rerank`, `supports_realtime`, `supports_systemone` (decision models) |
 | **Catalog metadata** | `context_length`, `max_output_tokens`, family, release date, knowledge cut-off, and models.dev attributes (`attachment`, `reasoning`, `tool_call`, `structured_output`, `temperature`, `open_weights`, `status`) |
 | **Pricing** | Model-level rates, optionally overridden per mapping (see below) |
 | **Parameter overrides** | Extra parameters injected by provider config → model → mapping (most specific wins) |
 | **Retry/timeout** | `max_retries` overrides the global default for this model |
 | **Smart routing fields** | `auto_eligible`, `quality_tier` (`economy`/`balanced`/`premium`), `routing_assignments`, used only when [smart routing](../api/routing.md) is on |
 
-Not every flag is enforced on the request path: `supports_images` and
-`context_length` filter smart-routing candidates, `supports_realtime` is enforced on
-the Realtime WebSocket, `supports_rerank` gates `/v1/rerank` (a model without it is
-rejected with `400`), and `supports_systemone` gates `/v1/systemone` and
-`/v1/decisions`. The remaining flags are catalog and display metadata.
+Not every flag is enforced on the request path: `supports_images`,
+`supports_audio_input` and `supports_video_input` (together with `context_length`)
+filter smart-routing candidates, `supports_realtime` is enforced on the Realtime
+WebSocket, `supports_rerank` gates `/v1/rerank` (a model without it is rejected with
+`400`), and `supports_systemone` gates `/v1/systemone` and `/v1/decisions`. The
+remaining flags (`supports_image_generation`, `supports_tts`, `supports_stt`,
+`supports_embedding`) are catalog and display metadata; the corresponding audio and
+image endpoints are not gated by them.
 
 ## Provider priority, weight and fallback {#provider-priority-and-fallback}
 

@@ -734,6 +734,17 @@ class GeminiAdapter(
             stream = bool(request.stream)
         return self._build_url(request.model, stream=stream)
 
+    #: Gemini serves speech synthesis through ``generateContent`` (``speech`` above)
+    #: but exposes no transcription or translation route in the shape this proxy
+    #: calls; the mixin's default URL builders turn the gap into the client's 400.
+    AUDIO_ENDPOINT_HINTS: frozendict[str, str] = frozendict(
+        {
+            "transcription": "Send the audio as an 'input_audio' content part to "
+            "/v1/chat/completions, or ask for a transcription in the prompt.",
+            "translation": "Ask for a translation in the prompt instead.",
+        }
+    )
+
     def speech_stream_media_type(self, request: InternalSpeechRequest) -> str | None:
         if self._wants_pcm(request.response_format):
             return self._SPEECH_PCM_CONTENT_TYPE

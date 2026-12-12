@@ -15,6 +15,7 @@ from orjson import JSONDecodeError
 from llm_proxy.models.content_blocks import ContentBlock
 from llm_proxy.models.finish_reasons import to_openai_finish_reason
 from llm_proxy.models.types import Usage
+from llm_proxy.serialization._shared_degradation import image_url_from_part
 from llm_proxy.serialization.usage import UsageAccumulator
 from llm_proxy.streaming.accumulation import SegmentAccumulator
 from llm_proxy.streaming.sse_parse import iter_sse_data_events
@@ -308,6 +309,7 @@ class OpenAIStreamingTransformer(StreamingTransformer):
     def _normalize_delta(self, delta: dict) -> dict:
         """Normalize a delta: unknown fields pass through, tool calls and obfuscation handled."""
         result = _strip_internal_keys(delta)
+        self._normalize_media(result)
         tool_calls = result.get("tool_calls")
         if isinstance(tool_calls, list):
             normalized_tool_calls = []
@@ -330,6 +332,42 @@ class OpenAIStreamingTransformer(StreamingTransformer):
                 secrets.choice(string.ascii_letters + string.digits) for _ in range(length)
             )
         return result
+
+    def _normalize_media(self, result: dict) -> None:
+        """Render streamed images as markdown and drop the engine-only media fields.
+
+        Chat has no output image part, so ``![image](…)`` in the content delta is what a
+        client can display; the ``images`` array itself is a proxy-canonical part (or an
+        OpenRouter extension) and is not part of the Chat delta, so it does not ride the
+        wire. ``audio.mime_type`` names the media type for the segment engine and the
+        protocols that carry audio natively (ADR-0071), and has no Chat field.
+        """
+        images = result.pop("images", None)
+        audio = result.get("audio")
+        if isinstance(audio, dict):
+            # ``mime_type`` tells the engine which media type the audio carries; the
+            # Chat audio delta has no such field.
+            trimmed = {
+                key: value
+                for key, value in _strip_internal_keys(audio).items()
+                if key != "mime_type"
+            }
+            if trimmed:
+                result["audio"] = trimmed
+            else:
+                del result["audio"]
+        if not isinstance(images, list):
+            return
+        markdown = []
+        for part in images:
+            url = image_url_from_part(part) if isinstance(part, dict) else None
+            if url:
+                markdown.append(f"![image]({url})")
+        if not markdown:
+            return
+        joined = "\n".join(markdown)
+        existing = result.get("content")
+        result["content"] = f"{existing}\n{joined}" if existing else joined
 
     def _normalize_tool_call(self, tool_call: dict) -> dict | None:
         """Normalize a tool call, passing unknown fields through.

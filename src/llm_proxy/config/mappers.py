@@ -127,6 +127,8 @@ def map_model_record(record: ModelRecord) -> ModelConfig | None:
         quality_tier=record.quality_tier,
         routing_assignments=record.routing_assignments,
         supports_images=record.supports_images,
+        supports_audio_input=record.supports_audio_input,
+        supports_video_input=record.supports_video_input,
         supports_image_generation=record.supports_image_generation,
         supports_tts=record.supports_tts,
         supports_stt=record.supports_stt,

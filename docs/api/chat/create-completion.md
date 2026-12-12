@@ -131,7 +131,9 @@ When routing to an OpenAI upstream (which uses the Responses API), `seed`, `n`,
   `encrypted_content` (opaque payload for redacted reasoning or a bridged
   provider signature), `reasoning_segments` (only for an interleaved turn; see
   above), `refusal`, `audio`, and `annotations` when applicable. Generated images
-  appear as markdown inside `content`.
+  appear as markdown inside `content`. Audio uses the native `audio` field; a video
+  block has no Chat Completions slot and becomes a `[Video: …]` text stand-in, and a
+  `file_id` image (which has no URL to render) a `[Image: …]` placeholder.
 - `usage`: `prompt_tokens`, `completion_tokens`, `total_tokens`, with details
   (`prompt_tokens_details.cached_tokens`/`audio_tokens`,
   `completion_tokens_details.reasoning_tokens`/`audio_tokens`/…). `n > 1` produces `n`

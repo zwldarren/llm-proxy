@@ -141,9 +141,15 @@ ZDR 组织在上游是无状态的，但请求省略 `store` 时代理看不出�
   `output_tokens_details.reasoning_tokens`。
 - 状态推导：finish reason 为 `length`/`content_filter` → `incomplete`；出错 →
   `failed`，并带一个 `error` 对象。
-- 输出条目：`message`（含 `output_text` 和 annotations）、`function_call`、
-  `custom_tool_call`、`web_search_call`、推理条目，以及其他上游条目（按原位置保留）。
+- 输出条目：`message`（含 `output_text` 和 annotations）、`output_audio`（生成的语音）、
+  `function_call`、`custom_tool_call`、`web_search_call`、推理条目，以及其他上游条目
+  （按原位置保留）。
 - 输出为空时仍会返回一个 message 条目，其 `output_text` 为空。
+- 生成的音频使用规范原生的 `output_audio` 条目（`data`、`transcript`），流式路径以
+  `response.audio.delta` 和 `response.audio.transcript.delta` 发出；规范没有视频输出项，
+  也没有模型生成的图像输出项，因此这两类块（以及 `file_id` 图像、源为 `file_id` 或 URL
+  引用的音频块）以 `output_text` 条目呈现（`[Video: …]`、`[Image: …]`、
+  `[Audio: …]`）；流式路径发出同样的占位符。
 
 无法解析的 `previous_response_id` 会以 **400** `previous_response_not_found` 失败，
 而不是悄悄续接。

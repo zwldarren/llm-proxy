@@ -13,6 +13,9 @@ These tests pin the translation back to the Responses wire shapes
 text degradation for media the Responses API cannot accept (a video URL).
 """
 
+import pytest
+
+from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.models import (
     AudioBlock,
     ConversationContext,
@@ -395,10 +398,53 @@ class TestVideoTranslation:
             {"type": "input_text", "text": "[Video]"},
         ]
 
+    def test_audio_in_a_tool_output_fails_under_error_policy(self):
+        # The wire has no slot there and the operator asked to fail rather than
+        # rewrite the payload (ADR-0071).
+        request = InternalRequest(
+            model="gpt-6-luna",
+            conversation=ConversationContext(
+                messages=[
+                    Message(role="assistant", content=[ToolUseBlock(id="c1", name="f", input={})]),
+                    Message(
+                        role="tool",
+                        content=[
+                            ToolResultBlock(
+                                tool_use_id="c1",
+                                content=[
+                                    AudioBlock(
+                                        source=AudioSource(
+                                            type="base64", data="AAAA", media_type="audio/wav"
+                                        )
+                                    )
+                                ],
+                            )
+                        ],
+                    ),
+                ]
+            ),
+            params=GenerationParams(),
+        )
+
+        with pytest.raises(ProviderError, match="cannot represent"):
+            serializer._build_provider_request(
+                request,
+                BuildContext(
+                    provider_name="openai",
+                    model="gpt-6-luna",
+                    target_endpoint="responses",
+                    unsupported_block_policy="error",
+                    supported_content_blocks=serializer.supported_content_blocks,
+                ),
+            )
+
     def test_video_url_degrades_to_text(self):
-        # A video URL has no Responses content part; the URL is preserved as a
-        # text placeholder instead of an invalid ``video_url``.
-        parts = _parts(
+        # A video URL has no Responses content part: the block degrades to the
+        # media-type placeholder (the request-side contract, never a handle the
+        # upstream cannot resolve) instead of an invalid ``video_url``. The
+        # converter collapses a text-only turn to a plain string, which the wire
+        # accepts.
+        message = _content(
             [
                 Message(
                     role="user",
@@ -411,8 +457,11 @@ class TestVideoTranslation:
                     ],
                 )
             ]
-        )
-        assert parts == [{"type": "input_text", "text": "[Video: https://example.com/v.mp4]"}]
+        )[0]
+        content = message["content"]
+        if isinstance(content, str):
+            content = [{"type": "input_text", "text": content}]
+        assert content == [{"type": "input_text", "text": "[Video: video]"}]
 
 
 class TestUnsupportedTopLevelParams:

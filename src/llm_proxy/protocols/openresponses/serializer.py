@@ -62,6 +62,11 @@ from llm_proxy.protocols.openresponses.schemas import ResponsesRequest
 from llm_proxy.protocols.openresponses.usage_payload import build_usage_payload
 from llm_proxy.protocols.registry import register_protocol_serializer
 from llm_proxy.protocols.serializer_base import ProtocolSerializer
+from llm_proxy.serialization._shared_degradation import (
+    document_output_placeholder,
+    file_output_placeholder,
+    media_output_placeholder,
+)
 from llm_proxy.serialization.content_parsers import (
     REDACTED_THINKING_TEXT,
     attach_prompt_cache_breakpoint,
@@ -1875,17 +1880,41 @@ def _format_refusal_block(
     }
 
 
-def _format_media_block(block: ImageBlock | DocumentBlock | FileBlock) -> dict[str, Any]:
-    if isinstance(block, ImageBlock):
-        text = f"[Image: {block.source.media_type or 'unknown'}]"
-        if block.source.type == "file_id":
-            text = f"[Image: file_id={block.source.data}]"
-    elif isinstance(block, DocumentBlock):
-        title = f" '{block.title}'" if block.title else ""
-        text = f"[Document{title}: {block.source.media_type or 'unknown'}]"
+def _format_output_audio_block(block: AudioBlock) -> dict[str, Any] | None:
+    """Render an AudioBlock as the spec's ``output_audio`` item.
+
+    ``ResponseOutputAudio.data`` must be base64 audio and the item has no URL or
+    reference field, so a ``url``/``file_id`` source returns None and the caller keeps
+    the text placeholder instead of losing the turn.
+    """
+    source = block.source
+    if source.type != "base64":
+        return None
+    if not source.data and not source.transcript:
+        return None
+    return {
+        "type": "output_audio",
+        "data": source.data,
+        "transcript": source.transcript or "",
+    }
+
+
+def _format_media_block(
+    block: ImageBlock | AudioBlock | VideoBlock | DocumentBlock | FileBlock,
+) -> dict[str, Any]:
+    """Render a media block the Responses wire cannot carry as a text item.
+
+    The spec has no output part for generated video or for a model-produced image
+    (image generation is its own item type), so the media type or reference is
+    surfaced as ``output_text`` instead of dropping the block. Audio has a native
+    slot (``output_audio``) and only reaches here when its source cannot fill it.
+    """
+    if isinstance(block, DocumentBlock):
+        text = document_output_placeholder(block)
+    elif isinstance(block, FileBlock):
+        text = file_output_placeholder(block)
     else:
-        file_name = block.filename or block.file_id or "unknown"
-        text = f"[File: {file_name}]"
+        text = media_output_placeholder(block)
     return {
         "type": "message",
         "id": generate_item_id(),
@@ -1953,7 +1982,12 @@ def _format_output_item(
         return _format_tool_use_block(block, include, web_search_results, context)
     if isinstance(block, RefusalBlock):
         return _format_refusal_block(block, output)
-    if isinstance(block, (ImageBlock, DocumentBlock, FileBlock)):
+    if isinstance(block, AudioBlock):
+        audio_item = _format_output_audio_block(block)
+        if audio_item is not None:
+            return audio_item
+        return _format_media_block(block)
+    if isinstance(block, (ImageBlock, VideoBlock, DocumentBlock, FileBlock)):
         return _format_media_block(block)
     if isinstance(
         block,
@@ -2196,9 +2230,9 @@ class OpenResponsesProtocolSerializer(ProtocolSerializer):
                 output.insert(min(position + inserted, len(output)), dict(raw_item))
 
         status, error, incomplete_details = _build_status_and_error(response)
-        if status == "incomplete" and output:
-            # Spec: an item ending in a terminal incomplete state MUST be the last one emitted,
-            # and the response MUST be incomplete.
+        # Spec: an item ending in a terminal incomplete state MUST be the last one emitted,
+        # and the response MUST be incomplete. ``output_audio`` carries no status field.
+        if status == "incomplete" and output and "status" in output[-1]:
             output[-1]["status"] = "incomplete"
 
         completed_at = int(time.time()) if status != "in_progress" else None

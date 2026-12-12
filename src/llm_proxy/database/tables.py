@@ -203,6 +203,14 @@ class ModelRecord(Base):
     supports_images: Mapped[bool] = mapped_column(
         default=False, nullable=False, server_default=false()
     )
+    #: Media input beyond vision: an audio clip or a video frame the model accepts.
+    #: Smart routing filters the candidate pool by these, like ``supports_images``.
+    supports_audio_input: Mapped[bool] = mapped_column(
+        default=False, nullable=False, server_default=false()
+    )
+    supports_video_input: Mapped[bool] = mapped_column(
+        default=False, nullable=False, server_default=false()
+    )
     # Manually configured model-type capabilities (shown in the model catalog).
     supports_image_generation: Mapped[bool] = mapped_column(
         default=False, nullable=False, server_default=false()

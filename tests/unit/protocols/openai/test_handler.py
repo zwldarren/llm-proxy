@@ -917,8 +917,8 @@ class TestOpenAIStreamingTransformerNormalizeChunks:
 class TestOpenAIStreamingTransformerMultimodal:
     """Tests for multimodal output in streaming transformer."""
 
-    def test_transform_keeps_images_in_delta(self):
-        """Test that delta.images passes through the streaming transformer."""
+    def test_transform_renders_images_as_markdown(self):
+        """Chat has no output image part: the delta carries markdown, not the array."""
 
         transformer = OpenAIStreamingTransformer(model="test")
 
@@ -948,10 +948,8 @@ class TestOpenAIStreamingTransformerMultimodal:
 
         data = orjson.loads(result.removeprefix("data: ").removesuffix("\n\n"))
         delta = data["choices"][0]["delta"]
-        assert "images" in delta
-        assert len(delta["images"]) == 1
-        assert delta["images"][0]["type"] == "image_url"
-        assert "iVBORw0KGgo=" in delta["images"][0]["image_url"]["url"]
+        assert "images" not in delta
+        assert delta["content"] == "![image](data:image/png;base64,iVBORw0KGgo=)"
 
     def test_transform_keeps_audio_in_delta(self):
         """Test that delta.audio passes through the streaming transformer."""

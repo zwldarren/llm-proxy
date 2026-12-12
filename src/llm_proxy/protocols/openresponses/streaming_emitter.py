@@ -83,6 +83,71 @@ class StreamingContentEmitter:
             bucket.append(normalized)
         return events
 
+    def _emit_audio(self, audio: dict[str, Any]) -> str:
+        """Emit the native ``output_audio`` item's delta events.
+
+        Audio cannot ride a message item (``ResponseOutputMessage.content`` is text or
+        refusal), so an open content item is closed first and the audio item keeps its
+        slot for the rest of the turn.
+        """
+        data = audio.get("data")
+        transcript = audio.get("transcript")
+        data = data if isinstance(data, str) else ""
+        transcript = transcript if isinstance(transcript, str) else ""
+        if not data and not transcript:
+            return ""
+
+        events = ""
+        item_idx = self.state.audio_item_index
+        if item_idx is None:
+            if self.state.current_item_index in self.state.pending_items:
+                events += self._close_current_item()
+            item_idx = self.state.current_item_index
+            self.state.audio_item_index = item_idx
+            self.state.pending_items[item_idx] = {
+                "id": generate_item_id(),
+                "type": "output_audio",
+            }
+            self.state.accumulated_audio[item_idx] = {"data": "", "transcript": ""}
+            events += self._factory._create_output_item_added_event(
+                item_id=self.state.pending_items[item_idx]["id"],
+                item_type="output_audio",
+                item_index=item_idx,
+            )
+            # Text that resumes later opens a fresh item instead of appending to
+            # the audio one.
+            self.state.current_item_index += 1
+        elif self.state.current_item_index in self.state.pending_items:
+            # Text opened after the audio item: close it so the audio lane stays
+            # its own item and the two never interleave.
+            events += self._close_current_item()
+
+        bucket = self.state.accumulated_audio[item_idx]
+        if data:
+            bucket["data"] += data
+            events += self._factory._create_audio_delta_event(data)
+        if transcript:
+            bucket["transcript"] += transcript
+            events += self._factory._create_audio_transcript_delta_event(transcript)
+        return events
+
+    def _close_audio_item(self, item_idx: int, status: str = "completed") -> str:
+        """Emit the ``output_audio`` item's terminal events, once."""
+        item = self.state.pending_items.get(item_idx)
+        if item is None or item_idx in self.state.closed_items:
+            return ""
+        events = self._factory._create_audio_done_event()
+        if self.state.accumulated_audio.get(item_idx, {}).get("transcript"):
+            events += self._factory._create_audio_transcript_done_event()
+        events += self._factory._create_output_item_done_event(
+            item_id=item["id"],
+            item_index=item_idx,
+            item_type="output_audio",
+            status=status,
+        )
+        self.state.closed_items.add(item_idx)
+        return events
+
     def _emit_content(self, content: str, content_type: str) -> str:
         """Emit one content delta, closing the current item when the content type changes."""
         events = ""
@@ -183,6 +248,11 @@ class StreamingContentEmitter:
             # Tool-call items close through the tool-call family
             # (``function_call_arguments.done``), not text events.
             events += self._close_tool_call_item(item_idx)
+            return events
+
+        if item_type == "output_audio":
+            events += self._close_audio_item(item_idx)
+            self.state.current_item_index += 1
             return events
 
         content_idx = self.state.current_content_index.get(item_idx, 0)

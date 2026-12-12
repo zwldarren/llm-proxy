@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any
 
 import orjson
 
-from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.core.utils import (
     as_http_url,
     image_media_type_from_name,
@@ -52,13 +51,16 @@ from llm_proxy.models.content_blocks.anthropic_builtin import (
 from llm_proxy.models.finish_reasons import to_anthropic_stop_reason
 from llm_proxy.serialization._shared_degradation import (
     degrade_block_to_text,
+    media_payload_placeholder,
     should_degrade_block,
 )
 from llm_proxy.serialization.content_parsers import (
     parse_audio_block_anthropic,
+    parse_audio_block_openai,
     parse_file_block_anthropic,
     parse_image_block_anthropic,
     parse_video_block_anthropic,
+    parse_video_block_openai,
 )
 from llm_proxy.serialization.responses_toolkit.namespace import (
     flatten_history_tool_name,
@@ -219,6 +221,22 @@ class AnthropicContentMixin:
                     # endpoint declares one); parsing it keeps the video alive when
                     # the request is translated to a chat wire.
                     block = parse_video_block_anthropic(part)
+                    if block:
+                        block.cache_control = self._parse_cache_control(part)
+                        blocks.append(block)
+                        continue
+
+                    # OpenAI-wire media blocks reach this endpoint when a client
+                    # points another SDK at `/v1/messages`; parse them into the
+                    # shared blocks instead of parking the part in a RawBlock (which
+                    # is only replayable verbatim to an Anthropic upstream).
+                    block = parse_video_block_openai(part)
+                    if block:
+                        block.cache_control = self._parse_cache_control(part)
+                        blocks.append(block)
+                        continue
+
+                    block = parse_audio_block_openai(part)
                     if block:
                         block.cache_control = self._parse_cache_control(part)
                         blocks.append(block)
@@ -472,9 +490,9 @@ class AnthropicContentMixin:
         if isinstance(block, ImageBlock):
             return self._format_image_block(block, context=context)
         if isinstance(block, DocumentBlock):
-            return self._format_document_block(block)
+            return self._format_document_block(block, context=context)
         if isinstance(block, AudioBlock):
-            return self._format_audio_block(block)
+            return self._format_audio_block(block, context=context)
         if isinstance(block, VideoBlock):
             # The ``video`` block exists only on MiniMax's compatible wire: a
             # dialect declaring video support gets it, every other upstream falls
@@ -640,7 +658,7 @@ class AnthropicContentMixin:
 
     def _format_image_block(
         self, block: ImageBlock, context: BuildContext | None = None
-    ) -> dict[str, Any] | None:
+    ) -> dict[str, Any]:
         """Format an ImageBlock onto an ``image`` block.
 
         An unrepresentable payload (unsupported media type, empty URL/file_id,
@@ -652,7 +670,9 @@ class AnthropicContentMixin:
         if source.type == "base64":
             media_type = _normalize_image_media_type(source.media_type)
             if media_type not in _ANTHROPIC_IMAGE_MEDIA_TYPES:
-                return self._unsupported_media_fallback(block, context)
+                return self._unsupported_media_fallback(
+                    block, context, "Messages has no image block for this media type"
+                )
             source_dict = {
                 "type": "base64",
                 "media_type": media_type,
@@ -661,10 +681,14 @@ class AnthropicContentMixin:
         elif source.type in ("url", "file_id") and source.data:
             formatted_source = self._format_file_source(source)
             if formatted_source is None:
-                return self._unsupported_media_fallback(block, context)
+                return self._unsupported_media_fallback(
+                    block, context, "the image source type is unrepresentable"
+                )
             source_dict = formatted_source
         else:
-            return self._unsupported_media_fallback(block, context)
+            return self._unsupported_media_fallback(
+                block, context, "the image source type is unrepresentable"
+            )
         image_block: dict[str, Any] = {"type": "image", "source": source_dict}
         if block.transformations:
             image_block["transformations"] = block.transformations
@@ -673,32 +697,36 @@ class AnthropicContentMixin:
         return image_block
 
     def _unsupported_media_fallback(
-        self, block: ContentBlock, context: BuildContext | None
-    ) -> dict[str, Any] | None:
+        self,
+        block: ContentBlock,
+        context: BuildContext | None,
+        reason: str,
+    ) -> dict[str, Any]:
         """Apply ``unsupported_block_policy`` to an unrepresentable payload.
 
         Unlike ``_format_unsupported_block``, which keys off the block *type*, this
         handles a supported type whose payload cannot be represented (an SVG, an
-        empty URL).
+        empty URL). ``drop`` and ``degrade`` both keep the placeholder (ADR-0071);
+        ``error`` fails the request instead of silently rewriting it.
         """
         policy = context.unsupported_block_policy if context else "drop"
-        if policy == "error":
-            raise ProviderError(
-                message=(
-                    f"Provider '{self.provider_name}' cannot represent this "
-                    f"{type(block).__name__} payload (unsupported media or source "
-                    "type). Remove or replace the block, or set "
-                    "unsupported_block_policy to 'drop' or 'degrade'."
-                ),
-                error_type="invalid_request_error",
-                provider_name=self.provider_name,
-            )
-        if policy == "degrade":
-            return {"type": "text", "text": degrade_block_to_text(block)}
-        return None
+        placeholder = media_payload_placeholder(
+            block, provider_name=self.provider_name, policy=policy, reason=reason
+        )
+        return {"type": "text", "text": placeholder}
 
-    def _format_document_block(self, block: DocumentBlock) -> dict[str, Any] | None:
-        """Format a DocumentBlock, or ``None`` for unsupported source types."""
+    def _format_document_block(
+        self, block: DocumentBlock, context: BuildContext | None = None
+    ) -> dict[str, Any]:
+        (
+            """Format a DocumentBlock, following ``unsupported_block_policy`` when its
+        source type is unrepresentable.
+
+        Always returns a block: ``drop``/``degrade`` keep the placeholder text and
+        ``error`` raises.
+        """
+            ""
+        )
         source = block.source
         source_dict = self._format_file_source(source)
         if source_dict is not None:
@@ -723,7 +751,9 @@ class AnthropicContentMixin:
             if source.media_type:
                 doc_block["source"]["media_type"] = source.media_type
         else:
-            return None
+            return self._unsupported_media_fallback(
+                block, context, "the document source type is unrepresentable"
+            )
         if block.title:
             doc_block["title"] = block.title
         if block.citations:
@@ -734,18 +764,18 @@ class AnthropicContentMixin:
             doc_block["cache_control"] = self._format_cache_control(block.cache_control)
         return doc_block
 
-    def _format_audio_block(self, block: AudioBlock) -> dict[str, Any]:
-        """Degrade an AudioBlock to a text placeholder.
+    def _format_audio_block(
+        self, block: AudioBlock, context: BuildContext | None = None
+    ) -> dict[str, Any]:
+        """Degrade an AudioBlock to a text placeholder, or fail under ``error``.
 
-        Messages has no audio block, so ``{"type": "audio"}`` is rejected: a
-        ``file_id`` source is named and base64/URL sources degrade by media type.
+        Messages has no audio block, so ``{"type": "audio"}`` is rejected. The block
+        type is supported but the payload is not, so the policy applies here rather
+        than in ``_format_unsupported_block``.
         """
-        if block.source.type == "file_id":
-            return {
-                "type": "text",
-                "text": f"[Audio: file_id={block.source.data}]",
-            }
-        return {"type": "text", "text": degrade_block_to_text(block)}
+        return self._unsupported_media_fallback(
+            block, context, "Anthropic Messages has no audio content block"
+        )
 
     def _supports_video_block(self, context: BuildContext | None) -> bool:
         """Whether the target wire carries a ``video`` block, as the dialect

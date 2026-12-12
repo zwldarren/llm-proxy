@@ -15,6 +15,11 @@ from llm_proxy.models.finish_reasons import to_anthropic_stop_reason
 from llm_proxy.models.tools import is_web_search_tool_name
 from llm_proxy.models.types import Usage
 from llm_proxy.protocols.anthropic.usage_payload import build_usage_payload
+from llm_proxy.serialization._shared_degradation import (
+    image_url_from_part,
+    media_type_placeholder,
+    media_url_placeholder,
+)
 from llm_proxy.serialization.anthropic import (
     ANTHROPIC_USAGE_EXTENSION_KEYS,
     parse_usage_and_provider_extras,
@@ -37,6 +42,25 @@ from llm_proxy.streaming.transformer import (
     PendingTerminalState,
     StreamingTransformer,
 )
+
+
+def _media_placeholder(frag: CanonicalDelta) -> str | None:
+    """Text stand-in for an opened media segment, or None when it names no media.
+
+    Messages carries no audio block and an image is input-only, so the URL or media
+    type rides a text block instead of the segment being dropped.
+    """
+    payload = frag.payload or {}
+    image = payload.get("image")
+    if isinstance(image, dict):
+        url = image_url_from_part(image)
+        if url:
+            return media_url_placeholder("Image", url)
+        return media_type_placeholder("Image", None)
+    if payload.get("audio_data") is not None:
+        mime_type = payload.get("audio_media_type")
+        return media_type_placeholder("Audio", mime_type if isinstance(mime_type, str) else None)
+    return None
 
 
 def _thinking_block_start() -> dict[str, Any]:
@@ -753,11 +777,12 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
     def _open_is_suppressed(self, kind: str, frag: CanonicalDelta) -> bool:
         """Whether a segment open renders nothing on the wire.
 
-        ``refusal`` and ``media`` have no wire representation; thinking does not
-        resume after text (ADR-0031), though a signature-only fragment still
+        A refusal has no wire representation; a media segment opens a text block
+        through :meth:`_open_wire_block` instead of being suppressed. Thinking does
+        not resume after text (ADR-0031), though a signature-only fragment still
         renders, since the signature is what clients echo back.
         """
-        if kind in ("refusal", "media"):
+        if kind == "refusal":
             return True
         if kind == "reasoning" and self._text_output_started:
             return bool(frag.text or frag.is_redacted)
@@ -781,10 +806,36 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
     def _open_wire_block(self, kind: str, frag: CanonicalDelta, chunks: list[str]) -> None:
         """Start the wire block for an opened segment, unless one is already open.
 
-        Suppressed opens (``refusal``, ``media``, thinking after text) render
-        nothing; a tool call without id and name stays unopened.
+        A refusal stays suppressed (it is a stop reason here) and thinking after text
+        is suppressed; a tool call without id and name stays unopened. A media segment
+        opens a text block carrying its placeholder, matching the non-streaming
+        formatter's degradation of audio and video.
         """
-        if kind in ("refusal", "media"):
+        if kind == "refusal":
+            return
+        if kind == "media":
+            placeholder = _media_placeholder(frag)
+            if placeholder is None:
+                return
+            if self._wire_open_kind is not None:
+                self._flush_wire_block(chunks)
+            chunks.append(
+                self._content_block_start(self._current_block_index, {"type": "text", "text": ""})
+            )
+            # The wire block is a text block, but its lane is media: the kind keeps
+            # ``SegmentClosed`` matching the lane it closes, and further images of the
+            # same lane append to this block.
+            self._wire_open_kind = "media"
+            self._wire_block_state = "engine"
+            self._wire_is_redacted = False
+            # The client has seen text, so thinking must not resume after it (ADR-0031).
+            self._text_output_started = True
+            chunks.append(
+                self._content_block_delta(
+                    self._current_block_index,
+                    {"type": "text_delta", "text": placeholder},
+                )
+            )
             return
         if self._open_is_suppressed(kind, frag):
             return
@@ -930,7 +981,20 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                             {"type": "input_json_delta", "partial_json": frag.text},
                         )
                     )
-            # refusal and media appends render nothing: no wire representation.
+            elif kind == "media":
+                # The lane's first image opened the placeholder text block; every
+                # further image appends its own so a multi-image turn stays visible.
+                # Audio chunks also arrive as appends and must not repeat the label.
+                payload = frag.payload or {}
+                placeholder = _media_placeholder(frag) if "image" in payload else None
+                if placeholder and self._wire_open_kind == "media":
+                    chunks.append(
+                        self._content_block_delta(
+                            self._current_block_index,
+                            {"type": "text_delta", "text": f"\n{placeholder}"},
+                        )
+                    )
+            # refusal appends render nothing: no wire representation.
 
         if pending_estimated is not None and not self._text_output_started:
             if self._wire_open_kind != "reasoning":

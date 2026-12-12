@@ -1198,7 +1198,7 @@ def test_web_search_options_from_openai_to_anthropic_tool(serializer):
 
 
 def test_build_provider_request_degrades_audio_file_id_to_text(serializer):
-    """AudioBlock with file_id should be degraded to text, not crash."""
+    """A file_id audio block degrades to its media type, not to the handle (ADR-0071)."""
     from llm_proxy.models.content_blocks import AudioBlock
     from llm_proxy.models.types import AudioSource
 
@@ -1225,7 +1225,7 @@ def test_build_provider_request_degrades_audio_file_id_to_text(serializer):
     messages = body["messages"]
     assert len(messages) == 1
     content = messages[0]["content"]
-    assert any(c.get("type") == "text" and "file_abc123" in c.get("text", "") for c in content)
+    assert any(c.get("type") == "text" and c.get("text") == "[Audio: audio/mpeg]" for c in content)
 
 
 def test_build_provider_request_degrades_audio_base64_and_url_to_text(serializer):

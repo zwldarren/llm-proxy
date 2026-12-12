@@ -91,6 +91,8 @@ def _model_record(mappings, **overrides) -> SimpleNamespace:
         quality_tier="premium",
         routing_assignments=["auto"],
         supports_images=True,
+        supports_audio_input=False,
+        supports_video_input=False,
         supports_image_generation=False,
         supports_tts=False,
         supports_stt=False,

@@ -44,3 +44,24 @@ def test_anthropic_error_raises():
             [VideoBlock(source=VideoSource(type="base64", data="abc"))],
             context=_ctx("error"),
         )
+
+
+def _audio():
+    from llm_proxy.models import AudioBlock
+    from llm_proxy.models.types import AudioSource
+
+    return AudioBlock(source=AudioSource(type="base64", data="QUJD", media_type="audio/wav"))
+
+
+def test_anthropic_audio_degrades_to_text():
+    mixin = AnthropicContentMixin()
+    parts = mixin.format_content_blocks([_audio()], context=_ctx("degrade"))
+    assert parts == [{"type": "text", "text": "[Audio: audio/wav]"}]
+
+
+def test_anthropic_audio_error_policy_raises():
+    # The block type is "supported" only in the sense that it is formatted; the
+    # payload has no Anthropic block, so the error policy must still fail loudly.
+    mixin = AnthropicContentMixin()
+    with pytest.raises(ProviderError, match="no audio content block"):
+        mixin.format_content_blocks([_audio()], context=_ctx("error"))

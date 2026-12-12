@@ -32,6 +32,11 @@ from llm_proxy.serialization._shared_degradation import (
 #: is only a display placeholder the parse side recognizes on round-trip.
 REDACTED_THINKING_TEXT = "[redacted]"
 
+#: Chat Completions ``input_audio.format`` container names, onto media types.
+_CHAT_AUDIO_FORMAT_MEDIA_TYPES: frozendict[str, str] = frozendict(
+    {"wav": "audio/wav", "mp3": "audio/mpeg"}
+)
+
 #: Text opening the user turn that carries media a tool message cannot hold. A
 #: turn of images only says so; anything else says "content", because the label
 #: is the sole signal telling the model why a user turn follows a tool result.
@@ -375,19 +380,33 @@ def parse_audio_block_anthropic(part: dict) -> AudioBlock | None:
 
 
 def parse_audio_block_openai(part: dict) -> AudioBlock | None:
+    """Parse a Chat Completions ``input_audio`` part.
+
+    ``format`` is a container name on Chat Completions and an object on Responses
+    (raw PCM carries ``sample_rate``); the object form is kept verbatim in
+    ``AudioBlock.extra`` so a Responses upstream gets its sample rate back.
+    """
     if part.get("type") != "input_audio":
         return None
     audio = part.get("input_audio") or {}
-    data = audio.get("data", "")
-    audio_format = audio.get("format", "wav")
-    _MEDIA_TYPE_MAP = {
-        "wav": "audio/wav",
-        "mp3": "audio/mpeg",
-    }
-    media_type = _MEDIA_TYPE_MAP.get(audio_format, f"audio/{audio_format}")
+    data = audio.get("data")
+    if not isinstance(data, str):
+        data = ""
+    raw_format = audio.get("format", "wav")
+    extra: dict[str, Any] = {}
+    if isinstance(raw_format, dict):
+        kept = {key: value for key, value in raw_format.items() if value is not None}
+        media_type = raw_format.get("type")
+        media_type = media_type if isinstance(media_type, str) else "audio/pcm"
+        extra = {"format": kept}
+    elif isinstance(raw_format, str) and raw_format:
+        media_type = _CHAT_AUDIO_FORMAT_MEDIA_TYPES.get(raw_format, f"audio/{raw_format}")
+    else:
+        media_type = "audio/wav"
     return AudioBlock(
         source=AudioSource(type="base64", data=data, media_type=media_type),
         prompt_cache_breakpoint=extract_prompt_cache_breakpoint(part),
+        extra=extra,
     )
 
 
@@ -417,13 +436,20 @@ def parse_file_block_anthropic(part: dict) -> FileBlock | None:
 
 
 def parse_video_block_openai(part: dict) -> VideoBlock | None:
-    if part.get("type") != "video_url":
-        return None
-    video_url = part.get("video_url") or {}
-    url = video_url.get("url", "")
+    """Parse either OpenAI-dialect video part into a VideoBlock.
 
-    source = create_image_source_from_url(url)
-    if source:
+    Chat Completions spells a URL ``video_url: {url}``; the Responses API spells it
+    ``input_video: {video_url}`` and a handle as ``input_video_reference`` with a
+    flat ``file_id``/``video_id``. Both reach a non-OpenAI target from another SDK,
+    so both parse here rather than degrading to text before the policy sees them.
+    """
+    part_type = part.get("type")
+    if part_type == "video_url":
+        payload = part.get("video_url")
+        url = (payload.get("url") if isinstance(payload, dict) else payload) or ""
+        source = create_image_source_from_url(url) if isinstance(url, str) else None
+        if source is None:
+            return None
         return VideoBlock(
             source=VideoSource(
                 type=source.type,
@@ -431,7 +457,34 @@ def parse_video_block_openai(part: dict) -> VideoBlock | None:
                 media_type=source.media_type,
             )
         )
-    return None
+    if part_type not in ("input_video", "input_video_reference"):
+        return None
+    # ``execution`` says who inspects the video; the wire field carrying the source
+    # already names it, so it rides ``extra`` instead of becoming the source type.
+    extra: dict[str, Any] = {}
+    if part.get("execution") is not None:
+        extra["execution"] = part["execution"]
+    for source_type in ("video_id", "file_id"):
+        value = part.get(source_type)
+        if value:
+            return VideoBlock(
+                source=VideoSource(type=source_type, data=value, media_type=None),
+                extra=extra,
+            )
+    url = part.get("video_url")
+    if not isinstance(url, str) or not url:
+        return None
+    source = create_image_source_from_url(url)
+    if source is None:
+        return None
+    return VideoBlock(
+        source=VideoSource(
+            type=source.type,
+            data=source.data,
+            media_type=source.media_type,
+        ),
+        extra=extra,
+    )
 
 
 def parse_video_block_anthropic(part: dict) -> VideoBlock | None:

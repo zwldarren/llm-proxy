@@ -43,12 +43,13 @@ description: LLM Proxy 常见问题解答：API 密钥与控制台登录区别�
 - 智谱 / Z.AI（GLM）不能在同一条消息里混用 `file` 和图像/视频部分。同时包含两者的消息会被拆成两条（一条放 `file`，另一条放 `image_url` / `video_url`），文本部分和顺序保持不变。
 - 视频 URI 不会由代理下载。Gemini 自行抓取视频，且只可靠支持 YouTube URL、File API URI 或 `gs://` URI，任意 `https://…/v.mp4` 会被上游拒绝。
 - Anthropic 没有 `file` 内容块。Responses 的 `input_file` 会映射到 Anthropic 原生块：`application/pdf`（base64 或 URL）和纯文本（`.txt`、`.md`、`.csv` 等）转为 `document` 块，图像转为 `image` 块，`file_id` 转为 `document` 或 `image` 文件源。不支持的媒体类型（`.docx`、`.xlsx` 等）遵循 `unsupported_block_policy`。
-- Anthropic 没有音频内容块。路由过去的音频会降级为 `[Audio: …]` 文本占位符。
-- OpenAI Responses 的消息接受 `input_text`、`input_image`、`input_file`、`input_audio`（Files API 的 `file_id` 或内联 `audio_url` data URL，原始 PCM 还可带 `format` 对象）以及 `input_video_reference`（由 `video_read` 工具读取：服务端执行用上传的 `file_id`，客户端执行用 `video_id`）。Responses 不支持远程音频 URL。Chat Completions 上游没有 `file_id` 或 URL 音频源，容器名默认只认 `wav`/`mp3`（OpenRouter 另外接受 `aiff`、`aac`、`ogg`、`flac`、`m4a` 和原始 PCM），其余音频降级为 `[Audio: …]` 文本占位符。
+- Anthropic 没有音频内容块。路由过去的音频会降级为 `[Audio: …]` 文本占位符；设置 `unsupported_block_policy: error` 时则以 `400` 失败。
+- OpenAI Responses 的消息接受 `input_text`、`input_image`、`input_file`、`input_audio`（Files API 的 `file_id` 或内联 `audio_url` data URL，原始 PCM 还可带 `format` 对象）以及 `input_video_reference`（由 `video_read` 工具读取：服务端执行用上传的 `file_id`，客户端执行用 `video_id`）。Responses 不支持远程音频 URL。Chat Completions 上游没有 `file_id` 或 URL 音频源，容器名默认只认 `wav`/`mp3`（OpenRouter 另外接受 `aiff`、`aac`、`ogg`、`flac`、`m4a` 和 `pcm16`/`pcm24`），其余音频降级为 `[Audio: …]` 文本占位符；目标无法安全命名的原始 PCM（没有位深的 `audio/pcm`、大端的 `audio/L16`/`L24`）同样降级，而不是发出会被误读的容器名。
 - 由 `file` 部分承载的图像（Responses 的 `input_file`、Chat Completions 的 `file` 部分），在目标上游没有可放图像的 `file` 部分时，会改用它自己的图像部分：Chat Completions 的 `image_url`、Gemini Interactions 的 `image` 内容项、Cohere 的 `image` 块。DeepSeek 的 `file` 部分能放图像但没有 URL 字段，因此只有 URL 的图像会转为 `image_url`。
 - Responses 的 `input_video` 会转为视频块：接受视频的上游（Gemini）会收到视频，不支持视频输入的上游则降级为文本。`input_video_reference` 的 `file_id` / `video_id` 和 `execution` 对 Responses 上游原样保留，其余上游降级。托管引用本身不含字节，因此发给 Gemini 的 `file_data` 不带猜测的 MIME 类型。
 - 多模态工具结果在支持的上游保持结构化（Responses 的 `function_call_output.output`、Gemini 3 的 `functionResponse.parts`）。工具消息里没有媒体位置的协议（Chat Completions 的 `role: "tool"`、Ollama、Cohere 的 `ToolContent`）会把可表示的媒体放进紧随其后的 user 轮次，而不是降级成文本占位符；文档、音频和视频同时会在工具消息中保留文本占位符。
-- 目标提供商完全无法表示的块遵循 `unsupported_block_policy`。**提供商默认**目前对所有提供商均解析为 `drop`，`degrade` 则保留文本占位符（`[Image: …]`、`[File: …]` 或 `[<TypeName> block]`）。
+- 目标提供商完全无法表示的块遵循 `unsupported_block_policy`。**提供商默认**目前对所有提供商均解析为 `drop`，`degrade` 则保留文本占位符（`[Image: …]`、`[File: …]` 或 `[<TypeName> block]`）。若块类型本身受支持、但该协议格式无法寻址其中的媒体载荷（Chat Completions 上的音频 URL、视频引用，Anthropic 上的音频，无法表示的图像/文档源，工具结果里的音频或视频），`drop`/`degrade` 保留占位符，`error` 则以 `400` 失败；块不会被静默丢弃。
+- 生成媒体在输出侧保留客户端仍能使用的内容：URL，或引用（`file_id=…`、`video_id=…`），两者都没有时才退回媒体类型。这与降级的请求提示刻意不同：后者只报媒体类型，因为对读取提示的模型而言句柄毫无意义。Chat Completions 用 `message.audio` 返回音频、用 markdown 返回图像，视频块变成 `[Video: …]` 文本占位。Responses 以原生的 `output_audio` 条目承载音频（流式为 `response.audio.delta` / `response.audio.transcript.delta`）；规范没有视频输出项，也没有模型生成的图像输出项，因此这两类（以及 `file_id` 图像）会变成 `output_text` 项，流式路径发出同样的占位符。Anthropic Messages 原生支持图像和文档，音频、视频以及流式媒体则以文本占位符呈现。
 
 ## 能把日志导出到自己的系统吗？
 

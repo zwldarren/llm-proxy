@@ -28,6 +28,8 @@ class ModelMetadataOption(BaseModel):
     )
     # Derived from ``modalities.input``; ``None`` when the entry publishes none.
     supports_images: bool | None = Field(None, description="Accepts image input (vision)")
+    supports_audio_input: bool | None = Field(None, description="Accepts audio input")
+    supports_video_input: bool | None = Field(None, description="Accepts video input")
 
 
 class SyncMetadataResult(BaseModel):
@@ -63,6 +65,8 @@ class MetadataUpdateItem(BaseModel):
 
     model_name: str = Field(..., description="Model name in proxy to update")
     supports_images: bool | None = Field(None, description="Accepts image input (vision)")
+    supports_audio_input: bool | None = Field(None, description="Accepts audio input")
+    supports_video_input: bool | None = Field(None, description="Accepts video input")
     attachment: bool | None = Field(None, description="Supports file/image attachments")
     reasoning: bool | None = Field(None, description="Supports extended reasoning")
     tool_call: bool | None = Field(None, description="Supports tool/function calling")

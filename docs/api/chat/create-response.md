@@ -148,10 +148,16 @@ The response object carries the full spec surface: `id`, `status` (`queued`,
   `output_tokens_details.reasoning_tokens`.
 - Status derivation: finish reason `length`/`content_filter` → `incomplete`;
   an error → `failed` with an `error` object.
-- Output items: `message` (with `output_text` and annotations), `function_call`,
-  `custom_tool_call`, `web_search_call`, reasoning items, and any other upstream items
-  (preserved at their original position).
+- Output items: `message` (with `output_text` and annotations), `output_audio` (generated
+  speech), `function_call`, `custom_tool_call`, `web_search_call`, reasoning items, and
+  any other upstream items (preserved at their original position).
 - An empty output still returns a message item with an empty `output_text`.
+- The spec has a native `output_audio` item (`data`, `transcript`) for generated
+  audio, streamed as `response.audio.delta` and `response.audio.transcript.delta`; it
+  has no output part for generated video and none for a model-produced image, so those
+  blocks (and a `file_id` image, and an audio block whose source is a `file_id` or
+  URL reference) are surfaced as `output_text` items (`[Video: …]`, `[Image: …]`,
+  `[Audio: …]`); the stream emits the same placeholders.
 
 Unresolvable `previous_response_id` fails with **400** `previous_response_not_found`
 instead of silently continuing.

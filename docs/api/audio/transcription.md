@@ -75,7 +75,8 @@ SSE; the proxy adds `include[]=usage` upstream automatically.
 
 `openai`, the `openai-compatible` family (except `qwen`/`qwen-intl`, whose
 OpenAI-compatible ASR surface is `/chat/completions` with `input_audio` instead),
-`gemini` (native STT), and `openrouter` (STT). See the
+and `openrouter` (STT). `gemini` has no transcription endpoint: send the audio
+as an `input_audio` content part to `/v1/chat/completions` instead. See the
 [capability matrix](../endpoints.md#capability-matrix).
 
 ## Related

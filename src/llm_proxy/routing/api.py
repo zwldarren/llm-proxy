@@ -43,6 +43,7 @@ from llm_proxy.routing.signals.structural import StructuralSignal
 from llm_proxy.routing.structural import estimate_tokens
 from llm_proxy.routing.types import (
     CandidatePool,
+    MediaDemand,
     RoutingConfig,
     RoutingConstraints,
     RoutingDecision,
@@ -126,26 +127,36 @@ def _estimate_conversation_tokens(messages: list[dict[str, Any]] | None) -> int:
     return total
 
 
-def _messages_contain_images(messages: list[dict[str, Any]] | None) -> bool:
-    """Any message contains image content.
+def _content_part_types(node: Any, depth: int = 0) -> list[str]:
+    """Every content-part type under one message, including nested tool content.
 
-    Handles OpenAI ``image_url``, Anthropic ``image``, Responses
-    ``input_image`` and legacy ``inline_data`` shapes.
+    A media part can arrive inside a tool result (Anthropic ``tool_result.content``,
+    Responses ``function_call_output.output``), and it still needs a model that can
+    read it, so the walk descends into those two fields.
     """
-    if not messages:
-        return False
-    for msg in messages:
-        content = msg.get("content") if isinstance(msg, dict) else None
-        if isinstance(content, list):
-            for item in content:
-                if isinstance(item, dict) and item.get("type") in {
-                    "image_url",
-                    "image",
-                    "input_image",
-                    "inline_data",
-                }:
-                    return True
-    return False
+    if depth > 4:
+        return []
+    if isinstance(node, list):
+        return [part for item in node for part in _content_part_types(item, depth + 1)]
+    if not isinstance(node, dict):
+        return []
+    types = [node["type"]] if isinstance(node.get("type"), str) else []
+    for key in ("content", "output"):
+        nested = node.get(key)
+        if isinstance(nested, (list, dict)):
+            types.extend(_content_part_types(nested, depth + 1))
+    return types
+
+
+def _message_media_demand(messages: list[dict[str, Any]] | None) -> MediaDemand:
+    """Media modalities the conversation carries, from its content-part types."""
+    part_types: list[str] = []
+    for msg in messages or []:
+        if isinstance(msg, dict):
+            # The walk covers a message's ``content`` and a Responses
+            # ``function_call_output``'s ``output`` alike.
+            part_types.extend(_content_part_types(msg))
+    return MediaDemand.from_part_types(part_types)
 
 
 def _enrich_features_from_messages(
@@ -743,7 +754,6 @@ def route(
     *,
     rng: random.Random | None = None,
     mode_weights: dict[str, float] | None = None,
-    require_images: bool = False,
     classification: RoutingClassification | None = None,
     judge: JudgeConsultation | None = None,
     degrade: bool = False,
@@ -783,8 +793,7 @@ def route(
     effective_pricing = pool.pricing
     routing_assignments = getattr(pool, "routing_assignments", None)
 
-    if not require_images and _messages_contain_images(messages):
-        require_images = True
+    media_demand = _message_media_demand(messages)
 
     if previous_model:
         features = replace(features, previous_model=previous_model)
@@ -934,8 +943,8 @@ def route(
         routing_assignments=routing_assignments,
         mode_weights=mode_weights,
         served_qualities=pool.served_qualities,
-        supports_images=pool.supports_images,
-        require_images=require_images,
+        media_inputs=pool.media_inputs,
+        media_demand=media_demand,
         context_lengths=getattr(pool, "context_lengths", None),
         signal_votes=signal_votes,
         degrade=degrade,

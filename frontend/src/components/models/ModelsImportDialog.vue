@@ -375,6 +375,8 @@ function buildImportItem(row: ImportCandidateRow): ModelBatchImportItem {
     const outMods = u.architecture?.output_modalities ?? [];
     const params = u.supported_parameters ?? [];
     if (inMods.includes("image")) item.supports_images = true;
+    if (inMods.includes("audio")) item.supports_audio_input = true;
+    if (inMods.includes("video")) item.supports_video_input = true;
     if (outMods.includes("image")) item.supports_image_generation = true;
     if (outMods.includes("embeddings") || outMods.includes("embedding")) {
       item.supports_embedding = true;

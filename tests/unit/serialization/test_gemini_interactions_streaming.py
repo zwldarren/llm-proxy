@@ -559,9 +559,12 @@ class TestMediaStreaming:
                 "delta": {"type": "audio", "data": "AQID", "mime_type": "audio/l16"},
             }
         )
+        # The media type rides the canonical delta for the protocols that render a
+        # placeholder (ADR-0071); the Chat wire boundary strips it.
         assert chunk["choices"][0]["delta"]["audio"] == {
             "id": "audio_req_1",
             "data": "AQID",
+            "mime_type": "audio/l16",
         }
 
     def test_image_delta_becomes_markdown_content(self):
@@ -573,7 +576,9 @@ class TestMediaStreaming:
                 "delta": {"type": "image", "data": "AAA", "mime_type": "image/png"},
             }
         )
-        assert chunk["choices"][0]["delta"]["content"] == "![image](data:image/png;base64,AAA)"
+        assert chunk["choices"][0]["delta"]["images"] == [
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA"}}
+        ]
 
     def test_annotations_delta(self):
         conv = make_transformer()

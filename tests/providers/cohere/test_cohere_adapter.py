@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from llm_proxy.core.adapter import get_adapter, list_provider_types, list_providers
-from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.core.exceptions import ProviderError, ValidationError
 from llm_proxy.core.request_type import RequestType
 from llm_proxy.models import (
     ConversationContext,
@@ -16,6 +16,7 @@ from llm_proxy.models import (
     InternalRerankRequest,
     InternalSpeechRequest,
     InternalTranscriptionRequest,
+    InternalTranslationRequest,
     Message,
     TextBlock,
 )
@@ -354,8 +355,23 @@ class TestTranscription:
     async def test_speech_has_no_native_endpoint(self, adapter):
         request = InternalSpeechRequest(model="tts", input="hi", voice="alloy")
 
-        with pytest.raises(NotImplementedError):
+        with pytest.raises(ValidationError) as excinfo:
             await adapter.speech(request)
+        assert excinfo.value.status_code == 400
+        assert "does not serve /v1/audio/speech" in str(excinfo.value)
+        assert "no speech-synthesis route" in str(excinfo.value)
+
+    @pytest.mark.asyncio
+    async def test_translation_has_no_native_endpoint(self, adapter):
+        request = InternalTranslationRequest(
+            model="cohere-transcribe", file=b"audio", filename="a.wav"
+        )
+
+        with pytest.raises(ValidationError) as excinfo:
+            await adapter.translation(request)
+        assert excinfo.value.status_code == 400
+        assert "does not serve /v1/audio/translations" in str(excinfo.value)
+        assert "/v2/audio/transcriptions" in str(excinfo.value)
 
 
 class TestModelListing:

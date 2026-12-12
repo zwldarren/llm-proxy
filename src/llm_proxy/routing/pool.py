@@ -12,7 +12,7 @@ def build_candidate_pool(config: ProxyConfig) -> CandidatePool:
     pricing: dict[str, ModelPricing] = {}
     served: dict[str, ServedQuality] = {}
     routing_assignments: dict[str, list[str]] = {}
-    supports_images: dict[str, bool] = {}
+    media_inputs: dict[str, frozenset[str]] = {}
     context_lengths: dict[str, int | None] = {}
 
     for name, model in config.models.items():
@@ -24,7 +24,17 @@ def build_candidate_pool(config: ProxyConfig) -> CandidatePool:
         assignments = getattr(model, "routing_assignments", None)
         if assignments:
             routing_assignments[name] = assignments
-        supports_images[name] = getattr(model, "supports_images", False)
+        declared = frozenset(
+            kind
+            for kind, supported in (
+                ("image", model.supports_images),
+                ("audio", model.supports_audio_input),
+                ("video", model.supports_video_input),
+            )
+            if supported
+        )
+        if declared:
+            media_inputs[name] = declared
         context_lengths[name] = getattr(model, "context_length", None)
 
     return CandidatePool(
@@ -32,7 +42,7 @@ def build_candidate_pool(config: ProxyConfig) -> CandidatePool:
         pricing=pricing,
         served_qualities=served,
         routing_assignments=routing_assignments,
-        supports_images=supports_images,
+        media_inputs=media_inputs,
         context_lengths=context_lengths,
     )
 

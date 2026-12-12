@@ -74,8 +74,8 @@ class CohereAdapter(
     EMBEDDINGS_ENDPOINT = "/v2/embed"
     RERANK_ENDPOINT = "/v2/rerank"
     TRANSCRIPTION_ENDPOINT = "/v2/audio/transcriptions"
-    #: No speech-synthesis and no audio-translation endpoint: empty constants keep
-    #: the capability mixin's ``NotImplementedError`` as the honest answer.
+    #: No speech-synthesis and no audio-translation endpoint: the capability mixin's
+    #: default URL builders turn the gap into the client's 400.
     SPEECH_ENDPOINT = ""
     TRANSLATION_ENDPOINT = ""
 
@@ -100,6 +100,13 @@ class CohereAdapter(
         if outbound.json_body is None:
             raise ValueError("Expected JSON body for Cohere chat request")
         return outbound.json_body
+
+    AUDIO_ENDPOINT_HINTS: frozendict[str, str] = frozendict(
+        {
+            "speech": "Cohere's v2 API has no speech-synthesis route.",
+            "translation": "The only audio endpoint is POST /v2/audio/transcriptions.",
+        }
+    )
 
     async def chat_completion(self, request: InternalRequest, **_kwargs: Any) -> InternalResponse:
         url = self._resolve_endpoint_url("chat_completion", self.CHAT_ENDPOINT, model=request.model)

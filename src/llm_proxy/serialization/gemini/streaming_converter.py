@@ -7,6 +7,7 @@ from orjson import JSONDecodeError
 from llm_proxy.models import TextBlock
 from llm_proxy.models.finish_reasons import map_finish_reason
 from llm_proxy.models.types import Usage
+from llm_proxy.serialization._shared_degradation import media_type_placeholder
 from llm_proxy.serialization.gemini.annotations import extract_gemini_annotations
 from llm_proxy.serialization.gemini.code_execution import extract_code_execution_text
 from llm_proxy.serialization.usage import UsageAccumulator
@@ -130,6 +131,13 @@ class GeminiStreamingTransformer(StreamingTransformer):
                     if data:
                         audio_parts.append(data)
                         audio_mime = mime_type
+                case {"inlineData": inline} if str(
+                    inline.get("mime_type") or inline.get("mimeType") or ""
+                ).startswith("video/"):
+                    # The Chat wire has no video field: keep a readable placeholder
+                    # instead of dressing the payload up as a markdown image.
+                    mime_type = inline.get("mime_type") or inline.get("mimeType")
+                    text_parts.append(media_type_placeholder("Video", mime_type))
                 case {"inlineData": inline}:
                     mime_type = inline.get("mime_type") or inline.get("mimeType") or "image/png"
                     data = inline.get("data", "")
@@ -213,36 +221,19 @@ class GeminiStreamingTransformer(StreamingTransformer):
             }
 
         if image_parts:
-            # Degrade images to markdown: OpenAI chat-completions streaming has no
-            # image_url in assistant delta content.
-            markdown_images = []
-            for img in image_parts:
-                url = img.get("image_url", {}).get("url", "")
-                if url:
-                    markdown_images.append(f"![image]({url})")
-            if markdown_images:
-                existing_content = delta.get("content", "")
-                if existing_content:
-                    delta["content"] = existing_content + "\n" + "\n".join(markdown_images)
-                else:
-                    delta["content"] = "\n".join(markdown_images)
-                if self._text_buffer:
-                    self._text_buffer += "\n" + "\n".join(markdown_images)
-                else:
-                    self._text_buffer += "\n".join(markdown_images)
+            # Chat Completions has no output image field and the segment engine needs the
+            # part itself, so the images ride the delta for each protocol to render at
+            # its own boundary: markdown on Chat, a placeholder elsewhere (ADR-0071).
+            delta["images"] = image_parts
         # The engine assembles the canonical blocks from the same delta the client
         # path emits (ADR-0031); the whole-turn policy keeps every kind in one lane
         # until the terminal chunk.
         self._tool_call_seq += len(tool_calls)
         if delta:
             self._segments.feed(delta)
-            # Engine bookkeeping rides the same delta but is not OpenAI chunk
-            # dialect: ``signature_origin`` steers the block's origin and
-            # ``audio.mime_type`` the logged AudioBlock. Drop both.
+            # ``signature_origin`` steers the block's origin and is engine
+            # bookkeeping, not OpenAI chunk dialect.
             delta.pop("signature_origin", None)
-            audio = delta.get("audio")
-            if isinstance(audio, dict):
-                audio.pop("mime_type", None)
         if (
             not delta
             and not finish_reason

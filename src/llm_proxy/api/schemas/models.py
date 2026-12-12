@@ -268,6 +268,10 @@ def derive_model_capabilities(model: Any) -> list[str]:
     capabilities: list[str] = []
     if model.supports_images:
         capabilities.append("vision")
+    if model.supports_audio_input:
+        capabilities.append("audio_input")
+    if model.supports_video_input:
+        capabilities.append("video_input")
     if model.supports_image_generation:
         capabilities.append("image_generation")
     if model.supports_tts:
@@ -416,6 +420,14 @@ class ModelBase(BaseModel, ValidatorMixin):
     supports_images: bool = Field(
         default=False,
         description="Whether this model supports image input",
+    )
+    supports_audio_input: bool = Field(
+        default=False,
+        description="Whether this model accepts audio input",
+    )
+    supports_video_input: bool = Field(
+        default=False,
+        description="Whether this model accepts video input",
     )
     supports_image_generation: bool = Field(
         default=False,
@@ -592,6 +604,8 @@ class ModelUpdate(BaseModel):
         description="Per-service-tier rate overrides for this model",
     )
     supports_images: bool | None = None
+    supports_audio_input: bool | None = None
+    supports_video_input: bool | None = None
     supports_image_generation: bool | None = None
     supports_tts: bool | None = None
     supports_stt: bool | None = None
@@ -765,6 +779,14 @@ class ModelRead(BaseModel):
     supports_images: bool = Field(
         default=False,
         description="Whether this model supports image input",
+    )
+    supports_audio_input: bool = Field(
+        default=False,
+        description="Whether this model accepts audio input",
+    )
+    supports_video_input: bool = Field(
+        default=False,
+        description="Whether this model accepts video input",
     )
     supports_image_generation: bool = Field(
         default=False,
@@ -950,6 +972,8 @@ class ModelBatchImportItem(BaseModel):
     output_cost_per_1m: float | None = Field(None, ge=0)
     cached_read_cost_per_1m: float | None = Field(None, ge=0)
     supports_images: bool | None = None
+    supports_audio_input: bool | None = None
+    supports_video_input: bool | None = None
     supports_image_generation: bool | None = None
     supports_embedding: bool | None = None
     supports_tts: bool | None = None
@@ -1025,6 +1049,8 @@ class ModelBatchUpdateRequest(BaseModel):
     status: ModelStatus | None = None
     family: str | None = None
     supports_images: bool | None = None
+    supports_audio_input: bool | None = None
+    supports_video_input: bool | None = None
     supports_image_generation: bool | None = None
     supports_tts: bool | None = None
     supports_stt: bool | None = None

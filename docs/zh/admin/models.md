@@ -14,14 +14,14 @@ description: 配置模型映射、优先级回退与流量权重、能力标记�
 | --- | --- |
 | **名称** | 面向客户端的别名（例如 `gpt-5.6-luna`）。唯一，只做精确匹配（不支持通配符） |
 | **提供商映射** | 每个能服务该模型的提供商一条：`provider_name`、上游的 `provider_model_name`、`priority` 和 `weight` |
-| **能力标记** | `supports_images`（视觉）、`supports_image_generation`、`supports_tts`、`supports_stt`、`supports_embedding`、`supports_rerank`、`supports_realtime`、`supports_systemone`（决策模型） |
+| **能力标记** | `supports_images`（视觉）、`supports_audio_input`、`supports_video_input`、`supports_image_generation`、`supports_tts`、`supports_stt`、`supports_embedding`、`supports_rerank`、`supports_realtime`、`supports_systemone`（决策模型） |
 | **目录元数据** | `context_length`、`max_output_tokens`、系列、发布日期、知识截止时间，以及 models.dev 属性（`attachment`、`reasoning`、`tool_call`、`structured_output`、`temperature`、`open_weights`、`status`） |
 | **定价** | 模型级费率，可按映射覆盖（见下文） |
 | **参数覆盖** | 由提供商配置 → 模型 → 映射逐层注入的额外参数（越具体越优先） |
 | **重试/超时** | `max_retries` 覆盖该模型的全局默认值 |
 | **智能路由字段** | `auto_eligible`、`quality_tier`（`economy`/`balanced`/`premium`）、`routing_assignments`，仅在开启[智能路由](/zh/api/routing)时使用 |
 
-并非每个标记都会在请求路径上强制检查：`supports_images` 和 `context_length` 用于筛选智能路由候选，`supports_realtime` 在 Realtime WebSocket 上强制检查，`supports_rerank` 限制 `/v1/rerank`（缺少该标记返回 `400`），`supports_systemone` 限制 `/v1/systemone` 和 `/v1/decisions`。其余标记仅用于目录和界面展示。
+并非每个标记都会在请求路径上强制检查：`supports_images`、`supports_audio_input`、`supports_video_input` 与 `context_length` 用于筛选智能路由候选，`supports_realtime` 在 Realtime WebSocket 上强制检查，`supports_rerank` 限制 `/v1/rerank`（缺少该标记返回 `400`），`supports_systemone` 限制 `/v1/systemone` 和 `/v1/decisions`。其余标记（`supports_image_generation`、`supports_tts`、`supports_stt`、`supports_embedding`）仅用于目录和界面展示，对应的音频与图像端点不会按这些标记拦截请求。
 
 ## 提供商优先级、权重与回退 {#provider-priority-and-fallback}
 

@@ -195,6 +195,10 @@ interface ModelBase {
   routing_assignments?: string[] | null;
   /** Whether this model supports image input */
   supports_images?: boolean;
+  /** Whether this model accepts audio input */
+  supports_audio_input?: boolean;
+  /** Whether this model accepts video input */
+  supports_video_input?: boolean;
   /** Whether this is an image generation model */
   supports_image_generation?: boolean;
   /** Whether this is a text-to-speech model */
@@ -270,6 +274,8 @@ export interface ModelUpdate {
   icon_url?: string | null;
   auto_eligible?: boolean | null;
   supports_images?: boolean | null;
+  supports_audio_input?: boolean | null;
+  supports_video_input?: boolean | null;
   supports_image_generation?: boolean | null;
   supports_tts?: boolean | null;
   supports_stt?: boolean | null;
@@ -311,6 +317,8 @@ export type ModelStatus = "beta" | "deprecated";
  */
 export type ModelCapability =
   | "vision"
+  | "audio_input"
+  | "video_input"
   | "image_generation"
   | "tts"
   | "stt"
@@ -344,6 +352,8 @@ export interface ModelBatchImportItem {
   output_cost_per_1m?: number | null;
   cached_read_cost_per_1m?: number | null;
   supports_images?: boolean | null;
+  supports_audio_input?: boolean | null;
+  supports_video_input?: boolean | null;
   supports_image_generation?: boolean | null;
   supports_embedding?: boolean | null;
   supports_tts?: boolean | null;
@@ -393,6 +403,8 @@ export interface ModelBatchUpdateRequest {
   status?: ModelStatus | null;
   family?: string | null;
   supports_images?: boolean | null;
+  supports_audio_input?: boolean | null;
+  supports_video_input?: boolean | null;
   supports_image_generation?: boolean | null;
   supports_tts?: boolean | null;
   supports_stt?: boolean | null;
@@ -550,6 +562,8 @@ export interface ModelMetadataOption {
   /** models.dev provider key ('' for stored values) */
   source: string;
   supports_images?: boolean | null;
+  supports_audio_input?: boolean | null;
+  supports_video_input?: boolean | null;
   attachment?: boolean | null;
   reasoning?: boolean | null;
   tool_call?: boolean | null;
@@ -586,6 +600,8 @@ export interface SyncMetadataResponse {
 export interface MetadataUpdateItem {
   model_name: string;
   supports_images?: boolean | null;
+  supports_audio_input?: boolean | null;
+  supports_video_input?: boolean | null;
   attachment?: boolean | null;
   reasoning?: boolean | null;
   tool_call?: boolean | null;

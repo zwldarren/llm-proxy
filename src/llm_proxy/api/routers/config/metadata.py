@@ -2,8 +2,9 @@
 
 A preview endpoint builds a per-model diff against the catalog, and an apply
 endpoint writes exactly the fields the caller reviewed. Proxy-bound
-``supports_*`` flags stay admin-managed except ``supports_images``, which the
-catalog derives from modalities.
+``supports_*`` flags stay admin-managed except the media-input flags
+(``supports_images`` / ``supports_audio_input`` / ``supports_video_input``), which
+the catalog derives from ``modalities.input``.
 """
 
 from typing import Any
@@ -37,6 +38,8 @@ router = APIRouter(
 # ModelRecord columns synced from models.dev, in stable diff/display order.
 _SYNCED_FIELDS: tuple[str, ...] = (
     "supports_images",
+    "supports_audio_input",
+    "supports_video_input",
     "attachment",
     "reasoning",
     "tool_call",
@@ -92,12 +95,16 @@ def _entry_to_option(provider_key: str, entry: dict[str, Any]) -> ModelMetadataO
     modalities = modalities if isinstance(modalities, dict) else {}
     input_modalities = modalities.get("input")
 
-    # Vision is derivable only when the entry publishes input modalities:
-    # "image" -> True, modalities without it -> False, none at all -> None.
+    # A media modality is derivable only when the entry publishes input modalities:
+    # present -> True, modalities without it -> False, none at all -> None.
     if isinstance(input_modalities, list):
         supports_images: bool | None = "image" in input_modalities
+        supports_audio_input: bool | None = "audio" in input_modalities
+        supports_video_input: bool | None = "video" in input_modalities
     else:
         supports_images = None
+        supports_audio_input = None
+        supports_video_input = None
 
     return ModelMetadataOption(
         source=provider_key,
@@ -114,6 +121,8 @@ def _entry_to_option(provider_key: str, entry: dict[str, Any]) -> ModelMetadataO
         context_length=_coerce_int(limit.get("context")),
         max_output_tokens=_coerce_int(limit.get("output")),
         supports_images=supports_images,
+        supports_audio_input=supports_audio_input,
+        supports_video_input=supports_video_input,
     )
 
 
@@ -146,6 +155,8 @@ def _stored_option(model: ModelRecord) -> ModelMetadataOption:
         context_length=model.context_length,
         max_output_tokens=model.max_output_tokens,
         supports_images=model.supports_images,
+        supports_audio_input=model.supports_audio_input,
+        supports_video_input=model.supports_video_input,
     )
 
 

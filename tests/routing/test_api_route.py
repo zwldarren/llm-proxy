@@ -30,7 +30,7 @@ def _pool() -> CandidatePool:
             "prem": ServedQuality.PREMIUM,
         },
         routing_assignments={},
-        supports_images={m: True for m in models},
+        media_inputs={m: frozenset({"image"}) for m in models},
     )
 
 

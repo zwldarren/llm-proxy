@@ -87,10 +87,20 @@ class QwenAdapter(NativePassthroughChatBase):
     _SQUARE_SIZE_SPECS: dict[int, str] = {1024: "1K", 2048: "2K", 4096: "4K"}
 
     #: DashScope serves no OpenAI-compatible audio endpoint, so blanking the inherited
-    #: constants makes every audio method fail with a clear 400.
+    #: constants makes every audio method answer a 400 naming the native route.
     SPEECH_ENDPOINT = ""
     TRANSCRIPTION_ENDPOINT = ""
     TRANSLATION_ENDPOINT = ""
+
+    AUDIO_ENDPOINT_HINTS: frozendict[str, str] = frozendict(
+        {
+            "speech": "DashScope speech synthesis (Qwen-TTS) uses the native "
+            "'/api/v1/services/aigc/multimodal-generation/generation' endpoint.",
+            "transcription": "Qwen3-ASR-Flash is called through '/chat/completions' "
+            "with 'input_audio' content parts.",
+            "translation": "Ask for a translation in the prompt instead.",
+        }
+    )
 
     #: ``request.extra`` keys that are content rather than ``parameters``: the
     #: top-level ``image`` (and its ``images`` alias) selects the reference images for
@@ -111,29 +121,6 @@ class QwenAdapter(NativePassthroughChatBase):
         ("text-embedding-v2", 25),
         ("text-embedding-v1", 25),
     )
-
-    def _audio_unsupported(self, endpoint: str) -> ValidationError:
-        """Error for an audio endpoint DashScope does not expose."""
-        return ValidationError(
-            message=(
-                f"{self.provider_name} does not serve '{endpoint}' over the OpenAI "
-                "compatible API. DashScope speech synthesis (Qwen-TTS) uses the native "
-                "'/api/v1/services/aigc/multimodal-generation/generation' endpoint, and "
-                "Qwen3-ASR-Flash is called through '/chat/completions' with "
-                "'input_audio' content parts."
-            ),
-            code="invalid_request_error",
-            status_code=400,
-        )
-
-    def _speech_url(self, request: Any = None) -> str:
-        raise self._audio_unsupported("/audio/speech")
-
-    def _transcription_url(self, request: Any = None) -> str:
-        raise self._audio_unsupported("/audio/transcriptions")
-
-    def _translation_url(self, request: Any = None) -> str:
-        raise self._audio_unsupported("/audio/translations")
 
     async def embeddings(
         self, request: InternalEmbeddingRequest, **kwargs: Any

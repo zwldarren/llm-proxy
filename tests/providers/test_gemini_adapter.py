@@ -1420,3 +1420,26 @@ class TestGeminiToolResultImageInlining:
         assert func_response["parts"] == [
             {"inline_data": {"mime_type": "image/png", "data": "SHOT"}}
         ]
+
+
+class TestGeminiUnsupportedAudioEndpoints:
+    """STT/translation are not implemented: a clear 400, never a 500."""
+
+    @pytest.mark.parametrize("method", ["_transcription_url", "_translation_url"])
+    def test_audio_urls_raise_a_clear_400(self, method):
+        from llm_proxy.core.exceptions import ValidationError
+
+        adapter = get_adapter("gemini", api_key="test-key")
+        with pytest.raises(ValidationError) as excinfo:
+            getattr(adapter, method)()
+        assert excinfo.value.status_code == 400
+        assert "does not serve /v1/audio/" in str(excinfo.value)
+
+    def test_speech_is_still_served(self):
+        from llm_proxy.models import InternalSpeechRequest
+
+        adapter = get_adapter("gemini", api_key="test-key")
+        request = InternalSpeechRequest(
+            model="gemini-3.1-flash-tts-preview", input="hi", voice="Kore"
+        )
+        assert adapter._speech_url(request).endswith(":generateContent")

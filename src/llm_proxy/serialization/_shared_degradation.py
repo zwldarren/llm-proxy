@@ -92,6 +92,9 @@ def should_degrade_block(
                     "unsupported_block_policy to 'drop' or 'degrade'."
                 ),
                 error_type="invalid_request_error",
+                # The block the client sent is the fault, so the refusal is a 400;
+                # ``ProviderError`` defaults to 500, which would hide the cause.
+                status_code=400,
                 provider_name=provider_name,
             )
         case _:
@@ -218,3 +221,86 @@ def _degrade_file(block: FileBlock) -> str | None:
 @register_block_degrader(VideoBlock)
 def _degrade_video(block: VideoBlock) -> str | None:
     return f"[Video: {block.source.media_type or 'video'}]"
+
+
+_MEDIA_OUTPUT_LABELS: frozendict[type[ContentBlock], str] = frozendict(
+    {ImageBlock: "Image", AudioBlock: "Audio", VideoBlock: "Video"}
+)
+
+
+def media_type_placeholder(label: str, media_type: str | None) -> str:
+    """Text stand-in naming only the media type: ``[Audio: audio/wav]``."""
+    return f"[{label}: {media_type or label.lower()}]"
+
+
+def media_url_placeholder(label: str, url: str) -> str:
+    """Text stand-in for one media URL; a data URI reports its media type instead."""
+    if url[:5].lower() == "data:":
+        return media_type_placeholder(label, url[5:].split(";", 1)[0])
+    return f"[{label}: {url}]"
+
+
+def image_url_from_part(part: dict[str, Any]) -> str | None:
+    """The URL an ``image_url`` content part carries, or None when it carries none.
+
+    Chat Completions nests it under ``{"url": ...}``; a streamed delta may flatten it
+    to the bare string, so both spellings are accepted.
+    """
+    payload = part.get("image_url")
+    url = payload.get("url") if isinstance(payload, dict) else payload
+    return url if isinstance(url, str) and url else None
+
+
+def media_output_placeholder(block: ImageBlock | AudioBlock | VideoBlock) -> str:
+    """Client-facing stand-in for a media block the client wire cannot carry.
+
+    Unlike the request-side degrader this keeps the URL or the reference, which the
+    client can still resolve; the media type stands in when neither exists.
+    """
+    label = _MEDIA_OUTPUT_LABELS[type(block)]
+    source = block.source
+    if source.type == "url" and source.data:
+        return media_url_placeholder(label, source.data)
+    if source.type in ("file_id", "video_id") and source.data:
+        return f"[{label}: {source.type}={source.data}]"
+    return media_type_placeholder(label, source.media_type)
+
+
+def document_output_placeholder(block: DocumentBlock) -> str:
+    """Client-facing text stand-in for a document block: title, then media type."""
+    title = f" '{block.title}'" if block.title else ""
+    return f"[Document{title}: {block.source.media_type or 'unknown'}]"
+
+
+def file_output_placeholder(block: FileBlock) -> str:
+    """Client-facing text stand-in for a file block."""
+    return f"[File: {block.filename or block.file_id or 'unknown'}]"
+
+
+def media_payload_placeholder(
+    block: ContentBlock,
+    *,
+    provider_name: str,
+    policy: str | None,
+    reason: str,
+) -> str:
+    """Placeholder text for a media payload the target wire cannot address.
+
+    Raises a 400 ``ProviderError`` under ``error``; ``drop`` and ``degrade`` both keep
+    the placeholder.
+    """
+    if policy == "error":
+        raise ProviderError(
+            message=(
+                f"Provider '{provider_name}' cannot represent this "
+                f"{type(block).__name__} payload on its wire ({reason}). "
+                "Remove or replace the block, or set unsupported_block_policy to "
+                "'drop' or 'degrade'."
+            ),
+            error_type="invalid_request_error",
+            # ``ProviderError`` defaults to 500; a payload the wire cannot address is
+            # the request's fault, so it must reach the client as a 400 (ADR-0071).
+            status_code=400,
+            provider_name=provider_name,
+        )
+    return degrade_block_to_text(block)

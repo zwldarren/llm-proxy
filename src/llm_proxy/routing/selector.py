@@ -51,6 +51,7 @@ from llm_proxy.routing.types import (
     BanditConfig,
     CandidateScore,
     CandidateScorecard,
+    MediaDemand,
     ModelPricing,
     RoutingConstraints,
     RoutingDecision,
@@ -68,6 +69,21 @@ from llm_proxy.routing.types import (
 )
 
 logger = logging.getLogger("llm-proxy.routing.selector")
+
+#: Fixed refusal order, so a multi-modality request names the first capability gap.
+_MEDIA_REFUSAL_ORDER: tuple[str, ...] = ("image", "audio", "video")
+
+#: Refusal copy per modality. The quoted names are the admin UI labels.
+_MEDIA_REFUSALS: frozendict[str, str] = frozendict(
+    {
+        "image": "No models support image input. "
+        "Mark at least one model with 'Image input' enabled.",
+        "audio": "No models support audio input. "
+        "Mark at least one model with 'Audio input' enabled.",
+        "video": "No models support video input. "
+        "Mark at least one model with 'Video input' enabled.",
+    }
+)
 
 _rng = random.Random()
 
@@ -184,22 +200,24 @@ def _filter_available_models(
     *,
     mode: RoutingMode,
     routing_assignments: dict[str, list[str]] | None,
-    require_images: bool,
-    supports_images: dict[str, bool] | None,
-    context_lengths: dict[str, int | None] | None,
+    media_inputs: dict[str, frozenset[str]] | None = None,
+    media_demand: MediaDemand | None = None,
+    context_lengths: dict[str, int | None] | None = None,
     estimated_input_tokens: int,
     max_output_tokens: int,
     degrade: bool = False,
 ) -> tuple[list[str], list[str]]:
-    """Apply routing-assignment, image-support and context-length filters.
+    """Apply routing-assignment, media-support and context-length filters.
 
     Raises the canonical infeasibility errors in order: empty pool, no
-    mode-compatible model, no image-capable model, no sufficient context
-    length. With ``degrade``, two relaxations replace raising, each recorded
-    as a note: a mode-assignment that empties the pool is ignored, and a model
-    holding the input with one token to spare is accepted (a model with no
-    output headroom would be provider-rejected anyway). Image capability is
-    never relaxed: a model that cannot see the images cannot serve the request.
+    mode-compatible model, no image/audio/video-capable model, no sufficient
+    context length. Media input is read from message content parts, including the
+    parts nested in a tool result. With ``degrade``, two relaxations replace raising,
+    each recorded as a note: a mode-assignment that empties the pool is ignored, and a
+    model holding the input with one token to spare is accepted (a model with no
+    output headroom would be provider-rejected anyway). Media capability is never
+    relaxed: a model that cannot see the image (or hear the audio, or watch the
+    video) cannot serve the request.
     """
     notes: list[str] = []
     if not available_models:
@@ -239,12 +257,33 @@ def _filter_available_models(
         else:
             _raise_no_available_models()
 
-    if require_images and supports_images is not None:
-        available_models = [m for m in available_models if supports_images.get(m, False)]
+    if media_demand is not None and media_demand.modalities and media_inputs is not None:
+        candidates = available_models
+        available_models = [
+            m
+            for m in candidates
+            if not media_demand.unsupported_by(media_inputs.get(m, frozenset()))
+        ]
         if not available_models:
+            # A candidate survives only when it declares *every* demanded modality, so
+            # name a modality that no candidate declares: listing one that some model
+            # has would point the operator at a capability that is already enabled.
+            missing_everywhere = [
+                modality
+                for modality in _MEDIA_REFUSAL_ORDER
+                if modality in media_demand.modalities
+                and not any(modality in media_inputs.get(m, frozenset()) for m in candidates)
+            ]
+            if missing_everywhere:
+                _refuse(_MEDIA_REFUSALS[missing_everywhere[0]])
+            # Every demanded modality exists on some candidate, but no candidate has
+            # them together. A modality with no refusal copy lands here too.
+            ordered = [m for m in _MEDIA_REFUSAL_ORDER if m in media_demand.modalities]
+            ordered += sorted(media_demand.modalities - set(ordered))
             _refuse(
-                "No models support image input. "
-                "Mark at least one model with 'Supports Images' enabled."
+                f"No single model declares every media input this request carries "
+                f"({', '.join(ordered)}). Enable the missing combination on one model, "
+                "or split the request."
             )
 
     if context_lengths:
@@ -921,8 +960,8 @@ def select_from_pool(
     routing_assignments: dict[str, list[str]] | None = None,
     mode_weights: dict[str, float] | None = None,
     served_qualities: dict[str, ServedQuality] | None = None,
-    supports_images: dict[str, bool] | None = None,
-    require_images: bool = False,
+    media_inputs: dict[str, frozenset[str]] | None = None,
+    media_demand: MediaDemand | None = None,
     context_lengths: dict[str, int | None] | None = None,
     signal_votes: dict[str, Any] | None = None,
     degrade: bool = False,
@@ -949,8 +988,8 @@ def select_from_pool(
         available_models,
         mode=mode,
         routing_assignments=routing_assignments,
-        require_images=require_images,
-        supports_images=supports_images,
+        media_inputs=media_inputs,
+        media_demand=media_demand,
         context_lengths=context_lengths,
         estimated_input_tokens=estimated_input_tokens,
         max_output_tokens=max_output_tokens,

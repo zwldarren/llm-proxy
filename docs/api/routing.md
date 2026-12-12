@@ -34,7 +34,9 @@ Configure the candidate pool with these model fields:
 | `auto_eligible` | Includes the model in the routing pool (default `false`) |
 | `quality_tier` | `economy`, `balanced`, or `premium`; missing or invalid values default to `economy` |
 | `context_length` | Excludes the model if estimated input + max output does not fit |
-| `supports_images` | Required for requests containing image content |
+| `supports_images` | Required for requests containing image content, including parts nested in a tool result |
+| `supports_audio_input` | Required for requests containing audio content (`input_audio`, `audio`, `audio_url`), including parts nested in a tool result |
+| `supports_video_input` | Required for requests containing video content (`input_video`, `input_video_reference`, `video_url`, `video`), including parts nested in a tool result |
 | `routing_assignments` | Restricts a model to specific modes (e.g. `["fast", "auto"]`); unset allows all modes |
 | Pricing | Predicted cost is a primary scoring signal |
 

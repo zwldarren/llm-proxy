@@ -339,6 +339,25 @@ class TestAudioBlockToOpenRouter:
         parts = content_to_openai_parts([block], ctx)
         assert parts[0]["input_audio"]["format"] == "ogg"
 
+    def test_raw_pcm_without_a_bit_depth_degrades(self):
+        # OpenRouter names raw PCM ``pcm16``/``pcm24``; a depth-less ``audio/pcm``
+        # source cannot be named, so it degrades instead of sending ``pcm``.
+        block = AudioBlock(
+            source=AudioSource(type="base64", data="AAAA", media_type="audio/pcm"),
+        )
+        ctx = BuildContext(provider_name="openrouter")
+        result = content_to_openai_parts([block], ctx)
+        assert isinstance(result, str)
+        assert "Audio" in result
+
+    def test_pcm16_keeps_its_container(self):
+        block = AudioBlock(
+            source=AudioSource(type="base64", data="AAAA", media_type="audio/pcm16"),
+        )
+        ctx = BuildContext(provider_name="openrouter")
+        parts = content_to_openai_parts([block], ctx)
+        assert parts[0]["input_audio"]["format"] == "pcm16"
+
     def test_audio_url_degrades_to_text(self):
         block = AudioBlock(
             source=AudioSource(

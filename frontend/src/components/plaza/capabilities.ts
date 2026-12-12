@@ -13,6 +13,8 @@ import {
   Radio,
   Scale,
   Thermometer,
+  Video,
+  Volume2,
   Wrench,
   type LucideIcon,
 } from "@lucide/vue";
@@ -27,8 +29,10 @@ interface CapabilityMeta {
   /** Text tint used when the icon appears outside a badge */
   iconClass: string;
   /**
-   * Proxy-bound capabilities gate actual routing/endpoint behavior;
-   * informational ones mirror models.dev attributes for display only.
+   * Whether the flag sits in this section rather than the informational one. The
+   * media-input flags filter the smart-routing candidate pool; rerank, evaluation
+   * and realtime decide whether an endpoint accepts the model; image generation,
+   * TTS, STT and embedding only label the catalog.
    */
   bound: boolean;
 }
@@ -44,6 +48,20 @@ export const CAPABILITY_META: Record<ModelCapability, CapabilityMeta> = {
     icon: Eye,
     badgeClass: "border-action-blue/30 bg-action-blue/15 text-action-blue",
     iconClass: "text-action-blue",
+    bound: true,
+  },
+  audio_input: {
+    labelKey: "plaza.capability.audioInput",
+    icon: Volume2,
+    badgeClass: "border-action-amber/30 bg-action-amber/15 text-action-amber",
+    iconClass: "text-action-amber",
+    bound: true,
+  },
+  video_input: {
+    labelKey: "plaza.capability.videoInput",
+    icon: Video,
+    badgeClass: "border-action-violet/30 bg-action-violet/15 text-action-violet",
+    iconClass: "text-action-violet",
     bound: true,
   },
   image_generation: {
@@ -148,7 +166,7 @@ export const CAPABILITY_META: Record<ModelCapability, CapabilityMeta> = {
 
 export const CAPABILITY_ORDER = Object.keys(CAPABILITY_META) as ModelCapability[];
 
-/** Capabilities that gate proxy behavior (routing/endpoint binding). */
+/** Capabilities that steer routing or endpoint access. */
 export const BOUND_CAPABILITIES = (Object.keys(CAPABILITY_META) as ModelCapability[]).filter(
   (cap) => CAPABILITY_META[cap].bound
 );

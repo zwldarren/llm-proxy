@@ -61,6 +61,14 @@ class TestEntryToOption:
         entry = _catalog_entry(modalities={"input": ["text"], "output": ["text"]})
         assert _entry_to_option("openai", entry).supports_images is False
 
+    def test_audio_and_video_modalities_are_derived(self):
+        entry = _catalog_entry(modalities={"input": ["text", "audio", "video"], "output": ["text"]})
+        option = _entry_to_option("openai", entry)
+
+        assert option.supports_audio_input is True
+        assert option.supports_video_input is True
+        assert option.supports_images is False
+
     def test_missing_modalities_is_none(self):
         entry = _catalog_entry()
         del entry["modalities"]
@@ -219,6 +227,8 @@ class TestSyncModelMetadataEndpoint:
                 field,
                 {
                     "supports_images": True,
+                    "supports_audio_input": False,
+                    "supports_video_input": False,
                     "attachment": True,
                     "reasoning": True,
                     "tool_call": False,

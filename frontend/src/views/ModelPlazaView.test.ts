@@ -50,6 +50,8 @@ vi.mock("@lucide/vue", () => {
     Search: Stub,
     Table2: Stub,
     Thermometer: Stub,
+    Video: Stub,
+    Volume2: Stub,
     Wrench: Stub,
     X: Stub,
   };

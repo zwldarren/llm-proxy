@@ -63,6 +63,8 @@ type TierChoice = "unchanged" | "clear" | "ECONOMY" | "BALANCED" | "PREMIUM";
 
 const CAPABILITY_FIELD_MAP: Record<ModelCapability, keyof ModelBatchUpdateRequest> = {
   vision: "supports_images",
+  audio_input: "supports_audio_input",
+  video_input: "supports_video_input",
   image_generation: "supports_image_generation",
   tts: "supports_tts",
   stt: "supports_stt",
@@ -95,6 +97,8 @@ const familyMode = ref<OptionalFieldMode>("unchanged");
 const familyValue = ref("");
 const capabilityStates = reactive<Record<ModelCapability, TriState>>({
   vision: "unchanged",
+  audio_input: "unchanged",
+  video_input: "unchanged",
   image_generation: "unchanged",
   tts: "unchanged",
   stt: "unchanged",
@@ -568,7 +572,7 @@ function requestOpen(value: boolean) {
               </div>
             </div>
 
-            <!-- Proxy-bound capabilities -->
+            <!-- Capabilities that steer routing or endpoint access -->
             <div class="space-y-2.5">
               <p
                 class="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground"

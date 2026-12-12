@@ -309,3 +309,17 @@ def test_thought_part_signature_emitted_once(transformer):
 
     assert '"reasoning_signature":"SIG"' in first
     assert "reasoning_signature" not in second
+
+
+def test_streamed_video_inline_data_is_a_placeholder(transformer):
+    """A video inlineData part is not an image: emit a text placeholder, not markdown."""
+    chunk = (
+        '{"candidates": [{"content": {"parts": [{"inlineData": '
+        '{"mimeType": "video/mp4", "data": "AAAA"}}]}}]}'
+    )
+
+    result = transformer.transform(chunk)
+
+    assert result is not None
+    assert "[Video: video/mp4]" in result
+    assert "![image]" not in result

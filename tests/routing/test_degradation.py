@@ -9,6 +9,7 @@ import pytest
 
 from llm_proxy.routing.selector import select_from_pool
 from llm_proxy.routing.types import (
+    MediaDemand,
     ModelPricing,
     RoutingConstraints,
     RoutingFailureCode,
@@ -130,8 +131,8 @@ class TestNeverRelaxed:
         with pytest.raises(RoutingInfeasibleError):
             _select(
                 ["model-a"],
-                require_images=True,
-                supports_images={"model-a": False},
+                media_demand=MediaDemand(frozenset({"image"})),
+                media_inputs={"model-a": frozenset()},
                 degrade=True,
             )
 

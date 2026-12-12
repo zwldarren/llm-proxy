@@ -1,6 +1,25 @@
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
+
+#: Content-part type -> media modality, across the wire spellings the proxy parses.
+#: ``inline_data`` is the legacy Gemini image shape (video arrives typed).
+_MEDIA_PART_KINDS: frozendict[str, str] = frozendict(
+    {
+        "image_url": "image",
+        "image": "image",
+        "input_image": "image",
+        "inline_data": "image",
+        "input_audio": "audio",
+        "audio": "audio",
+        "audio_url": "audio",
+        "input_video": "video",
+        "input_video_reference": "video",
+        "video_url": "video",
+        "video": "video",
+    }
+)
 
 
 class Tier(StrEnum):
@@ -338,6 +357,29 @@ class RoutingDecision:
     conversation_key: str | None = None
 
 
+@dataclass(frozen=True)
+class MediaDemand:
+    """Input media a routed request carries, as the router reads it (ADR-0071).
+
+    Each modality must be declared by the model that serves the turn; the graceful
+    degradation ladder never relaxes this, because a model that cannot see the image
+    (or hear the audio, or watch the video) cannot answer the request.
+    """
+
+    modalities: frozenset[str] = frozenset()
+
+    @classmethod
+    def from_part_types(cls, part_types: Iterable[str]) -> MediaDemand:
+        """The modalities named by a conversation's content-part types."""
+        return cls(
+            frozenset(_MEDIA_PART_KINDS[part] for part in part_types if part in _MEDIA_PART_KINDS)
+        )
+
+    def unsupported_by(self, declared: frozenset[str]) -> frozenset[str]:
+        """The modalities this demand carries that ``declared`` does not cover."""
+        return self.modalities - declared
+
+
 @dataclass
 class CandidatePool:
     """Bundle of candidate models + their pricing/quality/routing assignments."""
@@ -346,7 +388,8 @@ class CandidatePool:
     pricing: dict[str, ModelPricing]
     served_qualities: dict[str, ServedQuality]
     routing_assignments: dict[str, list[str]]
-    supports_images: dict[str, bool]
+    #: Model -> the input modalities it declares (``image``/``audio``/``video``).
+    media_inputs: dict[str, frozenset[str]] = field(default_factory=dict)
     context_lengths: dict[str, int | None] = field(default_factory=dict)
 
 

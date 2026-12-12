@@ -176,7 +176,7 @@ def build_eval_pool() -> CandidatePool:
             "eval-premium": ServedQuality.PREMIUM,
         },
         routing_assignments={},
-        supports_images={model: True for model in models},
+        media_inputs={model: frozenset({"image", "audio", "video"}) for model in models},
     )
 
 

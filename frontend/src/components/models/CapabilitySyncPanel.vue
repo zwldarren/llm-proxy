@@ -50,6 +50,8 @@ const { t } = useI18n();
 type MetadataField = Extract<
   keyof ModelMetadataOption,
   | "supports_images"
+  | "supports_audio_input"
+  | "supports_video_input"
   | "attachment"
   | "reasoning"
   | "tool_call"
@@ -72,6 +74,8 @@ interface FieldDef {
 
 const FIELD_DEFS: FieldDef[] = [
   { field: "supports_images", labelKey: "plaza.capability.vision", kind: "bool" },
+  { field: "supports_audio_input", labelKey: "plaza.capability.audioInput", kind: "bool" },
+  { field: "supports_video_input", labelKey: "plaza.capability.videoInput", kind: "bool" },
   { field: "attachment", labelKey: "plaza.capability.attachment", kind: "bool" },
   { field: "reasoning", labelKey: "plaza.capability.reasoning", kind: "bool" },
   { field: "tool_call", labelKey: "plaza.capability.toolCall", kind: "bool" },

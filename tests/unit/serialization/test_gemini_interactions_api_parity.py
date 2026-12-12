@@ -424,7 +424,9 @@ def test_streaming_image_delta_with_uri_is_markdown():
             "delta": {"type": "image", "uri": "https://example.com/i.png"},
         }
     )
-    assert chunk["choices"][0]["delta"]["content"] == "![image](https://example.com/i.png)"
+    assert chunk["choices"][0]["delta"]["images"] == [
+        {"type": "image_url", "image_url": {"url": "https://example.com/i.png"}}
+    ]
 
 
 def test_streaming_builtin_steps_are_captured_for_replay():

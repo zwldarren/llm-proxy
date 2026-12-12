@@ -115,7 +115,10 @@ placeholder because the Anthropic API has no audio file_id), `tool_use`,
 `tool_result`, `thinking`, `redacted_thinking`, `server_tool_use`,
 `web_search_tool_result`, `web_fetch_tool_result`, `search_result`,
 `container_upload`, `tool_reference`, `mid_conv_system`, and code-execution results.
-Unknown block types are replayed verbatim on the Anthropic path.
+Unknown block types are replayed verbatim on the Anthropic path. Audio and video
+output have no Messages block: they render as `[Audio: …]` / `[Video: …]` text blocks
+(the video placeholder keeps the URL or file reference), and streamed media
+(audio/images a provider emits mid-stream) as the same text placeholders.
 
 Empty text blocks are removed when other content exists; an entirely empty response
 becomes a single empty text block.

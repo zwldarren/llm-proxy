@@ -388,10 +388,10 @@ class TestAudioStreaming:
                 ]
             }
         )
-        # The canonical audio block carries the chunk's inline MIME type (the
-        # converter passes it to the segment engine on the audio delta), while
-        # the OpenAI client wire delta stays free of the engine-only field.
-        assert first["choices"][0]["delta"]["audio"].get("mime_type") is None
+        # The canonical audio block carries the chunk's inline MIME type. The media
+        # type stays on the canonical delta so a protocol with a media slot can name
+        # it (ADR-0071); the Chat wire boundary strips it.
+        assert first["choices"][0]["delta"]["audio"].get("mime_type") == "audio/l16"
         audio_blocks = [
             b for b in transformer.get_accumulated_output() if isinstance(b, AudioBlock)
         ]
@@ -399,7 +399,8 @@ class TestAudioStreaming:
         assert audio_blocks[0].source.data == b64 + b64
         assert audio_blocks[0].source.media_type == "audio/l16"
 
-    def test_image_chunk_still_markdown(self):
+    def test_image_chunk_carries_the_media_part(self):
+        """The provider converter forwards the image; each protocol renders it (ADR-0071)."""
         chunk = {
             "candidates": [
                 {"content": {"parts": [{"inlineData": {"mime_type": "image/png", "data": "aW1n"}}]}}
@@ -409,4 +410,8 @@ class TestAudioStreaming:
         result_str = transformer.transform_chunk(chunk)
         assert result_str is not None
         result = orjson.loads(result_str.removeprefix("data: ").strip())
-        assert "![image](data:image/png;base64,aW1n)" in result["choices"][0]["delta"]["content"]
+        delta = result["choices"][0]["delta"]
+        assert delta["images"] == [
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,aW1n"}}
+        ]
+        assert "content" not in delta

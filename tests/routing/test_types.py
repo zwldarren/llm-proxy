@@ -31,7 +31,7 @@ def test_dataclasses_construct():
         pricing={},
         served_qualities={},
         routing_assignments={},
-        supports_images={},
+        media_inputs={},
     )
     assert pool.available_models == ["m1"]
     exp = ModelExperience(

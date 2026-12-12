@@ -33,7 +33,9 @@ description: 使用 auto、fast、best 虚拟模型、本地复杂度分类、�
 | `auto_eligible` | 是否加入路由池（默认 `false`） |
 | `quality_tier` | `economy`、`balanced` 或 `premium`；缺失或无效时按 `economy` 处理 |
 | `context_length` | 估算的输入 + 最大输出装不下时排除该候选 |
-| `supports_images` | 含图像内容的请求必需 |
+| `supports_images` | 含图像内容的请求必需，包括嵌套在工具结果里的部分 |
+| `supports_audio_input` | 含音频内容的请求必需（`input_audio`、`audio`、`audio_url`），包括嵌套在工具结果里的部分 |
+| `supports_video_input` | 含视频内容的请求必需（`input_video`、`input_video_reference`、`video_url`、`video`），包括嵌套在工具结果里的部分 |
 | `routing_assignments` | 将模型限定到特定模式（如 `["fast", "auto"]`）；不设表示所有模式 |
 | 定价 | 预测成本是主要评分信号 |
 

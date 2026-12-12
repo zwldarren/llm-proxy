@@ -689,6 +689,8 @@ export default {
     capability: {
       chat: "Chat",
       vision: "Image input",
+      audioInput: "Audio input",
+      videoInput: "Video input",
       imageGeneration: "Image generation",
       tts: "TTS",
       stt: "STT",
@@ -816,18 +818,22 @@ export default {
     orEnterManually: "Or enter model name manually:",
     iconUrl: "Icon URL",
     iconUrlHelp: "Optional URL to an icon image for this model",
-    // Capability tab: proxy-bound toggles (gate routing/endpoint behavior)
-    capBoundHeader: "Feature-bound capabilities",
+    // Capability tab: proxy-relevant toggles (routing filters and endpoint access)
+    capBoundHeader: "Capabilities that affect proxy behaviour",
     capBoundHint:
-      "These toggles change proxy behavior — routing decisions and which API endpoints accept this model. Named after their models.dev counterparts.",
+      "Image, audio and video input filter smart-routing candidates. Rerank, evaluation and realtime decide whether an endpoint accepts this model. Image generation, TTS, STT and embedding only label the model in the catalog. Named after their models.dev counterparts.",
     capBoundHelp: {
       vision:
         "Accepts image inputs (models.dev: modalities.input · image). Smart routing filters candidates by this flag when a request carries images.",
+      audio_input:
+        "Accepts audio input (models.dev: modalities.input · audio). Smart routing filters candidates by this flag when a request carries audio.",
+      video_input:
+        "Accepts video input (models.dev: modalities.input · video). Smart routing filters candidates by this flag when a request carries video.",
       image_generation:
-        "Serves image generation requests (models.dev: modalities.output · image). Gates the image-generation endpoint.",
-      tts: "Serves text-to-speech requests (models.dev: modalities.output · audio). Gates the /v1/audio/speech endpoint.",
-      stt: "Serves speech-to-text requests (models.dev: modalities.input · audio). Gates the /v1/audio/transcriptions endpoint.",
-      embedding: "Serves embedding requests. Gates the /v1/embeddings endpoint.",
+        "Marks the model as an image generation model (models.dev: modalities.output · image). The image endpoints are not gated by this flag.",
+      tts: "Marks the model as a text-to-speech model (models.dev: modalities.output · audio). /v1/audio/speech is not gated by this flag.",
+      stt: "Marks the model as a speech-to-text model (models.dev: modalities.input · audio). /v1/audio/transcriptions is not gated by this flag.",
+      embedding: "Marks the model as an embedding model. /v1/embeddings is not gated by this flag.",
       rerank:
         "Serves rerank requests: scores documents against a query and returns the most relevant ones. Gates the /v1/rerank endpoint.",
       realtime:

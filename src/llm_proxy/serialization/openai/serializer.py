@@ -30,6 +30,7 @@ from llm_proxy.models import (
     TokenLogprob,
     ToolResultBlock,
     ToolUseBlock,
+    VideoBlock,
 )
 from llm_proxy.models.tools import (
     AnthropicWebSearchTool,
@@ -50,6 +51,7 @@ from llm_proxy.models.tools.openai_builtin import (
 )
 from llm_proxy.models.types import Usage
 from llm_proxy.observability.logger import get_logger
+from llm_proxy.serialization._shared_degradation import media_payload_placeholder
 from llm_proxy.serialization.content_parsers import REDACTED_THINKING_TEXT
 from llm_proxy.serialization.context import BuildContext
 from llm_proxy.serialization.hosted_tools import (
@@ -104,6 +106,25 @@ def _audio_placeholder(part: dict[str, Any]) -> str:
     payload = part.get("input_audio")
     audio_format = payload.get("format") if isinstance(payload, dict) else None
     return f"[Audio: {audio_format}]" if audio_format else "[Audio]"
+
+
+def _reject_unaddressable_tool_media(blocks: list[Any], context: BuildContext) -> None:
+    """Fail under ``error`` when a tool result carries audio or video.
+
+    ``function_call_output.output`` accepts ``input_text``/``input_image``/
+    ``input_file`` only, so a media payload there has no wire field; ``drop`` and
+    ``degrade`` keep the placeholder, ``error`` fails the request (ADR-0071).
+    """
+    if context.unsupported_block_policy != "error":
+        return
+    for block in blocks:
+        if isinstance(block, (AudioBlock, VideoBlock)):
+            media_payload_placeholder(
+                block,
+                provider_name=context.provider_name,
+                policy="error",
+                reason="function_call_output.output has no audio or video part",
+            )
 
 
 @register_provider_serializer("openai")
@@ -395,6 +416,7 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
         """
         content = getattr(block, "content", "")
         if isinstance(content, list):
+            _reject_unaddressable_tool_media(content, context)
             parts = content_to_openai_parts(content, context)
             output: Any = (
                 self._normalize_responses_content(parts, "user")
@@ -426,7 +448,8 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
 
         ``function_call_output.output`` takes ``input_text``/``input_image``/
         ``input_file``; audio and video references are accepted only in a user
-        message's content array, so they degrade to text instead of a 400.
+        message's content array, so they degrade to text. ``error`` fails the
+        request before this point, in ``_reject_unaddressable_tool_media``.
         """
         part_type = part.get("type")
         if part_type == "input_audio":

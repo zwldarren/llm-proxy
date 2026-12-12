@@ -613,6 +613,14 @@ class ModelConfig(BaseModel):
         default=False,
         description="Whether this model supports image input",
     )
+    supports_audio_input: bool = Field(
+        default=False,
+        description="Whether this model accepts audio input (smart-routing filter)",
+    )
+    supports_video_input: bool = Field(
+        default=False,
+        description="Whether this model accepts video input (smart-routing filter)",
+    )
     supports_image_generation: bool = Field(
         default=False,
         description="Whether this is an image generation model",

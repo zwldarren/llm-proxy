@@ -44,6 +44,7 @@ from llm_proxy.models.tools import (
 from llm_proxy.models.tools.openai_builtin import WebSearchTool
 from llm_proxy.models.types import AudioSource
 from llm_proxy.serialization.content_parsers import (
+    parse_audio_block_anthropic,
     parse_audio_block_openai,
     parse_file_block_openai,
     parse_image_block_openai,
@@ -363,6 +364,13 @@ class OpenAIParsingMixin:
                         )
                         continue
                     block = parse_audio_block_openai(part)
+                    if block:
+                        blocks.append(block)
+                        continue
+                    # Anthropic-shaped audio (``{"type": "audio", "source": …}``)
+                    # keeps its payload when the request is translated to a wire that
+                    # can carry it, mirroring the Anthropic video block below.
+                    block = parse_audio_block_anthropic(part)
                     if block:
                         blocks.append(block)
                         continue

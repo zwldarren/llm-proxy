@@ -47,6 +47,7 @@ from llm_proxy.serialization._canonical_json import (
 from llm_proxy.serialization._shared_conversion import try_convert_block
 from llm_proxy.serialization._shared_degradation import (
     degrade_block_to_text,
+    media_payload_placeholder,
     should_degrade_block,
 )
 from llm_proxy.serialization.content_parsers import (
@@ -123,7 +124,7 @@ def _file_block_is_image(block: FileBlock) -> bool:
 
 
 def _openai_tool_media_part(
-    block: ContentBlock, provider_name: str
+    block: ContentBlock, provider_name: str, context: BuildContext | None = None
 ) -> LiftedMediaPart[dict[str, Any]] | None:
     """Render one tool-output block as the Chat Completions part that carries it.
 
@@ -133,15 +134,15 @@ def _openai_tool_media_part(
     if isinstance(block, ImageBlock):
         if block.source.type not in ("base64", "url") or not block.source.data:
             return None
-        part = _block_to_openai_part(block, provider_name)
+        part = _block_to_openai_part(block, provider_name, context)
         return None if part is None else LiftedMediaPart(part, is_image=True)
     if isinstance(block, FileBlock):
-        part = _block_to_openai_part(block, provider_name)
+        part = _block_to_openai_part(block, provider_name, context)
         if part is None or part.get("type") not in ("file", "image_url"):
             return None
         return LiftedMediaPart(part, is_image=_file_block_is_image(block))
     if isinstance(block, (AudioBlock, VideoBlock, DocumentBlock)):
-        part = _block_to_openai_part(block, provider_name)
+        part = _block_to_openai_part(block, provider_name, context)
         if part is None or part.get("type") == "text":
             return None
         return LiftedMediaPart(part, is_image=False)
@@ -162,7 +163,7 @@ def _lift_tool_result_media(
         if not isinstance(block, ToolResultBlock) or not isinstance(block.content, list):
             continue
         _, media = lift_tool_media(
-            block.content, lambda sub: _openai_tool_media_part(sub, provider_name)
+            block.content, lambda sub: _openai_tool_media_part(sub, provider_name, context)
         )
         lifted.extend(media)
     return lifted
@@ -666,15 +667,24 @@ _CHAT_AUDIO_FORMATS: frozendict[str, str] = frozendict(
 )
 
 
-def _openrouter_audio_format(media_type: str) -> str:
-    """OpenRouter's container name for a media type.
+#: OpenRouter names raw PCM ``pcm16``/``pcm24``; the format states the sample layout.
+#: ``audio/pcm`` names no depth at all, and ``audio/L16``/``audio/L24`` are big-endian
+#: per RFC 3551 while the API reads little-endian samples, so none of the three can be
+#: relabelled without risking garbled audio: they degrade instead.
+_OPENROUTER_DEPTHLESS_PCM: frozenset[str] = frozenset({"pcm", "l16", "l24"})
+
+
+def _openrouter_audio_format(media_type: str) -> str | None:
+    """OpenRouter's container name for a media type, or None when it cannot be named.
 
     Its ``input_audio.format`` takes wav, mp3, aiff, aac, ogg, flac, m4a and
     pcm16/pcm24 (https://openrouter.ai/docs/guides/overview/multimodal/audio),
     so the container is derived instead of read from OpenAI's two-value enum.
     """
     container = media_type.rsplit("/", 1)[-1].lower().removeprefix("x-")
-    return {"mpeg": "mp3", "mp4": "m4a", "vorbis": "ogg"}.get(container, container)
+    if container in _OPENROUTER_DEPTHLESS_PCM:
+        return None
+    return {"mpeg": "mp3", "mp4": "m4a", "vorbis": "ogg", "wave": "wav"}.get(container, container)
 
 
 def _chat_input_audio_part(block: AudioBlock, provider_name: str) -> dict[str, Any] | None:
@@ -929,7 +939,34 @@ def _render_chat_file_part(
     return {"type": "file", "file": file_dict}
 
 
-def _block_to_openai_part(block: Any, provider_name: str) -> dict[str, Any] | None:
+def _unrepresentable_media(
+    block: ContentBlock,
+    provider_name: str,
+    context: BuildContext | None,
+    *,
+    reason: str,
+) -> dict[str, Any]:
+    """Degrade a media payload the target wire cannot carry, or fail under ``error``.
+
+    ``drop``/``degrade`` keep the documented placeholder (ADR-0070: the client must
+    see that media was sent rather than the block disappearing); ``error`` turns the
+    same payload into a 400 naming the provider. The placeholder names the media
+    type, never an upstream handle the receiving provider cannot resolve.
+    """
+    policy = context.unsupported_block_policy if context else "drop"
+    text = media_payload_placeholder(
+        block, provider_name=provider_name, policy=policy, reason=reason
+    )
+    logger.warning(
+        "The target wire cannot carry this media payload, degrading to text",
+        extra={"provider": provider_name, "reason": reason},
+    )
+    return {"type": "text", "text": text}
+
+
+def _block_to_openai_part(
+    block: Any, provider_name: str, context: BuildContext | None = None
+) -> dict[str, Any] | None:
     """Convert one content block to an OpenAI part dict, or None when the caller
     must handle degradation."""
     converted = try_convert_block(block)
@@ -952,16 +989,12 @@ def _block_to_openai_part(block: Any, provider_name: str) -> dict[str, Any] | No
         part = _chat_input_audio_part(block, provider_name)
         if part is not None:
             return part
-        logger.warning(
-            "Chat Completions cannot carry this audio source, degrading to text",
-            extra={
-                "provider": provider_name,
-                "source_type": block.source.type,
-                "media_type": block.source.media_type,
-            },
+        return _unrepresentable_media(
+            block,
+            provider_name,
+            context,
+            reason=f"no inline {block.source.media_type or 'audio'} source field",
         )
-        degraded = degrade_block_to_text(block)
-        return {"type": "text", "text": degraded} if degraded else None
 
     if isinstance(block, FileBlock):
         target = _CHAT_FILE_TARGETS.get(provider_name)
@@ -1005,8 +1038,14 @@ def _block_to_openai_part(block: Any, provider_name: str) -> dict[str, Any] | No
                 if block.detail in ("low", "high", "auto"):
                     image_url["detail"] = block.detail
                 return {"type": "image_url", "image_url": image_url}
-        degraded = degrade_block_to_text(block)
-        return {"type": "text", "text": degraded} if degraded else None
+        # The provider has no ``file`` part for this source and it carries no image:
+        # the policy decides, so ``error`` fails instead of the block vanishing.
+        return _unrepresentable_media(
+            block,
+            provider_name,
+            context,
+            reason="no file part on this wire accepts the payload",
+        )
 
     if isinstance(block, DocumentBlock):
         if block.source.type == "text":
@@ -1039,20 +1078,24 @@ def _block_to_openai_part(block: Any, provider_name: str) -> dict[str, Any] | No
                 )
                 if part is not None:
                     return part
-        degraded = degrade_block_to_text(block)
-        return {"type": "text", "text": degraded} if degraded else None
+        return _unrepresentable_media(
+            block,
+            provider_name,
+            context,
+            reason="no file part on this wire accepts the document",
+        )
 
     if isinstance(block, VideoBlock):
         if block.source.type in ("url", "base64"):
             url = _make_media_url(block.source, "video/mp4")
             return {"type": "video_url", "video_url": {"url": url}}
         # A ``file_id`` / ``video_id`` reference resolves nowhere on this wire.
-        logger.warning(
-            "Chat Completions has no video reference, degrading to text",
-            extra={"source_type": block.source.type},
+        return _unrepresentable_media(
+            block,
+            provider_name,
+            context,
+            reason="a video reference has no addressable field",
         )
-        degraded = degrade_block_to_text(block)
-        return {"type": "text", "text": degraded} if degraded else None
 
     if isinstance(block, WebSearchResultContentBlock):
         return {"type": "text", "text": f"[{block.title}]({block.url})"}
@@ -1204,6 +1247,22 @@ def content_to_openai_parts(
 
     for block in content:
         if responses_target:
+            if isinstance(block, VideoBlock) and block.source.type not in (
+                "file_id",
+                "video_id",
+            ):
+                # The Responses API accepts only a video reference; a URL or inline
+                # payload has no part there, so the policy decides (and ``error``
+                # fails instead of the later rewrite hiding the loss).
+                parts.append(
+                    _unrepresentable_media(
+                        block,
+                        provider_name,
+                        context,
+                        reason="the Responses API has no video part for a URL or inline payload",
+                    )
+                )
+                continue
             # Blocks whose Chat Completions shape loses information (file_id
             # images, file URLs, file detail) are built directly in Responses
             # form while the block is still available.
@@ -1224,12 +1283,17 @@ def content_to_openai_parts(
         if isinstance(block, ImageBlock) and block.source.type == "file_id":
             # Chat Completions has no file_id image source. Degrade instead of
             # emitting the raw id as an ``image_url`` (a bad URL upstream).
-            degraded = degrade_block_to_text(block)
-            if degraded:
-                parts.append({"type": "text", "text": degraded})
+            parts.append(
+                _unrepresentable_media(
+                    block,
+                    provider_name,
+                    context,
+                    reason="Chat Completions has no file_id image source",
+                )
+            )
             continue
 
-        part = _block_to_openai_part(block, provider_name)
+        part = _block_to_openai_part(block, provider_name, context)
         if part is not None:
             attach_prompt_cache_breakpoint(part, block, supported=breakpoint_supported)
             parts.append(part)

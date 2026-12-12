@@ -132,6 +132,8 @@ def model_record_to_read(model) -> ModelRead:
         quality_tier=model.quality_tier,
         routing_assignments=model.routing_assignments,
         supports_images=model.supports_images,
+        supports_audio_input=model.supports_audio_input,
+        supports_video_input=model.supports_video_input,
         supports_image_generation=model.supports_image_generation,
         supports_tts=model.supports_tts,
         supports_stt=model.supports_stt,
@@ -192,6 +194,8 @@ _BATCH_NON_NULLABLE_BOOL_FIELDS: frozenset[str] = frozenset(
     {
         "auto_eligible",
         "supports_images",
+        "supports_audio_input",
+        "supports_video_input",
         "supports_image_generation",
         "supports_tts",
         "supports_stt",
@@ -303,6 +307,8 @@ async def batch_import_models(
             model_kwargs["context_length"] = item.context_length
         for bool_field in (
             "supports_images",
+            "supports_audio_input",
+            "supports_video_input",
             "supports_image_generation",
             "supports_embedding",
             "supports_tts",

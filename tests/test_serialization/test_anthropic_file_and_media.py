@@ -200,7 +200,9 @@ class TestAudioDegradation:
         )
         assert content == [{"type": "text", "text": "[Audio: audio/mpeg]"}]
 
-    def test_file_id_audio_names_the_id(self):
+    def test_file_id_audio_reports_the_media_type_only(self):
+        # ADR-0071: the request-side degrader names the media type, never a handle the
+        # model reading the prompt cannot resolve.
         content = _content(
             [
                 AudioBlock(
@@ -208,7 +210,7 @@ class TestAudioDegradation:
                 )
             ]
         )
-        assert content == [{"type": "text", "text": "[Audio: file_id=file_abc]"}]
+        assert content == [{"type": "text", "text": "[Audio: audio/mpeg]"}]
 
     def test_no_audio_content_block_is_ever_emitted(self):
         content = _content(
@@ -301,9 +303,11 @@ class TestImageMediaTypeValidation:
         content = _content([self._image(None)], policy="degrade")
         assert content == [{"type": "text", "text": "[Image: image]"}]
 
-    def test_unsupported_media_type_is_dropped_under_drop_policy(self):
+    def test_unsupported_media_type_keeps_a_placeholder_under_drop_policy(self):
+        # ADR-0071: ``drop`` may drop a block *type*, never a media payload inside a
+        # supported type -- the client must still see what it sent.
         content = _content([self._image("image/tiff")])
-        assert content == [{"type": "text", "text": ""}]
+        assert content == [{"type": "text", "text": "[Image: image/tiff]"}]
 
     def test_unsupported_media_type_raises_under_error_policy(self):
         with pytest.raises(ProviderError):
