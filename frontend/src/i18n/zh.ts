@@ -2345,6 +2345,7 @@ export default {
     cachedTokens: "缓存 Token",
     cachedShort: "缓存",
     notReported: "未上报",
+    notStreamed: "非流式",
     cacheReadTokens: "缓存击中 (读)",
     cacheCreationTokens: "缓存创建 (写)",
     activeFilters: "{count} 个筛选条件",
@@ -2373,6 +2374,9 @@ export default {
     webSearchProvider: "提供商",
     webSearchUsage: "用量",
     webSearchCount: "结果数量",
+    webSearchQueryNotStored: "查询未存储：「记录输入/输出」已关闭",
+    webSearchQueryNotStoredHint:
+      "查询与搜索结果未被存储：「设置 → 日志管理」中的「记录输入/输出」已关闭。开启后才会记录。",
     searchQuery: "搜索查询",
     // Request type labels
     requestType: "类型",

@@ -26,7 +26,7 @@ const auditLog = {
   client_ip: "10.0.0.7",
 } as LogListItemType;
 
-function mountCard(log: LogListItemType, tab: "audit" | "proxy" = "audit") {
+function mountCard(log: LogListItemType, tab: "audit" | "proxy" | "websearch" = "audit") {
   return mount(LogListItem, { props: { log, tab } });
 }
 
@@ -53,5 +53,48 @@ describe("LogListItem audit card", () => {
     // action_category + resource_type → "Create Provider" (title-case fallback
     // because the test i18n has no resourceType_provider entry).
     expect(wrapper.text()).toContain("Create Provider");
+  });
+});
+
+describe("LogListItem web search card", () => {
+  const webSearchLog = {
+    id: 1,
+    timestamp: 1_700_000_000,
+    request_id: "req-ws",
+    endpoint: "/tools/web_search",
+    log_type: "web_search",
+    method: "POST",
+    provider: "ollama",
+    status_code: 200,
+    response_time_ms: 497,
+  } as LogListItemType;
+
+  it("names the missing query when content logging is off", () => {
+    const wrapper = mountCard(
+      {
+        ...webSearchLog,
+        log_metadata: {
+          web_search_query: { _bodies_disabled: true },
+          web_search_result_count: 5,
+          web_search_status: "success",
+        },
+      },
+      "websearch"
+    );
+
+    expect(wrapper.text()).toContain("logs.webSearchQueryNotStored");
+  });
+
+  it("shows the query verbatim when it was recorded", () => {
+    const wrapper = mountCard(
+      {
+        ...webSearchLog,
+        log_metadata: { web_search_query: "searxng tuning", web_search_status: "success" },
+      },
+      "websearch"
+    );
+
+    expect(wrapper.text()).toContain("searxng tuning");
+    expect(wrapper.text()).not.toContain("logs.webSearchQueryNotStored");
   });
 });

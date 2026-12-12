@@ -108,6 +108,7 @@ vi.mock("@lucide/vue", () => {
     Coins: Stub,
     CornerDownRight: Stub,
     Eye: Stub,
+    EyeOff: Stub,
     Filter: Stub,
     Globe: Stub,
     Loader2: Stub,
@@ -346,6 +347,117 @@ describe("LogsView", () => {
     } finally {
       delete routeQuery.tab;
     }
+  });
+
+  it("names the missing query when content logging is off", async () => {
+    vi.mocked(logsApi.getLogs).mockResolvedValueOnce({
+      items: [
+        {
+          id: 3,
+          request_id: "web-search-scrubbed",
+          timestamp: 1_700_000_000,
+          endpoint: "/tools/web_search",
+          method: "POST",
+          model: null,
+          provider: "ollama",
+          status_code: 200,
+          response_time_ms: 497,
+          log_type: "web_search",
+          // The shape the backend stores once log_input_output is off: the row keeps
+          // its facts, and the content fields carry the marker instead.
+          log_metadata: {
+            web_search_query: { _bodies_disabled: true },
+            web_search_results: { _bodies_disabled: true },
+            web_search_result_count: 5,
+            web_search_status: "success",
+            web_search_provider: "ollama",
+          },
+        },
+      ],
+      total: 1,
+      page: 1,
+      page_size: 20,
+    });
+    routeQuery.tab = "websearch";
+
+    try {
+      const wrapper = mount(LogsView, {
+        global: {
+          stubs: {
+            AppLayout: AppLayoutStub,
+            Card: CardStub,
+            Button: ButtonStub,
+            Input: InputStub,
+            Tooltip: TooltipStub,
+            TooltipTrigger: TooltipTriggerStub,
+            TooltipContent: TooltipContentStub,
+          },
+        },
+      });
+      await flushPromises();
+
+      const row = wrapper.find("tbody tr");
+      expect(row.text()).toContain("logs.webSearchQueryNotStored");
+      // The count is not content, so the operator still sees the search happened.
+      expect(row.text()).toContain("5");
+    } finally {
+      delete routeQuery.tab;
+    }
+  });
+
+  it("names TTFT as not streamed instead of an empty dash", async () => {
+    vi.mocked(logsApi.getLogs).mockResolvedValueOnce({
+      items: [
+        {
+          id: 4,
+          request_id: "non-stream",
+          timestamp: 1_700_000_000,
+          endpoint: "/v1/chat/completions",
+          method: "POST",
+          model: "gpt-x",
+          provider: "openai",
+          status_code: 200,
+          response_time_ms: 800,
+          log_type: "endpoint",
+          log_metadata: { streaming: false },
+        },
+        {
+          id: 5,
+          request_id: "streamed",
+          timestamp: 1_700_000_001,
+          endpoint: "/v1/chat/completions",
+          method: "POST",
+          model: "gpt-x",
+          provider: "openai",
+          status_code: 200,
+          response_time_ms: 900,
+          log_type: "endpoint",
+          log_metadata: { streaming: true, ttft_ms: 120 },
+        },
+      ],
+      total: 2,
+      page: 1,
+      page_size: 20,
+    });
+
+    const wrapper = mount(LogsView, {
+      global: {
+        stubs: {
+          AppLayout: AppLayoutStub,
+          Card: CardStub,
+          Button: ButtonStub,
+          Input: InputStub,
+          Tooltip: TooltipStub,
+          TooltipTrigger: TooltipTriggerStub,
+          TooltipContent: TooltipContentStub,
+        },
+      },
+    });
+    await flushPromises();
+
+    const rows = wrapper.findAll("tbody tr");
+    expect(rows[0].text()).toContain("logs.notStreamed");
+    expect(rows[1].text()).toContain("120ms");
   });
 
   it("shows a skeleton instead of bare row separators while the first fetch runs", async () => {

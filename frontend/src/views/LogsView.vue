@@ -6,6 +6,7 @@ import {
   ArrowUp,
   CornerDownRight,
   Eye,
+  EyeOff,
   Filter,
   Globe,
   RefreshCw,
@@ -70,6 +71,7 @@ import { meApi, type FeedbackSignal } from "@/services/api/me";
 import { HttpError } from "@/services/http";
 import type { LogFilter, LogListItem as LogListItemType, LogRead } from "@/types/schemas";
 import {
+  ABSENT_METRIC,
   formatCost,
   formatCostWithPrecision,
   formatDate,
@@ -82,7 +84,7 @@ import {
 import { auditActionLabel } from "@/utils/auditAction";
 import { sanitizeHighlightText } from "@/utils/sanitize";
 import { providerIcon } from "@/utils/icons";
-import { asString } from "@/utils/logFormat";
+import { asString, contentScrubbed } from "@/utils/logFormat";
 import {
   cachedTokens,
   completionTokens,
@@ -825,10 +827,6 @@ const getTokenTooltip = (log: LogListItemType): string => {
   return parts.join(" | ");
 };
 
-const formatTTFT = (log: LogListItemType): string => {
-  return formatDurationOrFailed(log, ttftMs(log));
-};
-
 // A 5xx row that records 0/1ms or no timing didn't really complete a round
 // trip — render "failed" instead of a misleading "0ms" / em dash.
 const isFailedRequest = (log: LogListItemType): boolean => (log.status_code ?? 0) >= 500;
@@ -836,6 +834,16 @@ const isFailedRequest = (log: LogListItemType): boolean => (log.status_code ?? 0
 const formatDurationOrFailed = (log: LogListItemType, ms: number | null | undefined): string => {
   if (isFailedRequest(log) && (ms == null || ms <= 1)) return t("logs.failed");
   return formatDuration(ms);
+};
+
+// TTFT only exists for a streamed response. A non-streaming call has no first
+// token to time and a failed one never produced any, so the cell names the reason
+// instead of showing the same dash for a measurement and for its absence.
+const formatTTFT = (log: LogListItemType): string => {
+  const ttft = ttftMs(log);
+  if (ttft != null) return formatDurationOrFailed(log, ttft);
+  if (isFailedRequest(log)) return t("logs.failed");
+  return log.log_metadata?.streaming === false ? t("logs.notStreamed") : ABSENT_METRIC;
 };
 
 const getTimingTooltip = (log: LogListItemType): string => {
@@ -883,6 +891,10 @@ const getMcpServer = (log: LogListItemType): string =>
 
 const getWebSearchQuery = (log: LogListItemType): string =>
   asString(log.log_metadata?.web_search_query) ?? "-";
+// Content logging off replaces the query with a marker object: the row keeps its
+// count and status, so the cell explains the switch instead of showing a bare dash.
+const isWebSearchQueryScrubbed = (log: LogListItemType): boolean =>
+  contentScrubbed(log.log_metadata?.web_search_query);
 const getWebSearchResultCount = (log: LogListItemType): number =>
   (log.log_metadata?.web_search_result_count as number | undefined) || 0;
 const getWebSearchStatus = (log: LogListItemType): string =>
@@ -1284,14 +1296,24 @@ const auditListAction = (log: LogListItemType): string =>
                     class="hidden @min-[1180px]:table-cell"
                     :title="getTimingTooltip(log)"
                   >
-                    {{ formatTTFT(log) }}
+                    <!-- An unmeasured TTFT (non-streaming, failed) is muted so it
+                         reads as a state, not as a figure waiting to be filled. -->
+                    <span :class="{ 'text-muted-foreground/70': ttftMs(log) == null }">{{
+                      formatTTFT(log)
+                    }}</span>
                   </TableCellCode>
                   <TableCellCode :title="getTimingTooltip(log)">
                     {{ formatDurationOrFailed(log, log.response_time_ms) }}
                   </TableCellCode>
                   <TableCellNumeric class="hidden @min-[640px]:table-cell">
                     <div class="flex flex-col items-end gap-1">
-                      <span :title="getTokenTooltip(log)">{{ tokenBreakdown(log) }}</span>
+                      <span
+                        :title="getTokenTooltip(log)"
+                        :class="{
+                          'text-muted-foreground/70': tokenBreakdown(log) === ABSENT_METRIC,
+                        }"
+                        >{{ tokenBreakdown(log) }}</span
+                      >
                       <!-- Cache hits are a first-class usage signal, so they are
                            visible on the row instead of only in the detail panel. -->
                       <span
@@ -1308,6 +1330,7 @@ const auditListAction = (log: LogListItemType): string =>
                       :title="
                         costUsd(log) != null ? formatCostWithPrecision(costUsd(log)!, 6) : undefined
                       "
+                      :class="{ 'text-muted-foreground/70': costUsd(log) == null }"
                     >
                       {{ formatCost(costUsd(log)) }}
                     </span>
@@ -1550,18 +1573,23 @@ const auditListAction = (log: LogListItemType): string =>
             >
               <TableHeader class="config-thead">
                 <TableRow class="hover:bg-transparent hover:border-l-transparent">
-                  <TableHead class="table-head-cell">{{ t("logs.timestamp") }}</TableHead>
-                  <TableHead class="text-xs">{{ t("logs.webSearchQuery") }}</TableHead>
-                  <TableHead class="text-xs hidden @min-[640px]:table-cell">{{
+                  <!-- Only the query carries content, so it gets a bounded share of the
+                       width and every other column fits its widest value. The spare
+                       width goes to the trailing spacer, so a row reads as one dense
+                       cluster instead of columns floating in even whitespace. -->
+                  <TableHead class="table-head-cell w-px">{{ t("logs.timestamp") }}</TableHead>
+                  <TableHead class="text-xs w-[38%]">{{ t("logs.webSearchQuery") }}</TableHead>
+                  <TableHead class="text-xs hidden @min-[640px]:table-cell w-px">{{
                     t("logs.webSearchProvider")
                   }}</TableHead>
-                  <TableHead class="hidden @min-[768px]:table-cell">{{
+                  <TableHead class="hidden @min-[768px]:table-cell w-px text-right">{{
                     t("logs.webSearchCount")
                   }}</TableHead>
-                  <TableHead>{{ t("logs.status") }}</TableHead>
-                  <TableHead class="hidden @min-[768px]:table-cell">{{
+                  <TableHead class="w-px">{{ t("logs.status") }}</TableHead>
+                  <TableHead class="hidden @min-[768px]:table-cell w-px">{{
                     t("logs.duration")
                   }}</TableHead>
+                  <TableHead class="w-full" aria-hidden="true"></TableHead>
                   <TableHead class="w-16 text-right">{{ t("common.actions") }}</TableHead>
                 </TableRow>
               </TableHeader>
@@ -1574,9 +1602,18 @@ const auditListAction = (log: LogListItemType): string =>
                   class="table-row-hover relative"
                 >
                   <TableCellTimestamp>{{ formatDate(log.timestamp) }}</TableCellTimestamp>
-                  <TableCell class="text-xs overflow-hidden">
+                  <TableCell class="text-xs overflow-hidden whitespace-normal">
+                    <span
+                      v-if="isWebSearchQueryScrubbed(log)"
+                      class="flex items-center gap-1.5 text-[11px] text-muted-foreground"
+                      :title="t('logs.webSearchQueryNotStoredHint')"
+                    >
+                      <EyeOff class="size-3 shrink-0 opacity-60" aria-hidden="true" />
+                      <span class="min-w-0 truncate">{{ t("logs.webSearchQueryNotStored") }}</span>
+                    </span>
                     <!-- eslint-disable-next-line vue/no-v-html -->
                     <span
+                      v-else
                       class="text-muted-foreground line-clamp-2 wrap-break-word"
                       v-html="sanitizeHighlightText(getWebSearchQuery(log), filters.search || '')"
                     ></span>
@@ -1604,6 +1641,7 @@ const auditListAction = (log: LogListItemType): string =>
                   <TableCellCode class="hidden @min-[768px]:table-cell">
                     {{ formatDurationOrFailed(log, log.response_time_ms) }}
                   </TableCellCode>
+                  <TableCell class="w-full" aria-hidden="true"></TableCell>
                   <TableCellActions>
                     <!-- The row's keyboard path: a real button. Clicking
                          the row still opens the same sheet for the mouse. -->

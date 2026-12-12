@@ -70,6 +70,15 @@ export function bodySentinel(body: unknown): BodySentinel | null {
 }
 
 /**
+ * Whether a `log_metadata` content field (web-search query/results, MCP arguments)
+ * was replaced by the bodies-disabled marker. The row keeps its counts, status and
+ * provider, so the views explain the missing content instead of hiding the row.
+ */
+export function contentScrubbed(value: unknown): boolean {
+  return bodySentinel(value) === "disabled";
+}
+
+/**
  * i18n message explaining why a body is absent, given its sentinel kind.
  *
  * Single mapping so every Logs view explains a marker identically and a new

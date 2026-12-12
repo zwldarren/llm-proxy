@@ -22,13 +22,14 @@ import BrandMark from "@/components/common/BrandMark.vue";
 import type { LogRead } from "@/types/schemas";
 import { formatCost, formatDuration, formatTokens, getActor } from "@/utils/format";
 import { providerIcon } from "@/utils/icons";
-import { asString } from "@/utils/logFormat";
+import { asString, contentScrubbed } from "@/utils/logFormat";
 import { auditActionLabel as buildAuditActionLabel } from "@/utils/auditAction";
 import {
   cachedTokens,
   completionTokens,
   costUsd,
   promptTokens,
+  tokenBreakdown,
   ttftMs,
 } from "@/utils/logEntryAccessors";
 
@@ -127,6 +128,7 @@ const webSearchMetadata = computed(() => {
   const meta = props.log.log_metadata as Record<string, unknown>;
   return {
     query: asString(meta.web_search_query),
+    queryScrubbed: contentScrubbed(meta.web_search_query),
     status: meta.web_search_status as string | undefined,
     resultCount: (meta.web_search_result_count as number) ?? 0,
     provider: meta.web_search_provider as string | undefined,
@@ -254,7 +256,7 @@ const statusColorClass = computed(() => {
             </span>
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="text-[11px] text-muted-foreground font-mono" :title="tokenTitle">
-                {{ formatTokens(promptTokens(log)) }} → {{ formatTokens(completionTokens(log)) }}
+                {{ tokenBreakdown(log) }}
               </span>
               <span
                 v-if="cacheSavings !== null"
@@ -424,12 +426,28 @@ const statusColorClass = computed(() => {
           <template #icon><Search class="size-3 text-muted-foreground/50" /></template>
           <div class="flex flex-col gap-1.5 mt-1 min-w-0">
             <span
+              v-if="webSearchMetadata.query"
               class="text-xs sm:text-sm font-semibold font-mono truncate text-foreground"
               :title="webSearchMetadata.query"
             >
-              {{ webSearchMetadata.query || "—" }}
+              {{ webSearchMetadata.query }}
             </span>
-            <span class="text-[11px] text-muted-foreground font-mono truncate">
+            <!-- The switch that removed the query is the only useful fact left, and
+                 the I/O panel below spells it out in full. -->
+            <span
+              v-else-if="webSearchMetadata.queryScrubbed"
+              class="text-xs text-muted-foreground leading-snug"
+              :title="t('logs.webSearchQueryNotStoredHint')"
+            >
+              {{ t("logs.webSearchQueryNotStored") }}
+            </span>
+            <span v-else class="text-xs sm:text-sm font-semibold font-mono text-muted-foreground">
+              —
+            </span>
+            <span
+              v-if="!webSearchMetadata.queryScrubbed"
+              class="text-[11px] text-muted-foreground font-mono truncate"
+            >
               {{ t("logs.queryString") }}
             </span>
           </div>

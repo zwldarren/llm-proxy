@@ -2348,6 +2348,7 @@ export default {
     cachedTokens: "Cached Tokens",
     cachedShort: "Cached",
     notReported: "Not reported",
+    notStreamed: "not streamed",
     cacheReadTokens: "Cache Hits",
     cacheCreationTokens: "Cache Writes",
     activeFilters: "{count} filter|{count} filters",
@@ -2376,6 +2377,9 @@ export default {
     webSearchProvider: "Provider",
     webSearchUsage: "Usage",
     webSearchCount: "Result Count",
+    webSearchQueryNotStored: "Query not stored: Log Input/Output is off",
+    webSearchQueryNotStoredHint:
+      "Query and results are not stored because Log Input/Output is off. Enable it in Settings → Log Management to record them.",
     searchQuery: "Search Query",
     // Request type labels
     requestType: "Type",

@@ -33,7 +33,7 @@ import {
 } from "@/utils/format";
 import { sanitizeHighlightText } from "@/utils/sanitize";
 import { providerIcon } from "@/utils/icons";
-import { asString, shortEndpoint } from "@/utils/logFormat";
+import { asString, contentScrubbed, shortEndpoint } from "@/utils/logFormat";
 import { auditActionLabel } from "@/utils/auditAction";
 import {
   cachedTokens,
@@ -182,7 +182,10 @@ const primaryContent = computed(() => {
     case "websearch":
       return {
         label: t("logs.webSearchQuery"),
-        value: getWebSearchQuery(props.log),
+        // Scrubbed content is a state, not a missing value: naming it beats a bare dash.
+        value: contentScrubbed(props.log.log_metadata?.web_search_query)
+          ? t("logs.webSearchQueryNotStored")
+          : getWebSearchQuery(props.log),
         badge: false,
         subValue: null,
       };

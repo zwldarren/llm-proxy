@@ -8,7 +8,13 @@ import LogResponseView from "@/components/common/LogResponseView.vue";
 import StatusBadge from "@/components/common/StatusBadge.vue";
 import { Badge } from "@/components/ui/badge";
 import type { LogRead } from "@/types/schemas";
-import { bodySentinel, bodySentinelMessage, hasPayload, isRecord } from "@/utils/logFormat";
+import {
+  bodySentinel,
+  bodySentinelMessage,
+  contentScrubbed,
+  hasPayload,
+  isRecord,
+} from "@/utils/logFormat";
 import { Brackets, Clock, Code, Database, Globe, Server, Terminal } from "@lucide/vue";
 
 const props = withDefaults(
@@ -66,6 +72,7 @@ const webSearchMetadata = computed(() => {
   const meta = props.log.log_metadata as Record<string, unknown>;
   return {
     query: typeof meta.web_search_query === "string" ? meta.web_search_query : undefined,
+    queryScrubbed: contentScrubbed(meta.web_search_query),
     status: meta.web_search_status as string | undefined,
     resultCount: meta.web_search_result_count as number | undefined,
     results: Array.isArray(meta.web_search_results) ? meta.web_search_results : undefined,
@@ -356,6 +363,15 @@ const formatMcpOperation = (op: string | undefined): string => {
             {{ webSearchMetadata.query }}
           </p>
         </div>
+
+        <!-- The row's content is missing rather than empty: name the switch that
+             removed it instead of leaving a blank panel. -->
+        <p
+          v-else-if="webSearchMetadata.queryScrubbed"
+          class="text-xs text-muted-foreground bg-muted/10 border border-border/50 px-3 py-2 rounded-lg"
+        >
+          {{ t("logs.webSearchQueryNotStoredHint") }}
+        </p>
 
         <!-- Usage Info -->
         <div
