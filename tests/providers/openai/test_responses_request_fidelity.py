@@ -9,8 +9,8 @@ nesting. OpenAI's Responses API rejects those with a 400, e.g.::
 
 These tests pin the translation back to the Responses wire shapes
 (``input_image`` with a scalar ``image_url`` sibling ``detail``, flattened
-``input_file`` fields) and to text degradation for media the Responses API
-cannot accept (video and audio).
+``input_file`` fields, ``input_audio`` and ``input_video_reference``) and to
+text degradation for media the Responses API cannot accept (a video URL).
 """
 
 from llm_proxy.models import (
@@ -47,6 +47,8 @@ _RESPONSES_PART_TYPES = frozenset(
         "output_text",
         "refusal",
         "input_file",
+        "input_audio",
+        "input_video_reference",
         "computer_screenshot",
         "summary_text",
         "encrypted_content",
@@ -175,16 +177,14 @@ class TestFileTranslation:
         assert parts == [{"type": "input_file", "file_id": "file_abc"}]
 
 
-class TestAudioDegradation:
-    """The Responses API has no audio input content type.
+class TestAudioTranslation:
+    """Audio rides the Responses ``input_audio`` part.
 
-    Message content accepts ``input_text``/``input_image``/``input_file`` only
-    and ``ResponseInputAudio`` is Evals-only (never a member of
-    ``ResponseInputItem``); api.openai.com rejects an ``input_audio`` part with
-    "Invalid value: 'input_audio'". Audio must degrade to text instead.
+    The part takes a ``file_id`` (Files API ``purpose=user_data``) or an inline
+    ``audio_url`` data URL, plus an optional ``format`` object for raw PCM.
     """
 
-    def test_base64_audio_degrades_to_text_without_dumping_payload(self):
+    def test_base64_audio_becomes_an_inline_audio_url(self):
         parts = _parts(
             [
                 Message(
@@ -197,38 +197,82 @@ class TestAudioDegradation:
                 )
             ]
         )
-        # The inline data URL is not echoed: it would inject a base64 blob
-        # into the prompt as text.
-        assert parts == [{"type": "input_text", "text": "[Audio]"}]
+        assert parts == [{"type": "input_audio", "audio_url": "data:audio/mpeg;base64,AAAA"}]
 
-    def test_remote_audio_url_keeps_the_url_visible(self):
+    def test_file_id_audio_uses_file_id(self):
         parts = _parts(
             [
                 Message(
                     role="user",
                     content=[
                         AudioBlock(
-                            source=AudioSource(
-                                type="url", data="https://example.com/a.mp3", media_type=None
-                            )
+                            source=AudioSource(type="file_id", data="file_abc", media_type=None)
                         )
                     ],
                 )
             ]
         )
-        assert parts == [{"type": "input_text", "text": "[Audio: https://example.com/a.mp3]"}]
+        assert parts == [{"type": "input_audio", "file_id": "file_abc"}]
 
-    def test_chat_completions_audio_part_degrades(self):
-        # A raw Chat Completions / OpenResponses-shaped audio part reaching the
-        # normalizer must also degrade rather than pass through.
+    def test_raw_pcm_format_object_is_preserved(self):
+        # ``sample_rate`` has no ``AudioSource`` field; it must survive on the
+        # part or raw PCM arrives unplayable upstream.
+        parts = _parts(
+            [
+                Message(
+                    role="user",
+                    content=[
+                        AudioBlock(
+                            source=AudioSource(type="base64", data="AAAA", media_type="audio/pcm"),
+                            extra={"format": {"type": "audio/pcm", "sample_rate": 16000}},
+                        )
+                    ],
+                )
+            ]
+        )
+        assert parts == [
+            {
+                "type": "input_audio",
+                "audio_url": "data:audio/pcm;base64,AAAA",
+                "format": {"type": "audio/pcm", "sample_rate": 16000},
+            }
+        ]
+
+    def test_flat_responses_audio_part_passes_through(self):
+        assert serializer._normalize_responses_content(
+            [{"type": "input_audio", "audio_url": "data:audio/wav;base64,AAAA"}],
+            "user",
+        ) == [{"type": "input_audio", "audio_url": "data:audio/wav;base64,AAAA"}]
+
+    def test_nested_chat_completions_audio_part_degrades(self):
+        # The Chat Completions form nests the payload and carries no addressable
+        # audio, so it still degrades rather than shipping an invalid part.
         assert serializer._normalize_responses_content(
             [{"type": "input_audio", "input_audio": {"data": "AAAA", "format": "wav"}}],
             "user",
         ) == [{"type": "input_text", "text": "[Audio: wav]"}]
-        assert serializer._normalize_responses_content(
-            [{"type": "input_audio", "audio_url": "data:audio/wav;base64,AAAA"}],
-            "user",
-        ) == [{"type": "input_text", "text": "[Audio]"}]
+
+    def test_remote_audio_url_degrades(self):
+        # Responses takes an ``audio_url`` data URL only: a remote URL has no
+        # content part there (upstream rejects it), so it degrades to text.
+        content = _content(
+            [
+                Message(
+                    role="user",
+                    content=[
+                        AudioBlock(
+                            source=AudioSource(
+                                type="url",
+                                data="https://example.com/a.mp3",
+                                media_type="audio/mpeg",
+                            )
+                        )
+                    ],
+                )
+            ]
+        )[0]["content"]
+        # Text-only content collapses to a plain string on the wire.
+        assert content == "[Audio: audio/mpeg]"
 
 
 class TestPassthroughParts:
@@ -274,10 +318,86 @@ class TestFileIdImage:
         assert parts == [{"type": "input_image", "file_id": "file_abc", "detail": "low"}]
 
 
-class TestVideoDegradation:
+class TestVideoTranslation:
+    def test_video_file_reference_keeps_execution(self):
+        # The ``video_read`` tool resolves an uploaded file; the reference, not
+        # the bytes, is what the Responses wire accepts.
+        parts = _parts(
+            [
+                Message(
+                    role="user",
+                    content=[
+                        VideoBlock(
+                            source=VideoSource(type="file_id", data="file_abc", media_type=None),
+                            extra={"execution": "server"},
+                        )
+                    ],
+                )
+            ]
+        )
+        assert parts == [
+            {"type": "input_video_reference", "file_id": "file_abc", "execution": "server"}
+        ]
+
+    def test_video_id_reference_keeps_the_handle(self):
+        # Client-execution references use ``video_id``; the field must survive or
+        # the upstream cannot ask for frames.
+        parts = _parts(
+            [
+                Message(
+                    role="user",
+                    content=[
+                        VideoBlock(
+                            source=VideoSource(type="video_id", data="vid_1", media_type=None),
+                            extra={"execution": "client"},
+                        )
+                    ],
+                )
+            ]
+        )
+        assert parts == [
+            {"type": "input_video_reference", "video_id": "vid_1", "execution": "client"}
+        ]
+
+    def test_audio_and_video_in_a_tool_output_degrade(self):
+        # ``function_call_output.output`` takes input_text/input_image/input_file;
+        # audio and video references are user-message content only.
+        body = _body(
+            [
+                Message(role="assistant", content=[ToolUseBlock(id="c1", name="f", input={})]),
+                Message(
+                    role="tool",
+                    content=[
+                        ToolResultBlock(
+                            tool_use_id="c1",
+                            content=[
+                                TextBlock(text="clip"),
+                                AudioBlock(
+                                    source=AudioSource(
+                                        type="base64", data="AAAA", media_type="audio/wav"
+                                    )
+                                ),
+                                VideoBlock(
+                                    source=VideoSource(
+                                        type="file_id", data="file_v", media_type=None
+                                    )
+                                ),
+                            ],
+                        )
+                    ],
+                ),
+            ]
+        )
+        outputs = [i for i in body["input"] if i["type"] == "function_call_output"]
+        assert outputs[0]["output"] == [
+            {"type": "input_text", "text": "clip"},
+            {"type": "input_text", "text": "[Audio]"},
+            {"type": "input_text", "text": "[Video]"},
+        ]
+
     def test_video_url_degrades_to_text(self):
-        # OpenAI's Responses API has no video input content type; the URL is
-        # preserved as a text placeholder instead of an invalid ``video_url``.
+        # A video URL has no Responses content part; the URL is preserved as a
+        # text placeholder instead of an invalid ``video_url``.
         parts = _parts(
             [
                 Message(

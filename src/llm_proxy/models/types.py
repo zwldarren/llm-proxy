@@ -26,7 +26,9 @@ class AudioSource:
 
 @dataclass
 class VideoSource:
-    type: Literal["base64", "url", "file_id"]
+    #: ``video_id`` is a caller-owned handle (``video_read_call`` answers it),
+    #: not an uploaded file — the two are distinct wire fields.
+    type: Literal["base64", "url", "file_id", "video_id"]
     data: str
     media_type: str | None = None
 

@@ -74,8 +74,19 @@ Input items: `message` (roles user/system/developer/assistant), `function_call`,
 compaction items. Unrecognized items are accepted without failing validation.
 
 Content parts: `input_text`, `input_image` (`image_url`, `detail`), `input_file`
-(`file_url` / `file_data` / `file_id`, `filename`), `input_video`, `input_audio`
-(`audio_data` / `audio_url`, `format`), `encrypted_content`.
+(`file_url` / `file_data` / `file_id`, `filename`), `input_video` (`video_url`),
+`input_video_reference` (`file_id` for server execution or `video_id` for client
+execution, plus `execution`), `input_audio` (`file_id` / `audio_data` /
+`audio_url`, and `format` as a container name or a `{type, sample_rate}` object
+for raw PCM), `encrypted_content`.
+
+Audio file references, inline audio and video references are forwarded to a
+Responses upstream unchanged, which is what lets `gpt-6.3-astra` read audio and
+resolve `video_read` calls; audio parts belong in a user message, and a remote
+audio URL is rejected upstream. Chat Completions upstreams take inline audio
+only, and name its container as `wav` or `mp3` (`aiff`, `aac`, `ogg`, `flac`,
+`m4a` and raw PCM as well on OpenRouter), so every other audio source degrades
+to a text placeholder, as do video references.
 
 `input_file.file_url` is kept as a URL for Responses upstreams. When routed to a
 provider that does not accept file URLs directly, the URL is mapped to that

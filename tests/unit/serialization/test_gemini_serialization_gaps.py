@@ -366,3 +366,51 @@ class TestGeminiMarkdownImageParsing:
         )
         assert len(parts) == 1
         assert parts[0] == {"inline_data": {"mime_type": "image/png", "data": "CC"}}
+
+
+class TestGeminiHostedMediaMime:
+    """A hosted reference carries no bytes, so its MIME type is unknown.
+
+    ``file_data.mime_type`` is optional on Gemini's wire, and the audio/video
+    defaults are guesses: an uploaded wav labelled ``audio/mp3`` is worse than
+    leaving the hint out.
+    """
+
+    @staticmethod
+    def _parts(blocks):
+        serializer = GeminiProviderSerializer()
+        request = InternalRequest(
+            model="gemini-3-pro",
+            conversation=ConversationContext(
+                messages=[Message(role="user", content=[TextBlock(text="listen"), *blocks])]
+            ),
+        )
+        body = serializer.build_provider_request(request, BuildContext())
+        return body["contents"][0]["parts"]
+
+    def test_audio_file_id_omits_the_guessed_mime(self):
+        from llm_proxy.models import AudioBlock
+        from llm_proxy.models.types import AudioSource
+
+        parts = self._parts(
+            [AudioBlock(source=AudioSource(type="file_id", data="file-audio", media_type=None))]
+        )
+        assert parts[1] == {"file_data": {"file_uri": "file-audio"}}
+
+    def test_video_file_id_omits_the_guessed_mime(self):
+        from llm_proxy.models import VideoBlock
+        from llm_proxy.models.types import VideoSource
+
+        parts = self._parts(
+            [VideoBlock(source=VideoSource(type="file_id", data="file-video", media_type=None))]
+        )
+        assert parts[1] == {"file_data": {"file_uri": "file-video"}}
+
+    def test_inline_audio_keeps_its_mime(self):
+        from llm_proxy.models import AudioBlock
+        from llm_proxy.models.types import AudioSource
+
+        parts = self._parts(
+            [AudioBlock(source=AudioSource(type="base64", data="AAAA", media_type="audio/wav"))]
+        )
+        assert parts[1] == {"inline_data": {"mime_type": "audio/wav", "data": "AAAA"}}

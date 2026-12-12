@@ -87,11 +87,13 @@ def parse_usage_from_response(response: dict[str, Any]) -> Usage | None:
 
 
 def _audio_placeholder(part: dict[str, Any]) -> str:
-    """Text placeholder for an audio content part.
+    """Text placeholder for an audio content part with no Responses destination.
 
-    The Responses API has no audio input content type, so audio degrades to
-    text. Inline ``data:`` URLs are deliberately not echoed (a base64 payload
-    would be injected into the prompt as text).
+    The flat Responses form (``input_audio`` with ``audio_url``/``file_id``) is
+    forwarded by ``_normalize_responses_part``; what lands here is the nested
+    Chat Completions form, which has no addressable audio. Inline ``data:`` URLs
+    are deliberately not echoed (a base64 payload would be injected into the
+    prompt as text).
     """
     if part.get("type") == "audio_url":
         payload = part.get("audio_url")
@@ -399,6 +401,8 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
                 if isinstance(parts, list)
                 else parts
             )
+            if isinstance(output, list):
+                output = [self._tool_output_part(part) for part in output]
         elif content is None:
             output = ""
         else:
@@ -415,6 +419,21 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
             "call_id": getattr(block, "tool_use_id", ""),
             "output": output,
         }
+
+    @staticmethod
+    def _tool_output_part(part: dict[str, Any]) -> dict[str, Any]:
+        """Keep a tool-output content part inside the types the wire accepts.
+
+        ``function_call_output.output`` takes ``input_text``/``input_image``/
+        ``input_file``; audio and video references are accepted only in a user
+        message's content array, so they degrade to text instead of a 400.
+        """
+        part_type = part.get("type")
+        if part_type == "input_audio":
+            return {"type": "input_text", "text": _audio_placeholder(part)}
+        if part_type == "input_video_reference":
+            return {"type": "input_text", "text": "[Video]"}
+        return part
 
     def _normalize_responses_content(self, content: Any, role: str) -> Any:
         """Translate Chat Completions content parts to Responses part types.
@@ -475,11 +494,22 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
             url = payload.get("url") if isinstance(payload, dict) else payload
             return {"type": text_target, "text": f"[Video: {url}]" if url else "[Video]"}
 
-        if part_type in ("audio_url", "input_audio"):
-            # No audio input content type: message content accepts
-            # input_text/input_image/input_file only, and ``ResponseInputAudio``
-            # is Evals-only, not a ``ResponseInputItem`` member. api.openai.com
-            # rejects ``input_audio`` with "Invalid value", so degrade to text.
+        if part_type == "audio_url":
+            # Chat Completions spelling produced by the converter. An inline data
+            # URL is exactly the Responses ``input_audio.audio_url`` payload, so
+            # it survives; a remote URL has no Responses equivalent and degrades.
+            payload = part.get("audio_url")
+            url = payload.get("url") if isinstance(payload, dict) else payload
+            if isinstance(url, str) and url.startswith("data:"):
+                return {"type": "input_audio", "audio_url": url}
+            return {"type": text_target, "text": _audio_placeholder(part)}
+
+        if part_type == "input_audio":
+            # Flat Responses form (``audio_url``/``file_id`` plus an optional
+            # format object) passes through; the nested Chat Completions form
+            # carries no addressable audio and degrades to text.
+            if part.get("audio_url") or part.get("file_id"):
+                return part
             return {"type": text_target, "text": _audio_placeholder(part)}
 
         return part

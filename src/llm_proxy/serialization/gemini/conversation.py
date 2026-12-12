@@ -83,14 +83,25 @@ class GeminiConversationMixin:
         data: str,
         media_type: str | None,
         default_media_type: str,
+        *,
+        omit_unknown_mime: bool = False,
     ) -> dict[str, Any] | None:
+        """Build a Gemini part from an image/audio/video source.
+
+        ``omit_unknown_mime`` drops the fabricated default on a hosted reference:
+        ``file_data.mime_type`` is optional, and labelling an uploaded wav
+        ``audio/mp3`` is worse than leaving it out.
+        """
         if not data:
             return None
         mime = media_type or default_media_type
         if source_type == "base64":
             return {"inline_data": {"mime_type": mime, "data": data}}
-        if source_type in ("file_id", "url"):
-            return {"file_data": {"mime_type": mime, "file_uri": data}}
+        if source_type in ("file_id", "url", "video_id"):
+            reference: dict[str, Any] = {"file_uri": data}
+            if media_type or not omit_unknown_mime:
+                reference["mime_type"] = mime
+            return {"file_data": reference}
         return None
 
     @staticmethod
@@ -129,14 +140,13 @@ class GeminiConversationMixin:
         if default_mime is None:
             return None
         source = block.source
-        if not source.data:
-            return None
-        mime = source.media_type or default_mime
-        if source.type == "base64":
-            return {"inline_data": {"mime_type": mime, "data": source.data}}
-        if source.type in ("file_id", "url"):
-            return {"file_data": {"mime_type": mime, "file_uri": source.data}}
-        return None
+        return GeminiConversationMixin._make_media_part(
+            source.type,
+            source.data,
+            source.media_type,
+            default_mime,
+            omit_unknown_mime=isinstance(block, (AudioBlock, VideoBlock)),
+        )
 
     def _convert_conversation_to_gemini(
         self, conversation: ConversationContext, context: BuildContext | None = None
@@ -309,6 +319,7 @@ class GeminiConversationMixin:
                     block.source.data,
                     block.source.media_type,
                     "audio/mp3",
+                    omit_unknown_mime=True,
                 )
                 if part:
                     parts.append(part)
@@ -318,6 +329,7 @@ class GeminiConversationMixin:
                     block.source.data,
                     block.source.media_type,
                     "video/mp4",
+                    omit_unknown_mime=True,
                 )
                 if part:
                     parts.append(part)

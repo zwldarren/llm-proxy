@@ -59,6 +59,7 @@ from llm_proxy.serialization.content_parsers import (
     tool_media_label,
 )
 from llm_proxy.serialization.context import BuildContext
+from llm_proxy.serialization.responses_parts import audio_input_part, video_reference_part
 from llm_proxy.serialization.responses_toolkit.namespace import (
     flatten_history_tool_name,
 )
@@ -549,14 +550,11 @@ def _assistant_message_to_openai(
                     }
                 )
         elif isinstance(block, AudioBlock) and block.source.type == "base64":
-            content_parts.append(
-                {
-                    "type": "audio_url",
-                    "audio_url": {
-                        "url": (f"data:{block.source.media_type};base64,{block.source.data}")
-                    },
-                }
-            )
+            # Assistant content carries text/refusal only; a prior audio reply is
+            # referenced by ``audio.id``, which an AudioBlock does not hold here.
+            degraded = degrade_block_to_text(block)
+            if degraded:
+                content_parts.append({"type": "text", "text": degraded})
         elif isinstance(block, RefusalBlock):
             content_parts.append({"type": "refusal", "refusal": block.refusal})
         elif isinstance(
@@ -653,6 +651,52 @@ def _make_media_url(source: Any, default_media_type: str) -> str:
         media_type = source.media_type or default_media_type
         return f"data:{media_type};base64,{source.data}"
     return source.data
+
+
+#: Chat Completions ``input_audio.format`` values OpenAI accepts (that part takes
+#: these two containers only).
+_CHAT_AUDIO_FORMATS: frozendict[str, str] = frozendict(
+    {
+        "audio/wav": "wav",
+        "audio/x-wav": "wav",
+        "audio/wave": "wav",
+        "audio/mpeg": "mp3",
+        "audio/mp3": "mp3",
+    }
+)
+
+
+def _openrouter_audio_format(media_type: str) -> str:
+    """OpenRouter's container name for a media type.
+
+    Its ``input_audio.format`` takes wav, mp3, aiff, aac, ogg, flac, m4a and
+    pcm16/pcm24 (https://openrouter.ai/docs/guides/overview/multimodal/audio),
+    so the container is derived instead of read from OpenAI's two-value enum.
+    """
+    container = media_type.rsplit("/", 1)[-1].lower().removeprefix("x-")
+    return {"mpeg": "mp3", "mp4": "m4a", "vorbis": "ogg"}.get(container, container)
+
+
+def _chat_input_audio_part(block: AudioBlock, provider_name: str) -> dict[str, Any] | None:
+    """Chat Completions ``input_audio`` part, or None when the wire cannot carry it.
+
+    ``input_audio`` takes inline base64 only: a ``url`` or ``file_id`` source has
+    no field there, and a container outside the provider's set cannot be named.
+    """
+    source = block.source
+    if source.type != "base64" or not source.data:
+        return None
+    media_type = (source.media_type or "audio/wav").lower()
+    if provider_name == "openrouter":
+        audio_format = _openrouter_audio_format(media_type)
+    else:
+        audio_format = _CHAT_AUDIO_FORMATS.get(media_type)
+    if audio_format is None:
+        return None
+    return {
+        "type": "input_audio",
+        "input_audio": {"data": source.data, "format": audio_format},
+    }
 
 
 # Per-provider document/file mapping on the Chat Completions wire.
@@ -905,29 +949,19 @@ def _block_to_openai_part(block: Any, provider_name: str) -> dict[str, Any] | No
         return {"type": "image_url", "image_url": image_url}
 
     if isinstance(block, AudioBlock):
-        if provider_name == "openrouter":
-            if block.source.type == "base64":
-                media_type = block.source.media_type or "audio/wav"
-                audio_format = media_type.split("/")[-1] if "/" in media_type else "wav"
-                if audio_format == "mpeg":
-                    audio_format = "mp3"
-                return {
-                    "type": "input_audio",
-                    "input_audio": {
-                        "data": block.source.data,
-                        "format": audio_format,
-                    },
-                }
-            logger.warning(
-                "OpenRouter does not support audio source, degrading to text",
-                extra={"source_type": block.source.type},
-            )
-            degraded = degrade_block_to_text(block)
-            return {"type": "text", "text": degraded} if degraded else None
-        if block.source.type in ("url", "base64", "file_id"):
-            url = _make_media_url(block.source, "audio/wav")
-            return {"type": "audio_url", "audio_url": {"url": url}}
-        return None
+        part = _chat_input_audio_part(block, provider_name)
+        if part is not None:
+            return part
+        logger.warning(
+            "Chat Completions cannot carry this audio source, degrading to text",
+            extra={
+                "provider": provider_name,
+                "source_type": block.source.type,
+                "media_type": block.source.media_type,
+            },
+        )
+        degraded = degrade_block_to_text(block)
+        return {"type": "text", "text": degraded} if degraded else None
 
     if isinstance(block, FileBlock):
         target = _CHAT_FILE_TARGETS.get(provider_name)
@@ -1012,11 +1046,13 @@ def _block_to_openai_part(block: Any, provider_name: str) -> dict[str, Any] | No
         if block.source.type in ("url", "base64"):
             url = _make_media_url(block.source, "video/mp4")
             return {"type": "video_url", "video_url": {"url": url}}
-        if block.source.type == "file_id":
-            logger.warning("VideoBlock with file_id source is not supported, degrading to text")
-            degraded = degrade_block_to_text(block)
-            return {"type": "text", "text": degraded} if degraded else None
-        return None
+        # A ``file_id`` / ``video_id`` reference resolves nowhere on this wire.
+        logger.warning(
+            "Chat Completions has no video reference, degrading to text",
+            extra={"source_type": block.source.type},
+        )
+        degraded = degrade_block_to_text(block)
+        return {"type": "text", "text": degraded} if degraded else None
 
     if isinstance(block, WebSearchResultContentBlock):
         return {"type": "text", "text": f"[{block.title}]({block.url})"}
@@ -1100,6 +1136,12 @@ def _block_to_responses_part(block: Any) -> dict[str, Any] | None:
         if block.title:
             part["filename"] = block.title
         return part
+
+    if isinstance(block, AudioBlock):
+        return audio_input_part(block)
+
+    if isinstance(block, VideoBlock):
+        return video_reference_part(block)
 
     return None
 

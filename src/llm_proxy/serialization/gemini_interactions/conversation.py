@@ -153,8 +153,8 @@ class GeminiInteractionsConversationMixin:
                         "mime_type": block.source.media_type or "video/mp4",
                     }
                 ]
-            # Video URLs and file ids are fetched server-side; pass as uri.
-            if block.source.type in ("url", "file_id") and block.source.data:
+            # Video URLs, file ids and caller-owned video ids all travel as a uri.
+            if block.source.type in ("url", "file_id", "video_id") and block.source.data:
                 return [{"type": "video", "uri": block.source.data}]
             return []
         if isinstance(block, DocumentBlock):

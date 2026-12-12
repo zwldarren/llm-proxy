@@ -1269,8 +1269,8 @@ class TestConversationToInputItemsMedia:
             ]
         )
         assert items[0]["content"] == [
-            {"type": "input_audio", "audio_data": "QUJD", "format": "mp3"},
-            {"type": "input_audio", "audio_url": "https://x/a.wav", "format": "wav"},
+            {"type": "input_audio", "audio_url": "data:audio/mpeg;base64,QUJD"},
+            {"type": "input_audio", "audio_url": "https://x/a.wav"},
         ]
 
     def test_document_block_is_preserved_as_input_file(self):

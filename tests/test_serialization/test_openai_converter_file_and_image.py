@@ -268,7 +268,9 @@ class TestDocumentBlockToOpenAI:
 
 
 class TestAudioBlockToOpenAI:
-    def test_audio_url(self):
+    def test_audio_url_degrades(self):
+        # ``input_audio`` carries inline bytes only: a remote URL has no field
+        # there, so the block degrades instead of shipping an invented part.
         block = AudioBlock(
             source=AudioSource(
                 type="url",
@@ -277,25 +279,32 @@ class TestAudioBlockToOpenAI:
             ),
         )
         parts = content_to_openai_parts([block])
-        assert parts[0]["type"] == "audio_url"
-        assert parts[0]["audio_url"]["url"] == "https://example.com/audio.mp3"
+        assert parts == "[Audio: audio/mpeg]"
 
-    def test_audio_base64(self):
+    def test_audio_base64_uses_input_audio(self):
         block = AudioBlock(
             source=AudioSource(type="base64", data="AAAA", media_type="audio/wav"),
         )
         parts = content_to_openai_parts([block])
-        assert parts[0]["type"] == "audio_url"
-        assert "base64" in parts[0]["audio_url"]["url"]
-        assert "audio/wav" in parts[0]["audio_url"]["url"]
+        assert parts == [{"type": "input_audio", "input_audio": {"data": "AAAA", "format": "wav"}}]
 
-    def test_audio_file_id(self):
+    def test_audio_unsupported_container_degrades(self):
+        # The Chat Completions enum is wav/mp3 only; ogg/flac/webm/raw PCM cannot
+        # be carried without an upstream 400.
+        block = AudioBlock(
+            source=AudioSource(type="base64", data="AAAA", media_type="audio/ogg"),
+        )
+        parts = content_to_openai_parts([block])
+        assert parts == "[Audio: audio/ogg]"
+
+    def test_audio_file_id_degrades(self):
+        # Chat Completions has no file reference for audio: the id is not a URL,
+        # so the block degrades instead of shipping a bogus ``audio_url``.
         block = AudioBlock(
             source=AudioSource(type="file_id", data="file_audio_123", media_type="audio/wav"),
         )
         parts = content_to_openai_parts([block])
-        assert parts[0]["type"] == "audio_url"
-        assert parts[0]["audio_url"]["url"] == "file_audio_123"
+        assert parts == "[Audio: audio/wav]"
 
 
 class TestAudioBlockToOpenRouter:
@@ -319,6 +328,16 @@ class TestAudioBlockToOpenRouter:
         parts = content_to_openai_parts([block], ctx)
         assert parts[0]["type"] == "input_audio"
         assert parts[0]["input_audio"]["format"] == "mp3"
+
+    def test_audio_base64_ogg_keeps_its_container(self):
+        # OpenRouter's ``input_audio.format`` names every container it accepts,
+        # so deriving it from the media type keeps ogg/flac/aiff on the wire.
+        block = AudioBlock(
+            source=AudioSource(type="base64", data="CCCC", media_type="audio/ogg"),
+        )
+        ctx = BuildContext(provider_name="openrouter")
+        parts = content_to_openai_parts([block], ctx)
+        assert parts[0]["input_audio"]["format"] == "ogg"
 
     def test_audio_url_degrades_to_text(self):
         block = AudioBlock(

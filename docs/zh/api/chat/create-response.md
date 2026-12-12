@@ -73,8 +73,16 @@ print(resp.output_text)
 条目。无法识别的条目会被接受，不会导致校验失败。
 
 内容片段：`input_text`、`input_image`（`image_url`、`detail`）、`input_file`
-（`file_url` / `file_data` / `file_id`、`filename`）、`input_video`、`input_audio`
-（`audio_data` / `audio_url`、`format`）、`encrypted_content`。
+（`file_url` / `file_data` / `file_id`、`filename`）、`input_video`（`video_url`）、
+`input_video_reference`（服务端执行用 `file_id`、客户端执行用 `video_id`，外加
+`execution`）、`input_audio`（`file_id` / `audio_data` / `audio_url`，以及 `format`：
+容器名字符串，或原始 PCM 的 `{type, sample_rate}` 对象）、`encrypted_content`。
+
+音频文件引用、内联音频和视频引用会原样转发给 Responses 上游，上游因此能读取音频、
+解析 `video_read` 调用；音频片段只能出现在 user 消息中，远程音频 URL 会被上游拒绝。
+Chat Completions 上游只接受内联音频（`input_audio`），容器名默认只认 `wav`/`mp3`
+（OpenRouter 另外接受 `aiff`、`aac`、`ogg`、`flac`、`m4a` 和原始 PCM），其他音频源
+以及视频引用在那里会降级为文本占位符。
 
 `input_file.file_url` 在 Responses 上游中仍以 URL 形式保留。当请求路由到不直接支持
 文件 URL 的提供商时，URL 会映射到该提供商原生的 URL 字段（Anthropic 的

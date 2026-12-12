@@ -499,6 +499,92 @@ class TestConvertInputContent:
             assert isinstance(result[0], AudioBlock)
             assert result[0].source.media_type == expected_mime
 
+    def test_input_audio_with_file_id(self):
+        from llm_proxy.models.content_blocks import AudioBlock
+
+        result = _convert_input_content([{"type": "input_audio", "file_id": "file-abc"}])
+        assert len(result) == 1
+        assert isinstance(result[0], AudioBlock)
+        assert result[0].source.type == "file_id"
+        assert result[0].source.data == "file-abc"
+
+    def test_input_audio_with_raw_pcm_format_object(self):
+        from llm_proxy.models.content_blocks import AudioBlock
+
+        result = _convert_input_content(
+            [
+                {
+                    "type": "input_audio",
+                    "audio_url": "data:audio/pcm;base64,AAAA",
+                    "format": {"type": "audio/pcm", "sample_rate": 16000},
+                }
+            ]
+        )
+        assert len(result) == 1
+        assert isinstance(result[0], AudioBlock)
+        assert result[0].source.media_type == "audio/pcm"
+        # ``sample_rate`` has no AudioSource field; it rides the block extra so
+        # the native rebuild can restore it.
+        assert result[0].extra == {"format": {"type": "audio/pcm", "sample_rate": 16000}}
+
+    def test_input_video_reference_becomes_a_file_id_video_block(self):
+        from llm_proxy.models.content_blocks import VideoBlock
+
+        result = _convert_input_content(
+            [{"type": "input_video_reference", "execution": "server", "file_id": "file-abc"}]
+        )
+        assert len(result) == 1
+        assert isinstance(result[0], VideoBlock)
+        assert result[0].source.type == "file_id"
+        assert result[0].source.data == "file-abc"
+        assert result[0].extra == {"execution": "server"}
+
+    def test_input_video_reference_with_video_id(self):
+        from llm_proxy.models.content_blocks import VideoBlock
+
+        result = _convert_input_content(
+            [{"type": "input_video_reference", "execution": "client", "video_id": "vid_1"}]
+        )
+        assert len(result) == 1
+        assert isinstance(result[0], VideoBlock)
+        # A caller-owned handle is its own source type, not a file id: the two
+        # are distinct wire fields.
+        assert result[0].source.type == "video_id"
+        assert result[0].source.data == "vid_1"
+        assert result[0].extra == {"execution": "client"}
+
+    def test_gpt_6_3_media_parts_survive_request_parsing(self):
+        # A content part the schema does not model falls back to a raw item dict
+        # and is dispatched as an unrelated item type, silently dropping the whole
+        # user turn. Pin both new shapes to the message they belong to.
+        from llm_proxy.models.content_blocks import AudioBlock, VideoBlock
+
+        parsed = _serializer.parse_request(
+            {
+                "model": "gpt-6.3-astra",
+                "input": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "input_audio", "file_id": "file-audio"},
+                            {
+                                "type": "input_video_reference",
+                                "execution": "client",
+                                "file_id": "file-video",
+                            },
+                            {"type": "input_text", "text": "what happened?"},
+                        ],
+                    }
+                ],
+            }
+        )
+        messages = parsed.conversation.messages
+        assert len(messages) == 1
+        audio, video, text = messages[0].content
+        assert isinstance(audio, AudioBlock) and audio.source.data == "file-audio"
+        assert isinstance(video, VideoBlock) and video.source.data == "file-video"
+        assert isinstance(text, TextBlock) and text.text == "what happened?"
+
 
 class TestParseTool:
     """Tests for _parse_tool function."""
@@ -845,7 +931,10 @@ class TestConvertOpenresponsesRequestToUnified:
         replayed = conversation_to_input_items(result.conversation)
         assert replayed[0]["output"] == [
             {"type": "input_text", "text": "clip"},
-            {"type": "input_audio", "format": "wav", "audio_data": "AAAA"},
+            # The Responses wire spells inline audio as a data URL; the Chat
+            # Completions ``audio_data`` + container-string pair is not a part
+            # the API accepts.
+            {"type": "input_audio", "audio_url": "data:audio/wav;base64,AAAA"},
         ]
 
     def test_codex_turn2_payload_validates_and_parses(self):
@@ -1822,6 +1911,70 @@ class TestConversationToInputItemsServerTools:
             if isinstance(b, ToolUseBlock)
         ]
         assert any(b.name == "web_search" and b.input.get("query") == "docs" for b in tool_uses)
+
+
+class TestMediaInputRebuild:
+    """Stored input items must round-trip the GPT-6.3 media shapes.
+
+    ``previous_response_id`` replays ``response.input``, so an audio file
+    reference or video reference has to come back as the part it arrived in.
+    """
+
+    def test_audio_file_id_round_trips(self):
+        from llm_proxy.models.content_blocks import AudioBlock
+        from llm_proxy.models.types import AudioSource
+        from llm_proxy.protocols.openresponses.serializer import _content_block_to_input_part
+
+        block = AudioBlock(source=AudioSource(type="file_id", data="file-abc", media_type=None))
+        assert _content_block_to_input_part(block) == {
+            "type": "input_audio",
+            "file_id": "file-abc",
+        }
+
+    def test_raw_pcm_audio_keeps_its_format_object(self):
+        from llm_proxy.models.content_blocks import AudioBlock
+        from llm_proxy.models.types import AudioSource
+        from llm_proxy.protocols.openresponses.serializer import _content_block_to_input_part
+
+        block = AudioBlock(
+            source=AudioSource(type="base64", data="AAAA", media_type="audio/pcm"),
+            extra={"format": {"type": "audio/pcm", "sample_rate": 16000}},
+        )
+        assert _content_block_to_input_part(block) == {
+            "type": "input_audio",
+            "audio_url": "data:audio/pcm;base64,AAAA",
+            "format": {"type": "audio/pcm", "sample_rate": 16000},
+        }
+
+    def test_video_reference_round_trips_with_execution(self):
+        from llm_proxy.models.content_blocks import VideoBlock
+        from llm_proxy.models.types import VideoSource
+        from llm_proxy.protocols.openresponses.serializer import _content_block_to_input_part
+
+        block = VideoBlock(
+            source=VideoSource(type="file_id", data="file-video", media_type=None),
+            extra={"execution": "client"},
+        )
+        assert _content_block_to_input_part(block) == {
+            "type": "input_video_reference",
+            "file_id": "file-video",
+            "execution": "client",
+        }
+
+    def test_video_id_reference_round_trips(self):
+        from llm_proxy.models.content_blocks import VideoBlock
+        from llm_proxy.models.types import VideoSource
+        from llm_proxy.protocols.openresponses.serializer import _content_block_to_input_part
+
+        block = VideoBlock(
+            source=VideoSource(type="video_id", data="vid_1", media_type=None),
+            extra={"execution": "client"},
+        )
+        assert _content_block_to_input_part(block) == {
+            "type": "input_video_reference",
+            "video_id": "vid_1",
+            "execution": "client",
+        }
 
 
 class TestReasoningItemEncryptedGating:

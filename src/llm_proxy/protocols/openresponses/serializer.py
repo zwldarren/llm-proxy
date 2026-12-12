@@ -72,6 +72,7 @@ from llm_proxy.serialization.content_parsers import (
 )
 from llm_proxy.serialization.format_context import FormatContext
 from llm_proxy.serialization.openai.response_fields import RESPONSE_PASSTHROUGH_KEYS
+from llm_proxy.serialization.responses_parts import audio_input_part, video_reference_part
 from llm_proxy.serialization.responses_toolkit import (
     NamespaceMapping,
     extract_reasoning_text,
@@ -85,7 +86,7 @@ from llm_proxy.serialization.responses_toolkit import (
 
 logger = logging.getLogger(__name__)
 
-# Audio format to media type mapping for input_audio content blocks
+# Audio format to media type mapping for legacy ``input_audio.format`` strings.
 _AUDIO_FORMAT_TO_MEDIA_TYPE: frozendict[str, str] = frozendict(
     {
         "wav": "audio/wav",
@@ -97,23 +98,22 @@ _AUDIO_FORMAT_TO_MEDIA_TYPE: frozendict[str, str] = frozendict(
     }
 )
 
-# Inverse of ``_AUDIO_FORMAT_TO_MEDIA_TYPE``: media type → ``input_audio.format``
-# when a materialized conversation is rebuilt into stored input items.
-_MEDIA_TYPE_TO_AUDIO_FORMAT: frozendict[str, str] = frozendict(
-    {
-        "audio/wav": "wav",
-        "audio/x-wav": "wav",
-        "audio/wave": "wav",
-        "audio/mpeg": "mp3",
-        "audio/mp3": "mp3",
-        "audio/ogg": "ogg",
-        "audio/flac": "flac",
-        "audio/x-flac": "flac",
-        "audio/webm": "webm",
-        "audio/mp4": "mp4",
-        "audio/m4a": "mp4",
-    }
-)
+
+def _audio_format_descriptor(raw_format: Any) -> tuple[str | None, dict[str, Any]]:
+    """Read a Responses ``input_audio.format`` value into (media type, block extra).
+
+    The object form (raw PCM's ``{"type": "audio/pcm", "sample_rate": 16000}``)
+    is kept verbatim in ``AudioBlock.extra`` so a native Responses upstream gets
+    its sample rate back; the legacy string form only names a container, which
+    the media type already carries.
+    """
+    if isinstance(raw_format, dict):
+        media_type = raw_format.get("type")
+        kept = {key: value for key, value in raw_format.items() if value is not None}
+        return (media_type if isinstance(media_type, str) else None), {"format": kept}
+    if isinstance(raw_format, str) and raw_format:
+        return _AUDIO_FORMAT_TO_MEDIA_TYPE.get(raw_format.lower(), f"audio/{raw_format}"), {}
+    return None, {}
 
 
 def _convert_input_part(part_dict: dict[str, Any]) -> ContentBlock | None:
@@ -161,10 +161,23 @@ def _convert_input_part(part_dict: dict[str, Any]) -> ContentBlock | None:
             detail=part_dict.get("detail"),
             prompt_cache_breakpoint=cache_breakpoint,
         )
-    if part_type == "input_video":
+    if part_type in ("input_video", "input_video_reference"):
         from llm_proxy.models.types import VideoSource
 
-        video_url = part_dict.get("video_url", "")
+        file_id = part_dict.get("file_id") or ""
+        video_id = part_dict.get("video_id") or ""
+        video_url = part_dict.get("video_url") or ""
+        extra = {}
+        if part_dict.get("execution") is not None:
+            extra["execution"] = part_dict["execution"]
+        if video_id:
+            return VideoBlock(
+                source=VideoSource(type="video_id", data=video_id, media_type=None), extra=extra
+            )
+        if file_id:
+            return VideoBlock(
+                source=VideoSource(type="file_id", data=file_id, media_type=None), extra=extra
+            )
         if not isinstance(video_url, str) or not video_url:
             return None
         if video_url[:5].lower() == "data:":
@@ -172,21 +185,36 @@ def _convert_input_part(part_dict: dict[str, Any]) -> ContentBlock | None:
             if parsed is None:
                 return TextBlock(text=video_url)
             media_type, data = parsed
-            return VideoBlock(source=VideoSource(type="base64", data=data, media_type=media_type))
-        return VideoBlock(source=VideoSource(type="url", data=video_url, media_type=None))
+            return VideoBlock(
+                source=VideoSource(type="base64", data=data, media_type=media_type), extra=extra
+            )
+        return VideoBlock(
+            source=VideoSource(type="url", data=video_url, media_type=None), extra=extra
+        )
     if part_type == "input_audio":
         from llm_proxy.models.types import AudioSource
 
-        audio_data = part_dict.get("audio_data", "")
-        audio_url = part_dict.get("audio_url", "")
-        audio_format = part_dict.get("format", "wav")
-        media_type = _AUDIO_FORMAT_TO_MEDIA_TYPE.get(audio_format, f"audio/{audio_format}")
+        file_id = part_dict.get("file_id") or ""
+        audio_data = part_dict.get("audio_data") or ""
+        audio_url = part_dict.get("audio_url") or ""
+        media_type, format_extra = _audio_format_descriptor(part_dict.get("format"))
 
+        if file_id:
+            return AudioBlock(
+                source=AudioSource(type="file_id", data=file_id, media_type=media_type),
+                prompt_cache_breakpoint=cache_breakpoint,
+                extra=format_extra,
+            )
         if audio_data:
             return AudioBlock(
-                source=AudioSource(type="base64", data=audio_data, media_type=media_type),
+                source=AudioSource(
+                    type="base64", data=audio_data, media_type=media_type or "audio/wav"
+                ),
                 prompt_cache_breakpoint=cache_breakpoint,
+                extra=format_extra,
             )
+        if not isinstance(audio_url, str) or not audio_url:
+            return None
         if audio_url.startswith("data:"):
             data_uri = parse_data_uri(audio_url)
             data_mime_type, data = data_uri if data_uri else (None, audio_url)
@@ -194,13 +222,15 @@ def _convert_input_part(part_dict: dict[str, Any]) -> ContentBlock | None:
                 source=AudioSource(
                     type="base64",
                     data=data,
-                    media_type=data_mime_type or media_type,
+                    media_type=data_mime_type or media_type or "audio/wav",
                 ),
                 prompt_cache_breakpoint=cache_breakpoint,
+                extra=format_extra,
             )
         return AudioBlock(
             source=AudioSource(type="url", data=audio_url, media_type=media_type),
             prompt_cache_breakpoint=cache_breakpoint,
+            extra=format_extra,
         )
     return None
 
@@ -311,25 +341,16 @@ def _content_block_to_input_part(block: ContentBlock) -> dict[str, Any] | None:
         attach_prompt_cache_breakpoint(image_part, block)
         return image_part
     if isinstance(block, AudioBlock):
-        source = block.source
-        if source.type == "file_id":
-            # ``input_audio`` has no file_id field: keep the reference as text.
-            return {"type": "input_text", "text": f"[Audio: file_id={source.data}]"}
-        audio_part: dict[str, Any] = {
-            "type": "input_audio",
-            "format": _MEDIA_TYPE_TO_AUDIO_FORMAT.get((source.media_type or "").lower(), "wav"),
-        }
-        if source.type == "url":
-            audio_part["audio_url"] = source.data
-        else:
-            audio_part["audio_data"] = source.data
+        audio_part = audio_input_part(block, keep_remote_url=True)
+        if audio_part is None:
+            return None
         attach_prompt_cache_breakpoint(audio_part, block)
         return audio_part
     if isinstance(block, VideoBlock):
+        reference = video_reference_part(block)
+        if reference is not None:
+            return reference
         source = block.source
-        if source.type == "file_id":
-            # ``input_video`` has no file_id field: keep the reference as text.
-            return {"type": "input_text", "text": f"[Video: file_id={source.data}]"}
         if source.type == "base64":
             media = source.media_type or "video/mp4"
             video_url = f"data:{media};base64,{source.data}"

@@ -67,21 +67,46 @@ class InputFileContent(BaseModel):
 
 
 class InputVideoContent(BaseModel):
-    """Video input content."""
+    """Video input content addressed by URL."""
 
     type: Literal["input_video"] = "input_video"
     video_url: str = Field(..., description="URL of the video")
 
 
+class InputVideoReference(BaseModel):
+    """A video reference that ``video_read`` resolves, by ``file_id`` or ``video_id``."""
+
+    type: Literal["input_video_reference"] = "input_video_reference"
+    execution: Literal["server", "client"] | None = Field(
+        None, description="Who inspects the video: the upstream or the caller"
+    )
+    file_id: str | None = Field(None, description="ID of an uploaded video file (server execution)")
+    video_id: str | None = Field(None, description="Caller-owned video handle (client execution)")
+    prompt_cache_breakpoint: dict[str, Any] | None = Field(
+        None, description="Explicit prompt-cache breakpoint for this content part"
+    )
+
+
+class AudioFormatParam(BaseModel):
+    """Audio ``format`` descriptor; only raw PCM needs the object form (``sample_rate``)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    type: str | None = Field(None, description="Media type, e.g. audio/pcm")
+    sample_rate: int | None = Field(None, description="Sample rate in Hz (raw PCM only)")
+
+
 class InputAudioContent(BaseModel):
-    """Audio input content."""
+    """Audio input: an uploaded ``file_id`` or an inline ``audio_url`` data URL.
+
+    ``format`` still accepts the container-name string older clients send.
+    """
 
     type: Literal["input_audio"] = "input_audio"
+    file_id: str | None = Field(None, description="ID of an uploaded audio file")
     audio_data: str | None = Field(None, description="Base64 encoded audio data")
     audio_url: str | None = Field(None, description="URL or base64 data URL of the audio")
-    format: Literal["wav", "mp3", "ogg", "flac", "webm", "mp4"] = Field(
-        "wav", description="Audio format"
-    )
+    format: str | AudioFormatParam | None = Field(None, description="Audio format descriptor")
     prompt_cache_breakpoint: dict[str, Any] | None = Field(
         None, description="Explicit prompt-cache breakpoint for this content part"
     )
@@ -96,7 +121,12 @@ class EncryptedContentItem(BaseModel):
 
 
 InputContent = (
-    InputTextContent | InputImageContent | InputFileContent | InputVideoContent | InputAudioContent
+    InputTextContent
+    | InputImageContent
+    | InputFileContent
+    | InputVideoContent
+    | InputVideoReference
+    | InputAudioContent
 )
 
 
@@ -965,6 +995,9 @@ __all__ = [
     "InputImageContent",
     "InputFileContent",
     "InputVideoContent",
+    "InputVideoReference",
+    "AudioFormatParam",
+    "InputAudioContent",
     "EncryptedContentItem",
     "InputContent",
     "UrlCitation",

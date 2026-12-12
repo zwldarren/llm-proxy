@@ -47,9 +47,16 @@ class ImageBlock(ContentBlock):
 
 @dataclass
 class AudioBlock(ContentBlock):
+    """Audio input, inline or by reference.
+
+    ``extra`` carries wire-level knobs this model has no field for (the Responses
+    ``input_audio.format`` object, whose raw PCM form needs ``sample_rate``).
+    """
+
     source: AudioSource
     cache_control: Any | None = None
     prompt_cache_breakpoint: dict[str, Any] | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

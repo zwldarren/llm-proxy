@@ -3290,6 +3290,38 @@
         "title": "AssistantMessageItemParam",
         "description": "Assistant message item for request."
       },
+      "AudioFormatParam": {
+        "properties": {
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type",
+            "description": "Media type, e.g. audio/pcm"
+          },
+          "sample_rate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Rate",
+            "description": "Sample rate in Hz (raw PCM only)"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "AudioFormatParam",
+        "description": "Audio ``format`` descriptor; only raw PCM needs the object form (``sample_rate``)."
+      },
       "BackgroundOptionsParam": {
         "properties": {
           "completion_window": {
@@ -7624,6 +7656,18 @@
             "title": "Type",
             "default": "input_audio"
           },
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Id",
+            "description": "ID of an uploaded audio file"
+          },
           "audio_data": {
             "anyOf": [
               {
@@ -7649,18 +7693,19 @@
             "description": "URL or base64 data URL of the audio"
           },
           "format": {
-            "type": "string",
-            "enum": [
-              "wav",
-              "mp3",
-              "ogg",
-              "flac",
-              "webm",
-              "mp4"
-            ],
             "title": "Format",
-            "description": "Audio format",
-            "default": "wav"
+            "description": "Audio format descriptor",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/AudioFormatParam"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "prompt_cache_breakpoint": {
             "anyOf": [
@@ -7678,7 +7723,7 @@
         },
         "type": "object",
         "title": "InputAudioContent",
-        "description": "Audio input content."
+        "description": "Audio input: an uploaded ``file_id`` or an inline ``audio_url`` data URL.\n\n``format`` still accepts the container-name string older clients send."
       },
       "InputFileContent": {
         "properties": {
@@ -8117,7 +8162,73 @@
           "video_url"
         ],
         "title": "InputVideoContent",
-        "description": "Video input content."
+        "description": "Video input content addressed by URL."
+      },
+      "InputVideoReference": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "input_video_reference",
+            "title": "Type",
+            "default": "input_video_reference"
+          },
+          "execution": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "server",
+                  "client"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution",
+            "description": "Who inspects the video: the upstream or the caller"
+          },
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Id",
+            "description": "ID of an uploaded video file (server execution)"
+          },
+          "video_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Id",
+            "description": "Caller-owned video handle (client execution)"
+          },
+          "prompt_cache_breakpoint": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Cache Breakpoint",
+            "description": "Explicit prompt-cache breakpoint for this content part"
+          }
+        },
+        "type": "object",
+        "title": "InputVideoReference",
+        "description": "A video reference that ``video_read`` resolves, by ``file_id`` or ``video_id``."
       },
       "ItemReferenceParam": {
         "properties": {
@@ -11334,6 +11445,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/InputVideoContent"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InputVideoReference"
                     },
                     {
                       "$ref": "#/components/schemas/InputAudioContent"
