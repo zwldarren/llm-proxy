@@ -11,27 +11,35 @@ import secrets
 import time
 from typing import Any
 
+from llm_proxy.core.reasoning_credentials import PROXY_ISSUER, split_credential, tag_credential
 from llm_proxy.protocols.openresponses.usage_payload import build_usage_payload
 
 _COMPACTION_MARKER = "llm-proxy-compaction:v1:"
 
 
 def encode_compaction_blob(items: list[dict[str, Any]]) -> str:
-    """Encode a list of conversation items into an opaque compaction blob."""
+    """Encode a list of conversation items into an opaque compaction blob.
+
+    Tagged with :data:`PROXY_ISSUER` so the outbound seam reads it as foreign to
+    every vendor and rehydrates it locally instead of forwarding ciphertext
+    (ADR-0072).
+    """
     payload = {"items": items}
-    return _COMPACTION_MARKER + json.dumps(payload, separators=(",", ":"))
+    blob = _COMPACTION_MARKER + json.dumps(payload, separators=(",", ":"))
+    return tag_credential(PROXY_ISSUER, blob) or blob
 
 
 def decode_compaction_blob(blob: str) -> list[dict[str, Any]] | None:
     """Decode a proxy-produced blob, or None for a foreign (Codex) payload."""
-    if not isinstance(blob, str) or not blob.startswith(_COMPACTION_MARKER):
+    _, payload = split_credential(blob)
+    if not isinstance(payload, str) or not payload.startswith(_COMPACTION_MARKER):
         return None
     try:
-        payload = json.loads(blob[len(_COMPACTION_MARKER) :])
-        items = payload.get("items")
-        return items if isinstance(items, list) else None
+        decoded = json.loads(payload[len(_COMPACTION_MARKER) :])
     except ValueError, TypeError:
         return None
+    items = decoded.get("items")
+    return items if isinstance(items, list) else None
 
 
 def build_compaction_response(

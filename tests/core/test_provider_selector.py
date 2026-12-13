@@ -833,6 +833,27 @@ class TestProviderSelectorCircuitBreaker:
         assert state is not None
         assert state["state"] == "OPEN"
 
+    def test_rejected_request_status_does_not_trip_the_breaker(self):
+        """A 4xx that rejects the body says nothing about provider health.
+
+        The proxy itself can manufacture one (a reasoning credential the target
+        cannot admit), and counting it opened the circuit against an innocent
+        provider on every fallback.
+        """
+        store = CircuitBreakerStore(CircuitBreakerConfig(failure_threshold=1))
+        selector = create_test_selector(providers=[{"provider": "openai", "priority": 1}])
+        selector.circuit_breaker = store
+        selector.select_next_provider()
+
+        selector.record_last_failure(400)
+        selector.record_last_failure(422)
+        assert store.get_state(selector.state.last_selected_key) is None
+
+        selector.record_last_failure(503)
+        state = store.get_state(selector.state.last_selected_key)
+        assert state is not None
+        assert state["state"] == "OPEN"
+
     def test_record_last_success_resets_circuit(self):
         """record_last_success should reset the circuit breaker."""
         store = CircuitBreakerStore(CircuitBreakerConfig(failure_threshold=2))

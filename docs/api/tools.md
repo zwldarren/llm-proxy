@@ -81,12 +81,33 @@ What the proxy does with a continuation:
   history, the model loses its earlier reasoning and token usage goes up.
 
 ::: warning Mixed-provider reasoning payloads
-`encrypted_content` is overloaded: it carries an Anthropic thinking signature
-when the proxy bridged one for round-trip, and a native OpenAI
-encrypted-reasoning blob otherwise. A blob parsed directly from an OpenAI
-upstream is never replayed to Anthropic as a signature, but a blob that reached
-your client and came back has no origin marker and may be rejected if replayed
-to Anthropic. Keep provider-specific reasoning within one provider where possible.
+A reasoning credential (an Anthropic `signature`, a Responses `encrypted_content`
+blob, a Gemini `thoughtSignature`, a redacted payload) is only replayable to the
+provider that minted it, and each endpoint enforces that differently: real
+Anthropic rejects a thinking block it did not sign, DeepSeek's and Kimi's
+Anthropic-compatible endpoints instead reject a tool turn whose thinking block is
+*missing* and ignore the signature value, and DeepSeek's `/responses` reads only
+plaintext reasoning content.
+
+The proxy records the issuer of every credential it parses and tags the ones it
+bridges into another vendor's carrier, so a history that moves between providers
+keeps working:
+
+- A credential the target vendor did not mint is dropped, never replayed. Real
+  Anthropic loses the thinking block for that turn (the API accepts the omission
+  and continues without it); DeepSeek and Kimi keep the block with the text and a
+  stale signature stripped.
+- Plaintext reasoning is what survives a fallback. DeepSeek and Kimi need a
+  thinking block on a replayed tool turn, so the proxy restores it from the
+  reasoning it cached for that call, or writes a neutral placeholder stating the
+  turn happened.
+- On the Responses wire the proxy writes the plaintext into both `summary` and
+  `content` (a `reasoning_text` part), because OpenAI reads the first and
+  DeepSeek reads only the second.
+
+Keep provider-specific reasoning within one provider where possible: a turn
+served elsewhere cannot hand its verification payload to the next vendor, and the
+reasoning text is all the model gets back.
 :::
 
 ## Web search

@@ -213,6 +213,21 @@ def resolve_thinking(request: Any) -> ThinkingConfig | None:
     return None
 
 
+def is_thinking_explicitly_disabled(request: Any) -> bool:
+    """Whether the request explicitly disables thinking mode.
+
+    Thinking defaults to on for capable models, so only an explicit
+    ``thinking.type == "disabled"`` or ``reasoning_effort: none`` counts. Wires
+    that validate a replayed reasoning block skip the check when it is off.
+    """
+    config = resolve_thinking(request)
+    if config is None:
+        return False
+    if config.type == "disabled":
+        return True
+    return (config.effort or "").lower() == "none"
+
+
 def convert_to_openai(config: ThinkingConfig | None) -> dict[str, Any] | None:
     """Convert ``ThinkingConfig`` to OpenAI Chat Completions request fields.
 

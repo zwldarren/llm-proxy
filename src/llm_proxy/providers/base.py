@@ -3,7 +3,7 @@
 from abc import ABC
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast
 
 import orjson
@@ -18,6 +18,15 @@ from llm_proxy.core.conversion import (
 )
 from llm_proxy.core.errors.utils import extract_retry_after
 from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.core.reasoning_admission import (
+    AdmissionProfile,
+    ThinkingAdmission,
+    WireDialect,
+    profile_for,
+    sanitize_conversation,
+    sanitize_wire_body,
+)
+from llm_proxy.core.reasoning_credentials import stamp_credential_origins
 from llm_proxy.core.request_type import RequestType
 from llm_proxy.core.utils import optional_int, quiet_aclose
 from llm_proxy.http.client import AsyncSession
@@ -89,6 +98,22 @@ def extract_rate_limit_headers(headers) -> dict[str, str]:
 
 
 T = TypeVar("T")
+
+
+def _admitted_request(adapter: BaseAdapter, request: Any) -> Any:
+    """``request`` with its history limited to what the target dialect admits.
+
+    Cheap enough to run per build (a shallow copy of the conversation) and it
+    must not mutate the caller's request: the fallback chain sanitizes the same
+    history again for the next provider.
+    """
+    wire = adapter.resolve_reasoning_wire(request)
+    if wire is None:
+        return request
+    conversation = sanitize_conversation(
+        request.conversation, adapter.target_admission(wire, request)
+    )
+    return replace(request, conversation=conversation)
 
 
 @dataclass
@@ -479,6 +504,9 @@ class BaseHttpProvider(BaseAdapter, ABC):
             raise self._wrap_parse_error(e, response) from e
         if request_id:
             result.request_id = request_id
+        # A credential this response carries was minted by this upstream: record
+        # it so a later request can tell it from another vendor's (ADR-0072).
+        stamp_credential_origins(result.output, self.credential_issuer)
         return result
 
     def _check_upstream_body_error(self, body: dict[str, Any]) -> None:
@@ -637,8 +665,21 @@ class BaseHttpProvider(BaseAdapter, ABC):
             if plan.request_tier == ConversionTier.NATIVE_PASSTHROUGH:
                 return OutboundBody(json_body=prepare_native_body(self, request))
             if plan.request_tier == ConversionTier.WIRE_REUSE:
-                return OutboundBody(json_body=_finalize_chat(prepare_wire_reuse_body(request, ctx)))
-            return OutboundBody(json_body=_finalize_chat(self._build_chat_raw(request, ctx)))
+                return OutboundBody(
+                    json_body=_finalize_chat(
+                        sanitize_wire_body(
+                            prepare_wire_reuse_body(request, ctx),
+                            wire=WireDialect.OPENAI_CHAT,
+                            admission=self.target_admission(WireDialect.OPENAI_CHAT, request),
+                        )
+                    )
+                )
+            admitted = _admitted_request(self, request)
+            body = self._build_chat_raw(admitted, ctx)
+            # The builder stamps the tier on the request it was handed; the
+            # attempt's observability reads the caller's own request.
+            request.conversion_tier = admitted.conversion_tier
+            return OutboundBody(json_body=_finalize_chat(body))
 
         if rt == RequestType.EMBEDDING:
             return OutboundBody(json_body=_finalize(self._build_embedding_raw(request)))
@@ -709,6 +750,23 @@ class BaseHttpProvider(BaseAdapter, ABC):
         """
         return parse_usage_from_response(body), {}
 
+    def reasoning_profile(self, wire: WireDialect) -> AdmissionProfile:
+        """Apply the operator's ``reasoning_admission`` override, if any.
+
+        The table keys on the provider type, which is right for the vendor's own
+        endpoint. An operator pointing a vendor type at a different implementation
+        (an ``anthropic`` provider against a third-party Anthropic-compatible
+        endpoint, say) states the stricter or more tolerant rule in provider
+        metadata instead of relying on the vendor default.
+        """
+        profile = profile_for(self.credential_issuer, wire)
+        override = self._extra_config.get("reasoning_admission")
+        if override == "strict" and profile.thinking is ThinkingAdmission.REQUIRE_TEXT:
+            return replace(profile, thinking=ThinkingAdmission.NATIVE_ONLY, accepts_redacted=True)
+        if override == "tolerant" and profile.thinking is ThinkingAdmission.NATIVE_ONLY:
+            return replace(profile, thinking=ThinkingAdmission.REQUIRE_TEXT, accepts_redacted=False)
+        return profile
+
     def _resolve_field_policy(self, request_type: RequestType | None = None) -> str:
         """Resolve the effective unknown-fields policy for this adapter.
 
@@ -729,26 +787,6 @@ class BaseHttpProvider(BaseAdapter, ABC):
         if value in ("drop", "degrade", "error"):
             return value
         return self.DEFAULT_UNSUPPORTED_BLOCK_POLICY
-
-    def _target_endpoint(self) -> str:
-        """Return the target upstream endpoint type for chat requests.
-
-        Adapters talking to the OpenAI Responses API override this with
-        'responses'; the default 'chat_completions' fits every Chat Completions
-        provider (openai-compatible, openrouter, deepseek, ...).
-        """
-        return "chat_completions"
-
-    @property
-    def is_native_responses_upstream(self) -> bool:
-        """Whether this adapter talks to the upstream's native Responses API.
-
-        Derived from ``_target_endpoint`` so the endpoint stays the single source
-        of truth. Stages that must branch on native-Responses semantics (e.g.
-        whether a hosted ``tool_search`` runs upstream or is bridged) read this
-        predicate instead of probing ``_target_endpoint``.
-        """
-        return self._target_endpoint() == "responses"
 
     def _merge_extra(self, body: dict[str, Any], extra: dict[str, Any] | None) -> dict[str, Any]:
         if not extra:

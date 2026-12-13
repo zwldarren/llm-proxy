@@ -1,14 +1,17 @@
 """Universal ContentBlock types understood by all providers."""
 
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any
 
 from llm_proxy.models.types import AudioSource, DocumentSource, ImageSource, VideoSource
 
-#: Providers whose thought signatures may be replayed to the same provider.
-#: ``openai`` marks a genuine Responses ``encrypted_content`` blob, which is not
-#: an Anthropic verification payload and must not be replayed as one.
-SignatureOrigin = Literal["gemini", "openai"]
+#: Issuer of a block's opaque reasoning credential (thinking ``signature``,
+#: Responses ``encrypted_content``, redacted ``data``, a ``thoughtSignature``).
+#: The value is the provider type that minted it, so the outbound seam can ask
+#: "may this provider replay this credential?" without guessing. ``None`` means
+#: the value came from a client and carries no provenance; the admission table
+#: reads that as native to the wire it rides (see ``core.reasoning_admission``).
+SignatureOrigin = str
 
 
 @dataclass
@@ -88,6 +91,16 @@ class ToolUseBlock(ContentBlock):
     input: dict[str, Any]
     cache_control: Any | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    #: Issuer of the Gemini ``thoughtSignature`` riding ``extra`` (see
+    #: ``core.reasoning_credentials``). The signature itself stays in ``extra`` so
+    #: every wire path keeps round-tripping it unchanged.
+    thought_signature_origin: SignatureOrigin | None = None
+
+    @property
+    def thought_signature(self) -> str | None:
+        """The Gemini ``thoughtSignature`` riding this call, if any."""
+        value = self.extra.get("thought_signature")
+        return value if isinstance(value, str) and value else None
 
 
 @dataclass

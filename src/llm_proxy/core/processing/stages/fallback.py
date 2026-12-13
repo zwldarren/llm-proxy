@@ -85,7 +85,7 @@ def record_fallback(
     Only for ``RETRY_NEXT_PROVIDER``: a same-provider role-transform retry is not
     a fallback and is deliberately not recorded.
     """
-    orchestrator.record_last_failure()
+    orchestrator.record_last_failure(decision.error.status_code)
     record_fallback_attempt(
         event_context,
         decision.provider_name,

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 import orjson
 
+from llm_proxy.core.reasoning_credentials import tag_credential
 from llm_proxy.models import (
     AudioBlock,
     ContentBlock,
@@ -312,8 +313,10 @@ class OpenAIFormattingMixin:
                             "arguments": orjson.dumps(block.input).decode(),
                         },
                     }
-                    if block.extra.get("thought_signature"):
-                        tc["thought_signature"] = block.extra["thought_signature"]
+                    if block.thought_signature:
+                        tc["thought_signature"] = tag_credential(
+                            block.thought_signature_origin, block.thought_signature
+                        )
                     tool_calls.append(tc)
                 case CustomToolUseBlock():
                     # Chat clients only understand ``type: "function"`` calls, so re-wrap
@@ -499,28 +502,39 @@ class OpenAIFormattingMixin:
                 if block.data:
                     # The opaque payload is the only value a client can echo back
                     # for a valid redacted block; the text is a display marker.
-                    message["encrypted_content"] = block.data
+                    message["encrypted_content"] = tag_credential(
+                        block.signature_origin, block.data
+                    )
                 return
             if block.thinking:
                 message["reasoning_content"] = block.thinking
             if block.signature:
-                message["reasoning_signature"] = block.signature
+                message["reasoning_signature"] = tag_credential(
+                    block.signature_origin, block.signature
+                )
             if block.encrypted_content:
-                message["encrypted_content"] = block.encrypted_content
+                message["encrypted_content"] = tag_credential(
+                    block.signature_origin, block.encrypted_content
+                )
             return
 
         serialized: list[dict[str, Any]] = []
         text_parts: list[str] = []
         for position, block in segments:
             if isinstance(block, RedactedThinkingBlock):
-                entry: dict[str, Any] = {"type": "redacted", "data": block.data}
+                entry: dict[str, Any] = {
+                    "type": "redacted",
+                    "data": tag_credential(block.signature_origin, block.data),
+                }
                 text_parts.append(REDACTED_THINKING_TEXT)
             else:
                 entry: dict[str, Any] = {"type": "thinking", "text": block.thinking}
                 if block.signature:
-                    entry["signature"] = block.signature
+                    entry["signature"] = tag_credential(block.signature_origin, block.signature)
                 if block.encrypted_content:
-                    entry["encrypted_content"] = block.encrypted_content
+                    entry["encrypted_content"] = tag_credential(
+                        block.signature_origin, block.encrypted_content
+                    )
                 if block.thinking:
                     text_parts.append(block.thinking)
             if position > 0:

@@ -189,7 +189,9 @@ class StreamingProcessor:
                 if hasattr(unified_request, "stream_options") and unified_request.stream_options:
                     include_obfuscation = unified_request.stream_options.include_obfuscation
 
-                transformer_kwargs = {
+                # Values are heterogeneous (str, bool, int), so the mapping is typed
+                # loosely; the kwargs are filtered by ``init_params`` above.
+                transformer_kwargs: dict[str, Any] = {
                     "model": model,
                     "request_id": response_id,
                 }

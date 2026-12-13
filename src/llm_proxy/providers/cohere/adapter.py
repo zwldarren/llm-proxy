@@ -22,6 +22,7 @@ from orjson import JSONDecodeError
 from llm_proxy.core.adapter import register_adapter
 from llm_proxy.core.errors import get_error_type_for_status
 from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.core.reasoning_admission import WireDialect
 from llm_proxy.core.request_type import RequestType
 from llm_proxy.models import (
     InternalRequest,
@@ -61,6 +62,8 @@ class CohereAdapter(
     BaseHttpProvider,
 ):
     _DEFAULT_PROVIDER_NAME = "cohere"
+
+    REASONING_WIRE = WireDialect.COHERE_CHAT
 
     #: Branding for the admin provider catalog (GET /api/config/provider-types).
     DISPLAY_NAME_EN = "Cohere"

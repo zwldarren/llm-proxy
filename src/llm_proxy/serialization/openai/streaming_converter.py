@@ -45,10 +45,12 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         self,
         model: str = "",
         request_id: str | None = None,
+        issuer: str = "",
     ) -> None:
         super().__init__(
             model=model,
             request_id=request_id,
+            issuer=issuer,
         )
         self._response_id: str = ""
         self._model: str = model
@@ -275,6 +277,7 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         encrypted = self._take_unemitted_encrypted(state)
         if encrypted:
             reasoning_delta["encrypted_content"] = encrypted
+            reasoning_delta["signature_origin"] = self.issuer or None
 
         return {
             "id": self._response_id or "chatcmpl-proxy",
@@ -330,6 +333,7 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
                 "created": self._created_at or time.time_ns() // 1_000_000_000,
                 "model": self._model,
                 "encrypted_content": pending_encrypted,
+                "signature_origin": self.issuer or None,
             }
         return None
 
@@ -461,6 +465,7 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
                 "created": self._created_at or time.time_ns() // 1_000_000_000,
                 "model": self._model,
                 "encrypted_content": blob,
+                "signature_origin": self.issuer or None,
             }
             self._final_chunks.append(enc_chunk)
 

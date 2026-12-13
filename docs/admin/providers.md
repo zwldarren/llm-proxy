@@ -71,6 +71,31 @@ provider, Responses clients hitting a native-Responses provider), preserving fie
 the translation layer would otherwise normalize. `vllm` and `sglang` opt in per
 provider via provider metadata `native_passthrough: true`.
 
+### Reasoning admission
+
+A vendor's own endpoints are the ones its provider type describes, so the proxy
+keys the rules for replaying thinking signatures, encrypted reasoning blobs and
+thought signatures on the provider type: real Anthropic validates its signatures,
+DeepSeek/Kimi's Anthropic-compatible endpoints require the block and ignore the
+value, and DeepSeek's `/responses` reads plaintext only. A credential minted
+elsewhere is dropped instead of being replayed (see
+[Reasoning](../api/tools.md#reasoning)).
+
+If you point a provider type at a different implementation (an `anthropic`
+provider against a third-party Anthropic-compatible endpoint, for example), say
+which rule applies in provider metadata:
+
+```json
+{ "reasoning_admission": "tolerant" }
+```
+
+- `tolerant`: keep the thinking block on a tool turn, strip a signature the
+  endpoint did not mint. Use it for an Anthropic-compatible endpoint that does not
+  validate signatures.
+- `strict`: replay a thinking block only with a signature that endpoint minted,
+  drop the block otherwise. Use it for an endpoint that validates them under a
+  provider type that defaults to tolerant.
+
 Cost reporting: `openrouter` and `nanogpt` return their own cost figures, which the
 proxy records instead of computing them from token prices.
 

@@ -15,6 +15,7 @@ verbatim (only ``model`` rewritten); ``False`` means the line is parsed into an
 paths, which the dialect modules set as class attributes.
 """
 
+from dataclasses import replace
 from typing import Any, ClassVar
 
 from llm_proxy.batch.types import (
@@ -25,6 +26,7 @@ from llm_proxy.batch.types import (
     BatchSubmission,
 )
 from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.core.reasoning_admission import sanitize_conversation
 from llm_proxy.core.utils import optional_int
 from llm_proxy.providers.capabilities.host import BatchSelf
 
@@ -96,8 +98,17 @@ class BatchCapabilityMixin:
         """Build one provider request body from a parsed ``InternalRequest``.
 
         Only used on the translating side of the seam
-        (``BATCH_FORWARDS_CHAT_BODY = False``).
+        (``BATCH_FORWARDS_CHAT_BODY = False``). The body is rebuilt from stored
+        history, so it gets the same reasoning admission as a live one.
         """
+        wire = self.resolve_reasoning_wire(request)
+        if wire is not None:
+            request = replace(
+                request,
+                conversation=sanitize_conversation(
+                    request.conversation, self.target_admission(wire, request)
+                ),
+            )
         return self._get_serializer().build_provider_request(request)
 
     def parse_batch_result(self: BatchSelf, payload: dict[str, Any], model: str) -> Any:

@@ -57,10 +57,12 @@ class AnthropicChunkConverter(PendingTerminalState, StreamingTransformer):
         self,
         model: str = "",
         request_id: str | None = None,
+        issuer: str = "",
     ) -> None:
         super().__init__(
             model=model,
             request_id=request_id,
+            issuer=issuer,
         )
         self._response_id: str = request_id or ""
         self._model: str = model
@@ -172,6 +174,7 @@ class AnthropicChunkConverter(PendingTerminalState, StreamingTransformer):
             redacted_data = block.get("data")
             if redacted_data:
                 delta["encrypted_content"] = redacted_data
+                delta["signature_origin"] = self.issuer or None
             return _make_openai_chunk(
                 self._response_id,
                 self._model,
@@ -367,7 +370,10 @@ class AnthropicChunkConverter(PendingTerminalState, StreamingTransformer):
                 choices=[
                     {
                         "index": 0,
-                        "delta": {"reasoning_signature": sig},
+                        "delta": {
+                            "reasoning_signature": sig,
+                            "signature_origin": self.issuer or None,
+                        },
                         "finish_reason": None,
                     }
                 ],

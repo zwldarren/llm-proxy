@@ -540,19 +540,25 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
     def _assistant_message_to_items(self, msg: Any, context: BuildContext) -> list[dict[str, Any]]:
         """Convert an assistant Message into Responses items, in order:
 
-        one ``reasoning`` item per ThinkingBlock/RedactedThinkingBlock (``summary``
-        plus ``encrypted_content`` when present, so prior reasoning state is
-        reusable), one ``message`` item (only when there is content), and one
-        ``function_call`` / ``custom_tool_call`` item per tool use, emitted
-        standalone since the API rejects ``tool_calls`` on message items.
+        one ``reasoning`` item per ThinkingBlock/RedactedThinkingBlock (the
+        plaintext on both ``summary`` and ``content``, plus ``encrypted_content``
+        when present, so prior reasoning state is reusable), one ``message`` item
+        (only when there is content), and one ``function_call`` /
+        ``custom_tool_call`` item per tool use, emitted standalone since the API
+        rejects ``tool_calls`` on message items.
         """
         items: list[dict[str, Any]] = []
 
         for block in msg.content:
             if isinstance(block, ThinkingBlock):
+                # ``summary`` is always present (the schema's required field);
+                # ``content`` carries the same plaintext as a ``reasoning_text``
+                # part because DeepSeek reads only that shape and documents
+                # ``summary`` as unsupported.
                 ri: dict[str, Any] = {"type": "reasoning", "summary": []}
                 if block.thinking:
                     ri["summary"] = [{"type": "summary_text", "text": block.thinking}]
+                    ri["content"] = [{"type": "reasoning_text", "text": block.thinking}]
                 if block.encrypted_content:
                     ri["encrypted_content"] = block.encrypted_content
                 if ri["summary"] or ri.get("encrypted_content"):
@@ -843,11 +849,6 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
                         ThinkingBlock(
                             thinking=thinking,
                             encrypted_content=encrypted,
-                            # A genuine Responses encrypted blob is not an
-                            # Anthropic verification payload; mark its origin so
-                            # the Anthropic serializer never replays it as a
-                            # ``thinking.signature`` (which it would reject).
-                            signature_origin="openai" if encrypted else None,
                         )
                     )
             elif item_type == "function_call":
@@ -1014,11 +1015,11 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
             provider_info=provider_info,
         )
 
-    def get_chunk_converter(self, model: str = "", request_id: str = ""):
+    def get_chunk_converter(self, model: str = "", request_id: str = "", issuer: str = ""):
         """Converter from OpenAI Responses SSE events into canonical
         ``chat.completion.chunk`` dicts."""
         from llm_proxy.serialization.openai.streaming_converter import (
             OpenAIResponsesChunkConverter,
         )
 
-        return OpenAIResponsesChunkConverter(model=model, request_id=request_id)
+        return OpenAIResponsesChunkConverter(model=model, request_id=request_id, issuer=issuer)

@@ -1,5 +1,6 @@
 from typing import Any
 
+from llm_proxy.core.reasoning_credentials import GEMINI_ISSUER
 from llm_proxy.core.utils import generate_response_id
 from llm_proxy.models import (
     AudioBlock,
@@ -64,7 +65,11 @@ class GeminiResponseParserMixin:
                     case {"thought": True, "text": str(text)}:
                         sig = part.get("thoughtSignature") or part.get("thought_signature")
                         output.append(
-                            ThinkingBlock(thinking=text, signature=sig, signature_origin="gemini")
+                            ThinkingBlock(
+                                thinking=text,
+                                signature=sig,
+                                signature_origin=GEMINI_ISSUER if sig else None,
+                            )
                         )
                     case {"text": str(text)}:
                         text_parts.append(text)
@@ -168,7 +173,7 @@ class GeminiResponseParserMixin:
                         text=text,
                         citations=annotations or None,
                         signature=text_signature,
-                        signature_origin="gemini" if text_signature else None,
+                        signature_origin=GEMINI_ISSUER if text_signature else None,
                     ),
                 )
 

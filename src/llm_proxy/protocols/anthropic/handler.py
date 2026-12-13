@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import Request
 
 from llm_proxy.core.exceptions import AuthenticationFailedError, ModelNotFoundError
+from llm_proxy.core.reasoning_admission import WireDialect, sanitize_wire_body
 from llm_proxy.models.content_blocks import TextBlock
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.protocols.anthropic.schemas import (
@@ -219,6 +220,16 @@ async def _forward_count_tokens(
         if selection.provider_model_name:
             # Replace virtual/aliased model names with the upstream's real one.
             body["model"] = selection.provider_model_name
+        # The body carries the client's thinking blocks; a credential minted
+        # elsewhere is not admissible at this vendor (ADR-0072). No block is
+        # synthesized: a token count must describe the body the client sent.
+        sanitize_wire_body(
+            body,
+            wire=WireDialect.ANTHROPIC_MESSAGES,
+            admission=adapter.target_admission(
+                WireDialect.ANTHROPIC_MESSAGES, ensure_tool_turn_text=False
+            ),
+        )
         data = await count_tokens_fn(body)
         input_tokens = data.get("input_tokens")
         if isinstance(input_tokens, bool) or not isinstance(input_tokens, int):

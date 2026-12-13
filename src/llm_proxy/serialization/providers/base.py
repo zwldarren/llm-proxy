@@ -158,11 +158,19 @@ class ProviderSerializer(ABC):
     ) -> InternalResponse: ...
 
     @abstractmethod
-    def get_chunk_converter(self, model: str = "", request_id: str = "") -> StreamingTransformer:
+    def get_chunk_converter(
+        self,
+        model: str = "",
+        request_id: str = "",
+        issuer: str = "",
+    ) -> StreamingTransformer:
         """Get the provider-side chunk converter for streaming responses.
 
         The streaming equivalent of ``parse_provider_response()``: provider-native
         chunk dicts in, canonical OpenAI ``chat.completion.chunk`` dicts out.
+        ``issuer`` is the provider type that mints this response's reasoning
+        credentials; a converter that surfaces one stamps it as
+        ``signature_origin`` so a later request can gate it (ADR-0072).
         """
         ...
 

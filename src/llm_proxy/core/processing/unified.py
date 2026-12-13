@@ -200,8 +200,16 @@ class UnifiedProcessor:
         protocol_request: Any,
         req: Request,
         context: RequestContext,
+        *,
+        previous_response_materialized: bool = False,
     ) -> Response:
-        """Parse the protocol request and run it through the pipeline."""
+        """Parse the protocol request and run it through the pipeline.
+
+        ``previous_response_materialized`` states that the caller already spliced
+        the referenced response into the body (the WebSocket path resolves ids
+        before the pipeline runs), so the body must be rebuilt rather than
+        forwarded verbatim.
+        """
         if hasattr(protocol_request, "model_dump"):
             raw_request_data = protocol_request.model_dump(exclude_none=True)
         else:
@@ -222,6 +230,8 @@ class UnifiedProcessor:
 
         unified_request = self._serializer.parse_request(raw_request_data)
 
+        if previous_response_materialized:
+            unified_request.previous_response_materialized = True
         unified_request.metadata.protocol_name = self.protocol_name
         unified_request._raw_protocol_data = raw_request_data
 

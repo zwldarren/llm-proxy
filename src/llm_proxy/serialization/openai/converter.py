@@ -464,7 +464,6 @@ def _assistant_message_to_openai(
 
     reasoning_parts: list[str] = []
     reasoning_signatures: list[str] = []
-    reasoning_is_redacted = False
     reasoning_details: list[dict[str, Any]] = []
     content_parts: list[dict[str, Any]] = []
     tool_calls: list[dict[str, Any]] = []
@@ -489,8 +488,10 @@ def _assistant_message_to_openai(
             if isinstance(details, list):
                 reasoning_details.extend(details)
         elif isinstance(block, RedactedThinkingBlock):
-            reasoning_parts.append(block.data)
-            reasoning_is_redacted = True
+            # The opaque payload is not text: sending it as ``reasoning_content``
+            # would feed another vendor's ciphertext to the model as reasoning, and
+            # the chat wire has no field that verifies it. The admission seam drops
+            # the block for this wire; only its structured details survive.
             details = block.extra.get("reasoning_details")
             if isinstance(details, list):
                 reasoning_details.extend(details)
@@ -589,8 +590,6 @@ def _assistant_message_to_openai(
             )
     if reasoning_signatures:
         result["reasoning_signature"] = "".join(reasoning_signatures)
-    if reasoning_is_redacted:
-        result["reasoning_is_redacted"] = True
     if reasoning_details and (context is None or context.target_endpoint != "responses"):
         # OpenRouter's structured reasoning array, echoed verbatim: the client
         # sent it and the chat message schema tolerates the extra field (Responses

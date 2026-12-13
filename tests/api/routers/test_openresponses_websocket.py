@@ -87,7 +87,7 @@ def app(mock_redis, monkeypatch):
     monkeypatch.setattr(router_module, "build_request_context", fake_build_context)
 
     # Default processor: echoes a canned stream.
-    async def fake_process(protocol_request=None, req=None, context=None):
+    async def fake_process(protocol_request=None, req=None, context=None, **kwargs):
         chunks = [
             "event: response.created\n"
             'data: {"type":"response.created","response":{"id":"resp_ws1",'
@@ -208,7 +208,7 @@ class TestOpenResponsesWebSocket:
     def test_sse_blocks_split_across_chunks_are_buffered(self, app):
         """Events split across body_iterator chunks are not lost."""
 
-        async def split_process(protocol_request=None, req=None, context=None):
+        async def split_process(protocol_request=None, req=None, context=None, **kwargs):
             from fastapi.responses import StreamingResponse
 
             # Deliberately split every SSE block across chunk boundaries.
@@ -268,6 +268,48 @@ class TestOpenResponsesWebSocket:
             )
             events = _receive_events(ws, 3)
             assert events[-1]["type"] == "response.completed"
+
+    def test_continuation_marks_history_materialized(self, app):
+        """A resolved previous_response_id tells the pipeline to rebuild the body.
+
+        The WS transport splices the prior turn in before the pipeline runs, so the
+        ``previous_response_id`` passthrough flag has to travel with the call; the
+        native tier must stay off or the upstream receives a summary-only item.
+        """
+        seen: dict = {}
+
+        async def capturing_process(protocol_request=None, req=None, context=None, **kwargs):
+            seen.update(kwargs)
+            chunks = [
+                "event: response.created\n"
+                'data: {"type":"response.created","response":{"id":"resp_ws1",'
+                '"status":"in_progress"}}\n\n',
+                "event: response.completed\n"
+                'data: {"type":"response.completed","response":{"id":"resp_ws1",'
+                '"status":"completed","output":[]}}\n\n',
+            ]
+            return StreamingResponse(iter(chunks), media_type="text/event-stream")
+
+        processor = MagicMock()
+        processor.process = capturing_process
+        runtime_services(app).install_protocol_processor("openresponses", processor)
+
+        with _ws_connect(_client_for(app)) as ws:
+            ws.send_json(
+                {"type": "response.create", "model": "gpt-5.2", "input": "hi", "store": False}
+            )
+            _receive_events(ws, 2)
+            assert seen["previous_response_materialized"] is False
+            ws.send_json(
+                {
+                    "type": "response.create",
+                    "model": "gpt-5.2",
+                    "previous_response_id": "resp_ws1",
+                    "input": "more",
+                }
+            )
+            _receive_events(ws, 2)
+            assert seen["previous_response_materialized"] is True
 
     def test_missing_previous_response_returns_error(self, client):
         """An uncached previous_response_id fails with previous_response_not_found."""
@@ -342,7 +384,9 @@ class TestOpenResponsesWebSocket:
         the materialized context proceeds to the model."""
         with _ws_connect(client) as ws:
             # Seed connection-local state with a response carrying a tool call.
-            async def fake_process_with_tool(protocol_request=None, req=None, context=None):
+            async def fake_process_with_tool(
+                protocol_request=None, req=None, context=None, **kwargs
+            ):
                 chunks = [
                     "event: response.created\n"
                     'data: {"type":"response.created","response":{"id":"resp_ws1",'

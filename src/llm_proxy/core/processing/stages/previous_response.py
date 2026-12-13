@@ -5,7 +5,7 @@ from llm_proxy.core.processing.base import RequestContext
 from llm_proxy.core.processing.stages.base import (
     PipelineStage,
     PipelineState,
-    is_native_responses_upstream,
+    accepts_upstream_response_id,
 )
 from llm_proxy.core.request_facts import get_request_identity
 from llm_proxy.models.content_blocks import TOOL_CALL_BLOCK_TYPES, ThinkingBlock
@@ -105,11 +105,12 @@ class PreviousResponseResolutionStage(PipelineStage):
         prev_id = req.extra.get("previous_response_id")
         if prev_id and context.response_store is None:
             # No local storage is configured. Forwarding the id only makes sense
-            # for a native Responses upstream, which may hold it server-side; every
-            # other provider's chat builder would silently strip it and the client
-            # would lose the prior context without an error. Per the OpenResponses
-            # spec, fail the turn loudly with previous_response_not_found.
-            if is_native_responses_upstream(state.adapter):
+            # for an upstream that holds responses it minted (OpenAI, xAI, the
+            # opencode Responses dialect); every other provider's chat builder would
+            # silently strip it and the client would lose the prior context without
+            # an error. Per the OpenResponses spec, fail the turn loudly with
+            # previous_response_not_found.
+            if accepts_upstream_response_id(state.adapter, req):
                 logger.info(
                     f"previous_response_id '{prev_id}' not resolvable locally "
                     "(response storage disabled); forwarding to native Responses upstream"
@@ -134,10 +135,10 @@ class PreviousResponseResolutionStage(PipelineStage):
                 logger.warning(f"Failed to retrieve {prev_id}", exc_info=True)
                 return
             if prev_response is None:
-                # A native Responses upstream may hold the referenced response
-                # server-side (created outside this proxy, or stored upstream-only).
-                # Forward the id instead of failing.
-                if is_native_responses_upstream(state.adapter):
+                # The upstream may hold the referenced response server-side
+                # (created outside this proxy, or stored upstream-only). Forward the
+                # id instead of failing.
+                if accepts_upstream_response_id(state.adapter, req):
                     logger.info(
                         f"previous_response_id '{prev_id}' not in local store; "
                         "forwarding to native Responses upstream"
@@ -163,45 +164,19 @@ class PreviousResponseResolutionStage(PipelineStage):
             # previous_response_id and none of the materialized items, so disable
             # native request passthrough (read by BaseAdapter.allows_native_request).
             state.unified_request.previous_response_materialized = True
-            # A native Responses upstream rebuilds a Responses-shaped body, so its
-            # stream may stay native even with a rebuilt request. Any other upstream
-            # (e.g. DeepSeek, whose rebuilt body is Chat-shaped) cannot consume a
-            # native Responses stream, so it falls back to translation on both sides.
-            if not is_native_responses_upstream(state.adapter):
-                state.unified_request.native_request_disabled = True
+            # The stream side follows the adapter's own veto
+            # (``native_streaming_veto``): an upstream whose rebuilt body is not in
+            # the client's protocol cannot answer a protocol-native stream either.
             # The prior context is materialized now; drop the id so a native
             # Responses provider does not load it again and double-apply the turn.
             req.extra.pop("previous_response_id", None)
-            _populate_cache_from_response(prev_response)
+            # Cache the stored turn's reasoning, keyed by the call it preceded:
+            # the cache module owns the pairing rules and reads both carriers.
+            reasoning_cache.cache_reasoning_from_responses_output(
+                prev_response.get("output"), prev_response.get("id", "")
+            )
             _repair_encrypted_blocks(state)
             return
 
         # Fallback: in-memory cache only (populated by streaming/serialization).
         _repair_encrypted_blocks(state)
-
-
-def _populate_cache_from_response(prev_response: dict) -> None:
-    """Store reasoning text from a stored response's output items, keyed by call_id."""
-    response_id = prev_response.get("id", "")
-    if not response_id:
-        return
-    pending: str | None = None
-    for item in prev_response.get("output", []):
-        item_type = item.get("type")
-        if item_type == "reasoning":
-            for part in item.get("content", []):
-                if isinstance(part, dict) and part.get("type") in (
-                    "reasoning_text",
-                    "output_text",
-                    "summary_text",
-                ):
-                    text = part.get("text", "")
-                    if text:
-                        pending = text
-        elif item_type == "function_call" and pending:
-            call_id = item.get("call_id", "")
-            if call_id:
-                reasoning_cache.store(response_id, call_id, pending)
-            pending = None
-        else:
-            pending = None

@@ -21,6 +21,11 @@ if TYPE_CHECKING:
         BatchSubmission,
     )
     from llm_proxy.core.exceptions import ProviderError, ValidationError
+    from llm_proxy.core.reasoning_admission import (
+        AdmissionProfile,
+        TargetAdmission,
+        WireDialect,
+    )
     from llm_proxy.http.client import AsyncSession
     from llm_proxy.models import (
         InternalDecisionRequest,
@@ -107,6 +112,17 @@ class CapabilityHost(Protocol):
         exempt_keys: set[str] | None = None,
         stream: bool = False,
     ) -> OutboundBody: ...
+
+    @property
+    def credential_issuer(self) -> str: ...
+
+    def reasoning_profile(self, wire: WireDialect) -> AdmissionProfile: ...
+
+    def resolve_reasoning_wire(self, request: InternalRequest) -> WireDialect | None: ...
+
+    def target_admission(
+        self, wire: WireDialect, request: InternalRequest | None = None
+    ) -> TargetAdmission: ...
 
 
 class ChatSelf(CapabilityHost, Protocol):

@@ -132,6 +132,9 @@ class OpenResponsesStreamingState:
     tool_call_ids: dict[int, str] = field(default_factory=dict)
     tool_call_names: dict[int, str] = field(default_factory=dict)
     tool_call_thought_signatures: dict[int, str] = field(default_factory=dict)
+    # Issuer per tool-call thought signature, tagged onto the emitted value so a
+    # later request can gate it (``core.reasoning_credentials``).
+    tool_call_thought_signature_origins: dict[int, str] = field(default_factory=dict)
     input_tokens: int = 0
     output_tokens: int = 0
     cached_tokens: int = 0
@@ -177,17 +180,20 @@ class OpenResponsesStreamingState:
     reasoning: dict[str, Any] | None = None
     # Encrypted reasoning blobs not yet attributed to an item, consumed FIFO as items
     # open or close, so interleaved streams keep each blob on the item that produced it.
-    pending_reasoning_encrypted: list[str] = field(default_factory=list)
+    # Each entry carries the issuing provider type when the converter named it.
+    pending_reasoning_encrypted: list[tuple[str, str | None]] = field(default_factory=list)
     # Every blob captured, for dedupe: an upstream may repeat one across events.
     seen_reasoning_encrypted: set[str] = field(default_factory=set)
     # Per-item encrypted content, attributed when the item is created or closed.
     reasoning_encrypted_contents: dict[int, str] = field(default_factory=dict)
+    reasoning_encrypted_origins: dict[int, str] = field(default_factory=dict)
     # Emit encrypted reasoning when ``include`` asks for it or the response is
     # stateless (``store: false``).
     include_reasoning_encrypted: bool = False
     # Anthropic thinking signatures, bridged as item ``encrypted_content`` and tracked
     # per item.
     reasoning_signatures: dict[int, str] = field(default_factory=dict)
+    reasoning_signature_origins: dict[int, str] = field(default_factory=dict)
     # Track tool call indices that are server-side web_search (not emitted to client)
     web_search_tool_indices: set[int] = field(default_factory=set)
     # Provider-executed web search calls, billed per request (interception off only).
@@ -734,13 +740,16 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
         Redacted-thinking payloads bypass that gate: like Anthropic signatures they are
         integrity data the client must echo back verbatim."""
         blob = data.get("encrypted_content")
+        origin = data.get("signature_origin")
         redacted = False
         if not blob:
+            origin = None
             choices = data.get("choices", [])
             if choices and isinstance(choices[0], dict):
                 delta = choices[0].get("delta", {})
                 if isinstance(delta, dict):
                     blob = delta.get("encrypted_content")
+                    origin = delta.get("signature_origin")
                     redacted = bool(delta.get("reasoning_is_redacted"))
         if not blob or not isinstance(blob, str):
             return
@@ -749,7 +758,9 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
         if blob in self.state.seen_reasoning_encrypted:
             return
         self.state.seen_reasoning_encrypted.add(blob)
-        self.state.pending_reasoning_encrypted.append(blob)
+        self.state.pending_reasoning_encrypted.append(
+            (blob, origin if isinstance(origin, str) and origin else None)
+        )
 
     def _update_usage(self, usage: Any) -> None:
         if not isinstance(usage, dict):
@@ -804,6 +815,11 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
         if signature:
             # Provider-emitted thinking signature (Anthropic upstream).
             self.state.reasoning_signatures.setdefault(self.state.current_item_index, signature)
+            origin = delta.get("signature_origin")
+            if isinstance(origin, str) and origin:
+                self.state.reasoning_signature_origins.setdefault(
+                    self.state.current_item_index, origin
+                )
 
         reasoning_content = delta.get("reasoning_content")
         if reasoning_content:

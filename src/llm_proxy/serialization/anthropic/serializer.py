@@ -369,6 +369,10 @@ def parse_usage_and_provider_extras(
 class AnthropicProviderSerializer(AnthropicContentMixin, ProviderSerializer):
     _DEFAULT_PROVIDER_NAME = "anthropic"
 
+    # Outbound bodies go straight to the vendor: a tagged signature is a
+    # modified signature, and the admission seam already gated what may ride.
+    tag_credentials_on_format = False
+
     supported_content_blocks = frozenset(
         {
             TextBlock,
@@ -665,9 +669,9 @@ class AnthropicProviderSerializer(AnthropicContentMixin, ProviderSerializer):
             provider_info=provider_info,
         )
 
-    def get_chunk_converter(self, model: str = "", request_id: str = ""):
+    def get_chunk_converter(self, model: str = "", request_id: str = "", issuer: str = ""):
         """Return a converter from Anthropic SSE events to OpenAI ``chat.completion.chunk``."""
-        return AnthropicChunkConverter(model=model, request_id=request_id)
+        return AnthropicChunkConverter(model=model, request_id=request_id, issuer=issuer)
 
     def _build_tools(self, tools: list) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []

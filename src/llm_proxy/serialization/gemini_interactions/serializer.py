@@ -24,10 +24,10 @@ class GeminiInteractionsProviderSerializer(
 ):
     _DEFAULT_PROVIDER_NAME = "gemini-interactions"
 
-    def get_chunk_converter(self, model: str = "", request_id: str = ""):
+    def get_chunk_converter(self, model: str = "", request_id: str = "", issuer: str = ""):
         """Return a converter from Interactions SSE events to OpenAI ``chat.completion.chunk``."""
         from llm_proxy.serialization.gemini_interactions.streaming_converter import (
             InteractionsStreamingTransformer,
         )
 
-        return InteractionsStreamingTransformer(model=model, request_id=request_id)
+        return InteractionsStreamingTransformer(model=model, request_id=request_id, issuer=issuer)

@@ -4,6 +4,7 @@ from typing import Any
 import orjson
 from orjson import JSONDecodeError
 
+from llm_proxy.core.reasoning_credentials import GEMINI_ISSUER
 from llm_proxy.models import TextBlock
 from llm_proxy.models.finish_reasons import map_finish_reason
 from llm_proxy.models.types import Usage
@@ -22,10 +23,12 @@ class GeminiStreamingTransformer(StreamingTransformer):
         self,
         model: str = "",
         request_id: str | None = None,
+        issuer: str = "",
     ):
         super().__init__(
             model=model,
             request_id=request_id,
+            issuer=issuer,
         )
         self._created = time.time_ns() // 1_000_000_000
         self._chunk_index = 0
@@ -169,6 +172,7 @@ class GeminiStreamingTransformer(StreamingTransformer):
                             },
                             "thought_signature": part.get("thoughtSignature")
                             or part.get("thought_signature"),
+                            "thought_signature_origin": GEMINI_ISSUER,
                         }
                     )
                 case _:
@@ -202,7 +206,7 @@ class GeminiStreamingTransformer(StreamingTransformer):
             # Gemini-issued: the origin rides the signature so the block keeps it
             # (ADR-0031); without it the Gemini builder drops it and the Anthropic
             # one replays it as its own.
-            delta["signature_origin"] = "gemini"
+            delta["signature_origin"] = GEMINI_ISSUER
             self._reasoning_signature_emitted = True
 
         if tool_calls:
@@ -326,7 +330,7 @@ class GeminiStreamingTransformer(StreamingTransformer):
             for block in reversed(blocks):
                 if isinstance(block, TextBlock) and not block.signature:
                     block.signature = self._text_signature
-                    block.signature_origin = "gemini"
+                    block.signature_origin = GEMINI_ISSUER
                     break
         return blocks
 

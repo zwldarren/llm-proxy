@@ -65,7 +65,9 @@ class OpenAIProviderSerializer(ProviderSerializer):
     ) -> InternalResponse:
         return self._response_parser.parse(response, model=model, **kwargs)
 
-    def get_chunk_converter(self, model: str = "", request_id: str = "") -> IdentityChunkConverter:
+    def get_chunk_converter(
+        self, model: str = "", request_id: str = "", issuer: str = ""
+    ) -> IdentityChunkConverter:
         """Identity converter: OpenAI-compatible providers already emit canonical
         ``chat.completion.chunk`` dicts."""
         return IdentityChunkConverter()

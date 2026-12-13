@@ -56,6 +56,7 @@ def _request(model: str = "glm-5") -> MagicMock:
     req.model = model
     req.protocol_name = "openai"
     req.native_request_disabled = False
+    req.previous_response_materialized = False
     req._raw_protocol_data = None
     return req
 

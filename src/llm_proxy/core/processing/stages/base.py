@@ -55,3 +55,20 @@ def is_native_responses_upstream(adapter: Any) -> bool:
     ``MagicMock``, which returns a truthy mock for any name, from reading as native.
     """
     return getattr(adapter, "is_native_responses_upstream", False) is True
+
+
+def accepts_upstream_response_id(adapter: Any, request: Any) -> bool:
+    """Whether the adapter's upstream can resolve a response id it minted.
+
+    Separate from :func:`is_native_responses_upstream`, which answers "is the
+    rebuilt body a Responses body": xAI serves a stateful ``/responses`` while its
+    rebuilt body is Chat-shaped, and the opencode gateway decides per model.
+    """
+    # Look the method up on the type, not the instance: a test double's
+    # auto-created attribute is a Mock, and calling it would answer neither yes
+    # nor no. A double that predates the method still declares the class-level
+    # ``is_native_responses_upstream`` bool this falls back to.
+    method = getattr(type(adapter), "accepts_upstream_response_id", None)
+    if method is None:
+        return is_native_responses_upstream(adapter)
+    return method(adapter, request) is True

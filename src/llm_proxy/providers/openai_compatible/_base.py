@@ -338,8 +338,8 @@ class OpenAICompatibleBase(
         # would strand the request side on a native body that the converted stream
         # posts to the Chat Completions endpoint.
         if request.protocol_name != "openai":
-            return False
-        return self._requires_reasoning_echo(request)
+            return super().native_streaming_veto(request)
+        return self._requires_reasoning_echo(request) or super().native_streaming_veto(request)
 
     async def stream_chat_completion_native(
         self,

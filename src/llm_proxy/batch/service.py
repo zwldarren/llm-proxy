@@ -37,6 +37,7 @@ from llm_proxy.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from llm_proxy.core.reasoning_admission import TargetAdmission, WireDialect, sanitize_wire_body
 from llm_proxy.database.repositories.batches import BatchRepository
 from llm_proxy.database.tables import BatchFileRecord, BatchJobRecord
 from llm_proxy.http.client import ProviderHTTPClientManager
@@ -78,6 +79,10 @@ class BatchAdapter(Protocol):
     provider_name: str
     SUPPORTS_BATCH: bool
     BATCH_FORWARDS_CHAT_BODY: bool
+
+    def target_admission(
+        self, wire: WireDialect, request: Any | None = None
+    ) -> TargetAdmission: ...
 
     async def submit_batch(
         self,
@@ -573,6 +578,13 @@ class BatchService:
         body = dict(line.body)
         if adapter.BATCH_FORWARDS_CHAT_BODY:
             body["model"] = upstream_model
+            # Verbatim still means admitted: a credential minted elsewhere must
+            # not ride a batch line to this vendor (ADR-0072).
+            sanitize_wire_body(
+                body,
+                wire=WireDialect.OPENAI_CHAT,
+                admission=adapter.target_admission(WireDialect.OPENAI_CHAT),
+            )
             return body
 
         try:

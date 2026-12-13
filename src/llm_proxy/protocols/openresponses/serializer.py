@@ -13,6 +13,10 @@ from typing import Any
 import orjson
 
 from llm_proxy.core.reasoning_cache import try_cache_reasoning_from_responses_output
+from llm_proxy.core.reasoning_credentials import (
+    tag_credential,
+    untag_block_credential,
+)
 from llm_proxy.core.thinking import normalize_thinking
 from llm_proxy.core.utils import (
     create_image_source_from_url,
@@ -425,20 +429,24 @@ def conversation_to_input_items(
                 reasoning_item: dict[str, Any] = {"type": "reasoning", "summary": []}
                 if block.thinking:
                     reasoning_item["summary"] = [{"type": "summary_text", "text": block.thinking}]
+                    reasoning_item["content"] = [{"type": "reasoning_text", "text": block.thinking}]
                 # Bridge Anthropic verification payloads into ``encrypted_content``, the only
                 # Responses field that round-trips them. ``signature`` wins over a genuine
                 # ``encrypted_content``; keep this order identical to ``_format_thinking_block``.
                 native_payload = block.signature or block.encrypted_content
                 if native_payload:
-                    reasoning_item["encrypted_content"] = native_payload
+                    reasoning_item["encrypted_content"] = tag_credential(
+                        block.signature_origin, native_payload
+                    )
                 if reasoning_item["summary"] or reasoning_item.get("encrypted_content"):
                     reasoning_items.append(reasoning_item)
             elif isinstance(block, RedactedThinkingBlock) and block.data:
                 reasoning_items.append(
                     {
                         "type": "reasoning",
+                        "content": [{"type": "reasoning_text", "text": REDACTED_THINKING_TEXT}],
                         "summary": [{"type": "summary_text", "text": REDACTED_THINKING_TEXT}],
-                        "encrypted_content": block.data,
+                        "encrypted_content": tag_credential(block.signature_origin, block.data),
                     }
                 )
             elif isinstance(block, ToolUseBlock):
@@ -453,14 +461,17 @@ def conversation_to_input_items(
                         )
                     )
                 else:
-                    tool_call_items.append(
-                        {
-                            "type": "function_call",
-                            "call_id": block.id,
-                            "name": block.name,
-                            "arguments": orjson.dumps(block.input).decode(),
-                        }
-                    )
+                    function_call_item: dict[str, Any] = {
+                        "type": "function_call",
+                        "call_id": block.id,
+                        "name": block.name,
+                        "arguments": orjson.dumps(block.input).decode(),
+                    }
+                    if block.thought_signature:
+                        function_call_item["thought_signature"] = tag_credential(
+                            block.thought_signature_origin, block.thought_signature
+                        )
+                    tool_call_items.append(function_call_item)
             elif isinstance(block, CustomToolUseBlock):
                 tool_call_items.append(
                     {
@@ -849,16 +860,16 @@ def _process_function_call_item(
     item_dict: dict[str, Any],
     pending_assistant_blocks: list[ContentBlock],
 ) -> None:
-    pending_assistant_blocks.append(
-        ToolUseBlock(
-            id=item_dict.get("call_id", generate_item_id()),
-            name=item_dict.get("name", ""),
-            input=_parse_tool_arguments(item_dict.get("arguments", "{}")),
-            extra={"thought_signature": item_dict.get("thought_signature")}
-            if item_dict.get("thought_signature")
-            else {},
-        )
+    block = ToolUseBlock(
+        id=item_dict.get("call_id", generate_item_id()),
+        name=item_dict.get("name", ""),
+        input=_parse_tool_arguments(item_dict.get("arguments", "{}")),
+        extra={"thought_signature": item_dict.get("thought_signature")}
+        if item_dict.get("thought_signature")
+        else {},
     )
+    untag_block_credential(block)
+    pending_assistant_blocks.append(block)
 
 
 def _process_tool_call_like_item(
@@ -981,11 +992,13 @@ def _process_reasoning_item(
     if thinking_text == REDACTED_THINKING_TEXT and encrypted:
         # Round-trip of a redacted_thinking block: the opaque data rides in
         # ``encrypted_content`` (see conversation_to_input_items).
-        pending_assistant_blocks.append(RedactedThinkingBlock(data=encrypted))
+        redacted_block = RedactedThinkingBlock(data=encrypted)
+        untag_block_credential(redacted_block)
+        pending_assistant_blocks.append(redacted_block)
     elif thinking_text or encrypted:
-        pending_assistant_blocks.append(
-            ThinkingBlock(thinking=thinking_text, encrypted_content=encrypted)
-        )
+        thinking_block = ThinkingBlock(thinking=thinking_text, encrypted_content=encrypted)
+        untag_block_credential(thinking_block)
+        pending_assistant_blocks.append(thinking_block)
 
 
 def _process_compaction_item(
@@ -994,7 +1007,11 @@ def _process_compaction_item(
 ) -> None:
     encrypted = item_dict.get("encrypted_content")
     if encrypted:
-        pending_assistant_blocks.append(ThinkingBlock(thinking="", encrypted_content=encrypted))
+        # A compaction blob is an opaque credential like any other: its issuer
+        # decides whether another vendor may see it (ADR-0072).
+        compaction_block = ThinkingBlock(thinking="", encrypted_content=encrypted)
+        untag_block_credential(compaction_block)
+        pending_assistant_blocks.append(compaction_block)
 
 
 def _process_agent_message_item(
@@ -1720,29 +1737,33 @@ def _format_thinking_block(
 ) -> dict[str, Any]:
     """Format a thinking block as a completed reasoning item.
 
-    Redacted blocks carry ``REDACTED_THINKING_TEXT`` in their summary. Anthropic
-    verification payloads (signature, redacted data) have no Responses field, so
-    ``encrypted_content`` carries them ungated; replaying the item keeps multi-turn
-    extended thinking working. Genuine ``encrypted_content`` stays include-gated while the
-    response is stored."""
+    The plaintext rides both carriers a Responses endpoint may read: ``summary``
+    (OpenAI) and ``content``/``reasoning_text`` (DeepSeek, which documents
+    ``summary`` as unsupported and would otherwise lose the reasoning silently).
+
+    A verification payload (signature, redacted data) has no Responses field, so
+    ``encrypted_content`` carries it ungated; it is tagged with its issuer
+    (``core.reasoning_credentials``) so a later request can tell an Anthropic
+    signature from a genuine OpenAI blob. A genuine ``encrypted_content`` stays
+    include-gated while the response is stored."""
     text = REDACTED_THINKING_TEXT if isinstance(block, RedactedThinkingBlock) else block.thinking
+    origin = block.signature_origin
     reasoning_item: dict[str, Any] = {
         "type": "reasoning",
         "id": generate_item_id(),
         "status": "completed",
-        "content": [],
-        "summary": [{"type": "summary_text", "text": text}],
+        "content": [{"type": "reasoning_text", "text": text}] if text else [],
+        "summary": [{"type": "summary_text", "text": text}] if text else [],
     }
     native_payload = getattr(block, "signature", None) or getattr(block, "data", None)
     requested = stateless or (bool(include) and "reasoning.encrypted_content" in include)
     encrypted = getattr(block, "encrypted_content", None)
     if native_payload:
-        # No Responses field for the verification payload, so ``encrypted_content`` carries
-        # it ungated: dropping it would leave the next turn's thinking block unsigned. It wins
-        # over a genuine encrypted_content, which stays include-gated.
-        reasoning_item["encrypted_content"] = native_payload
+        # It wins over a genuine encrypted_content, which stays include-gated:
+        # dropping it would leave the next turn's block unsigned at its issuer.
+        reasoning_item["encrypted_content"] = tag_credential(origin, native_payload)
     elif encrypted and requested:
-        reasoning_item["encrypted_content"] = encrypted
+        reasoning_item["encrypted_content"] = tag_credential(origin, encrypted)
     return reasoning_item
 
 

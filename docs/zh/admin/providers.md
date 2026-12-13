@@ -62,6 +62,25 @@ description: 在控制台添加并测试 OpenAI、Anthropic、Gemini、DeepSeek�
 
 **原生协议**指客户端协议与上游一致时，代理把请求原样转发给该上游（Anthropic 客户端发往原生 Anthropic 提供商，Responses 客户端发往原生 Responses 提供商），保留翻译层本来会规整掉的字段。`vllm` 和 `sglang` 可通过提供商元数据 `native_passthrough: true` 按提供商开启。
 
+### 推理凭据的准入
+
+提供商类型描述的就是该厂商自己的端点，因此代理按提供商类型决定思考签名、加密推理数据和
+thought signature 的回放规则：真正的 Anthropic 会校验签名；DeepSeek/Kimi 的 Anthropic
+兼容端点要求块存在但不校验签名值；DeepSeek 的 `/responses` 只读取明文。由其他厂商签发的
+凭据会被丢弃，而不是回放（见[推理](../api/tools.md)）。
+
+如果你把某个提供商类型指向了别的实现（例如用 `anthropic` 类型对接第三方的 Anthropic 兼容
+端点），就在提供商元数据里说明适用哪套规则：
+
+```json
+{ "reasoning_admission": "tolerant" }
+```
+
+- `tolerant`：工具轮保留 thinking 块，去掉端点未签发的签名。适用于不校验签名的
+  Anthropic 兼容端点。
+- `strict`：只有当签名由该端点签发时才回放 thinking 块，否则丢弃整块。适用于默认规则为
+  宽松、但实际会校验签名的端点。
+
 成本上报：`openrouter` 和 `nanogpt` 会返回自己的成本数字，代理直接记录这些数字，不按 Token 价格自行计算。
 
 ### OpenAI (ChatGPT OAuth)（`openai-chatgpt`）

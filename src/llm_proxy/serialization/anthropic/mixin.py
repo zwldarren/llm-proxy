@@ -3,10 +3,11 @@ both ``AnthropicProtocolSerializer`` and ``AnthropicProviderSerializer``.
 """
 
 import base64
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import orjson
 
+from llm_proxy.core.reasoning_credentials import tag_credential, untag_block_credential
 from llm_proxy.core.utils import (
     as_http_url,
     image_media_type_from_name,
@@ -48,6 +49,7 @@ from llm_proxy.models.content_blocks.anthropic_builtin import (
     WebSearchResultContentBlock,
     WebSearchToolResultBlock,
 )
+from llm_proxy.models.content_blocks.core import SignatureOrigin
 from llm_proxy.models.finish_reasons import to_anthropic_stop_reason
 from llm_proxy.serialization._shared_degradation import (
     degrade_block_to_text,
@@ -69,11 +71,9 @@ from llm_proxy.serialization.responses_toolkit.namespace import (
 if TYPE_CHECKING:
     from llm_proxy.serialization.context import BuildContext
 
-
-#: ``signature_origin`` values that must not be sent as a ``thinking.signature``:
-#: Anthropic rejects a value it did not issue. Unset means Anthropic's own (or a
-#: proxy-bridged Anthropic signature).
-_FOREIGN_SIGNATURE_ORIGINS = ("gemini", "openai")
+#: Issuer name of a value this wire's vendor minted. A ``thinking.signature``
+#: Anthropic issued needs no tag: untagged already reads as native here.
+_ANTHROPIC_ISSUER = "anthropic"
 
 
 # Server-side tool result blocks sharing the {tool_use_id, content} shape (plus
@@ -151,6 +151,26 @@ _FILE_EXTENSION_MEDIA_TYPES: frozendict[str, str] = frozendict(
 
 class AnthropicContentMixin:
     provider_name: str = "anthropic"
+
+    #: Tag credentials with their issuer on format. True for the client-facing
+    #: protocol serializer, whose values round-trip through the client; the
+    #: provider serializer sets False because its body goes straight to the
+    #: vendor, which verifies the exact bytes it minted (
+    #: ``core.reasoning_admission`` already decided what may be replayed).
+    tag_credentials_on_format: ClassVar[bool] = True
+
+    def _bridged_signature(self, origin: SignatureOrigin | None, payload: str) -> str:
+        """``payload`` tagged with ``origin`` unless this wire's vendor minted it.
+
+        ADR-0072 has the proxy tag what it *bridges*. A value Anthropic issued
+        needs no tag: untagged already reads as native to this wire, and tagging
+        every signature would re-encode it on every thinking block the client
+        stores for nothing. A value from another vendor must be tagged, or the
+        next request cannot tell it from an Anthropic signature.
+        """
+        if not self.tag_credentials_on_format or origin in (None, _ANTHROPIC_ISSUER):
+            return payload
+        return tag_credential(origin, payload) or payload
 
     @staticmethod
     def _parse_cache_control(part: dict[str, Any]) -> CacheControl | None:
@@ -329,23 +349,23 @@ class AnthropicContentMixin:
 
                     if part_type == "thinking":
                         cache_control = self._parse_cache_control(part)
-                        blocks.append(
-                            ThinkingBlock(
-                                thinking=part.get("thinking", ""),
-                                signature=part.get("signature"),
-                                cache_control=cache_control,
-                            )
+                        thinking_block = ThinkingBlock(
+                            thinking=part.get("thinking", ""),
+                            signature=part.get("signature"),
+                            cache_control=cache_control,
                         )
+                        untag_block_credential(thinking_block)
+                        blocks.append(thinking_block)
                         continue
 
                     if part_type == "redacted_thinking":
                         cache_control = self._parse_cache_control(part)
-                        blocks.append(
-                            RedactedThinkingBlock(
-                                data=part.get("data", ""),
-                                cache_control=cache_control,
-                            )
+                        redacted_block = RedactedThinkingBlock(
+                            data=part.get("data", ""),
+                            cache_control=cache_control,
                         )
+                        untag_block_credential(redacted_block)
+                        blocks.append(redacted_block)
                         continue
 
                     if part_type == "search_result":
@@ -605,16 +625,13 @@ class AnthropicContentMixin:
         """Format a ThinkingBlock, or ``None`` when it carries nothing at all.
 
         An empty ``thinking`` with a signature is kept, since the signature is what
-        Anthropic verifies on replay; foreign signatures are not presented as
-        Anthropic's. Known ambiguity: ``encrypted_content`` carries both a bridged
-        Anthropic signature and a genuine OpenAI blob, and a round-tripped blob
-        loses the marker that tells them apart (see docs/api/tools.md).
+        Anthropic verifies on replay. On the client-facing emit
+        (``tag_credentials_on_format``) a payload this client's vendor did not
+        mint stays on the block tagged with its issuer
+        (``core.reasoning_credentials``), so the next request can withhold it
+        from an Anthropic target instead of guessing what the blob was.
         """
         signature = block.signature or block.encrypted_content
-        if block.signature_origin in _FOREIGN_SIGNATURE_ORIGINS:
-            # A Gemini or genuine OpenAI payload must not arrive as an Anthropic
-            # ``thinking.signature``, which Anthropic rejects.
-            signature = None
         if not block.thinking and not signature:
             return None
         thinking_block: dict[str, Any] = {
@@ -624,13 +641,13 @@ class AnthropicContentMixin:
         # Responses clients carry the signature (or redacted payload) in the
         # reasoning item's ``encrypted_content``; restore it for verification.
         if signature:
-            thinking_block["signature"] = signature
+            thinking_block["signature"] = self._bridged_signature(block.signature_origin, signature)
         return thinking_block
 
     def _format_redacted_thinking_block(self, block: RedactedThinkingBlock) -> dict[str, Any]:
         return {
             "type": "redacted_thinking",
-            "data": block.data,
+            "data": self._bridged_signature(block.signature_origin, block.data),
         }
 
     def _format_refusal_block(self, block: RefusalBlock) -> dict[str, Any]:

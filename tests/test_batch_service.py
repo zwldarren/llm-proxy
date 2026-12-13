@@ -25,6 +25,7 @@ from llm_proxy.config.types.model import ModelConfig, ModelProviderConfig
 from llm_proxy.config.types.provider import ProviderConfig
 from llm_proxy.core.adapter import get_adapter
 from llm_proxy.core.exceptions import NotFoundError, ValidationError
+from llm_proxy.core.reasoning_admission import admission_for
 from llm_proxy.database.repositories.usage_repository import UsageRepository
 from llm_proxy.database.tables import UsageRecord, UserRecord
 
@@ -83,6 +84,12 @@ class FakeBatchAdapter:
     provider_name = "fake"
     SUPPORTS_BATCH = True
     BATCH_FORWARDS_CHAT_BODY = True
+    credential_issuer = "fake"
+
+    def target_admission(self, wire, request=None, *, ensure_tool_turn_text=True):
+        return admission_for(
+            wire, self.credential_issuer, ensure_tool_turn_text=ensure_tool_turn_text
+        )
 
     def __init__(
         self,

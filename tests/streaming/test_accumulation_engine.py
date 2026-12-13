@@ -150,9 +150,11 @@ def assemble(
             [ThinkingBlock(thinking="thought", encrypted_content="blob")],
         ),
         (
-            "unclaimed_encrypted_blob_dropped",
+            "unclaimed_encrypted_blob_keeps_its_block",
             [{"encrypted_content": "blob"}, {"content": "text"}],
-            [TextBlock(text="text")],
+            # An OpenAI ``store: false`` turn may return reasoning whose only
+            # payload is the blob; holding it forever dropped the turn's reasoning.
+            [ThinkingBlock(thinking="", encrypted_content="blob"), TextBlock(text="text")],
         ),
         (
             "tool_args_split_across_deltas",
@@ -519,9 +521,64 @@ def test_signature_origin_rides_the_reasoning_lane() -> None:
     assert blocks == [ThinkingBlock(thinking="hmm", signature="sig", signature_origin="gemini")]
 
 
-def test_unknown_signature_origin_is_dropped() -> None:
+def test_signature_origin_carries_any_issuer() -> None:
+    """The origin names a provider type, not a closed enum (ADR-0072)."""
     blocks = assemble(
-        [{"reasoning_content": "hmm", "reasoning_signature": "sig", "signature_origin": "nope"}]
+        [
+            {
+                "reasoning_content": "hmm",
+                "reasoning_signature": "sig",
+                "signature_origin": "kimi-code",
+            }
+        ]
+    )
+    assert blocks == [ThinkingBlock(thinking="hmm", signature="sig", signature_origin="kimi-code")]
+
+
+def test_tool_thought_signature_origin_rides_the_tool_lane() -> None:
+    blocks = assemble(
+        [
+            {
+                "tool_calls": [
+                    {
+                        "index": 0,
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "exec", "arguments": "{}"},
+                        "thought_signature": "TS",
+                        "thought_signature_origin": "gemini",
+                    }
+                ]
+            }
+        ]
+    )
+    assert blocks == [
+        ToolUseBlock(
+            id="call_1",
+            name="exec",
+            input={},
+            extra={"thought_signature": "TS"},
+            thought_signature_origin="gemini",
+        )
+    ]
+
+
+def test_redacted_lane_keeps_its_origin() -> None:
+    blocks = assemble(
+        [
+            {
+                "encrypted_content": "OPAQUE",
+                "reasoning_is_redacted": True,
+                "signature_origin": "anthropic",
+            }
+        ]
+    )
+    assert blocks == [RedactedThinkingBlock(data="OPAQUE", signature_origin="anthropic")]
+
+
+def test_empty_signature_origin_is_dropped() -> None:
+    blocks = assemble(
+        [{"reasoning_content": "hmm", "reasoning_signature": "sig", "signature_origin": ""}]
     )
     assert blocks == [ThinkingBlock(thinking="hmm", signature="sig", signature_origin=None)]
 

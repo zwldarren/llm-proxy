@@ -6,7 +6,16 @@ from dataclasses import dataclass, field
 from typing import Any, ClassVar, TypeVar
 
 from llm_proxy.core.exceptions import AdapterNotFoundError, ValidationError
+from llm_proxy.core.reasoning_admission import (
+    AdmissionProfile,
+    TargetAdmission,
+    WireDialect,
+    admission_for,
+    profile_for,
+    wire_for_protocol,
+)
 from llm_proxy.core.registry_base import ThreadSafeRegistry
+from llm_proxy.core.thinking import is_thinking_explicitly_disabled
 from llm_proxy.models import (
     InternalDecisionRequest,
     InternalDecisionResponse,
@@ -53,6 +62,11 @@ class BaseAdapter(ABC):
     #: Chat Completions wire (read into ``BuildContext.reasoning_object``).
     REASONING_OBJECT: ClassVar[bool] = False
 
+    #: The wire dialect whose reasoning admission rules govern a *rebuilt* body.
+    #: Adapters whose wire depends on the model or the client protocol override
+    #: :meth:`resolve_reasoning_wire` instead.
+    REASONING_WIRE: ClassVar[WireDialect | None] = WireDialect.OPENAI_CHAT
+
     def __init__(self, **kwargs: Any) -> None:
         super().__init__()
 
@@ -80,6 +94,85 @@ class BaseAdapter(ABC):
             return self._provider_name
         msg = "provider_name must be implemented by subclass or via provider_name kwarg"
         raise NotImplementedError(msg)
+
+    @property
+    def credential_issuer(self) -> str:
+        """The provider type that mints and accepts this adapter's credentials.
+
+        Read from the ``@register_adapter`` name, never from the configured
+        display label: two keys against the same vendor replay each other's
+        signatures, two different vendors never do.
+        """
+        return getattr(self, "_adapter_type", "") or type(self)._provider_name or ""
+
+    def target_admission(
+        self,
+        wire: WireDialect,
+        request: InternalRequest | None = None,
+        *,
+        ensure_tool_turn_text: bool = True,
+    ) -> TargetAdmission:
+        """The reasoning rules this attempt imposes, resolved once for every tier.
+
+        ``request`` states whether a tool turn may gain the thinking block its
+        target requires. ``ensure_tool_turn_text=False`` is for a caller that is
+        not a live chat turn (a token count, a compaction snapshot), where
+        synthesizing a block would change the body being described.
+        """
+        return admission_for(
+            wire,
+            self.credential_issuer,
+            profile=self.reasoning_profile(wire),
+            ensure_tool_turn_text=ensure_tool_turn_text
+            and (request is None or not is_thinking_explicitly_disabled(request)),
+        )
+
+    def _target_endpoint(self) -> str:
+        """Return the target upstream endpoint type for chat requests.
+
+        Adapters talking to the OpenAI Responses API override this with
+        'responses'; the default 'chat_completions' fits every Chat Completions
+        provider (openai-compatible, openrouter, deepseek, ...).
+        """
+        return "chat_completions"
+
+    @property
+    def is_native_responses_upstream(self) -> bool:
+        """Whether this adapter talks to the upstream's native Responses API.
+
+        Derived from ``_target_endpoint`` so the endpoint stays the single source
+        of truth. Stages that must branch on native-Responses semantics (e.g.
+        whether a hosted ``tool_search`` runs upstream or is bridged) read this
+        predicate instead of probing ``_target_endpoint``.
+        """
+        return self._target_endpoint() == "responses"
+
+    def accepts_upstream_response_id(self, request: InternalRequest) -> bool:
+        """Whether the upstream can resolve a response id it minted.
+
+        Defaults to :attr:`is_native_responses_upstream`; adapters that serve a
+        stateful Responses endpoint while rebuilding a different body (xAI) or that
+        choose per model (the opencode gateway) override it.
+        """
+        return self.is_native_responses_upstream
+
+    def reasoning_profile(self, wire: WireDialect) -> AdmissionProfile:
+        """The admission rules this adapter applies on ``wire``.
+
+        Defaults to the table entry for its provider type; an adapter whose
+        endpoint is stricter or more tolerant than its vendor's default (or an
+        operator override) narrows it here.
+        """
+        return profile_for(self.credential_issuer, wire)
+
+    def resolve_reasoning_wire(self, request: InternalRequest) -> WireDialect | None:
+        """The wire dialect this attempt will speak, for reasoning admission.
+
+        Defaults to the adapter's declared :attr:`REASONING_WIRE`. Adapters that
+        pick a dialect per model (the opencode gateway) or per client protocol
+        (native passthrough) resolve it here, after the wire is settled.
+        """
+        return self.REASONING_WIRE
 
     @abstractmethod
     async def chat_completion(
@@ -162,12 +255,30 @@ class BaseAdapter(ABC):
         return
 
     def native_streaming_veto(self, request: InternalRequest) -> bool:
-        """Request-scoped veto for the native streaming tier. Default: none.
+        """Request-scoped veto for the native streaming tier.
 
-        Lets an adapter keep specific requests on the converted path, e.g. when
-        the transformer's accumulation feeds the reasoning cache.
+        A materialized conversation is rebuilt from the proxy's response store, so
+        the upstream receives a body this adapter builds. When that body is not in
+        the client's protocol (a chat body for a Responses client, say), the
+        upstream answers in the built protocol and the native stream is wrong;
+        keep both sides on the converted path. Overrides add their own reasons and
+        must call ``super()``.
         """
-        return False
+        if not request.previous_response_materialized:
+            return False
+        return not self.rebuilds_client_protocol(request)
+
+    def rebuilds_client_protocol(self, request: InternalRequest) -> bool:
+        """Whether this adapter's rebuilt body is written in the client's protocol.
+
+        Decides whether a materialized history may keep a protocol-native stream:
+        a rebuilt body in the same protocol (Anthropic Messages for an Anthropic
+        client, Responses for a Responses-native upstream) still answers natively,
+        a rebuilt body in another one (Chat Completions for a Responses client)
+        does not.
+        """
+        wire = self.resolve_reasoning_wire(request)
+        return wire is not None and wire is wire_for_protocol(request.protocol_name)
 
     async def stream_chat_completion_native(
         self,

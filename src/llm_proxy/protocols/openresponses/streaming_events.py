@@ -8,6 +8,7 @@ from typing import Any
 import orjson
 
 from llm_proxy.core.reasoning_cache import try_cache_reasoning_from_responses_output
+from llm_proxy.core.reasoning_credentials import tag_credential
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.protocols.openresponses.usage_payload import build_usage_payload
 
@@ -34,21 +35,41 @@ def _create_summary_text_part(text: str) -> dict[str, Any]:
     }
 
 
-def _reasoning_encrypted_content(state: Any, item_index: int) -> str | None:
-    """Encrypted content for a reasoning item: captured payload, else signature fallback.
+def _create_reasoning_text_part(text: str) -> dict[str, Any]:
+    """Create a reasoning_text content part (the carrier DeepSeek reads)."""
+    return {
+        "type": "reasoning_text",
+        "text": text,
+    }
+
+
+def _reasoning_credential(state: Any, item_index: int) -> tuple[str | None, str | None]:
+    """``(payload, issuer)`` for a reasoning item: captured blob, else signature.
 
     Per-item attribution wins. A blob captured after its item opened is attributed on
     first use, oldest first, so interleaved multi-item streams keep each blob on the
     item that produced it. Otherwise an Anthropic thinking signature is bridged into
-    ``encrypted_content``, the only Responses field that round-trips it."""
+    ``encrypted_content``, the only Responses field that round-trips it. The issuer
+    rides along so the emitted value can carry its provenance tag."""
     encrypted = state.reasoning_encrypted_contents.get(item_index)
     if encrypted:
-        return encrypted
+        return encrypted, state.reasoning_encrypted_origins.get(item_index)
     if state.pending_reasoning_encrypted:
-        encrypted = state.pending_reasoning_encrypted.pop(0)
+        encrypted, origin = state.pending_reasoning_encrypted.pop(0)
         state.reasoning_encrypted_contents[item_index] = encrypted
-        return encrypted
-    return state.reasoning_signatures.get(item_index)
+        if origin:
+            state.reasoning_encrypted_origins[item_index] = origin
+        return encrypted, origin
+    signature = state.reasoning_signatures.get(item_index)
+    if signature:
+        return signature, state.reasoning_signature_origins.get(item_index)
+    return None, None
+
+
+def _reasoning_encrypted_content(state: Any, item_index: int) -> str | None:
+    """Encrypted content for a reasoning item: captured payload, else signature fallback."""
+    payload, _origin = _reasoning_credential(state, item_index)
+    return payload
 
 
 def _build_openresponses_response(
@@ -310,7 +331,13 @@ class StreamingEventFactory:
             if name:
                 self._set_call_name(item, name)
             if thought_signature:
-                item["thought_signature"] = thought_signature
+                origin_index = (
+                    item_index if item_index is not None else self.state.current_item_index
+                )
+                item["thought_signature"] = tag_credential(
+                    self.state.tool_call_thought_signature_origins.get(origin_index),
+                    thought_signature,
+                )
         elif item_type == "message":
             item["status"] = "in_progress"
             item["role"] = "assistant"
@@ -323,9 +350,12 @@ class StreamingEventFactory:
             if self.state.pending_reasoning_encrypted:
                 # The blob arrived with (or just before) this item's first
                 # reasoning delta: attribute the oldest unattributed blob.
-                self.state.reasoning_encrypted_contents[self.state.current_item_index] = (
-                    self.state.pending_reasoning_encrypted.pop(0)
-                )
+                blob, blob_origin = self.state.pending_reasoning_encrypted.pop(0)
+                self.state.reasoning_encrypted_contents[self.state.current_item_index] = blob
+                if blob_origin:
+                    self.state.reasoning_encrypted_origins[self.state.current_item_index] = (
+                        blob_origin
+                    )
         elif item_type == "web_search_call":
             item["status"] = "completed"
             if action:
@@ -701,13 +731,15 @@ class StreamingEventFactory:
                         }
                     )
         elif item_type == "reasoning":
-            item["content"] = []
+            # Plaintext rides both carriers: ``summary`` (OpenAI) and
+            # ``content``/``reasoning_text`` (DeepSeek reads only that shape).
+            item["content"] = [_create_reasoning_text_part(text)] if text else []
             item["summary"] = []
             if text:
                 item["summary"].append(_create_summary_text_part(text))
-            encrypted = _reasoning_encrypted_content(self.state, item_index)
+            encrypted, encrypted_origin = _reasoning_credential(self.state, item_index)
             if encrypted:
-                item["encrypted_content"] = encrypted
+                item["encrypted_content"] = tag_credential(encrypted_origin, encrypted)
         elif item_type in ("custom_tool_call", "function_call", "tool_search_call"):
             self._set_tool_call_args(item, item_index)
             if item_index in self.state.tool_call_ids:
@@ -716,7 +748,10 @@ class StreamingEventFactory:
                 name = self.state.tool_call_names[item_index]
                 self._set_call_name(item, name)
             if item_index in self.state.tool_call_thought_signatures:
-                item["thought_signature"] = self.state.tool_call_thought_signatures[item_index]
+                item["thought_signature"] = tag_credential(
+                    self.state.tool_call_thought_signature_origins.get(item_index),
+                    self.state.tool_call_thought_signatures[item_index],
+                )
         elif item_type == "web_search_call":
             pending = self.state.pending_items.get(item_index, {})
             action = pending.get("action")
@@ -894,9 +929,10 @@ class StreamingEventFactory:
                 self._set_call_name(call_item, self.state.tool_call_names.get(item_index, ""))
                 self._set_tool_call_args(call_item, item_index)
                 if item_index in self.state.tool_call_thought_signatures:
-                    call_item["thought_signature"] = self.state.tool_call_thought_signatures[
-                        item_index
-                    ]
+                    call_item["thought_signature"] = tag_credential(
+                        self.state.tool_call_thought_signature_origins.get(item_index),
+                        self.state.tool_call_thought_signatures[item_index],
+                    )
                 output.append(call_item)
                 continue
 
@@ -922,6 +958,7 @@ class StreamingEventFactory:
                     "type": "reasoning",
                     "id": item_id,
                     "status": "completed",
+                    "content": [_create_reasoning_text_part(text)] if text else [],
                     "summary": [],
                 }
                 if text:
@@ -932,9 +969,13 @@ class StreamingEventFactory:
                 # text, emit it once rather than as duplicate summary parts.
                 if summary_text and summary_text != text:
                     reasoning_item["summary"].append(_create_summary_text_part(summary_text))
-                encrypted = _reasoning_encrypted_content(self.state, item_index)
+                if not reasoning_item["content"] and summary_text:
+                    reasoning_item["content"] = [_create_reasoning_text_part(summary_text)]
+                encrypted, encrypted_origin = _reasoning_credential(self.state, item_index)
                 if encrypted:
-                    reasoning_item["encrypted_content"] = encrypted
+                    reasoning_item["encrypted_content"] = tag_credential(
+                        encrypted_origin, encrypted
+                    )
                 output.append(reasoning_item)
                 continue
 

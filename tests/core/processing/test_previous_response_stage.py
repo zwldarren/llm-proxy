@@ -10,6 +10,7 @@ from llm_proxy.core.processing.stages.previous_response import (
     PreviousResponseResolutionStage,
 )
 from llm_proxy.core.request_facts import facts_for
+from llm_proxy.providers.deepseek.adapter import DeepSeekAdapter
 
 
 class FakeResponseStore:
@@ -289,19 +290,19 @@ def _materialization_harness(adapter):
 
 
 @pytest.mark.asyncio
-async def test_stage_disables_native_streaming_for_chat_upstream():
-    """Materialization with a non-native-Responses upstream (e.g. DeepSeek)
-    disables native handling on BOTH sides: the rebuilt body is Chat
-    Completions-shaped, so a native Responses stream cannot consume it — the
-    whole request must fall back to translation."""
-    chat_adapter = MagicMock()
-    chat_adapter.is_native_responses_upstream = False
+async def test_stage_materializes_without_touching_the_stream_tier():
+    """Materialization sets one flag; the sides decide for themselves.
 
-    state, ctx, req = _materialization_harness(chat_adapter)
+    The request side is vetoed by ``allows_native_request``; the stream side is
+    vetoed by the adapter (``native_streaming_veto``) when its rebuilt body is not
+    in the client's protocol. The stage sets both from one fact."""
+
+    adapter = DeepSeekAdapter(api_key="sk-test")
+    state, ctx, req = _materialization_harness(adapter)
     await PreviousResponseResolutionStage().process(state, ctx)
 
     assert req.previous_response_materialized is True
-    assert req.native_request_disabled is True
+    assert adapter.native_streaming_veto(req) is True
 
 
 @pytest.mark.asyncio
@@ -932,6 +933,62 @@ async def test_repair_encrypted_reasoning_restores_from_cache():
     assert isinstance(assistant_msg.content[0], ThinkingBlock)
     assert assistant_msg.content[0].thinking == "Let me analyze the code."
     assert assistant_msg.content[0].encrypted_content == "encrypted_blob"
+
+
+@pytest.mark.asyncio
+async def test_cache_population_reads_summary_and_pairs_every_call():
+    """A stored turn caches reasoning for *all* its calls, from either carrier.
+
+    The proxy's own stored items carry the summary form, and one assistant turn
+    may hold several calls; reading only ``content`` and only the first call left
+    the rest with no reasoning at all.
+    """
+    from llm_proxy.core import reasoning_cache
+    from llm_proxy.core.request_facts import RequestIdentity
+    from llm_proxy.models import ConversationContext, InternalRequest, Message, TextBlock
+
+    reasoning_cache.clear()
+    prev_response = {
+        "id": "resp_multi",
+        "output": [
+            {
+                "type": "reasoning",
+                "id": "rsn_1",
+                "summary": [{"type": "summary_text", "text": "I should look at both files."}],
+            },
+            {"type": "function_call", "call_id": "call_a", "name": "read", "arguments": "{}"},
+            {"type": "function_call", "call_id": "call_b", "name": "read", "arguments": "{}"},
+        ],
+    }
+    req = InternalRequest(
+        model="deepseek",
+        conversation=ConversationContext(system_messages=[], messages=[]),
+        extra={"previous_response_id": "resp_multi"},
+    )
+    req.conversation.messages.append(Message(role="user", content=[TextBlock(text="next")]))
+
+    fake_state_req = MagicMock()
+    fake_state_req.state = MagicMock()
+    facts_for(fake_state_req).identity = RequestIdentity(api_key_name="test-key")
+    state = PipelineState(
+        raw_data={},
+        unified_request=req,
+        req=fake_state_req,
+        strategy=None,
+        trace_id="t",
+        event_context=MagicMock(),
+    )
+    ctx = RequestContext(
+        orchestrator=MagicMock(),
+        services=MagicMock(),
+        response_store=FakeResponseStore(payload=prev_response),
+    )
+    try:
+        await PreviousResponseResolutionStage().process(state, ctx)
+        assert reasoning_cache.get("call_a") == "I should look at both files."
+        assert reasoning_cache.get("call_b") == "I should look at both files."
+    finally:
+        reasoning_cache.clear()
 
 
 @pytest.mark.asyncio

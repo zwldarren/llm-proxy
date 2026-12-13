@@ -251,6 +251,7 @@ class TestThinkingSignatureBridge:
             {
                 "type": "reasoning",
                 "summary": [{"type": "summary_text", "text": "deep thought"}],
+                "content": [{"type": "reasoning_text", "text": "deep thought"}],
                 "encrypted_content": "SIG999",
             }
         ]

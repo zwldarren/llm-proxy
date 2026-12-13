@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from llm_proxy.api.dependencies import require_api_key_auth
 from llm_proxy.api.middleware.exceptions import register_exception_handlers
+from llm_proxy.core.reasoning_admission import admission_for
 from llm_proxy.protocols.openresponses.store import ResponseStore
 from llm_proxy.services import runtime_services
 
@@ -861,6 +862,12 @@ class TestCompactPassthrough:
 
         class FakeAdapter:
             is_native_responses_upstream = True
+            credential_issuer = "openai"
+
+            def target_admission(self, wire, request=None, *, ensure_tool_turn_text=True):
+                return admission_for(
+                    wire, self.credential_issuer, ensure_tool_turn_text=ensure_tool_turn_text
+                )
 
             async def __aenter__(self):
                 return self
@@ -893,6 +900,12 @@ class TestCompactPassthrough:
 
         class FakeAdapter:
             is_native_responses_upstream = True
+            credential_issuer = "openai"
+
+            def target_admission(self, wire, request=None, *, ensure_tool_turn_text=True):
+                return admission_for(
+                    wire, self.credential_issuer, ensure_tool_turn_text=ensure_tool_turn_text
+                )
 
             async def __aenter__(self):
                 return self

@@ -21,6 +21,10 @@ import orjson
 from orjson import JSONDecodeError
 
 from llm_proxy.core.adapter import BaseAdapter
+from llm_proxy.core.reasoning_admission import (
+    sanitize_wire_body,
+    wire_for_protocol,
+)
 from llm_proxy.core.reasoning_cache import try_cache_reasoning_from_responses_output
 from llm_proxy.models import ConversionTier, InternalRequest
 from llm_proxy.observability.event_context import EventContext
@@ -131,8 +135,10 @@ def prepare_native_body(
     """Prepare the native passthrough body from the stashed raw protocol body.
 
     Drops top-level ``None`` values, substitutes the routed model, sets
-    ``stream``, then applies ``adapter.native_body_hook``. Raises
-    ``ValueError`` when the stash is missing (the caller bypassed the plan).
+    ``stream``, applies ``adapter.native_body_hook``, then admits the reasoning
+    credentials the target dialect accepts
+    (:mod:`llm_proxy.core.reasoning_admission`). Raises ``ValueError`` when the
+    stash is missing (the caller bypassed the plan).
     """
     raw = request._raw_protocol_data
     if raw is None:
@@ -150,7 +156,14 @@ def prepare_native_body(
     body["model"] = request.model
     if stream is not None:
         body["stream"] = stream
-    return adapter.native_body_hook(body)
+    body = adapter.native_body_hook(body)
+    # The client body is written in this protocol's dialect, which is also the
+    # target's: a credential minted elsewhere must not reach the upstream
+    # verbatim (a signature Anthropic never issued, a foreign encrypted blob).
+    wire = wire_for_protocol(request.protocol_name)
+    if wire is None:
+        return body
+    return sanitize_wire_body(body, wire=wire, admission=adapter.target_admission(wire, request))
 
 
 def prepare_wire_reuse_body(request: InternalRequest, context: BuildContext) -> dict[str, Any]:

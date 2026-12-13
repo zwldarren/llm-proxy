@@ -74,10 +74,24 @@ description: 跨协议工具调用、思考/推理参数映射，以及通过 Se
 - 改写更早的一轮仍然算改动前缀。回退或重写历史后，模型会丢失先前的推理，token 用量随之增加。
 
 ::: warning 混合提供商的推理负载
-`encrypted_content` 一字段多用：代理为回传而桥接 Anthropic 思考签名时，装的是签名；
-其他情况下则是 OpenAI 自身的加密推理数据。代理直接从 OpenAI 上游解析出来的加密数据
-不会被当作签名回放给 Anthropic，但已经送到客户端再传回的数据没有来源标记，回放给
-Anthropic 时可能被拒绝。尽量让特定提供商的推理留在同一个提供商内部。
+推理凭据（Anthropic 的 `signature`、Responses 的 `encrypted_content`、Gemini 的
+`thoughtSignature`、被隐去块的负载）只能回放给签发它的提供商，而且各端点的规则并不相同：
+真正的 Anthropic 会拒绝不是自己签发的 thinking 块；DeepSeek 与 Kimi 的 Anthropic 兼容
+端点相反，会拒绝“缺少”thinking 块的工具轮，但不校验签名值；DeepSeek 的 `/responses`
+只读取明文推理内容。
+
+代理会记录解析到的每个凭据的签发方，并为桥接到其他提供商载体上的凭据打标记，因此会话在
+提供商之间切换时仍能工作：
+
+- 不是目标提供商签发的凭据会被丢弃，绝不回放。真正的 Anthropic 会因此丢掉该轮的 thinking
+  块（API 接受这种省略并继续），DeepSeek 与 Kimi 则保留该块和其中的文本、去掉过期签名。
+- 能在回退后存活的是明文推理。DeepSeek 与 Kimi 要求回放的每一轮工具调用都带 thinking
+  块，代理会用为该次调用缓存的推理把它补回；没有缓存时写入一条说明该轮发生过的中性占位文本。
+- Responses 线上，代理把明文同时写入 `summary` 和 `content`（`reasoning_text` 部分）：
+  OpenAI 读前者，DeepSeek 只读后者。
+
+尽量让特定提供商的推理留在同一个提供商内部：换到其他提供商的那一轮无法把自己的校验负载
+交给新提供商，模型能拿回的只有推理文本。
 :::
 
 ## 网络搜索 {#web-search}

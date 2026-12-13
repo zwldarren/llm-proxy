@@ -51,7 +51,9 @@ class TypeSafeProviderSerializer(ProviderSerializer):
     ) -> InternalResponse:
         raise NotImplementedError(_UNSUPPORTED)
 
-    def get_chunk_converter(self, model: str = "", request_id: str = "") -> StreamingTransformer:
+    def get_chunk_converter(
+        self, model: str = "", request_id: str = "", issuer: str = ""
+    ) -> StreamingTransformer:
         raise NotImplementedError(_UNSUPPORTED)
 
 

@@ -20,7 +20,7 @@ class OllamaProviderSerializer(
 ):
     _DEFAULT_PROVIDER_NAME = "ollama"
 
-    def get_chunk_converter(self, model: str = "", request_id: str = ""):
+    def get_chunk_converter(self, model: str = "", request_id: str = "", issuer: str = ""):
         """Return a converter from Ollama JSON-line chunks to OpenAI ``chat.completion.chunk``."""
         from llm_proxy.serialization.ollama import OllamaChunkConverter
 

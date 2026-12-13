@@ -9,6 +9,7 @@ from typing import Any
 
 import orjson
 
+from llm_proxy.core.reasoning_credentials import untag_block_credential
 from llm_proxy.core.thinking import normalize_thinking
 from llm_proxy.models import (
     AudioBlock,
@@ -259,16 +260,16 @@ class OpenAIParsingMixin:
                                 )
                             except orjson.JSONDecodeError:
                                 args = {}
-                            content_blocks.append(
-                                ToolUseBlock(
-                                    id=tc.get("id", ""),
-                                    name=func.get("name", ""),
-                                    input=args,
-                                    extra={"thought_signature": tc.get("thought_signature")}
-                                    if tc.get("thought_signature")
-                                    else {},
-                                )
+                            tool_block = ToolUseBlock(
+                                id=tc.get("id", ""),
+                                name=func.get("name", ""),
+                                input=args,
+                                extra={"thought_signature": tc.get("thought_signature")}
+                                if tc.get("thought_signature")
+                                else {},
                             )
+                            untag_block_credential(tool_block)
+                            content_blocks.append(tool_block)
                         elif tc_type == "custom":
                             custom = tc.get("custom") or {}
                             content_blocks.append(

@@ -10,6 +10,7 @@ These tests verify that reasoning/thinking content can be correctly:
 
 import pytest
 
+from llm_proxy.core.reasoning_credentials import split_credential
 from llm_proxy.core.thinking import PROVIDER_REASONING_FORMAT, extract_reasoning_from_message
 from llm_proxy.models import (
     ConversationContext,
@@ -112,10 +113,16 @@ class TestOpenAIProtocolRoundTrip(ReasoningRoundtripTestMixin):
         assert messages[0]["reasoning_signature"] == "sig123"
 
     def test_thinking_block_redacted_to_openai_message(self):
+        """A redacted payload is another vendor's ciphertext, not reasoning text.
+
+        The chat wire has no field that verifies it, so the block contributes
+        nothing to the message (its text is only the "[redacted]" display marker).
+        """
         conv = self._make_conv_with_thinking("hidden", is_redacted=True)
         messages = format_conversation(conv)
-        assert messages[0]["reasoning_content"] == "hidden"
-        assert messages[0]["reasoning_is_redacted"] is True
+        assert "reasoning_content" not in messages[0]
+        assert "encrypted_content" not in messages[0]
+        assert "reasoning_is_redacted" not in messages[0]
 
     def test_openai_message_parsing_roundtrip(self):
         parser = OpenAIParsingMixin()
@@ -279,20 +286,21 @@ class TestAnthropicProtocolRoundTrip(ReasoningRoundtripTestMixin):
         assert thinking_output[0]["thinking"] == ""
         assert thinking_output[0]["signature"] == "sig-only"
 
-    def test_anthropic_drops_gemini_origin_signature(self):
-        """A signature known to come from Gemini must not be presented as an
-        Anthropic thinking signature (Anthropic would reject the mismatch)."""
+    def test_anthropic_tags_gemini_origin_signature(self):
+        """A foreign signature keeps the block's text but travels tagged, so the
+        next request knows the issuer and withholds it from Anthropic."""
         blocks = [
             ThinkingBlock(thinking="gemini thought", signature="GEM", signature_origin="gemini")
         ]
         formatted = self.mixin.format_content_blocks(blocks)
         thinking_output = [b for b in formatted if b.get("type") == "thinking"]
         assert len(thinking_output) == 1
-        assert "signature" not in thinking_output[0]
+        issuer, payload = split_credential(thinking_output[0]["signature"])
+        assert (issuer, payload) == ("gemini", "GEM")
 
-    def test_anthropic_drops_openai_origin_encrypted_content(self):
-        """A genuine OpenAI encrypted-reasoning blob must not be replayed to
-        Anthropic as a thinking signature (Anthropic would reject it)."""
+    def test_anthropic_tags_openai_origin_encrypted_content(self):
+        """A genuine OpenAI encrypted-reasoning blob is not an Anthropic
+        signature: it travels tagged so an Anthropic target drops the block."""
         blocks = [
             ThinkingBlock(
                 thinking="openai thought",
@@ -303,7 +311,8 @@ class TestAnthropicProtocolRoundTrip(ReasoningRoundtripTestMixin):
         formatted = self.mixin.format_content_blocks(blocks)
         thinking_output = [b for b in formatted if b.get("type") == "thinking"]
         assert len(thinking_output) == 1
-        assert "signature" not in thinking_output[0]
+        issuer, payload = split_credential(thinking_output[0]["signature"])
+        assert (issuer, payload) == ("openai", "OPENAI_BLOB")
 
     def test_anthropic_replays_unmarked_bridged_signature(self):
         """An unmarked ``encrypted_content`` is the proxy's bridged Anthropic

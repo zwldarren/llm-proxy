@@ -255,6 +255,41 @@ _Avoid_: replay (that's the opposite direction), serialize input
 The shared module at `llm_proxy.serialization.responses_toolkit` holding Responses-shaped helpers (tool-name namespaces, reasoning extraction, item conversion) used by the OpenResponses protocol module and by provider-family serializers.
 _Avoid_: shared utils, openresponses helpers
 
+### Reasoning credentials
+
+**Credential issuer**:
+The provider type that minted an opaque reasoning credential (a thinking
+`signature`, a Responses `encrypted_content` blob, a redacted payload, a
+`thoughtSignature`). Carried as `signature_origin` on `ThinkingBlock` and
+`RedactedThinkingBlock`, and as `thought_signature_origin` on `ToolUseBlock`
+(the value itself stays in `extra`). Stamped by the adapter that parsed the
+response, because a shared family serializer cannot know who it parsed for.
+`None` means "arrived from a client with no provenance" and is read as native to
+the wire it rides. See ADR-0072.
+_Avoid_: signature owner (the origin also covers blobs and redacted data), source
+
+**Credential tag**:
+`llmp1.<issuer>.<base64url payload>`, written by the proxy when it bridges a
+credential into a carrier the issuer did not mint (an Anthropic signature in a
+Responses `encrypted_content`, for instance) and unwrapped at every parse seam.
+It is the only reason an untagged value can be read as native: everything the
+proxy manufactured is tagged. Not a registry — the tag rides the field, so it
+survives a client round-trip, other workers and restarts. See ADR-0072.
+_Avoid_: blob registry, signature map
+
+**Reasoning admission**:
+One table in `llm_proxy.core.reasoning_admission` stating, per upstream wire
+dialect, what a thinking block, a redacted payload, a `thoughtSignature` and a
+`reasoning_details` array may do at that target; applied as
+`sanitize_conversation` on the rebuilt tier and `sanitize_wire_body` on the
+verbatim tiers. Keyed on the provider type because the same Anthropic-shaped wire
+has opposite rules at real Anthropic (reject a foreign signature) and at
+DeepSeek/Kimi (require the block, ignore the value). Unlisted providers default
+to strip-the-credential-keep-the-text; provider metadata `reasoning_admission:
+strict|tolerant` overrides it. See ADR-0072.
+_Avoid_: signature validation (nothing is validated; provenance is matched),
+thinking sanitizer, per-provider cleanups
+
 ### Conversion tiers
 
 **Conversion plan**:

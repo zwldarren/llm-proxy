@@ -62,7 +62,7 @@ class ChutesProviderSerializer(ProviderSerializer):
             response, model=model, **kwargs
         )
 
-    def get_chunk_converter(self, model: str = "", request_id: str = ""):
+    def get_chunk_converter(self, model: str = "", request_id: str = "", issuer: str = ""):
         """Chutes chunks are already canonical."""
         from llm_proxy.serialization.providers.base import IdentityChunkConverter
 

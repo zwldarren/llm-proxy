@@ -4,6 +4,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from llm_proxy.core.reasoning_credentials import untag_block_credential, untag_block_credentials
 from llm_proxy.core.utils import (
     create_image_source_from_url,
     image_media_type_from_name,
@@ -175,14 +176,20 @@ def parse_reasoning_content(msg: dict) -> ThinkingBlock | RedactedThinkingBlock 
         # The opaque payload rides ``encrypted_content``; ``reasoning_content`` is
         # only the "[redacted]" display placeholder, so prefer the real payload.
         data = encrypted or reasoning_text
-        return RedactedThinkingBlock(data=data) if data else None
+        if not data:
+            return None
+        redacted_block: RedactedThinkingBlock = RedactedThinkingBlock(data=data)
+        untag_block_credential(redacted_block)
+        return redacted_block
     if not reasoning_text and not signature and not encrypted:
         return None
-    return ThinkingBlock(
+    thinking_block = ThinkingBlock(
         thinking=reasoning_text,
         signature=signature,
         encrypted_content=encrypted,
     )
+    untag_block_credential(thinking_block)
+    return thinking_block
 
 
 def parse_reasoning_segments(
@@ -224,6 +231,7 @@ def parse_reasoning_segments(
                     )
                 )
         if parsed:
+            untag_block_credentials([block for block, _ in parsed])
             return parsed
     single = parse_reasoning_content(msg)
     return [(single, 0)] if single is not None else []

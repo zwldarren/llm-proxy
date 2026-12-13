@@ -17,8 +17,10 @@ from llm_proxy.core.utils import quiet_aclose
 from llm_proxy.models import (
     InternalRequest,
     Message,
+    RedactedThinkingBlock,
     ServerToolUseBlock,
     TextBlock,
+    ThinkingBlock,
     ToolResultBlock,
     ToolUseBlock,
 )
@@ -187,15 +189,27 @@ class WebSearchStreamProcessor:
         # no tool results here, which strict providers (e.g. DeepSeek) reject.
         assistant_content: list[Any] = []
         for block in accumulated_output:
-            if isinstance(block, TextBlock):
-                assistant_content.append(TextBlock(text=block.text))
+            if isinstance(block, (TextBlock, ThinkingBlock, RedactedThinkingBlock)):
+                # The reasoning that produced the search belongs in the
+                # continuation turn: Anthropic requires the block back, DeepSeek
+                # and Kimi answer 400 without one. The admission seam drops it for
+                # a target that cannot take it (``reasoning_admission``).
+                assistant_content.append(block)
             elif (
                 isinstance(block, (ServerToolUseBlock, ToolUseBlock))
                 and _normalize_tool_name(block.name) == "websearch"
             ):
                 if isinstance(block, ServerToolUseBlock):
+                    # Keep ``extra`` (a Gemini ``thought_signature`` and the
+                    # upstream's action) so the signed call replays intact.
                     assistant_content.append(
-                        ToolUseBlock(id=block.id, name=block.name, input=block.input)
+                        ToolUseBlock(
+                            id=block.id,
+                            name=block.name,
+                            input=block.input,
+                            extra=dict(block.extra),
+                            thought_signature_origin=block.thought_signature_origin,
+                        )
                     )
                 else:
                     assistant_content.append(block)

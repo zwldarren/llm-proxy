@@ -31,8 +31,8 @@ class GeminiProviderSerializer(
     def _sanitize_gemini_schema(cls, schema: dict[str, Any] | None) -> dict[str, Any]:
         return sanitize_gemini_schema(schema)
 
-    def get_chunk_converter(self, model: str = "", request_id: str = ""):
+    def get_chunk_converter(self, model: str = "", request_id: str = "", issuer: str = ""):
         """Return a converter from Gemini native chunks to OpenAI ``chat.completion.chunk``."""
         from llm_proxy.serialization.gemini.streaming_converter import GeminiStreamingTransformer
 
-        return GeminiStreamingTransformer(model=model, request_id=request_id)
+        return GeminiStreamingTransformer(model=model, request_id=request_id, issuer=issuer)

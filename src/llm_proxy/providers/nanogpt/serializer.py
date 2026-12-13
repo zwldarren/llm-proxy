@@ -68,7 +68,9 @@ class NanoGPTProviderSerializer(ProviderSerializer):
 
         return result
 
-    def get_chunk_converter(self, model: str = "", request_id: str = "") -> IdentityChunkConverter:
+    def get_chunk_converter(
+        self, model: str = "", request_id: str = "", issuer: str = ""
+    ) -> IdentityChunkConverter:
         """NanoGPT chunks are already canonical."""
         return IdentityChunkConverter()
 

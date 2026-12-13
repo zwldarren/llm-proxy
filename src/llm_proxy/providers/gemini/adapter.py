@@ -13,6 +13,8 @@ import orjson
 from llm_proxy.core.adapter import AdapterConfig, register_adapter
 from llm_proxy.core.errors import get_error_type_for_status
 from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.core.reasoning_admission import WireDialect
+from llm_proxy.core.reasoning_credentials import GEMINI_ISSUER
 from llm_proxy.core.request_type import RequestType
 from llm_proxy.core.utils import as_http_url, parse_data_uri
 from llm_proxy.http.client import AsyncSession
@@ -247,6 +249,12 @@ class GeminiAdapter(
     SYSTEMONE_IMAGE_CHANNEL = "content_parts"
 
     _MAX_THOUGHT_SIGNATURE_CACHE = 1000
+
+    def resolve_reasoning_wire(self, request: Any):
+        """The family variant decides the signature rules (ADR-0010)."""
+        if self._is_interactions_variant():
+            return WireDialect.GEMINI_INTERACTIONS
+        return WireDialect.GEMINI_GENERATE_CONTENT
 
     # Class-level cache: thought_signatures from Gemini responses keyed by tool_call_id.
     # Shared across adapter instances because get_adapter() creates a new instance per
@@ -489,6 +497,7 @@ class GeminiAdapter(
                             signature := signature_cache.get(block.id)
                         ):
                             block.extra["thought_signature"] = signature
+                            block.thought_signature_origin = GEMINI_ISSUER
                         if not block.extra.get("gemini_tool_parts") and (
                             parts := tool_context.get(block.id)
                         ):
@@ -496,7 +505,7 @@ class GeminiAdapter(
                     elif isinstance(block, TextBlock) and not block.signature:
                         if text_signature := text_signatures.get(block.text):
                             block.signature = text_signature
-                            block.signature_origin = "gemini"
+                            block.signature_origin = GEMINI_ISSUER
 
     def _cache_thought_signatures(self, blocks: list[ToolUseBlock | CustomToolUseBlock]) -> None:
         """Cache thought_signatures from tool use blocks for follow-up requests.
@@ -528,7 +537,7 @@ class GeminiAdapter(
                 if (
                     isinstance(block, TextBlock)
                     and block.signature
-                    and block.signature_origin == "gemini"
+                    and block.signature_origin == GEMINI_ISSUER
                     and block.text
                     and len(block.text) <= self._MAX_TEXT_SIGNATURE_KEY_CHARS
                 ):
@@ -658,7 +667,9 @@ class GeminiAdapter(
         async def _stream_generator():
             new_client = await self._get_client()
             converter = self._serializer.get_chunk_converter(
-                model=request.model, request_id=request.request_id or ""
+                model=request.model,
+                request_id=request.request_id or "",
+                issuer=self.credential_issuer,
             )
 
             try:

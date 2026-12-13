@@ -406,6 +406,9 @@ class StreamingContentEmitter:
                 self.state.accumulated_tool_args[tc_index] = ""
                 if thought_sig:
                     self.state.tool_call_thought_signatures[tc_index] = thought_sig
+                    thought_origin = tc.get("thought_signature_origin")
+                    if isinstance(thought_origin, str) and thought_origin:
+                        self.state.tool_call_thought_signature_origins[tc_index] = thought_origin
 
                 if is_web_search and not self.state.intercept_web_search:
                     # Native provider-executed search: count for billing.

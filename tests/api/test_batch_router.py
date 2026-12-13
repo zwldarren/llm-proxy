@@ -20,6 +20,7 @@ from llm_proxy.api.routers.batches import owner_scope, router
 from llm_proxy.batch.service import BatchService
 from llm_proxy.batch.types import BatchResultItem, BatchSnapshot, BatchSubmission, BatchTarget
 from llm_proxy.core.exceptions import AuthenticationFailedError, ValidationError
+from llm_proxy.core.reasoning_admission import admission_for
 from llm_proxy.core.request_facts import RequestIdentity, set_request_identity
 from llm_proxy.database.connection import get_async_session
 
@@ -45,6 +46,12 @@ class _FakeAdapter:
     SUPPORTS_BATCH = True
     BATCH_FORWARDS_CHAT_BODY = True
     provider_name = "fake"
+    credential_issuer = "fake"
+
+    def target_admission(self, wire, request=None, *, ensure_tool_turn_text=True):
+        return admission_for(
+            wire, self.credential_issuer, ensure_tool_turn_text=ensure_tool_turn_text
+        )
 
     async def submit_batch(self, **kwargs: Any) -> BatchSubmission:
         return BatchSubmission(

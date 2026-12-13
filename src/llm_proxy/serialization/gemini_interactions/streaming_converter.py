@@ -16,6 +16,7 @@ import orjson
 from orjson import JSONDecodeError
 
 from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.core.reasoning_credentials import GEMINI_ISSUER
 from llm_proxy.models import CustomToolUseBlock, ToolUseBlock
 from llm_proxy.models.types import Usage
 from llm_proxy.serialization._shared_degradation import media_type_placeholder
@@ -52,8 +53,9 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         self,
         model: str = "",
         request_id: str | None = None,
+        issuer: str = "",
     ):
-        super().__init__(model=model, request_id=request_id)
+        super().__init__(model=model, request_id=request_id, issuer=issuer)
         self._created = time.time_ns() // 1_000_000_000
         self._chunk_index = 0
         self._interaction_id: str | None = None
@@ -485,6 +487,7 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             # back (the adapter cache only covers same-process continuations).
             if call.get("signature"):
                 tool_delta["thought_signature"] = call["signature"]
+                tool_delta["thought_signature_origin"] = GEMINI_ISSUER
         else:
             tool_delta["function"] = {"arguments": tail}
         return self._make_openai_chunk({"tool_calls": [tool_delta]})
@@ -511,6 +514,7 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         }
         if call.get("signature"):
             tool_call["thought_signature"] = call["signature"]
+            tool_call["thought_signature_origin"] = GEMINI_ISSUER
         return self._make_openai_chunk({"tool_calls": [tool_call]})
 
     def _terminal_finish_reason(self, status: str | None) -> str:
@@ -555,7 +559,7 @@ class InteractionsStreamingTransformer(StreamingTransformer):
                     # The signature is Gemini-issued: stamp the origin so the
                     # Gemini history builder replays it and the Anthropic
                     # builder withholds it (ADR-0031).
-                    "signature_origin": "gemini",
+                    "signature_origin": GEMINI_ISSUER,
                 }
             )
         self._segments.finish()
@@ -647,7 +651,7 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             self._segments.feed(
                 {
                     "reasoning_signature": self._reasoning_signature,
-                    "signature_origin": "gemini",
+                    "signature_origin": GEMINI_ISSUER,
                 }
             )
         self._segments.finish()

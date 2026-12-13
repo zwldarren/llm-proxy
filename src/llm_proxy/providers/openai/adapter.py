@@ -8,6 +8,7 @@ import orjson
 from llm_proxy.core.adapter import register_adapter
 from llm_proxy.core.conversion import plan_conversion
 from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.core.reasoning_admission import WireDialect
 from llm_proxy.core.reasoning_cache import try_cache_reasoning_from_responses_output
 from llm_proxy.core.request_type import RequestType
 from llm_proxy.models import (
@@ -80,6 +81,8 @@ class OpenAIAdapter(
     BaseHttpProvider,
 ):
     _DEFAULT_PROVIDER_NAME = "openai"
+
+    REASONING_WIRE = WireDialect.OPENAI_RESPONSES
 
     #: Branding for the admin provider catalog (GET /api/config/provider-types).
     DISPLAY_NAME_EN = "OpenAI"
@@ -274,7 +277,9 @@ class OpenAIAdapter(
             # Created per attempt so a retry starts from a fresh converter
             # (stateful converters must not leak state across retries).
             converter = _serializer.get_chunk_converter(
-                model=request.model, request_id=request.request_id or ""
+                model=request.model,
+                request_id=request.request_id or "",
+                issuer=self.credential_issuer,
             )
             client = await self._get_client()
             try:

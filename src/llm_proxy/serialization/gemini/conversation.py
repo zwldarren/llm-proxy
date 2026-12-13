@@ -5,6 +5,7 @@ from typing import Any
 import orjson
 
 from llm_proxy.core.exceptions import ValidationError
+from llm_proxy.core.reasoning_credentials import GEMINI_ISSUER
 from llm_proxy.core.utils import as_http_url, parse_data_uri
 from llm_proxy.models import (
     AudioBlock,
@@ -301,7 +302,7 @@ class GeminiConversationMixin:
                         produced = [{"text": block.text}]
                     # Replay Gemini-issued text signatures where they arrived;
                     # Gemini 3/4 put one on the last part of a response.
-                    if block.signature and block.signature_origin == "gemini" and produced:
+                    if block.signature and block.signature_origin == GEMINI_ISSUER and produced:
                         produced[-1]["thoughtSignature"] = block.signature
                     parts.extend(produced)
             elif isinstance(block, ImageBlock):
@@ -395,7 +396,7 @@ class GeminiConversationMixin:
                 thought_part: dict[str, Any] = {"thought": True, "text": block.thinking}
                 # The part field is ``thoughtSignature``, and only Gemini-issued
                 # signatures replay: an Anthropic one would fail validation.
-                if block.signature and block.signature_origin == "gemini":
+                if block.signature and block.signature_origin == GEMINI_ISSUER:
                     thought_part["thoughtSignature"] = block.signature
                 parts.append(thought_part)
             elif isinstance(block, ToolResultBlock):

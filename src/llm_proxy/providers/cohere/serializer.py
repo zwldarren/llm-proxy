@@ -275,7 +275,7 @@ class CohereProviderSerializer(
                 # "auto" is expressed by leaving the field out.
                 return None
 
-    def get_chunk_converter(self, model: str = "", request_id: str = ""):
+    def get_chunk_converter(self, model: str = "", request_id: str = "", issuer: str = ""):
         """Return the Cohere stream-event converter for this turn."""
         from llm_proxy.providers.cohere.streaming import CohereChunkConverter
 

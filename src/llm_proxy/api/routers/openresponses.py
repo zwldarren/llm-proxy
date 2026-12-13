@@ -21,6 +21,7 @@ from llm_proxy.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from llm_proxy.core.reasoning_admission import WireDialect, sanitize_wire_body
 from llm_proxy.core.request_facts import MINT_PREFIX_WS, facts_for
 from llm_proxy.core.ws_common import (
     WS_CLOSE_UPSTREAM_FAILURE,
@@ -182,7 +183,18 @@ async def _try_native_compact_passthrough(request: Request) -> JSONResponse | No
             compact = getattr(adapter, "compact_response", None)
             if compact is None:
                 return None
-            status, payload = await compact(raw_body)
+            # Same admission rules as any other body reaching this vendor: a
+            # credential minted elsewhere is dropped, a proxy compaction blob is
+            # rehydrated (the upstream cannot decrypt it). A snapshot of the
+            # history gains no synthesized block: that would change what is packed.
+            admitted = sanitize_wire_body(
+                raw_body,
+                wire=WireDialect.OPENAI_RESPONSES,
+                admission=adapter.target_admission(
+                    WireDialect.OPENAI_RESPONSES, ensure_tool_turn_text=False
+                ),
+            )
+            status, payload = await compact(admitted)
         # An upstream 4xx (e.g. previous_response_not_found for an id nobody holds):
         # local lossless packing is a better answer than the upstream error.
         if status >= 400:
@@ -653,7 +665,14 @@ async def _ws_handle_response_create(
         context = await build_request_context(
             cast(HasModel, body), request, protocol_name="openresponses"
         )
-        response = await processor.process(protocol_request=body, req=request, context=context)
+        response = await processor.process(
+            protocol_request=body,
+            req=request,
+            context=context,
+            # The id is resolved here, before the pipeline: tell it the body is a
+            # spliced history so the native passthrough tier stays off.
+            previous_response_materialized=referenced_previous_id is not None,
+        )
     except Exception as exc:
         if referenced_previous_id:
             local_state.pop(referenced_previous_id, None)

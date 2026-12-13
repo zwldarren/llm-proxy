@@ -148,9 +148,14 @@ class StreamingTransformer(ABC):
         self,
         model: str = "",
         request_id: str | None = None,
+        issuer: str = "",
     ):
         self.response_id = request_id or ""
         self.model = model
+        #: Provider type that produced the frames this transformer sees. Chunk
+        #: converters that surface a reasoning credential stamp it as the
+        #: ``signature_origin`` so the next request knows who minted it.
+        self.issuer = issuer
         # Usage from independent upstream calls billed with this turn, held here
         # because the transformer that observed them is gone (continuation hops).
         self._absorbed_usage: Usage | None = None

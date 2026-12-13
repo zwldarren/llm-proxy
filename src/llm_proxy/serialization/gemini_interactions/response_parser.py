@@ -12,6 +12,7 @@ import logging
 from typing import Any
 
 from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.core.reasoning_credentials import GEMINI_ISSUER
 from llm_proxy.core.utils import generate_response_id
 from llm_proxy.models import (
     AudioBlock,
@@ -108,7 +109,7 @@ class GeminiInteractionsResponseParserMixin:
                         ThinkingBlock(
                             thinking="\n".join(texts),
                             signature=signature,
-                            signature_origin="gemini" if signature else None,
+                            signature_origin=GEMINI_ISSUER if signature else None,
                         )
                     )
             elif step_type == "function_call":

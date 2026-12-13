@@ -32,6 +32,7 @@ from orjson import JSONDecodeError
 
 from llm_proxy.core.conversion import plan_conversion
 from llm_proxy.core.exceptions import ProviderError, ValidationError
+from llm_proxy.core.reasoning_admission import WireDialect
 from llm_proxy.models import ConversionTier, InternalRequest, InternalResponse
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.providers.base import extract_rate_limit_headers
@@ -78,6 +79,16 @@ _CHAT_SERIALIZER = get_provider_serializer("openrouter")
 _RESPONSES_SERIALIZER = get_provider_serializer("openai")
 _ANTHROPIC_SERIALIZER = get_provider_serializer("anthropic")
 _GOOGLE_SERIALIZER = get_provider_serializer("gemini")
+#: Reasoning admission rules follow the dialect, not the gateway: each one has
+#: its own credential semantics on the upstream.
+_DIALECT_REASONING_WIRES: dict[Dialect, WireDialect] = {
+    Dialect.CHAT: WireDialect.OPENAI_CHAT,
+    Dialect.RESPONSES: WireDialect.OPENAI_RESPONSES,
+    Dialect.ANTHROPIC: WireDialect.ANTHROPIC_MESSAGES,
+    Dialect.GOOGLE: WireDialect.GEMINI_GENERATE_CONTENT,
+    Dialect.SYSTEMONE: WireDialect.OPENAI_CHAT,
+}
+
 _DIALECT_SERIALIZERS: dict[Dialect, Any] = {
     Dialect.CHAT: _CHAT_SERIALIZER,
     Dialect.RESPONSES: _RESPONSES_SERIALIZER,
@@ -318,6 +329,19 @@ class OpenCodeGatewayAdapter(
     def _current_dialect(self, request: InternalRequest | None) -> Dialect | None:
         """The dialect for sync body/header building this request."""
         return self._active_dialect or self._dialect_for_request(request)
+
+    def accepts_upstream_response_id(self, request: InternalRequest) -> bool:
+        """Only the gateway's Responses dialect holds the ids it minted."""
+        return self._current_dialect(request) is Dialect.RESPONSES
+
+    def resolve_reasoning_wire(self, request: InternalRequest | None) -> WireDialect | None:
+        """The gateway's per-model dialect decides the admission rules.
+
+        The effective dialect, not the unresolved-is-unknown one: a body is
+        always built for some dialect (the lane default when the catalog has
+        no entry), and that body's admission rules are what apply.
+        """
+        return _DIALECT_REASONING_WIRES.get(self._effective_dialect(request))
 
     def _effective_dialect(self, request: InternalRequest | None) -> Dialect:
         """The dialect to build for, defaulting to the lane's universal one.
@@ -744,7 +768,9 @@ class OpenCodeGatewayAdapter(
         url = self._dialect_url(dialect, request.model, stream=True)
         body = await self._prepare_dialect_body(self._stream_body(request), dialect)
         converter = serializer.get_chunk_converter(
-            model=request.model, request_id=request.request_id or ""
+            model=request.model,
+            request_id=request.request_id or "",
+            issuer=self.credential_issuer,
         )
         async for frame in self._stream_raw_sse(url, body, cancel_token):
             for chunk in self._convert_dialect_frame(frame, dialect, converter):

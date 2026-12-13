@@ -10,6 +10,7 @@ import orjson
 from llm_proxy.core.adapter import register_adapter
 from llm_proxy.core.conversion import plan_conversion
 from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.core.reasoning_admission import WireDialect
 from llm_proxy.models import (
     ConversionTier,
     InternalRequest,
@@ -38,6 +39,8 @@ _serializer = get_provider_serializer("anthropic")
 @register_adapter("anthropic")
 class AnthropicAdapter(ChatCapabilityMixin, BaseHttpProvider):
     _DEFAULT_PROVIDER_NAME = "anthropic"
+
+    REASONING_WIRE = WireDialect.ANTHROPIC_MESSAGES
 
     #: Branding for the admin provider catalog (GET /api/config/provider-types).
     DISPLAY_NAME_EN = "Anthropic"
@@ -167,7 +170,9 @@ class AnthropicAdapter(ChatCapabilityMixin, BaseHttpProvider):
         response_id = request.request_id or f"msg_{int(time.time())}"
         model = request.model or ""
 
-        converter = _serializer.get_chunk_converter(model=model, request_id=response_id)
+        converter = _serializer.get_chunk_converter(
+            model=model, request_id=response_id, issuer=self.credential_issuer
+        )
         url, body = self._native_stream_request(request)
 
         async def _stream_generator():

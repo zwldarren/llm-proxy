@@ -120,6 +120,8 @@ class CanonicalDelta:
     #: ``ServerToolUseBlock``, the structural default ignores it.
     server_tool: bool = False
     thought_signature: str | None = None
+    #: Which provider produced the thought signature, stamped on the block.
+    thought_signature_origin: SignatureOrigin | None = None
     #: Media payload: ``{"image": {...}}`` or ``{"audio_data": str,
     #: "audio_transcript": str}``.
     payload: dict[str, Any] | None = None
@@ -188,6 +190,7 @@ class _ToolLane:
     args: str = ""
     variant: ToolVariant = "function"
     thought_signature: str | None = None
+    thought_signature_origin: SignatureOrigin | None = None
 
 
 @dataclass
@@ -208,7 +211,11 @@ def _build_reasoning_block(lane: _ReasoningLane) -> ThinkingBlock | RedactedThin
     details = lane.details or None
     extra = {"reasoning_details": details} if details else {}
     if lane.is_redacted:
-        return RedactedThinkingBlock(data=lane.encrypted_content or lane.text, extra=extra)
+        return RedactedThinkingBlock(
+            data=lane.encrypted_content or lane.text,
+            extra=extra,
+            signature_origin=lane.signature_origin,
+        )
     return ThinkingBlock(
         thinking=lane.text,
         signature=lane.signature or None,
@@ -235,10 +242,22 @@ def _build_tool_block(
         tool_input = {}
     extra = {"thought_signature": lane.thought_signature} if lane.thought_signature else {}
     if lane.variant == "server_tool_use":
-        return ServerToolUseBlock(id=lane.id, name=lane.name, input=tool_input, extra=extra)
+        return ServerToolUseBlock(
+            id=lane.id,
+            name=lane.name,
+            input=tool_input,
+            extra=extra,
+            thought_signature_origin=lane.thought_signature_origin,
+        )
     if lane.variant == "custom":
         return CustomToolUseBlock(id=lane.id, name=lane.name, input=lane.args)
-    return ToolUseBlock(id=lane.id, name=lane.name, input=tool_input, extra=extra)
+    return ToolUseBlock(
+        id=lane.id,
+        name=lane.name,
+        input=tool_input,
+        extra=extra,
+        thought_signature_origin=lane.thought_signature_origin,
+    )
 
 
 def _build_media_blocks(lane: _MediaLane) -> list[ContentBlock]:
@@ -287,6 +306,10 @@ class SegmentAccumulator:
         self._open_tools: dict[int, _ToolLane] = {}
         self._open_tool: _ToolLane | None = None
         self._pending_encrypted: str | None = None
+        #: Issuer of the held blob, so the block it becomes carries provenance.
+        self._pending_encrypted_origin: str | None = None
+        #: Whether the held blob is a redacted payload rather than reasoning.
+        self._pending_encrypted_redacted: bool = False
 
     def feed(self, delta: dict[str, Any]) -> tuple[SegmentEvent, ...]:
         """Lower one canonical chat-completions delta and feed its fragments.
@@ -336,6 +359,7 @@ class SegmentAccumulator:
         Idempotent, and non-latching: feeding afterwards re-opens buffering and
         appends after the finalized blocks.
         """
+        self._materialize_held_blob()
         events: list[SegmentEvent] = []
         for kind in self._policy.whole_turn_close_order or _CLOSE_ORDER:
             events.extend(self._close_kind(kind))
@@ -353,6 +377,24 @@ class SegmentAccumulator:
         lane = self._open_reasoning
         if lane and (lane.text or lane.signature or lane.details or lane.encrypted_content):
             result.append(_build_reasoning_block(lane))
+        elif lane is None and self._pending_encrypted is not None:
+            # Not materialized yet (only ``finish`` opens a lane for it), so the
+            # mid-stream reader sees the turn's reasoning too.
+            if self._pending_encrypted_redacted:
+                result.append(
+                    RedactedThinkingBlock(
+                        data=self._pending_encrypted,
+                        signature_origin=self._pending_encrypted_origin,
+                    )
+                )
+            else:
+                result.append(
+                    ThinkingBlock(
+                        thinking="",
+                        encrypted_content=self._pending_encrypted,
+                        signature_origin=self._pending_encrypted_origin,
+                    )
+                )
         if self._open_refusal and self._open_refusal.text:
             result.append(RefusalBlock(refusal=self._open_refusal.text))
         return result
@@ -410,7 +452,7 @@ class SegmentAccumulator:
                     kind="reasoning",
                     text=reasoning,
                     signature=signature if has_signature else None,
-                    signature_origin=origin if origin in ("gemini", "openai") else None,
+                    signature_origin=origin if isinstance(origin, str) and origin else None,
                     encrypted_content=encrypted if has_encrypted else None,
                     is_redacted=bool(delta.get("reasoning_is_redacted")),
                     reasoning_details=tuple(d for d in details if isinstance(d, dict))
@@ -485,6 +527,10 @@ class SegmentAccumulator:
                         thought_signature=tc.get("thought_signature")
                         if isinstance(tc.get("thought_signature"), str)
                         else None,
+                        thought_signature_origin=tc.get("thought_signature_origin")
+                        if isinstance(tc.get("thought_signature_origin"), str)
+                        and tc.get("thought_signature_origin")
+                        else None,
                     )
                 )
 
@@ -540,11 +586,17 @@ class SegmentAccumulator:
             if not (delta.text or delta.signature or delta.reasoning_details):
                 if delta.encrypted_content:
                     self._pending_encrypted = delta.encrypted_content
+                    self._pending_encrypted_origin = delta.signature_origin
+                    self._pending_encrypted_redacted = delta.is_redacted
                 return events
             lane = _ReasoningLane()
             if self._pending_encrypted is not None:
                 lane.encrypted_content = self._pending_encrypted
+                lane.signature_origin = self._pending_encrypted_origin
+                lane.is_redacted = self._pending_encrypted_redacted
                 self._pending_encrypted = None
+                self._pending_encrypted_origin = None
+                self._pending_encrypted_redacted = False
             self._open_reasoning = lane
             events.append(SegmentOpened(kind="reasoning", index=self._index(), delta=delta))
         if delta.text:
@@ -624,6 +676,8 @@ class SegmentAccumulator:
             lane.args += delta.text
         if delta.thought_signature:
             lane.thought_signature = delta.thought_signature
+        if delta.thought_signature_origin:
+            lane.thought_signature_origin = delta.thought_signature_origin
 
     def _feed_media(self, delta: CanonicalDelta) -> list[SegmentEvent]:
         lane = self._open_media
@@ -669,6 +723,26 @@ class SegmentAccumulator:
             case "media":
                 return self._close_media()
         return []
+
+    def _materialize_held_blob(self) -> None:
+        """Give a bare encrypted payload its own block when nothing else follows.
+
+        An OpenAI ``store: false`` turn can return a reasoning item whose only
+        payload is ``encrypted_content``. The lane machinery holds the blob for the
+        text or signature that usually accompanies it (ADR-0031); when the turn
+        ends without one, holding it forever dropped the turn's reasoning and the
+        next request had nothing to replay.
+        """
+        if self._pending_encrypted is None or self._open_reasoning is not None:
+            return
+        lane = _ReasoningLane()
+        lane.encrypted_content = self._pending_encrypted
+        lane.signature_origin = self._pending_encrypted_origin
+        lane.is_redacted = self._pending_encrypted_redacted
+        self._pending_encrypted = None
+        self._pending_encrypted_origin = None
+        self._pending_encrypted_redacted = False
+        self._open_reasoning = lane
 
     def _close_reasoning(self) -> list[SegmentEvent]:
         lane = self._open_reasoning

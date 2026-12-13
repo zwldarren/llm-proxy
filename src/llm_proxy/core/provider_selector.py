@@ -84,6 +84,10 @@ def _mapping_order_key(provider: ModelProviderConfig) -> tuple[str, str, str]:
     )
 
 
+#: Statuses that reject the request rather than report provider ill health.
+_REQUEST_REJECTED_STATUSES: frozenset[int] = frozenset({400, 404, 409, 413, 422})
+
+
 @dataclass
 class ProviderSelector:
     """Priority-based provider selection with fallback.
@@ -289,8 +293,16 @@ class ProviderSelector:
                 return True
         return False
 
-    def record_last_failure(self) -> None:
-        """Record a failure for the last selected provider in the circuit breaker."""
+    def record_last_failure(self, status_code: int | None = None) -> None:
+        """Record a failure for the last selected provider in the circuit breaker.
+
+        A rejected-request status (400/404/409/413/422) says this body was
+        inadmissible, not that the provider is unhealthy; the proxy itself can
+        manufacture one (a credential the target cannot accept), and counting it
+        would open the circuit against an innocent provider.
+        """
+        if status_code is not None and status_code in _REQUEST_REJECTED_STATUSES:
+            return
         if self.circuit_breaker is not None and self.state.last_selected_key is not None:
             self.circuit_breaker.record_failure(self.state.last_selected_key)
 

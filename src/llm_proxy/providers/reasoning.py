@@ -7,7 +7,7 @@ can chain.
 
 from typing import Any
 
-from llm_proxy.core.thinking import resolve_thinking
+from llm_proxy.core.thinking import is_thinking_explicitly_disabled
 
 # Model name markers whose tool-call turns require DeepSeek-style reasoning echo.
 # DeepSeek's thinking-mode API returns HTTP 400 when a request that carries a
@@ -31,21 +31,6 @@ def _placeholder_for_tool_calls(tool_calls: list[dict[str, Any]] | None) -> str:
         if name:
             return f"Calling {name}."
     return "Tool call."
-
-
-def is_thinking_explicitly_disabled(request: Any) -> bool:
-    """Whether the request explicitly disables thinking mode.
-
-    Thinking defaults to on for capable models, so only an explicit
-    ``thinking.type == "disabled"`` or ``reasoning_effort: none`` counts. No
-    reasoning-content validation runs when disabled.
-    """
-    config = resolve_thinking(request)
-    if config is None:
-        return False
-    if config.type == "disabled":
-        return True
-    return (config.effort or "").lower() == "none"
 
 
 def ensure_reasoning_echo(body: dict[str, Any], field: str, request: Any) -> dict[str, Any]:

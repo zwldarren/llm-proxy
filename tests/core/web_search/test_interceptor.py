@@ -11,6 +11,7 @@ from llm_proxy.models import (
     Message,
     ServerToolUseBlock,
     TextBlock,
+    ThinkingBlock,
     ToolResultBlock,
     ToolUseBlock,
 )
@@ -846,6 +847,72 @@ class TestWebSearchStreamProcessor:
         assert messages[2].role == "tool"
         assert len(messages[2].content) == 1
         assert isinstance(messages[2].content[0], ToolResultBlock)
+
+    def test_build_continuation_request_keeps_reasoning_and_call_extras(self):
+        """The reasoning that produced the search belongs in the continuation turn.
+
+        Anthropic answers 400 when a tool turn's thinking block is missing and
+        DeepSeek/Kimi name the same rule, while Gemini needs the call's
+        ``thoughtSignature`` back. The admission seam decides per target dialect
+        whether they survive; the continuation must not drop them first.
+        """
+        from llm_proxy.core.processing.web_search_streaming import WebSearchStreamProcessor
+        from llm_proxy.models import RedactedThinkingBlock
+        from llm_proxy.models.conversation import ConversationContext
+        from llm_proxy.web_search.provider import WebSearchExecutionResult
+
+        processor = WebSearchStreamProcessor()
+        interceptor = self._make_mock_interceptor()
+        orig_request = InternalRequest(
+            model="claude-3-5-sonnet",
+            conversation=ConversationContext(
+                system_messages=[],
+                messages=[Message(role="user", content=[TextBlock(text="Search for X")])],
+            ),
+        )
+        accumulated = [
+            ThinkingBlock(thinking="I should search.", signature="SIG"),
+            RedactedThinkingBlock(data="opaque"),
+            ServerToolUseBlock(
+                id="toolu_ws_001",
+                name="web_search",
+                input={"query": "X"},
+                extra={"thought_signature": "TS"},
+            ),
+        ]
+        server_tool_use = ServerToolUseBlock(
+            id="toolu_ws_001", name="web_search", input={"query": "X"}
+        )
+        ws_result = WebSearchExecutionResult(
+            tool_use_block=server_tool_use,
+            result_block=WebSearchToolResultBlock(
+                tool_use_id="toolu_ws_001",
+                content=[
+                    {
+                        "type": "web_search_result",
+                        "url": "https://example.com",
+                        "title": "Example",
+                        "encrypted_content": interceptor._encode_content("snippet"),
+                    }
+                ],
+                is_error=False,
+            ),
+            web_search_count=1,
+        )
+
+        continuation = processor.build_continuation_request(
+            original_request=orig_request,
+            accumulated_output=accumulated,
+            search_results=[(server_tool_use, ws_result)],
+            web_search_interceptor=interceptor,
+        )
+
+        assistant = continuation.conversation.messages[1]
+        kinds = [type(block).__name__ for block in assistant.content]
+        assert kinds == ["ThinkingBlock", "RedactedThinkingBlock", "ToolUseBlock"]
+        call = assistant.content[-1]
+        assert call.name == "web_search"
+        assert call.extra.get("thought_signature") == "TS"
 
     @pytest.mark.asyncio
     async def test_build_continuation_request_accumulates_across_rounds(self):

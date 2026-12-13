@@ -21,9 +21,11 @@ __all__ = [
 class ThinkingBlock(ContentBlock):
     """Thinking / reasoning content (Anthropic, OpenAI o-series).
 
-    ``signature_origin`` records which provider issued ``signature``, so only
-    valid signatures are replayed. ``extra`` carries opaque provider payloads
-    that must round-trip unchanged, such as OpenRouter's ``reasoning_details``.
+    ``signature_origin`` records which provider issued the block's opaque
+    credential (``signature`` or ``encrypted_content``), so only a value its
+    issuer minted is replayed; ``None`` means unknown. ``extra`` carries opaque
+    provider payloads that must round-trip unchanged, such as OpenRouter's
+    ``reasoning_details``.
     """
 
     thinking: str
@@ -36,11 +38,16 @@ class ThinkingBlock(ContentBlock):
 
 @dataclass
 class RedactedThinkingBlock(ContentBlock):
-    """Redacted thinking content block; ``extra`` mirrors ``ThinkingBlock.extra``."""
+    """Redacted thinking content block; ``extra`` mirrors ``ThinkingBlock.extra``.
+
+    ``signature_origin`` names the provider that minted ``data`` (see
+    ``ThinkingBlock``); only that provider accepts the block back.
+    """
 
     data: str
     cache_control: Any | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    signature_origin: SignatureOrigin | None = None
 
 
 @dataclass
@@ -97,3 +104,12 @@ class ServerToolUseBlock(ContentBlock):
     type: str = "server_tool_use"
     cache_control: Any | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    #: Issuer of the ``thought_signature`` riding ``extra`` (mirrors
+    #: ``ToolUseBlock.thought_signature_origin``).
+    thought_signature_origin: SignatureOrigin | None = None
+
+    @property
+    def thought_signature(self) -> str | None:
+        """The Gemini ``thoughtSignature`` riding this call, if any."""
+        value = self.extra.get("thought_signature")
+        return value if isinstance(value, str) and value else None

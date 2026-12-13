@@ -10,6 +10,7 @@ from llm_proxy.core.adapter import register_adapter
 from llm_proxy.core.conversion import plan_conversion
 from llm_proxy.core.errors import get_error_type_for_status
 from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.core.reasoning_admission import WireDialect
 from llm_proxy.core.reasoning_cache import (
     try_cache_reasoning_from_response,
     try_cache_reasoning_from_responses_output,
@@ -46,6 +47,8 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
     """
 
     _DEFAULT_PROVIDER_NAME = "openai-chatgpt"
+
+    REASONING_WIRE = WireDialect.OPENAI_RESPONSES
 
     #: Branding for the admin provider catalog (GET /api/config/providers/provider-types).
     DISPLAY_NAME_EN = "OpenAI (ChatGPT OAuth)"
@@ -213,7 +216,9 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
             token = await self._get_access_token()
             for attempt in range(2):
                 converter = _serializer.get_chunk_converter(
-                    model=request.model, request_id=request.request_id or ""
+                    model=request.model,
+                    request_id=request.request_id or "",
+                    issuer=self.credential_issuer,
                 )
                 yielded_any = False
                 client = await self._get_client()

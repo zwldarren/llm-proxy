@@ -17,6 +17,7 @@ response parser, stream parser and request builder.
 import orjson
 import pytest
 
+from llm_proxy.core.reasoning_credentials import stamp_credential_origins
 from llm_proxy.models import (
     ConversationContext,
     GenerationParams,
@@ -684,8 +685,12 @@ class TestRedactedReasoningRoundTrip:
 
 
 class TestEncryptedReasoningOrigin:
-    """A genuine Responses encrypted blob is marked ``signature_origin="openai"``
-    so the Anthropic serializer never replays it as a ``thinking.signature``."""
+    """A parsed blob gets its issuer from the adapter, not the serializer.
+
+    ``Providers/base.py::_parse_response`` stamps the adapter's provider type on
+    every credential the response carries, so a self-hosted OpenAI-compatible
+    endpoint and the real one are told apart; the serializer stays provider-agnostic.
+    """
 
     def _parse(self, item: dict) -> ThinkingBlock:
         response = {"id": "resp_1", "model": "o3", "status": "completed", "output": [item]}
@@ -694,7 +699,7 @@ class TestEncryptedReasoningOrigin:
         assert len(thinking) == 1
         return thinking[0]
 
-    def test_encrypted_blob_is_marked_openai_origin(self):
+    def test_encrypted_blob_is_stamped_by_the_adapter_seam(self):
         block = self._parse(
             {
                 "type": "reasoning",
@@ -704,6 +709,9 @@ class TestEncryptedReasoningOrigin:
             }
         )
         assert block.encrypted_content == "ENC_BLOB"
+        # The serializer cannot know which provider it parsed for.
+        assert block.signature_origin is None
+        stamp_credential_origins([block], "openai")
         assert block.signature_origin == "openai"
 
     def test_summary_only_item_has_no_origin(self):

@@ -6,6 +6,7 @@ import orjson
 
 from llm_proxy.core.adapter import register_adapter
 from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.core.reasoning_admission import WireDialect
 from llm_proxy.core.request_type import RequestType
 from llm_proxy.core.utils import as_http_url
 from llm_proxy.http.client import AsyncSession
@@ -94,6 +95,8 @@ class OllamaAdapter(
     #: Fallback identity for direct construction; the factory path passes
     #: provider_name explicitly.
     _DEFAULT_PROVIDER_NAME = "ollama"
+
+    REASONING_WIRE = WireDialect.OLLAMA_CHAT
     CHAT_ENDPOINT = "/api/chat"
     EMBEDDINGS_ENDPOINT = "/api/embed"
     #: System One sits under the OpenAI-compatibility prefix, not the native
