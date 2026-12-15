@@ -689,6 +689,11 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
         self.state.cache_write_tokens = (
             input_details.get("cache_write_tokens", self.state.cache_write_tokens) or 0
         )
+        write_details = input_details.get("cache_write_tokens_details")
+        write_long = (
+            write_details.get("ttl_12h_tokens") if isinstance(write_details, dict) else None
+        )
+        self.state.cache_write_long_tokens = min(write_long or 0, self.state.cache_write_tokens)
         self.state.input_details.update(_extra_details(input_details, _CANONICAL_INPUT_DETAILS))
 
         output_details = usage.get("output_tokens_details") or {}
@@ -790,7 +795,7 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
         if isinstance(write_details, dict):
             write_long = write_details.get("ttl_12h_tokens")
         if write_long is not None:
-            self.state.cache_write_long_tokens = write_long or 0
+            self.state.cache_write_long_tokens = min(write_long or 0, self.state.cache_write_tokens)
         # Detail facts with no canonical scalar must reach the snapshot as they do the
         # non-streaming body.
         self.state.input_details.update(_extra_details(ptd, _CANONICAL_INPUT_DETAILS))

@@ -64,6 +64,8 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         self._output_tokens: int = 0
         self._reasoning_tokens: int = 0
         self._cached_tokens: int = 0
+        self._cache_write_tokens: int = 0
+        self._cache_write_long_tokens: int = 0
         self._audio_input_tokens: int = 0
         self._audio_output_tokens: int = 0
         # What the proxy bills from: the canonical parse of the same events
@@ -105,12 +107,20 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         self._final_chunks.clear()
         return chunks
 
-    def _build_usage_details(self) -> tuple[dict[str, int] | None, dict[str, int] | None]:
-        prompt_details: dict[str, int] | None = None
-        if self._cached_tokens or self._audio_input_tokens:
+    def _build_usage_details(
+        self,
+    ) -> tuple[dict[str, int | dict[str, int]] | None, dict[str, int] | None]:
+        prompt_details: dict[str, int | dict[str, int]] | None = None
+        if self._cached_tokens or self._cache_write_tokens or self._audio_input_tokens:
             prompt_details = {}
             if self._cached_tokens:
                 prompt_details["cached_tokens"] = self._cached_tokens
+            if self._cache_write_tokens:
+                prompt_details["cache_write_tokens"] = self._cache_write_tokens
+            if self._cache_write_long_tokens:
+                prompt_details["cache_write_tokens_details"] = {
+                    "ttl_12h_tokens": self._cache_write_long_tokens
+                }
             if self._audio_input_tokens:
                 prompt_details["audio_tokens"] = self._audio_input_tokens
         completion_details: dict[str, int] | None = None
@@ -164,7 +174,9 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         return None
 
     def _handle_response_created(self, data: dict[str, Any]) -> dict[str, Any] | None:
-        response = data.get("response", {})
+        response = data.get("response")
+        if not isinstance(response, dict):
+            response = {}
         self._response_id = response.get("id", "")
         self._created_at = response.get("created_at", time.time_ns() // 1_000_000_000)
         self._model = response.get("model", self._model)
@@ -172,7 +184,9 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         return None  # No client-visible chunk
 
     def _handle_output_item_added(self, data: dict[str, Any]) -> dict[str, Any] | None:
-        item = data.get("item", {})
+        item = data.get("item")
+        if not isinstance(item, dict):
+            item = {}
         self._current_item_id = item.get("id", generate_item_id())
         self._current_item_type = item.get("type", "message")
 
@@ -410,22 +424,33 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         }
 
     def _handle_response_finished(self, data: dict[str, Any]) -> dict[str, Any] | None:
-        response = data.get("response", {})
+        response = data.get("response")
+        if not isinstance(response, dict):
+            response = {}
         self._status = response.get("status", "completed")
 
-        usage = response.get("usage", {})
+        usage = response.get("usage")
+        if not isinstance(usage, dict):
+            usage = {}
         if usage:
-            self._input_tokens = usage.get("input_tokens", 0)
-            self._output_tokens = usage.get("output_tokens", 0)
-            if "output_tokens_details" in usage:
-                self._reasoning_tokens = usage["output_tokens_details"].get("reasoning_tokens", 0)
-            input_details = usage.get("input_tokens_details", {})
+            self._input_tokens = usage.get("input_tokens", 0) or 0
+            self._output_tokens = usage.get("output_tokens", 0) or 0
+            input_details = usage.get("input_tokens_details")
             if isinstance(input_details, dict):
-                self._cached_tokens = input_details.get("cached_tokens", 0)
-                self._audio_input_tokens = input_details.get("audio_tokens", 0)
-            output_details = usage.get("output_tokens_details", {})
+                self._cached_tokens = input_details.get("cached_tokens", 0) or 0
+                self._cache_write_tokens = input_details.get("cache_write_tokens", 0) or 0
+                cache_write_details = input_details.get("cache_write_tokens_details")
+                write_long = (
+                    cache_write_details.get("ttl_12h_tokens", 0) or 0
+                    if isinstance(cache_write_details, dict)
+                    else 0
+                )
+                self._cache_write_long_tokens = min(write_long, self._cache_write_tokens)
+                self._audio_input_tokens = input_details.get("audio_tokens", 0) or 0
+            output_details = usage.get("output_tokens_details")
             if isinstance(output_details, dict):
-                self._audio_output_tokens = output_details.get("audio_tokens", 0)
+                self._reasoning_tokens = output_details.get("reasoning_tokens", 0) or 0
+                self._audio_output_tokens = output_details.get("audio_tokens", 0) or 0
 
         finish_reason = "stop"
         if self._status == "completed":
@@ -439,7 +464,7 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         # chunk per item, skipping payloads already emitted on deltas or at item
         # completion. Emitted regardless of terminal status so interrupted
         # streams still hand the client the reasoning state produced so far.
-        for item in response.get("output", []):
+        for item in response.get("output") or []:
             if not isinstance(item, dict) or item.get("type") != "reasoning":
                 continue
             encrypted = item.get("encrypted_content")

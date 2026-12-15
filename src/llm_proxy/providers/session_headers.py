@@ -13,9 +13,16 @@ id. Body-based fallbacks live in :mod:`llm_proxy.core.conversation_key` and
 """
 
 import contextvars
+import hashlib
 import json
 from collections.abc import Mapping
 from typing import Any
+
+from llm_proxy.core.conversation_key import (
+    conversation_key,
+    prompt_cache_key_from_request,
+    session_id_from_request_metadata,
+)
 
 #: Session headers, highest priority first. A client-sent
 #: ``x-opencode-session`` is authoritative. The rest are the native headers the
@@ -147,23 +154,78 @@ def get_client_upstream_session_id() -> str | None:
     return None
 
 
-def get_client_upstream_session_headers(session_id: str | None) -> dict[str, str]:
+#: OpenAI caps ``prompt_cache_key`` at 64 characters; derived keys are hashed
+#: when a client session id is longer, so a forwarded session never turns into
+#: an upstream 400.
+MAX_PROMPT_CACHE_KEY_LENGTH = 64
+
+
+def _bounded_cache_key(value: str) -> str:
+    if len(value) <= MAX_PROMPT_CACHE_KEY_LENGTH:
+        return value
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def prompt_cache_key_for_session_id(session_id: str | None) -> str | None:
+    """Bound a resolved session id to OpenAI's prompt-cache key limit."""
+    return _bounded_cache_key(session_id) if session_id else None
+
+
+def is_session_header(name: str) -> bool:
+    """Whether *name* is a session header owned by this module's resolver."""
+    return name.lower() in _KNOWN_HEADERS
+
+
+def resolve_conversation_session_id(request: Any) -> str | None:
+    """Stable upstream-affinity id for a request, or None when nothing identifies it.
+
+    Precedence mirrors the OpenCode resolver: the client's own session header,
+    then explicit request metadata (session/conversation/thread ids, the Anthropic
+    metadata session, or an explicit ``prompt_cache_key``), then a deterministic
+    fingerprint of the first real user message so header-less clients share one
+    cache affinity across turns and workers.
+    """
+    client_id = get_client_upstream_session_id()
+    if client_id:
+        return client_id
+    metadata_id = normalize_session_id(session_id_from_request_metadata(request))
+    if metadata_id:
+        return metadata_id
+    conversation = getattr(request, "conversation", None)
+    messages = getattr(conversation, "messages", None) or []
+    return conversation_key(None, messages)
+
+
+def prompt_cache_key_for_request(request: Any) -> str | None:
+    """The ``prompt_cache_key`` to send upstream: client value wins, else affinity id."""
+    explicit = prompt_cache_key_from_request(request)
+    if explicit:
+        return explicit
+    return prompt_cache_key_for_session_id(resolve_conversation_session_id(request))
+
+
+def get_client_upstream_session_headers(
+    session_id: str | None, *, bound_values: bool = False
+) -> dict[str, str]:
     """The captured native headers that carry *this* resolved id.
 
     Only headers whose value is the resolved session id are forwarded: a client
     that sent conflicting spellings must not make the edge choose a value the
-    proxy did not resolve.
+    proxy did not resolve. With ``bound_values`` a long id is hashed to
+    :data:`MAX_PROMPT_CACHE_KEY_LENGTH` so the header matches the bounded body
+    ``prompt_cache_key``.
     """
     if not session_id:
         return {}
 
+    header_value = _bounded_cache_key(session_id) if bound_values else session_id
     captured = _upstream_session_headers.get() or {}
     selected: dict[str, str] = {}
     for name in SESSION_HEADER_PRIORITY:
         if name == "x-opencode-session":
             continue
         if normalize_session_id(captured.get(name)) == session_id:
-            selected[name] = session_id
+            selected[name] = header_value
 
     metadata = captured.get(TURN_METADATA_HEADER)
     if metadata and _session_id_from_turn_metadata(metadata) == session_id:
@@ -177,6 +239,7 @@ def clear_session_headers() -> None:
 
 
 __all__ = [
+    "MAX_PROMPT_CACHE_KEY_LENGTH",
     "MAX_SESSION_ID_LENGTH",
     "MAX_TURN_METADATA_LENGTH",
     "SESSION_HEADER_PRIORITY",
@@ -185,5 +248,9 @@ __all__ = [
     "clear_session_headers",
     "get_client_upstream_session_headers",
     "get_client_upstream_session_id",
+    "is_session_header",
     "normalize_session_id",
+    "prompt_cache_key_for_request",
+    "prompt_cache_key_for_session_id",
+    "resolve_conversation_session_id",
 ]

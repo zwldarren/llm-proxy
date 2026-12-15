@@ -337,6 +337,14 @@ class TestStreamOptionsForwarding:
 class TestNativeResponsesStreaming:
     """Native SSE passthrough for the OpenResponses protocol."""
 
+    @pytest.fixture(autouse=True)
+    def _clean_client_headers(self):
+        from llm_proxy.providers.openai.client_headers import clear_client_headers
+
+        clear_client_headers()
+        yield
+        clear_client_headers()
+
     def test_supports_native_streaming_only_for_openresponses(self, openai_adapter):
         """Native passthrough applies to the openresponses protocol only."""
         assert openai_adapter.supports_native_streaming("openresponses") is True
@@ -402,6 +410,39 @@ class TestNativeResponsesStreaming:
         assert '"type":"custom_tool_call"' in joined
         assert 'data: {"type":"response.completed"' in joined
         assert "data: [DONE]" in joined
+
+    @pytest.mark.asyncio
+    async def test_native_stream_derives_prompt_cache_key_and_session_header(self, openai_adapter):
+        """A /v1/responses request with only a session header still gets cache affinity."""
+        from llm_proxy.protocols.openresponses.serializer import (
+            OpenResponsesProtocolSerializer,
+        )
+        from llm_proxy.providers.openai.client_headers import capture_client_headers
+
+        raw = {"model": "gpt-5.2", "input": "hello", "stream": True}
+        request = OpenResponsesProtocolSerializer().parse_request(raw)
+        request.metadata.protocol_name = "openresponses"
+        request._raw_protocol_data = raw
+        capture_client_headers({"session-id": "sess-native-1"})
+
+        class MockResponse:
+            status_code = 200
+            headers = {}
+
+            def iter_lines(self):
+                return MockAsyncIterator([b"data: [DONE]\n"])
+
+        mock_client = MagicMock()
+        mock_client.post = AsyncMock(return_value=MockResponse())
+
+        with patch.object(openai_adapter, "_get_client", return_value=mock_client):
+            stream = await openai_adapter.stream_chat_completion_native(request)
+            async for _ in stream:
+                pass
+
+        sent = mock_client.post.call_args.kwargs
+        assert sent["json"]["prompt_cache_key"] == "sess-native-1"
+        assert sent["headers"]["session-id"] == "sess-native-1"
 
     @pytest.mark.asyncio
     async def test_native_stream_handles_http_error(self, openai_adapter):
@@ -852,3 +893,85 @@ class TestRawResponsesFieldsForwarded:
         )
         body = OpenAIRequestBuilder().build(unified, context)
         assert "responses_raw_fields" not in body
+
+
+class TestStreamingResponsesCacheUsage:
+    def _completed(self, usage: dict):
+        from llm_proxy.serialization.openai.streaming_converter import (
+            OpenAIResponsesChunkConverter,
+        )
+
+        converter = OpenAIResponsesChunkConverter(model="gpt-5", request_id="resp_1")
+        converter.convert_chunk(
+            {
+                "event_type": "response.completed",
+                "type": "response.completed",
+                "response": {
+                    "id": "resp_1",
+                    "status": "completed",
+                    "usage": usage,
+                },
+            }
+        )
+        return converter, converter.finalize_chunks()
+
+    def test_streamed_cached_and_cache_write_tokens_reach_client_and_billing(self):
+        converter, chunks = self._completed(
+            {
+                "input_tokens": 1000,
+                "output_tokens": 50,
+                "total_tokens": 1050,
+                "input_tokens_details": {
+                    "cached_tokens": 800,
+                    "cache_write_tokens": 120,
+                    "cache_write_tokens_details": {"ttl_12h_tokens": 20},
+                },
+                "output_tokens_details": {"reasoning_tokens": 10},
+            }
+        )
+        assert len(chunks) == 1
+        details = chunks[0]["usage"]["prompt_tokens_details"]
+        assert details["cached_tokens"] == 800
+        assert details["cache_write_tokens"] == 120
+        assert details["cache_write_tokens_details"] == {"ttl_12h_tokens": 20}
+        usage = converter.get_usage()
+        assert usage is not None
+        assert usage.cache_read_input_tokens == 800
+        assert usage.cache_creation_input_tokens == 120
+
+    def test_null_detail_blocks_do_not_break_the_terminal_usage_chunk(self):
+        """Some Responses upstreams send null input/output details blocks."""
+        converter, chunks = self._completed(
+            {
+                "input_tokens": 10,
+                "output_tokens": 5,
+                "total_tokens": 15,
+                "input_tokens_details": None,
+                "output_tokens_details": None,
+            }
+        )
+        assert len(chunks) == 1
+        assert chunks[0]["usage"]["prompt_tokens"] == 10
+        assert "prompt_tokens_details" not in chunks[0]["usage"]
+        assert converter.get_usage() is not None
+
+    def test_long_cache_write_is_clamped_to_the_write_total(self):
+        converter, chunks = self._completed(
+            {
+                "input_tokens": 100,
+                "output_tokens": 5,
+                "total_tokens": 105,
+                "input_tokens_details": {
+                    "cache_write_tokens": 10,
+                    "cache_write_tokens_details": {"ttl_12h_tokens": 20},
+                },
+            }
+        )
+        details = chunks[0]["usage"]["prompt_tokens_details"]
+        assert details["cache_write_tokens"] == 10
+        assert details["cache_write_tokens_details"] == {"ttl_12h_tokens": 10}
+        usage = converter.get_usage()
+        assert usage is not None
+        assert usage.cache_creation_input_tokens == 10
+        assert usage.prompt_tokens_details is not None
+        assert usage.prompt_tokens_details.cache_write_long_tokens == 10

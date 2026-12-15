@@ -43,7 +43,7 @@ from llm_proxy.protocols.openresponses.schemas import (
     ToolParam,
 )
 from llm_proxy.protocols.openresponses.store import ResponseStore
-from llm_proxy.providers.openai.client_headers import capture_client_headers
+from llm_proxy.providers.openai.client_headers import capture_client_headers, clear_client_headers
 from llm_proxy.services import runtime_services
 from llm_proxy.streaming.sse_parse import parse_sse_data_line
 
@@ -619,6 +619,9 @@ async def _ws_handle_response_create(
     # stops spending.
     facts = facts_for(request)
     facts.begin_new_turn(MINT_PREFIX_WS)
+    # The WebSocket transport bypasses the protocol middleware that normally
+    # captures client fingerprint and session headers.
+    capture_client_headers(request.headers)
     rejection = await gate.gate_request(request, OPENRESPONSES_WS_POLICY)
     if rejection is not None:
         code, close_code = ws_rejection_close(rejection.status_code, unavailable=None)
@@ -815,5 +818,6 @@ async def responses_websocket(websocket: WebSocket) -> None:
         logger.warning("WebSocket error: %s", exc)
         await _ws_send_error(websocket, 500, "server_error", "Internal server error")
     finally:
+        clear_client_headers()
         with suppress(Exception):
             await websocket.close()

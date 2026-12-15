@@ -2,13 +2,18 @@
 
 import pytest
 
+from llm_proxy.models import ConversationContext, InternalRequest, Message, TextBlock
 from llm_proxy.providers.session_headers import (
+    MAX_PROMPT_CACHE_KEY_LENGTH,
     MAX_TURN_METADATA_LENGTH,
     capture_session_headers,
     clear_session_headers,
     get_client_upstream_session_headers,
     get_client_upstream_session_id,
+    is_session_header,
     normalize_session_id,
+    prompt_cache_key_for_request,
+    resolve_conversation_session_id,
 )
 
 
@@ -207,3 +212,76 @@ class TestForwardingSet:
 
         assert get_client_upstream_session_id() is None
         assert get_client_upstream_session_headers("ses_client") == {}
+
+    def test_bound_values_hashes_long_session_headers(self):
+        raw = "x" * 80
+        capture_session_headers({"session-id": raw, "thread-id": raw})
+
+        assert get_client_upstream_session_headers(raw) == {
+            "session-id": raw,
+            "thread-id": raw,
+        }
+        bounded = get_client_upstream_session_headers(raw, bound_values=True)
+        assert set(bounded) == {"session-id", "thread-id"}
+        assert len(set(bounded.values())) == 1
+        assert len(bounded["session-id"]) == MAX_PROMPT_CACHE_KEY_LENGTH
+        assert bounded["session-id"] != raw
+
+    def test_is_session_header_identifies_resolver_owned_names(self):
+        assert is_session_header("Session-Id")
+        assert is_session_header("x-codex-turn-metadata")
+        assert not is_session_header("x-codex-window-id")
+
+
+class TestRequestAffinityResolution:
+    def _request(self, messages: list[Message]) -> InternalRequest:
+        return InternalRequest(model="gpt-5", conversation=ConversationContext(messages=messages))
+
+    def test_client_session_header_wins_over_metadata_and_text(self):
+        from llm_proxy.models.params import OpenAISpecificParams
+
+        request = self._request([Message(role="user", content=[TextBlock(text="hello")])])
+        request.params.openai = OpenAISpecificParams(metadata={"session_id": "meta-session"})
+        capture_session_headers({"session-id": "header-session"})
+
+        assert resolve_conversation_session_id(request) == "header-session"
+
+    def test_request_metadata_session_used_without_header(self):
+        from llm_proxy.models.params import OpenAISpecificParams
+
+        request = self._request([Message(role="user", content=[TextBlock(text="hello")])])
+        request.params.openai = OpenAISpecificParams(metadata={"session_id": "meta-session"})
+
+        assert resolve_conversation_session_id(request) == "meta-session"
+
+    def test_explicit_prompt_cache_key_wins_for_upstream_key(self):
+        from llm_proxy.models.params import OpenAISpecificParams
+
+        request = self._request([Message(role="user", content=[TextBlock(text="hello")])])
+        request.params.openai = OpenAISpecificParams(prompt_cache_key="client-key")
+        capture_session_headers({"session-id": "header-session"})
+
+        assert prompt_cache_key_for_request(request) == "client-key"
+
+    def test_first_user_message_fingerprint_is_stable_across_turns(self):
+        first = self._request([Message(role="user", content=[TextBlock(text="hello there")])])
+        later = self._request(
+            [
+                Message(role="user", content=[TextBlock(text="hello there")]),
+                Message(role="assistant", content=[TextBlock(text="hi")]),
+                Message(role="user", content=[TextBlock(text="next question")]),
+            ]
+        )
+
+        key = prompt_cache_key_for_request(first)
+        assert key
+        assert prompt_cache_key_for_request(later) == key
+
+    def test_long_session_id_hashes_to_the_prompt_cache_key_limit(self):
+        capture_session_headers({"session-id": "x" * 80})
+        request = self._request([Message(role="user", content=[TextBlock(text="hello")])])
+
+        key = prompt_cache_key_for_request(request)
+        assert key is not None
+        assert len(key) == MAX_PROMPT_CACHE_KEY_LENGTH
+        assert key != "x" * 80

@@ -30,6 +30,12 @@ from llm_proxy.providers.openai.adapter import _strip_input_item_id
 from llm_proxy.providers.openai.client_headers import get_client_headers
 from llm_proxy.providers.openai.sse_fallback import parse_json_or_sse
 from llm_proxy.providers.openai_chatgpt.token_manager import get_oauth_token_manager
+from llm_proxy.providers.session_headers import (
+    get_client_upstream_session_headers,
+    get_client_upstream_session_id,
+    is_session_header,
+    prompt_cache_key_for_request,
+)
 from llm_proxy.serialization.providers import get_provider_serializer
 
 logger = get_logger(__name__)
@@ -95,12 +101,20 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
         return body
 
     def _prepare_responses_body(
-        self, request_body: dict[str, Any], *, model: str | None = None
+        self,
+        request_body: dict[str, Any],
+        *,
+        model: str | None = None,
+        internal_request: InternalRequest | None = None,
     ) -> dict[str, Any]:
-        """Copy non-null fields, apply routed model, and apply the native body hook."""
+        """Copy non-null fields, apply routed model, cache affinity, and the body hook."""
         body = {k: v for k, v in request_body.items() if v is not None}
         if model:
             body["model"] = model
+        if internal_request is not None and not body.get("prompt_cache_key"):
+            cache_key = prompt_cache_key_for_request(internal_request)
+            if cache_key:
+                body["prompt_cache_key"] = cache_key
         return self.native_body_hook(body)
 
     def _build_chat_raw(self, request, context):
@@ -133,16 +147,30 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
             failed_token=failed_token,
         )
 
-    def _build_oauth_headers(self, access_token: str) -> dict[str, str]:
+    def _build_oauth_headers(
+        self, access_token: str, session_id: str | None = None
+    ) -> dict[str, str]:
         """Build upstream headers authenticated with the ChatGPT OAuth access token."""
         headers = self._build_headers(auth_header="", auth_prefix="")
         headers["Authorization"] = f"Bearer {access_token}"
-        client_headers = get_client_headers()
-        if client_headers:
-            existing = {k.lower() for k in headers}
-            for key, value in client_headers.items():
-                if key.lower() not in existing:
-                    headers[key] = value
+        existing = {k.lower() for k in headers}
+        for key, value in get_client_headers().items():
+            if is_session_header(key):
+                continue
+            if key.lower() not in existing:
+                headers[key] = value
+                existing.add(key.lower())
+        for key, value in get_client_upstream_session_headers(
+            get_client_upstream_session_id(), bound_values=True
+        ).items():
+            if key.lower() not in existing:
+                headers[key] = value
+                existing.add(key.lower())
+        # ChatGPT's backend keys prompt-cache affinity on ``session-id``; send the
+        # resolved cache key so header and body name the same key even when the
+        # client's session id was hashed to fit OpenAI's 64-character cap.
+        if session_id:
+            headers["session-id"] = session_id
         return headers
 
     def _parse_error_response(self, status_code: int, error_body: dict[str, Any]) -> ProviderError:
@@ -178,12 +206,15 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
             raise ValueError("_build_outbound_body returned no json_body for request_type='chat'")
 
         url = self._responses_url(model=request.model)
-        json_body = self._prepare_responses_body(outbound.json_body, model=request.model)
+        cache_key = prompt_cache_key_for_request(request)
+        json_body = self._prepare_responses_body(
+            outbound.json_body, model=request.model, internal_request=request
+        )
 
         response = await self._execute_with_oauth_retry(
             lambda token: self._post_json_response_with_retry(
                 url,
-                self._build_oauth_headers(token),
+                self._build_oauth_headers(token, session_id=cache_key),
                 json_body,
             )
         )
@@ -221,8 +252,9 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
         outbound = self._build_outbound_body(request, request_type="chat")
         if outbound.json_body is None:
             raise ValueError("_build_outbound_body returned no json_body for request_type='chat'")
+        cache_key = prompt_cache_key_for_request(request)
         json_body: dict[str, Any] = self._prepare_responses_body(
-            outbound.json_body, model=request.model
+            outbound.json_body, model=request.model, internal_request=request
         )
 
         url = self._responses_url(model=json_body.get("model"))
@@ -238,7 +270,7 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
                 )
                 yielded_any = False
                 client = await self._get_client()
-                headers = self._build_oauth_headers(token)
+                headers = self._build_oauth_headers(token, session_id=cache_key)
                 try:
                     async with self._streaming_post(
                         client,
@@ -306,8 +338,9 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
         outbound = self._build_outbound_body(request, request_type="chat")
         if outbound.json_body is None:
             raise ValueError("_build_outbound_body returned no json_body for request_type='chat'")
+        cache_key = prompt_cache_key_for_request(request)
         json_body: dict[str, Any] = self._prepare_responses_body(
-            outbound.json_body, model=request.model
+            outbound.json_body, model=request.model, internal_request=request
         )
 
         url = self._responses_url(model=json_body.get("model"))
@@ -318,7 +351,7 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
             for attempt in range(2):
                 yielded_any = False
                 client = await self._get_client()
-                headers = self._build_oauth_headers(token)
+                headers = self._build_oauth_headers(token, session_id=cache_key)
                 try:
                     async with self._streaming_post(
                         client,

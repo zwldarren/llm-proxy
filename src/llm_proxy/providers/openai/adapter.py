@@ -36,6 +36,13 @@ from llm_proxy.providers.capabilities import (
 from llm_proxy.providers.openai.batch import OpenAIBatchMixin
 from llm_proxy.providers.openai.client_headers import get_client_headers
 from llm_proxy.providers.openai.sse_fallback import parse_json_or_sse
+from llm_proxy.providers.session_headers import (
+    get_client_upstream_session_headers,
+    get_client_upstream_session_id,
+    is_session_header,
+    prompt_cache_key_for_request,
+    prompt_cache_key_for_session_id,
+)
 from llm_proxy.serialization.providers import get_provider_serializer
 
 logger = get_logger(__name__)
@@ -132,12 +139,20 @@ class OpenAIAdapter(
         are forwarded without overriding provider/auth headers.
         """
         headers = super()._build_headers(auth_header, auth_prefix)
-        client_headers = get_client_headers()
-        if client_headers:
-            existing = {k.lower() for k in headers}
-            for key, value in client_headers.items():
-                if key.lower() not in existing:
-                    headers[key] = value
+        existing = {k.lower() for k in headers}
+        for key, value in get_client_headers().items():
+            if is_session_header(key):
+                continue
+            if key.lower() not in existing:
+                headers[key] = value
+                existing.add(key.lower())
+        session_headers = get_client_upstream_session_headers(
+            get_client_upstream_session_id(), bound_values=True
+        )
+        for key, value in session_headers.items():
+            if key.lower() not in existing:
+                headers[key] = value
+                existing.add(key.lower())
         return headers
 
     def native_body_hook(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -159,7 +174,12 @@ class OpenAIAdapter(
         return body
 
     def _build_responses_passthrough_body(
-        self, request: dict[str, Any], stream: bool = False, model: str | None = None
+        self,
+        request: dict[str, Any],
+        stream: bool = False,
+        model: str | None = None,
+        *,
+        internal_request: InternalRequest | None = None,
     ) -> dict[str, Any]:
         """Copy the raw request dict, add the stream flag, substitute the routed model.
 
@@ -173,6 +193,10 @@ class OpenAIAdapter(
         body["stream"] = stream
         if model:
             body["model"] = model
+        if internal_request is not None and not body.get("prompt_cache_key"):
+            cache_key = prompt_cache_key_for_request(internal_request)
+            if cache_key:
+                body["prompt_cache_key"] = cache_key
         return self.native_body_hook(body)
 
     def _build_chat_raw(self, request, context):
@@ -195,8 +219,13 @@ class OpenAIAdapter(
             "chat_completion", self.COMPACT_ENDPOINT, model=request.get("model")
         )
         headers = self._build_headers()
+        body = dict(request)
+        if not body.get("prompt_cache_key"):
+            cache_key = prompt_cache_key_for_session_id(get_client_upstream_session_id())
+            if cache_key:
+                body["prompt_cache_key"] = cache_key
         client = await self._get_client()
-        response = await client.post(url, headers=headers, json=request)
+        response = await client.post(url, headers=headers, json=body)
         try:
             return response.status_code, response.json()
         except Exception:
@@ -217,7 +246,10 @@ class OpenAIAdapter(
             self._responses_url(model=request.model),
             self._build_headers(),
             self._build_responses_passthrough_body(
-                outbound.json_body, stream=False, model=request.model
+                outbound.json_body,
+                stream=False,
+                model=request.model,
+                internal_request=request,
             ),
         )
         body = parse_json_or_sse(response)
@@ -266,7 +298,7 @@ class OpenAIAdapter(
         if outbound.json_body is None:
             raise ValueError("_build_outbound_body returned no json_body for request_type='chat'")
         json_body: dict[str, Any] = self._build_responses_passthrough_body(
-            outbound.json_body, stream=True, model=request.model
+            outbound.json_body, stream=True, model=request.model, internal_request=request
         )
 
         url = self._responses_url(model=json_body.get("model"))
@@ -349,7 +381,7 @@ class OpenAIAdapter(
         if outbound.json_body is None:
             raise ValueError("_build_outbound_body returned no json_body for request_type='chat'")
         json_body: dict[str, Any] = self._build_responses_passthrough_body(
-            outbound.json_body, stream=True, model=request.model
+            outbound.json_body, stream=True, model=request.model, internal_request=request
         )
 
         url = self._responses_url(model=json_body.get("model"))

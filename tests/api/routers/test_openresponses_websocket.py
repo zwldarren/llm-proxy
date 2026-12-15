@@ -519,3 +519,45 @@ class TestOpenResponsesTurnState:
             with pytest.raises(WebSocketDisconnect) as exc_info:
                 ws.receive_json()
             assert exc_info.value.code == 1011
+
+
+class TestOpenResponsesWebSocketClientHeaders:
+    def test_session_headers_are_captured_per_turn(self, app):
+        from llm_proxy.providers.openai.client_headers import clear_client_headers
+        from llm_proxy.providers.session_headers import get_client_upstream_session_id
+
+        seen: list[str | None] = []
+
+        async def capture_process(protocol_request=None, req=None, context=None, **kwargs):
+            seen.append(get_client_upstream_session_id())
+            return StreamingResponse(
+                iter(
+                    [
+                        'event: response.completed\ndata: {"type":"response.completed",'
+                        '"response":{"id":"resp_ws1","status":"completed","output":[]}}\n\n'
+                    ]
+                ),
+                media_type="text/event-stream",
+            )
+
+        processor = MagicMock()
+        processor.process = capture_process
+        runtime_services(app).install_protocol_processor("openresponses", processor)
+
+        clear_client_headers()
+        with (
+            _client_for(app) as client,
+            client.websocket_connect(
+                "/v1/responses",
+                headers={
+                    "Authorization": "Bearer test-key-123",
+                    "session-id": "ws-session-1",
+                },
+            ) as ws,
+        ):
+            ws.send_json({"type": "response.create", "model": "gpt-5.2", "input": "hi"})
+            event = ws.receive_json()
+            assert event["type"] == "response.completed"
+
+        assert seen == ["ws-session-1"]
+        assert get_client_upstream_session_id() is None

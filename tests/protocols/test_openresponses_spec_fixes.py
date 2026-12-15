@@ -2165,3 +2165,62 @@ class TestCrossProtocolAndProviderCompatibility:
 
         body = prepare_native_body(adapter, internal, stream=False)
         assert "background_options" not in body
+
+
+class TestResponsesStreamingCacheWriteDetails:
+    def test_responses_completed_long_cache_write_is_clamped(self):
+        from llm_proxy.protocols.openresponses.streaming import (
+            OpenResponsesStreamingTransformer,
+        )
+
+        transformer = OpenResponsesStreamingTransformer(model="gpt-5.2", request_id="r1")
+        transformer._transform_responses_api_chunk(
+            {
+                "type": "response.completed",
+                "response": {
+                    "id": "resp_1",
+                    "status": "completed",
+                    "output": [],
+                    "usage": {
+                        "input_tokens": 100,
+                        "output_tokens": 10,
+                        "total_tokens": 110,
+                        "input_tokens_details": {
+                            "cache_write_tokens": 10,
+                            "cache_write_tokens_details": {"ttl_12h_tokens": 20},
+                        },
+                    },
+                },
+            }
+        )
+
+        assert transformer.state.cache_write_tokens == 10
+        assert transformer.state.cache_write_long_tokens == 10
+
+    def test_chat_chunk_long_cache_write_is_clamped(self):
+        from llm_proxy.protocols.openresponses.streaming import (
+            OpenResponsesStreamingTransformer,
+        )
+
+        transformer = OpenResponsesStreamingTransformer(model="gpt-5.2", request_id="r1")
+        transformer._transform_chat_completions_chunk(
+            {
+                "id": "c1",
+                "object": "chat.completion.chunk",
+                "created": 1,
+                "model": "gpt-5.2",
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                "usage": {
+                    "prompt_tokens": 100,
+                    "completion_tokens": 10,
+                    "total_tokens": 110,
+                    "prompt_tokens_details": {
+                        "cache_write_tokens": 10,
+                        "cache_write_tokens_details": {"ttl_12h_tokens": 20},
+                    },
+                },
+            }
+        )
+
+        assert transformer.state.cache_write_tokens == 10
+        assert transformer.state.cache_write_long_tokens == 10

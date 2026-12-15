@@ -312,3 +312,134 @@ class TestOpenAIChatGPTAdapter:
         client2.request = AsyncMock(return_value=standard_resp)
         models2 = await adapter.list_models(client=client2)
         assert [m.id for m in models2] == ["gpt-4o"]
+
+
+class TestOpenAIChatGPTSessionAffinity:
+    @pytest.fixture(autouse=True)
+    def _clean_client_headers(self):
+        from llm_proxy.providers.openai.client_headers import clear_client_headers
+
+        clear_client_headers()
+        yield
+        clear_client_headers()
+
+    def _request(self) -> InternalRequest:
+        return InternalRequest(
+            model="gpt-5",
+            conversation=ConversationContext(
+                messages=[Message(role="user", content=[TextBlock(text="hi")])]
+            ),
+        )
+
+    def test_oauth_headers_forward_hyphenated_session_headers(self):
+        from llm_proxy.providers.openai.client_headers import capture_client_headers
+
+        capture_client_headers({"session-id": "sess-1", "thread-id": "sess-1"})
+        headers = OpenAIChatGPTAdapter(provider_name="x")._build_oauth_headers("tok")
+
+        assert headers["session-id"] == "sess-1"
+        assert headers["thread-id"] == "sess-1"
+
+    def test_oauth_headers_add_canonical_session_id_for_resolved_alias(self):
+        from llm_proxy.providers.openai.client_headers import capture_client_headers
+
+        capture_client_headers({"x-session-affinity": "pi-1"})
+        headers = OpenAIChatGPTAdapter(provider_name="x")._build_oauth_headers(
+            "tok", session_id="pi-1"
+        )
+
+        assert headers["x-session-affinity"] == "pi-1"
+        assert headers["session-id"] == "pi-1"
+
+    def test_conflicting_session_spellings_forward_only_resolved_id(self):
+        from llm_proxy.providers.openai.client_headers import capture_client_headers
+
+        capture_client_headers({"session_id": "stale", "session-id": "chosen"})
+        headers = OpenAIChatGPTAdapter(provider_name="x")._build_oauth_headers("tok")
+
+        assert headers["session-id"] == "chosen"
+        assert "session_id" not in headers
+
+    def test_long_session_id_header_matches_body_prompt_cache_key(self):
+        from llm_proxy.providers.openai.client_headers import capture_client_headers
+
+        capture_client_headers({"session-id": "s" * 80, "thread-id": "s" * 80})
+        adapter = OpenAIChatGPTAdapter(provider_name="x")
+        request = self._request()
+        body = adapter._prepare_responses_body(
+            {"model": "gpt-5"}, model="gpt-5", internal_request=request
+        )
+        cache_key = body["prompt_cache_key"]
+        headers = adapter._build_oauth_headers("tok", session_id=cache_key)
+
+        assert headers["session-id"] == cache_key
+        assert len(cache_key) == 64
+
+    def test_explicit_prompt_cache_key_sets_the_session_id_header(self):
+        from llm_proxy.providers.openai.client_headers import capture_client_headers
+
+        capture_client_headers({"session-id": "sess-1"})
+        adapter = OpenAIChatGPTAdapter(provider_name="x")
+        request = self._request()
+        body = adapter._prepare_responses_body(
+            {"model": "gpt-5", "prompt_cache_key": "client-key"},
+            model="gpt-5",
+            internal_request=request,
+        )
+        headers = adapter._build_oauth_headers("tok", session_id=body["prompt_cache_key"])
+
+        assert headers["session-id"] == "client-key"
+
+    def test_prepare_body_derives_prompt_cache_key_from_session_header(self):
+        from llm_proxy.providers.openai.client_headers import capture_client_headers
+
+        capture_client_headers({"session-id": "sess-cache-1", "thread-id": "sess-cache-1"})
+        adapter = OpenAIChatGPTAdapter(provider_name="x")
+        request = self._request()
+
+        body = adapter._prepare_responses_body(
+            {"model": "gpt-5"}, model="gpt-5", internal_request=request
+        )
+
+        assert body["prompt_cache_key"] == "sess-cache-1"
+        assert body["stream"] is True
+        assert body["store"] is False
+
+    def test_prepare_body_keeps_explicit_prompt_cache_key(self):
+        from llm_proxy.providers.openai.client_headers import capture_client_headers
+
+        capture_client_headers({"session-id": "sess-cache-1"})
+        adapter = OpenAIChatGPTAdapter(provider_name="x")
+        request = self._request()
+
+        body = adapter._prepare_responses_body(
+            {"model": "gpt-5", "prompt_cache_key": "client-key"},
+            model="gpt-5",
+            internal_request=request,
+        )
+
+        assert body["prompt_cache_key"] == "client-key"
+
+    @pytest.mark.asyncio
+    async def test_chat_completion_sends_cache_affinity_key_and_session_header(self):
+        from llm_proxy.providers.openai.client_headers import capture_client_headers
+
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.headers = {}
+        mock_response.json = MagicMock(side_effect=ValueError("SSE body"))
+        mock_response.text = _sse_response_payload("Plan reply")
+        mock_client = MagicMock()
+        mock_client.post = AsyncMock(return_value=mock_response)
+
+        capture_client_headers({"x-session-affinity": "pi-session-7"})
+        adapter = OpenAIChatGPTAdapter(
+            provider_name="my-chatgpt",
+            http_client=mock_client,
+            token_provider=lambda: "oauth_access_token_1",
+        )
+        await adapter.chat_completion(self._request())
+
+        sent = mock_client.post.call_args.kwargs
+        assert sent["json"]["prompt_cache_key"] == "pi-session-7"
+        assert sent["headers"]["session-id"] == "pi-session-7"
