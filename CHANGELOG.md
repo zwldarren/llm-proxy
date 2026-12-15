@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.6.6](https://github.com/zwldarren/llm-proxy/compare/v0.6.5...v0.6.6) (2026-12-15)
+
+
+### Features
+
+* **logs:** name missing measurements instead of a bare dash ([60c9949](https://github.com/zwldarren/llm-proxy/commit/60c9949985cdbbe475a0d33f725788f2a6070d8f))
+* **media:** carry audio files and video references on the Responses wire ([1d562d6](https://github.com/zwldarren/llm-proxy/commit/1d562d6a8422f70bdae9dc137904fb26e7e7e41f))
+* **media:** kept media output slots and gated routing by input modality ([d63b597](https://github.com/zwldarren/llm-proxy/commit/d63b597e84cb46bdfc2c68e9856f4b713c76d7e8))
+* **reasoning:** added credential provenance and per-wire admission ([c5a1cc2](https://github.com/zwldarren/llm-proxy/commit/c5a1cc2097640c24793e0c875e3b0f754fc3e034))
+* **roles:** learned system/developer role preferences from errors ([a9c5cfd](https://github.com/zwldarren/llm-proxy/commit/a9c5cfdd480795fcce20a9003f3af00f691d3f1f))
+
+
+### Bug Fixes
+
+* **providers:** fixed provider health tracking across selection, streams, and routing ([298a2ca](https://github.com/zwldarren/llm-proxy/commit/298a2ca7fb48163ccdfee7fe8b9a48ff59a8f9a1))
+
 ## [0.6.5](https://github.com/zwldarren/llm-proxy/compare/v0.6.4...v0.6.5) (2026-12-11)
 
 
