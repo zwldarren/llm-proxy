@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.7](https://github.com/zwldarren/llm-proxy/compare/v0.6.6...v0.6.7) (2026-12-15)
+
+
+### Bug Fixes
+
+* **providers:** carry session cache affinity and cache-write usage across Responses ([f135c13](https://github.com/zwldarren/llm-proxy/commit/f135c13c3997e8a583e5d0750db43204134837bc))
+
 ## [0.6.6](https://github.com/zwldarren/llm-proxy/compare/v0.6.5...v0.6.6) (2026-12-15)
 
 
