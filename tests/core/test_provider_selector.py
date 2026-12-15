@@ -12,6 +12,7 @@ from llm_proxy.core.provider_selector import (
     ErrorCategory,
     ProviderSelector,
     classify_error,
+    enumerate_provider_mapping_groups,
 )
 
 
@@ -214,6 +215,36 @@ class TestProviderSelectorSelection:
         # Second selection should exhaust due to max_fallback_attempts
         assert selector.select_next_provider() is None  # Exhausted due to max_fallback_attempts
 
+    def test_max_fallback_attempts_caps_a_longer_chain(self):
+        """The configured limit stops the chain while other mappings remain."""
+        selector = create_test_selector(
+            providers=[
+                {"provider": "a", "priority": 3},
+                {"provider": "b", "priority": 2},
+                {"provider": "c", "priority": 1},
+            ],
+            max_fallback_attempts=2,
+        )
+
+        assert selector.select_next_provider().provider_name == "a"
+        assert selector.select_next_provider().provider_name == "b"
+        assert selector.select_next_provider() is None
+        assert selector.exhausted
+        assert selector.attempt_count == 2
+
+    def test_attempts_are_recorded_for_selection_and_outcome(self):
+        selector = create_test_selector(
+            providers=[{"provider": "a", "priority": 2}, {"provider": "b", "priority": 1}]
+        )
+        selector.select_next_provider()
+        selector.record_last_failure(503)
+        assert [a.success for a in selector.state.attempts] == [False]
+        assert selector.state.attempts[0].status_code == 503
+
+        selector.select_next_provider()
+        selector.record_last_success()
+        assert [a.success for a in selector.state.attempts] == [False, True]
+
     def test_same_provider_different_models(self):
         """Test that same provider with different model names is unique."""
         selector = create_test_selector(
@@ -259,7 +290,7 @@ class TestProviderMappingIdentity:
         """(provider name, mapping key) pairs in the selector's own order."""
         return [
             (provider.provider, key)
-            for group in selector._get_providers_by_priority_with_keys()
+            for group in enumerate_provider_mapping_groups(selector.model_config)
             for provider, key in group
         ]
 
@@ -873,6 +904,41 @@ class TestProviderSelectorCircuitBreaker:
         assert state is not None
         assert state["state"] == "CLOSED"
 
+    def test_read_only_checks_do_not_consume_the_half_open_probe(self):
+        """should_retry/prepare availability scans must not spend the probe."""
+        import time
+
+        store = CircuitBreakerStore(
+            CircuitBreakerConfig(failure_threshold=1, cooldown_seconds=0.05)
+        )
+        selector = create_test_selector(
+            providers=[
+                {"provider": "primary", "priority": 10},
+                {"provider": "backup", "priority": 1},
+            ]
+        )
+        selector.circuit_breaker = store
+        primary_key = enumerate_provider_mapping_groups(selector.model_config)[0][0][1]
+        store.record_failure(primary_key)
+        time.sleep(0.06)
+
+        fresh = create_test_selector(
+            providers=[
+                {"provider": "primary", "priority": 10},
+                {"provider": "backup", "priority": 1},
+            ]
+        )
+        fresh.circuit_breaker = store
+        error = ProviderError(message="boom", error_type="api_error", status_code=503)
+        assert fresh.should_retry(error=error, status_code=503) is True
+        # The probe is still unclaimed until selection actually takes it.
+        assert store.get_state(primary_key)["state"] == "OPEN"
+
+        result = fresh.select_next_provider()
+        assert result is not None
+        assert result.provider_name == "primary"
+        assert store.get_state(primary_key)["state"] == "HALF_OPEN"
+
     def test_record_methods_safe_without_circuit_breaker(self):
         """record_last_failure/success should not raise when circuit_breaker is None."""
         selector = create_test_selector(
@@ -1071,6 +1137,34 @@ class TestProviderStrategies:
 
         assert selector.state.sticky_key is None
         assert redis.data == {}
+
+    async def test_pin_last_selected_provider_persists_the_fallback(self):
+        """After falling back inside a group, the new mapping becomes the pin."""
+        from llm_proxy.config.types.model import ProviderSelectionStrategy
+
+        selector = create_test_selector(
+            providers=[
+                {"provider": "a", "priority": 1},
+                {"provider": "b", "priority": 1},
+            ]
+        )
+        selector.strategy = ProviderSelectionStrategy.SESSION_STICKY
+        selector.model_name = "test-model"
+        selector.conversation_key = "conv-42"
+        redis = FakeRedis()
+        selector.redis = redis
+
+        await selector.prepare()
+        first = selector.select_next_provider()
+        second = selector.select_next_provider()
+        assert first is not None and second is not None
+        assert second.provider_name != first.provider_name
+
+        await selector.pin_last_selected_provider()
+
+        key = "routing:conv:conv-42:provider:test-model"
+        assert redis.data[key] == selector.state.last_selected_key
+        assert selector.state.sticky_key == selector.state.last_selected_key
 
     def test_record_last_success_feeds_stats_store(self):
         """record_last_success(duration) records EWMA latency for the key."""

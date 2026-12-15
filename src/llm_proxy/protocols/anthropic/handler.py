@@ -203,7 +203,7 @@ async def _forward_count_tokens(
     from llm_proxy.api.context import build_request_context
 
     context = await build_request_context(request, fastapi_request, protocol_name="anthropic")
-    selection = context.orchestrator.select_next_provider()
+    selection = context.orchestrator.select_next_provider(acquire_probe=False)
     if selection is None:
         return None
 

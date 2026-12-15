@@ -58,6 +58,7 @@ def _build_context(role_transformed: bool | None = None) -> RequestContext:
     is exactly what masked the normalize-order regression (see the sticky-role
     test below)."""
     orchestrator = MagicMock()
+    orchestrator.pin_last_selected_provider = AsyncMock()
     if role_transformed is not None:
         orchestrator.state.role_transformed = role_transformed
     return RequestContext(

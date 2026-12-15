@@ -2028,3 +2028,44 @@ def test_terminal_frame_ignores_model_text() -> None:
         'data: {"type":"response.output_text.delta","delta":"event: message_stop data: [DONE]"}\n\n'
     )
     assert StreamLifecycle._is_terminal_frame(frame) is False
+
+
+def test_record_provider_outcome_settles_the_breaker() -> None:
+    from llm_proxy.core.exceptions import ProviderError
+    from llm_proxy.core.processing.stream_lifecycle import _record_provider_outcome
+
+    ok = MagicMock()
+    _record_provider_outcome(ok, None)
+    ok.record_last_success.assert_called_once_with()
+    ok.record_last_failure.assert_not_called()
+
+    disconnected = MagicMock()
+    _record_provider_outcome(disconnected, ClientDisconnectedError())
+    disconnected.record_last_success.assert_called_once_with()
+    disconnected.record_last_failure.assert_not_called()
+
+    failed = MagicMock()
+    _record_provider_outcome(
+        failed, ProviderError(message="cut", error_type="api_error", status_code=502)
+    )
+    failed.record_last_success.assert_not_called()
+    failed.record_last_failure.assert_called_once_with(502)
+
+
+async def test_ttft_observed_once_across_prefetched_chunks() -> None:
+    """TTFT is one sample per request, not one per replayed prefetched chunk."""
+    from llm_proxy.core.provider_stats import KIND_TTFT
+
+    orchestrator = MagicMock()
+    orchestrator.pin_last_selected_provider = AsyncMock()
+    lifecycle = _lifecycle(
+        first_chunks=["frame:a", "frame:b", "frame:c"],
+        stream=_stream("[DONE]"),
+        orchestrator=orchestrator,
+    )
+
+    await _collect(lifecycle.events())
+
+    assert lifecycle.first_chunk_time is not None
+    orchestrator.record_last_latency.assert_called_once()
+    assert orchestrator.record_last_latency.call_args.kwargs["kind"] == KIND_TTFT

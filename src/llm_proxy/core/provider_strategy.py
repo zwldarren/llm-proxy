@@ -262,6 +262,14 @@ def _sticky_ordered(
     return head + tail
 
 
+async def _write_sticky_pin(redis: Any, redis_key: str, stored: str, action: str) -> None:
+    """Write the conversation's pin, logging and swallowing Redis errors."""
+    try:
+        await redis.setex(redis_key, STICKY_TTL_SECONDS, stored)
+    except Exception as exc:
+        logger.warning(f"Redis sticky-provider {action} failed for key {redis_key}: {exc}")
+
+
 async def _refresh_sticky_ttl(
     redis: Any,
     redis_key: str,
@@ -277,11 +285,22 @@ async def _refresh_sticky_ttl(
     """
     if available and _sticky_ranked(available, conv_key)[0][1] == stored:
         return
-    try:
-        await redis.setex(redis_key, STICKY_TTL_SECONDS, stored)
-    except Exception as exc:
-        # Losing the refresh only shortens the pin's life; keep it diagnosable.
-        logger.warning(f"Redis sticky-provider refresh failed for key {redis_key}: {exc}")
+    await _write_sticky_pin(redis, redis_key, stored, "refresh")
+
+
+async def persist_sticky_key(sticky_key: str, ctx: StrategyContext) -> None:
+    """Persist *sticky_key* as the conversation's pin, best effort.
+
+    Called after a fallback succeeds: the backup is now the warmed provider, so
+    the next turn should keep using it instead of starting again on the failed
+    head. Redis errors are logged and swallowed; losing the pin only means the
+    next turn re-derives one by rendezvous hashing.
+    """
+    conv_key = ctx.conversation_key
+    if not conv_key or ctx.redis is None or not sticky_key:
+        return
+    redis_key = _sticky_redis_key(conv_key, ctx.model_name)
+    await _write_sticky_pin(ctx.redis, redis_key, sticky_key, "persist")
 
 
 async def resolve_sticky_key(
@@ -359,5 +378,6 @@ __all__ = [
     "StrategyContext",
     "order_providers",
     "pick_provider",
+    "persist_sticky_key",
     "resolve_sticky_key",
 ]

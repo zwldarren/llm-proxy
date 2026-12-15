@@ -184,6 +184,7 @@ class TestProcessingToProviderLayer:
     def mock_orchestrator(self):
         """Create a mock orchestrator for testing."""
         orchestrator = MagicMock()
+        orchestrator.pin_last_selected_provider = AsyncMock()
         orchestrator.select_next_provider = MagicMock(
             return_value=MagicMock(
                 provider_name="test-provider",

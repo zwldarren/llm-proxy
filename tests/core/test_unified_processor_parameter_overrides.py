@@ -28,6 +28,7 @@ async def test_event_context_request_body_reflects_applied_overrides(monkeypatch
     )
 
     orchestrator = MagicMock()
+    orchestrator.pin_last_selected_provider = AsyncMock()
     orchestrator.select_next_provider.return_value = selection
 
     adapter = MagicMock()
@@ -97,6 +98,7 @@ async def test_event_context_request_body_reflects_applied_overrides(monkeypatch
 def _build_pipeline_mocks(selection, adapter):
     """Shared pipeline scaffolding: orchestrator, tracing registry, request."""
     orchestrator = MagicMock()
+    orchestrator.pin_last_selected_provider = AsyncMock()
     orchestrator.select_next_provider.return_value = selection
 
     tracing_registry = MagicMock()

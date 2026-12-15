@@ -806,7 +806,7 @@ export default {
     priorityHelp:
       "Higher priority number means higher selection priority. Providers with the same priority are picked according to the provider strategy (see Settings → Advanced).",
     weightHelp:
-      "Weight splits traffic between providers of the same priority: a weight of 2 receives twice the requests of a weight of 1, and 0 keeps a provider as a last-resort fallback. 1 (the default) leaves the split unchanged.",
+      "Weight ranks providers of the same priority. `random` picks twice as often at 2 as at 1, `session_sticky` weights the conversation hash, and `cost_optimized` / `balanced` divide their score by it. 0 keeps a provider as a last-resort fallback; 1 (the default) is neutral.",
     addProvider: "Add mapping",
     removeMapping: "Remove provider mapping",
     removeMappingNamed: "Remove {name} provider mapping",

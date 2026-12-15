@@ -124,9 +124,10 @@ How providers of the same priority are ordered when several can serve a model:
 
 Higher-priority groups are always tried before lower ones, regardless of strategy.
 
-Each provider mapping also has a **weight** (default `1`) that splits traffic within
-its priority group: `2` receives twice the requests of `1`, and `0` keeps the
-provider as a last-resort fallback. See
+Each provider mapping also has a **weight** (default `1`) that orders it inside
+its priority group: probabilistic strategies split traffic in proportion to it,
+ranking strategies divide their score by it, and `0` keeps the provider as a
+last-resort fallback. See
 [Models & Pricing → Provider priority](models.md#provider-priority-and-fallback).
 
 The sticky key prefers the client's session header (`x-opencode-session`,

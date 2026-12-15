@@ -243,6 +243,9 @@ async def realtime_websocket(websocket: WebSocket) -> None:
 
     provider_config = selection.provider_config
     if provider_config.type not in _REALTIME_PROVIDER_TYPES:
+        # The probe was reserved for this attempt; settle it as healthy so an
+        # unsupported provider type does not leave a HALF_OPEN probe dangling.
+        orchestrator.record_last_success()
         await _ws_fail(
             websocket,
             f"Provider '{selection.provider_name}' (type '{provider_config.type}') "
@@ -263,6 +266,7 @@ async def realtime_websocket(websocket: WebSocket) -> None:
         upstream_conn = await connect_upstream(url, headers, timeout=provider_config.timeout)
     except Exception as exc:  # noqa: BLE001 - map any connect failure to an error event
         logger.warning(f"Upstream Realtime connection failed: {exc}")
+        orchestrator.record_last_failure()
         await _ws_fail(
             websocket,
             "Upstream connection failed",
@@ -271,6 +275,7 @@ async def realtime_websocket(websocket: WebSocket) -> None:
             code="upstream_connection_failed",
         )
         return
+    orchestrator.record_last_success()
 
     # One id names the connection: it is the request id on every row the relay
     # writes and the session id the usage observer groups turns under.

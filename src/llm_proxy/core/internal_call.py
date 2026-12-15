@@ -130,7 +130,9 @@ def select_internal_provider(
     """Pick the first available provider for a model, without HTTP or Redis.
 
     Plain ``RANDOM``: an internal call has no session affinity and no fallback
-    walk; the caller falls back to its own default instead.
+    walk; the caller falls back to its own default instead. The breaker view is
+    read-only (``acquire_probe=False``) and failures are never recorded, so a
+    judge timeout cannot mark a provider unhealthy for real traffic (ADR-0018).
     """
     selector = create_provider_selector(
         model_config=model_config,
@@ -140,7 +142,7 @@ def select_internal_provider(
         stats_store=stats_store,
         default_max_retries=INTERNAL_CALL_ATTEMPTS,
     )
-    return selector.select_next_provider()
+    return selector.select_next_provider(acquire_probe=False)
 
 
 async def call_systemone(

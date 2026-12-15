@@ -73,52 +73,73 @@ class CircuitBreakerStore:
             f"cooldown_seconds={config.cooldown_seconds}"
         )
 
-    def is_available(self, provider_key: str) -> bool:
-        """Whether *provider_key* can receive a request.
+    def _probe_window_elapsed(self, circuit: _Circuit, now: float) -> bool:
+        return now - circuit.last_state_change >= self._config.cooldown_seconds
 
-        May transition OPEN -> HALF_OPEN when the cooldown has elapsed.
+    def _admits_request(self, circuit: _Circuit, now: float) -> bool:
+        """Whether the circuit admits one request at *now*, without mutating it."""
+        if circuit.state == CircuitState.CLOSED:
+            return True
+        if circuit.state == CircuitState.OPEN:
+            return self._probe_window_elapsed(circuit, now)
+        if circuit.state == CircuitState.HALF_OPEN:
+            # A probe already in flight is presumed lost after ``cooldown_seconds``
+            # (e.g. a client disconnect), so a fresh probe is allowed.
+            return circuit.half_open_request_allowed or self._probe_window_elapsed(circuit, now)
+        # Defensive fallback: unknown future states default to available
+        return True
+
+    def is_available(self, provider_key: str) -> bool:
+        """Whether *provider_key* could receive a request now, without mutating state.
+
+        Read-only by contract: callers that only inspect candidates (sticky
+        resolution, retry planning, internal calls) must not consume the single
+        HALF_OPEN probe slot. Actual selection uses :meth:`try_acquire`.
         """
         if not self._config.enabled:
             return True
+        circuit = self._circuits.get(provider_key)
+        return circuit is None or self._admits_request(circuit, time.time())
 
+    def try_acquire(self, provider_key: str) -> bool:
+        """Reserve *provider_key* for one request, transitioning OPEN -> HALF_OPEN.
+
+        Must be called only after choosing the candidate, not while merely
+        filtering it: OPEN circuits become HALF_OPEN and HALF_OPEN allows exactly
+        one probe at a time.
+        """
+        if not self._config.enabled:
+            return True
         circuit = self._circuits.get(provider_key)
         if circuit is None:
             return True
-
+        now = time.time()
+        if not self._admits_request(circuit, now):
+            return False
         if circuit.state == CircuitState.CLOSED:
             return True
-
         if circuit.state == CircuitState.OPEN:
-            elapsed = time.time() - circuit.last_state_change
-            if elapsed >= self._config.cooldown_seconds:
-                circuit.state = CircuitState.HALF_OPEN
-                circuit.last_state_change = time.time()
-                circuit.half_open_request_allowed = True
-                logger.info(
-                    f"Circuit breaker for '{provider_key}' transitioning "
-                    f"OPEN → HALF_OPEN after {elapsed:.1f}s cooldown"
-                )
-            else:
-                return False
-
-        # HALF_OPEN: allow exactly one probe request at a time
+            elapsed = now - circuit.last_state_change
+            circuit.state = CircuitState.HALF_OPEN
+            circuit.last_state_change = now
+            circuit.half_open_request_allowed = False
+            logger.info(
+                f"Circuit breaker for '{provider_key}' transitioning "
+                f"OPEN → HALF_OPEN after {elapsed:.1f}s cooldown"
+            )
+            return True
         if circuit.state == CircuitState.HALF_OPEN:
             if circuit.half_open_request_allowed:
                 circuit.half_open_request_allowed = False
                 return True
-            # A probe already in flight is presumed lost after ``cooldown_seconds``
-            # (e.g. a client disconnect), so a fresh probe is allowed.
-            elapsed = time.time() - circuit.last_state_change
-            if elapsed >= self._config.cooldown_seconds:
-                circuit.half_open_request_allowed = True
-                logger.info(
-                    f"Circuit breaker for '{provider_key}' allowing another "
-                    f"HALF_OPEN probe after {elapsed:.1f}s (previous probe lost)"
-                )
-                return True
-            return False
-
-        # Defensive fallback: unknown future states default to available
+            elapsed = now - circuit.last_state_change
+            circuit.last_state_change = now
+            circuit.half_open_request_allowed = False
+            logger.info(
+                f"Circuit breaker for '{provider_key}' allowing another "
+                f"HALF_OPEN probe after {elapsed:.1f}s (previous probe lost)"
+            )
+            return True
         return True
 
     def record_failure(self, provider_key: str) -> None:
@@ -176,6 +197,14 @@ class CircuitBreakerStore:
             removed = self._circuits.pop(provider_key, None)
             if removed:
                 logger.info(f"Circuit breaker reset for '{provider_key}'")
+
+    def prune(self, valid_keys: set[str]) -> None:
+        """Drop circuits whose mapping key no longer exists in the config."""
+        removed = [key for key in self._circuits if key not in valid_keys]
+        for key in removed:
+            del self._circuits[key]
+        if removed:
+            logger.info(f"Pruned {len(removed)} stale circuit breaker(s) after config reload")
 
     @property
     def circuit_count(self) -> int:

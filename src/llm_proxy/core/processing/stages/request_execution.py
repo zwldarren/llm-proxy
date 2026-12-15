@@ -78,11 +78,6 @@ class RetryExecutor:
         while True:
             try:
                 result = await state.strategy.execute(current_request, current_adapter, context)
-                context.orchestrator.record_last_success(
-                    None
-                    if isinstance(result, StreamingResponseMarker)
-                    else state.event_context.latency_ms
-                )
                 if (
                     context.web_search_interceptor is not None
                     and context.proxy_web_search_active
@@ -123,6 +118,12 @@ class RetryExecutor:
                             counter=counter,
                         )
 
+                # A streaming marker only announces that the stream path owns the
+                # attempt; its lifecycle settles latency and breaker success once
+                # the stream produces content and finishes.
+                if not isinstance(result, StreamingResponseMarker):
+                    context.orchestrator.record_last_success(state.event_context.latency_ms)
+                    await context.orchestrator.pin_last_selected_provider()
                 return result, None
 
             except ConfigurationError:
@@ -131,6 +132,7 @@ class RetryExecutor:
                 decision = plan_fallback(e, context.orchestrator, current_adapter.provider_name)
 
                 if decision.action is FallbackAction.ABORT:
+                    context.orchestrator.record_last_failure(decision.error.status_code)
                     return None, decision.error
 
                 if decision.action is FallbackAction.RETRY_ROLE_TRANSFORM:

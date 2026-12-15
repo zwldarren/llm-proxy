@@ -842,7 +842,7 @@ class TestCompactPassthrough:
         from llm_proxy.api.routers import openresponses as or_module
 
         class FakeOrchestrator:
-            def select_next_provider(self):
+            def select_next_provider(self, *, acquire_probe: bool = True):
                 return object()
 
         class FakeContext:

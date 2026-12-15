@@ -26,6 +26,9 @@ class SelectionState:
     start_time: float | None = None
     last_selected_key: str | None = None
     sticky_key: str | None = None
+    # True when prepare() resolved this request's sticky pin; a single-candidate
+    # group skips Redis, so a successful request must not start writing pins.
+    sticky_active: bool = False
 
     @property
     def attempt_count(self) -> int:

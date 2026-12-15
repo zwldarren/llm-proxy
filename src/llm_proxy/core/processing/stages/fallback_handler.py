@@ -69,6 +69,8 @@ class FallbackHandler:
         """
         decision = plan_fallback(error, context.orchestrator, current_adapter.provider_name)
         if decision.action is not FallbackAction.RETRY_NEXT_PROVIDER:
+            if decision.action is FallbackAction.ABORT:
+                context.orchestrator.record_last_failure(decision.error.status_code)
             return None
         logger.warning(log_message)
         record_fallback(
@@ -173,6 +175,7 @@ class FallbackHandler:
         decision = plan_fallback(e, context.orchestrator, current_adapter.provider_name)
 
         if decision.action is FallbackAction.ABORT:
+            context.orchestrator.record_last_failure(decision.error.status_code)
             return self._error_handler.format_response(decision.error)
 
         if decision.action is FallbackAction.RETRY_ROLE_TRANSFORM:

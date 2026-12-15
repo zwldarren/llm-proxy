@@ -120,8 +120,9 @@ class ModelProviderRecord(Base):
         ForeignKey("providers.id", ondelete="CASCADE"), nullable=False
     )
     priority: Mapped[int] = mapped_column(default=0)
-    # Share of traffic inside this priority group: 1 is neutral (2 is picked
-    # twice as often), 0 keeps the mapping as a last-resort fallback only.
+    # Selection weight inside this priority group: 1 is neutral, 0 keeps the
+    # mapping as a last-resort fallback only. Its meaning per strategy lives in
+    # core/provider_strategy.py (probability share or score preference).
     # Non-null so a mapping inserted outside the ORM still parses as "normal".
     weight: Mapped[float] = mapped_column(Float, default=1.0, server_default=text("1.0"))
     provider_model_name: Mapped[str | None] = mapped_column(String(200), nullable=True)

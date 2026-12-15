@@ -99,7 +99,7 @@ MCP 服务器的默认拒绝策略：允许/禁止的命令、环境变量过滤
 
 高优先级组始终先于低优先级组尝试。
 
-每个提供商映射还带有**权重**（默认 `1`），用于在同优先级组内分配流量：权重 `2` 接收的请求是权重 `1` 的两倍，权重 `0` 仅作最后兜底。见[模型与定价 → 提供商优先级](/zh/admin/models#provider-priority-and-fallback)。
+每个提供商映射还带有**权重**（默认 `1`），用于在同优先级组内排序：概率型策略按比例分配流量，排序型策略把打分除以权重，权重 `0` 仅作最后兜底。见[模型与定价 → 提供商优先级](/zh/admin/models#provider-priority-and-fallback)。
 
 会话粘性依次取用客户端会话头（`x-opencode-session`、`x-claude-code-session-id`、Codex `x-codex-turn-metadata`、Pi `x-session-affinity` 等）、请求体中的会话 ID、可信代理传入的 `x-session-id`，最后取首条用户消息的哈希。Redis 会保留绑定 30 分钟，并在回退提供商持续服务时自动续期。
 

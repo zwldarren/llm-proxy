@@ -147,6 +147,7 @@ class TestUnifiedProcessorTracing:
         adapter.provider_name = "test-provider"
 
         orchestrator = MagicMock()
+        orchestrator.pin_last_selected_provider = AsyncMock()
         orchestrator.should_retry.return_value = False
         orchestrator.select_next_provider.return_value = MagicMock(
             provider_name="test-provider",
@@ -220,6 +221,7 @@ class TestUnifiedProcessorTracing:
         adapter.stream_chat_completion = AsyncMock(return_value=_mock_stream())
 
         orchestrator = MagicMock()
+        orchestrator.pin_last_selected_provider = AsyncMock()
         orchestrator.should_retry.return_value = False
         orchestrator.select_next_provider.return_value = MagicMock(
             provider_name="test-provider",
@@ -308,6 +310,7 @@ class TestUnifiedProcessorTracing:
         adapter.stream_chat_completion = AsyncMock(return_value=_mock_stream())
 
         orchestrator = MagicMock()
+        orchestrator.pin_last_selected_provider = AsyncMock()
         orchestrator.should_retry.return_value = False
         orchestrator.select_next_provider.return_value = MagicMock(
             provider_name="test-provider",
@@ -360,6 +363,7 @@ class TestUnifiedProcessorTracing:
         adapter.provider_name = "test-provider"
 
         orchestrator = MagicMock()
+        orchestrator.pin_last_selected_provider = AsyncMock()
         orchestrator.should_retry.return_value = False
         orchestrator.select_next_provider.return_value = MagicMock(
             provider_name="test-provider",
@@ -427,6 +431,7 @@ class TestUnifiedProcessorTracing:
         adapter.stream_chat_completion = AsyncMock(return_value=_mock_stream())
 
         orchestrator = MagicMock()
+        orchestrator.pin_last_selected_provider = AsyncMock()
         orchestrator.should_retry.return_value = False
         orchestrator.select_next_provider.return_value = MagicMock(
             provider_name="test-provider",

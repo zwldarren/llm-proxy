@@ -96,8 +96,9 @@ class ModelProviderMapping(BaseModel, ValidatorMixin):
         default=1.0,
         ge=0,
         description=(
-            "Relative share of traffic this mapping receives inside its priority group "
-            "(1 = normal, 2 = twice as likely as a 1, 0 = last-resort only)"
+            "Relative weight inside its priority group (1 = normal, 0 = last-resort "
+            "only). random samples proportionally; session_sticky weights the "
+            "conversation hash; cost_optimized/balanced divide their score by it"
         ),
     )
     provider_model_name: str = Field(

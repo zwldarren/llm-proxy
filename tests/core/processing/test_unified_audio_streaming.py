@@ -78,6 +78,7 @@ async def test_speech_streaming_response_media_type():
     adapter.stream_speech = AsyncMock(return_value=_mock_stream())
 
     orchestrator = MagicMock()
+    orchestrator.pin_last_selected_provider = AsyncMock()
     orchestrator.should_retry.return_value = False
 
     context = RequestContext(
@@ -123,6 +124,7 @@ async def test_speech_streaming_response_media_type_opus():
     adapter.stream_speech = AsyncMock(return_value=_mock_stream())
 
     orchestrator = MagicMock()
+    orchestrator.pin_last_selected_provider = AsyncMock()
     orchestrator.should_retry.return_value = False
 
     context = RequestContext(
@@ -163,6 +165,7 @@ async def test_transcription_streaming_response_media_type():
     adapter.stream_transcription = AsyncMock(return_value=_mock_stream())
 
     orchestrator = MagicMock()
+    orchestrator.pin_last_selected_provider = AsyncMock()
     orchestrator.should_retry.return_value = False
 
     context = RequestContext(

@@ -390,6 +390,7 @@ def _retention_sweep_listener(
 
 async def _sync_circuit_breaker_config(app: FastAPI, config: ProxyConfig) -> None:
     from llm_proxy.core.circuit_breaker import CircuitBreakerConfig
+    from llm_proxy.core.provider_selector import provider_mapping_keys
 
     store = runtime_services(app).circuit_breaker()
     if store is None:
@@ -403,6 +404,9 @@ async def _sync_circuit_breaker_config(app: FastAPI, config: ProxyConfig) -> Non
     )
     if store.config != new_config:
         store.update_config(new_config)
+
+    valid_keys = {key for model in config.models.values() for key in provider_mapping_keys(model)}
+    store.prune(valid_keys)
 
 
 async def startup_circuit_breaker(app: FastAPI) -> None:

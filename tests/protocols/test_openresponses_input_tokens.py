@@ -75,7 +75,7 @@ class TestUpstreamForwarding:
             provider_model_name = "MiniMax-M3"
 
         class _Orchestrator:
-            def select_next_provider(self):
+            def select_next_provider(self, *, acquire_probe: bool = True):
                 return _Selection()
 
         class _Services:
@@ -113,7 +113,7 @@ class TestUpstreamForwarding:
             provider_model_name = "some-model"
 
         class _Orchestrator:
-            def select_next_provider(self):
+            def select_next_provider(self, *, acquire_probe: bool = True):
                 return _Selection()
 
         class _Services:

@@ -173,7 +173,7 @@ async def _try_native_compact_passthrough(request: Request) -> JSONResponse | No
         context = await build_request_context(
             cast(HasModel, raw_body), request, protocol_name="openresponses"
         )
-        selection = context.orchestrator.select_next_provider()
+        selection = context.orchestrator.select_next_provider(acquire_probe=False)
         if selection is None:
             return None
         adapter = await context.adapter_factory(request, selection)

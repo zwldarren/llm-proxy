@@ -779,7 +779,7 @@ export default {
     priorityHelp:
       "数字越大优先级越高。优先级相同的提供商将按全局“提供商选择策略”进行调用（设置 → 高级）。",
     weightHelp:
-      "权重用于在同优先级的提供商之间分配流量：权重 2 被选中的次数是权重 1 的两倍，权重 0 表示只作为最后兜底（默认值 1 不改变分配结果）。",
+      "权重用于在同优先级的提供商之间排序：`random` 按比例抽样（权重 2 被选中的次数是 1 的两倍），`session_sticky` 将权重计入会话哈希，`cost_optimized` / `balanced` 把打分除以权重。权重 0 表示只作为最后兜底，默认值 1 为中性。",
     addProvider: "添加映射",
     removeMapping: "移除提供商映射",
     removeMappingNamed: "移除 {name} 提供商映射",

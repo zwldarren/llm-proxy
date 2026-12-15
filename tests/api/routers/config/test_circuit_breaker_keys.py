@@ -11,7 +11,10 @@ import pytest
 
 from llm_proxy.api.routers.config.circuit_breaker import _parse_provider_key
 from llm_proxy.config.types.model import ModelConfig, ModelProviderConfig
-from llm_proxy.core.provider_selector import ProviderSelector
+from llm_proxy.core.provider_selector import (
+    ProviderSelector,
+    enumerate_provider_mapping_groups,
+)
 
 
 def _selector(providers: list[ModelProviderConfig]) -> ProviderSelector:
@@ -34,7 +37,7 @@ def test_mapping_key_round_trips_through_the_api_parser(provider, upstream_model
     selector = _selector(
         [ModelProviderConfig(provider=provider, provider_model_name=upstream_model, priority=1)]
     )
-    group = selector._get_providers_by_priority_with_keys()[0]
+    group = enumerate_provider_mapping_groups(selector.model_config)[0]
     _, key = group[0]
 
     parsed_provider, parsed_model, parsed_index = _parse_provider_key(key)
@@ -53,12 +56,12 @@ def test_mapping_key_is_stable_for_a_reloaded_config():
 
     first = [
         key
-        for group in _selector(providers)._get_providers_by_priority_with_keys()
+        for group in enumerate_provider_mapping_groups(_selector(providers).model_config)
         for _, key in group
     ]
     second = [
         key
-        for group in _selector(list(providers))._get_providers_by_priority_with_keys()
+        for group in enumerate_provider_mapping_groups(_selector(list(providers)).model_config)
         for _, key in group
     ]
 

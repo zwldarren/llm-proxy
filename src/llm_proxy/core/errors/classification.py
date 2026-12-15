@@ -59,6 +59,21 @@ RETRYABLE_STATUS_CODES = frozenset(
 # fallback.
 SAME_PROVIDER_RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
 
+#: Statuses that reject the request rather than report provider ill health.
+#: The proxy itself can manufacture one (a credential the target cannot accept),
+#: and counting it would open the circuit against an innocent provider.
+BREAKER_EXEMPT_STATUS_CODES = frozenset({400, 404, 409, 413, 422})
+
+
+def counts_toward_circuit_breaker(status_code: int | None = None) -> bool:
+    """Whether a failed provider attempt should count against its circuit.
+
+    Centralized here beside the retry classifications so every failure path uses
+    the same exemption rule instead of maintaining a private status list.
+    """
+    return status_code not in BREAKER_EXEMPT_STATUS_CODES
+
+
 # Transport-level transients, retryable on the same provider at any status.
 SAME_PROVIDER_RETRYABLE_ERROR_TYPES = frozenset(
     {"rate_limit_error", "timeout_error", "network_error"}

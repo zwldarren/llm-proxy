@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from llm_proxy.config.manager import DatabaseConfigManager
+    from llm_proxy.core.provider_selector import ProviderSelector
     from llm_proxy.protocols.base import ProtocolEndpoint
 
 from fastapi import Request, Response
@@ -46,7 +47,6 @@ from llm_proxy.core.processing.stream_prefetch import (
 from llm_proxy.core.processing.web_search_streaming import (
     WebSearchStreamProcessor,
 )
-from llm_proxy.core.provider_stats import KIND_TTFT
 from llm_proxy.models import (
     ConversionTier,
     InternalImageEditRequest,
@@ -343,12 +343,9 @@ class StreamingProcessor:
                         stream=True,
                     )
 
-                    # The first chunks just arrived, so elapsed time is TTFT:
-                    # feed the TTFT bucket, never the total-duration one.
-                    context.orchestrator.record_last_success(
-                        event_context.ttft_ms if event_context is not None else None,
-                        kind=KIND_TTFT,
-                    )
+                    # Latency and breaker success are settled in StreamLifecycle:
+                    # TTFT when the first chunk is actually replayed, success when
+                    # the stream finishes (a mid-stream failure must count).
 
                     return await self._create_streaming_response(
                         first_chunks=first_chunks,
@@ -370,6 +367,7 @@ class StreamingProcessor:
                         config_manager=context.config_manager,
                         response_store=context.response_store,
                         on_request_completed=context.on_request_completed,
+                        orchestrator=context.orchestrator,
                     )
 
                 except Exception as e:
@@ -563,6 +561,7 @@ class StreamingProcessor:
                 streaming_stack=streaming_stack,
                 config_manager=context.config_manager,
                 on_request_completed=context.on_request_completed,
+                orchestrator=context.orchestrator,
                 trace_chunks=trace_chunks,
                 chunk_observer=chunk_observer,
             )
@@ -570,6 +569,7 @@ class StreamingProcessor:
         except Exception as e:
             if event_context:
                 event_context.error_message = str(e)
+            context.orchestrator.record_last_failure(getattr(e, "status_code", None))
             await tracing_registry.on_error(unified_request, e, event_context)
             error = (
                 e
@@ -607,6 +607,7 @@ class StreamingProcessor:
         proxy_web_search_active: bool = False,
         response_store: Any | None = None,
         on_request_completed: Any | None = None,
+        orchestrator: ProviderSelector | None = None,
     ) -> Response:
         _should_intercept_web_search = proxy_web_search_active
 
@@ -653,6 +654,7 @@ class StreamingProcessor:
             should_intercept_web_search=_should_intercept_web_search,
             proxy_web_search_active=proxy_web_search_active,
             current_adapter=current_adapter,
+            orchestrator=orchestrator,
             web_search_processor=self._web_search_processor,
             native_passthrough_handler=self._native_passthrough_handler,
         )

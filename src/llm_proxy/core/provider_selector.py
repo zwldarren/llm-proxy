@@ -17,11 +17,13 @@ from llm_proxy.core.constants import DEFAULT_MAX_FALLBACK_ATTEMPTS, DEFAULT_MAX_
 from llm_proxy.core.errors import (
     ErrorCategory,
     classify_error,
+    counts_toward_circuit_breaker,
 )
 from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.core.provider_stats import DEFAULT_LATENCY_KIND, LatencyKind
 from llm_proxy.core.provider_strategy import (
     StrategyContext,
+    persist_sticky_key,
     pick_provider,
     resolve_sticky_key,
 )
@@ -51,7 +53,7 @@ def _get_provider_mapping_key(provider: ModelProviderConfig, index: int) -> str:
     """Unique key for a provider mapping: provider, upstream model, canonical index.
 
     The index is the position in the canonical enumeration built by
-    ``_get_providers_by_priority_with_keys``, never in arrival order. The
+    :func:`enumerate_provider_mapping_groups`, never in arrival order. The
     three colon-separated parts are a contract read by the circuit-breaker router.
     """
     return f"{provider.provider}:{provider.provider_model_name or ''}:{index}"
@@ -84,8 +86,36 @@ def _mapping_order_key(provider: ModelProviderConfig) -> tuple[str, str, str]:
     )
 
 
-#: Statuses that reject the request rather than report provider ill health.
-_REQUEST_REJECTED_STATUSES: frozenset[int] = frozenset({400, 404, 409, 413, 422})
+def enumerate_provider_mapping_groups(
+    model_config: ModelConfig,
+) -> list[list[tuple[ModelProviderConfig, str]]]:
+    """Group mappings by priority with their canonical keys, highest priority first.
+
+    Reproducible indices keep breaker state, latency samples, and sticky pins
+    attached to the same mapping across reloads and workers. Shared by the
+    selector, the routing pool, and config-reload pruning so all three compute
+    the same identity.
+    """
+    grouped: dict[int, list[ModelProviderConfig]] = {}
+    for prov in model_config.get_providers_by_priority():
+        grouped.setdefault(prov.priority, []).append(prov)
+
+    # Sort by priority descending, then by mapping content inside a group.
+    ordered: list[ModelProviderConfig] = []
+    for priority in sorted(grouped, reverse=True):
+        ordered.extend(sorted(grouped[priority], key=_mapping_order_key))
+
+    priority_groups: dict[int, list[tuple[ModelProviderConfig, str]]] = {}
+    for idx, prov in enumerate(ordered):
+        key = _get_provider_mapping_key(prov, idx)
+        priority_groups.setdefault(prov.priority, []).append((prov, key))
+
+    return [priority_groups[p] for p in sorted(priority_groups, reverse=True)]
+
+
+def provider_mapping_keys(model_config: ModelConfig) -> list[str]:
+    """Every canonical mapping key of one model, in selection order."""
+    return [key for group in enumerate_provider_mapping_groups(model_config) for _, key in group]
 
 
 @dataclass
@@ -115,30 +145,6 @@ class ProviderSelector:
         """Number of provider attempts made so far."""
         return self.state.attempt_count
 
-    def _get_providers_by_priority_with_keys(
-        self,
-    ) -> list[list[tuple[ModelProviderConfig, str]]]:
-        """Group providers by priority, with keys in canonical enumeration order.
-
-        Reproducible indices keep breaker state, latency samples, and sticky
-        pins attached to the same mapping across reloads and workers.
-        """
-        grouped: dict[int, list[ModelProviderConfig]] = {}
-        for prov in self.model_config.get_providers_by_priority():
-            grouped.setdefault(prov.priority, []).append(prov)
-
-        # Sort by priority descending, then by mapping content inside a group.
-        ordered: list[ModelProviderConfig] = []
-        for priority in sorted(grouped, reverse=True):
-            ordered.extend(sorted(grouped[priority], key=_mapping_order_key))
-
-        priority_groups: dict[int, list[tuple[ModelProviderConfig, str]]] = {}
-        for idx, prov in enumerate(ordered):
-            key = _get_provider_mapping_key(prov, idx)
-            priority_groups.setdefault(prov.priority, []).append((prov, key))
-
-        return [priority_groups[p] for p in sorted(priority_groups, reverse=True)]
-
     def _strategy_context(self) -> StrategyContext:
         """Assemble the per-request strategy inputs."""
         return StrategyContext(
@@ -150,15 +156,16 @@ class ProviderSelector:
             latency_kind=self.latency_kind,
         )
 
+    def _candidate_available(self, key: str) -> bool:
+        """Whether *key* is untried and its circuit allows a request (read-only)."""
+        if key in self.state.used_provider_keys:
+            return False
+        return self.circuit_breaker is None or self.circuit_breaker.is_available(key)
+
     def _first_available_group(self) -> list[tuple[ModelProviderConfig, str]]:
         """Return the available candidates of the highest-priority non-empty group."""
-        for group in self._get_providers_by_priority_with_keys():
-            available = [
-                (p, k)
-                for p, k in group
-                if k not in self.state.used_provider_keys
-                and (self.circuit_breaker is None or self.circuit_breaker.is_available(k))
-            ]
+        for group in enumerate_provider_mapping_groups(self.model_config):
+            available = [(p, k) for p, k in group if self._candidate_available(k)]
             if available:
                 return available
         return []
@@ -177,29 +184,25 @@ class ProviderSelector:
         available = self._first_available_group()
         if len(available) < 2:
             return
+        self.state.sticky_active = True
         self.state.sticky_key = await resolve_sticky_key(available, self._strategy_context())
 
-    def select_next_provider(self) -> ProviderSelectionResult | None:
-        """Select the next provider to try, or ``None`` when exhausted."""
+    def select_next_provider(self, *, acquire_probe: bool = True) -> ProviderSelectionResult | None:
+        """Select the next provider to try, or ``None`` when exhausted.
+
+        ``acquire_probe=False`` gives a read-only breaker view for callers that
+        never report outcomes back (internal judge calls, token counting); they
+        must not consume a HALF_OPEN probe slot they cannot resolve.
+        """
         if self.state.exhausted:
             return None
 
-        if self.state.attempt_count >= self.max_fallback_attempts:
-            logger.warning(
-                f"Max fallback attempts ({self.max_fallback_attempts}) reached for model"
-            )
-            self.state.exhausted = True
+        if self._at_attempt_cap():
             return None
 
-        priority_groups = self._get_providers_by_priority_with_keys()
-        for group in priority_groups:
-            available = [
-                (p, k)
-                for p, k in group
-                if k not in self.state.used_provider_keys
-                and (self.circuit_breaker is None or self.circuit_breaker.is_available(k))
-            ]
-            if available:
+        for group in enumerate_provider_mapping_groups(self.model_config):
+            available = [(p, k) for p, k in group if self._candidate_available(k)]
+            while available:
                 picked = pick_provider(
                     available,
                     self.strategy,
@@ -207,13 +210,23 @@ class ProviderSelector:
                     sticky_key=self.state.sticky_key,
                 )
                 if picked is None:
-                    continue
+                    break
                 selected, selected_key = picked
+                if (
+                    acquire_probe
+                    and self.circuit_breaker is not None
+                    and not self.circuit_breaker.try_acquire(selected_key)
+                ):
+                    # The availability scan is synchronous, so this is defensive;
+                    # drop the candidate rather than selecting it without a probe.
+                    available = [(p, k) for p, k in available if k != selected_key]
+                    continue
                 self.state.used_provider_keys.add(selected_key)
                 self.state.last_selected_key = selected_key
                 provider_config = self.provider_configs.get(selected.provider)
                 if not provider_config:
                     logger.warning(f"Provider config not found for '{selected.provider}'")
+                    available = [(p, k) for p, k in available if k != selected_key]
                     continue
                 provider_model_name = selected.provider_model_name or self.model_config.model_name
 
@@ -232,6 +245,14 @@ class ProviderSelector:
                     else self.default_max_retries
                 )
 
+                self.state.attempts.append(
+                    ProviderAttempt(
+                        provider_name=selected.provider,
+                        provider_model_name=provider_model_name,
+                        priority=selected.priority,
+                        attempt_number=len(self.state.attempts) + 1,
+                    )
+                )
                 return ProviderSelectionResult(
                     provider_name=selected.provider,
                     provider_config=provider_config,
@@ -265,6 +286,9 @@ class ProviderSelector:
             logger.info("Unsupported role detected, will retry with role transformation")
             return True
 
+        if self._at_attempt_cap():
+            return False
+
         if self._has_available_candidate():
             logger.info(
                 f"Provider error ({error_category.value}, status={status_code}), "
@@ -278,33 +302,57 @@ class ProviderSelector:
         )
         return False
 
+    def _at_attempt_cap(self) -> bool:
+        """Whether the fallback-attempt cap is reached, marking the selector exhausted."""
+        if self.state.attempt_count < self.max_fallback_attempts:
+            return False
+        logger.warning(f"Max fallback attempts ({self.max_fallback_attempts}) reached for model")
+        self.state.exhausted = True
+        return True
+
     def _has_available_candidate(self) -> bool:
         """Whether another provider mapping can still be tried.
 
         Mirrors the filter in ``select_next_provider`` so the retry decision
-        agrees with the selection that follows it.
+        agrees with the selection that follows it. Read-only: checking for a
+        candidate must not acquire its HALF_OPEN probe.
         """
-        for group in self._get_providers_by_priority_with_keys():
+        for group in enumerate_provider_mapping_groups(self.model_config):
             for _provider, key in group:
-                if key in self.state.used_provider_keys:
-                    continue
-                if self.circuit_breaker is not None and not self.circuit_breaker.is_available(key):
-                    continue
-                return True
+                if self._candidate_available(key):
+                    return True
         return False
 
     def record_last_failure(self, status_code: int | None = None) -> None:
         """Record a failure for the last selected provider in the circuit breaker.
 
-        A rejected-request status (400/404/409/413/422) says this body was
-        inadmissible, not that the provider is unhealthy; the proxy itself can
-        manufacture one (a credential the target cannot accept), and counting it
-        would open the circuit against an innocent provider.
+        The breaker-exemption rule (request-rejection statuses) lives in
+        ``core.errors.classification`` beside the retry classifications.
         """
-        if status_code is not None and status_code in _REQUEST_REJECTED_STATUSES:
+        attempt = self.state.attempts[-1] if self.state.attempts else None
+        if attempt is not None:
+            attempt.success = False
+            attempt.status_code = status_code
+        if not counts_toward_circuit_breaker(status_code):
             return
         if self.circuit_breaker is not None and self.state.last_selected_key is not None:
             self.circuit_breaker.record_failure(self.state.last_selected_key)
+
+    def record_last_latency(
+        self,
+        duration_ms: float | None,
+        kind: LatencyKind = DEFAULT_LATENCY_KIND,
+    ) -> None:
+        """Observe the last selected provider's latency without declaring success.
+
+        Streaming calls this once the first chunk arrives (TTFT) so latency
+        ranking stays fresh while the circuit breaker waits for the real stream
+        outcome.
+        """
+        key = self.state.last_selected_key
+        if key is None or duration_ms is None or self.stats_store is None:
+            return
+        self.stats_store.observe(key, duration_ms, kind)
 
     def record_last_success(
         self,
@@ -315,10 +363,22 @@ class ProviderSelector:
         key = self.state.last_selected_key
         if key is None:
             return
+        attempt = self.state.attempts[-1] if self.state.attempts else None
+        if attempt is not None:
+            attempt.success = True
         if self.circuit_breaker is not None:
             self.circuit_breaker.record_success(key)
-        if duration_ms is not None and self.stats_store is not None:
-            self.stats_store.observe(key, duration_ms, kind)
+        self.record_last_latency(duration_ms, kind)
+
+    async def pin_last_selected_provider(self) -> None:
+        """Persist the fallback-served mapping as the conversation's sticky pin."""
+        key = self.state.last_selected_key
+        if key is None or self.strategy is not ProviderSelectionStrategy.SESSION_STICKY:
+            return
+        if not self.state.sticky_active or key == self.state.sticky_key:
+            return
+        self.state.sticky_key = key
+        await persist_sticky_key(key, self._strategy_context())
 
     def needs_role_transform(self, error: Exception | None = None) -> bool:
         """Whether the request needs the developer-to-system role transform."""
@@ -386,4 +446,6 @@ __all__ = [
     "SelectionState",
     "classify_error",
     "create_provider_selector",
+    "enumerate_provider_mapping_groups",
+    "provider_mapping_keys",
 ]

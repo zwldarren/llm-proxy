@@ -42,6 +42,7 @@ class MockResponse:
 def mock_orchestrator():
     """Create a mock orchestrator with successful response."""
     orchestrator = MagicMock()
+    orchestrator.pin_last_selected_provider = AsyncMock()
     orchestrator.select_next_provider.return_value = MagicMock(
         provider_name="test-provider",
         provider_model_name=None,

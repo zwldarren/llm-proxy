@@ -31,7 +31,7 @@ async def resolve_virtual_model(
     conversation_key: str | None = None,
     rng: random.Random | None = None,
 ) -> RoutingDecision:
-    pool = build_candidate_pool(config)
+    pool = build_candidate_pool(config, circuit_breaker=services.circuit_breaker())
     if not pool.available_models:
         raise ConfigurationError(
             "Smart routing is enabled but no models are marked auto_eligible. "

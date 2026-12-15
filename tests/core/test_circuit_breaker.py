@@ -112,8 +112,11 @@ class TestCircuitBreakerOpenClose:
         # Wait for cooldown
         time.sleep(0.15)
 
-        # Should transition to HALF_OPEN on is_available check
+        # Cooldown elapsed: every read-only check reports availability without
+        # consuming the probe, and the selection reserves it.
         assert store.is_available(key) is True
+        assert store.get_state(key)["state"] == "OPEN"
+        assert store.try_acquire(key) is True
         state = store.get_state(key)
         assert state is not None
         assert state["state"] == "HALF_OPEN"
@@ -126,10 +129,24 @@ class TestCircuitBreakerOpenClose:
         time.sleep(0.15)
 
         # First probe is allowed
-        assert store.is_available(key) is True
+        assert store.try_acquire(key) is True
 
         # Second probe is blocked (only one allowed in HALF_OPEN)
+        assert store.try_acquire(key) is False
         assert store.is_available(key) is False
+
+    def test_read_only_availability_does_not_consume_the_probe(self):
+        store = CircuitBreakerStore(CircuitBreakerConfig(failure_threshold=1, cooldown_seconds=0.1))
+        key = "p:m:0"
+
+        store.record_failure(key)
+        time.sleep(0.15)
+
+        for _ in range(5):
+            assert store.is_available(key) is True
+
+        assert store.try_acquire(key) is True
+        assert store.try_acquire(key) is False
 
     def test_half_open_success_resets_to_closed(self):
         store = CircuitBreakerStore(CircuitBreakerConfig(failure_threshold=1, cooldown_seconds=0.1))
@@ -137,7 +154,7 @@ class TestCircuitBreakerOpenClose:
 
         store.record_failure(key)  # Open
         time.sleep(0.15)
-        assert store.is_available(key) is True  # HALF_OPEN probe
+        assert store.try_acquire(key) is True  # HALF_OPEN probe
 
         # Success resets
         store.record_success(key)
@@ -152,7 +169,7 @@ class TestCircuitBreakerOpenClose:
 
         store.record_failure(key)  # Open
         time.sleep(0.15)
-        assert store.is_available(key) is True  # HALF_OPEN
+        assert store.try_acquire(key) is True  # HALF_OPEN
 
         # Probe fails → back to OPEN
         store.record_failure(key)
@@ -209,6 +226,16 @@ class TestCircuitBreakerReset:
         """reset on unknown key should not raise."""
         store = CircuitBreakerStore()
         store.reset("unknown")  # Should not raise
+
+    def test_prune_drops_keys_that_no_longer_exist(self):
+        store = CircuitBreakerStore(CircuitBreakerConfig(failure_threshold=1))
+        store.record_failure("p1:m:0")
+        store.record_failure("p2:m:0")
+
+        store.prune({"p1:m:0"})
+
+        assert store.get_state("p1:m:0") is not None
+        assert store.get_state("p2:m:0") is None
 
 
 class TestCircuitBreakerGetAllStates:

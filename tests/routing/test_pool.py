@@ -69,3 +69,92 @@ def test_build_pool_populates_context_lengths():
 
     assert pool.context_lengths["good"] == 200_000
     assert pool.context_lengths["other"] is None
+
+
+def test_pricing_averages_the_top_priority_group_by_weight():
+    """The routing cost estimate follows the weighted traffic split."""
+    cfg = _proxy_config()
+    cfg.models["good"].providers = [
+        ModelProviderConfig(
+            provider="p1",
+            priority=10,
+            weight=1,
+            input_cost_per_1m=1.0,
+            output_cost_per_1m=4.0,
+        ),
+        ModelProviderConfig(
+            provider="p2",
+            priority=10,
+            weight=3,
+            input_cost_per_1m=9.0,
+            output_cost_per_1m=20.0,
+        ),
+        ModelProviderConfig(
+            provider="p3",
+            priority=1,
+            input_cost_per_1m=100.0,
+            output_cost_per_1m=200.0,
+        ),
+    ]
+
+    pool = build_candidate_pool(cfg)
+
+    assert pool.pricing["good"].input_price == 7.0
+    assert pool.pricing["good"].output_price == 16.0
+
+
+def test_model_with_all_mappings_circuit_open_is_excluded():
+    from llm_proxy.core.circuit_breaker import CircuitBreakerConfig, CircuitBreakerStore
+    from llm_proxy.core.provider_selector import provider_mapping_keys
+
+    cfg = _proxy_config()
+    model = cfg.models["good"]
+    store = CircuitBreakerStore(CircuitBreakerConfig(failure_threshold=1))
+    for key in provider_mapping_keys(model):
+        store.record_failure(key)
+
+    pool = build_candidate_pool(cfg, circuit_breaker=store)
+
+    assert "good" not in pool.available_models
+    assert "good" not in pool.pricing
+
+
+def test_pricing_uses_available_mapping_when_primary_group_is_open():
+    from llm_proxy.core.circuit_breaker import CircuitBreakerConfig, CircuitBreakerStore
+    from llm_proxy.core.provider_selector import (
+        enumerate_provider_mapping_groups,
+        provider_mapping_keys,
+    )
+
+    cfg = _proxy_config()
+    model = cfg.models["good"]
+    model.providers = [
+        ModelProviderConfig(
+            provider="p1",
+            priority=10,
+            input_cost_per_1m=1.0,
+            output_cost_per_1m=4.0,
+        ),
+        ModelProviderConfig(
+            provider="p2",
+            priority=1,
+            input_cost_per_1m=5.0,
+            output_cost_per_1m=10.0,
+        ),
+    ]
+    keys = provider_mapping_keys(model)
+    top_key = next(
+        key
+        for group in enumerate_provider_mapping_groups(model)
+        for provider, key in group
+        if provider.priority == 10
+    )
+    assert top_key in keys
+    store = CircuitBreakerStore(CircuitBreakerConfig(failure_threshold=1))
+    store.record_failure(top_key)
+
+    pool = build_candidate_pool(cfg, circuit_breaker=store)
+
+    assert "good" in pool.available_models
+    assert pool.pricing["good"].input_price == 5.0
+    assert pool.pricing["good"].output_price == 10.0

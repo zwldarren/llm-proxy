@@ -12,7 +12,7 @@ from collections.abc import AsyncIterator
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import orjson
 
@@ -36,6 +36,7 @@ from llm_proxy.core.processing.web_search_streaming import (
     WebSearchStreamProcessor,
     merge_continuation_usage,
 )
+from llm_proxy.core.provider_stats import KIND_TTFT
 from llm_proxy.core.reasoning_cache import try_cache_reasoning_from_blocks
 from llm_proxy.core.utils import quiet_aclose
 from llm_proxy.observability.cost import finalize_event_cost
@@ -43,6 +44,9 @@ from llm_proxy.observability.event_context import EventContext
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.streaming.handler import ClientDisconnectWatcher
 from llm_proxy.streaming.sse_parse import contains_sse_event
+
+if TYPE_CHECKING:
+    from llm_proxy.core.provider_selector import ProviderSelector
 
 logger = get_logger(__name__)
 
@@ -82,6 +86,25 @@ def _experience_counts_as_success(error: Exception | None) -> bool:
     A client walking away mid-response is not the model failing.
     """
     return error is None or isinstance(error, ClientDisconnectedError)
+
+
+def _record_provider_outcome(
+    orchestrator: ProviderSelector | None,
+    error: Exception | None,
+) -> None:
+    """Settle the provider circuit breaker for a finished stream.
+
+    Chat streams only get here after first content was prefetched; the breaker
+    success/failure must reflect the whole stream, not the marker that started
+    it. A client disconnect is neither a provider failure nor a clean proof the
+    provider finished, so it is treated as success (the provider was serving).
+    """
+    if orchestrator is None:
+        return
+    if _experience_counts_as_success(error):
+        orchestrator.record_last_success()
+    else:
+        orchestrator.record_last_failure(getattr(error, "status_code", None))
 
 
 async def check_client_disconnect(
@@ -245,6 +268,7 @@ class StreamLifecycle:
         should_intercept_web_search: bool = False,
         proxy_web_search_active: bool = False,
         current_adapter: Any = None,
+        orchestrator: ProviderSelector | None = None,
         web_search_processor: WebSearchStreamProcessor | None = None,
         native_passthrough_handler: NativePassthroughHandler | None = None,
     ) -> None:
@@ -272,6 +296,7 @@ class StreamLifecycle:
         self.should_intercept_web_search = should_intercept_web_search
         self.proxy_web_search_active = proxy_web_search_active
         self.current_adapter = current_adapter
+        self.orchestrator = orchestrator
         self.web_search_processor = web_search_processor or WebSearchStreamProcessor()
         self.native_passthrough_handler = native_passthrough_handler or NativePassthroughHandler()
 
@@ -448,10 +473,19 @@ class StreamLifecycle:
                 chunk = self._shape_native_chunk(chunk)
                 if chunk is None:
                     continue
-            if self.first_chunk_time is None:
+            is_first_chunk = self.first_chunk_time is None
+            if is_first_chunk:
                 self.first_chunk_time = datetime.now(UTC)
             if self.event_context is not None:
                 self.event_context.first_chunk_time = self.first_chunk_time
+                if (
+                    is_first_chunk
+                    and self.orchestrator is not None
+                    and self.event_context.ttft_ms is not None
+                ):
+                    self.orchestrator.record_last_latency(
+                        self.event_context.ttft_ms, kind=KIND_TTFT
+                    )
             await self.tracing_registry.on_stream_chunk(
                 self.stream_request, chunk, self.event_context
             )
@@ -764,6 +798,12 @@ class StreamLifecycle:
                 "Failed to finalize event cost",
             )
         # Fire the post-request hook only after the stream finished.
+        _record_provider_outcome(self.orchestrator, self.stream_error)
+        if self.orchestrator is not None and _experience_counts_as_success(self.stream_error):
+            await safe_cleanup(
+                self.orchestrator.pin_last_selected_provider(),
+                "Failed to persist sticky provider",
+            )
         if self.event_context is not None and self.on_request_completed is not None:
             await safe_cleanup(
                 self.on_request_completed(
@@ -801,6 +841,7 @@ class GenericStreamLifecycle:
         streaming_stack: Any,
         config_manager: Any = None,
         on_request_completed: Any = None,
+        orchestrator: ProviderSelector | None = None,
         trace_chunks: bool = False,
         chunk_observer: Any = None,
     ) -> None:
@@ -811,6 +852,7 @@ class GenericStreamLifecycle:
         self.streaming_stack = streaming_stack
         self.config_manager = config_manager
         self.on_request_completed = on_request_completed
+        self.orchestrator = orchestrator
         self.trace_chunks = trace_chunks
         self.chunk_observer = chunk_observer
         # Capture the stream error so it can be forwarded to on_stream_end.
@@ -877,6 +919,14 @@ class GenericStreamLifecycle:
                 if self.event_context is not None:
                     await finalize_event_cost(self.event_context, self.config_manager)
                 # Post-request hook (model-experience observation).
+                _record_provider_outcome(self.orchestrator, self.stream_error)
+                if self.orchestrator is not None and _experience_counts_as_success(
+                    self.stream_error
+                ):
+                    await safe_cleanup(
+                        self.orchestrator.pin_last_selected_provider(),
+                        "Failed to persist sticky provider",
+                    )
                 if self.event_context is not None and self.on_request_completed is not None:
                     await self.on_request_completed(
                         self.event_context, _experience_counts_as_success(self.stream_error)
