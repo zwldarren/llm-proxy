@@ -18,6 +18,7 @@ from llm_proxy.core.processing.stages import (
     ToolSearchStage,
     WebSearchStage,
     normalize_developer_roles,
+    normalize_system_roles,
 )
 from llm_proxy.core.processing.stages.fallback import (
     record_fallback_attempt,
@@ -58,6 +59,7 @@ __all__ = [
     "create_unified_processor",
     "get_strategy",
     "normalize_developer_roles",
+    "normalize_system_roles",
     "record_fallback_attempt",
     "setup_fallback_provider",
 ]

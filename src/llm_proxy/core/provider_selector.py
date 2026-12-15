@@ -28,6 +28,7 @@ from llm_proxy.core.provider_strategy import (
     resolve_sticky_key,
 )
 from llm_proxy.core.selection_state import SelectionState
+from llm_proxy.models.conversation import RoleName
 from llm_proxy.observability.logger import get_logger
 
 if TYPE_CHECKING:
@@ -272,8 +273,9 @@ class ProviderSelector:
         """Whether to retry with another provider.
 
         Any error is eligible while another mapping remains; classification
-        only detects the developer-to-system role transform and enriches the
-        log, because upstreams often return misleading generic statuses.
+        only detects role rejections (developer->system or system->developer)
+        and enriches the log, because upstreams often return misleading
+        generic statuses.
         """
         if self.state.exhausted:
             return False
@@ -381,16 +383,17 @@ class ProviderSelector:
         await persist_sticky_key(key, self._strategy_context())
 
     def needs_role_transform(self, error: Exception | None = None) -> bool:
-        """Whether the request needs the developer-to-system role transform."""
+        """Whether the request needs a role transform retry."""
         if self.state.role_transformed:
             return False
         return classify_error(error) == ErrorCategory.ROLE_ERROR
 
-    def mark_role_transformed(self) -> None:
+    def mark_role_transformed(self, target_role: RoleName = "system") -> None:
         """Mark that role transformation has been performed."""
         self.state.role_transformed = True
+        self.state.role_transform_target = target_role
         self.state.used_provider_keys.clear()
-        logger.info("Role transformation (developer -> system) applied, retrying request")
+        logger.info(f"Role transformation (target={target_role}) applied, retrying request")
 
     @property
     def exhausted(self) -> bool:

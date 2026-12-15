@@ -15,7 +15,10 @@ from llm_proxy.core.processing.stages.request_execution import (
     RequestExecutionStage,
     RetryExecutor,
 )
-from llm_proxy.core.processing.stages.role_normalization import normalize_developer_roles
+from llm_proxy.core.processing.stages.role_normalization import (
+    normalize_developer_roles,
+    normalize_system_roles,
+)
 from llm_proxy.core.processing.stages.tool_search import ToolSearchStage
 from llm_proxy.core.processing.stages.web_search import WebSearchStage
 
@@ -34,4 +37,5 @@ __all__ = [
     "WebSearchStage",
     "create_per_provider_stages",
     "normalize_developer_roles",
+    "normalize_system_roles",
 ]

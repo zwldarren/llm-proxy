@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from llm_proxy.config.types.server import UnknownFieldsPolicy, UnsupportedBlockPolicy
+from llm_proxy.core.role_preferences import RoleName, resolve_role_override
 from llm_proxy.models import InternalRequest
 
 if TYPE_CHECKING:
@@ -46,6 +47,9 @@ class BuildContext:
     reasoning_object: bool = False
     namespace_map: dict[str, list[str]] | None = None
     model_family_overrides: dict[str, str] = field(default_factory=dict)
+    #: Role to emit for system-level messages (``system`` or ``developer``),
+    #: from a role-rejection retry or the learned per-target preference.
+    role_override: RoleName | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -61,6 +65,11 @@ class BuildContext:
         response_passthrough = kwargs.pop("response_passthrough", True)
         reasoning_object = kwargs.pop("reasoning_object", False)
         model_family_overrides = kwargs.pop("model_family_overrides", None)
+        role_override = resolve_role_override(
+            request,
+            provider_type or provider_name,
+            base_url,
+        )
         return cls(
             stream=request.stream,
             model=request.model,
@@ -77,5 +86,6 @@ class BuildContext:
             reasoning_object=reasoning_object,
             namespace_map=request._namespace_map,
             model_family_overrides=dict(model_family_overrides or {}),
+            role_override=role_override,
             extra=kwargs,
         )

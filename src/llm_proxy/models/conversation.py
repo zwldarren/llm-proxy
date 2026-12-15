@@ -5,20 +5,22 @@ from typing import Any, Literal
 
 from llm_proxy.models.content_blocks import ContentBlock, TextBlock
 
+RoleName = Literal["system", "developer"]
+
 
 @dataclass
 class SystemMessage:
     """System or developer message. Content is always a list of blocks for
     consistency with ``Message``; OpenAI allows ``name`` for disambiguation."""
 
-    role: Literal["system", "developer"]
+    role: RoleName
     content: list[ContentBlock]
     name: str | None = None
 
     @classmethod
     def from_text(
         cls,
-        role: Literal["system", "developer"],
+        role: RoleName,
         text: str,
         name: str | None = None,
     ) -> SystemMessage:

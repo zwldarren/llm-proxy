@@ -36,6 +36,15 @@ logger = get_logger(__name__)
 _serializer = get_provider_serializer("openai")
 
 
+def _system_message_to_developer(item: Any) -> Any:
+    """Rewrite an input ``system`` message to ``developer`` (ChatGPT backend rejects the former)."""
+    if not isinstance(item, dict) or item.get("role") != "system":
+        return item
+    normalized = dict(item)
+    normalized["role"] = "developer"
+    return normalized
+
+
 @register_adapter("openai-chatgpt")
 class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
     """OpenAI provider authenticated via ChatGPT OAuth (``chatgpt.tokens.use.direct``).
@@ -67,13 +76,20 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
         return "responses"
 
     def native_body_hook(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Apply Responses API repairs and direct plan-usage flags (stream=True, store=False)."""
+        """Apply Responses API repairs and direct plan-usage flags (stream=True, store=False).
+
+        The ChatGPT OAuth backend rejects ``role: "system"`` input items with
+        "System messages are not allowed"; Codex clients send standing
+        instructions as ``developer`` messages, so promote them in place.
+        """
         text = body.get("text")
         if isinstance(text, dict) and "format" not in text and "type" in text:
             body["text"] = {"format": text}
         input_items = body.get("input")
         if isinstance(input_items, list):
-            body["input"] = [_strip_input_item_id(item) for item in input_items]
+            body["input"] = [
+                _system_message_to_developer(_strip_input_item_id(item)) for item in input_items
+            ]
         body["stream"] = True
         body["store"] = False
         return body
@@ -81,7 +97,7 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
     def _prepare_responses_body(
         self, request_body: dict[str, Any], *, model: str | None = None
     ) -> dict[str, Any]:
-        """Copy non-null fields, apply routed model, and enforce stream=True, store=False."""
+        """Copy non-null fields, apply routed model, and apply the native body hook."""
         body = {k: v for k, v in request_body.items() if v is not None}
         if model:
             body["model"] = model

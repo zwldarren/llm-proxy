@@ -22,7 +22,7 @@ from llm_proxy.core.processing.stages.fallback import (
     plan_fallback,
 )
 from llm_proxy.core.processing.stages.parameter_override import ParameterOverrideService
-from llm_proxy.core.processing.stages.role_normalization import normalize_developer_roles
+from llm_proxy.core.processing.stages.role_normalization import apply_role_transform_retry
 from llm_proxy.core.processing.strategies import StreamingResponseMarker
 from llm_proxy.core.processing.streaming_processor import StreamingProcessor
 from llm_proxy.core.processing.web_search_streaming import (
@@ -136,12 +136,9 @@ class RetryExecutor:
                     return None, decision.error
 
                 if decision.action is FallbackAction.RETRY_ROLE_TRANSFORM:
-                    logger.warning(
-                        f"Role error from {current_adapter.provider_name}, "
-                        "applying developer -> system role transformation and retrying"
+                    apply_role_transform_retry(
+                        current_request, decision.error, current_adapter, context.orchestrator
                     )
-                    normalize_developer_roles(current_request)
-                    context.orchestrator.mark_role_transformed()
                     continue
 
                 logger.debug(

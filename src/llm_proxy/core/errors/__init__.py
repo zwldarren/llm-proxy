@@ -10,6 +10,7 @@ from llm_proxy.core.errors.classification import (
     error_type_from_stream_finish_reason,
     is_context_length_finish_reason,
     is_retryable_stream_finish_reason,
+    role_error_direction,
 )
 from llm_proxy.core.errors.handler import (
     ErrorHandler,
@@ -35,4 +36,5 @@ __all__ = [
     "is_context_length_finish_reason",
     "is_retryable_stream_finish_reason",
     "register_formatter_factory",
+    "role_error_direction",
 ]

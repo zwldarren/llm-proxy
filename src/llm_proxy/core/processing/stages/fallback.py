@@ -53,8 +53,9 @@ def plan_fallback(
 
     Raw exceptions are wrapped into a 500 ``ProviderError`` so both paths reason
     about one error type. ``RETRY_ROLE_TRANSFORM`` retries the *same* provider
-    with the ``developer`` role normalized to ``system``; ``RETRY_NEXT_PROVIDER``
-    falls back to the next priority provider; ``ABORT`` is terminal.
+    with the rejected role normalized (developer->system or system->developer);
+    ``RETRY_NEXT_PROVIDER`` falls back to the next priority provider; ``ABORT``
+    is terminal.
     """
     if isinstance(error, ProviderError):
         wrapped = error

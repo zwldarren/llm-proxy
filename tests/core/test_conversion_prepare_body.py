@@ -92,6 +92,24 @@ def test_prepare_native_body_requires_stashed_raw():
         prepare_native_body(adapter, req)
 
 
+def test_prepare_native_body_applies_learned_role_preference():
+    from llm_proxy.core.role_preferences import clear_role_preferences
+
+    adapter = OpenAIAdapter(api_key="k")
+    raw = {
+        "model": "client-alias",
+        "input": [{"type": "message", "role": "system", "content": "Be terse."}],
+    }
+    clear_role_preferences()
+    try:
+        adapter.record_role_preference("developer", model="routed-model-id")
+        body = prepare_native_body(adapter, _request(raw, "openresponses"))
+        assert body["input"][0]["role"] == "developer"
+        assert raw["input"][0]["role"] == "system"
+    finally:
+        clear_role_preferences()
+
+
 def test_prepare_native_body_hook_repairs_dangling_tool_use():
     adapter = AnthropicAdapter(api_key="k", base_url="https://api.anthropic.com")
     messages = [

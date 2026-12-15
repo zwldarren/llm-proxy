@@ -43,12 +43,18 @@ import pytest
 
 from llm_proxy.core.adapter import get_adapter, list_providers
 from llm_proxy.core.conversion import plan_conversion, prepare_wire_reuse_body
-from llm_proxy.core.processing.stages.role_normalization import normalize_developer_roles
+from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.core.processing.stages.role_normalization import (
+    normalize_developer_roles,
+    normalize_roles_for_error,
+    normalize_system_roles,
+)
 from llm_proxy.models import (
     ConversationContext,
     ConversionTier,
     InternalRequest,
     Message,
+    SystemMessage,
     TextBlock,
 )
 from llm_proxy.protocols.registry import get_protocol_serializer
@@ -887,6 +893,63 @@ class TestRawReuseHonorsPostParseMutations:
         )
         assert normalize_developer_roles(req) is False
         assert req.native_request_disabled is False
+
+    def test_system_role_normalization_emits_developer_on_both_wires(self):
+        from llm_proxy.serialization.openai.serializer import OpenAIResponsesProviderSerializer
+
+        req = InternalRequest(
+            model="gpt-6.3-astra",
+            conversation=ConversationContext(
+                system_messages=[SystemMessage.from_text(role="system", text="Be terse.")],
+                messages=[Message(role="user", content=[TextBlock(text="hi")])],
+            ),
+        )
+        assert normalize_system_roles(req) is True
+        assert req.role_override == "developer"
+        assert req.native_request_disabled is True
+        assert req.conversation.system_messages[0].role == "developer"
+
+        chat_outbound = OpenRouterAdapter(api_key="k")._build_outbound_body(
+            req, request_type="chat"
+        )
+        assert chat_outbound.json_body["messages"][0]["role"] == "developer"
+
+        responses_body = OpenAIResponsesProviderSerializer().build_provider_request(req)
+        assert responses_body["input"][0]["role"] == "developer"
+
+    def test_role_error_system_direction_selects_system_transform(self):
+        req = InternalRequest(
+            model="gpt-6.3-astra",
+            conversation=ConversationContext(
+                system_messages=[SystemMessage.from_text(role="system", text="Be terse.")],
+                messages=[Message(role="user", content=[TextBlock(text="hi")])],
+            ),
+        )
+        error = ProviderError(message="System messages are not allowed", status_code=400)
+        assert normalize_roles_for_error(req, error) == "developer"
+        assert req.conversation.system_messages[0].role == "developer"
+
+    def test_learned_role_preference_skips_the_failed_first_request(self):
+        from llm_proxy.core.role_preferences import clear_role_preferences
+
+        adapter = OpenRouterAdapter(api_key="k")
+        req = InternalRequest(
+            model="gpt-6.3-astra",
+            conversation=ConversationContext(
+                system_messages=[SystemMessage.from_text(role="system", text="Be terse.")],
+                messages=[Message(role="user", content=[TextBlock(text="hi")])],
+            ),
+        )
+        clear_role_preferences()
+        try:
+            before = adapter._build_outbound_body(req, request_type="chat")
+            assert before.json_body["messages"][0]["role"] == "system"
+
+            adapter.record_role_preference("developer", model="gpt-6.3-astra")
+            after = adapter._build_outbound_body(req, request_type="chat")
+            assert after.json_body["messages"][0]["role"] == "developer"
+        finally:
+            clear_role_preferences()
 
 
 class TestDeclarationPartition:

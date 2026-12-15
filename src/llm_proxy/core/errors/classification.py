@@ -4,12 +4,30 @@ from typing import Any
 import httpx2
 
 from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.models.conversation import RoleName
 
 UNSUPPORTED_ROLE_PATTERNS = [
     "developer is not one of",
     "'developer' is not one of",
     "role must be one of",
     "role 'developer' is not allowed",
+]
+
+#: Upstream rejections of ``role: "system"`` (ChatGPT/Codex backends say
+#: "System messages are not allowed"; newer OpenAI chat models ask for
+#: ``developer`` instead). Kept separate from the developer patterns so the
+#: retry can transform in the right direction.
+UNSUPPORTED_SYSTEM_ROLE_PATTERNS = [
+    "system messages are not allowed",
+    "system message is not allowed",
+    "system messages are not supported",
+    "system message is not supported",
+    "role 'system' is not allowed",
+    "system is not one of",
+    "'system' is not one of",
+    "does not support 'system'",
+    "does not support system messages",
+    "system role is not supported",
 ]
 
 CONTEXT_LENGTH_FINISH_REASONS = frozenset(
@@ -90,27 +108,34 @@ class ErrorCategory(Enum):
     UNKNOWN = "unknown"
 
 
-def _is_unsupported_role_error(error: Exception | None) -> bool:
-    """Whether the error reports an unsupported role (e.g. ``developer``)."""
-    if error is None:
-        return False
-
-    error_str = str(error).lower()
-    for pattern in UNSUPPORTED_ROLE_PATTERNS:
-        if pattern.lower() in error_str:
-            return True
-
+def _error_strings(error: Exception) -> list[str]:
+    texts = [str(error).lower()]
     if isinstance(error, ProviderError):
         if error.original_error:
-            original_str = str(error.original_error).lower()
-            for pattern in UNSUPPORTED_ROLE_PATTERNS:
-                if pattern.lower() in original_str:
-                    return True
-        for pattern in UNSUPPORTED_ROLE_PATTERNS:
-            if pattern.lower() in error.message.lower():
-                return True
+            texts.append(str(error.original_error).lower())
+        texts.append(error.message.lower())
+    return texts
 
-    return False
+
+def _matches_any(texts: list[str], patterns: list[str]) -> bool:
+    return any(pattern.lower() in text for text in texts for pattern in patterns)
+
+
+def role_error_direction(error: Exception | None) -> RoleName | None:
+    """Which role the upstream rejected, deciding the retry transform direction."""
+    if error is None:
+        return None
+    texts = _error_strings(error)
+    if _matches_any(texts, UNSUPPORTED_SYSTEM_ROLE_PATTERNS):
+        return "system"
+    if _matches_any(texts, UNSUPPORTED_ROLE_PATTERNS):
+        return "developer"
+    return None
+
+
+def _is_unsupported_role_error(error: Exception | None) -> bool:
+    """Whether the error reports an unsupported role (e.g. ``developer`` or ``system``)."""
+    return role_error_direction(error) is not None
 
 
 def is_context_length_finish_reason(finish_reason: str | None) -> bool:

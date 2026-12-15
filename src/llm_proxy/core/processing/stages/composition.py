@@ -18,7 +18,7 @@ from llm_proxy.core.processing.stages.previous_response import (
     PreviousResponseResolutionStage,
 )
 from llm_proxy.core.processing.stages.provider_wire import ProviderWireStage
-from llm_proxy.core.processing.stages.role_normalization import normalize_developer_roles
+from llm_proxy.core.processing.stages.role_normalization import apply_role_normalization
 from llm_proxy.core.processing.stages.tool_search import ToolSearchStage
 from llm_proxy.core.processing.stages.web_search import WebSearchStage
 from llm_proxy.core.request_facts import facts_for
@@ -99,4 +99,7 @@ async def rerun_per_provider_stages(
     for stage in create_per_provider_stages():
         await stage.process(stage_state, context)
     if context.orchestrator.state.role_transformed:
-        normalize_developer_roles(new_request)
+        apply_role_normalization(
+            new_request,
+            context.orchestrator.state.role_transform_target or "system",
+        )

@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import httpx2
 
 from llm_proxy.core.circuit_breaker import CircuitBreakerConfig, CircuitBreakerStore
+from llm_proxy.core.errors.classification import role_error_direction
 from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.core.provider_selector import (
     ErrorCategory,
@@ -484,6 +485,25 @@ class TestProviderSelectorRoleTransform:
         )
         assert selector.needs_role_transform(error) is False
 
+    def test_system_role_rejection_detected_with_direction(self):
+        selector = create_test_selector()
+        error = ProviderError(
+            message="System messages are not allowed",
+            error_type="api_error",
+            status_code=400,
+        )
+        assert classify_error(error) == ErrorCategory.ROLE_ERROR
+        assert role_error_direction(error) == "system"
+        assert selector.needs_role_transform(error) is True
+
+    def test_developer_role_rejection_keeps_developer_direction(self):
+        error = ProviderError(
+            message="role 'developer' is not allowed",
+            error_type="api_error",
+            status_code=400,
+        )
+        assert role_error_direction(error) == "developer"
+
     def test_mark_role_transformed_clears_used_providers(self):
         """Test that mark_role_transformed clears used providers."""
         selector = create_test_selector()
@@ -492,6 +512,15 @@ class TestProviderSelectorRoleTransform:
         selector.mark_role_transformed()
 
         assert len(selector.state.used_provider_keys) == 0
+        assert selector.state.role_transform_target == "system"
+
+    def test_mark_role_transformed_records_target_role(self):
+        selector = create_test_selector()
+
+        selector.mark_role_transformed("developer")
+
+        assert selector.state.role_transformed is True
+        assert selector.state.role_transform_target == "developer"
 
 
 class TestCreateProviderSelector:

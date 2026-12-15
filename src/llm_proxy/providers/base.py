@@ -28,6 +28,7 @@ from llm_proxy.core.reasoning_admission import (
 )
 from llm_proxy.core.reasoning_credentials import stamp_credential_origins
 from llm_proxy.core.request_type import RequestType
+from llm_proxy.core.role_preferences import apply_role_override
 from llm_proxy.core.utils import optional_int, quiet_aclose
 from llm_proxy.http.client import AsyncSession
 from llm_proxy.models import (
@@ -275,6 +276,10 @@ class BaseHttpProvider(BaseAdapter, ABC):
     @property
     def provider_name(self) -> str:
         return self._provider_name or self._DEFAULT_PROVIDER_NAME
+
+    @property
+    def base_url(self) -> str | None:
+        return self._base_url
 
     def _wrap_parse_error(self, exception: Exception, raw_response: Any) -> ProviderError:
         return ProviderError(
@@ -649,6 +654,8 @@ class BaseHttpProvider(BaseAdapter, ABC):
                 chat_exempt.add("reasoning")
 
             def _finalize_chat(body: dict[str, Any], merge_extra: bool = False) -> dict[str, Any]:
+                if ctx.role_override:
+                    body = apply_role_override(body, ctx.role_override)
                 return self._finalize_body(
                     body,
                     request,

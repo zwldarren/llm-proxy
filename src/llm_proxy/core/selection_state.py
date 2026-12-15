@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 
 from llm_proxy.core.attempt_tracker import ProviderAttempt
 from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.models.conversation import RoleName
 
 
 @dataclass
@@ -23,6 +24,9 @@ class SelectionState:
     last_error: ProviderError | None = None
     stream_started: bool = False
     role_transformed: bool = False
+    #: Target role applied by the role transform (``system`` or ``developer``),
+    #: so a fallback re-parse reapplies the same one.
+    role_transform_target: RoleName | None = None
     start_time: float | None = None
     last_selected_key: str | None = None
     sticky_key: str | None = None

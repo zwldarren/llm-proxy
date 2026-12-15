@@ -26,6 +26,7 @@ from llm_proxy.core.reasoning_admission import (
     wire_for_protocol,
 )
 from llm_proxy.core.reasoning_cache import try_cache_reasoning_from_responses_output
+from llm_proxy.core.role_preferences import apply_role_override
 from llm_proxy.models import ConversionTier, InternalRequest
 from llm_proxy.observability.event_context import EventContext
 from llm_proxy.observability.logger import get_logger
@@ -156,6 +157,9 @@ def prepare_native_body(
     body["model"] = request.model
     if stream is not None:
         body["stream"] = stream
+    role_override = adapter.resolve_role_override(request)
+    if role_override:
+        body = apply_role_override(body, role_override)
     body = adapter.native_body_hook(body)
     # The client body is written in this protocol's dialect, which is also the
     # target's: a credential minted elsewhere must not reach the upstream

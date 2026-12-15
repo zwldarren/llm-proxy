@@ -24,7 +24,7 @@ from llm_proxy.core.processing.stages.fallback import (
     swap_adapters,
 )
 from llm_proxy.core.processing.stages.parameter_override import ParameterOverrideService
-from llm_proxy.core.processing.stages.role_normalization import normalize_developer_roles
+from llm_proxy.core.processing.stages.role_normalization import apply_role_transform_retry
 from llm_proxy.models import InternalRequest
 from llm_proxy.observability.event_context import EventContext
 from llm_proxy.observability.logger import get_logger
@@ -179,12 +179,9 @@ class FallbackHandler:
             return self._error_handler.format_response(decision.error)
 
         if decision.action is FallbackAction.RETRY_ROLE_TRANSFORM:
-            logger.warning(
-                f"Role error from {current_adapter.provider_name}, "
-                "applying developer -> system role transformation and retrying"
+            apply_role_transform_retry(
+                unified_request, decision.error, current_adapter, context.orchestrator
             )
-            normalize_developer_roles(unified_request)
-            context.orchestrator.mark_role_transformed()
             return current_adapter, unified_request
 
         swapped = await execute_fallback(

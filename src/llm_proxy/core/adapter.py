@@ -15,6 +15,13 @@ from llm_proxy.core.reasoning_admission import (
     wire_for_protocol,
 )
 from llm_proxy.core.registry_base import ThreadSafeRegistry
+from llm_proxy.core.role_preferences import (
+    RoleName,
+    set_role_preference,
+)
+from llm_proxy.core.role_preferences import (
+    resolve_role_override as resolve_role_preference,
+)
 from llm_proxy.core.thinking import is_thinking_explicitly_disabled
 from llm_proxy.models import (
     InternalDecisionRequest,
@@ -96,6 +103,16 @@ class BaseAdapter(ABC):
         raise NotImplementedError(msg)
 
     @property
+    def adapter_type(self) -> str:
+        """Registered provider type (``@register_adapter`` name), independent of display label."""
+        return getattr(self, "_adapter_type", "") or type(self)._provider_name or ""
+
+    @property
+    def base_url(self) -> str | None:
+        """Upstream base URL, if this adapter targets an HTTP endpoint."""
+        return None
+
+    @property
     def credential_issuer(self) -> str:
         """The provider type that mints and accepts this adapter's credentials.
 
@@ -103,7 +120,7 @@ class BaseAdapter(ABC):
         display label: two keys against the same vendor replay each other's
         signatures, two different vendors never do.
         """
-        return getattr(self, "_adapter_type", "") or type(self)._provider_name or ""
+        return self.adapter_type
 
     def target_admission(
         self,
@@ -217,6 +234,21 @@ class BaseAdapter(ABC):
         with the stash: deep-copy before mutating them. Default: no repairs.
         """
         return body
+
+    def resolve_role_override(self, request: InternalRequest) -> RoleName | None:
+        """The system-level role to emit for this request, if learned or set."""
+        return resolve_role_preference(request, self.adapter_type, self.base_url)
+
+    def record_role_preference(self, role: RoleName, *, model: str | None = None) -> None:
+        """Learn which system-level role this upstream accepts for ``model``."""
+        provider_type = self.adapter_type
+        base_url = self.base_url
+        set_role_preference(provider_type, base_url, model, role)
+        if role in ("system", "developer"):
+            logger.info(
+                f"Learned role preference: provider={provider_type} base_url={base_url} "
+                f"model={model} role={role}"
+            )
 
     def record_reasoning_field_preference(
         self,

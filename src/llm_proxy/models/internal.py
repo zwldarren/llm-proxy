@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from llm_proxy.models.content_blocks import AudioBlock, ContentBlock
 from llm_proxy.models.content_blocks.extended import RefusalBlock, ThinkingBlock
-from llm_proxy.models.conversation import ConversationContext
+from llm_proxy.models.conversation import ConversationContext, RoleName
 from llm_proxy.models.params import GenerationParams
 from llm_proxy.models.tools import ToolChoiceSpec, ToolDefinition
 from llm_proxy.models.types import (
@@ -91,6 +91,9 @@ class InternalRequest:
     # A stage mutated the parsed request post-parse (web-search interception,
     # developer->system normalization), so every raw-reuse tier must rebuild.
     native_request_disabled: bool = field(default=False, repr=False)
+    # The upstream's learned role choice for system-level messages (set by a
+    # role-rejection retry): ``system`` or ``developer``.
+    role_override: RoleName | None = field(default=None, repr=False)
     # The conversation was materialized from the proxy's response store, so the
     # body must be rebuilt (the upstream cannot resolve proxy-local ids).
     previous_response_materialized: bool = field(default=False, repr=False)

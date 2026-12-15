@@ -11,6 +11,7 @@ from llm_proxy.models import (
     ConversationContext,
     InternalRequest,
     Message,
+    SystemMessage,
     TextBlock,
 )
 from llm_proxy.providers.openai_chatgpt import OpenAIChatGPTAdapter
@@ -76,6 +77,58 @@ class TestOpenAIChatGPTAdapter:
         assert body["stream"] is True
         assert body["store"] is False
         assert "id" not in body["input"][0]
+
+    def test_native_body_hook_rewrites_system_messages_to_developer(self):
+        adapter = OpenAIChatGPTAdapter()
+        system_item = {"type": "message", "role": "system", "content": "Be terse."}
+        body = adapter.native_body_hook(
+            {
+                "model": "gpt-6.3-astra",
+                "input": [
+                    system_item,
+                    {"type": "message", "role": "developer", "content": "Use JSON."},
+                    {"type": "message", "role": "user", "content": "hi"},
+                ],
+            }
+        )
+        assert [item["role"] for item in body["input"]] == [
+            "developer",
+            "developer",
+            "user",
+        ]
+        assert body["input"][0]["content"] == "Be terse."
+        assert system_item["role"] == "system"
+
+    @pytest.mark.asyncio
+    async def test_chat_completion_promotes_chat_system_message_to_developer(self):
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.headers = {}
+        mock_response.json = MagicMock(side_effect=ValueError("SSE body"))
+        mock_response.text = _sse_response_payload("Plan reply")
+
+        mock_client = MagicMock()
+        mock_client.post = AsyncMock(return_value=mock_response)
+
+        adapter = OpenAIChatGPTAdapter(
+            provider_name="my-chatgpt",
+            http_client=mock_client,
+            token_provider=lambda: "oauth_access_token_1",
+        )
+        req = InternalRequest(
+            model="gpt-6.3-astra",
+            conversation=ConversationContext(
+                system_messages=[SystemMessage.from_text(role="system", text="Be terse.")],
+                messages=[Message(role="user", content=[TextBlock(text="Hi")])],
+            ),
+            stream=False,
+        )
+        await adapter.chat_completion(req)
+
+        sent_input = mock_client.post.call_args.kwargs["json"]["input"]
+        assert sent_input[0]["role"] == "developer"
+        assert sent_input[0]["content"] == "Be terse."
+        assert all(item.get("role") != "system" for item in sent_input)
 
     def test_parse_error_response_handles_detail_payload(self):
         adapter = OpenAIChatGPTAdapter()

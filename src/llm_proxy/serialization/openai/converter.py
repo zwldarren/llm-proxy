@@ -92,8 +92,11 @@ def _effective_role_for_provider(role: str, context: BuildContext | None = None)
 
     OpenAI's own Chat Completions endpoint accepts ``developer``, but many other
     OpenAI-compatible providers reject it, so the decision keys on the target
-    endpoint, not the provider display name.
+    endpoint, not the provider display name. A request retried after an upstream
+    rejected ``system`` overrides that degradation and sends ``developer``.
     """
+    if context is not None and context.role_override and role in ("system", "developer"):
+        return context.role_override
     if role != "developer":
         return role
     if context is None:
