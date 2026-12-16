@@ -448,14 +448,13 @@ async def batch_update_models(
                         model.provider_mappings.remove(mapping)
                         await session.delete(mapping)
                     mutated = True
-            elif provider_op.action == "update_priority":
-                if matching:
-                    for mapping in matching:
-                        if provider_op.priority is not None:
-                            mapping.priority = provider_op.priority
-                        if provider_op.weight is not None:
-                            mapping.weight = provider_op.weight
-                    mutated = True
+            elif provider_op.action == "update_priority" and matching:
+                for mapping in matching:
+                    if provider_op.priority is not None:
+                        mapping.priority = provider_op.priority
+                    if provider_op.weight is not None:
+                        mapping.weight = provider_op.weight
+                mutated = True
 
         for field, value in scalar_updates.items():
             setattr(model, field, value)

@@ -502,10 +502,13 @@ class GeminiAdapter(
                             parts := tool_context.get(block.id)
                         ):
                             block.extra["gemini_tool_parts"] = parts
-                    elif isinstance(block, TextBlock) and not block.signature:
-                        if text_signature := text_signatures.get(block.text):
-                            block.signature = text_signature
-                            block.signature_origin = GEMINI_ISSUER
+                    elif (
+                        isinstance(block, TextBlock)
+                        and not block.signature
+                        and (text_signature := text_signatures.get(block.text))
+                    ):
+                        block.signature = text_signature
+                        block.signature_origin = GEMINI_ISSUER
 
     def _cache_thought_signatures(self, blocks: list[ToolUseBlock | CustomToolUseBlock]) -> None:
         """Cache thought_signatures from tool use blocks for follow-up requests.
@@ -1025,7 +1028,7 @@ class GeminiAdapter(
                 error = await self._handle_http_error(e)
                 raise error from e
 
-        return cast(AsyncIterator[bytes], self._with_retry_generator(_generator))
+        return self._with_retry_generator(_generator)
 
     async def _embed_single(
         self, model: str, url: str, headers: dict[str, str], body: dict[str, Any]
@@ -1299,9 +1302,12 @@ class GeminiAdapter(
                         output_format = output_format or self._output_format_from_mime(
                             inline_data.get("mimeType")
                         )
-                    elif isinstance(part.get("text"), str) and part["text"]:
-                        if revised_prompt is None:
-                            revised_prompt = part["text"]
+                    elif (
+                        isinstance(part.get("text"), str)
+                        and part["text"]
+                        and revised_prompt is None
+                    ):
+                        revised_prompt = part["text"]
 
             usage = self._parse_image_usage(response)
 

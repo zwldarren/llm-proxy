@@ -9,7 +9,7 @@ builders and execution methods.
 """
 
 from collections.abc import AsyncIterator
-from typing import Any, cast
+from typing import Any
 
 from llm_proxy.core.exceptions import ValidationError
 from llm_proxy.models import (
@@ -237,7 +237,7 @@ class AudioCapabilityMixin:
                 async for chunk in response.aiter_bytes():
                     yield chunk
 
-        return cast(AsyncIterator[bytes], self._with_retry_generator(_generator))
+        return self._with_retry_generator(_generator)
 
     async def _post_audio_form(
         self: AudioSelf,

@@ -138,4 +138,4 @@ exclude = [
 [[tool.ty.overrides]]
 include = ["src/llm_proxy/routing/signals/embedding.py"]
 [tool.ty.overrides.rules]
-unresolved-import = "ignore"
+import-not-found = "ignore"

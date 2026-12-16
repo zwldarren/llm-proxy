@@ -219,7 +219,7 @@ class UsageRepository(BaseUsageRepository):
         if user_id is not None:
             stmt = stmt.where(self.model.user_id == user_id)
         result = await self.session.execute(stmt)
-        return float(result.scalar_one())
+        return float(result.scalar_one() or 0.0)
 
     async def get_spend_since_by_api_key(
         self, windows: dict[str, float], *, user_id: int | None = None
@@ -275,7 +275,7 @@ class UsageRepository(BaseUsageRepository):
             self.model.timestamp >= since_ts,
         )
         result = await self.session.execute(stmt)
-        return float(result.scalar_one())
+        return float(result.scalar_one() or 0.0)
 
     async def get_spend_since_by_user(self, windows: dict[int, float]) -> dict[int, float]:
         """Per-user billable spend (USD) at or after each user's own window start.
