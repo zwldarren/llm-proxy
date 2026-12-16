@@ -111,19 +111,29 @@ def _sanitize_tool_list(tools: Any) -> list[dict[str, Any]]:
     return sanitized
 
 
-def _collect_tool_names(tools: Any) -> set[str]:
+def _collect_tool_facts(tools: Any) -> tuple[set[str], set[str]]:
     names: set[str] = set()
+    types: set[str] = set()
     if not isinstance(tools, list):
-        return names
+        return names, types
     for tool in tools:
         if not isinstance(tool, dict):
             continue
+        tool_type = tool.get("type")
+        if isinstance(tool_type, str) and tool_type:
+            types.add(tool_type)
         name = tool.get("name")
         if isinstance(name, str) and name:
             names.add(name)
-        if tool.get("type") == "namespace":
-            names.update(_collect_tool_names(tool.get("tools")))
-    return names
+        if tool_type == "namespace":
+            inner_names, inner_types = _collect_tool_facts(tool.get("tools"))
+            names.update(inner_names)
+            types.update(inner_types)
+    return names, types
+
+
+def _collect_tool_names(tools: Any) -> set[str]:
+    return _collect_tool_facts(tools)[0]
 
 
 def _repair_encrypted_part(part: dict[str, Any]) -> dict[str, Any] | None:
@@ -202,6 +212,29 @@ def _agent_message_to_message(item: dict[str, Any]) -> dict[str, Any] | None:
     if not parts:
         return None
     return {"type": "message", "role": "user", "content": parts}
+
+
+def _repair_reasoning_item(item: dict[str, Any]) -> dict[str, Any]:
+    """Drop output-only ``content``; OpenAI Responses requires it to be empty."""
+    repaired = _strip_internal_fields(item, keep_encrypted=True)
+    content = item.get("content")
+    content_text = ""
+    if isinstance(content, list):
+        texts = [
+            part.get("text")
+            for part in content
+            if isinstance(part, dict)
+            and part.get("type") == "reasoning_text"
+            and isinstance(part.get("text"), str)
+        ]
+        content_text = "\n".join(texts)
+    summary = repaired.get("summary")
+    if (not isinstance(summary, list) or not summary) and content_text:
+        repaired["summary"] = [{"type": "summary_text", "text": content_text}]
+    elif not isinstance(summary, list):
+        repaired["summary"] = []
+    repaired.pop("content", None)
+    return repaired
 
 
 def _repair_tool_output(item: dict[str, Any]) -> dict[str, Any]:
@@ -331,7 +364,7 @@ def _repair_input_items(
         elif item_type in ("function_call_output", "custom_tool_call_output"):
             repaired.append(_repair_tool_output(item))
         elif item_type == "reasoning":
-            repaired.append(_strip_internal_fields(item, keep_encrypted=True))
+            repaired.append(_repair_reasoning_item(item))
         elif item_type in (
             "tool_search_call",
             "compaction_trigger",
@@ -343,14 +376,62 @@ def _repair_input_items(
     return repaired, last_effort
 
 
+def _available_tool_facts(body: dict[str, Any]) -> tuple[set[str], set[str]]:
+    names, types = _collect_tool_facts(body.get("tools"))
+    input_items = body.get("input")
+    if isinstance(input_items, list):
+        for item in input_items:
+            if isinstance(item, dict) and item.get("type") == "additional_tools":
+                inner_names, inner_types = _collect_tool_facts(item.get("tools"))
+                names.update(inner_names)
+                types.update(inner_types)
+    return names, types
+
+
+def _sanitize_allowed_tools(
+    tools: Any, available_names: set[str], available_types: set[str]
+) -> list[dict[str, Any]]:
+    allowed: list[dict[str, Any]] = []
+    for tool in _sanitize_tool_list(tools):
+        tool_type = tool.get("type")
+        if tool_type == "namespace":
+            inner = _sanitize_allowed_tools(tool.get("tools"), available_names, available_types)
+            if inner:
+                allowed.append({**tool, "tools": inner})
+        elif tool_type in _WEB_SEARCH_TOOL_TYPES:
+            if tool_type in available_types:
+                allowed.append(tool)
+        elif isinstance(tool.get("name"), str) and tool["name"] in available_names:
+            allowed.append(tool)
+    return allowed
+
+
 def _repair_tool_choice(body: dict[str, Any]) -> None:
     choice = body.get("tool_choice")
+    available_names, available_types = _available_tool_facts(body)
+    has_tools = bool(available_names or available_types)
+    if isinstance(choice, str):
+        if choice == "required" and not has_tools:
+            body["tool_choice"] = "auto"
+        return
     if not isinstance(choice, dict):
         return
     choice_type = choice.get("type")
-    if isinstance(choice_type, str) and choice_type in (
-        _SUPPORTED_TOOL_TYPES | _WEB_SEARCH_TOOL_TYPES | {"allowed_tools"}
-    ):
+    if choice_type == "allowed_tools":
+        allowed = _sanitize_allowed_tools(choice.get("tools"), available_names, available_types)
+        if allowed:
+            body["tool_choice"] = {**choice, "tools": allowed}
+        else:
+            body["tool_choice"] = "auto"
+        return
+    if isinstance(choice_type, str) and choice_type in _WEB_SEARCH_TOOL_TYPES:
+        if choice_type not in available_types:
+            body["tool_choice"] = "auto"
+        return
+    if isinstance(choice_type, str) and choice_type in _SUPPORTED_TOOL_TYPES:
+        name = choice.get("name")
+        if not has_tools or not isinstance(name, str) or name not in available_names:
+            body["tool_choice"] = "auto"
         return
     body["tool_choice"] = "auto"
 

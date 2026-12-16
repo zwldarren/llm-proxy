@@ -160,6 +160,46 @@ class TestBuildProviderRequestItems:
         idx1 = items.index(reasoning[1])
         assert idx0 < idx_out_a < idx1
 
+    def test_blocks_keep_their_original_order_within_an_assistant_turn(self):
+        body = _build(
+            [
+                Message(role="user", content=[TextBlock(text="go")]),
+                Message(
+                    role="assistant",
+                    content=[
+                        ThinkingBlock(thinking="plan a", encrypted_content="ENC_A"),
+                        TextBlock(text="first"),
+                        ToolUseBlock(id="call_a", name="exec", input={"cmd": "ls"}),
+                        ThinkingBlock(thinking="plan b", encrypted_content="ENC_B"),
+                        TextBlock(text="second"),
+                        ToolUseBlock(id="call_b", name="exec", input={"cmd": "pwd"}),
+                    ],
+                ),
+            ]
+        )
+
+        items = body["input"][1:]
+        assert [item["type"] for item in items] == [
+            "reasoning",
+            "message",
+            "function_call",
+            "reasoning",
+            "message",
+            "function_call",
+        ]
+        assert [item["encrypted_content"] for item in items if item["type"] == "reasoning"] == [
+            "ENC_A",
+            "ENC_B",
+        ]
+        assert [item["call_id"] for item in items if item["type"] == "function_call"] == [
+            "call_a",
+            "call_b",
+        ]
+        assert [item["content"] for item in items if item["type"] == "message"] == [
+            "first",
+            "second",
+        ]
+
     def test_developer_role_is_preserved(self):
         """The Responses API supports ``developer``; it must NOT be degraded to
         ``system`` (which only happens for chat_completions targets)."""

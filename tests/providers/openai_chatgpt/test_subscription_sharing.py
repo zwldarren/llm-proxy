@@ -403,6 +403,87 @@ def test_unsupported_body_fields_tools_and_service_tier_are_filtered():
     assert only_default["service_tier"] == "default"
 
 
+def test_allowed_tools_choice_keeps_only_available_supported_references():
+    body = {
+        "tools": [
+            {"type": "function", "name": "keep_me", "parameters": {}},
+            {"type": "web_search"},
+            {"type": "image_generation"},
+        ],
+        "tool_choice": {
+            "type": "allowed_tools",
+            "mode": "required",
+            "tools": [
+                {"type": "function", "name": "keep_me"},
+                {"type": "function", "name": "missing"},
+                {"type": "web_search"},
+                {"type": "image_generation"},
+            ],
+        },
+    }
+
+    repaired = repair_subscription_body(body)
+
+    assert repaired["tool_choice"] == {
+        "type": "allowed_tools",
+        "mode": "required",
+        "tools": [
+            {"type": "function", "name": "keep_me"},
+            {"type": "web_search"},
+        ],
+    }
+    assert repaired == repair_subscription_body(repaired)
+
+
+def test_allowed_tools_choice_degrades_when_no_references_survive():
+    repaired = repair_subscription_body(
+        {
+            "tools": [{"type": "image_generation"}],
+            "tool_choice": {
+                "type": "allowed_tools",
+                "mode": "required",
+                "tools": [{"type": "image_generation"}],
+            },
+        }
+    )
+
+    assert "tools" not in repaired
+    assert repaired["tool_choice"] == "auto"
+
+
+def test_required_choice_degrades_only_when_no_tools_remain():
+    without_tools = repair_subscription_body(
+        {"tools": [{"type": "image_generation"}], "tool_choice": "required"}
+    )
+    assert without_tools["tool_choice"] == "auto"
+
+    with_additional_tools = repair_subscription_body(
+        {
+            "tools": [{"type": "image_generation"}],
+            "tool_choice": "required",
+            "input": [
+                {
+                    "type": "additional_tools",
+                    "role": "developer",
+                    "tools": [{"type": "function", "name": "discovered", "parameters": {}}],
+                }
+            ],
+        }
+    )
+    assert with_additional_tools["tool_choice"] == "required"
+
+
+def test_named_choice_must_reference_a_surviving_tool():
+    repaired = repair_subscription_body(
+        {
+            "tools": [{"type": "function", "name": "keep_me", "parameters": {}}],
+            "tool_choice": {"type": "function", "name": "missing"},
+        }
+    )
+
+    assert repaired["tool_choice"] == "auto"
+
+
 def test_adapter_hook_runs_repairs_and_is_idempotent():
     adapter = OpenAIChatGPTAdapter()
     body = {
@@ -467,3 +548,88 @@ def test_adapter_hook_runs_repairs_and_is_idempotent():
     assert repaired["input"][1]["role"] == "user"
     assert "gAAAAABrIhXe" not in orjson.dumps(repaired).decode("utf-8")
     assert repaired["input"][2]["role"] == "developer"
+
+
+def test_reasoning_content_is_removed_for_openai_responses_schema():
+    body = {
+        "input": [
+            {
+                "type": "reasoning",
+                "id": "rs_1",
+                "summary": [{"type": "summary_text", "text": "plan"}],
+                "content": [{"type": "reasoning_text", "text": "plan"}],
+                "encrypted_content": "gAAAAABblob",
+            },
+            {
+                "type": "reasoning",
+                "summary": [],
+                "content": [{"type": "reasoning_text", "text": "only content"}],
+            },
+            {"type": "reasoning", "encrypted_content": "blob"},
+        ]
+    }
+
+    repaired = repair_subscription_body(body)
+
+    first = repaired["input"][0]
+    assert "content" not in first
+    assert first["summary"] == [{"type": "summary_text", "text": "plan"}]
+    assert first["encrypted_content"] == "gAAAAABblob"
+    second = repaired["input"][1]
+    assert "content" not in second
+    assert second["summary"] == [{"type": "summary_text", "text": "only content"}]
+    third = repaired["input"][2]
+    assert "content" not in third
+    assert third["summary"] == []
+
+
+def test_pi_style_reasoning_survives_native_sanitize_then_adapter_hook():
+    from llm_proxy.core.conversion import prepare_native_body
+    from llm_proxy.models import ConversationContext, InternalRequest
+
+    adapter = OpenAIChatGPTAdapter(provider_name="chatgpt")
+    raw = {
+        "model": "gpt-6.3-astra",
+        "stream": True,
+        "store": False,
+        "input": [
+            {"role": "user", "content": [{"type": "input_text", "text": "hi"}]},
+            {
+                "type": "reasoning",
+                "id": "rs_02afedf2c8b2228f016b2221d8455487d0a086f6da7ce52d16",
+                "summary": [{"type": "summary_text", "text": "Clearing recent subject ranges"}],
+                "content": [],
+                "encrypted_content": "gAAAAABblob",
+            },
+            {
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "ok"}],
+            },
+        ],
+    }
+    request = InternalRequest(
+        model="gpt-6.3-astra",
+        conversation=ConversationContext(messages=[]),
+    )
+    request._raw_protocol_data = raw
+    request.metadata.protocol_name = "openresponses"
+
+    native = prepare_native_body(adapter, request, stream=True)
+    # sanitize_wire_body dual-carries reasoning plaintext into content; the
+    # adapter's second hook invocation must remove it again for the OpenAI route.
+    assert native["input"][1]["content"] == [
+        {"type": "reasoning_text", "text": "Clearing recent subject ranges"}
+    ]
+
+    prepared = adapter._prepare_responses_body(
+        native, model="gpt-6.3-astra", internal_request=request
+    )
+
+    reasoning = prepared["input"][1]
+    assert "content" not in reasoning
+    assert reasoning["summary"] == [
+        {"type": "summary_text", "text": "Clearing recent subject ranges"}
+    ]
+    assert reasoning["encrypted_content"] == "gAAAAABblob"
+    assert "id" not in reasoning

@@ -592,3 +592,37 @@ def test_close_flag_splits_a_same_kind_run() -> None:
     # ...and a delta marked ``close`` states the boundary before it.
     accumulator.feed_delta(CanonicalDelta(kind="text", text="three", close=True))
     assert accumulator.blocks() == [TextBlock(text="one two "), TextBlock(text="three")]
+
+
+def test_reasoning_close_preserves_adjacent_encrypted_items() -> None:
+    accumulator = SegmentAccumulator()
+    accumulator.feed({"encrypted_content": "ENC_A", "signature_origin": "openai-chatgpt"})
+    accumulator.feed(
+        {
+            "encrypted_content": "ENC_B",
+            "signature_origin": "openai-chatgpt",
+            "_reasoning_close": True,
+        }
+    )
+    accumulator.feed({"content": "after"})
+    accumulator.finish()
+
+    assert accumulator.blocks() == [
+        ThinkingBlock(thinking="", encrypted_content="ENC_A", signature_origin="openai-chatgpt"),
+        ThinkingBlock(thinking="", encrypted_content="ENC_B", signature_origin="openai-chatgpt"),
+        TextBlock(text="after"),
+    ]
+
+
+def test_whole_turn_policy_defers_held_blob_until_finish() -> None:
+    accumulator = SegmentAccumulator(
+        SegmentPolicy(whole_turn_close_order=("media", "reasoning", "text", "refusal", "tool"))
+    )
+    accumulator.feed({"images": [{"type": "image_url", "image_url": {"url": "https://x/1.png"}}]})
+    accumulator.feed({"encrypted_content": "ENC", "signature_origin": "openai-chatgpt"})
+    accumulator.feed({"content": "caption"})
+    accumulator.finish()
+
+    blocks = accumulator.blocks()
+    assert [type(block) for block in blocks] == [ImageBlock, ThinkingBlock, TextBlock]
+    assert blocks[1].encrypted_content == "ENC"

@@ -266,6 +266,7 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
                     "responses_tools",
                     "responses_raw_fields",
                     "background_options",
+                    "_system_blocks",
                 ):
                     body[k] = v
 
@@ -538,115 +539,117 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
         return part
 
     def _assistant_message_to_items(self, msg: Any, context: BuildContext) -> list[dict[str, Any]]:
-        """Convert an assistant Message into Responses items, in order:
+        """Convert an assistant Message into Responses items in block order.
 
-        one ``reasoning`` item per ThinkingBlock/RedactedThinkingBlock (the
-        plaintext on both ``summary`` and ``content``, plus ``encrypted_content``
-        when present, so prior reasoning state is reusable), one ``message`` item
-        (only when there is content), and one ``function_call`` /
-        ``custom_tool_call`` item per tool use, emitted standalone since the API
-        rejects ``tool_calls`` on message items.
+        Contiguous visible content shares a ``message`` item; reasoning, tool
+        calls and tool results stay at their original positions. Reasoning
+        plaintext rides both ``summary`` and ``content`` for Responses dialects.
         """
         items: list[dict[str, Any]] = []
+        visible_blocks: list[Any] = []
+
+        def flush_visible_blocks() -> None:
+            if not visible_blocks:
+                return
+            converted = _assistant_message_to_openai(
+                replace(msg, content=list(visible_blocks)), context
+            )
+            visible_blocks.clear()
+            if isinstance(converted, list):
+                assistant_msg = converted[0]
+                extra = converted[1:]
+            else:
+                assistant_msg = converted
+                extra = []
+            content = self._normalize_responses_content(assistant_msg.get("content"), "assistant")
+            if content:
+                message_item: dict[str, Any] = {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": content,
+                }
+                phase = getattr(msg, "phase", None)
+                if phase in ("commentary", "final_answer"):
+                    message_item["phase"] = phase
+                items.append(message_item)
+            for tm in extra:
+                items.append(
+                    {
+                        "type": "function_call_output",
+                        "call_id": tm.get("tool_call_id", ""),
+                        "output": tm.get("content", ""),
+                    }
+                )
+
+        def append_tool_call(block: Any) -> None:
+            converted = _assistant_message_to_openai(replace(msg, content=[block]), context)
+            assistant_msg = converted[0] if isinstance(converted, list) else converted
+            for tc in assistant_msg.get("tool_calls", []):
+                tc_type = tc.get("type")
+                if tc_type == "function":
+                    func = tc.get("function", {})
+                    if func.get("name"):
+                        items.append(
+                            {
+                                "type": "function_call",
+                                "call_id": tc.get("id", ""),
+                                "name": func["name"],
+                                "arguments": func.get("arguments", ""),
+                            }
+                        )
+                elif tc_type == "custom":
+                    custom = tc.get("custom", {})
+                    if custom.get("name"):
+                        items.append(
+                            {
+                                "type": "custom_tool_call",
+                                "call_id": tc.get("id", ""),
+                                "name": custom["name"],
+                                "input": custom.get("input", ""),
+                            }
+                        )
 
         for block in msg.content:
             if isinstance(block, ThinkingBlock):
-                # ``summary`` is always present (the schema's required field);
-                # ``content`` carries the same plaintext as a ``reasoning_text``
-                # part because DeepSeek reads only that shape and documents
-                # ``summary`` as unsupported.
+                flush_visible_blocks()
                 ri: dict[str, Any] = {"type": "reasoning", "summary": []}
                 if block.thinking:
                     ri["summary"] = [{"type": "summary_text", "text": block.thinking}]
                     ri["content"] = [{"type": "reasoning_text", "text": block.thinking}]
-                if block.encrypted_content:
-                    ri["encrypted_content"] = block.encrypted_content
+                encrypted = block.encrypted_content
+                if (
+                    not encrypted
+                    and block.signature
+                    and block.signature_origin
+                    and block.signature_origin == (context.provider_type or context.provider_name)
+                ):
+                    # A Responses blob bridged onto Anthropic's ``signature``
+                    # carrier returns untagged to its issuer; restore its wire field.
+                    encrypted = block.signature
+                if encrypted:
+                    ri["encrypted_content"] = encrypted
                 if ri["summary"] or ri.get("encrypted_content"):
                     items.append(ri)
-            elif isinstance(block, RedactedThinkingBlock) and block.data:
-                # Mirror the OpenResponses formatter: the opaque payload rides
-                # ``encrypted_content`` and the summary carries the redacted
-                # marker, so the parse side reconstructs the block.
-                items.append(
-                    {
-                        "type": "reasoning",
-                        "summary": [{"type": "summary_text", "text": REDACTED_THINKING_TEXT}],
-                        "encrypted_content": block.data,
-                    }
-                )
-
-        # Reuse the Chat Completions converter for the message body (text /
-        # refusal / multimodal / tool_calls); it drops encrypted_content,
-        # handled above. Tool results are pulled out first so they keep their
-        # structured ``function_call_output`` payload instead of the string-only
-        # Chat shape the converter would return.
-        tool_results = [b for b in msg.content if isinstance(b, ToolResultBlock)]
-        body_msg = (
-            replace(msg, content=[b for b in msg.content if not isinstance(b, ToolResultBlock)])
-            if tool_results
-            else msg
-        )
-        converted = _assistant_message_to_openai(body_msg, context)
-        if isinstance(converted, list):
-            assistant_msg = converted[0]
-            extra = converted[1:]
-        else:
-            assistant_msg = converted
-            extra = []
-
-        content = self._normalize_responses_content(assistant_msg.get("content"), "assistant")
-        if content:
-            message_item: dict[str, Any] = {
-                "type": "message",
-                "role": "assistant",
-                "content": content,
-            }
-            # Preserve the OpenResponses phase label so follow-up requests
-            # keep it (spec 2026-04-24).
-            phase = getattr(msg, "phase", None)
-            if phase in ("commentary", "final_answer"):
-                message_item["phase"] = phase
-            items.append(message_item)
-
-        for tc in assistant_msg.get("tool_calls", []):
-            tc_type = tc.get("type")
-            if tc_type == "function":
-                func = tc.get("function", {})
-                if func.get("name"):
+            elif isinstance(block, RedactedThinkingBlock):
+                flush_visible_blocks()
+                if block.data:
                     items.append(
                         {
-                            "type": "function_call",
-                            "call_id": tc.get("id", ""),
-                            "name": func["name"],
-                            "arguments": func.get("arguments", ""),
+                            "type": "reasoning",
+                            "summary": [{"type": "summary_text", "text": REDACTED_THINKING_TEXT}],
+                            "encrypted_content": block.data,
                         }
                     )
-            elif tc_type == "custom":
-                custom = tc.get("custom", {})
-                if custom.get("name"):
-                    items.append(
-                        {
-                            "type": "custom_tool_call",
-                            "call_id": tc.get("id", ""),
-                            "name": custom["name"],
-                            "input": custom.get("input", ""),
-                        }
-                    )
+            elif isinstance(block, ToolResultBlock):
+                flush_visible_blocks()
+                items.append(self._tool_result_to_function_call_output(block, context))
+            elif isinstance(block, (ToolUseBlock, ServerToolUseBlock, CustomToolUseBlock)):
+                flush_visible_blocks()
+                append_tool_call(block)
+            else:
+                visible_blocks.append(block)
 
-        # Tool results embedded in an assistant message (rare, e.g. Anthropic
-        # server_tool_use) become function_call_output items.
-        for tm in extra:
-            items.append(
-                {
-                    "type": "function_call_output",
-                    "call_id": tm.get("tool_call_id", ""),
-                    "output": tm.get("content", ""),
-                }
-            )
-
-        for block in tool_results:
-            items.append(self._tool_result_to_function_call_output(block, context))
-
+        flush_visible_blocks()
         return items
 
     @staticmethod

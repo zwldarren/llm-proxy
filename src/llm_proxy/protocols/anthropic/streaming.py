@@ -9,7 +9,8 @@ from typing import Any
 import orjson
 
 from llm_proxy.core.exceptions import ProviderError
-from llm_proxy.models import RawBlock
+from llm_proxy.core.reasoning_credentials import tag_credential
+from llm_proxy.models import RawBlock, ThinkingBlock
 from llm_proxy.models.content_blocks import ContentBlock
 from llm_proxy.models.finish_reasons import to_anthropic_stop_reason
 from llm_proxy.models.tools import is_web_search_tool_name
@@ -72,6 +73,13 @@ def _thinking_block_start() -> dict[str, Any]:
     return {"type": "thinking", "thinking": "", "signature": ""}
 
 
+def _bridged_signature(origin: Any, payload: str) -> str:
+    """Tag a foreign credential the way the non-streaming formatter does."""
+    if origin in (None, "anthropic"):
+        return payload
+    return tag_credential(origin, payload) or payload
+
+
 def _message_delta_usage(usage: dict) -> dict:
     """Shape the terminal ``message_delta`` usage block.
 
@@ -122,6 +130,8 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         # complete in the start event, so the canonical ``[redacted]``
         # placeholder must never be rendered as a delta inside it.
         self._wire_is_redacted = False
+        # Whether the current wire thinking block already emitted a signature_delta.
+        self._wire_signature_emitted = False
         # The wire keeps Anthropic's rule that thinking never resumes after text;
         # the canonical model no longer enforces it (ADR-0031).
         self._text_output_started = False
@@ -459,6 +469,17 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
             self._has_log_diagnostics = True
             self._log_diagnostics = diag
 
+        top_level_events: tuple[SegmentEvent, ...] = ()
+        encrypted = chunk.get("encrypted_content")
+        if isinstance(encrypted, str) and encrypted:
+            top_level_events = self._segments.feed(
+                {
+                    "encrypted_content": encrypted,
+                    "signature_origin": chunk.get("signature_origin"),
+                    "_reasoning_close": chunk.get("_reasoning_close"),
+                }
+            )
+
         if not self._sent_message_start and (choices or usage):
             self._sent_message_start = True
             result_chunks.append(
@@ -467,6 +488,16 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                     output_tokens=self._output_tokens,
                 )
             )
+        if top_level_events:
+            if not self._sent_message_start:
+                self._sent_message_start = True
+                result_chunks.append(
+                    self._message_start(
+                        input_tokens=self._input_tokens,
+                        output_tokens=self._output_tokens,
+                    )
+                )
+            self._render_segments(top_level_events, result_chunks)
 
         if choices:
             for choice in choices:
@@ -802,6 +833,7 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         self._wire_open_kind = None
         self._wire_block_state = "engine"
         self._wire_is_redacted = False
+        self._wire_signature_emitted = False
 
     def _open_wire_block(self, kind: str, frag: CanonicalDelta, chunks: list[str]) -> None:
         """Start the wire block for an opened segment, unless one is already open.
@@ -852,6 +884,7 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
             # A fresh segment while its kind's block is still up: close, reopen.
             self._flush_wire_block(chunks)
         self._wire_is_redacted = False
+        self._wire_signature_emitted = False
         if kind == "text":
             chunks.append(
                 self._content_block_start(self._current_block_index, {"type": "text", "text": ""})
@@ -862,6 +895,7 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                 # carries the real payload in ``encrypted_content``; clients must
                 # echo the real one back.
                 self._wire_is_redacted = True
+                self._wire_signature_emitted = True
                 chunks.append(
                     self._content_block_start(
                         self._current_block_index,
@@ -894,6 +928,40 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
             )
         self._wire_open_kind = kind
 
+    def _emit_signature_delta(self, signature: str, chunks: list[str]) -> None:
+        if self._wire_open_kind != "reasoning":
+            if self._wire_open_kind is not None:
+                self._flush_wire_block(chunks)
+            chunks.append(
+                self._content_block_start(self._current_block_index, _thinking_block_start())
+            )
+            self._wire_open_kind = "reasoning"
+            self._wire_block_state = "engine"
+            self._wire_is_redacted = False
+            self._wire_signature_emitted = False
+        chunks.append(
+            self._content_block_delta(
+                self._current_block_index,
+                {"type": "signature_delta", "signature": signature},
+            )
+        )
+        self._wire_signature_emitted = True
+
+    def _emit_closed_reasoning_signature(self, event: SegmentClosed, chunks: list[str]) -> None:
+        if self._wire_open_kind == "reasoning" and self._wire_block_state == "closed":
+            # Consecutive encrypted-only items have no SegmentOpened to rotate the
+            # lazily closed wire block, so their signatures must not share one.
+            self._flush_wire_block(chunks)
+        if self._wire_signature_emitted or self._wire_is_redacted or not event.blocks:
+            return
+        block = event.blocks[0]
+        if not isinstance(block, ThinkingBlock):
+            return
+        payload = block.signature or block.encrypted_content
+        if not payload:
+            return
+        self._emit_signature_delta(_bridged_signature(block.signature_origin, payload), chunks)
+
     def _render_segments(
         self,
         events: tuple[SegmentEvent, ...],
@@ -909,6 +977,8 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         pending_estimated = estimated
         for pos, event in enumerate(events):
             if isinstance(event, SegmentClosed):
+                if event.kind == "reasoning":
+                    self._emit_closed_reasoning_signature(event, chunks)
                 # Closes are lazy: the stop is emitted once a visible boundary needs the
                 # slot. A text block whose lane yielded to a suppressed segment stays live
                 # so the next text segment adopts it instead of splitting the client's
@@ -957,21 +1027,8 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                         self._content_block_delta(self._current_block_index, thinking_delta)
                     )
                 if frag.signature:
-                    if self._wire_open_kind != "reasoning":
-                        if self._wire_open_kind is not None:
-                            self._flush_wire_block(chunks)
-                        chunks.append(
-                            self._content_block_start(
-                                self._current_block_index, _thinking_block_start()
-                            )
-                        )
-                        self._wire_open_kind = "reasoning"
-                        self._wire_block_state = "engine"
-                    chunks.append(
-                        self._content_block_delta(
-                            self._current_block_index,
-                            {"type": "signature_delta", "signature": frag.signature},
-                        )
+                    self._emit_signature_delta(
+                        _bridged_signature(frag.signature_origin, frag.signature), chunks
                     )
             elif kind == "tool":
                 if self._wire_open_kind == "tool" and frag.text:

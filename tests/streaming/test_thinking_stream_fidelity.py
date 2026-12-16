@@ -14,6 +14,7 @@ Covers two audit findings where the streaming path diverged from non-stream:
 
 import json
 
+from llm_proxy.core.reasoning_credentials import split_credential
 from llm_proxy.protocols.anthropic.streaming import AnthropicStreamingTransformer
 from llm_proxy.protocols.openresponses.streaming import OpenResponsesStreamingTransformer
 from llm_proxy.serialization.anthropic.streaming_converter import AnthropicChunkConverter
@@ -780,6 +781,146 @@ class TestAnthropicSignatureOnlySegments:
             ("", "S1"),
             ("second", "S2"),
         ]
+
+
+class TestResponsesToAnthropicReasoningItemBoundaries:
+    @staticmethod
+    def _run(events: list[dict]) -> tuple[list[dict], list]:
+        converter = OpenAIResponsesChunkConverter(
+            model="gpt-x", request_id="resp_1", issuer="openai-chatgpt"
+        )
+        transformer = AnthropicStreamingTransformer(model="gpt-x", request_id="msg_1")
+        emitted = []
+        for event in events:
+            chunk = converter.convert_chunk(event)
+            if chunk is not None:
+                rendered = transformer.transform(chunk)
+                if rendered:
+                    emitted.append(rendered)
+        for chunk in converter.finalize_chunks():
+            rendered = transformer.transform(chunk)
+            if rendered:
+                emitted.append(rendered)
+        final = transformer.finalize()
+        if final:
+            emitted.append(final)
+        return _sse_payloads("".join(emitted)), transformer.get_accumulated_output()
+
+    @staticmethod
+    def _assert_two_signed_reasoning_blocks(payloads: list[dict], blocks: list) -> None:
+        assert [(block.thinking, block.encrypted_content) for block in blocks] == [
+            ("", "ENC_A"),
+            ("", "ENC_B"),
+        ]
+        signature_by_index = {
+            payload["index"]: split_credential(payload["delta"]["signature"])
+            for payload in payloads
+            if payload.get("type") == "content_block_delta"
+            and payload.get("delta", {}).get("type") == "signature_delta"
+        }
+        assert signature_by_index == {
+            0: ("openai-chatgpt", "ENC_A"),
+            1: ("openai-chatgpt", "ENC_B"),
+        }
+
+    def test_adjacent_reasoning_items_keep_text_credentials_and_wire_blocks(self):
+        payloads, blocks = self._run(
+            [
+                {
+                    "event_type": "response.output_item.added",
+                    "item": {"id": "rs_a", "type": "reasoning", "summary": []},
+                },
+                {
+                    "event_type": "response.reasoning_summary_text.delta",
+                    "item_id": "rs_a",
+                    "delta": "A",
+                },
+                {
+                    "event_type": "response.output_item.done",
+                    "item": {
+                        "id": "rs_a",
+                        "type": "reasoning",
+                        "summary": [{"type": "summary_text", "text": "A"}],
+                        "encrypted_content": "ENC_A",
+                    },
+                },
+                {
+                    "event_type": "response.output_item.added",
+                    "item": {"id": "rs_b", "type": "reasoning", "summary": []},
+                },
+                {
+                    "event_type": "response.reasoning_summary_text.delta",
+                    "item_id": "rs_b",
+                    "delta": "B",
+                },
+                {
+                    "event_type": "response.output_item.done",
+                    "item": {
+                        "id": "rs_b",
+                        "type": "reasoning",
+                        "summary": [{"type": "summary_text", "text": "B"}],
+                        "encrypted_content": "ENC_B",
+                    },
+                },
+            ]
+        )
+
+        assert [(block.thinking, block.encrypted_content) for block in blocks] == [
+            ("A", "ENC_A"),
+            ("B", "ENC_B"),
+        ]
+        signature_by_index = {
+            payload["index"]: split_credential(payload["delta"]["signature"])
+            for payload in payloads
+            if payload.get("type") == "content_block_delta"
+            and payload.get("delta", {}).get("type") == "signature_delta"
+        }
+        assert signature_by_index == {
+            0: ("openai-chatgpt", "ENC_A"),
+            1: ("openai-chatgpt", "ENC_B"),
+        }
+
+    def test_final_fallback_preserves_consecutive_encrypted_only_items(self):
+        payloads, blocks = self._run(
+            [
+                {
+                    "event_type": "response.created",
+                    "response": {"id": "resp_1", "model": "gpt-x"},
+                },
+                {
+                    "event_type": "response.output_item.added",
+                    "item": {"id": "rs_a", "type": "reasoning", "summary": []},
+                },
+                {
+                    "event_type": "response.output_item.added",
+                    "item": {"id": "rs_b", "type": "reasoning", "summary": []},
+                },
+                {
+                    "event_type": "response.completed",
+                    "response": {
+                        "id": "resp_1",
+                        "status": "completed",
+                        "model": "gpt-x",
+                        "output": [
+                            {
+                                "id": "rs_a",
+                                "type": "reasoning",
+                                "summary": [],
+                                "encrypted_content": "ENC_A",
+                            },
+                            {
+                                "id": "rs_b",
+                                "type": "reasoning",
+                                "summary": [],
+                                "encrypted_content": "ENC_B",
+                            },
+                        ],
+                    },
+                },
+            ]
+        )
+
+        self._assert_two_signed_reasoning_blocks(payloads, blocks)
 
 
 class TestProviderResponsesEncryptedDedupe:

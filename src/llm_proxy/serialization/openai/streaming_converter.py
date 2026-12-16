@@ -77,6 +77,9 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         # attached to the item that produced it; a single pending slot would
         # overwrite an unconsumed blob or attach it to a later item.
         self._reasoning_items: dict[str, _ReasoningItemState] = {}
+        # Last reasoning item represented on the canonical stream. A change is an
+        # item boundary, including when no text/tool delta separated the items.
+        self._last_reasoning_item_id: str | None = None
         # Encrypted blobs already put on the wire, deduped by value: an upstream
         # can repeat one payload across items or after a state-key migration.
         self._emitted_reasoning_encrypted: set[str] = set()
@@ -282,6 +285,13 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         self._emitted_reasoning_encrypted.add(encrypted)
         return encrypted
 
+    def _mark_reasoning_item_delta(self, chunk: dict[str, Any], item_id: str | None) -> None:
+        if not item_id:
+            return
+        if self._last_reasoning_item_id not in (None, item_id):
+            chunk["_reasoning_close"] = True
+        self._last_reasoning_item_id = item_id
+
     def _reasoning_chunk(self, text: str, item_id: str | None = None) -> dict[str, Any]:
         """Chunk carrying a reasoning delta, with the item's ``encrypted_content``
         attached when known but not yet emitted."""
@@ -292,6 +302,7 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         if encrypted:
             reasoning_delta["encrypted_content"] = encrypted
             reasoning_delta["signature_origin"] = self.issuer or None
+        self._mark_reasoning_item_delta(reasoning_delta, item_id or self._current_item_id)
 
         return {
             "id": self._response_id or "chatcmpl-proxy",
@@ -341,7 +352,7 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
 
         pending_encrypted = self._take_unemitted_encrypted(state)
         if pending_encrypted:
-            return {
+            chunk = {
                 "id": self._response_id or "chatcmpl-proxy",
                 "object": "chat.completion.chunk",
                 "created": self._created_at or time.time_ns() // 1_000_000_000,
@@ -349,6 +360,8 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
                 "encrypted_content": pending_encrypted,
                 "signature_origin": self.issuer or None,
             }
+            self._mark_reasoning_item_delta(chunk, item_id)
+            return chunk
         return None
 
     def _handle_refusal_delta(self, data: dict[str, Any]) -> dict[str, Any] | None:
@@ -492,6 +505,7 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
                 "encrypted_content": blob,
                 "signature_origin": self.issuer or None,
             }
+            self._mark_reasoning_item_delta(enc_chunk, item.get("id"))
             self._final_chunks.append(enc_chunk)
 
         chunk: dict[str, Any] = {

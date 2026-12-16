@@ -164,6 +164,12 @@ subscription (Plus, Pro, or Business) instead of a platform API key.
 - Direct plan-usage requirements: upstream requests target `POST /v1/responses` with
   `stream: true` and `store: false`. Non-streaming client requests aggregate the
   upstream stream back into a JSON response.
+- Responses compatibility repair: the proxy removes fields this route rejects,
+  including `max_output_tokens`, `temperature`, `top_p`, `metadata`,
+  `previous_response_id`, and `conversation`. Output length and sampling therefore
+  follow upstream defaults. It also promotes `system` input messages to `developer`,
+  converts or removes unsupported Responses items and tools, and removes tool choices
+  that reference tools dropped by this repair.
 - Token lifecycle: access tokens (~1 hour) and rotated refresh tokens (~30 days) are
   encrypted at rest and refreshed automatically before expiry or on a `401` response.
 - Model listing: fetching models queries `GET /v1/models` with the OAuth access

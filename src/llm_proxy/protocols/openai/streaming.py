@@ -249,7 +249,13 @@ class OpenAIStreamingTransformer(StreamingTransformer):
         # way it must survive to the reasoning segment it belongs to.
         encrypted = original_chunk.get("encrypted_content")
         if isinstance(encrypted, str) and encrypted:
-            self._segments.feed({"encrypted_content": encrypted})
+            self._segments.feed(
+                {
+                    "encrypted_content": encrypted,
+                    "signature_origin": original_chunk.get("signature_origin"),
+                    "_reasoning_close": original_chunk.get("_reasoning_close"),
+                }
+            )
 
         choices = original_chunk.get("choices", [])
         if not choices:

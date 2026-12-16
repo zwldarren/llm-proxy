@@ -330,8 +330,26 @@ class SegmentAccumulator:
     def feed_delta(self, delta: CanonicalDelta) -> tuple[SegmentEvent, ...]:
         """Feed one pre-extracted delta (item-addressed callers use this)."""
         events: list[SegmentEvent] = []
+        if (
+            delta.close
+            and delta.kind == "reasoning"
+            and self._open_reasoning is None
+            and self._pending_encrypted is not None
+        ):
+            self._materialize_held_blob()
         if delta.close:
             events.extend(self._close_kind(delta.kind))
+        # A held encrypted blob belongs to the reasoning segment that preceded
+        # it; when another kind opens, materialize it now so canonical order (and
+        # the Anthropic wire block order) keeps the reasoning before the new segment.
+        if (
+            self._policy.whole_turn_close_order is None
+            and delta.kind != "reasoning"
+            and self._open_reasoning is None
+            and self._pending_encrypted is not None
+        ):
+            self._materialize_held_blob()
+            events.extend(self._close_kind("reasoning"))
         # A delta of one kind closes the other kinds' open lanes in canonical
         # content order. Media is the exception: every current machine buffers
         # it for the whole turn (OpenRouter interleaves image deltas with text),
@@ -455,6 +473,7 @@ class SegmentAccumulator:
                     signature_origin=origin if isinstance(origin, str) and origin else None,
                     encrypted_content=encrypted if has_encrypted else None,
                     is_redacted=bool(delta.get("reasoning_is_redacted")),
+                    close=bool(delta.get("_reasoning_close")),
                     reasoning_details=tuple(d for d in details if isinstance(d, dict))
                     if has_details
                     else None,
@@ -585,6 +604,12 @@ class SegmentAccumulator:
             # the next reasoning fragment to join (ADR-0031).
             if not (delta.text or delta.signature or delta.reasoning_details):
                 if delta.encrypted_content:
+                    if (
+                        self._policy.whole_turn_close_order is None
+                        and self._pending_encrypted is not None
+                    ):
+                        self._materialize_held_blob()
+                        events.extend(self._close_reasoning())
                     self._pending_encrypted = delta.encrypted_content
                     self._pending_encrypted_origin = delta.signature_origin
                     self._pending_encrypted_redacted = delta.is_redacted

@@ -4,11 +4,13 @@ from typing import Any
 #: channel; dropped at the outbound chokepoint (``BaseHttpProvider._finalize_body``).
 #: The Anthropic serializer folds ``disable_parallel_tool_use`` into ``tool_choice``,
 #: and OpenAI-shaped destinations read the client's ``parallel_tool_calls`` param,
-#: so dropping the marker loses nothing. (``parallel_tool_calls`` itself is NOT
-#: internal: the Anthropic protocol parser synthesizes it as the channel for
-#: Anthropic's ``tool_choice.disable_parallel_tool_use``, a real chat/Responses
+#: so dropping the marker loses nothing. ``_system_blocks`` carries Anthropic's
+#: per-block system prompt metadata for the Anthropic provider serializer; every
+#: other destination has already consumed the merged system text. (``parallel_tool_calls``
+#: itself is NOT internal: the Anthropic protocol parser synthesizes it as the channel
+#: for Anthropic's ``tool_choice.disable_parallel_tool_use``, a real chat/Responses
 #: field.)
-INTERNAL_EXTRA_KEYS: frozenset[str] = frozenset({"disable_parallel_tool_use"})
+INTERNAL_EXTRA_KEYS: frozenset[str] = frozenset({"disable_parallel_tool_use", "_system_blocks"})
 
 
 def extract_extra_fields(data: dict[str, Any], known_fields: set[str]) -> dict[str, Any]:

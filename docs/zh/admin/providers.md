@@ -105,6 +105,7 @@ thought signature 的回放规则：真正的 Anthropic 会校验签名；DeepSe
 - 动态客户端注册：默认情况下，首次登录会发起动态注册并保存 OpenAI 签发的 `client_id`，用于后续令牌刷新和重新授权。你也可以在 **OAuth 选项** 中手动填入静态 `client_id` 和 `client_secret`。
 - 本地与远程回调：在 `localhost` 或 `127.0.0.1` 访问控制台时，弹窗会自动完成授权。远程部署时，将回调地址设为本地回环地址（例如 `http://127.0.0.1:1455/auth/callback`），再把浏览器跳转后的完整 URL 粘贴回对话框的 **回调 URL** 输入框。
 - 套餐直连接口要求：上游请求发往 `POST /v1/responses`，并携带 `stream: true` 与 `store: false`。客户端的非流式请求会在代理侧聚合上游流后返回完整 JSON 响应。
+- Responses 兼容修复：代理会移除该接口不接受的字段，包括 `max_output_tokens`、`temperature`、`top_p`、`metadata`、`previous_response_id` 和 `conversation`，因此输出长度和采样使用上游默认值。代理还会把 `system` 输入消息改写为 `developer`，转换或移除不支持的 Responses item 和工具，并清理指向已删除工具的 `tool_choice`。
 - 令牌生命周期：访问令牌（约 1 小时）与轮换刷新令牌（约 30 天）落盘加密存储，并在临近过期或上游返回 `401` 时自动刷新。
 - 模型列表：拉取模型时携带 OAuth 访问令牌请求 `GET /v1/models`，返回当前已登录账号可见的模型目录。
 
