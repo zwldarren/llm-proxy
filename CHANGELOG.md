@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.8](https://github.com/zwldarren/llm-proxy/compare/v0.6.7...v0.6.8) (2026-12-16)
+
+
+### Features
+
+* **openai_chatgpt:** Repaired Responses bodies for ChatGPT subscription backend ([d83184f](https://github.com/zwldarren/llm-proxy/commit/d83184fd2a7202b5bb92ebf437b20461bd4bf4dc))
+* **providers:** added per-provider API key ring with weighted selection ([c98bcd5](https://github.com/zwldarren/llm-proxy/commit/c98bcd52f02e3b685fd9c2c431aedc602fc9828e))
+
+
+### Bug Fixes
+
+* **openai:** preserved reasoning state across streaming and replay ([4d3ecfc](https://github.com/zwldarren/llm-proxy/commit/4d3ecfc002ad7a5782b86b95f4812817ff5d8c4f))
+
 ## [0.6.7](https://github.com/zwldarren/llm-proxy/compare/v0.6.6...v0.6.7) (2026-12-15)
 
 
