@@ -29,6 +29,7 @@ from llm_proxy.providers.capabilities import ChatCapabilityMixin
 from llm_proxy.providers.openai.adapter import _strip_input_item_id
 from llm_proxy.providers.openai.client_headers import get_client_headers
 from llm_proxy.providers.openai.sse_fallback import parse_json_or_sse
+from llm_proxy.providers.openai_chatgpt.subscription_sharing import repair_subscription_body
 from llm_proxy.providers.openai_chatgpt.token_manager import get_oauth_token_manager
 from llm_proxy.providers.session_headers import (
     get_client_upstream_session_headers,
@@ -85,9 +86,12 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
         """Apply Responses API repairs and direct plan-usage flags (stream=True, store=False).
 
         The ChatGPT OAuth backend rejects ``role: "system"`` input items with
-        "System messages are not allowed"; Codex clients send standing
-        instructions as ``developer`` messages, so promote them in place.
+        "System messages are not allowed" and rejects Responses items and tools
+        that only the public API accepts (Codex ``agent_message``,
+        ``encrypted_content``, tool search, hosted tools, ...). Promote system
+        messages and downgrade unsupported inputs in place.
         """
+        body = repair_subscription_body(body)
         text = body.get("text")
         if isinstance(text, dict) and "format" not in text and "type" in text:
             body["text"] = {"format": text}
