@@ -21,7 +21,6 @@ from llm_proxy.api.dependencies import (
     get_config_manager,
 )
 from llm_proxy.api.middleware.model_restriction import check_model_restriction
-from llm_proxy.config.types.model import ProviderSelectionStrategy
 from llm_proxy.core.conversation_key import sticky_conversation_key
 from llm_proxy.core.exceptions import (
     AuthenticationFailedError,
@@ -255,20 +254,19 @@ async def _build_request_context(
     circuit_breaker = services.circuit_breaker()
 
     # The strategy is one global setting (server_config: provider_selection). The
-    # conversation key is only needed by session_sticky, and prefers the client's own
-    # session header (ADR-0052) over a hash of the first user message.
+    # conversation key always feeds key-ring affinity (prompt-cache safety); the
+    # provider strategy itself only reads it for ``session_sticky``. It prefers the
+    # client's own session header (ADR-0052) over a hash of the first user message.
     strategy = config.provider_selection.strategy
-    conv_key: str | None = None
-    if strategy is ProviderSelectionStrategy.SESSION_STICKY:
-        from llm_proxy.providers.session_headers import get_client_upstream_session_id
-        from llm_proxy.routing.message_extract import extract_messages_for_routing
+    from llm_proxy.providers.session_headers import get_client_upstream_session_id
+    from llm_proxy.routing.message_extract import extract_messages_for_routing
 
-        conv_key = sticky_conversation_key(
-            request,
-            extract_messages_for_routing(request),
-            header_session_id=get_client_upstream_session_id(),
-            proxy_session_id=session_id,
-        )
+    conv_key = sticky_conversation_key(
+        request,
+        extract_messages_for_routing(request),
+        header_session_id=get_client_upstream_session_id(),
+        proxy_session_id=session_id,
+    )
 
     orchestrator = create_provider_selector(
         model_config=model_config,
@@ -281,6 +279,7 @@ async def _build_request_context(
         conversation_key=conv_key,
         redis=redis,
         stats_store=services.provider_stats(),
+        key_runtime=services.provider_keys(),
         # A balanced comparison needs like with like: a streamed request is judged
         # by time to first token, everything else by total duration.
         latency_kind=KIND_TTFT if getattr(request, "stream", False) else KIND_TOTAL,

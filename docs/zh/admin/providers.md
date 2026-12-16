@@ -16,7 +16,7 @@ description: 在控制台添加并测试 OpenAI、Anthropic、Gemini、DeepSeek�
 | --- | --- |
 | **名称** | 唯一标识，模型映射通过它来引用（例如 `openai-prod`） |
 | **类型** | 内置提供商类型之一（见下表） |
-| **API 密钥** | 多数类型必填；`ollama`、`vllm`、`sglang` 不需要 |
+| **API 密钥** | 可配置多个上游密钥，每个可含标签、权重和启用开关。多数类型必填；`ollama`、`vllm`、`sglang` 不需要 |
 | **Base URL** | 按类型预填。`openai-compatible` **必填**。末尾斜杠会被自动去掉 |
 | **图标 URL** | 可选，显示在控制台提供商旁边的图标。必须是公网 `http:` 或 `https:` URL，私有地址和回环地址会被拒绝 |
 | **Gemini Interactions** | 仅 `gemini` 类型：改用 Google 的 Interactions API 代替 `generateContent`。提供商列表中会显示 **Interactions** 徽标 |
@@ -26,8 +26,23 @@ description: 在控制台添加并测试 OpenAI、Anthropic、Gemini、DeepSeek�
 | **端点基础 URL** | 按端点覆盖；URL 原样使用，不会拼接端点路径 |
 | **原生联网搜索** | 上游自带联网搜索工具时开启，代理会透传 `web_search` 工具，不再自行拦截 |
 
-提供商 API 密钥在控制台中会被遮蔽，编辑对话框只显示遮蔽后的禁用字段。如需读回密钥，调用经过审计的
-`POST /api/config/providers/{name}/api-key/reveal` 端点。密钥落盘时使用 `ENCRYPTION_KEY` 加密，轮换该环境变量会让已存储的密钥无法解密。
+提供商 API 密钥在控制台中会被遮蔽，编辑对话框显示每个密钥的掩码值，并可逐个显示或轮换。如需读回单个密钥，调用经过审计的
+`POST /api/config/providers/{name}/keys/{key_id}/reveal` 端点；旧的
+`POST /api/config/providers/{name}/api-key/reveal` 返回首个密钥。密钥落盘时使用 `ENCRYPTION_KEY` 加密，轮换该环境变量会让已存储的密钥无法解密。
+
+## 每个提供商多个密钥 {#multiple-keys-per-provider}
+
+一个提供商可以配置多个上游密钥，可在提供商对话框中编辑，或通过创建/更新提供商 API 的 `api_keys` 提交。每条包含可选的**标签**（用于日志和控制台显示）、密钥值、**权重**（默认 `1`，`0` 仅作最后兜底）和**启用**开关。停用的密钥不会被选中。旧的单个 `api_key` 字段仍然支持；同一次请求中只能提交 `api_key` 或 `api_keys` 之一。更新时提交完整的目标密钥列表：带 `id` 的条目未提供新值时保留原密钥，缺失的 id 会被删除，不带 id 的条目必须提供密钥。标签仅用于显示，不要求唯一。
+
+密钥只切分所属提供商映射自身的流量，不改变映射的 `priority`、`weight` 以及跨提供商回退顺序。在提供商内部：
+
+- **会话亲和。** 请求带会话键时（与 `session_sticky` 策略使用同一会话标识），密钥按加权 rendezvous 哈希排序：同一会话在密钥健康时固定使用同一密钥，权重体现在不同会话之间。不增加 Redis 往返。
+- **轮询。** 没有会话键的请求使用进程内平滑加权轮询计数器轮转首选密钥，使分配随时间符合密钥权重。
+- **密钥级失败。** `401`/`403` 冷却 900 秒，`402` 冷却 300 秒，`429` 优先使用上游 `Retry-After`（封顶 1800 秒），否则默认冷却 60 秒；默认时长带 ±10% 抖动。冷却中的密钥会被跳过，请求先在同一提供商的其它密钥上重试，再进入提供商回退。这些密钥尝试不占用 `max_fallback_attempts`，也不计入 `fallback_count`，而是记录在日志元数据的 `key_attempts` 中。
+- **提供商级与请求错误。** 网络错误、超时、`5xx` 和流式失败直接回退到下一个提供商映射，不冷却密钥。`400`、`422` 等请求错误不会轮换密钥。流式响应一旦向客户端发出首字节就不再更换密钥。
+- **状态保存在进程内。** 冷却状态和轮询计数器位于各 worker 内存中，重启后清零。配置重载会保留未改动密钥的冷却状态并清理已删除的密钥；替换某个密钥的明文会清除该密钥的冷却。提供商详情显示当前 worker 的冷却状态，`POST /api/config/providers/{name}/keys/{key_id}/reset` 可清除单个密钥的冷却。
+
+请求日志和用量记录会写入实际服务请求的 `provider_key_id` 和 `provider_key_label`，不会记录明文密钥。批量任务在提交时绑定选中的密钥，之后轮询和取结果复用该密钥。内部调用（路由判定器、System One、Token 计数）和模型发现遵循同一套密钥选择与冷却规则。`openai-chatgpt` OAuth 提供商不使用 API 密钥。联网搜索使用独立的凭据体系，不属于提供商密钥环。
 
 ## 提供商类型
 
@@ -227,12 +242,12 @@ MiniMax 提供 Chat Completions（`https://api.minimax.io/v1/chat/completions`�
 
 ## 验证提供商
 
-- 在模型编辑器的提供商模型选择器中点击刷新按钮（↻），或调用 `GET /api/config/providers/{name}/models` 拉取上游模型列表以验证连通性。`ollama`、`vllm` 和 `sglang` 不需要 API 密钥，其他类型需要。
+- 在模型编辑器的提供商模型选择器中点击刷新按钮（↻），或调用 `GET /api/config/providers/{name}/models` 拉取上游模型列表以验证连通性。`ollama`、`vllm` 和 `sglang` 不需要 API 密钥，其他类型需要；遇到 `401`/`429` 时会依次尝试下一个密钥。
 - 配置好模型映射后，从**聊天游乐场**或 `curl` 发送测试请求，然后在[日志](/zh/admin/observability)中确认记录。
 
 ## 已知限制
 
-- 上游调用固定使用 600 秒读超时（10 秒连接超时）。速率限制为全局或按密钥生效，不按提供商生效。
+- 上游调用固定使用 600 秒读超时（10 秒连接超时）。速率限制为全局或按密钥生效，不按提供商生效；多密钥轮换通过 `429` 冷却被动切换，不主动执行每密钥 RPM 或并发上限。
 - 回退顺序在每个模型 → 提供商映射上设置，不在提供商本身设置（见[模型与定价](/zh/admin/models#provider-priority-and-fallback)）。
 - 要让某个提供商退出轮转，请删除它的模型映射或提高其他提供商映射的优先级。
 - Gemini 没有 Vertex、region 或 project 字段。需要客户端指纹头的上游只能通过原生透传工作。

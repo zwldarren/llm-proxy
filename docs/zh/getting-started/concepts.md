@@ -66,8 +66,10 @@ vLLM、SGLang、OpenRouter 等）、base URL、API 密钥、可选的自定义�
 [提供商选择策略](/zh/admin/settings#provider-selection)决定先后。
 
 失败以后先在同一个提供商上重试（`max_retries`，默认 3 次），再回退到下一个提供商
-（`max_fallback_attempts`，默认 10 次）。熔断器会跳过持续失败的提供商：默认连续 5 次
-失败后冷却 60 秒。每次尝试都会写进请求日志（`fallback_attempts`、`retry_count`）。
+（`max_fallback_attempts`，默认 10 次）。配置了多个 API 密钥的提供商在密钥级失败
+（`401`、`402`、`403`、`429`）时会先轮换到同提供商的其它密钥，不占用回退次数；密钥
+冷却状态保存在进程内，可在提供商详情页查看。熔断器会跳过持续失败的提供商：默认连续 5 次
+失败后冷却 60 秒。每次尝试都会写进请求日志（`fallback_attempts`、`retry_count`、`key_attempts`）。
 
 ## API 密钥、预算与白名单
 

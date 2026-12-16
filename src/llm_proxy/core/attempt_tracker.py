@@ -11,6 +11,8 @@ class ProviderAttempt:
     error: Exception | None = None
     status_code: int | None = None
     response_time_ms: int | None = None
+    key_id: int | None = None
+    key_label: str | None = None
 
 
 __all__ = [

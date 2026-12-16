@@ -14,13 +14,17 @@ from llm_proxy.api.routers.config.helpers import (
 )
 from llm_proxy.api.routers.config.models import model_record_to_read
 from llm_proxy.api.schemas.providers import (
+    ProviderApiKeyRead,
     ProviderCreate,
     ProviderDetails,
+    ProviderKeyCooldownRead,
+    ProviderKeyResetResponse,
     ProviderKeyReveal,
     ProviderOAuthStatusRead,
     ProviderRead,
     ProviderTypeRead,
     ProviderUpdate,
+    mask_api_key,
 )
 from llm_proxy.core.adapter import list_provider_types
 from llm_proxy.core.exceptions import (
@@ -29,11 +33,13 @@ from llm_proxy.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from llm_proxy.core.provider_keys import KeyCooldownSnapshot
 from llm_proxy.core.request_facts import get_request_identity
 from llm_proxy.http.client import validate_server_url
 from llm_proxy.observability.log_intake import record_key_reveal
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.providers.openai_chatgpt.token_manager import get_oauth_token_manager
+from llm_proxy.services import runtime_services
 
 logger = get_logger(__name__)
 
@@ -54,7 +60,51 @@ def _extract_oauth_status(provider: Any) -> ProviderOAuthStatusRead | None:
     return ProviderOAuthStatusRead.from_credential(getattr(provider, "oauth_credential", None))
 
 
-def provider_record_to_read(provider) -> ProviderRead:
+def _provider_key_reads(
+    provider: Any, key_states: dict[int | str, KeyCooldownSnapshot] | None = None
+) -> list[ProviderApiKeyRead]:
+    """Build the sanitized key list with current process-local cooldowns."""
+    states = key_states or {}
+    rows = list(getattr(provider, "api_keys", None) or [])
+    reads: list[ProviderApiKeyRead] = []
+    if rows:
+        ordered = sorted(rows, key=lambda row: (row.id is None, row.id or 0))
+        for row in ordered:
+            identity: int | str = row.id if row.id is not None else "legacy"
+            state = states.get(identity)
+            cooldown = ProviderKeyCooldownRead.model_validate(state) if state else None
+            reads.append(
+                ProviderApiKeyRead(
+                    id=row.id,
+                    label=row.label,
+                    masked_api_key=mask_api_key(row.api_key),
+                    weight=row.weight,
+                    enabled=row.enabled,
+                    cooldown=cooldown,
+                )
+            )
+        return reads
+    # Test doubles / pre-migration in-memory rows may carry only the singular key.
+    legacy_key = getattr(provider, "api_key", "") or ""
+    if legacy_key:
+        state = states.get("legacy")
+        cooldown = ProviderKeyCooldownRead.model_validate(state) if state else None
+        reads.append(
+            ProviderApiKeyRead(
+                id=None,
+                label=None,
+                masked_api_key=mask_api_key(legacy_key),
+                weight=1.0,
+                enabled=True,
+                cooldown=cooldown,
+            )
+        )
+    return reads
+
+
+def provider_record_to_read(
+    provider, key_states: dict[int | str, KeyCooldownSnapshot] | None = None
+) -> ProviderRead:
     remaining, extracted = _extract_metadata_fields(
         provider.provider_metadata,
         ["parameter_overrides", "endpoint_base_urls", "native_web_search", "app_attribution"],
@@ -73,6 +123,7 @@ def provider_record_to_read(provider) -> ProviderRead:
         type=provider.type,
         base_url=provider.base_url,
         api_key=provider.api_key or "",
+        api_keys=_provider_key_reads(provider, key_states),
         api_version=provider.api_version,
         timeout=provider.timeout,
         rate_limit=provider.rate_limit,
@@ -88,6 +139,11 @@ def provider_record_to_read(provider) -> ProviderRead:
         icon_url=provider.icon_url,
         oauth_status=_extract_oauth_status(provider),
     )
+
+
+def _key_states_for(request: Request, provider_name: str) -> dict[int | str, KeyCooldownSnapshot]:
+    runtime = runtime_services(request).provider_keys_or_none()
+    return runtime.states_for_provider(provider_name) if runtime is not None else {}
 
 
 def _validate_provider_urls(data: dict[str, Any]) -> None:
@@ -122,7 +178,13 @@ async def list_providers(
 ) -> list[ProviderRead]:
     repo = get_config_repository(session)
     providers = await repo.get_all_providers()
-    return [provider_record_to_read(p) for p in providers]
+    runtime = runtime_services(request).provider_keys_or_none()
+    return [
+        provider_record_to_read(
+            p, runtime.states_for_provider(p.name) if runtime is not None else None
+        )
+        for p in providers
+    ]
 
 
 @router.get("/provider-types", response_model=list[ProviderTypeRead])
@@ -150,7 +212,7 @@ async def get_provider(
 
     models_data = [model_record_to_read(m.model) for m in provider.model_provider_mappings]
 
-    read = provider_record_to_read(provider)
+    read = provider_record_to_read(provider, _key_states_for(request, name))
     return ProviderDetails(
         **read.model_dump(),
         # model_dump() drops the excluded api_key; pass it so masked_api_key
@@ -174,8 +236,11 @@ async def create_provider(
         provider = await repo.create_provider(**data)
 
         await commit_and_reload(session, request)
+        refreshed = await repo.get_provider(provider_data.name)
+        if refreshed is not None:
+            provider = refreshed
 
-        return provider_record_to_read(provider)
+        return provider_record_to_read(provider, _key_states_for(request, provider.name))
     except EncryptionError:
         # Fail closed: encryption failures must surface as a sanitized 5xx,
         # not be masked as a 400 validation error.
@@ -194,30 +259,87 @@ async def create_provider(
         ) from e
 
 
-@router.post("/{name:path}/api-key/reveal", response_model=ProviderKeyReveal)
+def _reveal_key(request: Request, provider: Any, row: Any | None) -> ProviderKeyReveal:
+    """Audit one key reveal and build the response from *row* (or the legacy key)."""
+    identity = get_request_identity(request)
+    record_key_reveal(
+        request,
+        actor=identity.display_name or "unknown",
+        provider_name=provider.name,
+    )
+    if row is not None:
+        return ProviderKeyReveal(
+            name=provider.name,
+            api_key=row.api_key or "",
+            key_id=row.id,
+            label=row.label,
+        )
+    return ProviderKeyReveal(name=provider.name, api_key=provider.api_key or "")
+
+
+@router.post(
+    "/{name:path}/api-key/reveal",
+    response_model=ProviderKeyReveal,
+    response_model_exclude_none=True,
+)
 async def reveal_provider_api_key(
     request: Request,
     session: AsyncSession = get_async_session_dep,
     name: str = Path(...),
 ) -> ProviderKeyReveal:
-    """Reveal a provider's plaintext API key.
+    """Reveal a provider's first plaintext API key.
 
-    The only endpoint returning plaintext; list/detail/update responses carry
-    ``masked_api_key``. Every reveal is audited (``event_type=DATA_ACCESS``).
+    The only endpoint returning plaintext for the singular key; list/detail/update
+    responses carry ``masked_api_key``. Every reveal is audited
+    (``event_type=DATA_ACCESS``).
     """
     repo = get_config_repository(session)
     provider = await repo.get_provider(name)
     if not provider:
         raise NotFoundError(message=f"Provider '{name}' not found")
 
-    identity = get_request_identity(request)
-    record_key_reveal(
-        request,
-        actor=identity.display_name or "unknown",
-        provider_name=name,
+    rows = sorted(
+        getattr(provider, "api_keys", None) or [],
+        key=lambda row: (row.id is None, row.id or 0),
     )
+    return _reveal_key(request, provider, rows[0] if rows else None)
 
-    return ProviderKeyReveal(name=provider.name, api_key=provider.api_key or "")
+
+@router.post("/{name:path}/keys/{key_id}/reveal", response_model=ProviderKeyReveal)
+async def reveal_provider_key(
+    request: Request,
+    session: AsyncSession = get_async_session_dep,
+    name: str = Path(...),
+    key_id: int = Path(...),
+) -> ProviderKeyReveal:
+    """Reveal one key of a provider's ring; audited like the legacy endpoint."""
+    repo = get_config_repository(session)
+    provider = await repo.get_provider(name)
+    if not provider:
+        raise NotFoundError(message=f"Provider '{name}' not found")
+    rows = getattr(provider, "api_keys", None) or []
+    row = next((item for item in rows if item.id == key_id), None)
+    if row is None:
+        raise NotFoundError(message=f"Provider key {key_id} not found for '{name}'")
+
+    return _reveal_key(request, provider, row)
+
+
+@router.post("/{name:path}/keys/{key_id}/reset", response_model=ProviderKeyResetResponse)
+async def reset_provider_key_cooldown(
+    request: Request,
+    name: str = Path(...),
+    key_id: int = Path(...),
+) -> ProviderKeyResetResponse:
+    """Clear the process-local cooldown of one provider key."""
+    runtime = runtime_services(request).provider_keys_or_none()
+    reset = runtime.reset_key(name, key_id) if runtime is not None else False
+    return ProviderKeyResetResponse(
+        name=name,
+        key_id=key_id,
+        reset=reset,
+        message="Key cooldown cleared" if reset else "Key was not cooling",
+    )
 
 
 @router.put("/{name:path}", response_model=ProviderRead)
@@ -230,6 +352,13 @@ async def update_provider(
     data = provider_data.model_dump(exclude_unset=True)
     await _validate_provider_urls_async(data)
 
+    rotated_key_ids = [
+        entry.get("id")
+        for entry in (data.get("api_keys") or [])
+        if entry.get("id") is not None and (entry.get("api_key") or "").strip()
+    ]
+    legacy_rotated = bool((data.get("api_key") or "").strip())
+
     repo = get_config_repository(session)
     provider = await repo.update_provider(name, **data)
     if not provider:
@@ -241,7 +370,17 @@ async def update_provider(
     # The update path leaves the key encrypted; re-read so the response
     # carries a meaningful masked key (plaintext never leaves the server).
     provider = await repo.get_provider(name)
-    return provider_record_to_read(provider)
+    runtime = runtime_services(request).provider_keys_or_none()
+    if runtime is not None:
+        for key_id in rotated_key_ids:
+            runtime.reset_key(name, int(key_id))
+        if legacy_rotated:
+            rows = sorted(
+                getattr(provider, "api_keys", None) or [],
+                key=lambda row: (row.id is None, row.id or 0),
+            )
+            runtime.reset_key(name, rows[0].id if rows else None)
+    return provider_record_to_read(provider, _key_states_for(request, name))
 
 
 @router.delete("/{name:path}")

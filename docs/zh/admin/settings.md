@@ -103,6 +103,8 @@ MCP 服务器的默认拒绝策略：允许/禁止的命令、环境变量过滤
 
 会话粘性依次取用客户端会话头（`x-opencode-session`、`x-claude-code-session-id`、Codex `x-codex-turn-metadata`、Pi `x-session-affinity` 等）、请求体中的会话 ID、可信代理传入的 `x-session-id`，最后取首条用户消息的哈希。Redis 会保留绑定 30 分钟，并在回退提供商持续服务时自动续期。
 
+配置了多个上游密钥的提供商在选中映射内部再选择密钥：带会话键的请求使用加权 rendezvous 哈希，使同一对话固定在同一密钥上；没有会话键的请求使用进程内平滑加权轮询计数器。密钥级 `401`/`402`/`403`/`429` 失败会冷却该密钥并在同一提供商内换下一个密钥重试，不消耗 `max_fallback_attempts`；提供商级错误仍会跨映射回退。冷却状态位于各 worker 内存中，可在提供商详情页查看。见[提供商 → 多密钥](/zh/admin/providers#multiple-keys-per-provider)。
+
 ### 重试与回退 {#retry-fallback}
 
 | 字段 | 默认值 | 效果 |

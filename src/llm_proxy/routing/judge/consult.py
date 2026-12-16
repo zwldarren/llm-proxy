@@ -74,6 +74,7 @@ async def consult_judge(
     http_client_manager: ProviderHTTPClientManager | None = None,
     circuit_breaker: CircuitBreakerStore | None = None,
     stats_store: ProviderStatsStore | None = None,
+    key_runtime: Any | None = None,
     unknown_fields_policy: str | None = None,
     unsupported_block_policy: str | None = None,
 ) -> JudgeConsultation:
@@ -126,6 +127,7 @@ async def consult_judge(
         http_client_manager=http_client_manager,
         circuit_breaker=circuit_breaker,
         stats_store=stats_store,
+        key_runtime=key_runtime,
         unknown_fields_policy=unknown_fields_policy,
         unsupported_block_policy=unsupported_block_policy,
         deadline_s=judge.deadline_s,
@@ -199,6 +201,7 @@ def judge_call_kwargs(
         # so a judge timeout cannot mark a provider unhealthy for real traffic.
         "circuit_breaker": services.circuit_breaker(),
         "stats_store": services.provider_stats(),
+        "key_runtime": services.provider_keys_or_none(),
         "unknown_fields_policy": config.server_params.unknown_fields_policy,
         "unsupported_block_policy": config.server_params.unsupported_block_policy,
     }

@@ -664,13 +664,54 @@ interface ProviderBase {
   icon_url?: string | null;
 }
 
-export interface ProviderCreate extends ProviderBase {
+export interface ProviderApiKeyWrite {
+  id?: number | null;
+  label?: string | null;
+  api_key?: string | null;
+  weight?: number;
+  enabled?: boolean;
+}
+
+export interface ProviderKeyCooldown {
+  cooling: boolean;
+  remaining_seconds: number;
+  until?: string | null;
+  status_code?: number | null;
+  reason?: string | null;
+}
+
+export interface ProviderApiKeyRead {
+  id?: number | null;
+  label?: string | null;
+  masked_api_key?: string;
+  weight?: number;
+  enabled?: boolean;
+  cooldown?: ProviderKeyCooldown | null;
+}
+
+export interface ProviderKeyReveal {
+  name: string;
   api_key: string;
+  key_id?: number | null;
+  label?: string | null;
+}
+
+export interface ProviderKeyResetResponse {
+  name: string;
+  key_id?: number | null;
+  reset: boolean;
+  message: string;
+}
+
+export interface ProviderCreate extends ProviderBase {
+  api_key?: string;
+  api_keys?: ProviderApiKeyWrite[] | null;
 }
 
 export interface ProviderUpdate {
   type?: string | null;
   api_key?: string | null;
+  api_keys?: ProviderApiKeyWrite[] | null;
   base_url?: string | null;
   api_version?: string | null;
   timeout?: number | null;
@@ -723,6 +764,7 @@ export interface ProviderOAuthCompleteRequest {
 export interface ProviderRead extends ProviderBase {
   id: number;
   masked_api_key?: string;
+  api_keys?: ProviderApiKeyRead[];
   oauth_status?: ProviderOAuthStatus | null;
 }
 

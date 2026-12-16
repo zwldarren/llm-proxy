@@ -18,7 +18,7 @@ model and let fallback and priority decide who answers.
 | --- | --- |
 | **Name** | Unique identifier referenced by model mappings (for example `openai-prod`) |
 | **Type** | One of the built-in provider types (table below) |
-| **API key** | Required for most types; not required for `ollama`, `vllm`, or `sglang` |
+| **API keys** | One or more upstream keys, each with an optional label, weight and enabled flag. Required for most types; `ollama`, `vllm`, and `sglang` need none |
 | **Base URL** | Pre-filled per type. **Required** for `openai-compatible`. Trailing slashes are trimmed |
 | **Icon URL** | Optional logo shown next to the provider in the console. Must be a public `http:` or `https:` URL; private and loopback addresses are rejected |
 | **Gemini Interactions** | `gemini` type only: use Google's Interactions API instead of `generateContent`. The provider list shows an **Interactions** badge |
@@ -28,11 +28,59 @@ model and let fallback and priority decide who answers.
 | **Endpoint base URLs** | Per-endpoint overrides; the URL is used as-is without appending the endpoint path |
 | **Native web search** | Enable when the upstream provides its own web-search tool so the proxy passes `web_search` tools through instead of intercepting them |
 
-Provider API keys are masked in the console; the edit dialog shows only a masked,
-disabled field. To read a key back, call the audited
-`POST /api/config/providers/{name}/api-key/reveal` endpoint. Keys are encrypted at
-rest using `ENCRYPTION_KEY`; rotating that environment variable makes stored keys
-undecryptable.
+Provider API keys are masked in the console; the edit dialog shows each key's
+masked value and can reveal or rotate it. To read one key back, call the audited
+`POST /api/config/providers/{name}/keys/{key_id}/reveal` endpoint; the legacy
+`POST /api/config/providers/{name}/api-key/reveal` returns the first key. Keys are
+encrypted at rest using `ENCRYPTION_KEY`; rotating that environment variable makes
+stored keys undecryptable.
+
+## Multiple keys per provider
+
+A provider can hold several upstream keys, configured in the provider dialog or
+through `api_keys` on the provider create/update API. Each entry has an optional
+**label** (used in logs and the console), the key value, a **weight** (default `1`,
+`0` means last-resort only), and an **enabled** switch. Disabled keys are never
+selected. The legacy single `api_key` field is still accepted; send either
+`api_key` or `api_keys` in one request, not both. Updating sends the full desired
+key list: entries with an `id` keep their stored secret unless a new value is
+supplied, omitted ids are deleted, and entries without an id require a secret.
+Labels are display-only and need not be unique.
+
+Keys only split the traffic of the provider mapping they belong to. Mapping
+`priority`, mapping `weight` and the cross-provider fallback order are unchanged.
+Within a provider:
+
+- **Conversation affinity.** When the request has a conversation key (the same
+  session affinity key used by the `session_sticky` strategy), keys are ordered by
+  weighted rendezvous hashing. The conversation keeps one key while it is healthy
+  and weights split traffic across conversations. This needs no Redis round trip.
+- **Round-robin.** Requests without a conversation key rotate the head key with a
+  process-local smooth weighted round-robin counter, so the split follows the key
+  weights over time.
+- **Key-level failures.** `401`/`403` cool the key for 900 seconds, `402` for 300
+  seconds, and `429` for the upstream `Retry-After` (capped at 1800 seconds) or 60
+  seconds by default; default durations carry ±10% jitter. A cooled key is skipped
+  and the request retries another key of the same provider before using provider
+  fallback. These key attempts do not consume `max_fallback_attempts` and do not
+  add to `fallback_count`; they are recorded as `key_attempts` in log metadata.
+- **Provider and request failures.** Network errors, timeouts, `5xx` responses and
+  stream failures fall back to the next provider mapping without cooling keys.
+  Request errors such as `400` or `422` do not rotate keys. A stream never changes
+  key after the first byte reaches the client.
+- **State is process-local.** Cooldowns and round-robin counters live in each
+  worker and reset on restart. A config reload keeps cooldowns for unchanged keys
+  and prunes deleted ones; replacing a key's secret clears that key's cooldown.
+  Provider details show the current worker's cooldown state, and
+  `POST /api/config/providers/{name}/keys/{key_id}/reset` clears one key's
+  cooldown.
+
+Request logs and usage rows record `provider_key_id` and `provider_key_label` for
+the key that served the request; plaintext keys are never logged. Batches bind the
+key selected at submission and reuse it for polling and results. Internal calls
+(judge, System One, token counting) and model discovery follow the same key ring
+and cooldown rules. `openai-chatgpt` OAuth providers do not use API keys. Web
+search uses its own separate credentials and is not part of the provider key ring.
 
 ## Provider types
 
@@ -433,14 +481,15 @@ results are shared with the conversation.
 - Click the refresh button (↻) in the provider-model picker inside the model editor
   (or call `GET /api/config/providers/{name}/models`) to fetch the upstream model
   list and verify connectivity. `ollama`, `vllm`, and `sglang` need no API key for
-  this; other types do.
+  this; other types do, and discovery tries the next key on a `401`/`429`.
 - Once a model mapping exists, send a test request from the **Chat playground** or
   with `curl`, then confirm the row in [Logs](../admin/observability.md).
 
 ## Known limitations
 
 - Upstream calls use a fixed 600 s read timeout (10 s connect). Rate limiting is
-  global or per-key, not per provider.
+  global or per-key, not per provider; multi-key rotation reacts to `429` cooldowns
+  rather than enforcing proactive per-key RPM or concurrency limits.
 - Fallback order is set on each model → provider mapping, not on the provider itself
   (see [Models & Pricing](models.md#provider-priority-and-fallback)).
 - To take a provider out of rotation, remove its model mappings or raise another

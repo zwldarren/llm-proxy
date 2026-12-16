@@ -80,9 +80,12 @@ class RoutingFacts:
     model: str | None = None
     internal_model: str | None = None
     provider: str | None = None
+    provider_key_id: int | None = None
+    provider_key_label: str | None = None
     provider_model_name: str | None = None
     fallbacks: tuple[Mapping[str, Any], ...] = ()
     retries: tuple[Mapping[str, Any], ...] = ()
+    key_attempts: tuple[Mapping[str, Any], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

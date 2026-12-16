@@ -38,7 +38,9 @@ import { isMessageForProvider, isSuccessMessage, parseOAuthPopupMessage } from "
 import { safeHttpUrl } from "@/utils/safeUrl";
 import type {
   AppAttribution,
+  ProviderApiKeyWrite,
   ProviderCreate,
+  ProviderKeyCooldown,
   ProviderOAuthStatus,
   ProviderRead,
   ProviderUpdate,
@@ -61,7 +63,99 @@ const isLoading = ref(false);
 const savedProvider = ref<ProviderRead | null>(null);
 const activeProvider = computed(() => props.provider ?? savedProvider.value);
 const isEditing = computed(() => !!activeProvider.value);
-const apiKeyEditing = ref(false);
+
+interface ProviderKeyRow {
+  id: number | null;
+  label: string;
+  api_key: string;
+  masked_api_key: string;
+  weight: number;
+  enabled: boolean;
+  editing: boolean;
+  revealed: boolean;
+  cooldown: ProviderKeyCooldown | null;
+}
+
+function newProviderKeyRow(): ProviderKeyRow {
+  return {
+    id: null,
+    label: "",
+    api_key: "",
+    masked_api_key: "",
+    weight: 1,
+    enabled: true,
+    editing: true,
+    revealed: false,
+    cooldown: null,
+  };
+}
+
+const providerKeys = ref<ProviderKeyRow[]>([]);
+const keyActionLoading = ref<number | null>(null);
+
+function addKeyRow() {
+  providerKeys.value.push(newProviderKeyRow());
+}
+
+function removeKeyRow(index: number) {
+  providerKeys.value.splice(index, 1);
+}
+
+function keyRowTitle(row: ProviderKeyRow, index: number) {
+  if (row.label.trim()) return row.label.trim();
+  if (row.id !== null) return t("providers.keyIdFallback", { id: row.id });
+  return `${t("providers.keyValue")} ${index + 1}`;
+}
+
+async function revealKey(row: ProviderKeyRow) {
+  const providerName = activeProvider.value?.name;
+  if (!providerName || row.id === null) return;
+  keyActionLoading.value = row.id;
+  try {
+    const result = await configApi.revealProviderKey(providerName, row.id);
+    row.api_key = result.api_key;
+    row.editing = true;
+    row.revealed = true;
+    toast.success(t("common.success"), { description: t("providers.keyRevealSuccess") });
+  } catch (e: unknown) {
+    toast.error(t("common.error"), { description: getErrorMessage(e) });
+  } finally {
+    keyActionLoading.value = null;
+  }
+}
+
+async function resetKeyCooldown(row: ProviderKeyRow) {
+  const providerName = activeProvider.value?.name;
+  if (!providerName || row.id === null) return;
+  keyActionLoading.value = row.id;
+  try {
+    await configApi.resetProviderKeyCooldown(providerName, row.id);
+    row.cooldown = null;
+    toast.success(t("common.success"), { description: t("providers.keyResetCooldownSuccess") });
+  } catch (e: unknown) {
+    toast.error(t("common.error"), { description: getErrorMessage(e) });
+  } finally {
+    keyActionLoading.value = null;
+  }
+}
+
+function buildKeysPayload(): ProviderApiKeyWrite[] {
+  const payload: ProviderApiKeyWrite[] = [];
+  for (const row of providerKeys.value) {
+    const secret = row.api_key.trim();
+    if (row.id === null && !secret) continue;
+    const weight = Number(row.weight);
+    const entry: ProviderApiKeyWrite = {
+      id: row.id,
+      label: row.label.trim() || null,
+      weight: Number.isFinite(weight) && weight >= 0 ? weight : 1,
+      enabled: row.enabled,
+    };
+    if (secret) entry.api_key = secret;
+    payload.push(entry);
+  }
+  return payload;
+}
 
 const oauthStatus = ref<ProviderOAuthStatus | null>(null);
 const oauthLoading = ref(false);
@@ -326,7 +420,6 @@ function applyServerFieldErrors(e: unknown): boolean {
 
 const [name, nameAttrs] = defineField("name");
 const [type] = defineField("type");
-const [apiKey, apiKeyAttrs] = defineField("api_key");
 const [baseUrl, baseUrlAttrs] = defineField("base_url");
 const [iconUrl, iconUrlAttrs] = defineField("icon_url");
 const [nativeWebSearchEnabled] = defineField("native_web_search");
@@ -479,7 +572,36 @@ function populateForm(provider: ProviderRead | null) {
     setFieldValue("native_web_search", provider.native_web_search ?? false);
     geminiInteractions.value = provider.provider_metadata?.api_variant === "interactions";
 
-    apiKeyEditing.value = false;
+    const keys = provider.api_keys ?? [];
+    if (keys.length > 0) {
+      providerKeys.value = keys.map((key) => ({
+        id: key.id ?? null,
+        label: key.label ?? "",
+        api_key: "",
+        masked_api_key: key.masked_api_key ?? "",
+        weight: key.weight ?? 1,
+        enabled: key.enabled ?? true,
+        editing: false,
+        revealed: false,
+        cooldown: key.cooldown ?? null,
+      }));
+    } else if (provider.masked_api_key) {
+      providerKeys.value = [
+        {
+          id: null,
+          label: "",
+          api_key: "",
+          masked_api_key: provider.masked_api_key,
+          weight: 1,
+          enabled: true,
+          editing: false,
+          revealed: false,
+          cooldown: null,
+        },
+      ];
+    } else {
+      providerKeys.value = [];
+    }
     customHeaders.value = Object.entries(provider.custom_headers || {}).map(([key, value]) => ({
       key,
       value,
@@ -501,7 +623,7 @@ function populateForm(provider: ProviderRead | null) {
     setFieldValue("native_web_search", false);
     geminiInteractions.value = false;
 
-    apiKeyEditing.value = false;
+    providerKeys.value = [newProviderKeyRow()];
     customHeaders.value = [];
     endpointBaseUrls.value = [];
     appAttributionUrl.value = "";
@@ -591,16 +713,21 @@ const onSubmit = handleSubmit(async (values) => {
   }
   isLoading.value = true;
   try {
+    const keyPayload = buildKeysPayload();
     const providerData: ProviderCreate = {
       // The schema trims for validation; send the trimmed value so the row and
       // the form agree (the backend also strips, but not every field does).
       name: values.name.trim(),
       type: values.type,
-      api_key: values.api_key || "",
       base_url: values.base_url || "",
       icon_url: values.icon_url ?? null,
       native_web_search: values.native_web_search ?? false,
     };
+    if (keyPayload.length > 0) {
+      providerData.api_keys = keyPayload;
+    } else {
+      providerData.api_key = "";
+    }
 
     // Process custom headers
     providerData.custom_headers = customHeaders.value.reduce(
@@ -635,9 +762,7 @@ const onSubmit = handleSubmit(async (values) => {
       if (providerData.provider_metadata) {
         updateData.provider_metadata = providerData.provider_metadata;
       }
-      if (providerData.api_key) {
-        updateData.api_key = providerData.api_key;
-      }
+      updateData.api_keys = keyPayload;
       await configApi.updateProvider(activeProvider.value.name, updateData);
       toast.success(t("common.success"), {
         description: t("providers.updateSuccess"),
@@ -960,44 +1085,137 @@ const onSubmit = handleSubmit(async (values) => {
                 </template>
               </div>
               <div v-else class="grid gap-2">
-                <Label for="apikey">{{ t("providers.apiKey") }}</Label>
-                <div v-if="isEditing && !apiKeyEditing" class="flex items-center gap-2">
-                  <!-- The backend masks the key as `sk-...abcd` on purpose: the
-                       visible head and tail are how an operator tells one key
-                       from another. A password field hid exactly that. -->
-                  <Input
-                    id="apikey"
-                    :value="activeProvider?.masked_api_key || t('providers.apiKeyUnknown')"
-                    type="text"
-                    readonly
-                    class="flex-1 bg-muted/50 font-mono"
-                  />
-                  <Button variant="outline" @click="apiKeyEditing = true">
-                    {{ t("common.edit") }}
+                <div class="flex items-center justify-between gap-2">
+                  <Label>{{ t("providers.apiKeys") }}</Label>
+                  <Button type="button" variant="outline" size="sm" @click="addKeyRow">
+                    <Plus class="w-3.5 h-3.5" />
+                    {{ t("providers.addKey") }}
                   </Button>
                 </div>
-                <Input
-                  v-else
-                  id="apikey"
-                  v-model="apiKey"
-                  v-bind="apiKeyAttrs"
-                  type="password"
-                  :placeholder="isEditing ? t('placeholders.apiKeyOptional') : ''"
-                  :disabled="isEditing && !apiKeyEditing"
-                  class="w-full"
-                  :aria-invalid="!!errors.api_key"
-                  :aria-describedby="errors.api_key ? 'provider-api-key-error' : undefined"
-                />
-                <p
-                  v-if="errors.api_key"
-                  id="provider-api-key-error"
-                  role="alert"
-                  class="text-sm text-status-error mt-1"
-                >
-                  {{ errors.api_key }}
+                <p v-if="providerKeys.length === 0" class="text-[11px] text-muted-foreground">
+                  {{ t("providers.keyEmpty") }}
                 </p>
-                <p v-else-if="isEditing" class="text-[11px] text-muted-foreground">
-                  {{ t("providers.apiKeyEditHelp") }}
+                <div
+                  v-for="(row, index) in providerKeys"
+                  :key="row.id ?? `new-${index}`"
+                  class="rounded-lg border border-border/60 p-3 space-y-2.5"
+                >
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs font-medium font-mono">{{ keyRowTitle(row, index) }}</span>
+                    <div class="flex items-center gap-1">
+                      <Badge
+                        v-if="row.cooldown?.cooling"
+                        variant="outline"
+                        class="text-[10px] text-status-warning"
+                      >
+                        {{
+                          t("providers.keyCooling", {
+                            seconds: Math.ceil(row.cooldown.remaining_seconds),
+                          })
+                        }}
+                      </Badge>
+                      <Button
+                        v-if="row.id !== null && !row.editing"
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        @click="row.editing = true"
+                      >
+                        {{ t("providers.keyRotate") }}
+                      </Button>
+                      <Button
+                        v-if="row.id !== null"
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        :disabled="keyActionLoading === row.id"
+                        @click="revealKey(row)"
+                      >
+                        {{ t("providers.keyReveal") }}
+                      </Button>
+                      <Button
+                        v-if="row.cooldown?.cooling && row.id !== null"
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        :disabled="keyActionLoading === row.id"
+                        @click="resetKeyCooldown(row)"
+                      >
+                        {{ t("providers.keyResetCooldown") }}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        class="h-7 w-7 text-muted-foreground hover:text-destructive"
+                        :aria-label="t('providers.keyRemove')"
+                        @click="removeKeyRow(index)"
+                      >
+                        <Trash2 class="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                  <div class="grid gap-1.5 sm:grid-cols-2">
+                    <div class="grid gap-1">
+                      <Label :for="`key-label-${index}`" class="text-xs">
+                        {{ t("providers.keyLabel") }}
+                      </Label>
+                      <Input
+                        :id="`key-label-${index}`"
+                        v-model="row.label"
+                        :placeholder="t('providers.keyLabelPlaceholder')"
+                        maxlength="100"
+                        class="h-8 text-xs"
+                      />
+                    </div>
+                    <div class="grid gap-1">
+                      <Label :for="`key-weight-${index}`" class="text-xs">
+                        {{ t("providers.keyWeight") }}
+                      </Label>
+                      <Input
+                        :id="`key-weight-${index}`"
+                        :model-value="String(row.weight)"
+                        type="number"
+                        min="0"
+                        step="0.1"
+                        class="h-8 text-xs font-mono"
+                        @update:model-value="
+                          (value: string | number | null) => (row.weight = Number(value) || 0)
+                        "
+                      />
+                    </div>
+                  </div>
+                  <div class="grid gap-1">
+                    <Label :for="`key-value-${index}`" class="text-xs">
+                      {{ t("providers.keyValue") }}
+                    </Label>
+                    <div v-if="row.id !== null && !row.editing" class="flex items-center gap-2">
+                      <Input
+                        :id="`key-value-${index}`"
+                        :value="row.masked_api_key || t('providers.apiKeyUnknown')"
+                        type="text"
+                        readonly
+                        class="flex-1 h-8 bg-muted/50 font-mono text-xs"
+                      />
+                    </div>
+                    <PasswordInput
+                      v-else
+                      :id="`key-value-${index}`"
+                      v-model="row.api_key"
+                      autocomplete="off"
+                      :placeholder="row.id !== null ? t('placeholders.apiKeyOptional') : ''"
+                      class="text-xs font-mono"
+                    />
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <Switch :id="`key-enabled-${index}`" v-model="row.enabled" />
+                    <Label :for="`key-enabled-${index}`" class="text-xs">
+                      {{ t("providers.keyEnabled") }}
+                    </Label>
+                  </div>
+                </div>
+                <p v-if="isEditing" class="text-[11px] text-muted-foreground">
+                  {{ t("providers.keyEditHelp") }}
                 </p>
               </div>
               <div class="grid gap-2">

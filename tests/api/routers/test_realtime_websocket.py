@@ -113,6 +113,9 @@ def _build_app(monkeypatch, *, provider_configs, model_configs):
     app.state.redis_client = None
     app.state.circuit_breaker = None
     app.state.provider_stats = None
+    from llm_proxy.core.provider_keys import ProviderKeyRuntime
+
+    app.state.provider_keys = ProviderKeyRuntime()
 
     # Recording log service (the real one would write to the database).
     recorded_logs = []

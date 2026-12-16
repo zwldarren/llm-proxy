@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import Request
 
+from llm_proxy.core.errors.classification import is_key_level_status
 from llm_proxy.core.exceptions import AuthenticationFailedError, ModelNotFoundError
 from llm_proxy.core.reasoning_admission import WireDialect, sanitize_wire_body
 from llm_proxy.models.content_blocks import TextBlock
@@ -197,7 +198,12 @@ _COUNT_TOKENS_FORWARD_FIELDS = frozenset(
 async def _forward_count_tokens(
     request: CountTokensRequest, fastapi_request: Request
 ) -> CountTokensResponse | None:
-    """Try to count via the selected provider's upstream count endpoint."""
+    """Try to count via the selected provider's upstream count endpoint.
+
+    Key-level failures cool the current key and rotate to the next key of the
+    same mapping before falling back to the local estimate; the breaker stays
+    read-only (ADR-0024 / ADR-0073).
+    """
     # Deferred: api.context imports protocols.registry at module level, which
     # would cycle back into this module.
     from llm_proxy.api.context import build_request_context
@@ -207,34 +213,46 @@ async def _forward_count_tokens(
     if selection is None:
         return None
 
-    adapter = await context.services.adapter_factory(fastapi_request, selection)
-    async with AsyncExitStack() as stack:
-        await stack.enter_async_context(adapter)
-        count_tokens_fn = getattr(adapter, "count_tokens", None)
-        if count_tokens_fn is None:
-            return None
-        body = request.model_dump(exclude_none=True)
-        # Strip fields the count endpoint does not define (max_tokens, stream,
-        # container, ...) so a strict upstream cannot reject the body.
-        body = {k: v for k, v in body.items() if k in _COUNT_TOKENS_FORWARD_FIELDS}
-        if selection.provider_model_name:
-            # Replace virtual/aliased model names with the upstream's real one.
-            body["model"] = selection.provider_model_name
-        # The body carries the client's thinking blocks; a credential minted
-        # elsewhere is not admissible at this vendor (ADR-0072). No block is
-        # synthesized: a token count must describe the body the client sent.
-        sanitize_wire_body(
-            body,
-            wire=WireDialect.ANTHROPIC_MESSAGES,
-            admission=adapter.target_admission(
-                WireDialect.ANTHROPIC_MESSAGES, ensure_tool_turn_text=False
-            ),
-        )
-        data = await count_tokens_fn(body)
-        input_tokens = data.get("input_tokens")
-        if isinstance(input_tokens, bool) or not isinstance(input_tokens, int):
-            return None
-        return CountTokensResponse(input_tokens=input_tokens)
+    while True:
+        adapter = await context.services.adapter_factory(fastapi_request, selection)
+        async with AsyncExitStack() as stack:
+            await stack.enter_async_context(adapter)
+            count_tokens_fn = getattr(adapter, "count_tokens", None)
+            if count_tokens_fn is None:
+                return None
+            body = request.model_dump(exclude_none=True)
+            # Strip fields the count endpoint does not define (max_tokens, stream,
+            # container, ...) so a strict upstream cannot reject the body.
+            body = {k: v for k, v in body.items() if k in _COUNT_TOKENS_FORWARD_FIELDS}
+            if selection.provider_model_name:
+                # Replace virtual/aliased model names with the upstream's real one.
+                body["model"] = selection.provider_model_name
+            # The body carries the client's thinking blocks; a credential minted
+            # elsewhere is not admissible at this vendor (ADR-0072). No block is
+            # synthesized: a token count must describe the body the client sent.
+            sanitize_wire_body(
+                body,
+                wire=WireDialect.ANTHROPIC_MESSAGES,
+                admission=adapter.target_admission(
+                    WireDialect.ANTHROPIC_MESSAGES, ensure_tool_turn_text=False
+                ),
+            )
+            try:
+                data = await count_tokens_fn(body)
+            except Exception as exc:  # noqa: BLE001 - rotate keys on key-level failures
+                status = getattr(exc, "status_code", None)
+                if is_key_level_status(status):
+                    context.orchestrator.record_key_failure(exc, status)
+                    if context.orchestrator.has_next_key():
+                        next_selection = context.orchestrator.select_next_key()
+                        if next_selection is not None:
+                            selection = next_selection
+                            continue
+                raise
+            input_tokens = data.get("input_tokens")
+            if isinstance(input_tokens, bool) or not isinstance(input_tokens, int):
+                return None
+            return CountTokensResponse(input_tokens=input_tokens)
 
 
 def _estimate_count_tokens(request: CountTokensRequest) -> CountTokensResponse:

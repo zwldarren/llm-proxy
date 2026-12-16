@@ -229,6 +229,7 @@ async def realtime_websocket(websocket: WebSocket) -> None:
         model_name=model_name,
         redis=redis,
         stats_store=services.provider_stats(),
+        key_runtime=services.provider_keys(),
     )
     await orchestrator.prepare()
     selection = orchestrator.select_next_provider()
@@ -256,25 +257,40 @@ async def realtime_websocket(websocket: WebSocket) -> None:
         return
 
     upstream_model = selection.provider_model_name or model_name
-    url = build_realtime_url(provider_config, upstream_model)
-    headers = build_upstream_headers(
-        provider_config,
-        model_name=upstream_model,
-        safety_identifier=websocket.headers.get("openai-safety-identifier"),
-    )
-    try:
-        upstream_conn = await connect_upstream(url, headers, timeout=provider_config.timeout)
-    except Exception as exc:  # noqa: BLE001 - map any connect failure to an error event
-        logger.warning(f"Upstream Realtime connection failed: {exc}")
-        orchestrator.record_last_failure()
-        await _ws_fail(
-            websocket,
-            "Upstream connection failed",
-            close_code=WS_CLOSE_UPSTREAM_FAILURE,
-            error_type="server_error",
-            code="upstream_connection_failed",
+    from llm_proxy.core.errors.classification import is_key_level_status
+
+    while True:
+        provider_config = selection.provider_config
+        url = build_realtime_url(provider_config, upstream_model)
+        headers = build_upstream_headers(
+            provider_config,
+            model_name=upstream_model,
+            safety_identifier=websocket.headers.get("openai-safety-identifier"),
+            api_key=selection.api_key,
         )
-        return
+        try:
+            upstream_conn = await connect_upstream(url, headers, timeout=provider_config.timeout)
+            break
+        except Exception as exc:  # noqa: BLE001 - map connect failure / rotate key
+            response = getattr(exc, "response", None)
+            status = getattr(response, "status_code", None) or getattr(exc, "status_code", None)
+            if is_key_level_status(status):
+                orchestrator.record_key_failure(exc, status)
+                if orchestrator.has_next_key():
+                    next_selection = orchestrator.select_next_key()
+                    if next_selection is not None:
+                        selection = next_selection
+                        continue
+            logger.warning(f"Upstream Realtime connection failed: {exc}")
+            orchestrator.record_last_failure(status)
+            await _ws_fail(
+                websocket,
+                "Upstream connection failed",
+                close_code=WS_CLOSE_UPSTREAM_FAILURE,
+                error_type="server_error",
+                code="upstream_connection_failed",
+            )
+            return
     orchestrator.record_last_success()
 
     # One id names the connection: it is the request id on every row the relay
@@ -290,6 +306,8 @@ async def realtime_websocket(websocket: WebSocket) -> None:
             user_agent=websocket.headers.get("user-agent"),
             session_id=request_id,
             user_id=identity.user_id,
+            provider_key_id=selection.api_key_id,
+            provider_key_label=selection.api_key_label,
         ),
         config_manager=config_manager,
     )

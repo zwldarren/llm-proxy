@@ -70,9 +70,15 @@ class _Services:
 
     def __init__(self, manager: _ConfigManager) -> None:
         self._manager = manager
+        from llm_proxy.core.provider_keys import ProviderKeyRuntime
+
+        self._key_runtime = ProviderKeyRuntime()
 
     def config_manager(self) -> _ConfigManager:
         return self._manager
+
+    def provider_keys(self) -> Any:
+        return self._key_runtime
 
     def http_client(self) -> Any:  # pragma: no cover - unused with an injected factory
         raise AssertionError("no HTTP client in these tests")
@@ -1065,3 +1071,25 @@ class TestTranslatedDialect:
         assert body["choices"][0]["message"]["content"] == "hello from gemini"
         # The client sees the model it asked for, not the upstream's name.
         assert body["model"] == "gemini-flash"
+
+
+def test_bound_batch_key_that_is_disabled_is_not_replaced_by_another_key():
+    """Polling/results keep the submission key; a disabled bound key fails loudly."""
+    from pydantic import SecretStr
+
+    from llm_proxy.config.types.provider import ProviderApiKeyConfig
+    from llm_proxy.core.exceptions import ConfigurationError
+
+    provider_config = ProviderConfig(
+        type="openai",
+        api_keys=[
+            ProviderApiKeyConfig(id=1, api_key=SecretStr("k1")),
+            ProviderApiKeyConfig(id=2, api_key=SecretStr("k2")),
+        ],
+    )
+    service = BatchService(None, None)  # type: ignore[arg-type]
+    assert service._resolved_batch_key(provider_config, 2, None) == "k2"
+
+    provider_config.api_keys[1].enabled = False
+    with pytest.raises(ConfigurationError, match="no longer available"):
+        service._resolved_batch_key(provider_config, 2, None)

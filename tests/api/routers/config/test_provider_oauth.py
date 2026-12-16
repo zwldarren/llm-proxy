@@ -123,6 +123,9 @@ def client(fake_state):
     app.state.config_manager = mock_config_manager
     app.state.http_client = MagicMock()
     app.state.http_client.client = MagicMock()
+    from llm_proxy.core.provider_keys import ProviderKeyRuntime
+
+    app.state.provider_keys = ProviderKeyRuntime()
     app.dependency_overrides[require_authenticated] = lambda: None
     app.dependency_overrides[require_admin_role] = lambda: None
     mock_session = AsyncMock()

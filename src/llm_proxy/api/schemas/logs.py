@@ -25,6 +25,8 @@ class LogRead(BaseModel):
     user_identity: str | None = None
     model: str | None = None
     provider: str | None = None
+    provider_key_id: int | None = None
+    provider_key_label: str | None = None
     api_key_name: str | None = None
 
     request_headers: dict[str, Any] = Field(default_factory=dict)
@@ -89,6 +91,8 @@ class LogListItem(BaseModel):
     user_identity: str | None = None
     model: str | None = None
     provider: str | None = None
+    provider_key_id: int | None = None
+    provider_key_label: str | None = None
     api_key_name: str | None = None
     auth_method: str | None = None
     client_ip: str | None = None

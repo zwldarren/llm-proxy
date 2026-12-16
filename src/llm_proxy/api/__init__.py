@@ -23,6 +23,7 @@ from llm_proxy.api.lifecycle import (
     startup_http_client,
     startup_mcp_servers,
     startup_protocols,
+    startup_provider_keys,
     startup_provider_stats,
     startup_redis,
     startup_tracing,
@@ -123,6 +124,7 @@ async def lifespan(app: FastAPI):
         await startup_background_services(app)
         await startup_circuit_breaker(app)
         await startup_provider_stats(app)
+        await startup_provider_keys(app)
         yield
         # Cancel any in-flight background OpenResponses tasks (e.g. background
         # mode responses) so they do not outlive the event loop.

@@ -101,6 +101,7 @@ class TestProviderCreate:
         )
         repo = MagicMock()
         repo.create_provider = AsyncMock(return_value=record)
+        repo.get_provider = AsyncMock(return_value=record)
 
         with patch(
             "llm_proxy.api.routers.config.providers.get_config_repository",
@@ -203,6 +204,7 @@ class TestAppAttributionValidation:
         )
         repo = MagicMock()
         repo.create_provider = AsyncMock(return_value=record)
+        repo.get_provider = AsyncMock(return_value=record)
         with patch(
             "llm_proxy.api.routers.config.providers.get_config_repository",
             return_value=repo,

@@ -19,6 +19,7 @@ from llm_proxy.core.processing.stages.base import PipelineStage, PipelineState
 from llm_proxy.core.processing.stages.fallback import (
     FallbackAction,
     execute_fallback,
+    execute_key_failover,
     plan_fallback,
 )
 from llm_proxy.core.processing.stages.parameter_override import ParameterOverrideService
@@ -140,6 +141,24 @@ class RetryExecutor:
                         current_request, decision.error, current_adapter, context.orchestrator
                     )
                     continue
+
+                if decision.action is FallbackAction.RETRY_NEXT_KEY:
+                    key_swapped = await execute_key_failover(
+                        decision,
+                        context.orchestrator,
+                        event_context=state.event_context,
+                        exit_stack=state.exit_stack,
+                        current_adapter=current_adapter,
+                        req=state.req,
+                        unified_request=current_request,
+                        context=context,
+                    )
+                    if key_swapped is not None:
+                        current_adapter, current_request = key_swapped
+                        state.adapter = current_adapter
+                        state.unified_request = current_request
+                        continue
+                    return None, decision.error
 
                 logger.debug(
                     f"Provider {current_adapter.provider_name} failed, trying next provider"

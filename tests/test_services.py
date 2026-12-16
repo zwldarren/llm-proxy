@@ -53,6 +53,10 @@ class TestRequiredServices:
         with pytest.raises(ConfigurationError, match="HTTP client not initialized"):
             services_for().http_client()
 
+    def test_a_missing_provider_key_runtime_raises(self) -> None:
+        with pytest.raises(ConfigurationError, match="Provider key runtime not initialized"):
+            services_for().provider_keys()
+
     def test_present_services_are_returned(self) -> None:
         manager = MagicMock()
         client = MagicMock()
@@ -79,6 +83,7 @@ class TestOptionalServices:
         assert services.redis_client() is None
         assert services.circuit_breaker() is None
         assert services.provider_stats() is None
+        assert services.provider_keys_or_none() is None
         assert services.batch_retention_sweeper() is None
         assert services.mcp_manager() is None
         assert services.web_search_interceptor() is None
@@ -129,6 +134,7 @@ class TestInstallers:
         services.install_redis(None)
         services.install_circuit_breaker(MagicMock())
         services.install_provider_stats(MagicMock())
+        services.install_provider_keys(MagicMock())
         sweeper = MagicMock()
         services.install_batch_retention_sweeper(sweeper)
         services.install_mcp_manager(MagicMock())
@@ -141,6 +147,7 @@ class TestInstallers:
         assert state.redis_client is None
         assert state.circuit_breaker is not None
         assert state.provider_stats is not None
+        assert state.provider_keys is not None
         assert state.batch_retention_sweeper is sweeper
         assert state.mcp_manager is not None
         assert state.protocol_processors["openai"] is not None

@@ -120,9 +120,39 @@ class AppAttribution(BaseModel, AppAttributionValidators):
     )
 
 
+class ProviderApiKeyConfig(BaseModel):
+    """One upstream credential inside a provider's key ring.
+
+    ``id`` is the stable database row id used by cooldowns, logs and the admin
+    API; it is ``None`` only for a legacy in-memory key synthesized from the
+    singular ``ProviderConfig.api_key`` shorthand.
+    """
+
+    id: int | None = Field(None, description="Stable key id for runtime state and admin edits")
+    label: str | None = Field(None, description="Optional human-readable label for this key")
+    api_key: SecretStr = Field(default=SecretStr(""), description="API key for the provider.")
+    weight: float = Field(
+        default=1.0,
+        ge=0,
+        description=(
+            "Relative weight for traffic sharing across keys (1 = normal, 0 = last resort). "
+            "Keys only split the provider's own share; provider mapping priority/weight is "
+            "unchanged."
+        ),
+    )
+    enabled: bool = Field(default=True, description="Whether this key may be selected")
+
+    def get_api_key(self) -> str:
+        return self.api_key.get_secret_value()
+
+
 class ProviderConfig(BaseModel):
     type: str = Field(..., description="Provider type")
     api_key: SecretStr = Field(default=SecretStr(""), description="API key for the provider.")
+    api_keys: list[ProviderApiKeyConfig] = Field(
+        default_factory=list,
+        description="Ordered upstream key ring; legacy api_key is used when empty.",
+    )
 
     def get_api_key(self) -> str:
         return self.api_key.get_secret_value()

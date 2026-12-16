@@ -87,6 +87,8 @@ async def price_batch_results(
         request_id=job.id,
         model=job.model,
         provider=job.provider,
+        provider_key_id=job.provider_key_id,
+        provider_key_label=job.provider_key_label,
         user_id=job.user_id,
         usage=total,
         dimensions=ProxyBillableDimensions(),

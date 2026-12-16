@@ -5,7 +5,7 @@ from llm_proxy.config.types.logging_config import LoggingConfig
 from llm_proxy.config.types.main import ProxyConfig
 from llm_proxy.config.types.mcp_security import McpSecurityPolicyConfig
 from llm_proxy.config.types.model import ModelConfig, ModelProviderConfig, ProviderSelectionStrategy
-from llm_proxy.config.types.provider import AppAttribution, ProviderConfig
+from llm_proxy.config.types.provider import AppAttribution, ProviderApiKeyConfig, ProviderConfig
 from llm_proxy.config.types.provider_selection import ProviderSelectionConfig
 from llm_proxy.config.types.rate_limits import RateLimitsConfig
 from llm_proxy.config.types.redis import (
@@ -38,6 +38,7 @@ __all__ = [
     "ProviderSelectionStrategy",
     "ProxyAuthConfig",
     "ProxyConfig",
+    "ProviderApiKeyConfig",
     "ProviderConfig",
     "RateLimitsConfig",
     "RedisCacheConfig",

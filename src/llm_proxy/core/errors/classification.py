@@ -82,6 +82,16 @@ SAME_PROVIDER_RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
 #: and counting it would open the circuit against an innocent provider.
 BREAKER_EXEMPT_STATUS_CODES = frozenset({400, 404, 409, 413, 422})
 
+#: Key-level statuses: the credential, its quota or its rate limit is the
+#: problem, so another key of the same provider may succeed. Kept separate from
+#: provider-wide failures (5xx, transport) which no key rotation can fix.
+KEY_LEVEL_STATUS_CODES = frozenset({401, 402, 403, 429})
+
+
+def is_key_level_status(status_code: int | None) -> bool:
+    """Whether *status_code* is attributable to the selected upstream key."""
+    return status_code in KEY_LEVEL_STATUS_CODES
+
 
 def counts_toward_circuit_breaker(status_code: int | None = None) -> bool:
     """Whether a failed provider attempt should count against its circuit.

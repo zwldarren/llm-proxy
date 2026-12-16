@@ -116,6 +116,7 @@ class DatabaseLogSink:
             ttft_ms=observation.timing.ttft_ms,
             fallback_attempts=observation.routing.fallbacks,
             retry_attempts=observation.routing.retries,
+            key_attempts=observation.routing.key_attempts,
             provider_model_name=observation.routing.provider_model_name,
             extra=extra,
         )
@@ -158,6 +159,8 @@ class DatabaseLogSink:
             session_id=observation.identity.session_id,
             model=observation.routing.model,
             provider=observation.routing.provider,
+            provider_key_id=observation.routing.provider_key_id,
+            provider_key_label=observation.routing.provider_key_label,
             prompt_tokens=token_column(tokens.prompt_tokens, usage),
             completion_tokens=token_column(tokens.completion_tokens, usage),
             total_tokens=token_column(tokens.total_tokens, usage),

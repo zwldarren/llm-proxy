@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, get_args
 
 from llm_proxy.core.exceptions import AuthenticationFailedError, ValidationError
+from llm_proxy.core.provider_keys import KeySlot
 
 #: Completion window the proxy requests; all three upstreams document ``24h``
 #: as the only accepted value (OpenRouter defaults to it, Gemini ignores it).
@@ -60,11 +61,18 @@ BATCH_TIMESTAMP_FIELDS: tuple[str, ...] = (
 
 @dataclass(frozen=True, slots=True)
 class BatchTarget:
-    """The configured provider and upstream model one batch is submitted to."""
+    """The configured provider and upstream model one batch is submitted to.
+
+    ``key_candidates`` is the key ring order for submission failover before the
+    upstream job exists; once created, the job binds ``key_id``/``key_label``.
+    """
 
     provider_name: str
     provider_type: str
     upstream_model: str
+    key_id: int | None = None
+    key_label: str | None = None
+    key_candidates: tuple[KeySlot, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -10,7 +10,12 @@ from typing import TYPE_CHECKING
 
 from pydantic import SecretStr
 
-from llm_proxy.config.types import ModelConfig, ModelProviderConfig, ProviderConfig
+from llm_proxy.config.types import (
+    ModelConfig,
+    ModelProviderConfig,
+    ProviderApiKeyConfig,
+    ProviderConfig,
+)
 from llm_proxy.core.exceptions import ConfigurationError
 
 if TYPE_CHECKING:
@@ -30,9 +35,21 @@ def map_provider_record(record: ProviderRecord) -> ProviderConfig:
     native_web_search = metadata.pop("native_web_search", False)
     app_attribution = metadata.pop("app_attribution", {})
 
+    api_keys = [
+        ProviderApiKeyConfig(
+            id=key.id,
+            label=key.label,
+            api_key=SecretStr(key.api_key or ""),
+            weight=key.weight,
+            enabled=key.enabled,
+        )
+        for key in (getattr(record, "api_keys", None) or [])
+    ]
+
     return ProviderConfig(
         type=record.type,
         api_key=SecretStr(record.api_key or ""),
+        api_keys=api_keys,
         base_url=record.base_url,
         api_version=record.api_version,
         timeout=record.timeout,

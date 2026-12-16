@@ -36,6 +36,8 @@ class DatabaseUsageSink:
             request_id=observation.core.request_id,
             model=observation.routing.internal_model or observation.routing.model,
             provider=observation.routing.provider,
+            provider_key_id=observation.routing.provider_key_id,
+            provider_key_label=observation.routing.provider_key_label,
             user_id=observation.identity.user_id,
             usage=observation.usage.usage,
             dimensions=ProxyBillableDimensions(

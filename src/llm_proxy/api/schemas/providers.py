@@ -7,7 +7,7 @@ provider model listing (``api/routers/config/provider_models.py``).
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from llm_proxy.config.types.provider import AppAttributionValidators
 from llm_proxy.core.exceptions import ValidationError
@@ -81,11 +81,71 @@ class ProviderBase(BaseModel, ValidatorMixin):
     )
 
 
+class ProviderApiKeyWrite(BaseModel):
+    """One entry of a provider's key ring in create/update payloads.
+
+    Existing rows are referenced by ``id``; omitting their plaintext ``api_key``
+    keeps the stored secret, supplying a non-empty one rotates it. Entries
+    without an ``id`` are new and require ``api_key``.
+    """
+
+    id: int | None = Field(None, description="Existing key id; omit for a new key")
+    label: str | None = Field(None, max_length=100, description="Optional display label")
+    api_key: str | None = Field(
+        None, description="Plaintext key; omitted/empty keeps an existing key"
+    )
+    weight: float = Field(
+        default=1.0,
+        ge=0,
+        description="Relative traffic weight across this provider's keys (0 = last resort)",
+    )
+    enabled: bool = Field(default=True, description="Whether this key may be selected")
+
+    @model_validator(mode="after")
+    def validate_new_key_has_secret(self) -> ProviderApiKeyWrite:
+        if self.id is None and not (self.api_key or "").strip():
+            raise ValidationError("New provider API keys require api_key.")
+        return self
+
+
+class ProviderKeyCooldownRead(BaseModel):
+    """Current process-local cooldown state of one upstream key."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    cooling: bool = True
+    remaining_seconds: float
+    until: str | None = None
+    status_code: int | None = None
+    reason: str | None = None
+
+
+class ProviderApiKeyRead(BaseModel):
+    """Sanitized view of one provider key; the plaintext never leaves the server."""
+
+    id: int | None = None
+    label: str | None = None
+    masked_api_key: str = ""
+    weight: float = 1.0
+    enabled: bool = True
+    cooldown: ProviderKeyCooldownRead | None = None
+
+
 class ProviderCreate(ProviderBase):
     api_key: str = Field(
         default="",
         description="API key for the provider.",
     )
+    api_keys: list[ProviderApiKeyWrite] | None = Field(
+        default=None,
+        description="Provider key ring; use instead of the singular api_key.",
+    )
+
+    @model_validator(mode="after")
+    def validate_key_payload_exclusive(self) -> ProviderCreate:
+        if "api_key" in self.model_fields_set and "api_keys" in self.model_fields_set:
+            raise ValidationError("Provide either api_key or api_keys, not both.")
+        return self
 
     @field_validator("name", mode="before")
     @classmethod
@@ -98,6 +158,7 @@ class ProviderCreate(ProviderBase):
 class ProviderUpdate(BaseModel):
     type: str | None = None
     api_key: str | None = None
+    api_keys: list[ProviderApiKeyWrite] | None = None
     base_url: str | None = None
     api_version: str | None = None
     timeout: float | None = None
@@ -112,6 +173,12 @@ class ProviderUpdate(BaseModel):
     icon_url: str | None = None
     native_web_search: bool | None = None
     app_attribution: AppAttributionSchema | None = None
+
+    @model_validator(mode="after")
+    def validate_key_payload_exclusive(self) -> ProviderUpdate:
+        if "api_key" in self.model_fields_set and "api_keys" in self.model_fields_set:
+            raise ValidationError("Provide either api_key or api_keys, not both.")
+        return self
 
 
 def mask_api_key(value: str | None) -> str:
@@ -204,6 +271,7 @@ class ProviderRead(ProviderBase):
 
     id: int
     api_key: str = Field(default="", exclude=True)  # Never serialized
+    api_keys: list[ProviderApiKeyRead] = Field(default_factory=list)
     oauth_status: ProviderOAuthStatusRead | None = None
 
     @computed_field
@@ -227,6 +295,17 @@ class ProviderKeyReveal(BaseModel):
 
     name: str
     api_key: str
+    key_id: int | None = None
+    label: str | None = None
+
+
+class ProviderKeyResetResponse(BaseModel):
+    """Response for clearing one key's process-local cooldown."""
+
+    name: str
+    key_id: int | None = None
+    reset: bool
+    message: str
 
 
 class ProviderTypeRead(BaseModel):

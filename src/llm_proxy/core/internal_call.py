@@ -16,12 +16,14 @@ from llm_proxy.config.types.model import ModelConfig, ProviderSelectionStrategy
 from llm_proxy.config.types.provider import ProviderConfig
 from llm_proxy.core.adapter import BaseAdapter, get_adapter, list_providers
 from llm_proxy.core.circuit_breaker import CircuitBreakerStore
+from llm_proxy.core.errors.classification import is_key_level_status
 from llm_proxy.core.exceptions import (
     AdapterNotFoundError,
     ConfigurationError,
     NotFoundError,
     ValidationError,
 )
+from llm_proxy.core.provider_keys import ProviderKeyRuntime
 from llm_proxy.core.provider_selector import ProviderSelectionResult, create_provider_selector
 from llm_proxy.core.provider_stats import ProviderStatsStore
 from llm_proxy.http.client import AsyncSession, ProviderHTTPClientManager
@@ -69,6 +71,7 @@ def build_provider_adapter(
     unsupported_block_policy: str | None = None,
     http_client_manager: ProviderHTTPClientManager | None = None,
     max_retries: int = 3,
+    api_key: str | None = None,
 ) -> BaseAdapter:
     """Build a provider adapter from configuration alone, with no ``Request``.
 
@@ -87,7 +90,7 @@ def build_provider_adapter(
         return get_adapter(
             provider_config.type,
             provider_name=provider_name,
-            api_key=provider_config.get_api_key(),
+            api_key=api_key if api_key is not None else provider_config.get_api_key(),
             base_url=provider_config.base_url,
             timeout=provider_config.timeout,
             max_retries=max_retries,
@@ -126,6 +129,7 @@ def select_internal_provider(
     *,
     circuit_breaker: CircuitBreakerStore | None = None,
     stats_store: ProviderStatsStore | None = None,
+    key_runtime: ProviderKeyRuntime | None = None,
 ) -> ProviderSelectionResult | None:
     """Pick the first available provider for a model, without HTTP or Redis.
 
@@ -137,6 +141,7 @@ def select_internal_provider(
     selector = create_provider_selector(
         model_config=model_config,
         provider_configs=provider_configs,
+        key_runtime=key_runtime if key_runtime is not None else ProviderKeyRuntime(),
         circuit_breaker=circuit_breaker,
         strategy=ProviderSelectionStrategy.RANDOM,
         stats_store=stats_store,
@@ -154,21 +159,30 @@ async def call_systemone(
     http_client_manager: ProviderHTTPClientManager | None = None,
     circuit_breaker: CircuitBreakerStore | None = None,
     stats_store: ProviderStatsStore | None = None,
+    key_runtime: ProviderKeyRuntime | None = None,
     unknown_fields_policy: str | None = None,
     unsupported_block_policy: str | None = None,
     deadline_s: float = DEFAULT_INTERNAL_DEADLINE_S,
 ) -> InternalCallOutcome:
-    """Evaluate a System One request inside a hard deadline, never raising."""
+    """Evaluate a System One request inside a hard deadline, never raising.
+
+    A key-level failure may rotate to the next key of the same provider within the
+    same deadline; provider-level failures are not retried (ADR-0018).
+    """
     started = time.perf_counter()
     if model_config is None:
         return InternalCallOutcome(error="unknown model", latency_ms=0.0)
 
-    selection = select_internal_provider(
-        model_config,
-        provider_configs,
+    selector = create_provider_selector(
+        model_config=model_config,
+        provider_configs=provider_configs,
+        key_runtime=key_runtime if key_runtime is not None else ProviderKeyRuntime(),
         circuit_breaker=circuit_breaker,
+        strategy=ProviderSelectionStrategy.RANDOM,
         stats_store=stats_store,
+        default_max_retries=INTERNAL_CALL_ATTEMPTS,
     )
+    selection = selector.select_next_provider(acquire_probe=False)
     if selection is None:
         return InternalCallOutcome(
             error="no available provider",
@@ -178,23 +192,50 @@ async def call_systemone(
     # An adapter built without a client opens and owns one; resolve the pooled
     # session first so it does not leak a client of its own.
     owns_client = http_client is None
-    adapter: BaseAdapter | None = None
+    http_client_resolved = http_client
+    response: InternalSystemOneResponse | None = None
+    failure: Exception | None = None
     try:
-        if http_client is None and http_client_manager is not None:
-            http_client = await http_client_manager.get_client(selection.provider_name)
+        if http_client_resolved is None and http_client_manager is not None:
+            http_client_resolved = await http_client_manager.get_client(selection.provider_name)
             owns_client = False
-        adapter = build_provider_adapter(
-            selection.provider_name,
-            selection.provider_config,
-            http_client=http_client,
-            unknown_fields_policy=unknown_fields_policy,
-            unsupported_block_policy=unsupported_block_policy,
-            http_client_manager=http_client_manager,
-            # One attempt, never a retry: a retry inside a client's request is a stall.
-            max_retries=INTERNAL_CALL_ATTEMPTS,
-        )
         async with asyncio.timeout(deadline_s):
-            response = await adapter.systemone(request)
+            while True:
+                adapter = build_provider_adapter(
+                    selection.provider_name,
+                    selection.provider_config,
+                    http_client=http_client_resolved,
+                    unknown_fields_policy=unknown_fields_policy,
+                    unsupported_block_policy=unsupported_block_policy,
+                    http_client_manager=http_client_manager,
+                    # One attempt, never a retry: a retry inside a client's request
+                    # is a stall.
+                    max_retries=INTERNAL_CALL_ATTEMPTS,
+                    api_key=selection.api_key,
+                )
+                try:
+                    response = await adapter.systemone(request)
+                    break
+                except Exception as exc:  # noqa: BLE001 - classify and maybe rotate key
+                    status = getattr(exc, "status_code", None)
+                    if is_key_level_status(status):
+                        selector.record_key_failure(exc, status)
+                        if selector.has_next_key():
+                            next_selection = selector.select_next_key()
+                            if next_selection is not None:
+                                selection = next_selection
+                                failure = None
+                                continue
+                    failure = exc
+                    break
+                finally:
+                    if owns_client:
+                        try:
+                            await asyncio.wait_for(
+                                adapter.close(), timeout=INTERNAL_CLOSE_TIMEOUT_S
+                            )
+                        except Exception:  # noqa: BLE001 - cleanup failure is not fatal
+                            logger.debug("internal call client close failed", exc_info=True)
     except TimeoutError:
         # The caller's deadline, not the transport's minutes-long read timeout.
         return InternalCallOutcome(
@@ -204,21 +245,20 @@ async def call_systemone(
             provider_model_name=selection.provider_model_name,
         )
     except Exception as exc:  # noqa: BLE001 - an internal failure is an abstention
-        detail = str(exc).strip()
+        failure = exc
+
+    if failure is not None or response is None:
+        detail = str(failure).strip() if failure is not None else ""
         return InternalCallOutcome(
-            error=f"{exc.__class__.__name__}: {detail}" if detail else exc.__class__.__name__,
+            error=(
+                f"{failure.__class__.__name__}: {detail}"
+                if failure is not None and detail
+                else (failure.__class__.__name__ if failure is not None else "empty response")
+            ),
             latency_ms=(time.perf_counter() - started) * 1000.0,
             provider_name=selection.provider_name,
             provider_model_name=selection.provider_model_name,
         )
-    finally:
-        if owns_client and adapter is not None:
-            # Cleanup runs after the deadline expired; never raise from it and
-            # never let a slow close hold the waiting client.
-            try:
-                await asyncio.wait_for(adapter.close(), timeout=INTERNAL_CLOSE_TIMEOUT_S)
-            except Exception:  # noqa: BLE001 - cleanup failure is not the caller's problem
-                logger.debug("internal call client close failed", exc_info=True)
 
     return InternalCallOutcome(
         response=response,

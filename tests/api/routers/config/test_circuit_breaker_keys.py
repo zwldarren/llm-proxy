@@ -11,6 +11,7 @@ import pytest
 
 from llm_proxy.api.routers.config.circuit_breaker import _parse_provider_key
 from llm_proxy.config.types.model import ModelConfig, ModelProviderConfig
+from llm_proxy.core.provider_keys import ProviderKeyRuntime
 from llm_proxy.core.provider_selector import (
     ProviderSelector,
     enumerate_provider_mapping_groups,
@@ -21,6 +22,7 @@ def _selector(providers: list[ModelProviderConfig]) -> ProviderSelector:
     return ProviderSelector(
         model_config=ModelConfig(providers=providers, model_name="test-model"),
         provider_configs={},
+        key_runtime=ProviderKeyRuntime(),
     )
 
 

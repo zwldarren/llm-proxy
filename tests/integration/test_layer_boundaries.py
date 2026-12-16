@@ -32,6 +32,10 @@ class MockProviderConfig:
     name: str
     api_key: str = "test-key"
     base_url: str = "https://api.example.com"
+    api_keys: list[Any] = field(default_factory=list)
+
+    def get_api_key(self) -> str:
+        return self.api_key
 
 
 @dataclass
@@ -422,6 +426,7 @@ class TestCrossLayerMetadata:
     @pytest.mark.asyncio
     async def test_model_name_mapping_across_layers(self):
         """Test model name mapping works correctly across layers."""
+        from llm_proxy.core.provider_keys import ProviderKeyRuntime
         from llm_proxy.core.provider_selector import ProviderSelector
 
         model_config = MockModelConfig(
@@ -438,6 +443,7 @@ class TestCrossLayerMetadata:
         selector = ProviderSelector(
             model_config=model_config,
             provider_configs={"openai": MockProviderConfig(name="openai")},
+            key_runtime=ProviderKeyRuntime(),
         )
 
         selection = selector.select_next_provider()

@@ -75,10 +75,12 @@ Mappings in a higher priority group are tried first. Within a group, the
 candidates.
 
 A failure is retried on the same provider (`max_retries`, default 3), then the request
-falls back to the next provider (`max_fallback_attempts`, default 10). The circuit breaker
-skips providers that keep failing: 5 consecutive failures cause a 60 second cooldown by
-default. Every attempt is recorded in the request log (`fallback_attempts`,
-`retry_count`).
+falls back to the next provider (`max_fallback_attempts`, default 10). A provider with
+multiple API keys first rotates to another key on key-level failures (`401`, `402`,
+`403`, `429`) without using a fallback attempt; key cooldowns are process-local and
+reported on the provider detail page. The circuit breaker skips providers that keep
+failing: 5 consecutive failures cause a 60 second cooldown by default. Every attempt is
+recorded in the request log (`fallback_attempts`, `retry_count`, `key_attempts`).
 
 ## API key, budget, allowlist
 

@@ -23,6 +23,8 @@ import type {
   McpServerStatus,
   McpServerUpdate,
   ProviderCreate,
+  ProviderKeyResetResponse,
+  ProviderKeyReveal,
   ProviderModelsResponse,
   ProviderOAuthCompleteRequest,
   ProviderOAuthStartRequest,
@@ -59,6 +61,16 @@ export const configApi = {
     http.put<ProviderRead>(`${BASE_URL}/providers/${encodeURIComponent(name)}`, data),
   deleteProvider: (name: string) =>
     http.delete<{ message: string }>(`${BASE_URL}/providers/${encodeURIComponent(name)}`),
+  revealProviderKey: (name: string, keyId: number) =>
+    http.post<ProviderKeyReveal>(
+      `${BASE_URL}/providers/${encodeURIComponent(name)}/keys/${keyId}/reveal`,
+      {}
+    ),
+  resetProviderKeyCooldown: (name: string, keyId: number) =>
+    http.post<ProviderKeyResetResponse>(
+      `${BASE_URL}/providers/${encodeURIComponent(name)}/keys/${keyId}/reset`,
+      {}
+    ),
   getProviderModels: (name: string) =>
     http.get<ProviderModelsResponse>(`${BASE_URL}/providers/${encodeURIComponent(name)}/models`),
   getProviderOAuthStatus: (name: string) =>

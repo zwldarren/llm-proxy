@@ -573,6 +573,8 @@ class RequestLogCreate:
     user_identity: str | None = None
     model: str | None = None
     provider: str | None = None
+    provider_key_id: int | None = None
+    provider_key_label: str | None = None
     log_type: LogType = field(default=LogType.ENDPOINT)
     request_headers: dict[str, Any] = field(default_factory=dict)
     request_body: Any = field(default_factory=dict)
@@ -729,6 +731,8 @@ def _request_log_values(
         "user_identity": data.user_identity,
         "model": data.model,
         "provider": data.provider,
+        "provider_key_id": data.provider_key_id,
+        "provider_key_label": data.provider_key_label,
         "request_headers": request_headers,
         "request_body": request_body,
         "response_headers": response_headers,
@@ -825,6 +829,8 @@ class UsageRecordCreate:
     request_id: str | None = None
     model: str | None = None
     provider: str | None = None
+    provider_key_id: int | None = None
+    provider_key_label: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     total_tokens: int | None = None
@@ -856,6 +862,8 @@ class UsageRecordCreate:
             request_id=log.request_id,
             model=log.model,
             provider=log.provider,
+            provider_key_id=log.provider_key_id,
+            provider_key_label=log.provider_key_label,
             prompt_tokens=log.prompt_tokens,
             completion_tokens=log.completion_tokens,
             total_tokens=log.total_tokens,
@@ -915,6 +923,8 @@ class _BackgroundUsageWriter(_BackgroundBatchWriter["UsageRecordCreate"]):
                 "request_id": data.request_id,
                 "model": data.model,
                 "provider": data.provider,
+                "provider_key_id": data.provider_key_id,
+                "provider_key_label": data.provider_key_label,
                 "prompt_tokens": data.prompt_tokens,
                 "completion_tokens": data.completion_tokens,
                 "total_tokens": data.total_tokens,

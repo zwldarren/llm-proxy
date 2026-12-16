@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from llm_proxy.config.manager import DatabaseConfigManager
     from llm_proxy.core.circuit_breaker import CircuitBreakerStore
     from llm_proxy.core.processing.unified import UnifiedProcessor
+    from llm_proxy.core.provider_keys import ProviderKeyRuntime
     from llm_proxy.core.provider_stats import ProviderStatsStore
     from llm_proxy.database.redis_client import RedisClient
     from llm_proxy.http.client import ProviderHTTPClientManager
@@ -79,6 +80,19 @@ class RuntimeServices:
             )
         return manager
 
+    def provider_keys(self) -> ProviderKeyRuntime:
+        """The per-worker key cooldown / rotation store, or raise if absent.
+
+        Request paths must share one store so key cooldowns and rotation survive
+        across requests; a per-request fallback would defeat both.
+        """
+        runtime = self.provider_keys_or_none()
+        if runtime is None:
+            raise ConfigurationError(
+                "Provider key runtime not initialized. Ensure lifespan is properly configured."
+            )
+        return runtime
+
     # Optional: absence is a legal state (feature off, or not built yet).
 
     def config_manager_or_none(self) -> DatabaseConfigManager | None:
@@ -108,6 +122,10 @@ class RuntimeServices:
         Process-local; ``balanced`` selection falls back to cost ordering while cold.
         """
         return self._read("provider_stats")
+
+    def provider_keys_or_none(self) -> ProviderKeyRuntime | None:
+        """Like :meth:`provider_keys`, for display paths that tolerate absence."""
+        return self._read("provider_keys")
 
     def experience_store(self) -> ModelExperienceStore | None:
         """The routing experience store, or ``None`` before startup completes.
@@ -205,6 +223,10 @@ class RuntimeServices:
     def install_provider_stats(self, store: ProviderStatsStore) -> None:
         """Install the provider latency store (``startup_provider_stats``)."""
         self._state.provider_stats = store
+
+    def install_provider_keys(self, runtime: ProviderKeyRuntime) -> None:
+        """Install the provider key cooldown/rotation runtime (``startup_provider_keys``)."""
+        self._state.provider_keys = runtime
 
     def install_experience_store(self, store: ModelExperienceStore) -> None:
         """Install the routing experience store (``startup_experience_store``)."""

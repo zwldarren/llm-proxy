@@ -16,6 +16,7 @@ from sqlalchemy import (
     UniqueConstraint,
     false,
     text,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -47,6 +48,12 @@ class ProviderRecord(Base):
     model_provider_mappings: Mapped[list[ModelProviderRecord]] = relationship(
         "ModelProviderRecord", back_populates="provider", cascade="all, delete-orphan"
     )
+    api_keys: Mapped[list[ProviderApiKeyRecord]] = relationship(
+        "ProviderApiKeyRecord",
+        back_populates="provider",
+        order_by="ProviderApiKeyRecord.id",
+        cascade="all, delete-orphan",
+    )
     oauth_credential: Mapped[ProviderOAuthCredentialRecord | None] = relationship(
         "ProviderOAuthCredentialRecord",
         back_populates="provider",
@@ -56,6 +63,37 @@ class ProviderRecord(Base):
 
     def __repr__(self) -> str:
         return f"<ProviderRecord(id={self.id}, name='{self.name}', type='{self.type}')>"
+
+
+class ProviderApiKeyRecord(Base):
+    """One encrypted upstream credential in a provider's key ring.
+
+    Rows are ordered by ``id`` so every worker derives the same ring order. Ids
+    are the runtime identity for cooldowns, sticky pins and log attribution.
+    """
+
+    __tablename__ = "provider_api_keys"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    provider_id: Mapped[int] = mapped_column(
+        ForeignKey("providers.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    label: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    api_key: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    weight: Mapped[float] = mapped_column(
+        Float, default=1.0, server_default=text("1.0"), nullable=False
+    )
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=true(), nullable=False
+    )
+
+    provider: Mapped[ProviderRecord] = relationship("ProviderRecord", back_populates="api_keys")
+
+    def __repr__(self) -> str:
+        return (
+            f"<ProviderApiKeyRecord(id={self.id}, provider_id={self.provider_id}, "
+            f"label='{self.label}', enabled={self.enabled})>"
+        )
 
 
 class ProviderOAuthCredentialRecord(Base):
@@ -686,6 +724,8 @@ class RequestLog(Base):
     user_identity: Mapped[str | None] = mapped_column(String(200), nullable=True)
     model: Mapped[str | None] = mapped_column(String(200), nullable=True)
     provider: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    provider_key_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    provider_key_label: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     request_headers: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     request_body: Mapped[Any] = mapped_column(JSON, default=dict)
@@ -785,6 +825,8 @@ class UsageRecord(Base):
 
     model: Mapped[str | None] = mapped_column(String(200), nullable=True)
     provider: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    provider_key_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    provider_key_label: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -955,6 +997,8 @@ class BatchJobRecord(Base):
     #: the type is what decides which dialect reads the upstream back.
     provider: Mapped[str] = mapped_column(String(100), nullable=False)
     provider_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    provider_key_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    provider_key_label: Mapped[str | None] = mapped_column(String(100), nullable=True)
     upstream_id: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
     #: The input file the provider stored for this job, when it stores one
     #: (OpenAI), e.g. ``file-abc``. Never exposed to clients; logged at submit so

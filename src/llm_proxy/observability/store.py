@@ -159,6 +159,8 @@ def assemble_row(
     session_id: str | None = None,
     model: str | None = None,
     provider: str | None = None,
+    provider_key_id: int | None = None,
+    provider_key_label: str | None = None,
     prompt_tokens: int | None = None,
     completion_tokens: int | None = None,
     total_tokens: int | None = None,
@@ -202,6 +204,8 @@ def assemble_row(
         "user_id": user_id,
         "model": _truncate(model, 200),
         "provider": _truncate(provider, 100),
+        "provider_key_id": provider_key_id,
+        "provider_key_label": _truncate(provider_key_label, 100),
         "api_key_name": _truncate(api_key_name, 255),
         "auth_method": _truncate(auth_method, 20),
         "client_ip": _truncate(client_ip, 45),
@@ -286,6 +290,7 @@ def build_log_metadata(
     ttft_ms: float | None = None,
     fallback_attempts: Sequence[Mapping[str, Any]] = (),
     retry_attempts: Sequence[Mapping[str, Any]] = (),
+    key_attempts: Sequence[Mapping[str, Any]] = (),
     provider_model_name: str | None = None,
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -312,6 +317,8 @@ def build_log_metadata(
     if retry_attempts:
         log_metadata["retry_attempts"] = list(retry_attempts)
         log_metadata["retry_count"] = sum(1 for a in retry_attempts if a.get("retried"))
+    if key_attempts:
+        log_metadata["key_attempts"] = list(key_attempts)
     log_metadata.update(routing_metadata_from(metadata))
     if provider_model_name:
         log_metadata["provider_model_name"] = provider_model_name
@@ -373,6 +380,8 @@ def build_usage_record(
     is_streaming: bool,
     ttft_ms: int | None,
     log_type: str,
+    provider_key_id: int | None = None,
+    provider_key_label: str | None = None,
 ) -> UsageRecordCreate:
     """Build a usage record from primitive facts.
 
@@ -387,6 +396,8 @@ def build_usage_record(
         request_id=request_id,
         model=_truncate(model, 200),
         provider=_truncate(provider, 100),
+        provider_key_id=provider_key_id,
+        provider_key_label=_truncate(provider_key_label, 100),
         user_id=user_id,
         prompt_tokens=token_column(tokens.prompt_tokens, usage),
         completion_tokens=token_column(tokens.completion_tokens, usage),

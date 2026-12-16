@@ -300,4 +300,5 @@ async def create_adapter_for_provider(
         unsupported_block_policy=config.server_params.unsupported_block_policy,
         http_client_manager=manager_instance,
         max_retries=selection.max_retries,
+        api_key=selection.api_key,
     )

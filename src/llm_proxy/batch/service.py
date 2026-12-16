@@ -29,6 +29,7 @@ from llm_proxy.batch.types import (
     BatchSubmission,
     BatchTarget,
 )
+from llm_proxy.core.errors.classification import is_key_level_status
 from llm_proxy.core.exceptions import (
     ConfigurationError,
     ForbiddenError,
@@ -415,36 +416,61 @@ class BatchService:
                 code="model_not_allowed",
             )
         target = await self._resolve_target(requested_model)
-
-        adapter = await self._adapter_for(target.provider_name)
-        try:
-            if not _adapter_supports_batch(adapter):
-                raise ValidationError(
-                    message=(
-                        f"Provider '{target.provider_name}' ({target.provider_type}) has no "
-                        f"batch API, so model '{requested_model}' cannot be batched. Configure "
-                        "a provider with batch support (openai, openrouter, gemini) for this model."
-                    ),
-                    code="batch_unsupported",
-                    status_code=400,
+        batch_id = f"batch_{secrets.token_hex(12)}"
+        candidate_slots = list(target.key_candidates) if target.key_candidates else [None]
+        submission = None
+        chosen_key_id = target.key_id
+        chosen_key_label = target.key_label
+        for index, slot in enumerate(candidate_slots):
+            if slot is not None:
+                adapter = await self._adapter_for(
+                    target.provider_name,
+                    provider_key_id=slot.id,
+                    api_key_override=slot.api_key,
                 )
-            requests = [
-                BatchRequestItem(
-                    custom_id=line.custom_id,
-                    body=self._build_line(adapter, line, target.upstream_model),
+            else:
+                adapter = await self._adapter_for(target.provider_name)
+            try:
+                if not _adapter_supports_batch(adapter):
+                    raise ValidationError(
+                        message=(
+                            f"Provider '{target.provider_name}' ({target.provider_type}) has no "
+                            f"batch API, so model '{requested_model}' cannot be batched. Configure "
+                            "a provider with batch support (openai, openrouter, gemini) "
+                            "for this model."
+                        ),
+                        code="batch_unsupported",
+                        status_code=400,
+                    )
+                requests = [
+                    BatchRequestItem(
+                        custom_id=line.custom_id,
+                        body=self._build_line(adapter, line, target.upstream_model),
+                    )
+                    for line in lines
+                ]
+                submission = await adapter.submit_batch(
+                    model=target.upstream_model,
+                    requests=requests,
+                    display_name=batch_id,
+                    completion_window=completion_window,
                 )
-                for line in lines
-            ]
-            batch_id = f"batch_{secrets.token_hex(12)}"
-            submission = await adapter.submit_batch(
-                model=target.upstream_model,
-                requests=requests,
-                display_name=batch_id,
-                completion_window=completion_window,
-            )
-        finally:
-            await adapter.close()
-
+                if slot is not None:
+                    chosen_key_id = slot.id
+                    chosen_key_label = slot.label
+                break
+            except Exception as exc:  # noqa: BLE001 - classify submit failure
+                status = getattr(exc, "status_code", None)
+                if slot is not None and is_key_level_status(status):
+                    self._services.provider_keys().record_failure(
+                        target.provider_name, slot, status
+                    )
+                    if index + 1 < len(candidate_slots):
+                        continue
+                raise
+            finally:
+                await adapter.close()
+        assert submission is not None
         snapshot = submission.snapshot
         logger.info(
             f"Batch {batch_id} submitted to {target.provider_name} ({target.provider_type}) as "
@@ -464,6 +490,8 @@ class BatchService:
             user_id=user_id,
             provider=target.provider_name,
             provider_type=target.provider_type,
+            provider_key_id=chosen_key_id,
+            provider_key_label=chosen_key_label,
             upstream_id=submission.upstream_id,
             upstream_file_id=submission.upstream_file_id,
             model=requested_model,
@@ -545,7 +573,7 @@ class BatchService:
         if job.status in TERMINAL_BATCH_STATUSES:
             return job
 
-        adapter = await self._adapter_for(job.provider)
+        adapter = await self._adapter_for(job.provider, provider_key_id=job.provider_key_id)
         try:
             snapshot = await adapter.cancel_batch(job.upstream_id)
         finally:
@@ -632,11 +660,30 @@ class BatchService:
         if model_config is None:
             raise ModelNotFoundError(model)
 
+        from llm_proxy.core.provider_keys import key_slots_from_provider, provider_requires_key
+
+        runtime = self._services.provider_keys()
         for entry in model_config.get_providers_by_priority():
             provider_config = config.provider_configs.get(entry.provider)
             if provider_config is None or not provider_config.enabled:
                 continue
             upstream_model = entry.provider_model_name or model_config.model_name or model
+            slots = key_slots_from_provider(provider_config)
+            if slots:
+                ordered_slots = runtime.order_keys(entry.provider, slots, None)
+                if not ordered_slots:
+                    continue
+                first = ordered_slots[0]
+                return BatchTarget(
+                    provider_name=entry.provider,
+                    provider_type=provider_config.type,
+                    upstream_model=upstream_model,
+                    key_id=first.id,
+                    key_label=first.label,
+                    key_candidates=tuple(ordered_slots),
+                )
+            if provider_requires_key(provider_config):
+                continue
             return BatchTarget(
                 provider_name=entry.provider,
                 provider_type=provider_config.type,
@@ -649,7 +696,38 @@ class BatchService:
             status_code=400,
         )
 
-    async def _adapter_for(self, provider_name: str) -> BatchAdapter:
+    def _resolved_batch_key(
+        self,
+        provider_config: Any,
+        provider_key_id: int | None,
+        api_key_override: str | None,
+    ) -> str | None:
+        if api_key_override is not None:
+            return api_key_override
+        from llm_proxy.core.provider_keys import key_slots_from_provider
+
+        slots = key_slots_from_provider(provider_config)
+        if provider_key_id is not None:
+            for slot in slots:
+                if slot.id == provider_key_id:
+                    return slot.api_key
+            raise ConfigurationError(
+                message=(
+                    f"Provider key {provider_key_id} bound to this batch is no longer "
+                    "available (deleted or disabled)."
+                )
+            )
+        if not slots:
+            return None
+        return slots[0].api_key
+
+    async def _adapter_for(
+        self,
+        provider_name: str,
+        *,
+        provider_key_id: int | None = None,
+        api_key_override: str | None = None,
+    ) -> BatchAdapter:
         if self._adapter_factory is not None:
             return cast(BatchAdapter, await self._adapter_factory(provider_name))
 
@@ -658,6 +736,7 @@ class BatchService:
         manager = self._services.config_manager()
         config = await manager.get_config()
         provider_config = await manager.get_provider_config(provider_name)
+        api_key = self._resolved_batch_key(provider_config, provider_key_id, api_key_override)
         http_manager = self._services.http_client()
         http_client = await http_manager.get_client(provider_name)
         return cast(
@@ -671,11 +750,12 @@ class BatchService:
                 http_client_manager=(
                     http_manager if isinstance(http_manager, ProviderHTTPClientManager) else None
                 ),
+                api_key=api_key,
             ),
         )
 
     async def _fetch_snapshot(self, job: BatchJobRecord) -> BatchSnapshot:
-        adapter = await self._adapter_for(job.provider)
+        adapter = await self._adapter_for(job.provider, provider_key_id=job.provider_key_id)
         try:
             if not _adapter_supports_batch(adapter):
                 raise ConfigurationError(
@@ -720,7 +800,7 @@ class BatchService:
         never re-downloaded."""
         if job.output_file_id or job.error_file_id:
             return
-        adapter = await self._adapter_for(job.provider)
+        adapter = await self._adapter_for(job.provider, provider_key_id=job.provider_key_id)
         try:
             items = await adapter.fetch_batch_results(snapshot)
             forwards_body = bool(adapter.BATCH_FORWARDS_CHAT_BODY)

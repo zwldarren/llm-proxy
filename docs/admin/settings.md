@@ -137,6 +137,14 @@ The sticky key prefers the client's session header (`x-opencode-session`,
 Redis holds the pin for 30 minutes and extends it when a conversation is served by a
 fallback provider.
 
+Providers with multiple upstream keys select a key inside the chosen mapping: a
+conversation-keyed request uses weighted rendezvous hashing so it stays on one key,
+while requests without a conversation key rotate with a process-local smooth weighted
+round-robin counter. Key-level `401`/`402`/`403`/`429` failures cool that key and retry
+another key of the same provider without consuming `max_fallback_attempts`; provider
+errors still fall back across mappings. Cooldowns are per worker and shown on the
+provider details page. See [Providers → Multiple keys](providers.md#multiple-keys-per-provider).
+
 ### Retry & Fallback {#retry-fallback}
 
 | Field | Default | Effect |

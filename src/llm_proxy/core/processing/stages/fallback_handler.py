@@ -18,6 +18,7 @@ from llm_proxy.core.processing.base import RequestContext
 from llm_proxy.core.processing.stages.fallback import (
     FallbackAction,
     execute_fallback,
+    execute_key_failover,
     plan_fallback,
     record_fallback,
     setup_fallback_provider,
@@ -183,6 +184,22 @@ class FallbackHandler:
                 unified_request, decision.error, current_adapter, context.orchestrator
             )
             return current_adapter, unified_request
+
+        if decision.action is FallbackAction.RETRY_NEXT_KEY:
+            key_swapped = await execute_key_failover(
+                decision,
+                context.orchestrator,
+                event_context=event_context,
+                exit_stack=exit_stack,
+                current_adapter=current_adapter,
+                req=req,
+                unified_request=unified_request,
+                context=context,
+            )
+            if key_swapped is None:
+                return None
+            context.orchestrator.reset_stream_state()
+            return key_swapped
 
         swapped = await execute_fallback(
             decision,

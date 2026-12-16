@@ -161,9 +161,12 @@ def collect(
             model=context.model,
             internal_model=context.internal_model,
             provider=context.provider,
+            provider_key_id=context.provider_key_id,
+            provider_key_label=context.provider_key_label,
             provider_model_name=context.provider_model_name,
             fallbacks=tuple(context.fallback_attempts),
             retries=tuple(context.retry_attempts),
+            key_attempts=tuple(context.key_attempts),
         ),
         usage=UsageFacts(
             usage=_copy_usage(context.usage),

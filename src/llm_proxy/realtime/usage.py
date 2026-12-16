@@ -49,6 +49,8 @@ class RealtimeSessionContext:
     user_agent: str | None = None
     session_id: str | None = None
     user_id: int | None = None
+    provider_key_id: int | None = None
+    provider_key_label: str | None = None
 
 
 class RealtimeUsageObserver:

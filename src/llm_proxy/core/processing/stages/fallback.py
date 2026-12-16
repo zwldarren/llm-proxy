@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import Request
 
+from llm_proxy.core.errors.classification import is_key_level_status
 from llm_proxy.core.exceptions import LLMProxyError, ProviderError
 from llm_proxy.core.processing.stages.composition import rerun_per_provider_stages
 from llm_proxy.core.request_facts import facts_for
@@ -33,6 +34,7 @@ class FallbackAction(StrEnum):
     ABORT = "abort"
     RETRY_ROLE_TRANSFORM = "retry_role_transform"
     RETRY_NEXT_PROVIDER = "retry_next_provider"
+    RETRY_NEXT_KEY = "retry_next_key"
 
 
 @dataclass
@@ -67,6 +69,8 @@ def plan_fallback(
             provider_name=provider_name,
         )
 
+    if is_key_level_status(wrapped.status_code) and orchestrator.has_next_key():
+        return FallbackDecision(FallbackAction.RETRY_NEXT_KEY, wrapped, provider_name)
     if not orchestrator.should_retry(error=wrapped, status_code=wrapped.status_code):
         return FallbackDecision(FallbackAction.ABORT, wrapped, provider_name)
     if orchestrator.needs_role_transform(wrapped):
@@ -105,6 +109,36 @@ async def swap_adapters(
     old = exit_stack.pop_all()
     await old.aclose()
     await exit_stack.enter_async_context(new_adapter)
+
+
+async def execute_key_failover(
+    decision: FallbackDecision,
+    orchestrator: ProviderSelector,
+    *,
+    event_context: EventContext | None,
+    exit_stack: AsyncExitStack,
+    current_adapter: BaseAdapter,
+    req: Request,
+    unified_request: InternalRequest,
+    context: RequestContext,
+) -> tuple[BaseAdapter, InternalRequest] | None:
+    """Cool the failed key and swap in the next key of the same provider mapping.
+
+    The request body is unchanged (only the credential rotates), so no re-parse
+    or per-provider stage rerun is needed; a fresh adapter carries the new key.
+    """
+    orchestrator.record_key_failure(decision.error, decision.error.status_code)
+    selection = orchestrator.select_next_key()
+    if selection is None:
+        return None
+    adapter = await context.adapter_factory(req, selection)
+    if event_context is not None:
+        adapter.set_retry_recorder(event_context.retry_attempts.append)
+        event_context.provider_key_id = selection.api_key_id
+        event_context.provider_key_label = selection.api_key_label
+    facts_for(req).provider = selection.provider_name
+    await swap_adapters(exit_stack, current_adapter, adapter)
+    return adapter, unified_request
 
 
 async def execute_fallback(
@@ -199,6 +233,8 @@ async def _create_fallback_adapter(
     if event_context is not None:
         adapter.set_retry_recorder(event_context.retry_attempts.append)
         event_context.provider = selection.provider_name
+        event_context.provider_key_id = getattr(selection, "api_key_id", None)
+        event_context.provider_key_label = getattr(selection, "api_key_label", None)
         if selection.provider_model_name:
             event_context.provider_model_name = selection.provider_model_name
     facts_for(req).provider = selection.provider_name

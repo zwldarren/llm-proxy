@@ -447,6 +447,23 @@ async def startup_provider_stats(app: FastAPI) -> None:
     logger.debug("Provider stats store initialized")
 
 
+async def startup_provider_keys(app: FastAPI) -> None:
+    """Initialize key cooldown and round-robin state, pruned on config reloads."""
+    from llm_proxy.core.provider_keys import ProviderKeyRuntime
+
+    runtime = ProviderKeyRuntime()
+    config_manager = runtime_services(app).config_manager()
+    config = await config_manager.get_config()
+    runtime.sync_providers(config.provider_configs)
+    runtime_services(app).install_provider_keys(runtime)
+
+    async def _sync_keys(fresh: ProxyConfig) -> None:
+        runtime.sync_providers(fresh.provider_configs)
+
+    config_manager.add_reload_listener(_sync_keys)
+    logger.debug("Provider key runtime initialized")
+
+
 async def startup_experience_store(app: FastAPI) -> None:
     """Hydrate the routing experience store once, after migrations.
 

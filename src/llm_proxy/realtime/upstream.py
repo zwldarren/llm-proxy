@@ -96,16 +96,19 @@ def build_upstream_headers(
     *,
     model_name: str | None = None,
     safety_identifier: str | None = None,
+    api_key: str | None = None,
 ) -> dict[str, str]:
     """Build the upstream WebSocket handshake headers.
 
-    The provider API key is injected as ``Authorization: Bearer`` and provider
-    ``custom_headers`` are merged on top (they win). The legacy
-    ``OpenAI-Beta: realtime=v1`` header goes only to OpenAI itself and only for
-    pre-GA ``*-realtime-preview`` model names, never to GA models.
+    The selected key (or the provider's legacy key when none is passed) is
+    injected as ``Authorization: Bearer`` and provider ``custom_headers`` are
+    merged on top (they win). The legacy ``OpenAI-Beta: realtime=v1`` header goes
+    only to OpenAI itself and only for pre-GA ``*-realtime-preview`` model names,
+    never to GA models.
     """
+    resolved_key = api_key if api_key is not None else provider_config.get_api_key()
     headers: dict[str, str] = {
-        "Authorization": f"Bearer {provider_config.get_api_key()}",
+        "Authorization": f"Bearer {resolved_key}",
     }
     if (
         provider_config.type == "openai"

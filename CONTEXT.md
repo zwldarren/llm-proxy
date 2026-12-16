@@ -26,6 +26,15 @@ mapping stays the group's last-resort fallback. See ADR-0061.
 _Avoid_: provider priority (that orders groups and outranks weight), load balancer
 share, quota
 
+**Provider key ring**:
+The ordered upstream credentials inside one provider, each with a stable id, optional
+label, weight and enabled flag. A conversation-keyed request orders them by weighted
+rendezvous hashing; other requests rotate with a process-local smooth weighted
+round-robin. Key-level `401`/`402`/`403`/`429` failures cool one key and retry another
+key of the same provider without consuming a provider fallback attempt; weights and
+priorities remain on model-provider mappings. See ADR-0073.
+_Avoid_: provider fallback, mapping weight
+
 **Service** (process-lifetime):
 A subsystem constructed once per worker by the lifespan and shared by every request —
 the config manager, the pooled HTTP client, Redis, the circuit-breaker and provider-stats

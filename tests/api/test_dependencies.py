@@ -53,6 +53,9 @@ def _make_context_request(
     )
     request.app.state.redis_client = None
     request.app.state.web_search_interceptor = None
+    from llm_proxy.core.provider_keys import ProviderKeyRuntime
+
+    request.app.state.provider_keys = ProviderKeyRuntime()
 
     config = MagicMock()
     config.provider_configs = {}

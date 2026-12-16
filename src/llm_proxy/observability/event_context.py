@@ -54,6 +54,8 @@ class EventContext:
     model: str | None
     internal_model: str | None = None
     provider: str | None = None
+    provider_key_id: int | None = None
+    provider_key_label: str | None = None
     # Tier the turn was served at ("default", "flex", "priority", ...): the
     # provider's own answer when it reports one, otherwise the requested tier.
     # Billing picks the rate list from its ``service_tier_pricing`` map.
@@ -139,6 +141,9 @@ class EventContext:
 
     # Same-provider retry tracking
     retry_attempts: list[dict[str, Any]] = field(default_factory=list)
+
+    # Key-level failover attempts within the same provider mapping
+    key_attempts: list[dict[str, Any]] = field(default_factory=list)
 
     def update_usage(self, usage: Usage | None) -> None:
         """Fold one observation of a turn's usage into the record.

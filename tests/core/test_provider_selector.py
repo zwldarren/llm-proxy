@@ -1,6 +1,6 @@
 """Tests for ProviderSelector class and related functions."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -9,6 +9,7 @@ import httpx2
 from llm_proxy.core.circuit_breaker import CircuitBreakerConfig, CircuitBreakerStore
 from llm_proxy.core.errors.classification import role_error_direction
 from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.core.provider_keys import ProviderKeyRuntime
 from llm_proxy.core.provider_selector import (
     ErrorCategory,
     ProviderSelector,
@@ -55,6 +56,10 @@ class MockProviderConfig:
     api_key: str = "test-key"
     base_url: str = "https://api.example.com"
     parameter_overrides: dict[str, Any] | None = None
+    api_keys: list[Any] = field(default_factory=list)
+
+    def get_api_key(self) -> str:
+        return self.api_key
 
 
 def create_test_selector(
@@ -86,6 +91,7 @@ def create_test_selector(
     return ProviderSelector(
         model_config=model_config,  # type: ignore
         provider_configs=provider_configs,  # type: ignore
+        key_runtime=ProviderKeyRuntime(),
         max_fallback_attempts=max_fallback_attempts,
         default_max_retries=default_max_retries,
     )
@@ -272,6 +278,7 @@ class TestProviderSelectorSelection:
         selector = ProviderSelector(
             model_config=model_config,  # type: ignore
             provider_configs={},  # Empty config
+            key_runtime=ProviderKeyRuntime(),
         )
 
         result = selector.select_next_provider()

@@ -84,6 +84,7 @@ class TestProviderConfigPolicies:
 
         mock_repo = MagicMock()
         mock_repo.create_provider = AsyncMock(return_value=record)
+        mock_repo.get_provider = AsyncMock(return_value=record)
         mock_repo.get_all_providers = AsyncMock(return_value=[])
 
         with patch(
@@ -113,6 +114,7 @@ class TestProviderConfigPolicies:
 
         mock_repo = MagicMock()
         mock_repo.create_provider = AsyncMock(return_value=record)
+        mock_repo.get_provider = AsyncMock(return_value=record)
         mock_repo.get_all_providers = AsyncMock(return_value=[])
 
         with patch(
@@ -139,6 +141,7 @@ class TestProviderConfigPolicies:
 
         mock_repo = MagicMock()
         mock_repo.create_provider = AsyncMock(return_value=record)
+        mock_repo.get_provider = AsyncMock(return_value=record)
         mock_repo.get_all_providers = AsyncMock(return_value=[])
 
         with patch(

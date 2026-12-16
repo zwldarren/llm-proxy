@@ -31,6 +31,9 @@ class ProviderSelectionStage(PipelineStage):
         facts.provider = selection.provider_name
 
         state.event_context.provider = selection.provider_name
+        state.event_context.provider_key_id = selection.api_key_id
+        state.event_context.provider_key_label = selection.api_key_label
+        state.event_context.key_attempts = context.orchestrator.state.key_attempts
 
         if context.routing_decision is not None:
             internal_model = context.routing_decision.model

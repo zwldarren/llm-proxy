@@ -48,6 +48,10 @@ image endpoints are not gated by them.
   by default, or `random`, `cost_optimized`, `balanced`).
 - Each mapping is attempted once per request. Failures retry within the provider
   (`max_retries`) and then fall back across providers (`max_fallback_attempts`).
+- A provider with multiple [API keys](providers.md#multiple-keys-per-provider)
+  rotates keys on key-level failures (`401`, `402`, `403`, `429`) before leaving the
+  mapping. Those key attempts do not consume `max_fallback_attempts` and are not
+  counted as provider fallbacks; provider-wide or request errors do not rotate keys.
 - Any provider error falls back to the next mapping while one remains, because
   upstreams sometimes misreport errors (such as a context-window rejection returned
   as a generic `400`).
