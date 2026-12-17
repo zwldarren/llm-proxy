@@ -969,3 +969,35 @@ class TestCodeExecutionAndEdgeCases:
         )
         assert c1["choices"][0]["delta"]["audio"]["id"] == "audio_int_audio"
         assert c2["choices"][0]["delta"]["audio"]["id"] == "audio_int_audio"
+
+
+def test_streaming_search_count_uses_queries_and_takes_usage_max():
+    conv = make_transformer()
+    conv.convert_chunk({"type": "step.start", "index": 0, "step": {"type": "google_search_call"}})
+    conv.convert_chunk(
+        {
+            "type": "step.delta",
+            "index": 0,
+            "delta": {"type": "google_search_call", "arguments": {"queries": ["a", "b"]}},
+        }
+    )
+    conv.convert_chunk(
+        {
+            "type": "interaction.completed",
+            "interaction": {
+                "id": "i",
+                "status": "completed",
+                "usage": {
+                    "total_input_tokens": 100,
+                    "total_output_tokens": 10,
+                    "total_tool_use_tokens": 50,
+                    "total_thought_tokens": 0,
+                    "total_tokens": 110,
+                    "grounding_tool_count": [{"type": "google_search", "count": 1}],
+                },
+            },
+        }
+    )
+    usage = conv.get_usage()
+    assert usage is not None
+    assert usage.web_search_requests == 2

@@ -9,7 +9,10 @@ from llm_proxy.models import TextBlock
 from llm_proxy.models.finish_reasons import map_finish_reason
 from llm_proxy.models.types import Usage
 from llm_proxy.serialization._shared_degradation import media_type_placeholder
-from llm_proxy.serialization.gemini.annotations import extract_gemini_annotations
+from llm_proxy.serialization.gemini.annotations import (
+    citation_metadata_annotations,
+    grounding_annotations,
+)
 from llm_proxy.serialization.gemini.code_execution import extract_code_execution_text
 from llm_proxy.serialization.usage import UsageAccumulator
 from llm_proxy.streaming.accumulation import SegmentAccumulator, SegmentPolicy
@@ -48,6 +51,11 @@ class GeminiStreamingTransformer(StreamingTransformer):
         # seam states it for the chunk that carries it, so this carries the fact
         # forward to the usage-only chunk that follows (see ``_own_usage``).
         self._grounding_seen: bool = False
+        # Streaming groundingChunks arrive incrementally while groundingSupports'
+        # groundingChunkIndices refer to the cumulative list; keep every chunk so
+        # later supports resolve and dedupe citations already sent to the client.
+        self._grounding_chunks: list[Any] = []
+        self._emitted_annotation_keys: set[tuple[Any, ...]] = set()
         # The segment engine assembles the canonical blocks (ADR-0031): the whole
         # turn buffers and materializes once, audio → thinking → text → tools, at
         # the terminal chunk. The canonical chunks feed it directly.
@@ -186,7 +194,7 @@ class GeminiStreamingTransformer(StreamingTransformer):
         # Gemini's startIndex/endIndex are absolute offsets into the full response
         # text, so citations resolve against the accumulated buffer, not the delta
         # (whose length is too short when endIndex is absent).
-        annotations = extract_gemini_annotations(candidate, self._text_buffer)
+        annotations = self._collect_annotations(candidate)
         if annotations:
             delta["annotations"] = annotations
 
@@ -320,6 +328,56 @@ class GeminiStreamingTransformer(StreamingTransformer):
 
         self._chunk_index += 1
         return openai_chunk
+
+    def _collect_annotations(self, candidate: dict[str, Any]) -> list[dict[str, Any]]:
+        """Annotations for this chunk, resolving incremental grounding chunks.
+
+        ``groundingChunks`` stream incrementally and ``groundingChunkIndices`` are
+        cumulative, so chunks accumulate here. Supports produce per-segment
+        citations; chunks that arrive without supports keep the whole-text
+        fallback for the newly-arrived entries only, deduped against annotations
+        already emitted this turn.
+        """
+        annotations = citation_metadata_annotations(candidate, self._text_buffer)
+        grounding = candidate.get("groundingMetadata")
+        grounding_metadata = grounding if isinstance(grounding, dict) else {}
+        new_chunks = grounding_metadata.get("groundingChunks") or []
+        chunk_start = len(self._grounding_chunks)
+        if isinstance(new_chunks, list) and new_chunks:
+            self._grounding_chunks.extend(new_chunks)
+        supports = grounding_metadata.get("groundingSupports")
+        if not isinstance(supports, list) or not supports:
+            supports = candidate.get("groundingSupports")
+        if isinstance(supports, list) and supports:
+            annotations.extend(
+                grounding_annotations(self._grounding_chunks, supports, self._text_buffer)
+            )
+        elif len(self._grounding_chunks) > chunk_start:
+            annotations.extend(
+                grounding_annotations(self._grounding_chunks[chunk_start:], None, self._text_buffer)
+            )
+
+        fresh: list[dict[str, Any]] = []
+        for annotation in annotations:
+            key = self._annotation_key(annotation)
+            if key in self._emitted_annotation_keys:
+                continue
+            self._emitted_annotation_keys.add(key)
+            fresh.append(annotation)
+        return fresh
+
+    @staticmethod
+    def _annotation_key(annotation: dict[str, Any]) -> tuple[Any, ...]:
+        inner = annotation.get("url_citation") if isinstance(annotation, dict) else None
+        if isinstance(inner, dict):
+            return (
+                annotation.get("type"),
+                inner.get("url"),
+                inner.get("title"),
+                inner.get("start_index"),
+                inner.get("end_index"),
+            )
+        return (annotation.get("type") if isinstance(annotation, dict) else None, repr(annotation))
 
     def get_accumulated_output(self) -> list:
         """The canonical blocks, from the segment engine (ADR-0031)."""

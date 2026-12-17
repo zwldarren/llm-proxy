@@ -131,6 +131,25 @@ class OpenAIResponseParser:
         # must reach the client or the Chat response silently loses it.
         if response.get("moderation") is not None:
             provider_info["moderation"] = response.get("moderation")
+        # Z.ai / Zhipu return search results in a top-level ``web_search`` list.
+        if not annotations and isinstance(response.get("web_search"), list):
+            zai_annotations = [
+                {
+                    "type": "url_citation",
+                    "url_citation": {
+                        "url": url,
+                        "title": str(item.get("title") or ""),
+                    },
+                }
+                for item in response["web_search"]
+                if isinstance(item, dict) and (url := item.get("link") or item.get("url"))
+            ]
+            if zai_annotations:
+                annotations = zai_annotations
+                for block in output:
+                    if isinstance(block, TextBlock) and block.citations is None:
+                        block.citations = zai_annotations
+                        break
         if annotations:
             provider_info["annotations"] = annotations
 

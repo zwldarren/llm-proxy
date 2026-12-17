@@ -12,6 +12,7 @@ from llm_proxy.models.tools.openai_builtin import (
 )
 from llm_proxy.serialization.hosted_tools import (
     chat_search_dialect,
+    chat_search_unsupported_reason,
     render_chat_native_tools,
 )
 from llm_proxy.serialization.openai.converter import format_conversation
@@ -300,7 +301,17 @@ class OpenAIRequestBuilder:
         """
         op = request.params.openai
         if op is not None:
-            search_rendered = dialect_owns_search or "web_search" in body
+            unsupported_reason = chat_search_unsupported_reason(context.provider_type)
+            search_rendered = (
+                dialect_owns_search or "web_search" in body or unsupported_reason is not None
+            )
+            if unsupported_reason is not None and web_search_options_requested(
+                op.web_search_options
+            ):
+                logger.warning(
+                    "Dropping web_search_options for provider "
+                    f"{context.provider_type or 'unknown'!r}: {unsupported_reason}"
+                )
             for attr in (
                 "service_tier",
                 "verbosity",

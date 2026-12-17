@@ -2,6 +2,7 @@ import logging
 from typing import Any
 
 from llm_proxy.models.tools import (
+    AnthropicWebSearchTool,
     CustomTool,
     FunctionTool,
     OpenAIToolSearchTool,
@@ -87,11 +88,11 @@ class OpenAIToolsHandler:
                         required=["query"],
                     )
                 )
-            elif isinstance(tool, OpenAIWebSearchTool):
-                # Convert Responses web_search to a standard function tool for
-                # chat-only providers (DeepSeek, OpenRouter, ...). When a web
-                # search interceptor is configured, WebSearchStage replaces this
-                # tool before it reaches here.
+            elif isinstance(tool, (OpenAIWebSearchTool, AnthropicWebSearchTool)):
+                # Convert hosted web_search to a standard function tool for
+                # chat-only providers without a native dialect (e.g. generic
+                # openai-compatible). When a web search interceptor is
+                # configured, WebSearchStage replaces this tool first.
                 result.append(
                     _build_function_tool(
                         name="web_search",

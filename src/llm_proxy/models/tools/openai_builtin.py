@@ -29,6 +29,7 @@ class WebSearchTool(ToolDefinition):
     search_content_types: list[str] | None = None
     image_settings: dict[str, Any] | None = None
     max_uses: int | None = None
+    provider_options: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -54,14 +55,32 @@ class OpenAIToolSearchTool(ToolDefinition):
     type: str = "tool_search"
 
 
-def normalized_user_location(tool: WebSearchTool) -> dict[str, Any] | None:
-    """The tool's ``user_location`` in the object shape OpenAI, Anthropic and
-    OpenRouter all document, with unset keys dropped."""
-    if tool.user_location is None:
+def normalized_user_location(tool: Any) -> dict[str, Any] | None:
+    """The tool's ``user_location`` in the flat object shape OpenAI, Anthropic and
+    OpenRouter all document, with unset keys dropped.
+
+    Accepts both OpenAI ``dict`` (including Chat Completions' nested
+    ``{"type": "approximate", "approximate": {...}}``) and Anthropic
+    ``UserLocation`` dataclasses.
+    """
+    raw = (
+        tool.get("user_location")
+        if isinstance(tool, dict)
+        else getattr(tool, "user_location", None)
+    )
+    if raw is None:
         return None
-    location: dict[str, Any] = {"type": tool.user_location.get("type") or "approximate"}
+    if isinstance(raw, dict):
+        approx = raw.get("approximate") if isinstance(raw.get("approximate"), dict) else {}
+        location: dict[str, Any] = {"type": raw.get("type") or "approximate"}
+        for key in ("city", "country", "region", "timezone"):
+            value = raw.get(key) if raw.get(key) is not None else approx.get(key)
+            if value is not None:
+                location[key] = value
+        return location
+    location = {"type": getattr(raw, "type", None) or "approximate"}
     for key in ("city", "country", "region", "timezone"):
-        value = tool.user_location.get(key)
+        value = getattr(raw, key, None)
         if value is not None:
             location[key] = value
     return location

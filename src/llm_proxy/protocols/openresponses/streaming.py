@@ -19,6 +19,7 @@ from llm_proxy.protocols.openresponses.serializer import (
     WEB_SEARCH_ERROR_FALLBACK,
     conversation_to_input_items,
     incomplete_reason_from_finish,
+    normalize_responses_annotation,
     parse_web_search_error,
 )
 from llm_proxy.protocols.openresponses.streaming_emitter import StreamingContentEmitter
@@ -840,6 +841,19 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
         annotations = delta.get("annotations")
         if annotations:
             events += self._emitter._emit_annotations(annotations)
+
+        citations = delta.get("citations")
+        if citations:
+            citation_list = [citations] if isinstance(citations, dict) else citations
+            if isinstance(citation_list, list):
+                converted = [
+                    norm
+                    for c in citation_list
+                    if isinstance(c, dict)
+                    and (norm := normalize_responses_annotation(c)) is not None
+                ]
+                if converted:
+                    events += self._emitter._emit_annotations(converted)
 
         events += self._emit_streamed_media(delta)
 

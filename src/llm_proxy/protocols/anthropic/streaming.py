@@ -25,6 +25,7 @@ from llm_proxy.serialization.anthropic import (
     ANTHROPIC_USAGE_EXTENSION_KEYS,
     parse_usage_and_provider_extras,
 )
+from llm_proxy.serialization.anthropic.citations import to_anthropic_citation
 from llm_proxy.serialization.content_parsers import REDACTED_THINKING_TEXT
 from llm_proxy.serialization.usage import UsageAccumulator
 from llm_proxy.streaming.accumulation import (
@@ -135,6 +136,9 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         # The wire keeps Anthropic's rule that thinking never resumes after text;
         # the canonical model no longer enforces it (ADR-0031).
         self._text_output_started = False
+        # Accumulated visible text for slicing ``cited_text`` when another
+        # provider's ``url_citation`` annotation is projected onto Anthropic.
+        self._citations_text = ""
         # Segment engine for the canonical blocks (ADR-0031). This protocol is its
         # first event consumer: one wire block at a time (sequential tool calls),
         # variants classified at open, the cursor counting closed blocks.
@@ -507,6 +511,7 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                 if not isinstance(delta, dict):
                     delta = {}
                 finish_reason = choice.get("finish_reason")
+                self._accumulate_citation_text(delta)
 
                 # This adapter renders the wire from the engine's segment events.
                 if delta:
@@ -544,22 +549,14 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                 # block. They are wire-only; the canonical TextBlock lacks them.
                 citation = delta.get("citations")
                 if isinstance(citation, dict):
-                    if self._wire_open_kind in ("tool", "reasoning"):
-                        self._flush_wire_block(result_chunks)
-                    if self._wire_open_kind != "text":
-                        result_chunks.append(
-                            self._content_block_start(
-                                self._current_block_index, {"type": "text", "text": ""}
-                            )
-                        )
-                        self._wire_open_kind = "text"
-                        self._wire_block_state = "wire_only"
-                    result_chunks.append(
-                        self._content_block_delta(
-                            self._current_block_index,
-                            {"type": "citations_delta", "citation": citation},
-                        )
-                    )
+                    self._emit_wire_citation(citation, result_chunks)
+
+                annotations = delta.get("annotations")
+                if isinstance(annotations, list):
+                    for annotation in annotations:
+                        converted = to_anthropic_citation(annotation, self._citations_text)
+                        if converted is not None:
+                            self._emit_wire_citation(converted, result_chunks)
 
                 if finish_reason:
                     # Close the lanes: the interceptor reads the canonical blocks right
@@ -578,6 +575,33 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                 self.capture_safeguard_results(choice.get("safeguard_results"))
 
         return "".join(result_chunks) if result_chunks else None
+
+    def _accumulate_citation_text(self, delta: dict[str, Any]) -> None:
+        content = delta.get("content")
+        if isinstance(content, str):
+            self._citations_text += content
+        elif isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict) and part.get("type") == "text":
+                    text = part.get("text")
+                    if isinstance(text, str):
+                        self._citations_text += text
+
+    def _emit_wire_citation(self, citation: dict[str, Any], result_chunks: list[str]) -> None:
+        if self._wire_open_kind in ("tool", "reasoning"):
+            self._flush_wire_block(result_chunks)
+        if self._wire_open_kind != "text":
+            result_chunks.append(
+                self._content_block_start(self._current_block_index, {"type": "text", "text": ""})
+            )
+            self._wire_open_kind = "text"
+            self._wire_block_state = "wire_only"
+        result_chunks.append(
+            self._content_block_delta(
+                self._current_block_index,
+                {"type": "citations_delta", "citation": citation},
+            )
+        )
 
     def _map_finish_reason(self, finish_reason: str) -> str:
         """Map to an official ``stop_reason``.

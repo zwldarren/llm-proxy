@@ -227,7 +227,7 @@ MiniMax 提供 Chat Completions（`https://api.minimax.io/v1/chat/completions`�
 
 | 声明 | 转发到 | 在其他所有地方（带警告）丢弃 |
 | --- | --- | --- |
-| `google_search` / `google_search_retrieval` | Gemini（`{"google_search": {}}`） | 是 |
+| `google_search` / `google_search_retrieval` | Gemini（`{"google_search": {...}}`；搜索类型和过滤条件会透传，`search_types` / `searchTypes` 按协议归一化） | 是 |
 | `url_context`、`google_maps` | Gemini（裸工具键） | 是 |
 | `code_execution`（Anthropic）/ `code_interpreter`（OpenAI） | Gemini（`{"code_execution": {}}`）；原生 Responses 请求 | 是 |
 | `computer_use`、`file_search`（Gemini） | Gemini（`computer_use` 默认 `ENVIRONMENT_BROWSER`；`file_search` 需要 `fileSearchStoreNames`） | 是 |

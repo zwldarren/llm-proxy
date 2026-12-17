@@ -535,3 +535,31 @@ def test_code_execution_result_content_array_is_joined():
         )
         == "4\ndone"
     )
+
+
+def test_google_search_search_types_dict_form_is_normalized_for_interactions(serializer):
+    body = serializer.build_provider_request(
+        make_request(
+            tools=[
+                HostedTool(
+                    name="google_search",
+                    type="google_search",
+                    params={"searchTypes": {"webSearch": {}, "imageSearch": {}}},
+                )
+            ]
+        )
+    )
+    assert body["tools"] == [
+        {"type": "google_search", "search_types": ["web_search", "image_search"]}
+    ]
+
+
+def test_chat_web_search_options_become_google_search(serializer):
+    from llm_proxy.models.params import OpenAISpecificParams
+
+    request = make_request()
+    request.params = GenerationParams(
+        openai=OpenAISpecificParams(web_search_options={"search_context_size": "low"})
+    )
+    body = serializer.build_provider_request(request)
+    assert body["tools"] == [{"type": "google_search"}]

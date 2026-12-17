@@ -990,6 +990,7 @@ class TestDeclarationPartition:
             "deepseek",
             "minimax",
             "moonshot",
+            "nanogpt",
             "kimi-code",
             "xai",
             "openrouter",

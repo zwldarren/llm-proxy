@@ -466,7 +466,7 @@ are dropped with a warning everywhere else:
 
 | Declaration | Forwarded to | Dropped (with warning) everywhere else |
 | --- | --- | --- |
-| `google_search` / `google_search_retrieval` | Gemini (`{"google_search": {}}`) | yes |
+| `google_search` / `google_search_retrieval` | Gemini (`{"google_search": {...}}`; search types and filters are forwarded, and `search_types`/`searchTypes` is normalized per wire) | yes |
 | `url_context`, `google_maps` | Gemini (bare tool keys) | yes |
 | `code_execution` (Anthropic) / `code_interpreter` (OpenAI) | Gemini (`{"code_execution": {}}`); native Responses wires | yes |
 | `computer_use`, `file_search` (Gemini) | Gemini (`computer_use` defaults to `ENVIRONMENT_BROWSER`; `file_search` requires `fileSearchStoreNames`) | yes |

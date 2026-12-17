@@ -122,7 +122,7 @@ def _strip_claude_cli_billing_header(
     Non-Anthropic upstreams may reject it, so it is removed on the
     ``on_provider_selected`` hook, where the upstream is known.
     """
-    if provider_name.lower() == "anthropic":
+    if provider_name.lower() in ("anthropic", "qwen", "qwen-intl"):
         return
 
     user_agent = getattr(fastapi_request, "headers", None)

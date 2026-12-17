@@ -56,6 +56,7 @@ from llm_proxy.serialization._shared_degradation import (
     media_payload_placeholder,
     should_degrade_block,
 )
+from llm_proxy.serialization.anthropic.citations import to_anthropic_citation
 from llm_proxy.serialization.content_parsers import (
     parse_audio_block_anthropic,
     parse_audio_block_openai,
@@ -559,7 +560,7 @@ class AnthropicContentMixin:
     def _format_text_block(self, block: TextBlock) -> dict[str, Any]:
         text_block: dict[str, Any] = {"type": "text", "text": block.text}
         if block.citations:
-            text_block["citations"] = self._format_citations(block.citations)
+            text_block["citations"] = self._format_citations(block.citations, block.text)
         if block.cache_control:
             text_block["cache_control"] = self._format_cache_control(block.cache_control)
         return text_block
@@ -1063,11 +1064,13 @@ class AnthropicContentMixin:
             result = [{"type": "text", "text": ""}]
         return result
 
-    def _format_citations(self, citations: list) -> list[dict[str, Any]]:
+    def _format_citations(self, citations: list, text: str = "") -> list[dict[str, Any]]:
         formatted = []
         for c in citations:
             if isinstance(c, dict):
-                formatted.append(c)
+                converted = to_anthropic_citation(c, text)
+                if converted is not None:
+                    formatted.append(converted)
                 continue
             cit: dict[str, Any] = {"type": getattr(c, "type", "char_location")}
             for attr in [

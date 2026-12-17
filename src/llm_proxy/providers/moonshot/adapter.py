@@ -10,8 +10,11 @@ Completions never does, since ``kimi`` models already match
 endpoint layout: use the ``kimi-code`` provider type.
 """
 
+from typing import Any
+
 from llm_proxy.core.adapter import register_adapter
 from llm_proxy.providers.openai_compatible._native import NativePassthroughChatBase
+from llm_proxy.serialization.hosted_tools import normalize_responses_web_search_tools_in_body
 
 
 @register_adapter("moonshot")
@@ -26,10 +29,14 @@ class MoonshotAdapter(NativePassthroughChatBase):
 
     DEFAULT_BASE_URL = "https://api.moonshot.ai/v1"
 
-    native_protocols = frozenset({"anthropic"})
+    native_protocols = frozenset({"anthropic", "openresponses"})
 
     #: The Anthropic endpoint lives on a different root than the /v1 chat base.
     ANTHROPIC_MESSAGES_URL = "https://api.moonshot.ai/anthropic/v1/messages"
+
+    def native_body_hook(self, body: dict[str, Any]) -> dict[str, Any]:
+        body = super().native_body_hook(body)
+        return normalize_responses_web_search_tools_in_body(body, "moonshot")
 
 
 __all__ = ["MoonshotAdapter"]

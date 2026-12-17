@@ -94,11 +94,42 @@ def _duration(value: Any) -> float | None:
 
 
 def _web_search_requests(server_tool_use: Any) -> int | None:
-    """``server_tool_use.web_search_requests`` — provider-reported search count."""
+    """``server_tool_use.web_search_requests`` or DeepSeek's ``tool_*`` counts."""
     block = _as_dict(server_tool_use)
     if block is None:
         return None
-    return _positive_int(block.get("web_search_requests"))
+    direct = _positive_int(block.get("web_search_requests"))
+    if direct is not None:
+        return direct
+    deepseek_total = sum(
+        _positive_int(block.get(k)) or 0 for k in ("tool_search", "tool_fetch", "tool_image_search")
+    )
+    return deepseek_total or None
+
+
+def _qwen_chat_search_count(usage: Mapping[str, Any]) -> int | None:
+    for container_key in ("x_tools", "plugins"):
+        container = _as_dict(usage.get(container_key))
+        search = _as_dict(container.get("search")) if container else None
+        count = _positive_int(search.get("count")) if search else None
+        if count is not None:
+            return count
+    return None
+
+
+def _qwen_responses_search_count(
+    payload: Mapping[str, Any], usage: Mapping[str, Any]
+) -> int | None:
+    response = _as_dict(payload.get("response"))
+    for source in (usage, payload, response):
+        if source is None:
+            continue
+        tool_usage = _as_dict(source.get("tool_usage"))
+        ws = _as_dict(tool_usage.get("web_search")) if tool_usage else None
+        count = _positive_int(ws.get("num_requests")) if ws else None
+        if count is not None:
+            return count
+    return None
 
 
 def _prompt_details(raw: Any) -> PromptTokensDetails | None:
@@ -275,7 +306,11 @@ def _parse_chat(payload: Mapping[str, Any], turn: Mapping[str, Any] | None = Non
         prompt_tokens_details=prompt_details,
         completion_tokens_details=completion_details,
         provider_reported_cost=_provider_reported_cost(usage),
-        web_search_requests=_web_search_requests(usage.get("server_tool_use")),
+        web_search_requests=(
+            _web_search_requests(usage.get("server_tool_use"))
+            or _web_search_requests(usage.get("server_tool_use_details"))
+            or _qwen_chat_search_count(usage)
+        ),
     )
 
 
@@ -316,7 +351,11 @@ def _parse_anthropic(
         cache_read_input_tokens=cache_read,
         cache_creation_input_tokens=cache_write,
         reasoning_tokens=reasoning_tokens,
-        web_search_requests=_web_search_requests(usage.get("server_tool_use")),
+        web_search_requests=(
+            _web_search_requests(usage.get("server_tool_use"))
+            or _web_search_requests(usage.get("server_tool_use_details"))
+            or _qwen_chat_search_count(usage)
+        ),
     )
 
 
@@ -368,7 +407,14 @@ def _parse_responses(
         prompt_tokens_details=prompt_details,
         completion_tokens_details=completion_details,
         provider_reported_cost=_provider_reported_cost(usage),
-        web_search_requests=_positive_int(usage.get("web_search_requests")) or counted or None,
+        web_search_requests=(
+            _positive_int(usage.get("web_search_requests"))
+            or _web_search_requests(usage.get("server_tool_use"))
+            or _web_search_requests(usage.get("server_tool_use_details"))
+            or _qwen_responses_search_count(payload, usage)
+            or counted
+            or None
+        ),
     )
 
 
@@ -635,10 +681,11 @@ def _parse_rerank(
 def _gemini_search_queries(payload: Mapping[str, Any]) -> int:
     """Native Search grounding: how many queries the model issued.
 
-    ``groundingMetadata.webSearchQueries`` lives on the candidate and Google
-    bills each distinct query as a per-request search fee. Counted as distinct
-    non-empty queries across every candidate, per Google's documented rule: a
-    repeated query, or one issued in several candidates, is one billable search.
+    ``groundingMetadata.webSearchQueries`` and ``imageSearchQueries`` live on the
+    candidate and Google bills each distinct query as a per-request search fee.
+    Counted as distinct non-empty queries across every candidate, per Google's
+    documented rule: a repeated query, or one issued in several candidates, is
+    one billable search.
     """
     candidates = payload.get("candidates")
     if not isinstance(candidates, list):
@@ -648,9 +695,10 @@ def _gemini_search_queries(payload: Mapping[str, Any]) -> int:
         grounding = _as_dict(candidate.get("groundingMetadata")) if _as_dict(candidate) else None
         if grounding is None:
             continue
-        issued = grounding.get("webSearchQueries")
-        if isinstance(issued, list):
-            queries.update(query for query in issued if isinstance(query, str) and query)
+        for key in ("webSearchQueries", "imageSearchQueries"):
+            issued = grounding.get(key)
+            if isinstance(issued, list):
+                queries.update(query for query in issued if isinstance(query, str) and query)
     return len(queries)
 
 

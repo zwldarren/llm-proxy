@@ -577,6 +577,24 @@ class TestGeminiDialect:
     def test_no_grounding_and_no_metadata_makes_no_record(self) -> None:
         assert parse_usage("gemini", {"candidates": [{"content": {}}]}) is None
 
+    def test_image_search_queries_join_the_search_count(self) -> None:
+        usage = parse_usage(
+            "gemini",
+            {
+                "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 1},
+                "candidates": [
+                    {
+                        "groundingMetadata": {
+                            "webSearchQueries": ["a", "b"],
+                            "imageSearchQueries": ["b", "c"],
+                        }
+                    }
+                ],
+            },
+        )
+        assert usage is not None
+        assert usage.web_search_requests == 3
+
     def test_the_search_count_is_of_distinct_non_empty_queries(self) -> None:
         """Google's documented rule: billable searches are the unique non-empty
         queries, so a query repeated in a second candidate is one search, and the

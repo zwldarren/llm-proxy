@@ -67,6 +67,34 @@ class QwenAdapter(NativePassthroughChatBase):
     #: (``{host}/apps/anthropic/v1/messages``, see ``_native_root_base_url``).
     ANTHROPIC_MESSAGES_PATH = "/apps/anthropic/v1/messages"
 
+    def native_body_hook(self, body: dict[str, Any]) -> dict[str, Any]:
+        body = super().native_body_hook(body)
+        # DashScope's Anthropic endpoint silently disables web_search_20250305
+        # unless ``system`` carries ``x-anthropic-billing-header:``.
+        if "messages" in body and "input" not in body:
+            tools = body.get("tools")
+            has_ws = isinstance(tools, list) and any(
+                isinstance(t, dict) and str(t.get("type", "")).startswith("web_search")
+                for t in tools
+            )
+            if has_ws:
+                header_line = "x-anthropic-billing-header: cc_entrypoint=cli;"
+                system = body.get("system")
+                if isinstance(system, list):
+                    already = any(
+                        isinstance(b, dict)
+                        and "x-anthropic-billing-header:" in str(b.get("text", ""))
+                        for b in system
+                    )
+                    if not already:
+                        body["system"] = [{"type": "text", "text": header_line}, *system]
+                elif isinstance(system, str):
+                    if "x-anthropic-billing-header:" not in system:
+                        body["system"] = f"{header_line}\n{system}" if system else header_line
+                else:
+                    body["system"] = [{"type": "text", "text": header_line}]
+        return body
+
     #: Documented DashScope Chat Completions thinking switches; exempt from
     #: ``unknown_fields_policy``.
     EXEMPT_EXTRA_KEYS = {

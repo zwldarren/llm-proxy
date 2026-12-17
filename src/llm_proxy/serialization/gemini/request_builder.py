@@ -29,6 +29,7 @@ from llm_proxy.models.tools import (
 from llm_proxy.models.tools.openai_builtin import with_web_search_options
 from llm_proxy.models.types import unwrap_json_schema_wrapper
 from llm_proxy.serialization.context import BuildContext
+from llm_proxy.serialization.gemini.google_search import generate_content_google_search_tool
 from llm_proxy.serialization.gemini.model_family import (
     ignores_sampling_params,
     supports_json_schema_fields,
@@ -524,6 +525,7 @@ class GeminiRequestBuilderMixin:
         """
         declarations: list[dict[str, Any]] = []
         has_google_search = False
+        google_search_tool: dict[str, Any] = {}
         hosted_entries: list[dict[str, Any]] = []
         json_schema_params = supports_json_schema_fields(model, model_family_overrides)
 
@@ -579,6 +581,7 @@ class GeminiRequestBuilderMixin:
                 key = GEMINI_HOSTED_TYPES.get(tool.type)
                 if key == "google_search":
                     has_google_search = True
+                    google_search_tool.update(generate_content_google_search_tool(tool.params))
                 elif key is not None:
                     entry = self._render_hosted_tool(key, tool)
                     if entry is not None:
@@ -626,7 +629,7 @@ class GeminiRequestBuilderMixin:
         if declarations:
             entry["function_declarations"] = declarations
         if has_google_search:
-            entry["google_search"] = {}
+            entry["google_search"] = google_search_tool
         for hosted in hosted_entries:
             entry.update(hosted)
 

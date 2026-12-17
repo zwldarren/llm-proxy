@@ -1547,3 +1547,79 @@ def test_estimate_input_tokens_hook_feeds_message_start():
         {"choices": [{"index": 0, "delta": {"content": "hi"}, "finish_reason": None}]}
     )
     assert _message_start_usage(sse or "")["input_tokens"] == estimate
+
+
+def test_non_streaming_url_citation_projects_to_char_location(protocol):
+    from llm_proxy.models import InternalResponse
+    from llm_proxy.models.content_blocks import TextBlock
+
+    internal = InternalResponse(
+        id="1",
+        model="gemini-3.8-flash",
+        output=[
+            TextBlock(
+                text="Alpha beta.",
+                citations=[
+                    {
+                        "type": "url_citation",
+                        "url_citation": {
+                            "url": "https://a.example",
+                            "title": "A",
+                            "start_index": 0,
+                            "end_index": 5,
+                        },
+                    }
+                ],
+            )
+        ],
+    )
+    out = protocol.format_response(internal)
+    citation = out["content"][0]["citations"][0]
+    assert citation == {
+        "type": "char_location",
+        "cited_text": "Alpha",
+        "document_index": 0,
+        "document_title": "A",
+        "file_id": "https://a.example",
+        "start_char_index": 0,
+        "end_char_index": 5,
+    }
+
+
+def test_stream_annotations_project_to_anthropic_citations_delta():
+    transformer = AnthropicStreamingTransformer(model="gemini-3.8-flash", request_id="msg_1")
+    frames = [
+        transformer.transform(
+            {"choices": [{"index": 0, "delta": {"content": "Alpha beta."}, "finish_reason": None}]}
+        ),
+        transformer.transform(
+            {
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {
+                            "annotations": [
+                                {
+                                    "type": "url_citation",
+                                    "url_citation": {
+                                        "url": "https://a.example",
+                                        "title": "A",
+                                        "start_index": 0,
+                                        "end_index": 5,
+                                    },
+                                }
+                            ]
+                        },
+                        "finish_reason": None,
+                    }
+                ]
+            }
+        ),
+        transformer.transform({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}),
+        transformer.finalize(),
+    ]
+    sse = "".join(frame or "" for frame in frames)
+    assert '"citations_delta"' in sse
+    assert '"type":"char_location"' in sse
+    assert '"cited_text":"Alpha"' in sse
+    assert '"file_id":"https://a.example"' in sse

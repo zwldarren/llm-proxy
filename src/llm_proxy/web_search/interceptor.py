@@ -24,11 +24,13 @@ from llm_proxy.models import (
 from llm_proxy.models.content_blocks.anthropic_builtin import WebSearchToolResultBlock
 from llm_proxy.models.tools import (
     FunctionTool,
+    HostedTool,
     OpenAIWebSearchTool,
     WebSearchTool,
     is_web_search_tool_name,
     is_web_search_tool_type,
 )
+from llm_proxy.models.tools.openai_builtin import normalized_user_location
 from llm_proxy.observability.log_intake import WebSearchLogEntry, record_web_search
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.observability.types import WebSearchStatus
@@ -77,6 +79,8 @@ class WebSearchInterceptor:
         for tool in tools:
             if isinstance(tool, (WebSearchTool, OpenAIWebSearchTool)):
                 return True
+            if isinstance(tool, HostedTool) and is_web_search_tool_type(tool.type):
+                return True
 
             if isinstance(tool, dict):
                 tool_type = tool.get("type", "")
@@ -107,21 +111,7 @@ class WebSearchInterceptor:
             if isinstance(tool, (WebSearchTool, OpenAIWebSearchTool)):
                 allowed_domains = tool.allowed_domains
                 blocked_domains = tool.blocked_domains
-                user_location = None
-                if hasattr(tool, "user_location"):
-                    ul = tool.user_location
-                    if ul is not None:
-                        # Anthropic uses UserLocation dataclass; OpenAI uses dict.
-                        user_location = (
-                            {
-                                "city": ul.city,
-                                "country": ul.country,
-                                "region": ul.region,
-                                "timezone": ul.timezone,
-                            }
-                            if hasattr(ul, "city")
-                            else ul
-                        )
+                user_location = normalized_user_location(tool)
                 return WebSearchToolConfig(
                     max_uses=tool.max_uses,
                     allowed_domains=allowed_domains,
@@ -134,28 +124,42 @@ class WebSearchInterceptor:
                     image_settings=getattr(tool, "image_settings", None),
                 )
 
-            if isinstance(tool, dict):
-                tool_type = tool.get("type", "")
+            if isinstance(tool, HostedTool) and is_web_search_tool_type(tool.type):
+                tool_dict = {"type": tool.type, **tool.params}
+            elif hasattr(tool, "model_dump") and not isinstance(
+                tool, (WebSearchTool, OpenAIWebSearchTool, dict)
+            ):
+                dumped = tool.model_dump(exclude_none=True)
+                tool_dict = dumped if isinstance(dumped, dict) else None
+            elif isinstance(tool, dict):
+                tool_dict = tool
+            else:
+                tool_dict = None
+
+            if isinstance(tool_dict, dict):
+                tool_type = tool_dict.get("type", "")
                 if is_web_search_tool_type(tool_type):
                     # Extract allowed/blocked domains from both top-level and filters wrapper
-                    allowed_domains = tool.get("allowed_domains")
-                    blocked_domains = tool.get("blocked_domains")
-                    filters = tool.get("filters")
+                    allowed_domains = tool_dict.get("allowed_domains")
+                    blocked_domains = tool_dict.get("blocked_domains")
+                    filters = tool_dict.get("filters")
                     if isinstance(filters, dict):
                         if allowed_domains is None:
                             allowed_domains = filters.get("allowed_domains")
                         if blocked_domains is None:
                             blocked_domains = filters.get("blocked_domains")
+                        if blocked_domains is None:
+                            blocked_domains = filters.get("excluded_domains")
                     return WebSearchToolConfig(
-                        max_uses=tool.get("max_uses"),
+                        max_uses=tool_dict.get("max_uses"),
                         allowed_domains=allowed_domains,
                         blocked_domains=blocked_domains,
-                        user_location=tool.get("user_location"),
-                        search_context_size=tool.get("search_context_size"),
-                        external_web_access=tool.get("external_web_access"),
-                        return_token_budget=tool.get("return_token_budget"),
-                        search_content_types=tool.get("search_content_types"),
-                        image_settings=tool.get("image_settings"),
+                        user_location=normalized_user_location(tool_dict),
+                        search_context_size=tool_dict.get("search_context_size"),
+                        external_web_access=tool_dict.get("external_web_access"),
+                        return_token_budget=tool_dict.get("return_token_budget"),
+                        search_content_types=tool_dict.get("search_content_types"),
+                        image_settings=tool_dict.get("image_settings"),
                     )
 
         return None
@@ -171,6 +175,8 @@ class WebSearchInterceptor:
         filtered = []
         for tool in tools:
             if isinstance(tool, (WebSearchTool, OpenAIWebSearchTool)):
+                continue
+            if isinstance(tool, HostedTool) and is_web_search_tool_type(tool.type):
                 continue
             if isinstance(tool, dict):
                 tool_type = tool.get("type", "")

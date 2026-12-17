@@ -37,7 +37,10 @@ from llm_proxy.serialization.gemini_interactions.finish_reason import (
     STATUS_TO_FINISH_REASON,
     interaction_error_message,
 )
-from llm_proxy.serialization.gemini_interactions.tool_steps import replay_step
+from llm_proxy.serialization.gemini_interactions.tool_steps import (
+    google_search_request_count,
+    replay_step,
+)
 from llm_proxy.serialization.gemini_interactions.usage import (
     interactions_billable_token_counts,
     interactions_normalize_usage,
@@ -70,7 +73,8 @@ class GeminiInteractionsResponseParserMixin:
             )
 
         output: list[ContentBlock] = []
-        web_search_requests = 0
+        search_steps: list[dict[str, Any]] = []
+        search_suggestions: list[Any] = []
         # Built-in tool steps that precede the next function_call: stateless
         # replay needs them verbatim, so they ride the call's ``extra`` and the
         # adapter caches them for the next turn.
@@ -127,7 +131,13 @@ class GeminiInteractionsResponseParserMixin:
                 block.extra = extra
                 output.append(block)
             elif step_type == "google_search_call":
-                web_search_requests += 1
+                search_steps.append(step)
+            elif step_type == "google_search_result":
+                result_items = step.get("result")
+                if isinstance(result_items, list):
+                    for item in result_items:
+                        if isinstance(item, dict) and item.get("search_suggestions") is not None:
+                            search_suggestions.append(item["search_suggestions"])
             elif step_type == "code_execution_call":
                 code_text = format_code_execution_call(step.get("arguments"))
                 if code_text:
@@ -140,11 +150,14 @@ class GeminiInteractionsResponseParserMixin:
                     output.append(TextBlock(text=result_text))
 
         usage = None
+        step_requests = google_search_request_count(search_steps)
+        web_search_requests = step_requests
         raw_usage = response.get("usage")
         if isinstance(raw_usage, dict):
             raw_usage = interactions_normalize_usage(raw_usage)
-            if web_search_requests == 0:
-                web_search_requests = interactions_web_search_requests(raw_usage)
+            # The usage block is the authoritative search count; the step list is
+            # the fallback and may surface more queries than grounding_tool_count.
+            web_search_requests = max(step_requests, interactions_web_search_requests(raw_usage))
             input_tokens, output_tokens = interactions_billable_token_counts(
                 raw_usage, has_search_grounding=web_search_requests > 0
             )
@@ -175,13 +188,18 @@ class GeminiInteractionsResponseParserMixin:
         if finish_reason == "stop" and any(isinstance(block, ToolUseBlock) for block in output):
             finish_reason = "tool_calls"
 
+        provider_info: dict[str, Any] = {"provider": "gemini-interactions"}
+        if search_suggestions:
+            # Search Suggestions HTML must be rendered alongside grounded results;
+            # preserve it on the internal response for logging/projection.
+            provider_info["search_suggestions"] = search_suggestions
         return InternalResponse(
             id=response.get("id") or generate_response_id(),
             model=model or "unknown",
             output=output,
             usage=usage,
             finish_reason=finish_reason,
-            provider_info={"provider": "gemini-interactions"},
+            provider_info=provider_info,
         )
 
     @staticmethod

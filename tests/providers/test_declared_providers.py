@@ -136,8 +136,11 @@ ROWS: tuple[Declared, ...] = (
         display_name_zh="Moonshot (Kimi)",
         lobe_icon_id="moonshot",
         lobe_icon_variant="mono",
-        native_protocols=frozenset({"anthropic"}),
+        native_protocols=frozenset({"anthropic", "openresponses"}),
         anthropic_url="https://api.moonshot.ai/anthropic/v1/messages",
+        responses_url="https://api.moonshot.ai/v1/responses",
+        responses_follows_base=True,
+        relay_responses_url=f"{RELAY_BASE_URL}/responses",
     ),
     Declared(
         type="kimi-code",

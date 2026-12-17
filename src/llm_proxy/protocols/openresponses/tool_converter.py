@@ -24,6 +24,22 @@ def _build_web_search_tool(tool_dict: dict[str, Any]) -> WebSearchTool:
     """Build a WebSearchTool from a web_search or web_search_preview tool dict."""
     tool_type = tool_dict.get("type", "web_search")
     loc = tool_dict.get("user_location")
+    approx = (
+        loc.get("approximate")
+        if isinstance(loc, dict) and isinstance(loc.get("approximate"), dict)
+        else {}
+    )
+    user_loc = (
+        {
+            "type": loc.get("type", "approximate"),
+            **{
+                k: loc.get(k) if loc.get(k) is not None else approx.get(k)
+                for k in ("city", "country", "region", "timezone")
+            },
+        }
+        if isinstance(loc, dict)
+        else None
+    )
     allowed_domains = tool_dict.get("allowed_domains")
     blocked_domains = tool_dict.get("blocked_domains")
     filters = tool_dict.get("filters")
@@ -32,21 +48,14 @@ def _build_web_search_tool(tool_dict: dict[str, Any]) -> WebSearchTool:
             allowed_domains = filters.get("allowed_domains")
         if blocked_domains is None:
             blocked_domains = filters.get("blocked_domains")
+        if blocked_domains is None:
+            blocked_domains = filters.get("excluded_domains")
+    raw_ws = tool_dict.get("web_search")
 
     return WebSearchTool(
         name="web_search",
         type=tool_type,
-        user_location=(
-            {
-                "type": loc.get("type", "approximate"),
-                "city": loc.get("city"),
-                "country": loc.get("country"),
-                "region": loc.get("region"),
-                "timezone": loc.get("timezone"),
-            }
-            if isinstance(loc, dict)
-            else None
-        ),
+        user_location=user_loc,
         allowed_domains=allowed_domains,
         blocked_domains=blocked_domains,
         search_context_size=tool_dict.get("search_context_size"),
@@ -55,6 +64,7 @@ def _build_web_search_tool(tool_dict: dict[str, Any]) -> WebSearchTool:
         search_content_types=tool_dict.get("search_content_types"),
         image_settings=tool_dict.get("image_settings"),
         max_uses=tool_dict.get("max_uses"),
+        provider_options=dict(raw_ws) if isinstance(raw_ws, dict) else None,
     )
 
 

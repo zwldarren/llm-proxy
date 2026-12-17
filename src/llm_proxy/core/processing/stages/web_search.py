@@ -3,6 +3,7 @@ from llm_proxy.core.processing.stages.base import PipelineStage, PipelineState
 from llm_proxy.models.tools.core import (
     ToolChoiceFunction,
     ToolChoiceHosted,
+    declares_web_search_tool,
     is_web_search_tool_type,
 )
 from llm_proxy.models.tools.openai_builtin import (
@@ -38,7 +39,7 @@ class WebSearchStage(PipelineStage):
             # ``web_search_options`` is an object: ``{}`` means "enable with
             # defaults", so presence (not truthiness) is the signal.
             and web_search_options_requested(state.unified_request.params.openai.web_search_options)
-            and not interceptor.has_web_search_tool(state.unified_request.tools)
+            and not declares_web_search_tool(state.unified_request.tools)
         ):
             wso = state.unified_request.params.openai.web_search_options
             if isinstance(wso, bool):
@@ -58,6 +59,10 @@ class WebSearchStage(PipelineStage):
                 state.unified_request.tools = [ws_tool]
             else:
                 state.unified_request.tools.append(ws_tool)
+            if context.web_search_tool_config is None:
+                context.web_search_tool_config = interceptor.extract_web_search_tool_config(
+                    [ws_tool]
+                )
 
         if not interceptor.has_web_search_tool(state.unified_request.tools):
             return
@@ -65,10 +70,17 @@ class WebSearchStage(PipelineStage):
         if native_ws:
             return  # Passthrough: the upstream handles the tool natively.
 
+        if context.web_search_tool_config is None:
+            context.web_search_tool_config = interceptor.extract_web_search_tool_config(
+                state.unified_request.tools
+            )
+
         context.proxy_web_search_active = True
         # Interception rewrites tools and injects results into the parsed
         # response, which the verbatim passthrough path cannot do.
         state.unified_request.native_request_disabled = True
+        if state.unified_request.params and state.unified_request.params.openai:
+            state.unified_request.params.openai.web_search_options = None
         state.unified_request.tools = interceptor.filter_web_search_tools(
             state.unified_request.tools
         )

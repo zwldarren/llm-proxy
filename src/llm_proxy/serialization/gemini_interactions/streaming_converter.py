@@ -33,6 +33,7 @@ from llm_proxy.serialization.gemini_interactions.finish_reason import (
     interaction_error_message,
 )
 from llm_proxy.serialization.gemini_interactions.tool_steps import (
+    google_search_request_count,
     is_replayable_step,
     merge_step_delta,
     replay_step,
@@ -77,7 +78,9 @@ class InteractionsStreamingTransformer(StreamingTransformer):
                 whole_turn_close_order=("media", "reasoning", "text", "refusal", "tool"),
             )
         )
-        self._web_search_requests: int = 0
+        # Live google_search_call steps (by index); finalized or open, they feed
+        # the fallback search count when the usage block omits grounding_tool_count.
+        self._search_call_steps: list[dict[str, Any]] = []
         self._usage: Usage | None = None
         self._finished = False
         self._continuation_warned = False
@@ -252,7 +255,11 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             return self._emit_reasoning(seed) if seed else None
 
         if step_type == "google_search_call":
-            self._web_search_requests += 1
+            index = event.get("index")
+            tracked = self._open_builtin_steps.get(index) if isinstance(index, int) else None
+            if tracked is None:
+                tracked = dict(step)
+            self._search_call_steps.append(tracked)
             return None
 
         if step_type == "code_execution_call":
@@ -304,12 +311,19 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         if not isinstance(index, int):
             return
         step = self._open_builtin_steps.get(index)
+        created = step is None
         if step is None:
             if not is_replayable_step(delta):
                 return
             step = {"type": delta["type"]}
             self._open_builtin_steps[index] = step
         merge_step_delta(step, delta)
+        if created and step.get("type") == "google_search_call":
+            self._search_call_steps.append(step)
+
+    def _step_search_requests(self) -> int:
+        """Search count implied by the streamed ``google_search_call`` steps."""
+        return google_search_request_count(self._search_call_steps)
 
     def _finalize_builtin_step(self, event: dict[str, Any]) -> None:
         index = event.get("index")
@@ -567,10 +581,10 @@ class InteractionsStreamingTransformer(StreamingTransformer):
 
     def _usage_to_record(self, usage: dict[str, Any]) -> Usage:
         search_requests = interactions_web_search_requests(usage)
+        web_search = max(search_requests, self._step_search_requests())
         prompt_tokens, completion_tokens = interactions_billable_token_counts(
-            usage, has_search_grounding=search_requests > 0
+            usage, has_search_grounding=web_search > 0
         )
-        web_search = search_requests or self._web_search_requests
         total = usage.get("total_tokens")
         # Cached tokens go ONLY into cache_read_input_tokens: setting
         # prompt_tokens_details too would apply the cache-rate adjustment twice.
@@ -585,7 +599,7 @@ class InteractionsStreamingTransformer(StreamingTransformer):
 
     def _usage_to_openai(self, usage: dict[str, Any]) -> dict[str, Any]:
         usage = interactions_normalize_usage(usage)
-        has_search = interactions_web_search_requests(usage) > 0
+        has_search = max(interactions_web_search_requests(usage), self._step_search_requests()) > 0
         prompt_tokens, completion_tokens = interactions_billable_token_counts(
             usage, has_search_grounding=has_search
         )
@@ -674,6 +688,7 @@ class InteractionsStreamingTransformer(StreamingTransformer):
     def _own_usage(self) -> Usage | None:
         if self._usage is not None:
             return self._usage
-        if self._web_search_requests > 0:
-            return Usage(web_search_requests=self._web_search_requests)
+        step_requests = self._step_search_requests()
+        if step_requests > 0:
+            return Usage(web_search_requests=step_requests)
         return None

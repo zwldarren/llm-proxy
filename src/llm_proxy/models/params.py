@@ -35,7 +35,7 @@ class OpenAISpecificParams:
     modalities: list[str] | None = None
     reasoning_effort: str | None = None
     prediction: dict[str, Any] | None = None
-    web_search_options: dict[str, Any] | None = None
+    web_search_options: dict[str, Any] | bool | None = None
     parallel_tool_calls: bool | None = None
     logit_bias: dict[int | str, float] | None = None
 

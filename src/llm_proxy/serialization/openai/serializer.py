@@ -56,6 +56,7 @@ from llm_proxy.serialization.content_parsers import REDACTED_THINKING_TEXT
 from llm_proxy.serialization.context import BuildContext
 from llm_proxy.serialization.hosted_tools import (
     anthropic_web_search_to_openai,
+    normalize_responses_web_search_tool,
     responses_hosted_type_supported,
 )
 from llm_proxy.serialization.openai.converter import (
@@ -738,12 +739,17 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
                         "Dropping web_search controls unsupported by the legacy "
                         "web_search_preview tool type"
                     )
+                if context is not None and context.provider_type:
+                    ws_def = normalize_responses_web_search_tool(ws_def, context.provider_type)
                 result.append(ws_def)
             elif isinstance(tool, AnthropicWebSearchTool):
                 # Mirror of the Anthropic serializer's projection: a
                 # Messages-protocol client declares ``web_search_20250305`` and
                 # the hosted tool on this wire is ``web_search``.
-                result.append(anthropic_web_search_to_openai(tool))
+                ws_def = anthropic_web_search_to_openai(tool)
+                if context is not None and context.provider_type:
+                    ws_def = normalize_responses_web_search_tool(ws_def, context.provider_type)
+                result.append(ws_def)
             elif isinstance(tool, HostedTool):
                 # The dialect table decides whether this upstream understands
                 # the tool; an aggregator with no dialect keeps the client's

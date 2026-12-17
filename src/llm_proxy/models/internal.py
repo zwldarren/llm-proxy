@@ -137,7 +137,7 @@ class InternalRequest:
         return self.user_facing_model or self.model
 
     @property
-    def chat_web_search_options(self) -> dict[str, Any] | None:
+    def chat_web_search_options(self) -> dict[str, Any] | bool | None:
         """``params.openai.web_search_options``, the Chat Completions search signal.
 
         ``None`` unless the client (or an override) set it.

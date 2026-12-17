@@ -10,7 +10,7 @@ from llm_proxy.core.adapter import register_adapter
 from llm_proxy.core.request_type import RequestType
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.providers.nanogpt.pricing import extract_nanogpt_pricing
-from llm_proxy.providers.openai_compatible._base import OpenAICompatibleBase
+from llm_proxy.providers.openai_compatible._native import NativePassthroughChatBase
 from llm_proxy.serialization.providers import get_provider_serializer
 
 logger = get_logger(__name__)
@@ -19,7 +19,7 @@ _serializer = get_provider_serializer("nanogpt")
 
 
 @register_adapter("nanogpt")
-class NanoGPTAdapter(OpenAICompatibleBase):
+class NanoGPTAdapter(NativePassthroughChatBase):
     _DEFAULT_PROVIDER_NAME = "nanogpt"
 
     #: Branding for the admin provider catalog (GET /api/config/provider-types).
@@ -28,6 +28,10 @@ class NanoGPTAdapter(OpenAICompatibleBase):
     LOBE_ICON_ID = None
 
     DEFAULT_BASE_URL = "https://nano-gpt.com/api/v1"
+    native_protocols = frozenset({"openresponses"})
+    # Multi-provider router: client fingerprint headers describe the client's
+    # original target, not the routed upstream.
+    FORWARD_CLIENT_HEADERS = False
     # NanoGPT always expects assistant reasoning as the `reasoning` field.
     _REASONING_FIELD = "reasoning"
 

@@ -28,8 +28,15 @@ from llm_proxy.core.reasoning_admission import (
 from llm_proxy.core.reasoning_cache import try_cache_reasoning_from_responses_output
 from llm_proxy.core.role_preferences import apply_role_override
 from llm_proxy.models import ConversionTier, InternalRequest
+from llm_proxy.models.tools.hosted import HostedTool
+from llm_proxy.models.tools.openai_builtin import web_search_options_requested
 from llm_proxy.observability.event_context import EventContext
 from llm_proxy.observability.logger import get_logger
+from llm_proxy.serialization.hosted_tools import (
+    chat_search_dialect,
+    chat_search_unsupported_reason,
+    is_hosted_search,
+)
 from llm_proxy.serialization.usage import parse_usage as parse_wire_usage
 from llm_proxy.streaming.sse_parse import iter_sse_data_events, split_sse_field
 
@@ -56,6 +63,21 @@ class ConversionPlan:
     request_tier: ConversionTier | None
     stream_mode: ConversionTier
     response_mode: ConversionTier
+
+
+def _needs_chat_tool_rebuild(request: InternalRequest, context: BuildContext) -> bool:
+    """Whether a Chat Completions request needs full conversion for hosted tools or search."""
+    if context.target_endpoint != "chat_completions":
+        return False
+    if any(is_hosted_search(t) or isinstance(t, HostedTool) for t in (request.tools or ())):
+        return True
+    return bool(
+        web_search_options_requested(request.chat_web_search_options)
+        and (
+            chat_search_dialect(context.provider_type) is not None
+            or chat_search_unsupported_reason(context.provider_type) is not None
+        )
+    )
 
 
 def plan_conversion(
@@ -115,6 +137,7 @@ def plan_conversion(
             and protocol in context.compatible_protocols
             # 'error'/'degrade' must run block validation on the rebuild path.
             and context.unsupported_block_policy == "drop"
+            and not _needs_chat_tool_rebuild(request, context)
         ):
             request_tier = ConversionTier.WIRE_REUSE
         else:

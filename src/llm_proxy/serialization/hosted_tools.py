@@ -24,7 +24,7 @@ from llm_proxy.observability.logger import get_logger
 logger = get_logger(__name__)
 
 #: The hosted tool a Chat Completions dialect renders.
-HostedSearch = WebSearchTool
+HostedSearch = WebSearchTool | AnthropicWebSearchTool
 
 
 @dataclass(frozen=True)
@@ -58,9 +58,14 @@ def _zai_search(engine: str) -> Callable[[HostedSearch], dict[str, Any]]:
     """
 
     def render(tool: HostedSearch) -> dict[str, Any]:
+        raw = getattr(tool, "provider_options", None)
+        ws: dict[str, Any] = dict(raw) if isinstance(raw, dict) else {}
+        ws.setdefault("enable", True)
+        ws.setdefault("search_engine", engine)
+        ws.setdefault("search_result", True)
         return {
             "type": "web_search",
-            "web_search": {"enable": True, "search_engine": engine},
+            "web_search": ws,
         }
 
     return render
@@ -85,8 +90,9 @@ def _openrouter_search_tool(tool: HostedSearch) -> dict[str, Any]:
     the plugin form. Only documented parameters are forwarded.
     """
     parameters: dict[str, Any] = {}
-    if tool.search_context_size is not None:
-        parameters["search_context_size"] = tool.search_context_size
+    search_context_size = getattr(tool, "search_context_size", None)
+    if search_context_size is not None:
+        parameters["search_context_size"] = search_context_size
     if tool.allowed_domains:
         parameters["allowed_domains"] = tool.allowed_domains
     if tool.blocked_domains:
@@ -111,8 +117,9 @@ def _nanogpt_search_body(tool: HostedSearch) -> dict[str, Any]:
     field (``_build_openai_params`` never emits both).
     """
     body: dict[str, Any] = {"enabled": True}
-    if tool.search_context_size is not None:
-        body["search_context_size"] = tool.search_context_size
+    search_context_size = getattr(tool, "search_context_size", None)
+    if search_context_size is not None:
+        body["search_context_size"] = search_context_size
     user_location = normalized_user_location(tool)
     if user_location is not None:
         body["user_location"] = user_location
@@ -140,15 +147,9 @@ def openai_web_search_to_anthropic(tool: WebSearchTool) -> dict[str, Any]:
         tool_def["allowed_domains"] = tool.allowed_domains
     if tool.blocked_domains:
         tool_def["blocked_domains"] = tool.blocked_domains
-    if isinstance(tool.user_location, dict):
-        location = {
-            key: tool.user_location.get(key)
-            for key in ("type", "city", "country", "region", "timezone")
-            if tool.user_location.get(key) is not None
-        }
-        if location:
-            location.setdefault("type", "approximate")
-            tool_def["user_location"] = location
+    location = normalized_user_location(tool)
+    if location is not None:
+        tool_def["user_location"] = location
 
     dropped = [
         key
@@ -356,6 +357,72 @@ def is_hosted_search(tool: Any) -> bool:
     return isinstance(tool, (WebSearchTool, AnthropicWebSearchTool))
 
 
+def normalize_responses_web_search_tool(tool: dict[str, Any], provider_type: str) -> dict[str, Any]:
+    """Normalize a Responses ``web_search`` tool dict for provider-specific rules."""
+    if tool.get("type") not in ("web_search", "web_search_preview"):
+        return tool
+    if provider_type not in ("xai", "moonshot"):
+        return tool
+
+    normalized = dict(tool)
+    if provider_type == "xai":
+        for unsupported in ("search_context_size", "external_web_access"):
+            normalized.pop(unsupported, None)
+        filters = normalized.get("filters")
+        if isinstance(filters, dict):
+            filters = dict(filters)
+            if "blocked_domains" in filters:
+                blocked = filters.pop("blocked_domains")
+                if blocked is not None and "excluded_domains" not in filters:
+                    filters["excluded_domains"] = blocked
+            if filters.get("allowed_domains") and filters.get("excluded_domains"):
+                logger.warning(
+                    "xAI web_search rejects both allowed_domains and excluded_domains; "
+                    "dropping excluded_domains"
+                )
+                filters.pop("excluded_domains", None)
+            if filters:
+                normalized["filters"] = filters
+            else:
+                normalized.pop("filters", None)
+        return normalized
+
+    # moonshot
+    for unsupported in (
+        "search_context_size",
+        "external_web_access",
+        "user_location",
+        "return_token_budget",
+        "search_content_types",
+        "image_settings",
+    ):
+        normalized.pop(unsupported, None)
+    filters = normalized.get("filters")
+    if isinstance(filters, dict):
+        filters = dict(filters)
+        filters.pop("blocked_domains", None)
+        filters.pop("excluded_domains", None)
+        if filters:
+            normalized["filters"] = filters
+        else:
+            normalized.pop("filters", None)
+    return normalized
+
+
+def normalize_responses_web_search_tools_in_body(
+    body: dict[str, Any], provider_type: str
+) -> dict[str, Any]:
+    """Apply :func:`normalize_responses_web_search_tool` to ``body['tools']``."""
+    tools = body.get("tools")
+    if not isinstance(tools, list):
+        return body
+    body["tools"] = [
+        normalize_responses_web_search_tool(t, provider_type) if isinstance(t, dict) else t
+        for t in tools
+    ]
+    return body
+
+
 def render_chat_native_tools(
     tools: list[Any], provider_type: str
 ) -> tuple[list[Any], list[dict[str, Any]], dict[str, Any]]:
@@ -428,6 +495,8 @@ __all__ = [
     "chat_search_dialect",
     "chat_search_unsupported_reason",
     "is_hosted_search",
+    "normalize_responses_web_search_tool",
+    "normalize_responses_web_search_tools_in_body",
     "openai_web_search_to_anthropic",
     "render_chat_native_tools",
     "responses_hosted_type_supported",

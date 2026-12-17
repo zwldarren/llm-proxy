@@ -1450,3 +1450,45 @@ def test_gemini_4_unsigned_tool_turn_degrades_to_user_input(serializer):
     step_types = [s["type"] for s in body["input"]]
     assert "function_call" not in step_types
     assert step_types == ["user_input", "user_input"]
+
+
+def test_parse_search_count_takes_max_of_steps_and_usage(serializer):
+    response = {
+        "id": "int_1",
+        "status": "completed",
+        "steps": [
+            {
+                "type": "google_search_call",
+                "id": "s1",
+                "arguments": {"queries": ["a"]},
+            },
+            {"type": "model_output", "content": [{"type": "text", "text": "x"}]},
+        ],
+        "usage": {
+            "total_input_tokens": 10,
+            "total_output_tokens": 5,
+            "total_tool_use_tokens": 3,
+            "grounding_tool_count": [{"type": "google_search", "count": 2}],
+        },
+    }
+    result = serializer.parse_provider_response(response, model="gemini-4-hydrogen")
+    assert result.usage is not None
+    assert result.usage.web_search_requests == 2
+
+
+def test_parse_multi_query_google_search_call_counts_each_query(serializer):
+    response = {
+        "id": "int_1",
+        "status": "completed",
+        "steps": [
+            {
+                "type": "google_search_call",
+                "id": "s1",
+                "arguments": {"queries": ["a", "b", "a", ""]},
+            },
+            {"type": "model_output", "content": [{"type": "text", "text": "x"}]},
+        ],
+    }
+    result = serializer.parse_provider_response(response, model="gemini-4-hydrogen")
+    assert result.usage is not None
+    assert result.usage.web_search_requests == 2

@@ -30,8 +30,10 @@ from llm_proxy.models.tools import (
     ToolDefinition,
     WebSearchTool,
 )
+from llm_proxy.models.tools.openai_builtin import with_web_search_options
 from llm_proxy.models.types import unwrap_json_schema_wrapper
 from llm_proxy.serialization.context import BuildContext
+from llm_proxy.serialization.gemini.google_search import interactions_search_types
 from llm_proxy.serialization.gemini.request_builder import GeminiRequestBuilderMixin
 from llm_proxy.serialization.gemini.speech import is_gemini_tts_model, resolve_voice
 from llm_proxy.serialization.hosted_tools import INTERACTIONS_HOSTED_TYPES
@@ -253,8 +255,12 @@ class GeminiInteractionsRequestBuilderMixin:
         if response_format is not None:
             body["response_format"] = response_format
 
-        if request.tools:
-            tools = self._convert_tools_to_interactions(request.tools)
+        tools_for_body = with_web_search_options(
+            request.tools,
+            request.chat_web_search_options,
+        )
+        if tools_for_body:
+            tools = self._convert_tools_to_interactions(tools_for_body)
             if tools:
                 body["tools"] = tools
 
@@ -503,7 +509,7 @@ class GeminiInteractionsRequestBuilderMixin:
     ) -> list[dict[str, Any]] | None:
         result: list[dict[str, Any]] = []
         has_google_search = False
-        google_search_types: list[str] | None = None
+        google_search_types: list[str] = []
 
         for tool in tools:
             if isinstance(tool, FunctionTool):
@@ -553,10 +559,9 @@ class GeminiInteractionsRequestBuilderMixin:
                 hosted_type = INTERACTIONS_HOSTED_TYPES.get(tool.type)
                 if hosted_type == "google_search":
                     has_google_search = True
-                    params = tool.params if isinstance(tool.params, dict) else {}
-                    search_types = params.get("search_types") or params.get("searchTypes")
-                    if isinstance(search_types, list) and search_types:
-                        google_search_types = search_types
+                    for search_type in interactions_search_types(tool.params):
+                        if search_type not in google_search_types:
+                            google_search_types.append(search_type)
                 elif hosted_type is not None:
                     entry = self._render_hosted_tool_entry(hosted_type, tool)
                     if entry is not None:

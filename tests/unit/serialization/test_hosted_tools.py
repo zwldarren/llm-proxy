@@ -75,7 +75,11 @@ class TestChatNativeSearchRendering:
         assert body["tools"] == [
             {
                 "type": "web_search",
-                "web_search": {"enable": True, "search_engine": "search_pro_jina"},
+                "web_search": {
+                    "enable": True,
+                    "search_engine": "search_pro_jina",
+                    "search_result": True,
+                },
             }
         ]
 
@@ -420,7 +424,11 @@ class TestChatWebSearchOptions:
         assert body["tools"] == [
             {
                 "type": "web_search",
-                "web_search": {"enable": True, "search_engine": "search_pro_jina"},
+                "web_search": {
+                    "enable": True,
+                    "search_engine": "search_pro_jina",
+                    "search_result": True,
+                },
             }
         ]
         assert "web_search_options" not in body
@@ -439,10 +447,16 @@ class TestChatWebSearchOptions:
         assert "web_search_options" not in body
 
     def test_options_stay_a_chat_field_without_a_dialect(self):
-        """OpenAI-shaped upstreams (DeepSeek, a custom endpoint) consume it as-is."""
-        body = self._body("deepseek", options={"search_context_size": "low"})
+        """Generic OpenAI-compatible endpoints consume web_search_options as-is."""
+        body = self._body("openai-compatible", options={"search_context_size": "low"})
 
         assert body["web_search_options"] == {"search_context_size": "low"}
+
+    def test_options_dropped_for_unsupported_chat_providers(self):
+        """Chat providers in CHAT_SEARCH_UNSUPPORTED must not receive web_search_options."""
+        body = self._body("deepseek", options={"search_context_size": "low"})
+
+        assert "web_search_options" not in body
 
     def test_interception_bridge_wins_over_the_option(self):
         """When the proxy runs the search itself, neither shape is sent."""

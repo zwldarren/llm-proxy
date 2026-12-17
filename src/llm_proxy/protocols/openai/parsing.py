@@ -496,6 +496,11 @@ class OpenAIParsingMixin:
             elif tool_type in ("web_search", "web_search_preview"):
                 # LiteLLM pattern: built-in web search in the tools array.
                 loc = tool.get("user_location")
+                approx = (
+                    loc.get("approximate")
+                    if isinstance(loc, dict) and isinstance(loc.get("approximate"), dict)
+                    else {}
+                )
                 allowed_domains = tool.get("allowed_domains")
                 blocked_domains = tool.get("blocked_domains")
                 filters = tool.get("filters")
@@ -504,6 +509,16 @@ class OpenAIParsingMixin:
                         allowed_domains = filters.get("allowed_domains")
                     if blocked_domains is None:
                         blocked_domains = filters.get("blocked_domains")
+                raw_ws = tool.get("web_search")
+                user_loc = None
+                if isinstance(loc, dict):
+                    user_loc = {
+                        "type": loc.get("type", "approximate"),
+                        **{
+                            k: loc.get(k) if loc.get(k) is not None else approx.get(k)
+                            for k in ("city", "country", "region", "timezone")
+                        },
+                    }
                 result.append(
                     WebSearchTool(
                         name="web_search",
@@ -511,22 +526,13 @@ class OpenAIParsingMixin:
                         search_context_size=tool.get("search_context_size"),
                         allowed_domains=allowed_domains,
                         blocked_domains=blocked_domains,
-                        user_location=(
-                            {
-                                "type": loc.get("type", "approximate"),
-                                "city": loc.get("city"),
-                                "country": loc.get("country"),
-                                "region": loc.get("region"),
-                                "timezone": loc.get("timezone"),
-                            }
-                            if isinstance(loc, dict)
-                            else None
-                        ),
+                        user_location=user_loc,
                         external_web_access=tool.get("external_web_access"),
                         return_token_budget=tool.get("return_token_budget"),
                         search_content_types=tool.get("search_content_types"),
                         image_settings=tool.get("image_settings"),
                         max_uses=tool.get("max_uses"),
+                        provider_options=dict(raw_ws) if isinstance(raw_ws, dict) else None,
                     )
                 )
             elif is_provider_hosted_tool_type(tool_type):

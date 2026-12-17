@@ -10,6 +10,8 @@ and the streaming converter share this module to cache one request-safe shape.
 
 from typing import Any
 
+import orjson
+
 #: Built-in step types that must be replayed in stateless history. ``thought``
 #: and the model/client steps are rebuilt from their own blocks instead.
 REPLAY_STEP_TYPES: frozenset[str] = frozenset(
@@ -84,4 +86,46 @@ def merge_step_delta(step: dict[str, Any], delta: dict[str, Any]) -> None:
             step[key] = value
 
 
-__all__ = ["REPLAY_STEP_TYPES", "is_replayable_step", "merge_step_delta", "replay_step"]
+def google_search_queries(step: dict[str, Any]) -> set[str]:
+    """Queries surfaced by a ``google_search_call`` step (empty when unreported)."""
+    arguments = step.get("arguments")
+    if isinstance(arguments, str):
+        try:
+            arguments = orjson.loads(arguments)
+        except orjson.JSONDecodeError, TypeError:
+            return set()
+    if not isinstance(arguments, dict):
+        return set()
+    raw = arguments.get("queries")
+    if not isinstance(raw, list):
+        return set()
+    return {query for query in raw if isinstance(query, str) and query}
+
+
+def google_search_request_count(steps: list[Any]) -> int:
+    """Billed search count implied by ``google_search_call`` steps.
+
+    Distinct non-empty queries are one billable search each (mirroring Google's
+    unique-query rule); a call that surfaces no queries still counts as one.
+    """
+    queries: set[str] = set()
+    bare_calls = 0
+    for step in steps:
+        if not isinstance(step, dict) or step.get("type") != "google_search_call":
+            continue
+        found = google_search_queries(step)
+        if found:
+            queries.update(found)
+        else:
+            bare_calls += 1
+    return len(queries) + bare_calls
+
+
+__all__ = [
+    "REPLAY_STEP_TYPES",
+    "google_search_queries",
+    "google_search_request_count",
+    "is_replayable_step",
+    "merge_step_delta",
+    "replay_step",
+]

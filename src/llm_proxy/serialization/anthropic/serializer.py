@@ -850,25 +850,27 @@ class AnthropicProviderSerializer(AnthropicContentMixin, ProviderSerializer):
     def _extract_user_location(options: Any) -> UserLocation | None:
         """Extract a UserLocation from OpenAI ``web_search_options``.
 
-        OpenAI nests the fields under ``user_location.approximate``; Anthropic
-        wants them flat under ``user_location``.
+        OpenAI nests the fields under ``user_location.approximate``, while some
+        clients send them flat on ``user_location``; Anthropic wants them flat.
         """
         if not isinstance(options, dict):
             return None
         ul = options.get("user_location")
         if not isinstance(ul, dict):
             return None
-        if ul.get("type") != "approximate":
+        loc_type = ul.get("type") or "approximate"
+        if loc_type != "approximate":
             return None
-        approx = ul.get("approximate", {})
-        if not isinstance(approx, dict):
-            return None
+        raw_approx = ul.get("approximate")
+        approx = raw_approx if isinstance(raw_approx, dict) else {}
         return UserLocation(
             type="approximate",
-            city=approx.get("city"),
-            region=approx.get("region"),
-            country=approx.get("country"),
-            timezone=approx.get("timezone"),
+            city=ul.get("city") if ul.get("city") is not None else approx.get("city"),
+            region=ul.get("region") if ul.get("region") is not None else approx.get("region"),
+            country=ul.get("country") if ul.get("country") is not None else approx.get("country"),
+            timezone=ul.get("timezone")
+            if ul.get("timezone") is not None
+            else approx.get("timezone"),
         )
 
     def _build_tool_choice(self, tool_choice: Any) -> Any:

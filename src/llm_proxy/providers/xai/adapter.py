@@ -8,9 +8,12 @@ Responses URL derives from the configured base URL so relays work;
 ``endpoint_base_urls["responses"]`` overrides it.
 """
 
+from typing import Any
+
 from llm_proxy.core.adapter import register_adapter
 from llm_proxy.models import InternalRequest
 from llm_proxy.providers.openai_compatible._native import NativePassthroughChatBase
+from llm_proxy.serialization.hosted_tools import normalize_responses_web_search_tools_in_body
 
 
 @register_adapter("xai")
@@ -28,6 +31,10 @@ class XAIAdapter(NativePassthroughChatBase):
     #: xAI speaks the Responses API natively from the same root as Chat Completions,
     #: so the URL derives from base_url and needs no constant.
     native_protocols = frozenset({"openresponses"})
+
+    def native_body_hook(self, body: dict[str, Any]) -> dict[str, Any]:
+        body = super().native_body_hook(body)
+        return normalize_responses_web_search_tools_in_body(body, "xai")
 
     def accepts_upstream_response_id(self, request: InternalRequest) -> bool:
         """xAI's ``/responses`` is stateful: an id it minted is still resolvable.

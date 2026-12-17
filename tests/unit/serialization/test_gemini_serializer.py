@@ -1443,3 +1443,229 @@ def test_build_provider_request_tool_result_url_image_becomes_file_reference(ser
         {"file_data": {"mime_type": "image/png", "file_uri": "https://x/cat.png"}}
     ]
     assert func_resp["response"]["content"] == "screenshot\n[Image: image]"
+
+
+def test_google_search_tool_options_are_forwarded(serializer):
+    """A client's ``google_search`` options reach generateContent's ``googleSearch``."""
+    from llm_proxy.models.tools import HostedTool
+
+    request = InternalRequest(
+        model="gemini-3.8-flash",
+        conversation=ConversationContext(
+            messages=[Message(role="user", content=[TextBlock(text="Search")])]
+        ),
+        params=GenerationParams(),
+        tools=[
+            HostedTool(
+                name="google_search",
+                type="google_search",
+                params={
+                    "search_types": ["web_search", "image_search"],
+                    "exclude_domains": ["example.com"],
+                    "time_range_filter": {
+                        "start_time": "2025-01-01T00:00:00Z",
+                        "end_time": "2025-01-31T00:00:00Z",
+                    },
+                    "blocking_confidence": "BLOCK_ONLY_HIGH",
+                },
+            )
+        ],
+    )
+
+    body = serializer.build_provider_request(request)
+
+    assert body["tools"] == [
+        {
+            "google_search": {
+                "searchTypes": {"webSearch": {}, "imageSearch": {}},
+                "excludeDomains": ["example.com"],
+                "timeRangeFilter": {
+                    "startTime": "2025-01-01T00:00:00Z",
+                    "endTime": "2025-01-31T00:00:00Z",
+                },
+                "blockingConfidence": "BLOCK_ONLY_HIGH",
+            }
+        }
+    ]
+
+
+def test_google_search_tool_options_accept_camel_case_objects(serializer):
+    from llm_proxy.models.tools import HostedTool
+
+    request = InternalRequest(
+        model="gemini-3.8-flash",
+        conversation=ConversationContext(
+            messages=[Message(role="user", content=[TextBlock(text="Search")])]
+        ),
+        params=GenerationParams(),
+        tools=[
+            HostedTool(
+                name="google_search",
+                type="google_search",
+                params={
+                    "searchTypes": {"webSearch": {}, "imageSearch": {}},
+                    "excludeDomains": ["example.org"],
+                    "timeRangeFilter": {
+                        "startTime": "2025-01-01T00:00:00Z",
+                        "endTime": "2025-02-01T00:00:00Z",
+                    },
+                },
+            )
+        ],
+    )
+
+    body = serializer.build_provider_request(request)
+
+    assert body["tools"][0]["google_search"] == {
+        "searchTypes": {"webSearch": {}, "imageSearch": {}},
+        "excludeDomains": ["example.org"],
+        "timeRangeFilter": {
+            "startTime": "2025-01-01T00:00:00Z",
+            "endTime": "2025-02-01T00:00:00Z",
+        },
+    }
+
+
+def test_grounding_supports_map_segment_offsets_and_byte_ranges(serializer):
+    """``groundingSupports`` gives per-segment citations with byte→char offsets."""
+    response = {
+        "candidates": [
+            {
+                "content": {"parts": [{"text": "中文引用测试"}]},
+                "finishReason": "STOP",
+                "groundingMetadata": {
+                    "groundingChunks": [
+                        {"web": {"uri": "https://a.example", "title": "A"}},
+                        {"web": {"uri": "https://b.example", "title": "B"}},
+                    ],
+                    "groundingSupports": [
+                        {
+                            "segment": {"startIndex": 0, "endIndex": 6},
+                            "groundingChunkIndices": [0],
+                        },
+                        {
+                            "segment": {"startIndex": 6, "endIndex": 18},
+                            "groundingChunkIndices": [1],
+                        },
+                    ],
+                },
+            }
+        ],
+        "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 1},
+    }
+
+    result = serializer.parse_provider_response(response)
+    citations = result.output[0].citations
+    assert citations == [
+        {
+            "type": "url_citation",
+            "url_citation": {
+                "url": "https://a.example",
+                "title": "A",
+                "start_index": 0,
+                "end_index": 2,
+            },
+        },
+        {
+            "type": "url_citation",
+            "url_citation": {
+                "url": "https://b.example",
+                "title": "B",
+                "start_index": 2,
+                "end_index": 6,
+            },
+        },
+    ]
+
+
+def test_streaming_grounding_chunks_accumulate_and_supports_resolve():
+    from llm_proxy.serialization.gemini.streaming_converter import GeminiStreamingTransformer
+
+    transformer = GeminiStreamingTransformer(model="gemini-2.0-flash")
+    first = transformer.convert_chunk(
+        {
+            "candidates": [
+                {
+                    "content": {"parts": [{"text": "Alpha."}]},
+                    "groundingMetadata": {
+                        "groundingChunks": [{"web": {"uri": "https://a.example", "title": "A"}}],
+                        "groundingSupports": [
+                            {
+                                "segment": {"startIndex": 0, "endIndex": 6},
+                                "groundingChunkIndices": [0],
+                            }
+                        ],
+                    },
+                }
+            ]
+        }
+    )
+    assert first["choices"][0]["delta"]["annotations"][0]["url_citation"] == {
+        "url": "https://a.example",
+        "title": "A",
+        "start_index": 0,
+        "end_index": 6,
+    }
+
+    second = transformer.convert_chunk(
+        {
+            "candidates": [
+                {
+                    "content": {"parts": [{"text": " Beta."}]},
+                    "groundingMetadata": {
+                        "groundingChunks": [{"web": {"uri": "https://b.example", "title": "B"}}],
+                        "groundingSupports": [
+                            {
+                                "segment": {"startIndex": 7, "endIndex": 12},
+                                "groundingChunkIndices": [1],
+                            }
+                        ],
+                    },
+                }
+            ]
+        }
+    )
+    assert second["choices"][0]["delta"]["annotations"] == [
+        {
+            "type": "url_citation",
+            "url_citation": {
+                "url": "https://b.example",
+                "title": "B",
+                "start_index": 7,
+                "end_index": 12,
+            },
+        }
+    ]
+
+
+def test_streaming_grounding_fallback_only_emits_new_chunks():
+    from llm_proxy.serialization.gemini.streaming_converter import GeminiStreamingTransformer
+
+    transformer = GeminiStreamingTransformer(model="gemini-2.0-flash")
+    transformer.convert_chunk(
+        {
+            "candidates": [
+                {
+                    "content": {"parts": [{"text": "Alice."}]},
+                    "groundingMetadata": {
+                        "groundingChunks": [{"web": {"uri": "https://a.example", "title": "A"}}]
+                    },
+                }
+            ]
+        }
+    )
+    second = transformer.convert_chunk(
+        {
+            "candidates": [
+                {
+                    "content": {"parts": [{"text": " Bob."}]},
+                    "groundingMetadata": {
+                        "groundingChunks": [{"web": {"uri": "https://b.example", "title": "B"}}]
+                    },
+                }
+            ]
+        }
+    )
+    annotations = second["choices"][0]["delta"]["annotations"]
+    assert len(annotations) == 1
+    assert annotations[0]["url_citation"]["url"] == "https://b.example"

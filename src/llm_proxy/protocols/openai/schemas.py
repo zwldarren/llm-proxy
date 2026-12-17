@@ -36,7 +36,7 @@ class ChatCompletionRequest(BaseModel):
     modalities: list[str] | None = None
     reasoning_effort: str | None = None
     prediction: dict[str, Any] | None = None
-    web_search_options: dict[str, Any] | None = None
+    web_search_options: dict[str, Any] | bool | None = None
     service_tier: str | None = None
     verbosity: str | None = None
     store: bool | None = None

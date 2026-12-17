@@ -28,6 +28,7 @@ PROVIDER_HOSTED_TOOL_TYPES: frozenset[str] = frozenset(
         "builtin_function",
         "deepseek_web_search",
         "deepseek_read_url",
+        "openrouter:web_search",
     }
 )
 

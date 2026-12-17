@@ -209,6 +209,10 @@ class GeminiResponseParserMixin:
             if "logprobsResult" in candidate:
                 provider_info["logprobsResult"] = candidate["logprobsResult"]
             grounding_supports = candidate.get("groundingSupports")
+            if not isinstance(grounding_supports, list) and isinstance(
+                candidate.get("groundingMetadata"), dict
+            ):
+                grounding_supports = candidate["groundingMetadata"].get("groundingSupports")
             if isinstance(grounding_supports, list) and grounding_supports:
                 provider_info["groundingSupports"] = grounding_supports
 
