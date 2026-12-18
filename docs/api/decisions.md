@@ -111,8 +111,8 @@ ones a question's instructions carry.
 
 `model` (required) selects the decision model. Point the model at a provider
 whose type supports evaluation: `openai` for the Decisions endpoint itself, or
-`typesafe`, `openrouter`, `ollama` and the `opencode-*` gateway lanes for the
-System One models the proxy bridges onto it.
+`typesafe`, `openrouter`, `ollama`, `command-code` and the `opencode-*` gateway
+lanes for the System One models the proxy bridges onto it.
 
 `questions` (required) is the ordered list of 1–400 questions; answers come back
 in the same order. Every question has a `type` and `instructions`, and may carry
@@ -217,6 +217,7 @@ same flag gates [`/v1/systemone`](systemone.md) and the
 | `openrouter` | `POST /v1/systemone` | Bridged. Images travel as `image_url` parts inside `state`. OpenRouter serves the same envelope on a second, still-alpha route (`/api/alpha/decisions`); this stays on the stable one. |
 | `ollama` | `POST /v1/systemone` | Bridged. Inline images become the local `images` field (raw base64, as Ollama documents). |
 | `opencode-zen`, `opencode-go` | `POST /v1/systemone` | Bridged. Images are not supported on these lanes, so images in bridged requests are dropped. |
+| `command-code` | `POST /v1/systemone` | Bridged. Images are not supported on this endpoint, so images in bridged requests are dropped. |
 | `gemini` | `POST /decisions` | Bridged onto Gemini's Decisions route, which takes the System One question vocabulary in its own `input`/content-block spelling. Inline images become typed content blocks (`{"type": "image", "data": …, "mime_type": …}`); a question's own image joins the shared evidence, because Gemini documents text-only question instructions. `predicate` arrives as `noul` and a score level's description is folded into its label, which is the legend Gemini echoes back. |
 
 A **hosted** image URL is downloaded by the proxy and inlined before a bridged
@@ -259,9 +260,9 @@ Both directions are lossless except where one envelope has no field for a fact:
   only, with TypeSafe's danger-zone header), `state` parts for `openrouter`, the
   shared `images` array for `ollama`, and typed content blocks for `gemini`
   (where a question's own image joins the shared evidence because Gemini takes
-  text-only question instructions). The `opencode-*` lanes receive the text
-  alone. `safety_identifier` and the prompt-cache fields have no System One
-  counterpart and are dropped.
+  text-only question instructions). The `opencode-*` lanes and `command-code`
+  receive the text alone. `safety_identifier` and the prompt-cache fields have no
+  System One counterpart and are dropped.
 
 **System One → Decisions**
 

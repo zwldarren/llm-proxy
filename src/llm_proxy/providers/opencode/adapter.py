@@ -638,6 +638,10 @@ class OpenCodeGatewayAdapter(
         self._active_dialect = dialect
         return dialect
 
+    def _fallback_dialects(self, origin: Dialect) -> tuple[Dialect, ...]:
+        """Dialects to try after ``origin`` is rejected, most likely first."""
+        return _fallback_dialects(origin)
+
     async def _complete_with_dialect(
         self, request: InternalRequest, dialect: Dialect
     ) -> InternalResponse:
@@ -650,7 +654,7 @@ class OpenCodeGatewayAdapter(
         stale wire long after the catalog was updated.
         """
         first_error: ProviderError | None = None
-        for attempt in (dialect, *_fallback_dialects(dialect)):
+        for attempt in (dialect, *self._fallback_dialects(dialect)):
             self._active_dialect = attempt
             try:
                 if attempt is Dialect.CHAT:
@@ -733,7 +737,7 @@ class OpenCodeGatewayAdapter(
         """
         kwargs = kwargs or {}
         first_error: ProviderError | None = None
-        for attempt in (dialect, *_fallback_dialects(dialect)):
+        for attempt in (dialect, *self._fallback_dialects(dialect)):
             self._active_dialect = attempt
             chunks_yielded = False
             try:

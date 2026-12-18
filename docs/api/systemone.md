@@ -98,7 +98,7 @@ or array of related context such as a chat log or application state.
 
 `model` (required) selects the System One model, e.g. `jev-latest`. Point the
 model at a provider whose type supports System One (`typesafe`, `openrouter`,
-`ollama` or the `opencode-*` gateway lanes) in the console.
+`ollama`, `command-code` or the `opencode-*` gateway lanes) in the console.
 
 `questions` (required) maps a question id you choose to a typed question. The id
 is not sent to the model; answers come back under the same id.
@@ -174,6 +174,7 @@ a System One model on the request path without going through this endpoint.
 | `openrouter` | `https://openrouter.ai/api/v1` | TypeSafe's Jev resold through OpenRouter. OpenRouter maps bare `jev-*` model ids onto its `typesafe/` namespace. Uses `/api/v1/systemone`; OpenRouter also serves the same envelope on a still-alpha `/api/alpha/decisions` route, which [`/v1/decisions`](decisions.md) can be pointed at. Its other decision models (Clef, Mercury Decide, D1, …) use the same envelope. |
 | `ollama` | `http://localhost:11434` | System One models (`nimble`, `clef`, `tev`) on Ollama v0.35 or later, local or in Ollama's cloud (v0.40.5 or later for cloud models). Chat and embeddings use `/api/*`; `/v1/systemone` is served under Ollama's OpenAI-compatibility prefix. |
 | `opencode-zen`, `opencode-go` | the lane's base URL | Serves this envelope for System One models. Images are not supported on these lanes, so images in bridged Decisions requests are dropped. |
+| `command-code` | `https://api.commandcode.ai/provider/v1` | The Provider API's `/systemone` endpoint for `typesafe/jev` models. Chat requests are rejected. Images are not supported, so images in bridged Decisions requests are dropped. |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta` | Gemini Decision 1 (`gemini-decision-1`). Uses Google's `POST /decisions` route with the System One question vocabulary (`questions` map keyed by id, `noul` / `choice` / `score`, and the same `criteria` shapes). The proxy sends `state` as `input`: a string passes through, a structured `state` becomes JSON text, and images become typed content blocks (inline base64 with `mime_type`). Question instructions are text only upstream, so a structured `instructions` value becomes JSON text and a question's own image joins the shared evidence. `box` is refused with a `400`. The proxy's 26-level score ceiling still applies, though Gemini accepts up to 255. |
 | `openai` | `https://api.openai.com/v1` | Bridged: `state` and typed `questions` are translated into a `POST /v1/decisions` request and the answers translated back. `noul` `criteria` maps are folded into the question text, `box` questions are refused with a `400`, and upstream-only fields are dropped. |
 

@@ -31,8 +31,10 @@ from llm_proxy.providers.session_headers import (
 _SEED_PREFIX = "opencode-session:"
 
 
-def resolve_upstream_session_id(request: InternalRequest) -> str:
-    """The stable session id an OpenCode upstream should see for this request."""
+def resolve_upstream_session_id(
+    request: InternalRequest, *, seed_prefix: str = _SEED_PREFIX
+) -> str:
+    """The stable session id an upstream should see for this request."""
     client_id = get_client_upstream_session_id()
     if client_id:
         return client_id
@@ -44,7 +46,7 @@ def resolve_upstream_session_id(request: InternalRequest) -> str:
     messages = request.conversation.messages
     text = first_user_text(messages) or first_text(messages)
     if text:
-        return session_id_from_seed(f"{_SEED_PREFIX}{text}")
+        return session_id_from_seed(f"{seed_prefix}{text}")
 
     return mint_session_id()
 

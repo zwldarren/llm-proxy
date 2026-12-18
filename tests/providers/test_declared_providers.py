@@ -39,6 +39,7 @@ from llm_proxy.providers.kimi_code import KimiCodeAdapter
 from llm_proxy.providers.minimax import MiniMaxAdapter
 from llm_proxy.providers.mistral import MistralAdapter
 from llm_proxy.providers.moonshot import MoonshotAdapter
+from llm_proxy.providers.open_design import OpenDesignAdapter
 from llm_proxy.providers.qwen_intl import QwenIntlAdapter
 from llm_proxy.providers.xai import XAIAdapter
 from llm_proxy.providers.zai import ZAIAdapter
@@ -176,6 +177,23 @@ ROWS: tuple[Declared, ...] = (
         relay_base_url="https://abc123.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
         relay_anthropic_url="https://abc123.ap-southeast-1.maas.aliyuncs.com/apps/anthropic/v1/messages",
         relay_responses_url="https://abc123.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/responses",
+    ),
+    Declared(
+        type="open-design",
+        adapter_cls=OpenDesignAdapter,
+        base_url="https://amr-link.open-design.ai/v1",
+        display_name_en="OpenDesign Router",
+        display_name_zh="OpenDesign Router",
+        lobe_icon_id=None,
+        lobe_icon_variant="color",
+        native_protocols=frozenset({"anthropic", "openresponses"}),
+        # Both native endpoints hang off the configured chat base.
+        anthropic_url="https://amr-link.open-design.ai/v1/messages",
+        responses_url="https://amr-link.open-design.ai/v1/responses",
+        anthropic_follows_base=True,
+        responses_follows_base=True,
+        relay_anthropic_url=f"{RELAY_BASE_URL}/messages",
+        relay_responses_url=f"{RELAY_BASE_URL}/responses",
     ),
     Declared(
         type="xai",

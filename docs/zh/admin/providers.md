@@ -74,6 +74,8 @@ description: 在控制台添加并测试 OpenAI、Anthropic、Gemini、DeepSeek�
 | `nanogpt` | Chat Completions | `https://nano-gpt.com/api/v1` |
 | `opencode-zen` | 按模型选择方言：Chat Completions / Anthropic / Responses / Google / System One（见下文） | `https://opencode.ai/inference` |
 | `opencode-go` | 同一网关，订阅线路（自有模型目录） | `https://opencode.ai/inference/go` |
+| `command-code` | 按模型选择方言：Chat Completions / Anthropic / Responses / System One（见下文） | `https://api.commandcode.ai/provider/v1` |
+| `open-design` | Chat Completions + 原生 Anthropic/Responses | `https://amr-link.open-design.ai/v1` |
 
 **原生协议**指客户端协议与上游一致时，代理把请求原样转发给该上游（Anthropic 客户端发往原生 Anthropic 提供商，Responses 客户端发往原生 Responses 提供商），保留翻译层本来会规整掉的字段。`vllm` 和 `sglang` 可通过提供商元数据 `native_passthrough: true` 按提供商开启。
 
@@ -120,6 +122,42 @@ OpenCode 网关背后包含多个使用不同协议的模型系列。协议是�
 - 会话亲和：`x-opencode-session` 标识同一段对话，便于 OpenCode 固定后端并复用提示缓存。代理按顺序取用客户端会话头（`x-opencode-session`、`x-claude-code-session-id`、Codex `session_id` / `thread-id`、`x-session-affinity`、`x-deepseek-harness-session-id`、`agent-session-id`、`x-amp-thread-id`）、请求体 `session_id` / `conversation_id` / `thread_id`、Anthropic `metadata.user_id` 或 `prompt_cache_key`，最后取首条真实用户消息的确定性指纹（自动剥离 Copilot 风格的 `<environment_info>` / `<context>` 块）。在**自定义请求头**中设置 `x-opencode-session` 可固定 ID 并关闭按对话亲和。
 - 自愈：当网关以模型相关的 400 或 404 拒绝请求时，代理会在本次请求内改用其余协议重试（优先 Chat Completions）。不会记住任何结果：目录是唯一的依据，纠正后的目录条目在下一次请求即生效。
 - 模型列表：`/v1/models` 只返回裸 ID，显示名、上下文窗口和定价从 models.dev 目录补充。把提供商元数据 `opencode_catalog_url` 设为镜像 URL 可固定目录，设为空值则关闭目录查询。
+
+### Command Code（`command-code`）
+
+接入 Command Code 的 Provider API 请使用 `command-code` 类型
+（`https://api.commandcode.ai/provider/v1`）。同一个根路径提供 Chat Completions
+（`/chat/completions`）、OpenAI Responses（`/responses`）、Anthropic Messages
+（`/messages`）、System One（`/systemone`）和模型列表（`/models`）。API 访问需要包含
+Provider API 权限的付费套餐：Go 套餐仅限 CLI，GOAT、Pro 和 Max 才包含 Provider API。
+
+`/models` 的每个条目都带有 `supported_endpoints` 字段，代理会缓存 6 小时，并把它作为
+该模型支持哪些协议的权威依据：Claude 模型只应答 `/messages`，GLM-5.3 Flash 同时应答
+Chat 与 Messages，大多数开源模型和 GPT 模型应答 Chat 与 Responses。代理按客户端协议
+在模型支持的协议中选择：Anthropic 客户端优先走 Messages，OpenResponses 客户端走
+Responses，OpenAI Chat 客户端走 Chat；客户端协议不在支持列表中时，请求会被翻译到该模型
+支持的最通用协议。当网关以与模型相关的 400 或 404 拒绝请求时，代理会在本次请求内改用
+其余受支持的协议重试（Chat、Messages、Responses），不记住任何结果。`typesafe/jev` 模型
+属于 System One：把这类模型发到 `/v1/systemone` 或 `/v1/decisions`，chat 请求会被拒绝
+并给出提示。
+
+Chat、Responses 与 Messages 请求都必须携带按对话固定的 `CommandCode-Session-Id` 请求头。
+代理按顺序解析该值：客户端会话头（`commandcode-session-id`、`x-claude-code-session-id`、
+Codex `session_id` / `thread-id`、`x-session-affinity`、`agent-session-id`、
+`x-session-id`）、请求元数据（`session_id`、`conversation_id`、`thread_id`、Anthropic
+`metadata.user_id`、`prompt_cache_key`）、首条用户消息的确定性指纹。在**自定义请求头**
+中设置固定值可关闭按对话亲和。各处鉴权均为 `Authorization: Bearer`；Anthropic 方言的
+请求会附带 `anthropic-version: 2023-06-01`，除非被自定义请求头覆盖。
+
+### OpenDesign Router（`open-design`）
+
+接入 OpenDesign Cloud API 请使用 `open-design` 类型
+（`https://amr-link.open-design.ai/v1`，Bearer 鉴权）。它提供 Chat Completions
+（`/chat/completions`）、OpenAI Responses（`/responses`）和 Anthropic Messages
+（`/messages`）；Claude Code 使用的基础地址 `https://amr-link.open-design.ai` 会在
+Anthropic SDK 后接 `/v1/messages` 时到达同一个 Messages 路由。Anthropic 与
+OpenResponses 客户端原样转发，其余协议走 Chat Completions。该 API 没有 System One 或
+Google 路由。`/models` 列出当前工作空间密钥可用的模型，上游的提示缓存会透传。
 
 ### OpenRouter 专属说明
 
@@ -217,7 +255,7 @@ MiniMax 提供 Chat Completions（`https://api.minimax.io/v1/chat/completions`�
 | `nanogpt` | Responses `web_search`；Chat 请求体 `web_search: {"enabled": true, ...}` | Responses（原样）、Chat 请求体字段 |
 | `moonshot` | Responses `{"type": "web_search"}`；Chat `$web_search`（`type: "builtin_function"`，已废弃，2026-10-20 停用） | Chat（`$web_search`，旧式）；Messages 只接受客户端工具 |
 | `mistral` | Chat Completions 上没有 | 仅代理侧 |
-| `vllm`、`sglang`、`ollama`、`chutes`、`cohere`、`opencode-zen`、`opencode-go` | 没有 | 仅代理侧 |
+| `vllm`、`sglang`、`ollama`、`chutes`、`cohere`、`opencode-zen`、`opencode-go`、`command-code`、`open-design` | 没有 | 仅代理侧 |
 
 代理会把 Anthropic 的 `web_search_20250305` 系列、OpenAI 的 `web_search` / `web_search_preview`、带日期的变体（`web_search_2025_08_26`）以及 Chat Completions 的 `web_search_options` 统一转换为所选提供商的格式。显式声明的 `web_search` 函数工具始终优先于 `web_search_options`。
 

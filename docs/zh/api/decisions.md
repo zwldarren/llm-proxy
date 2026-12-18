@@ -106,8 +106,8 @@ curl http://localhost:8080/v1/decisions \
 也算在内。
 
 `model`（必填）选择决策模型。把这个模型指向支持评估的提供商：Decisions 端点本身用
-`openai`；代理桥接到 System One 的 `typesafe`、`openrouter`、`ollama` 以及
-`opencode-*` 网关线路则用各自的类型。
+`openai`；代理桥接到 System One 的 `typesafe`、`openrouter`、`ollama`、`command-code`
+以及 `opencode-*` 网关线路则用各自的类型。
 
 `questions`（必填）是 1–400 个问题的有序列表，答案按同样顺序返回。每个问题都有 `type`
 和 `instructions`，还可以带 `name`（给出时必须是字符串，显式 `null` 会被拒绝），答案会
@@ -195,6 +195,7 @@ System One 和 Decisions 回答的是同样三种基本问题。代理让两个�
 | `openrouter` | `POST /v1/systemone` | 桥接。图像以 `state` 里的 `image_url` 片段传输。OpenRouter 在第二条仍处于 alpha 的路由（`/api/alpha/decisions`）上提供同一信封；这里仍走稳定路由。 |
 | `ollama` | `POST /v1/systemone` | 桥接。内联图像变成本地 `images` 字段（裸 base64，与 Ollama 的文档一致）。 |
 | `opencode-zen`、`opencode-go` | `POST /v1/systemone` | 桥接。这两条线路不支持图像，桥接请求里的图像会被丢弃。 |
+| `command-code` | `POST /v1/systemone` | 桥接。该端点不支持图像，桥接请求里的图像会被丢弃。 |
 | `gemini` | `POST /decisions` | 桥接到 Gemini 的 Decisions 路由：该路由用自己 `input`／内容块的写法，承载与 System One 相同的问题词汇。内联图像变成带类型的内容块（`{"type": "image", "data": …、"mime_type": …}`）；问题自带的图像会并入共用证据，因为 Gemini 的问题指令只接受文本。`predicate` 以 `noul` 送达，评分档位的描述会并入其标签，也就是 Gemini 回显的图例。 |
 
 **托管**的图像 URL 会在桥接请求离开代理之前被下载并内联，因为 System One 上游不会去抓取
@@ -228,8 +229,8 @@ endpoint_base_urls:
 - 图像按目标上游的格式传递：`typesafe` 用 `assets`（只支持 PNG 和 JPEG，且请求会带上
   TypeSafe 的危险区请求头），`openrouter` 用 `state` 片段，`ollama` 用共用的 `images`
   数组，`gemini` 用带类型的内容块（问题指令只接受文本，问题自带的图像会并入共用证据）。
-  `opencode-*` 线路只收到文本。`safety_identifier` 和缓存相关字段在 System One 中没有
-  对应物，会被丢弃。
+  `opencode-*` 线路和 `command-code` 只收到文本。`safety_identifier` 和缓存相关字段在
+  System One 中没有对应物，会被丢弃。
 
 **System One → Decisions**
 

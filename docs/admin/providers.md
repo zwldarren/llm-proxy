@@ -112,6 +112,8 @@ search uses its own separate credentials and is not part of the provider key rin
 | `nanogpt` | Chat Completions | `https://nano-gpt.com/api/v1` |
 | `opencode-zen` | Per-model dialect: Chat Completions / Anthropic / Responses / Google / System One (see below) | `https://opencode.ai/inference` |
 | `opencode-go` | Same gateway, subscription lane (own model catalog) | `https://opencode.ai/inference/go` |
+| `command-code` | Per-model dialect: Chat Completions / Anthropic / Responses / System One (see below) | `https://api.commandcode.ai/provider/v1` |
+| `open-design` | Chat Completions + native Anthropic/Responses | `https://amr-link.open-design.ai/v1` |
 
 **Native protocol** means the proxy forwards a request verbatim to that upstream
 when the client speaks the same protocol (Anthropic clients hitting a native-Anthropic
@@ -226,6 +228,47 @@ the catalog has no entry for a model.
   pricing come from the models.dev catalog. Set provider metadata
   `opencode_catalog_url` to a mirror URL to pin the catalog, or to an empty value to
   disable it.
+
+### Command Code (`command-code`)
+
+Use `command-code` for Command Code's Provider API
+(`https://api.commandcode.ai/provider/v1`). One root serves Chat Completions
+(`/chat/completions`), OpenAI Responses (`/responses`), Anthropic Messages
+(`/messages`), System One (`/systemone`) and `/models`. API access is a paid-plan
+feature: the Go plan is CLI-only, while GOAT, Pro and Max include the Provider API.
+
+Each `/models` entry carries `supported_endpoints`, which the proxy caches for 6
+hours and uses as the per-model wire authority: Claude models answer `/messages`
+only, GLM-5.3 Flash answers Chat and Messages, and most open and GPT models
+answer Chat and Responses. The client protocol picks among the supported wires
+(an Anthropic client rides Messages when the model speaks it, an OpenResponses
+client Responses, an OpenAI Chat client Chat); when the client's protocol is not
+served, the request is translated onto the most universal supported wire. A
+model-related 400 or 404 rejection retries the remaining supported dialects for
+that request only, without remembering anything. `typesafe/jev` models live on
+System One: send them to `/v1/systemone` or `/v1/decisions`, and chat requests
+for them are rejected with a pointer.
+
+Chat, Responses and Messages require a conversation-scoped
+`CommandCode-Session-Id` header. The proxy resolves it from the client's session
+header (`commandcode-session-id`, `x-claude-code-session-id`, Codex `session_id` /
+`thread-id`, `x-session-affinity`, `agent-session-id`, `x-session-id`), then
+request metadata (`session_id`, `conversation_id`, `thread_id`, Anthropic
+`metadata.user_id`, `prompt_cache_key`), then a deterministic fingerprint of the
+first user message. Pin a fixed ID through **Custom headers** to disable
+per-conversation affinity. Auth is `Authorization: Bearer` everywhere;
+Anthropic-dialect requests add `anthropic-version: 2023-06-01` unless overridden.
+
+### OpenDesign Router (`open-design`)
+
+Use `open-design` for the OpenDesign Cloud API
+(`https://amr-link.open-design.ai/v1`, Bearer auth). It serves Chat Completions at
+`/chat/completions`, OpenAI Responses at `/responses` and Anthropic Messages at
+`/messages`; the Claude Code base URL `https://amr-link.open-design.ai` reaches the
+same Messages route through the Anthropic SDK's `/v1/messages` suffix. Anthropic
+and OpenResponses clients are forwarded verbatim; other protocols use Chat
+Completions. The API has no System One or Google route. `/models` lists the models
+available to the workspace key, and prompt caching passes through upstream.
 
 ### OpenRouter specifics
 
@@ -452,7 +495,7 @@ Responses.
 | `nanogpt` | Responses `web_search`; Chat body `web_search: {"enabled": true, ...}` | Responses (verbatim), Chat body field |
 | `moonshot` | Responses `{"type": "web_search"}`; Chat `$web_search` (`type: "builtin_function"`, deprecated — retires 2026-10-20) | Chat (`$web_search`, legacy); Messages accepts only client tools |
 | `mistral` | none on Chat Completions | proxy-side only |
-| `vllm`, `sglang`, `ollama`, `chutes`, `cohere`, `opencode-zen`, `opencode-go` | none | proxy-side only |
+| `vllm`, `sglang`, `ollama`, `chutes`, `cohere`, `opencode-zen`, `opencode-go`, `command-code`, `open-design` | none | proxy-side only |
 
 The proxy normalizes Anthropic's `web_search_20250305` family, OpenAI's `web_search`
 / `web_search_preview`, dated variants (`web_search_2025_08_26`), and Chat

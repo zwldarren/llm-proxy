@@ -1003,4 +1003,6 @@ class TestDeclarationPartition:
             "sglang",
             "opencode-zen",
             "opencode-go",
+            "command-code",
+            "open-design",
         }

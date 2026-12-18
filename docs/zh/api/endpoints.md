@@ -65,7 +65,7 @@ description: "LLM Proxy 所有 /v1/*、/servers/* 与 /api/* 端点索引，以�
 | 图像（生成 + 编辑） | `openai`、`openai-compatible` 系列、`gemini`、`qwen` |
 | 音频（语音、STT） | `openai`、`openai-compatible` 系列**但 `qwen`/`qwen-intl` 除外**（DashScope 只在原生端点上提供语音——见下文）、`gemini`（仅语音合成；音频输入走聊天内容块）、`ollama`（仅语音，v0.40.8+——WAV/PCM）、`openrouter`（STT）、`cohere`（仅 STT——v2 没有语音合成） |
 | 音频（翻译） | `openai`、`openai-compatible` 系列**但 `qwen`/`qwen-intl` 除外**。`gemini`、`openrouter`、`cohere` 以及 `qwen`/`qwen-intl` 没有对应的上游端点，会以 `400` 拒绝请求 |
-| System One（评估） | `typesafe`（直接对接 Jev）、`openrouter`（转售的 TypeSafe Jev，以及它的其他决策模型）、`ollama`（本地和云端模型，v0.35+）、`gemini`（Gemini Decision 1，走它自己的 `/decisions` 路由，问题词汇与 System One 相同）、`opencode-zen`/`opencode-go` 网关线路（按模型区分方言）。对 `ollama` 的 Chat 和 embeddings 仍走原生 `/api/*` 接口 |
+| System One（评估） | `typesafe`（直接对接 Jev）、`openrouter`（转售的 TypeSafe Jev，以及它的其他决策模型）、`ollama`（本地和云端模型，v0.35+）、`gemini`（Gemini Decision 1，走它自己的 `/decisions` 路由，问题词汇与 System One 相同）、`opencode-zen`/`opencode-go` 网关线路（按模型区分方言）、`command-code`（在 `/systemone` 上提供 `typesafe/jev`）。对 `ollama` 的 Chat 和 embeddings 仍走原生 `/api/*` 接口 |
 | Decisions（评估） | `openai`（原生 `/v1/decisions`），以及上面所有 System One 提供商——代理会把它们桥接到 System One 路由。图像按上游文档说明的渠道传递（`assets`、`state` 部分、`images` 或 Gemini 的内容块）；托管的图片 URL 会先下载并内联 |
 
 专用的 `anthropic` 提供商类型只提供 chat。`typesafe` 提供商类型只提供 System One

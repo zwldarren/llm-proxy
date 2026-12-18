@@ -25,17 +25,18 @@ from llm_proxy.core.conversation_key import (
 )
 
 #: Session headers, highest priority first. A client-sent
-#: ``x-opencode-session`` is authoritative. The rest are the native headers the
-#: OpenCode edge recognizes plus the spellings coding agents actually use
-#: (Codex's ``session_id`` / ``thread-id``, Claude Code, Pi, Goose, Amp). Generic
-#: spellings sit below the client-specific thread ids because they are not
-#: always conversation-scoped (ZCode's is process-wide).
+#: ``x-opencode-session`` or ``commandcode-session-id`` is authoritative. The rest
+#: are the native headers the OpenCode edge recognizes plus the spellings coding
+#: agents actually use (Codex's ``session_id`` / ``thread-id``, Claude Code, Pi,
+#: Goose, Amp). Generic spellings sit below the client-specific thread ids because
+#: they are not always conversation-scoped (ZCode's is process-wide).
 #: Deliberately excluded: ``x-client-request-id`` (some clients mint it per
 #: request), ``acp-connection-id`` (one id per editor connection), and
 #: ``x-omp-session-id`` (no client sends it; OMP carries its session only in
 #: the body's ``prompt_cache_key``).
 SESSION_HEADER_PRIORITY: tuple[str, ...] = (
     "x-opencode-session",
+    "commandcode-session-id",
     "x-claude-code-session-id",
     "session-id",
     "session_id",
@@ -222,7 +223,7 @@ def get_client_upstream_session_headers(
     captured = _upstream_session_headers.get() or {}
     selected: dict[str, str] = {}
     for name in SESSION_HEADER_PRIORITY:
-        if name == "x-opencode-session":
+        if name in ("x-opencode-session", "commandcode-session-id"):
             continue
         if normalize_session_id(captured.get(name)) == session_id:
             selected[name] = header_value

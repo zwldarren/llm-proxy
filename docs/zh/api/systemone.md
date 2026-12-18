@@ -96,7 +96,7 @@ print(response.answers["is_urgent"].noul)
 数组，比如一段对话记录或应用状态。
 
 `model`（必填）选择 System One 模型，例如 `jev-latest`。在控制台里把该模型指向类型支持
-System One 的提供商（`typesafe`、`openrouter`、`ollama` 或 `opencode-*` 网关线路）。
+System One 的提供商（`typesafe`、`openrouter`、`ollama`、`command-code` 或 `opencode-*` 网关线路）。
 
 `questions`（必填）把你自选的问题 id 映射到一个带类型的问题。id 不会发给模型；答案仍以
 同一个 id 返回。
@@ -163,6 +163,7 @@ Ollama 还有两条代理不做校验的限制，因为只有它知道当前加�
 | `openrouter` | `https://openrouter.ai/api/v1` | 经 OpenRouter 转售的 TypeSafe Jev。OpenRouter 会把裸 `jev-*` 模型 id 映射到 `typesafe/` 命名空间。默认走 `/api/v1/systemone`；OpenRouter 也在仍处于 alpha 的 `/api/alpha/decisions` 上提供同一信封，可以把 [`/v1/decisions`](/zh/api/decisions) 指过去。它的其他决策模型（Clef、Mercury Decide、D1 等）使用同一信封。 |
 | `ollama` | `http://localhost:11434` | Ollama v0.35 或更新版本上的 System One 模型（`nimble`、`clef`、`tev`），本地或 Ollama 云端（云端模型需要 v0.40.5 或更新版本）。chat 和嵌入走原生 `/api/*` 接口；`/v1/systemone` 挂在 Ollama 的 OpenAI 兼容前缀下。 |
 | `opencode-zen`、`opencode-go` | 该线路的 base URL | 为 System One 模型提供该信封。这两条线路不支持图像，桥接过来的 Decisions 请求里的图像会被丢弃。 |
+| `command-code` | `https://api.commandcode.ai/provider/v1` | Provider API 为 `typesafe/jev` 模型提供的 `/systemone` 端点。chat 请求会被拒绝。不支持图像，桥接过来的 Decisions 请求里的图像会被丢弃。 |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta` | Gemini Decision 1（`gemini-decision-1`）。使用 Google 的 `POST /decisions` 路由，接受与本信封相同的问题结构：按 id 索引的 `questions` 映射、`noul`／`choice`／`score`，以及相同的 `criteria` 形状。代理把 `state` 作为 `input` 发送：字符串原样透传，结构化 `state` 转成 JSON 文本，图像以带类型的内容块传递（内联 base64 加 `mime_type`）。上游只接受文本形式的问题指令，结构化 `instructions` 会转成 JSON 文本，问题自带的图像会并入共用证据。`box` 会以 `400` 拒绝。代理自身的 26 档评分上限仍然生效，尽管 Gemini 支持到 255 档。 |
 | `openai` | `https://api.openai.com/v1` | 桥接：把 `state` 和带类型的 `questions` 翻译成 `POST /v1/decisions` 请求，再把答案翻译回来。`noul` 的 `criteria` 映射会并入问题文本，`box` 问题以 `400` 拒绝，只属于上游的字段会被丢弃。 |
 
