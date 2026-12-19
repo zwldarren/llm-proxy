@@ -32,10 +32,17 @@ _SEED_PREFIX = "opencode-session:"
 
 
 def resolve_upstream_session_id(
-    request: InternalRequest, *, seed_prefix: str = _SEED_PREFIX
+    request: InternalRequest,
+    *,
+    seed_prefix: str = _SEED_PREFIX,
+    preferred_header: str | None = None,
 ) -> str:
-    """The stable session id an upstream should see for this request."""
-    client_id = get_client_upstream_session_id()
+    """The stable session id an upstream should see for this request.
+
+    ``preferred_header`` puts the provider's own session header ahead of the
+    shared client-header order.
+    """
+    client_id = get_client_upstream_session_id(preferred_header=preferred_header)
     if client_id:
         return client_id
 

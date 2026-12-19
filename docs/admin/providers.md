@@ -256,7 +256,10 @@ header (`commandcode-session-id`, `x-claude-code-session-id`, Codex `session_id`
 request metadata (`session_id`, `conversation_id`, `thread_id`, Anthropic
 `metadata.user_id`, `prompt_cache_key`), then a deterministic fingerprint of the
 first user message. Pin a fixed ID through **Custom headers** to disable
-per-conversation affinity. Auth is `Authorization: Bearer` everywhere;
+per-conversation affinity. An empty value, one longer than 256 characters,
+a non-ASCII value, or the literal `null` / `undefined` is ignored and replaced by
+a derived ID, so the upstream never rejects the request with `session_id_required`.
+Auth is `Authorization: Bearer` everywhere;
 Anthropic-dialect requests add `anthropic-version: 2023-06-01` unless overridden.
 
 ### OpenDesign Router (`open-design`)

@@ -24,9 +24,52 @@ _SESSION_MARKER = "_session_"
 
 _BOILERPLATE_TAGS = ("environment_info", "context")
 
+#: Session/conversation id spellings shared by request metadata, nested
+#: conversation objects, and Codex's turn-metadata JSON; SDKs use both casings.
+SESSION_ID_ALIASES = (
+    "session_id",
+    "sessionId",
+    "conversation_id",
+    "conversationId",
+)
+THREAD_ID_ALIASES = ("thread_id", "threadId")
+
 # Request-metadata keys that carry a conversation id directly. An explicit id is
 # more trustworthy than a derived cache key, so these are read first.
-_METADATA_SESSION_KEYS = ("session_id", "conversation_id", "conversation", "thread_id")
+_METADATA_SESSION_KEYS = (
+    *SESSION_ID_ALIASES,
+    "conversation",
+    *THREAD_ID_ALIASES,
+)
+
+#: Keys tried on a nested ``conversation`` object; ``id`` is the object's own.
+_NESTED_SESSION_KEYS = ("id", *SESSION_ID_ALIASES)
+
+#: Longest accepted session id. Real ids are far shorter; the cap keeps a
+#: hostile client from forcing an unbounded header upstream.
+MAX_SESSION_ID_LENGTH = 256
+
+#: Literal values SDKs sometimes send for an unset variable; Command Code
+#: rejects both, so resolution treats them as absent.
+_UNUSABLE_SESSION_IDS = frozenset({"null", "undefined"})
+
+
+def normalize_session_id(value: Any) -> str | None:
+    """Return a trimmed, header-safe session id, or None when unusable."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value or len(value) > MAX_SESSION_ID_LENGTH:
+        return None
+    if value.lower() in _UNUSABLE_SESSION_IDS:
+        return None
+    if "," in value:
+        # A comma merges with the next value when reflected as a header.
+        return None
+    if any(not 0x21 <= ord(char) <= 0x7E for char in value):
+        # Control or non-ASCII characters could inject a second header upstream.
+        return None
+    return value
 
 
 def session_id_from_client_metadata(metadata: Any) -> str | None:
@@ -45,12 +88,10 @@ def session_id_from_client_metadata(metadata: Any) -> str | None:
         marker_at = user_id.find(_SESSION_MARKER)
         if marker_at != -1:
             session = user_id[marker_at + len(_SESSION_MARKER) :]
-            if session.strip():
-                return session
-    session_id = metadata.get("session_id")
-    if isinstance(session_id, str) and session_id.strip():
-        return session_id
-    return None
+            candidate = normalize_session_id(session)
+            if candidate:
+                return candidate
+    return normalize_session_id(metadata.get("session_id"))
 
 
 def prompt_cache_key_from_request(request: Any) -> str | None:
@@ -71,19 +112,28 @@ def prompt_cache_key_from_request(request: Any) -> str | None:
 
 
 def _first_metadata_session(metadata: Any) -> str | None:
-    """First explicit session id in a metadata mapping.
+    """First valid explicit session id in a metadata mapping.
 
     The Responses API's ``conversation`` field may carry the id in an object
-    instead of a string.
+    instead of a string. Invalid values fall through to the next key rather
+    than collapsing every caller onto one bucket.
     """
     if not isinstance(metadata, dict):
         return None
     for key in _METADATA_SESSION_KEYS:
         value = metadata.get(key)
         if isinstance(value, dict):
-            value = value.get("id") or value.get("conversation_id") or value.get("session_id")
-        if isinstance(value, str) and value.strip():
-            return value.strip()
+            nested = value
+            for nested_key in _NESTED_SESSION_KEYS:
+                candidate = nested.get(nested_key)
+                if candidate is not None:
+                    value = candidate
+                    break
+            else:
+                value = None
+        candidate = normalize_session_id(value)
+        if candidate:
+            return candidate
     return None
 
 
@@ -106,8 +156,22 @@ def session_id_from_request_metadata(request: Any) -> str | None:
     candidate = _first_metadata_session(extra)
     if candidate:
         return candidate
+    if isinstance(extra, dict):
+        # Responses requests keep unmodeled top-level fields (including a body-level
+        # session id) under this carrier until a provider builder unpacks them.
+        raw_fields = extra.get("responses_raw_fields")
+        candidate = _first_metadata_session(raw_fields)
+        if candidate:
+            return candidate
+        # Anthropic-protocol and Responses clients sometimes send the cache key as
+        # an unmodeled top-level field instead of params.openai.
+        for container in (extra, raw_fields):
+            if isinstance(container, dict):
+                candidate = normalize_session_id(container.get("prompt_cache_key"))
+                if candidate:
+                    return candidate
 
-    return prompt_cache_key_from_request(request)
+    return normalize_session_id(prompt_cache_key_from_request(request))
 
 
 def _content_text(content: Any) -> str:
@@ -238,16 +302,21 @@ def sticky_conversation_key(
         session_id_from_request_metadata(request),
         proxy_session_id,
     ):
-        if isinstance(candidate, str) and candidate.strip():
-            return candidate.strip()
+        normalized = normalize_session_id(candidate)
+        if normalized:
+            return normalized
     return conversation_key(None, messages)
 
 
 __all__ = [
+    "MAX_SESSION_ID_LENGTH",
+    "SESSION_ID_ALIASES",
+    "THREAD_ID_ALIASES",
     "conversation_key",
     "first_text",
     "first_user_text",
     "message_text",
+    "normalize_session_id",
     "prompt_cache_key_from_request",
     "session_id_from_client_metadata",
     "session_id_from_request_metadata",

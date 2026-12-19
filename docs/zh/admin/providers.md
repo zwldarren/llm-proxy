@@ -146,8 +146,10 @@ Chat、Responses 与 Messages 请求都必须携带按对话固定的 `CommandCo
 Codex `session_id` / `thread-id`、`x-session-affinity`、`agent-session-id`、
 `x-session-id`）、请求元数据（`session_id`、`conversation_id`、`thread_id`、Anthropic
 `metadata.user_id`、`prompt_cache_key`）、首条用户消息的确定性指纹。在**自定义请求头**
-中设置固定值可关闭按对话亲和。各处鉴权均为 `Authorization: Bearer`；Anthropic 方言的
-请求会附带 `anthropic-version: 2023-06-01`，除非被自定义请求头覆盖。
+中设置固定值可关闭按对话亲和。空值、超过 256 个字符、非 ASCII 值以及字面量 `null` /
+`undefined` 会被忽略并替换为推导出的 ID，避免上游以 `session_id_required` 拒绝请求。
+各处鉴权均为 `Authorization: Bearer`；Anthropic 方言的请求会附带
+`anthropic-version: 2023-06-01`，除非被自定义请求头覆盖。
 
 ### OpenDesign Router（`open-design`）
 

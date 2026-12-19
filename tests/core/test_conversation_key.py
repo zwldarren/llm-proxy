@@ -207,6 +207,54 @@ def test_prompt_cache_key_is_the_last_body_signal():
     assert session_id_from_request_metadata(request) == "cache-key"
 
 
+def test_responses_raw_body_session_id_is_read_from_extra():
+    request = _request(
+        openai=SimpleNamespace(prompt_cache_key="cache-key", metadata={}),
+        extra={"responses_raw_fields": {"session_id": "responses-body-session"}},
+    )
+
+    assert session_id_from_request_metadata(request) == "responses-body-session"
+
+
+def test_camel_case_body_session_ids_are_recognized():
+    request = _request(extra={"sessionId": "camel-session"})
+    assert session_id_from_request_metadata(request) == "camel-session"
+
+    request = _request(extra={"responses_raw_fields": {"conversationId": "camel-conversation"}})
+    assert session_id_from_request_metadata(request) == "camel-conversation"
+
+
+def test_invalid_metadata_session_falls_through_to_the_next_key():
+    request = _request(
+        openai=SimpleNamespace(
+            prompt_cache_key=None,
+            metadata={"session_id": "null", "conversation_id": "real-session"},
+        )
+    )
+
+    assert session_id_from_request_metadata(request) == "real-session"
+
+
+def test_conversation_object_without_id_uses_its_session_alias():
+    request = _request(extra={"conversation": {"sessionId": "nested-session"}})
+
+    assert session_id_from_request_metadata(request) == "nested-session"
+
+
+def test_conversation_object_without_any_session_key_is_ignored():
+    request = _request(
+        extra={"conversation": {"name": "not-an-id"}, "thread_id": "fallback-thread"}
+    )
+
+    assert session_id_from_request_metadata(request) == "fallback-thread"
+
+
+def test_unmodeled_body_prompt_cache_key_is_read_from_extra():
+    request = _request(extra={"prompt_cache_key": "body-cache-key"})
+
+    assert session_id_from_request_metadata(request) == "body-cache-key"
+
+
 def test_session_from_metadata_user_id_session_marker():
     """Claude Code's ``user_..._session_<id>`` user_id yields the suffix (mirrors
     cc-switch's ``parse_session_from_user_id``)."""
@@ -300,3 +348,25 @@ def test_blank_header_falls_through_instead_of_pinning_nothing():
     request = _request(openai=SimpleNamespace(prompt_cache_key="cache-key", metadata={}))
 
     assert sticky_conversation_key(request, [], header_session_id="  ") == "cache-key"
+
+
+def test_invalid_candidates_are_skipped_for_the_sticky_key():
+    request = _request(
+        openai=SimpleNamespace(prompt_cache_key=None, metadata={"session_id": "undefined"})
+    )
+
+    assert (
+        sticky_conversation_key(
+            request, [], header_session_id="null", proxy_session_id="proxy-sess"
+        )
+        == "proxy-sess"
+    )
+
+
+def test_invalid_candidates_fall_back_to_the_content_hash():
+    request = _request(
+        openai=SimpleNamespace(prompt_cache_key=None, metadata={"session_id": "x" * 257})
+    )
+    messages = _chat([{"role": "user", "content": "Hello"}])
+
+    assert sticky_conversation_key(request, messages) == conversation_key(None, messages)

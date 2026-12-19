@@ -211,6 +211,9 @@ class OpenCodeGatewayAdapter(
     #: OpenCode CLI stamp the Zen free tier requires.
     IDENTIFY_AS_LLM_PROXY = False
 
+    #: Header this edge checks first for conversation affinity.
+    SESSION_HEADER = "x-opencode-session"
+
     #: The stable upstream session id for the request in flight, resolved once by
     #: ``_bind_upstream_session``. Not the request-fact ``session_id`` (the client's
     #: log-correlation id, ADR-0022); cross-turn stability comes from the resolver.
@@ -412,7 +415,9 @@ class OpenCodeGatewayAdapter(
         comes from the resolver rather than this field.
         """
         if self._upstream_session_id is None:
-            self._upstream_session_id = resolve_upstream_session_id(request)
+            self._upstream_session_id = resolve_upstream_session_id(
+                request, preferred_header=self.SESSION_HEADER
+            )
 
     def _build_headers(
         self,
@@ -454,7 +459,7 @@ class OpenCodeGatewayAdapter(
         custom_keys = {key.lower() for key in (self._custom_headers or {})}
         existing = {key.lower() for key in headers}
 
-        if "x-opencode-session" not in custom_keys:
+        if self.SESSION_HEADER.lower() not in custom_keys:
             # Forward only the native headers that carry the id we resolved; an
             # operator-pinned session must not be contradicted by another spelling.
             for key, value in get_client_upstream_session_headers(
@@ -467,7 +472,10 @@ class OpenCodeGatewayAdapter(
         if self._upstream_session_id is None:
             # No chat entry point bound one (e.g. the model-list or System One
             # call): mint one value and keep it for the request's retries.
-            self._upstream_session_id = get_client_upstream_session_id() or mint_session_id()
+            self._upstream_session_id = (
+                get_client_upstream_session_id(preferred_header=self.SESSION_HEADER)
+                or mint_session_id()
+            )
         identity = identity_headers(
             session_id=self._upstream_session_id,
             user_agent=llm_proxy_user_agent() if self.IDENTIFY_AS_LLM_PROXY else None,

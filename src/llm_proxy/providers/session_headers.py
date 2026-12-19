@@ -1,15 +1,9 @@
 """Client upstream-session capture shared by the protocol layers.
 
-OpenCode Go rejects requests without a stable per-conversation
-``x-opencode-session`` (HTTP 400 ``MissingSessionID``) and uses the value to pin
-a conversation to one backend so its prompt cache stays warm. The priority order
-is :data:`SESSION_HEADER_PRIORITY`; capture is per-task through a contextvar, so
-concurrent requests cannot see each other's headers.
-
-This is the **upstream** session id, a provider-scoped affinity key, not the
-request-fact ``session_id`` (ADR-0022), which carries the client's log-correlation
-id. Body-based fallbacks live in :mod:`llm_proxy.core.conversation_key` and
-:mod:`llm_proxy.providers.opencode.session`.
+Captures session-relevant headers per task in a contextvar and resolves a
+provider-scoped upstream-affinity id, not the request-fact ``session_id``
+(ADR-0022). Body-based fallbacks live in :mod:`llm_proxy.core.conversation_key`
+and :mod:`llm_proxy.providers.opencode.session`.
 """
 
 import contextvars
@@ -19,24 +13,29 @@ from collections.abc import Mapping
 from typing import Any
 
 from llm_proxy.core.conversation_key import (
+    MAX_SESSION_ID_LENGTH,
+    SESSION_ID_ALIASES,
+    THREAD_ID_ALIASES,
     conversation_key,
+    normalize_session_id,
     prompt_cache_key_from_request,
     session_id_from_request_metadata,
 )
 
-#: Session headers, highest priority first. A client-sent
-#: ``x-opencode-session`` or ``commandcode-session-id`` is authoritative. The rest
-#: are the native headers the OpenCode edge recognizes plus the spellings coding
-#: agents actually use (Codex's ``session_id`` / ``thread-id``, Claude Code, Pi,
-#: Goose, Amp). Generic spellings sit below the client-specific thread ids because
-#: they are not always conversation-scoped (ZCode's is process-wide).
+#: Session headers, highest priority first. Command Code checks its own
+#: ``commandcode-session-id`` first, so it leads; a client-sent
+#: ``x-opencode-session`` is authoritative for OpenCode. The rest are the native
+#: headers the edges recognize plus the spellings coding agents actually use
+#: (Codex's ``session_id`` / ``thread-id``, Claude Code, Pi, Goose, Amp). Generic
+#: spellings sit below the client-specific thread ids because they are not always
+#: conversation-scoped (ZCode's is process-wide).
 #: Deliberately excluded: ``x-client-request-id`` (some clients mint it per
 #: request), ``acp-connection-id`` (one id per editor connection), and
 #: ``x-omp-session-id`` (no client sends it; OMP carries its session only in
 #: the body's ``prompt_cache_key``).
 SESSION_HEADER_PRIORITY: tuple[str, ...] = (
-    "x-opencode-session",
     "commandcode-session-id",
+    "x-opencode-session",
     "x-claude-code-session-id",
     "session-id",
     "session_id",
@@ -57,9 +56,8 @@ SESSION_HEADER_PRIORITY: tuple[str, ...] = (
 #: legacy ``session_id`` spelling.
 TURN_METADATA_HEADER = "x-codex-turn-metadata"
 
-#: Longest accepted session id. Real ids are far shorter; the cap keeps a
-#: hostile client from forcing an unbounded header upstream.
-MAX_SESSION_ID_LENGTH = 256
+#: Codex's explicit session header spellings.
+_CODEX_SESSION_HEADERS = ("session-id", "session_id", "thread-id", "thread_id")
 
 #: Longest Codex turn-metadata envelope worth forwarding. The canonical
 #: ``x-opencode-session`` already carries the id, so an oversized envelope is
@@ -69,40 +67,13 @@ MAX_TURN_METADATA_LENGTH = 8192
 _KNOWN_HEADERS = frozenset(SESSION_HEADER_PRIORITY) | {TURN_METADATA_HEADER}
 
 #: Keys inside Codex's turn-metadata JSON that carry the conversation id.
-_TURN_METADATA_KEYS = (
-    "session_id",
-    "sessionId",
-    "conversation_id",
-    "conversationId",
-    "thread_id",
-    "threadId",
-)
+_TURN_METADATA_KEYS = (*SESSION_ID_ALIASES, *THREAD_ID_ALIASES)
 
 # None default (ruff B039: no mutable ContextVar defaults); accessors treat
 # None as "no headers captured".
 _upstream_session_headers: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
     "client_upstream_session_headers", default=None
 )
-
-
-def normalize_session_id(value: Any) -> str | None:
-    """Return a header-safe session id, or None when the value is unusable.
-
-    Values are trimmed, capped at :data:`MAX_SESSION_ID_LENGTH`, and must be
-    printable non-space ASCII. Rejecting control characters keeps a
-    client-supplied value from injecting a second header; rejecting commas
-    avoids treating merged header values as one opaque id.
-    """
-    if not isinstance(value, str):
-        return None
-    value = value.strip()
-    if not value or len(value) > MAX_SESSION_ID_LENGTH:
-        return None
-    if "," in value:
-        return None
-    if any(not 0x21 <= ord(char) <= 0x7E for char in value):
-        return None
-    return value
 
 
 def _is_header_value_safe(value: str) -> bool:
@@ -137,21 +108,41 @@ def capture_session_headers(headers: Mapping[str, str]) -> None:
     _upstream_session_headers.set(selected)
 
 
-def get_client_upstream_session_id() -> str | None:
+def _ordered_session_sources(preferred_header: str | None = None) -> tuple[str, ...]:
+    """Session header names in resolution order, with Codex metadata in place.
+
+    A provider's own header moves to the front so each edge stays authoritative
+    for its own spelling. The turn-metadata JSON ranks after Codex's explicit
+    spellings but before generic/agent headers.
+    """
+    order = list(SESSION_HEADER_PRIORITY)
+    preferred = preferred_header.lower() if preferred_header else None
+    if preferred in order:
+        order.remove(preferred)
+        order.insert(0, preferred)
+    codex_positions = [order.index(name) for name in _CODEX_SESSION_HEADERS if name in order]
+    if codex_positions:
+        order.insert(max(codex_positions) + 1, TURN_METADATA_HEADER)
+    return tuple(order)
+
+
+def get_client_upstream_session_id(*, preferred_header: str | None = None) -> str | None:
     """The client's own conversation id, in priority order (None if absent).
 
+    ``preferred_header`` puts a provider's own header ahead of the shared order.
     A present-but-invalid higher-priority value falls through to the next
     source: it can never reach the wire, and a valid lower source beats a fresh
     random id.
     """
     captured = _upstream_session_headers.get() or {}
-    for name in SESSION_HEADER_PRIORITY:
-        candidate = normalize_session_id(captured.get(name))
+    for name in _ordered_session_sources(preferred_header):
+        if name == TURN_METADATA_HEADER:
+            raw = captured.get(TURN_METADATA_HEADER)
+            candidate = _session_id_from_turn_metadata(raw) if isinstance(raw, str) else None
+        else:
+            candidate = normalize_session_id(captured.get(name))
         if candidate:
             return candidate
-    metadata = captured.get(TURN_METADATA_HEADER)
-    if metadata:
-        return _session_id_from_turn_metadata(metadata)
     return None
 
 

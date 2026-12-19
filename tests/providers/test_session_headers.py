@@ -36,6 +36,17 @@ class TestPriority:
 
         assert get_client_upstream_session_id() == "ses_client"
 
+    def test_commandcode_session_wins_over_other_agent_headers(self):
+        capture_session_headers(
+            {
+                "commandcode-session-id": "cc-session",
+                "x-opencode-session": "ses_client",
+                "session_id": "codex-session",
+            }
+        )
+
+        assert get_client_upstream_session_id() == "cc-session"
+
     @pytest.mark.parametrize(
         ("headers", "expected"),
         [
@@ -81,6 +92,43 @@ class TestPriority:
 
         assert get_client_upstream_session_id() == "codex-json"
 
+    def test_codex_turn_metadata_outranks_generic_headers(self):
+        capture_session_headers(
+            {
+                "x-session-id": "process-wide",
+                "x-codex-turn-metadata": '{"session_id": "codex-json"}',
+            }
+        )
+
+        assert get_client_upstream_session_id() == "codex-json"
+
+    def test_codex_explicit_header_outranks_its_turn_metadata(self):
+        capture_session_headers(
+            {
+                "session_id": "codex-explicit",
+                "x-codex-turn-metadata": '{"session_id": "codex-json"}',
+            }
+        )
+
+        assert get_client_upstream_session_id() == "codex-explicit"
+
+    def test_preferred_header_puts_the_provider_own_header_first(self):
+        capture_session_headers(
+            {
+                "commandcode-session-id": "cc-session",
+                "x-opencode-session": "opencode-session",
+            }
+        )
+
+        assert (
+            get_client_upstream_session_id(preferred_header="x-opencode-session")
+            == "opencode-session"
+        )
+        assert (
+            get_client_upstream_session_id(preferred_header="commandcode-session-id")
+            == "cc-session"
+        )
+
     def test_invalid_turn_metadata_is_ignored(self):
         capture_session_headers({"x-codex-turn-metadata": "not-json"})
 
@@ -122,6 +170,10 @@ class TestValidation:
             "comma,separated",
             "x" * 257,
             "é" * 4,
+            "null",
+            "NULL",
+            "undefined",
+            "Undefined",
         ],
     )
     def test_rejects_unusable_values(self, value):

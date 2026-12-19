@@ -39,6 +39,9 @@ class CommandCodeAdapter(OpenCodeGatewayAdapter):
     #: Unused by the overridden catalog methods; keeps the inherited attribute sane.
     CATALOG_ENTRY = "command-code"
 
+    #: The upstream's canonical session header spelling.
+    SESSION_HEADER = "CommandCode-Session-Id"
+
     # A multi-provider router: client fingerprint headers describe the client's
     # original target, not the routed upstream; the session header is rebuilt.
     FORWARD_CLIENT_HEADERS = False
@@ -95,7 +98,9 @@ class CommandCodeAdapter(OpenCodeGatewayAdapter):
     def _bind_upstream_session(self, request: InternalRequest) -> None:
         if self._upstream_session_id is None:
             self._upstream_session_id = resolve_upstream_session_id(
-                request, seed_prefix=_SESSION_SEED_PREFIX
+                request,
+                seed_prefix=_SESSION_SEED_PREFIX,
+                preferred_header=self.SESSION_HEADER,
             )
 
     def _build_headers(
@@ -110,8 +115,8 @@ class CommandCodeAdapter(OpenCodeGatewayAdapter):
             key.lower() for key in headers
         }:
             headers["anthropic-version"] = "2023-06-01"
-        if self._upstream_session_id and "commandcode-session-id" not in custom_keys:
-            headers["CommandCode-Session-Id"] = self._upstream_session_id
+        if self._upstream_session_id and self.SESSION_HEADER.lower() not in custom_keys:
+            headers[self.SESSION_HEADER] = self._upstream_session_id
         return headers
 
 

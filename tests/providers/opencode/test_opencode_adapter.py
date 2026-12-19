@@ -383,6 +383,25 @@ class TestIdentityHeaders:
 
         assert post_headers(adapter)["x-opencode-session"] == "ses_client_owned"
 
+    async def test_opencode_own_header_wins_over_other_provider_headers(
+        self, mock_response_cls, make_mock_client
+    ):
+        capture_session_headers(
+            {
+                "commandcode-session-id": "cc-session",
+                "x-opencode-session": "ses_opencode",
+            }
+        )
+        adapter = make_adapter(
+            mock_response_cls, make_mock_client(mock_response_cls(json_data=CHAT_UPSTREAM))
+        )
+
+        await adapter.chat_completion(chat_request("glm-5.3"))
+
+        headers = post_headers(adapter)
+        assert headers["x-opencode-session"] == "ses_opencode"
+        assert "commandcode-session-id" not in {key.lower() for key in headers}
+
     async def test_native_session_header_is_translated_and_forwarded(
         self, mock_response_cls, make_mock_client
     ):

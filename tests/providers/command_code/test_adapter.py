@@ -383,6 +383,58 @@ class TestSessionHeader:
 
         assert post_headers(adapter)["CommandCode-Session-Id"] == "claude-session-1"
 
+    async def test_commandcode_session_header_wins_over_other_agent_headers(
+        self, mock_response_cls, make_mock_client
+    ):
+        capture_session_headers(
+            {
+                "commandcode-session-id": "cc-conversation-1",
+                "x-opencode-session": "opencode-session-1",
+            }
+        )
+        adapter = make_adapter(
+            mock_response_cls, make_mock_client(mock_response_cls(json_data=CHAT_UPSTREAM))
+        )
+
+        await adapter.chat_completion(chat_request("gpt-6-astra"))
+
+        assert post_headers(adapter)["CommandCode-Session-Id"] == "cc-conversation-1"
+
+    @pytest.mark.parametrize("invalid", ["null", "undefined", ""])
+    async def test_unset_literal_session_header_is_replaced(
+        self, mock_response_cls, make_mock_client, invalid
+    ):
+        capture_session_headers({"commandcode-session-id": invalid})
+        adapter = make_adapter(
+            mock_response_cls, make_mock_client(mock_response_cls(json_data=CHAT_UPSTREAM))
+        )
+
+        await adapter.chat_completion(chat_request("gpt-6-astra"))
+
+        session_id = post_headers(adapter)["CommandCode-Session-Id"]
+        assert session_id and session_id != invalid
+
+    async def test_streaming_chat_request_carries_the_session_header(
+        self, mock_response_cls, make_mock_client
+    ):
+        from providers.helpers import MockStreamResponse
+
+        frame = (
+            b'data: {"id":"chatcmpl-1","model":"gpt-6-astra",'
+            b'"choices":[{"delta":{"content":"hi"},"finish_reason":null}]}\n\n'
+        )
+        done = b"data: [DONE]\n\n"
+        client = make_mock_client(MockStreamResponse([frame, done]))
+        adapter = make_adapter(mock_response_cls, client)
+
+        chunks = [
+            chunk
+            async for chunk in await adapter.stream_chat_completion(chat_request("gpt-6-astra"))
+        ]
+
+        assert chunks
+        assert post_headers(adapter)["CommandCode-Session-Id"]
+
     async def test_prompt_cache_key_is_used_as_the_session(
         self, mock_response_cls, make_mock_client
     ):
