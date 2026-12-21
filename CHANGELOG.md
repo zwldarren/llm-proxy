@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.6.9](https://github.com/zwldarren/llm-proxy/compare/v0.6.8...v0.6.9) (2026-12-21)
+
+
+### Features
+
+* **decisions:** supported image content parts across bridge adapters ([4b6c75c](https://github.com/zwldarren/llm-proxy/commit/4b6c75ce48bd5369bf8643c0061365a6fdd3b189))
+* **frontend/components:** redesigned provider API key editor with reveal and undo ([3d6192d](https://github.com/zwldarren/llm-proxy/commit/3d6192d617dfcea6f612fd557e444a755f17ec8f))
+* **providers:** added Command Code and Open Design providers ([395e3e6](https://github.com/zwldarren/llm-proxy/commit/395e3e611460e5a89a6c759420b4ec6d7bdb3937))
+
+
+### Bug Fixes
+
+* **providers:** harden session id resolution and provider header precedence ([421a9f9](https://github.com/zwldarren/llm-proxy/commit/421a9f98e675666fb2086fd947b20cc8514e9a72))
+* **usage:** exclude cancelled 499 requests from success rate ([d70c1ab](https://github.com/zwldarren/llm-proxy/commit/d70c1ab04a1754b42c8b2d7961ade6c01bc50e31))
+* **web_search:** fixed hosted web search handling across providers and protocols ([1a1868f](https://github.com/zwldarren/llm-proxy/commit/1a1868f31acc4f3acc8cd33414af1bf3362d9c44))
+
 ## [0.6.8](https://github.com/zwldarren/llm-proxy/compare/v0.6.7...v0.6.8) (2026-12-16)
 
 
