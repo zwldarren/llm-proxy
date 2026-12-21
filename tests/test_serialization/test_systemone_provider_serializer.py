@@ -64,6 +64,26 @@ class TestSystemOneDefaults:
         assert result.provider_info["systemone_usage"] == raw_usage
         assert result.provider_info["openrouter_cost"] == 0.00002
 
+    def test_parses_openrouter_cache_details_while_echoing_the_raw_block(self):
+        raw_usage = {
+            "input_tokens": 476,
+            "output_tokens": 0,
+            "input_tokens_details": {"cached_tokens": 128, "cache_write_tokens": 4},
+            "output_tokens_details": {"reasoning_tokens": 6},
+        }
+        result = OpenAIProviderSerializer().parse_provider_systemone_response(
+            {"model": "typesafe/jev-1.14", "answers": {}, "usage": raw_usage},
+            model="jev-latest",
+        )
+        assert result.usage == Usage(
+            input_tokens=476,
+            output_tokens=0,
+            cache_read_input_tokens=128,
+            cache_creation_input_tokens=4,
+            reasoning_tokens=6,
+        )
+        assert result.provider_info["systemone_usage"] == raw_usage
+
     def test_missing_usage_parses_as_none(self):
         result = OpenAIProviderSerializer().parse_provider_systemone_response(
             {"model": "jev-1.13.0", "answers": {}}, model="jev-latest"

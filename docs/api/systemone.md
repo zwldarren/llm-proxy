@@ -123,14 +123,16 @@ only where they are documented, stripping them for other upstreams:
 | --- | --- | --- | --- |
 | `images` | `ollama` | Array of base64 strings | Images shared by every question, in request order. Needs a vision-capable System One model (Clef). URLs and data URLs are not accepted. |
 | `keep_alive` | `ollama` | Duration string (`"5m"`) or seconds (number) | How long to keep the model loaded after the request. Zero unloads it; a negative value keeps it loaded. Defaults to the server's setting. |
-| `assets` | `typesafe` | Map of placeholder → `{type: "image", format: "png"\|"jpeg", data_base64}` | Images the upstream substitutes wherever the placeholder appears in `state` or a question's instructions. Requires a vision-capable model; any request carrying assets (or a `box` question) sends TypeSafe's `TypeSafe-Danger-Zone-Images: true` header automatically. |
+| `assets` | `typesafe`, `openrouter` | Map of placeholder → `{type?: "image", format: "png"\|"jpg"\|"jpeg", data_base64}` | Images the upstream substitutes wherever the placeholder appears in `state`, instructions or criteria. Requires a vision-capable model; any TypeSafe request carrying assets (or a `box` question) sends TypeSafe's `TypeSafe-Danger-Zone-Images: true` header automatically. OpenRouter accepts the same map on its System One and Decisions routes. |
 | `state` content blocks | `gemini` | Array of `{type: "text", text}` / `{type: "image", data, mime_type}` / `audio` / `video` / `document` | The typed blocks Gemini's Decisions API reads in its `input`. A data URL splits into `data` plus `mime_type`; a hosted URL is downloaded and inlined first. Question instructions take text only upstream, so an image a question carries joins the shared evidence. |
 
 Images can also ride inside `state` itself for a model that reads parts there.
 OpenRouter documents `{"type": "image_url", "image_url": {"url": "data:…"}}`
-parts in the top-level `state` array (and in a question's `instructions`), and a
-structured `state`/`instructions` value passes through untouched. OpenRouter does
-not fetch remote URLs, so a part's `url` must be a base64 data URL.
+parts in the top-level `state` array (and, on Jev and Microsoft-Decision-1.1, in
+a question's `instructions`), and OpenCode documents the same top-level `state`
+parts for its decision models. A structured `state`/`instructions` value passes
+through untouched. OpenRouter does not fetch remote URLs, so a part's `url` must
+be a base64 data URL.
 
 Unknown top-level fields are rejected with a `422`.
 
@@ -171,16 +173,17 @@ a System One model on the request path without going through this endpoint.
 | Provider type | Base URL | Notes |
 | --- | --- | --- |
 | `typesafe` | `https://api.typesafe.ai/v1` | TypeSafe direct (the Jev model). Chat requests are rejected. An OpenRouter-namespaced `typesafe/…` model id is reduced to the bare id before the request is sent. Images use `assets`, and any request carrying assets or a `box` question sends the `TypeSafe-Danger-Zone-Images` opt-in header. |
-| `openrouter` | `https://openrouter.ai/api/v1` | TypeSafe's Jev resold through OpenRouter. OpenRouter maps bare `jev-*` model ids onto its `typesafe/` namespace. Uses `/api/v1/systemone`; OpenRouter also serves the same envelope on a still-alpha `/api/alpha/decisions` route, which [`/v1/decisions`](decisions.md) can be pointed at. Its other decision models (Clef, Mercury Decide, D1, …) use the same envelope. |
+| `openrouter` | `https://openrouter.ai/api/v1` | TypeSafe's Jev resold through OpenRouter. OpenRouter maps bare `jev-*` model ids onto its `typesafe/` namespace. Uses `/api/v1/systemone` here and `/api/v1/decisions` for [`/v1/decisions`](decisions.md); `endpoint_base_urls.decisions` can override the latter. Its other decision models (Clef, Mercury Decide, D1, …) use the same envelope. |
 | `ollama` | `http://localhost:11434` | System One models (`nimble`, `clef`, `tev`) on Ollama v0.35 or later, local or in Ollama's cloud (v0.40.5 or later for cloud models). Chat and embeddings use `/api/*`; `/v1/systemone` is served under Ollama's OpenAI-compatibility prefix. |
-| `opencode-zen`, `opencode-go` | the lane's base URL | Serves this envelope for System One models. Images are not supported on these lanes, so images in bridged Decisions requests are dropped. |
+| `opencode-zen`, `opencode-go` | the lane's base URL | Serves this envelope for System One models. Images travel as Chat-style `image_url` parts in the top-level `state` array; a question's own image joins the shared state. |
 | `command-code` | `https://api.commandcode.ai/provider/v1` | The Provider API's `/systemone` endpoint for `typesafe/jev` models. Chat requests are rejected. Images are not supported, so images in bridged Decisions requests are dropped. |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta` | Gemini Decision 1 (`gemini-decision-1`). Uses Google's `POST /decisions` route with the System One question vocabulary (`questions` map keyed by id, `noul` / `choice` / `score`, and the same `criteria` shapes). The proxy sends `state` as `input`: a string passes through, a structured `state` becomes JSON text, and images become typed content blocks (inline base64 with `mime_type`). Question instructions are text only upstream, so a structured `instructions` value becomes JSON text and a question's own image joins the shared evidence. `box` is refused with a `400`. The proxy's 26-level score ceiling still applies, though Gemini accepts up to 255. |
 | `openai` | `https://api.openai.com/v1` | Bridged: `state` and typed `questions` are translated into a `POST /v1/decisions` request and the answers translated back. `noul` `criteria` maps are folded into the question text, `box` questions are refused with a `400`, and upstream-only fields are dropped. |
 
 Every provider above also serves [`/v1/decisions`](decisions.md) for the same
-models on the same upstream route. OpenRouter's second route for that envelope
-is still alpha, so using it requires explicit configuration.
+models. OpenRouter uses its `/api/v1/decisions` route for that endpoint and
+keeps `/api/v1/systemone` for this one; `endpoint_base_urls.decisions` can still
+pin another route.
 
 ## Related
 

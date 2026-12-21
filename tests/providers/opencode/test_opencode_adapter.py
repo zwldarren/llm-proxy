@@ -644,19 +644,95 @@ class TestSystemOneModels:
         }
         assert result.answers == [{"type": "predicate", "probability": 0.9, "name": "urgent"}]
 
-    async def test_hosted_image_is_not_downloaded_for_a_channel_less_upstream(
+    async def test_images_travel_as_state_parts(self, mock_response_cls, make_mock_client):
+        adapter = make_adapter(
+            mock_response_cls,
+            make_mock_client(
+                mock_response_cls(
+                    json_data={
+                        "model": "gemini-decision-1",
+                        "answers": {"urgent": {"type": "noul", "noul": 0.9}},
+                        "usage": {"input_tokens": 2, "output_tokens": 1},
+                    }
+                )
+            ),
+        )
+        request = InternalDecisionRequest(
+            model="gemini-decision-1",
+            input=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": "Inspect this photo."},
+                        {"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo="},
+                    ],
+                }
+            ],
+            questions=[{"type": "predicate", "name": "urgent", "instructions": "urgent?"}],
+        )
+
+        await adapter.decisions(request)
+
+        assert post_body(adapter)["state"] == [
+            "Inspect this photo.",
+            {
+                "type": "image_url",
+                "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="},
+            },
+        ]
+        assert "images" not in post_body(adapter)
+        assert "assets" not in post_body(adapter)
+
+    async def test_a_question_image_joins_the_shared_state(
+        self, mock_response_cls, make_mock_client
+    ):
+        adapter = make_adapter(
+            mock_response_cls,
+            make_mock_client(
+                mock_response_cls(
+                    json_data={
+                        "model": "jev-1.13",
+                        "answers": {"urgent": {"type": "noul", "noul": 0.9}},
+                        "usage": {"input_tokens": 2, "output_tokens": 1},
+                    }
+                )
+            ),
+        )
+        request = InternalDecisionRequest(
+            model="jev-1.13",
+            input="Evidence.",
+            questions=[
+                {
+                    "type": "predicate",
+                    "name": "damaged",
+                    "instructions": [
+                        {"type": "input_text", "text": "Is this damaged?"},
+                        {"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo="},
+                    ],
+                }
+            ],
+        )
+
+        await adapter.decisions(request)
+
+        assert post_body(adapter)["state"] == [
+            "Evidence.",
+            {
+                "type": "image_url",
+                "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="},
+            },
+        ]
+        assert post_body(adapter)["questions"]["damaged"]["instructions"] == "Is this damaged?"
+
+    async def test_hosted_image_is_downloaded_and_inlined(
         self, mock_response_cls, make_mock_client, monkeypatch
     ):
-        """The gateway documents no image channel, so a bridged image is dropped
-        without a download that could fail the request over evidence the model
-        could not have received anyway."""
-
-        async def failing_download(*args, **kwargs):
-            raise AssertionError("must not download for a channel-less upstream")
+        async def fake_download(client, url, **kwargs):
+            return "data:image/png;base64,iVBORw0KGgo=", "image/png"
 
         monkeypatch.setattr(
             "llm_proxy.http.media.download_image_as_base64",
-            failing_download,
+            fake_download,
         )
         adapter = make_adapter(
             mock_response_cls,
@@ -686,9 +762,13 @@ class TestSystemOneModels:
 
         await adapter.decisions(request)
 
-        assert post_body(adapter)["state"] == "Inspect this photo."
-        assert "images" not in post_body(adapter)
-        assert "assets" not in post_body(adapter)
+        assert post_body(adapter)["state"] == [
+            "Inspect this photo.",
+            {
+                "type": "image_url",
+                "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="},
+            },
+        ]
 
 
 class TestNativePassthrough:

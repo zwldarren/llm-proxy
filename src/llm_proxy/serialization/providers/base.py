@@ -339,9 +339,29 @@ class ProviderSerializer(ABC):
         usage = None
         provider_info: dict[str, Any] = {}
         if isinstance(raw_usage, dict):
+            input_details = raw_usage.get("input_tokens_details")
+            output_details = raw_usage.get("output_tokens_details")
+            cache_read = (
+                as_count(input_details.get("cached_tokens"))
+                if isinstance(input_details, dict)
+                else None
+            )
+            cache_write = (
+                as_count(input_details.get("cache_write_tokens"))
+                if isinstance(input_details, dict)
+                else None
+            )
+            reasoning = (
+                as_count(output_details.get("reasoning_tokens"))
+                if isinstance(output_details, dict)
+                else None
+            )
             usage = Usage(
                 input_tokens=raw_usage.get("input_tokens", 0) or 0,
                 output_tokens=raw_usage.get("output_tokens", 0) or 0,
+                cache_read_input_tokens=cache_read or None,
+                cache_creation_input_tokens=cache_write or None,
+                reasoning_tokens=reasoning or None,
             )
             provider_info["systemone_usage"] = raw_usage
             cost = reported_cost(raw_usage)

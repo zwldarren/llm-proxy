@@ -214,9 +214,9 @@ same flag gates [`/v1/systemone`](systemone.md) and the
 | --- | --- | --- |
 | `openai` | `POST /v1/decisions` | Native. Inline data URLs and hosted HTTP(S) image URLs both reach it. |
 | `typesafe` | `POST /v1/systemone` | Bridged. Images travel as `assets` (a placeholder map substituted into the text), and the request carries TypeSafe's `TypeSafe-Danger-Zone-Images` opt-in header. PNG and JPEG only. |
-| `openrouter` | `POST /v1/systemone` | Bridged. Images travel as `image_url` parts inside `state`. OpenRouter serves the same envelope on a second, still-alpha route (`/api/alpha/decisions`); this stays on the stable one. |
+| `openrouter` | `POST /v1/decisions` | Bridged onto OpenRouter's `/api/v1/decisions`, which serves the System One envelope. Images travel as `image_url` parts inside `state`; a client's top-level `assets` map is forwarded as documented. |
 | `ollama` | `POST /v1/systemone` | Bridged. Inline images become the local `images` field (raw base64, as Ollama documents). |
-| `opencode-zen`, `opencode-go` | `POST /v1/systemone` | Bridged. Images are not supported on these lanes, so images in bridged requests are dropped. |
+| `opencode-zen`, `opencode-go` | `POST /systemone/v1/systemone` | Bridged. Images travel as `image_url` parts in the top-level `state` array; a question's own image joins the shared state. |
 | `command-code` | `POST /v1/systemone` | Bridged. Images are not supported on this endpoint, so images in bridged requests are dropped. |
 | `gemini` | `POST /decisions` | Bridged onto Gemini's Decisions route, which takes the System One question vocabulary in its own `input`/content-block spelling. Inline images become typed content blocks (`{"type": "image", "data": …, "mime_type": …}`); a question's own image joins the shared evidence, because Gemini documents text-only question instructions. `predicate` arrives as `noul` and a score level's description is folded into its label, which is the legend Gemini echoes back. |
 
@@ -231,10 +231,10 @@ private or internal image host must be listed in `HTTP_ALLOWED_HOSTS`; see
 [Security Hardening](../guides/security.md#outbound-media-downloads).
 
 Typesafe and Ollama serve one route for both endpoints, so an
-`endpoint_base_urls.systemone` override moves both. OpenRouter names a second
-route for the same envelope, so its `/v1/decisions` resolves under its own
-`endpoint_base_urls.decisions` key, which is how a deployment opts into the
-alpha route without moving `/v1/systemone`:
+`endpoint_base_urls.systemone` override moves both. OpenRouter uses
+`/api/v1/decisions` for this endpoint and `/api/v1/systemone` for its sibling;
+`endpoint_base_urls.decisions` overrides the former (for example, to pin the
+former alpha route) without moving the latter:
 
 ```yaml
 endpoint_base_urls:
@@ -257,12 +257,13 @@ Both directions are lossless except where one envelope has no field for a fact:
   because System One evaluates one state and has no field for a role, call, or
   output.
 - Images use the target upstream's format: `assets` for `typesafe` (PNG and JPEG
-  only, with TypeSafe's danger-zone header), `state` parts for `openrouter`, the
-  shared `images` array for `ollama`, and typed content blocks for `gemini`
+  only, with TypeSafe's danger-zone header), `state` parts for `openrouter` and
+  the `opencode-*` lanes (where a question's own image joins the shared state),
+  the shared `images` array for `ollama`, and typed content blocks for `gemini`
   (where a question's own image joins the shared evidence because Gemini takes
-  text-only question instructions). The `opencode-*` lanes and `command-code`
-  receive the text alone. `safety_identifier` and the prompt-cache fields have no
-  System One counterpart and are dropped.
+  text-only question instructions). `command-code` receives the text alone.
+  `safety_identifier` and the prompt-cache fields have no System One counterpart
+  and are dropped.
 
 **System One → Decisions**
 
@@ -271,11 +272,13 @@ Both directions are lossless except where one envelope has no field for a fact:
 - A `box` question is refused with a `400`: the Decisions envelope has no
   question that answers with coordinates, so the answer would otherwise have to
   be invented or dropped.
-- A structured `state` (object or array) becomes JSON text, and `images` become
-  inline `input_image` parts whose media type is read from the image's leading
-  bytes. The OpenRouter-only fields (`provider`, `session_id`, `trace`, `user`),
-  TypeSafe's `assets` and Ollama's `keep_alive` have no Decisions counterpart and
-  are dropped.
+- A structured `state` without recognised content parts becomes JSON text.
+  OpenRouter/OpenCode `image_url` parts and Gemini typed image blocks in a
+  top-level `state` and question `instructions` are converted to inline
+  `input_image` parts; Ollama's `images` become `input_image` parts whose media
+  type is read from the image's leading bytes. The OpenRouter-only fields
+  (`provider`, `session_id`, `trace`, `user`), TypeSafe's `assets` and Ollama's
+  `keep_alive` have no Decisions counterpart and are dropped.
 
 ## Related
 

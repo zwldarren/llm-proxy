@@ -192,9 +192,9 @@ System One 和 Decisions 回答的是同样三种基本问题。代理让两个�
 | --- | --- | --- |
 | `openai` | `POST /v1/decisions` | 原生。内联 data URL 和托管 HTTP(S) 图像 URL 都能到达。 |
 | `typesafe` | `POST /v1/systemone` | 桥接。图像以 `assets` 形式传输（替换进文本的占位符映射），请求同时带上 TypeSafe 的 `TypeSafe-Danger-Zone-Images` 请求头。只支持 PNG 和 JPEG。 |
-| `openrouter` | `POST /v1/systemone` | 桥接。图像以 `state` 里的 `image_url` 片段传输。OpenRouter 在第二条仍处于 alpha 的路由（`/api/alpha/decisions`）上提供同一信封；这里仍走稳定路由。 |
+| `openrouter` | `POST /v1/decisions` | 桥接到 OpenRouter 的 `/api/v1/decisions`（同一 System One 信封）。图像以 `state` 内的 `image_url` 片段传输；客户端的顶层 `assets` 映射会按文档透传。 |
 | `ollama` | `POST /v1/systemone` | 桥接。内联图像变成本地 `images` 字段（裸 base64，与 Ollama 的文档一致）。 |
-| `opencode-zen`、`opencode-go` | `POST /v1/systemone` | 桥接。这两条线路不支持图像，桥接请求里的图像会被丢弃。 |
+| `opencode-zen`、`opencode-go` | `POST /systemone/v1/systemone` | 桥接。图像以顶层 `state` 数组里的 `image_url` 片段传输；问题自带的图像会并入共用 state。 |
 | `command-code` | `POST /v1/systemone` | 桥接。该端点不支持图像，桥接请求里的图像会被丢弃。 |
 | `gemini` | `POST /decisions` | 桥接到 Gemini 的 Decisions 路由：该路由用自己 `input`／内容块的写法，承载与 System One 相同的问题词汇。内联图像变成带类型的内容块（`{"type": "image", "data": …、"mime_type": …}`）；问题自带的图像会并入共用证据，因为 Gemini 的问题指令只接受文本。`predicate` 以 `noul` 送达，评分档位的描述会并入其标签，也就是 Gemini 回显的图例。 |
 
@@ -206,8 +206,9 @@ System One 和 Decisions 回答的是同样三种基本问题。代理让两个�
 `HTTP_ALLOWED_HOSTS` 中，见[安全加固](/zh/guides/security#outbound-media-downloads)。
 
 TypeSafe 和 Ollama 的两个端点共用一条上游路由，覆盖 `endpoint_base_urls.systemone` 会
-同时移动两者。OpenRouter 为同一信封另有一条路由，它的 `/v1/decisions` 由自己的
-`endpoint_base_urls.decisions` 键解析，可以通过它选择 alpha 路由而不影响 `/v1/systemone`：
+同时移动两者。OpenRouter 的本端点使用 `/api/v1/decisions`，姊妹端点使用
+`/api/v1/systemone`；`endpoint_base_urls.decisions` 只覆盖前者（例如钉住原 alpha 路由），
+不影响后者：
 
 ```yaml
 endpoint_base_urls:
@@ -227,20 +228,21 @@ endpoint_base_urls:
 - 对话条目按请求顺序摊平成一个文本 `state`：消息的片段按阅读顺序展开，工具调用或输出
   变成 JSON，因为 System One 只评估一个 state，没有字段放角色、调用或输出。
 - 图像按目标上游的格式传递：`typesafe` 用 `assets`（只支持 PNG 和 JPEG，且请求会带上
-  TypeSafe 的危险区请求头），`openrouter` 用 `state` 片段，`ollama` 用共用的 `images`
-  数组，`gemini` 用带类型的内容块（问题指令只接受文本，问题自带的图像会并入共用证据）。
-  `opencode-*` 线路和 `command-code` 只收到文本。`safety_identifier` 和缓存相关字段在
-  System One 中没有对应物，会被丢弃。
+  TypeSafe 的危险区请求头），`openrouter` 和 `opencode-*` 线路用 `state` 片段（问题自带
+  的图像会并入共用 state），`ollama` 用共用的 `images` 数组，`gemini` 用带类型的内容块
+  （问题指令只接受文本，问题自带的图像会并入共用证据）。`command-code` 只收到文本。
+  `safety_identifier` 和缓存相关字段在 System One 中没有对应物，会被丢弃。
 
 **System One → Decisions**
 
 - `noul` 的评分标准（`criteria.true`/`criteria.false`）并入指令，因为 `predicate` 没有
   评分标准字段。
 - `box` 问题以 `400` 拒绝：Decisions 信封里没有以坐标作答的问题，否则答案只能编造或丢弃。
-- 结构化的 `state`（对象或数组）变成 JSON 文本，`images` 变成内联 `input_image` 片段，
-  其媒体类型从图像开头的字节读出。OpenRouter 专属字段（`provider`、`session_id`、
-  `trace`、`user`）、TypeSafe 的 `assets` 和 Ollama 的 `keep_alive` 在 Decisions 中没有
-  对应物，会被丢弃。
+- 没有可识别内容块的结构化 `state`（对象或数组）变成 JSON 文本。顶层 `state` 和问题
+  `instructions` 里的 OpenRouter／OpenCode `image_url` 片段与 Gemini 带类型图像块会转成
+  内联 `input_image` 片段；Ollama 的 `images` 也会变成内联 `input_image` 片段，媒体类型
+  从图像开头的字节读出。OpenRouter 专属字段（`provider`、`session_id`、`trace`、`user`）、
+  TypeSafe 的 `assets` 和 Ollama 的 `keep_alive` 在 Decisions 中没有对应物，会被丢弃。
 
 ## 相关
 

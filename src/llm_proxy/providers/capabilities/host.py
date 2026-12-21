@@ -246,6 +246,7 @@ class SystemOneSelf(CapabilityHost, Protocol):
 
     SYSTEMONE_ENDPOINT: str
     SYSTEMONE_IMAGE_CHANNEL: SystemOneImageChannel | None
+    SYSTEMONE_QUESTION_IMAGES_SHARED: bool
 
     def _systemone_url(self, request: InternalSystemOneRequest) -> str: ...
 

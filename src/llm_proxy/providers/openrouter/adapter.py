@@ -71,8 +71,12 @@ class OpenRouterAdapter(
     #: remote-image rule applies: a URL must be a base64 data URL, since OpenRouter
     #: does not fetch hosted ones, which is why the bridge inlines them first.
     SYSTEMONE_IMAGE_CHANNEL = "state_parts"
+    # OpenRouter's adapters read image parts only in the top-level state array,
+    # except TypeSafe and Microsoft-Decision-1.1; sharing a question's own image
+    # keeps bridged requests valid across every capable endpoint.
+    SYSTEMONE_QUESTION_IMAGES_SHARED = True
 
-    # OpenRouter exposes native Responses and Anthropic Messages endpoints, so those
+    #: OpenRouter exposes native Responses and Anthropic Messages endpoints, so those
     # clients are forwarded verbatim and keep reasoning mode/context, provider
     # routing, plugins, transforms and usage accounting that the Chat Completions
     # translation drops (ADR-0002); Anthropic clients would otherwise pay a double
@@ -158,9 +162,9 @@ class OpenRouterAdapter(
         # /api/v1/audio/transcriptions takes provider options; routing preferences
         # (order/only/ignore) are explicitly not applied upstream.
         RequestType.TRANSCRIPTION: frozenset({"provider"}),
-        # /api/v1/systemone documents the routing block plus session/trace/user (the
-        # same superset the TypeSafe SDKs send).
-        RequestType.SYSTEMONE: frozenset({"provider", "session_id", "trace", "user"}),
+        # /api/v1/decisions documents the routing block plus session/trace/user; its
+        # envelope is the same state/questions map as /systemone.
+        RequestType.SYSTEMONE: frozenset({"provider", "session_id", "trace", "user", "assets"}),
     }
 
     def _models_params(self) -> dict[str, Any]:
@@ -172,15 +176,13 @@ class OpenRouterAdapter(
         return {"output_modalities": "all"}
 
     def _systemone_decisions_url(self: SystemOneSelf, request: InternalSystemOneRequest) -> str:
-        """Keep ``/v1/decisions`` on the System One route, under its own override key.
+        """Serve ``/v1/decisions`` on OpenRouter's graduated Decisions route.
 
-        OpenRouter also serves the envelope on ``/api/alpha/decisions``, beside
-        ``/api/v1`` rather than under it and still alpha, so it is not the default; a
-        deployment pins it through the ``decisions`` key of ``endpoint_base_urls``,
-        which leaves the ``systemone`` override free. When the route graduates,
-        pointing this method at it is the whole change (ADR-0019).
+        OpenRouter serves the System One envelope on ``/api/v1/decisions`` (the
+        former alpha route remains reachable through the ``decisions`` key of
+        ``endpoint_base_urls``, which leaves the ``systemone`` override free).
         """
-        return self._resolve_endpoint_url("decisions", self.SYSTEMONE_ENDPOINT, model=request.model)
+        return self._resolve_endpoint_url("decisions", "/decisions", model=request.model)
 
     def _build_headers(
         self,

@@ -119,14 +119,14 @@ System One 的提供商（`typesafe`、`openrouter`、`ollama`、`command-code` 
 | --- | --- | --- | --- |
 | `images` | `ollama` | base64 字符串数组 | 所有问题共用的图像，按请求顺序。需要支持视觉的 System One 模型（Clef）。不接受 URL 和 data URL。 |
 | `keep_alive` | `ollama` | 时长字符串（`"5m"`）或秒数（数字） | 请求结束后模型保持加载多久。0 表示卸载；负数表示一直保持加载。默认使用服务端设置。 |
-| `assets` | `typesafe` | 「占位符 → `{type: "image", format: "png"\|"jpeg", data_base64}`」映射 | 上游在 `state` 或某问题指令中出现占位符的地方替换成的图像。需要支持视觉的模型；任何带 assets（或 `box` 问题）的请求都会自动带上 TypeSafe 的 `TypeSafe-Danger-Zone-Images: true` 请求头。 |
+| `assets` | `typesafe`、`openrouter` | 「占位符 → `{type?: "image", format: "png"\|"jpg"\|"jpeg", data_base64}`」映射 | 上游在 `state`、问题指令或 `criteria` 中出现占位符的地方替换成的图像。需要支持视觉的模型；TypeSafe 上任何带 assets（或 `box` 问题）的请求都会自动带上 `TypeSafe-Danger-Zone-Images: true` 请求头。OpenRouter 的 System One 与 Decisions 路由也接受同一映射。 |
 | `state` 内容块 | `gemini` | `{type: "text", text}`、`{type: "image", data, mime_type}`、`audio`、`video`、`document` 组成的数组 | Gemini Decisions API 在 `input` 里读取的带类型内容块。data URL 会拆成 `data` 与 `mime_type`；托管 URL 会先下载并内联。上游只接受文本形式的问题指令，因此问题自带的图像会并入共用证据。 |
 
 如果模型从 `state` 中读取多模态内容，图像也可以直接放在 `state` 里。OpenRouter 文档化
-了顶层 `state` 数组（以及某问题的 `instructions`）中的
-`{"type": "image_url", "image_url": {"url": "data:…"}}` 片段，结构化的
-`state`/`instructions` 值会原样透传。OpenRouter 不抓取远程 URL，所以片段的 `url` 必须是
-base64 data URL。
+了顶层 `state` 数组中的 `{"type": "image_url", "image_url": {"url": "data:…"}}` 片段
+（Jev 和 Microsoft-Decision-1.1 还接受问题 `instructions` 里的片段），OpenCode 也为其决策
+模型文档化了同样的顶层 `state` 片段。结构化的 `state`/`instructions` 值会原样透传。
+OpenRouter 不抓取远程 URL，所以片段的 `url` 必须是 base64 data URL。
 
 未知的顶层字段以 `422` 拒绝。
 
@@ -160,15 +160,16 @@ Ollama 还有两条代理不做校验的限制，因为只有它知道当前加�
 | 提供商类型 | Base URL | 说明 |
 | --- | --- | --- |
 | `typesafe` | `https://api.typesafe.ai/v1` | 直连 TypeSafe（Jev 模型）。chat 请求会被拒绝。带 OpenRouter 命名空间的 `typesafe/…` 模型 id 会在发送前还原成裸 id。图像通过 `assets` 传递，带 assets 或 `box` 问题的请求会自动带上 `TypeSafe-Danger-Zone-Images` 请求头。 |
-| `openrouter` | `https://openrouter.ai/api/v1` | 经 OpenRouter 转售的 TypeSafe Jev。OpenRouter 会把裸 `jev-*` 模型 id 映射到 `typesafe/` 命名空间。默认走 `/api/v1/systemone`；OpenRouter 也在仍处于 alpha 的 `/api/alpha/decisions` 上提供同一信封，可以把 [`/v1/decisions`](/zh/api/decisions) 指过去。它的其他决策模型（Clef、Mercury Decide、D1 等）使用同一信封。 |
+| `openrouter` | `https://openrouter.ai/api/v1` | 经 OpenRouter 转售的 TypeSafe Jev。OpenRouter 会把裸 `jev-*` 模型 id 映射到 `typesafe/` 命名空间。本端点走 `/api/v1/systemone`，[`/v1/decisions`](/zh/api/decisions) 走 `/api/v1/decisions`；`endpoint_base_urls.decisions` 可以覆盖后者。它的其他决策模型（Clef、Mercury Decide、D1 等）使用同一信封。 |
 | `ollama` | `http://localhost:11434` | Ollama v0.35 或更新版本上的 System One 模型（`nimble`、`clef`、`tev`），本地或 Ollama 云端（云端模型需要 v0.40.5 或更新版本）。chat 和嵌入走原生 `/api/*` 接口；`/v1/systemone` 挂在 Ollama 的 OpenAI 兼容前缀下。 |
-| `opencode-zen`、`opencode-go` | 该线路的 base URL | 为 System One 模型提供该信封。这两条线路不支持图像，桥接过来的 Decisions 请求里的图像会被丢弃。 |
+| `opencode-zen`、`opencode-go` | 该线路的 base URL | 为 System One 模型提供该信封。图像以顶层 `state` 数组里的 Chat 风格 `image_url` 片段传输；问题自带的图像会并入共用 state。 |
 | `command-code` | `https://api.commandcode.ai/provider/v1` | Provider API 为 `typesafe/jev` 模型提供的 `/systemone` 端点。chat 请求会被拒绝。不支持图像，桥接过来的 Decisions 请求里的图像会被丢弃。 |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta` | Gemini Decision 1（`gemini-decision-1`）。使用 Google 的 `POST /decisions` 路由，接受与本信封相同的问题结构：按 id 索引的 `questions` 映射、`noul`／`choice`／`score`，以及相同的 `criteria` 形状。代理把 `state` 作为 `input` 发送：字符串原样透传，结构化 `state` 转成 JSON 文本，图像以带类型的内容块传递（内联 base64 加 `mime_type`）。上游只接受文本形式的问题指令，结构化 `instructions` 会转成 JSON 文本，问题自带的图像会并入共用证据。`box` 会以 `400` 拒绝。代理自身的 26 档评分上限仍然生效，尽管 Gemini 支持到 255 档。 |
 | `openai` | `https://api.openai.com/v1` | 桥接：把 `state` 和带类型的 `questions` 翻译成 `POST /v1/decisions` 请求，再把答案翻译回来。`noul` 的 `criteria` 映射会并入问题文本，`box` 问题以 `400` 拒绝，只属于上游的字段会被丢弃。 |
 
-上表中的每个提供商对同样的模型也都提供 [`/v1/decisions`](/zh/api/decisions)，走同一个上游路由。
-OpenRouter 为这个信封提供的第二条路由仍是 alpha，需要显式配置才会启用。
+上表中的每个提供商对同样的模型也都提供 [`/v1/decisions`](/zh/api/decisions)。OpenRouter
+为这个端点使用 `/api/v1/decisions`，本端点仍使用 `/api/v1/systemone`；
+`endpoint_base_urls.decisions` 仍可钉住其他路由。
 
 ## 相关
 

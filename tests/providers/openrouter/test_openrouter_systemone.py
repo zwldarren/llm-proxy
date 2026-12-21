@@ -28,22 +28,18 @@ class TestOpenRouterSystemOne:
     def test_endpoint_url(self, adapter):
         assert adapter._systemone_url(_request()) == "https://openrouter.ai/api/v1/systemone"
 
-    def test_decisions_endpoint_shares_the_systemone_route(self, adapter):
-        """Both evaluation endpoints use the stable System One alias.
+    def test_decisions_endpoint_uses_the_graduated_decisions_route(self, adapter):
+        """``/v1/decisions`` uses OpenRouter's Decisions route for this envelope.
 
-        OpenRouter's second route for this envelope, ``/api/alpha/decisions``, is
-        still alpha and so is not the default (ADR-0019).
+        OpenRouter serves the System One envelope on ``/api/v1/decisions`` (the
+        former alpha route remains reachable through an override).
         """
         assert adapter._systemone_decisions_url(_request()) == (
-            "https://openrouter.ai/api/v1/systemone"
+            "https://openrouter.ai/api/v1/decisions"
         )
 
-    def test_the_alpha_decisions_route_is_reachable_by_configuration(self):
-        """Opting into the alpha route is a deployment choice, not a code change.
-
-        The route sits beside ``/api/v1`` rather than under it, so the override is a
-        full URL. It moves ``/v1/decisions`` only.
-        """
+    def test_the_route_is_overridable_without_moving_systemone(self):
+        """The Decisions override sits outside ``/api/v1`` and moves one endpoint only."""
         adapter = OpenRouterAdapter(
             api_key="sk-or-test",
             endpoint_base_urls={"decisions": "https://openrouter.ai/api/alpha/decisions"},
@@ -52,6 +48,12 @@ class TestOpenRouterSystemOne:
             "https://openrouter.ai/api/alpha/decisions"
         )
         assert adapter._systemone_url(_request()) == "https://openrouter.ai/api/v1/systemone"
+
+    def test_client_assets_survive_the_field_policy(self, adapter):
+        # OpenRouter documents TypeSafe's assets map on both evaluation routes.
+        assets = {"p": {"format": "jpg", "data_base64": "/9j/4AAQ"}}
+        outbound = adapter._build_outbound_body(_request(assets=assets), request_type="systemone")
+        assert outbound.json_body["assets"] == assets
 
     def test_body_forwards_openrouter_only_fields(self, adapter):
         outbound = adapter._build_outbound_body(

@@ -18,11 +18,11 @@ from llm_proxy.models.types import Usage
 
 #: How a System One upstream carries images. The wire format has no image field,
 #: so each upstream names its own channel: ``images`` (Ollama's shared base64
-#: array), ``state_parts`` (OpenRouter's ``image_url`` parts in ``state``),
-#: ``assets`` (TypeSafe's placeholder-to-image map), ``content_parts`` (Gemini's
-#: typed content blocks in ``input``, text-only question instructions). An adapter
-#: that documents none leaves the channel unset; a bridged Decisions request then
-#: reaches it as text alone.
+#: array), ``state_parts`` (OpenRouter's and OpenCode's ``image_url`` parts in
+#: ``state``), ``assets`` (TypeSafe's and OpenRouter's placeholder-to-image map),
+#: ``content_parts`` (Gemini's typed content blocks in ``input``, text-only
+#: question instructions). An adapter that documents none leaves the channel
+#: unset; a bridged Decisions request then reaches it as text alone.
 SystemOneImageChannel = Literal["images", "state_parts", "assets", "content_parts"]
 
 

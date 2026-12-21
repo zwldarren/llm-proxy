@@ -42,6 +42,11 @@ class CommandCodeAdapter(OpenCodeGatewayAdapter):
     #: The upstream's canonical session header spelling.
     SESSION_HEADER = "CommandCode-Session-Id"
 
+    #: Command Code documents the System One question/answer shapes but no image
+    #: channel or image feature on that endpoint, so bridged images are dropped.
+    SYSTEMONE_IMAGE_CHANNEL = None
+    SYSTEMONE_QUESTION_IMAGES_SHARED = False
+
     # A multi-provider router: client fingerprint headers describe the client's
     # original target, not the routed upstream; the session header is rebuilt.
     FORWARD_CLIENT_HEADERS = False

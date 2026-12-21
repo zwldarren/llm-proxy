@@ -256,7 +256,7 @@ class TestOpenAISystemOneBridge:
     ("adapter_factory", "expected_url"),
     [
         (lambda: TypeSafeAdapter(api_key="k"), "https://api.typesafe.ai/v1/systemone"),
-        (lambda: OpenRouterAdapter(api_key="k"), "https://openrouter.ai/api/v1/systemone"),
+        (lambda: OpenRouterAdapter(api_key="k"), "https://openrouter.ai/api/v1/decisions"),
         (lambda: OllamaAdapter(), "http://localhost:11434/v1/systemone"),
     ],
 )
@@ -352,6 +352,42 @@ class TestSystemOneBridgeImages:
         assert captured["json"]["state"] == "Inspect this photo."
         # Ollama documents raw base64 and rejects data URLs.
         assert captured["json"]["images"] == [PNG_B64]
+
+    async def test_openrouter_question_image_joins_shared_state(
+        self, mock_response_cls, monkeypatch
+    ):
+        adapter = OpenRouterAdapter(api_key="k")
+        captured = await _capture_post(
+            adapter, monkeypatch, _systemone_response_body(), mock_response_cls
+        )
+
+        await adapter.decisions(
+            _decision_request(
+                input="Evidence.",
+                questions=[
+                    {
+                        "type": "predicate",
+                        "name": "damaged",
+                        "instructions": [
+                            {"type": "input_text", "text": "Is this damaged?"},
+                            {
+                                "type": "input_image",
+                                "image_url": f"data:image/png;base64,{PNG_B64}",
+                            },
+                        ],
+                    }
+                ],
+            )
+        )
+
+        assert captured["json"]["state"] == [
+            "Evidence.",
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:image/png;base64,{PNG_B64}"},
+            },
+        ]
+        assert captured["json"]["questions"]["damaged"]["instructions"] == "Is this damaged?"
 
     async def test_openrouter_receives_state_image_parts(self, mock_response_cls, monkeypatch):
         # OpenRouter documents no ``images`` field (it answers it with a 400) but

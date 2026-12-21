@@ -188,9 +188,10 @@ class OpenCodeGatewayAdapter(
     elsewhere (``_active_dialect``); adapter instances are created per request, so the
     attribute is request-scoped by construction.
 
-    ``/v1/decisions`` bridges onto the System One route. No image channel is declared:
-    the gateway documents none for this envelope, so bridged images are dropped rather
-    than sent as a field it might reject.
+    ``/v1/decisions`` bridges onto the System One route. The gateway documents
+    Chat-style media parts (``image_url``) inside the top-level ``state`` array
+    for its decision models, so bridged images travel there; question-level
+    images join the shared state array.
     """
 
     _DEFAULT_PROVIDER_NAME = ""
@@ -202,6 +203,11 @@ class OpenCodeGatewayAdapter(
     #: Both are served natively, but only for models whose dialect matches the
     #: client protocol (see ``supports_native_request`` / ``native_streaming_veto``).
     native_protocols = frozenset({"anthropic", "openresponses"})
+
+    #: The gateway documents Chat-style media parts (``image_url``) inside ``state``
+    #: for its decision models; question-level images join the shared state array.
+    SYSTEMONE_IMAGE_CHANNEL = "state_parts"
+    SYSTEMONE_QUESTION_IMAGES_SHARED = True
 
     #: The dialect resolved for the request in flight (adapter instances are per
     #: request, so this is request-scoped).

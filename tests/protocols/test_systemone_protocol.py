@@ -70,6 +70,26 @@ class TestSchema:
         assert schema.assets is not None
         assert "llm-proxy-image-1" in schema.assets
 
+    def test_assets_accept_jpg_and_optional_type(self):
+        # TypeSafe and OpenRouter document the format enum as png/jpg/jpeg and
+        # leave ``type`` optional; a client holding either SDK request is valid.
+        schema = SystemOneRequestSchema(
+            state="inspect",
+            model="jev-latest",
+            questions={"n": _question("noul")},
+            assets={"p": {"format": "jpg", "data_base64": "/9j/4AAQ"}},
+        )
+        assert schema.assets == {"p": {"format": "jpg", "data_base64": "/9j/4AAQ"}}
+
+    def test_assets_reject_another_type(self):
+        with pytest.raises(ValidationError, match="must have type 'image'"):
+            SystemOneRequestSchema(
+                state="x",
+                model="m",
+                questions={"n": _question()},
+                assets={"p": {"type": "audio", "format": "png", "data_base64": "AA"}},
+            )
+
     def test_choice_requires_criteria_map(self):
         with pytest.raises(ValidationError, match="choice requires criteria"):
             SystemOneRequestSchema(

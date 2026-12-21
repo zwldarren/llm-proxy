@@ -125,13 +125,14 @@ _Avoid_: adapter translation, protocol conversion (that is the chat path)
 **Image channel**:
 How one System One upstream carries an image, since the envelope has no image
 field of its own: `images` (Ollama's shared base64 array), `state_parts`
-(OpenRouter's `image_url` parts in `state`), `assets` (TypeSafe's placeholder
-map), or `content_parts` (Gemini's typed content blocks, whose question
-instructions are text-only so a question's image joins the shared evidence).
-Each adapter declares its own (`SYSTEMONE_IMAGE_CHANNEL`); the bridge
-renders a Decisions request's images into that channel, and an adapter that
-declares none receives the text alone — the hosted-image download is skipped for
-it, since there is nothing to inline into. Where the upstream has a channel, a
+(OpenRouter's and OpenCode's `image_url` parts in `state`), `assets` (TypeSafe's
+and OpenRouter's placeholder map), or `content_parts` (Gemini's typed content
+blocks). A channel whose question instructions are text-only (Gemini, and
+OpenCode via `SYSTEMONE_QUESTION_IMAGES_SHARED`) moves a question's image into
+the shared evidence. Each adapter declares its own (`SYSTEMONE_IMAGE_CHANNEL`);
+the bridge renders a Decisions request's images into that channel, and an adapter
+that declares none receives the text alone — the hosted-image download is skipped
+for it, since there is nothing to inline into. Where the upstream has a channel, a
 hosted image URL is downloaded and inlined before the bridge runs, because no
 System One upstream fetches one. See ADR-0045.
 _Avoid_: image field, attachment (an image is not a first-class envelope field)

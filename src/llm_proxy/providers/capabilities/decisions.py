@@ -87,7 +87,7 @@ class DecisionsOverSystemOneMixin:
     Pair with ``SystemOneCapabilityMixin``: the bridge reuses its transport (body
     building, retries, usage echo, rate-limit capture) and asks it for the
     ``decisions`` route, so a provider serving that envelope under a
-    Decisions-named route (OpenRouter's ``/api/alpha/decisions``) declares the route
+    Decisions-named route (OpenRouter's ``/api/v1/decisions``) declares the route
     on the System One mixin rather than restating the call here.
     """
 
@@ -98,7 +98,9 @@ class DecisionsOverSystemOneMixin:
     ) -> InternalDecisionResponse:
         request = await _inline_hosted_images(self, request)
         systemone_request = decisions_to_systemone_request(
-            request, image_channel=self.SYSTEMONE_IMAGE_CHANNEL
+            request,
+            image_channel=self.SYSTEMONE_IMAGE_CHANNEL,
+            share_question_images=self.SYSTEMONE_QUESTION_IMAGES_SHARED,
         )
         url = self._systemone_decisions_url(systemone_request)
         response = await self._post_systemone(url, systemone_request, **kwargs)

@@ -17,8 +17,8 @@ Instructions = str | dict[str, Any] | list[Any]
 #: The fields one TypeSafe image asset may carry; anything else is a client bug
 #: the upstream would reject after the proxy forwarded it.
 TYPESAFE_ASSET_FIELDS: frozenset[str] = frozenset({"type", "format", "data_base64"})
-#: Formats the TypeSafe image channel documents.
-TYPESAFE_ASSET_FORMATS: frozenset[str] = frozenset({"png", "jpeg"})
+#: The formats an asset may declare (TypeSafe and OpenRouter both accept these).
+TYPESAFE_ASSET_FORMATS: frozenset[str] = frozenset({"png", "jpg", "jpeg"})
 
 
 #: Upstream limits, enforced here as a 422 naming the offending question. The cap is
@@ -138,10 +138,10 @@ class SystemOneRequestSchema(BaseModel):
             unknown = set(asset) - TYPESAFE_ASSET_FIELDS
             if unknown:
                 raise ValueError(f"asset '{placeholder}' has unknown fields: {sorted(unknown)}")
-            if asset.get("type") != "image":
+            if "type" in asset and asset["type"] != "image":
                 raise ValueError(f"asset '{placeholder}' must have type 'image'")
             if asset.get("format") not in TYPESAFE_ASSET_FORMATS:
-                raise ValueError(f"asset '{placeholder}' format must be 'png' or 'jpeg'")
+                raise ValueError(f"asset '{placeholder}' format must be 'png', 'jpg' or 'jpeg'")
             payload = asset.get("data_base64")
             if not isinstance(payload, str) or not payload:
                 raise ValueError(f"asset '{placeholder}' needs a non-empty 'data_base64' string")

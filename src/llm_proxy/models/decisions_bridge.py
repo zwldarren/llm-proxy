@@ -64,7 +64,9 @@ def _base64_from_data_url(value: Any) -> str | None:
 ASSET_PLACEHOLDER_PREFIX = "llm-proxy-image-"
 
 #: TypeSafe's asset format enum. Its image channel accepts PNG and JPEG only.
-_ASSET_FORMATS: frozendict[str, str] = frozendict({"image/png": "png", "image/jpeg": "jpeg"})
+_ASSET_FORMATS: frozendict[str, str] = frozendict(
+    {"image/png": "png", "image/jpeg": "jpeg", "image/jpg": "jpg"}
+)
 
 #: One rendered piece of Decisions content: ``("text", text)`` or
 #: ``("image", url)``, in request order.
@@ -75,27 +77,39 @@ _Segment = tuple[str, str]
 _Place = Literal["input", "instructions"]
 
 
+def _image_url_part(data_url: str) -> dict[str, Any]:
+    """The Chat-Completions image part OpenRouter and OpenCode read in ``state``."""
+    return {"type": "image_url", "image_url": {"url": data_url}}
+
+
 class _ImageSink:
     """Collect the images of one bridged request for a System One image channel.
 
     The channel decides where an image goes, not whether it survives: inline
     channels keep its position, ``images`` collects it for Ollama, ``None`` drops
     it knowingly. A ``content_parts`` question image joins the shared evidence.
+    ``share_question_images`` does the same for ``state_parts`` (OpenCode reads
+    chat-style media parts only in the top-level ``state`` array).
     """
 
-    def __init__(self, channel: SystemOneImageChannel | None) -> None:
+    def __init__(
+        self, channel: SystemOneImageChannel | None, *, share_question_images: bool = False
+    ) -> None:
         self.channel = channel
+        self.share_question_images = share_question_images
         self.images: list[str] = []
         self.assets: dict[str, Any] = {}
         #: Content blocks a question carried, for a channel whose questions take
         #: text only: they join the shared evidence every question is asked about.
-        self.collected: list[dict[str, Any]] = []
+        self.collected: list[Any] = []
 
     def takes_inline(self, place: _Place) -> bool:
         """Whether this channel places an image where it appears, at ``place``."""
         if self.channel == "content_parts":
             # Gemini takes question instructions as text only; only the shared
             # input keeps an image in position.
+            return place == "input"
+        if self.share_question_images and self.channel == "state_parts":
             return place == "input"
         return self.channel in ("state_parts", "assets")
 
@@ -115,7 +129,7 @@ class _ImageSink:
         array has collected the payload; a channel-less upstream drops it).
         """
         if self.channel == "state_parts":
-            return {"type": "image_url", "image_url": {"url": data_url}}
+            return _image_url_part(data_url)
         if self.channel == "assets":
             placeholder, asset = _asset_for(data_url, len(self.assets) + 1)
             self.assets[placeholder] = asset
@@ -136,6 +150,8 @@ class _ImageSink:
                 self.images.append(payload)
         elif self.channel == "content_parts":
             self.collected.append(_content_block_for(data_url))
+        elif self.channel == "state_parts" and self.share_question_images:
+            self.collected.append(_image_url_part(data_url))
 
 
 def _content_block_for(data_url: str) -> dict[str, Any]:
@@ -298,8 +314,17 @@ def _render_instructions(instructions: Any, sink: _ImageSink) -> Any:
     return _render_segments(_content_segments(instructions), sink, place="instructions")
 
 
-def _with_collected_media(state: Any, blocks: list[dict[str, Any]]) -> Any:
-    """Append the content blocks a question carried to the shared evidence."""
+def _with_collected_media(state: Any, blocks: list[Any], channel: SystemOneImageChannel) -> Any:
+    """Append the media blocks a question carried to the shared evidence."""
+    if channel == "state_parts":
+        # OpenCode-style chat parts: plain strings and image_url objects in the
+        # top-level state array.
+        if isinstance(state, str):
+            head = [state] if state else []
+            return [*head, *blocks]
+        if isinstance(state, list):
+            return [*state, *blocks]
+        return [state, *blocks]
     if isinstance(state, str):
         head = [{"type": "text", "text": state}] if state else []
         return [*head, *blocks]
@@ -363,13 +388,16 @@ def _decision_question_to_systemone(question: dict[str, Any], sink: _ImageSink) 
 def decisions_to_systemone_request(
     request: InternalDecisionRequest,
     image_channel: SystemOneImageChannel | None = None,
+    *,
+    share_question_images: bool = False,
 ) -> InternalSystemOneRequest:
     """Convert a Decisions request into the System One request that answers it.
 
     ``image_channel`` is the target upstream's declaration; a channel-less upstream
-    receives the text alone.
+    receives the text alone. ``share_question_images`` collects a question's own
+    images into the shared evidence for a channel whose instructions take text only.
     """
-    sink = _ImageSink(image_channel)
+    sink = _ImageSink(image_channel, share_question_images=share_question_images)
     state = _render_segments(_decision_input_segments(request.input), sink, place="input")
     questions: dict[str, Any] = {}
     for index, question in enumerate(request.questions):
@@ -378,9 +406,9 @@ def decisions_to_systemone_request(
         name = _question_name(question)
         questions[name or _unnamed_key(index)] = _decision_question_to_systemone(question, sink)
     if sink.collected:
-        # An image a question carried on a channel whose questions take text:
+        # An image a question carried on a channel whose questions take none:
         # it joins the shared evidence. # lossy: its position and question scoping.
-        state = _with_collected_media(state, sink.collected)
+        state = _with_collected_media(state, sink.collected, image_channel or "content_parts")
     extra: dict[str, Any] = {}
     if sink.images:
         extra["images"] = sink.images
@@ -547,19 +575,33 @@ def systemone_to_decisions_response(
     )
 
 
-def _noul_instructions(instructions: str, criteria: Any) -> str:
+def _rubric_text(value: Any) -> str | None:
+    if isinstance(value, str):
+        return value or None
+    if value is None:
+        return None
+    return _json_text(value)
+
+
+def _noul_instructions(instructions: Any, criteria: Any) -> Any:
     """Fold a ``noul`` rubric into the instructions Decisions can carry.
 
-    ``# lossy``: the ``predicate`` envelope has no rubric field.
+    ``# lossy``: the ``predicate`` envelope has no rubric field, so structured
+    criterion guidance is serialized into the text instructions.
     """
     if not isinstance(criteria, dict):
         return instructions
     parts = []
     for key in ("true", "false"):
-        description = criteria.get(key)
-        if isinstance(description, str) and description:
+        description = _rubric_text(criteria.get(key))
+        if description:
             parts.append(f"Answer {key} when: {description}")
-    return f"{instructions}\n\n" + "\n".join(parts) if parts else instructions
+    if not parts:
+        return instructions
+    rubric = "\n".join(parts)
+    if isinstance(instructions, list):
+        return [*instructions, {"type": "input_text", "text": rubric}]
+    return f"{instructions}\n\n{rubric}"
 
 
 def _level_from_systemone(entry: Any) -> dict[str, Any]:
@@ -569,22 +611,109 @@ def _level_from_systemone(entry: Any) -> dict[str, Any]:
         label = entry.get("label")
         if isinstance(label, str):
             level: dict[str, Any] = {"label": label}
-            description = entry.get("description")
-            if isinstance(description, str):
+            description = _rubric_text(entry.get("description"))
+            if description is not None:
                 level["description"] = description
             return level
     # A structured level with no label: keep the whole thing readable as one.
     return {"label": _json_text(entry)}
 
 
+def _decision_image_part_from_url(url: Any) -> dict[str, Any] | None:
+    """A Decisions ``input_image`` part when ``url`` is a value the wire accepts."""
+    if not isinstance(url, str):
+        return None
+    if url.startswith(("http://", "https://")) or (url.startswith("data:") and ";base64," in url):
+        return {"type": "input_image", "image_url": url}
+    return None
+
+
+def _systemone_content_segment(part: Any) -> _Segment | None:
+    """One Chat/Gemini-style media part rendered as a Decisions segment."""
+    if not isinstance(part, dict):
+        return None
+    kind = part.get("type")
+    if kind == "text" and isinstance(part.get("text"), str):
+        return ("text", part["text"])
+    if kind == "image_url":
+        image_url = part.get("image_url")
+        url = image_url.get("url") if isinstance(image_url, dict) else image_url
+        if _decision_image_part_from_url(url) is not None:
+            return ("image", url)
+        return None
+    if kind == "image":
+        data = part.get("data")
+        media_type = part.get("mime_type")
+        if isinstance(data, str) and data and isinstance(media_type, str) and media_type:
+            url = f"data:{media_type};base64,{data}"
+            if _decision_image_part_from_url(url) is not None:
+                return ("image", url)
+        uri = part.get("uri")
+        if _decision_image_part_from_url(uri) is not None:
+            return ("image", uri)
+    return None
+
+
+def _systemone_content_segments(value: Any) -> list[_Segment] | None:
+    """Recognise a single content block or a content-block array on System One.
+
+    OpenRouter and OpenCode read Chat-style ``image_url`` parts in ``state``;
+    Gemini reads typed ``text``/``image`` blocks. Arbitrary structured state keeps
+    the JSON-text fallback unless at least one item is such a content block.
+    """
+    if isinstance(value, dict):
+        segment = _systemone_content_segment(value)
+        return [segment] if segment is not None else None
+    if not isinstance(value, list):
+        return None
+    recognised = any(
+        isinstance(item, dict) and _systemone_content_segment(item) is not None for item in value
+    )
+    if not recognised:
+        return None
+    segments: list[_Segment] = []
+    for item in value:
+        segment = _systemone_content_segment(item)
+        if segment is not None:
+            segments.append(segment)
+        elif isinstance(item, str):
+            segments.append(("text", item))
+        else:
+            segments.append(("text", _json_text(item)))
+    return segments
+
+
+def _decision_content_parts(segments: list[_Segment]) -> list[dict[str, Any]]:
+    parts: list[dict[str, Any]] = []
+    for kind, value in segments:
+        if kind == "text":
+            if value:
+                parts.append({"type": "input_text", "text": value})
+            continue
+        image = _decision_image_part_from_url(value)
+        if image is not None:
+            parts.append(image)
+    return parts
+
+
+def _decision_instructions(instructions: Any) -> Any:
+    """Render System One instructions for the Decisions question envelope."""
+    if isinstance(instructions, str):
+        return instructions
+    segments = _systemone_content_segments(instructions)
+    if segments is None:
+        # Decisions takes a string or content parts; a structured payload holding
+        # the question plus data cannot be flattened without losing its shape.
+        return _json_text(instructions)
+    if not any(kind == "image" for kind, _ in segments):
+        return "\n\n".join(value for _, value in segments) or instructions
+    return _decision_content_parts(segments)
+
+
 def _systemone_question_to_decision(
     question: dict[str, Any], name: str, model: str
 ) -> dict[str, Any]:
-    instructions = question.get("instructions")
-    if not isinstance(instructions, str):
-        # Decisions requires a string; System One accepts a structured payload
-        # holding the question plus the data it references.
-        instructions = _json_text(instructions)
+    instructions = _decision_instructions(question.get("instructions"))
     kind = question.get("type")
     criteria = question.get("criteria")
     if kind == "noul":
@@ -598,8 +727,9 @@ def _systemone_question_to_decision(
         if isinstance(criteria, dict):
             for value, description in criteria.items():
                 option: dict[str, Any] = {"value": value}
-                if isinstance(description, str):
-                    option["description"] = description
+                rendered = _rubric_text(description)
+                if rendered is not None:
+                    option["description"] = rendered
                 choices.append(option)
         return {
             "type": "choice",
@@ -631,20 +761,6 @@ def _systemone_question_to_decision(
     )
 
 
-def _image_part(base64_data: str) -> dict[str, Any]:
-    """Build an ``input_image`` part from raw base64.
-
-    Decisions needs a data URL, so the media type is sniffed from the payload's
-    magic bytes. ``# lossy``: an unrecognized format is declared PNG, which is
-    what System One's own image channel assumes.
-    """
-    media_type = _sniff_image_media_type(base64_data)
-    return {
-        "type": "input_image",
-        "image_url": f"data:{media_type};base64,{base64_data}",
-    }
-
-
 def _sniff_image_media_type(base64_data: str) -> str:
     """Identify an image's media type from the leading bytes of its base64.
 
@@ -668,21 +784,34 @@ def _sniff_image_media_type(base64_data: str) -> str:
 
 
 def systemone_to_decisions_request(request: InternalSystemOneRequest) -> InternalDecisionRequest:
-    state = request.state if isinstance(request.state, str) else _json_text(request.state)
-    # Ollama's raw-base64 ``images`` is the only System One image channel; the
-    # other upstreams strip it under the unknown-fields policy, so images here
-    # mean the request was addressed to an image-capable upstream.
+    """Convert a System One request into the Decisions request that answers it.
+
+    A top-level content-part array keeps its images as ``input_image`` parts
+    (OpenRouter/OpenCode ``image_url`` parts, Gemini typed image blocks), and
+    Ollama's raw-base64 ``images`` become inline data URLs. A structured ``state``
+    without recognised content parts stays JSON text.
+    """
+    state_segments = _systemone_content_segments(request.state)
+    if state_segments is None:
+        state_text = request.state if isinstance(request.state, str) else _json_text(request.state)
+        segments: list[_Segment] = [("text", state_text)]
+    else:
+        segments = state_segments
+
     images = request.extra.get("images")
-    image_parts = (
-        [_image_part(entry) for entry in images if isinstance(entry, str)]
-        if isinstance(images, list)
-        else []
-    )
-    payload: Any = (
-        [{"role": "user", "content": [{"type": "input_text", "text": state}, *image_parts]}]
-        if image_parts
-        else state
-    )
+    if isinstance(images, list):
+        for entry in images:
+            if isinstance(entry, str):
+                media_type = _sniff_image_media_type(entry)
+                segments.append(("image", f"data:{media_type};base64,{entry}"))
+
+    if any(kind == "image" for kind, _ in segments):
+        content = _decision_content_parts(segments)
+        payload: Any = [{"role": "user", "content": content}] if content else ""
+    elif state_segments is not None:
+        payload = "\n\n".join(value for kind, value in segments if kind == "text")
+    else:
+        payload = segments[0][1]
     questions = [
         _systemone_question_to_decision(question, key, request.model)
         for key, question in request.questions.items()

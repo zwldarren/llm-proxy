@@ -28,12 +28,16 @@ class SystemOneCapabilityMixin:
     #: :data:`~llm_proxy.models.systemone.SystemOneImageChannel`). The wire format
     #: has no image field, so a bridged Decisions request's pictures reach the
     #: upstream through the channel it documents (``images`` for Ollama,
-    #: ``state_parts`` for OpenRouter, ``assets`` for TypeSafe); unset sends text
-    #: alone.
+    #: ``state_parts`` for OpenRouter and OpenCode, ``assets`` for TypeSafe,
+    #: ``content_parts`` for Gemini); unset sends text alone.
     SYSTEMONE_IMAGE_CHANNEL: SystemOneImageChannel | None = None
 
     def _build_systemone_raw(self: SystemOneSelf, request: Any) -> dict[str, Any]:
         return self._get_serializer().build_provider_systemone_request(request)
+
+    #: Whether a question's own image joins the shared evidence instead of its
+    #: instructions (OpenCode reads Chat-style media parts only in top-level state).
+    SYSTEMONE_QUESTION_IMAGES_SHARED: bool = False
 
     def _systemone_url(self: SystemOneSelf, request: InternalSystemOneRequest) -> str:
         return self._resolve_endpoint_url("systemone", self.SYSTEMONE_ENDPOINT, model=request.model)
@@ -42,9 +46,10 @@ class SystemOneCapabilityMixin:
         """URL a bridged ``/v1/decisions`` request reaches.
 
         The same route as System One by default. An upstream serving the envelope on
-        a Decisions-named route overrides this: OpenRouter points it at
-        ``/api/alpha/decisions`` through its own ``endpoint_base_urls.decisions`` key,
-        so that override does not move the System One route.
+        a Decisions-named route overrides this: OpenRouter serves it on
+        ``/api/v1/decisions`` and resolves that endpoint through its own
+        ``endpoint_base_urls.decisions`` key, so the override does not move the
+        System One route.
         """
         return self._systemone_url(request)
 

@@ -30,6 +30,7 @@ from llm_proxy.models.systemone import (
 from llm_proxy.models.types import Usage
 
 PNG_B64 = "iVBORw0KGgo="
+PNG_DATA_URL = f"data:image/png;base64,{PNG_B64}"
 
 
 def _decision_request(**overrides) -> InternalDecisionRequest:
@@ -887,6 +888,86 @@ class TestSystemOneToDecisionsRequest:
     def test_no_images_means_a_plain_string_input(self):
         request = systemone_to_decisions_request(_systemone_request())
         assert isinstance(request.input, str)
+
+    def test_openrouter_state_parts_keep_their_images(self):
+        request = systemone_to_decisions_request(
+            _systemone_request(
+                state=[
+                    "Inspect this photo.",
+                    {"type": "image_url", "image_url": {"url": PNG_DATA_URL}},
+                ]
+            )
+        )
+        assert request.input == [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "input_text", "text": "Inspect this photo."},
+                    {"type": "input_image", "image_url": PNG_DATA_URL},
+                ],
+            }
+        ]
+
+    def test_gemini_content_blocks_keep_their_images(self):
+        request = systemone_to_decisions_request(
+            _systemone_request(
+                state=[
+                    {"type": "text", "text": "Inspect this photo."},
+                    {"type": "image", "data": PNG_B64, "mime_type": "image/png"},
+                ]
+            )
+        )
+        assert request.input[0]["content"] == [
+            {"type": "input_text", "text": "Inspect this photo."},
+            {"type": "input_image", "image_url": PNG_DATA_URL},
+        ]
+
+    def test_instruction_content_parts_keep_their_images(self):
+        request = systemone_to_decisions_request(
+            _systemone_request(
+                questions={
+                    "match": {
+                        "type": "noul",
+                        "instructions": [
+                            "Compare this:",
+                            {"type": "image_url", "image_url": {"url": PNG_DATA_URL}},
+                        ],
+                        "criteria": {"true": "Same object.", "false": "Different."},
+                    }
+                }
+            )
+        )
+        assert request.questions[0]["instructions"] == [
+            {"type": "input_text", "text": "Compare this:"},
+            {"type": "input_image", "image_url": PNG_DATA_URL},
+            {
+                "type": "input_text",
+                "text": "Answer true when: Same object.\nAnswer false when: Different.",
+            },
+        ]
+
+    def test_share_question_images_keeps_state_parts_supported_everywhere(self):
+        request = decisions_to_systemone_request(
+            _decision_request(
+                questions=[
+                    {
+                        "type": "predicate",
+                        "name": "damaged",
+                        "instructions": [
+                            {"type": "input_text", "text": "Is it damaged?"},
+                            {"type": "input_image", "image_url": PNG_DATA_URL},
+                        ],
+                    }
+                ]
+            ),
+            image_channel="state_parts",
+            share_question_images=True,
+        )
+        assert request.state == [
+            "I was charged twice for my order.",
+            {"type": "image_url", "image_url": {"url": PNG_DATA_URL}},
+        ]
+        assert request.questions["damaged"]["instructions"] == "Is it damaged?"
 
     def test_unexpressible_question_type_is_rejected_loudly(self):
         # Decisions cannot express it, and dropping the question would silently
