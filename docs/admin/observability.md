@@ -141,6 +141,9 @@ Every figure reflects the selected range, with breakdowns by provider, model, an
 - Completed batch jobs and routing-judge calls are included in spend, budgets, and
   per-key model breakdowns, while request counts and success rate count only direct
   client requests.
+- Client disconnects are logged as **499** and counted as cancelled requests. They stay
+  in the request total but are excluded from the success rate and its health tier, so a
+  range containing only cancellations shows **N/A**.
 - Latency and throughput metrics are averages. Cache savings require
   `cached_read_cost_per_1m` on the model and report net savings (read savings minus
   write premiums), which can be negative on write-heavy turns.

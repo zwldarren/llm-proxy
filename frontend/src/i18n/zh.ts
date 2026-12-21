@@ -199,6 +199,10 @@ export default {
     statusDegraded: "降级",
     statusCritical: "严重",
     statusNoTraffic: "无流量",
+    statusCancelledOnly: "全部取消",
+    notAvailable: "不适用",
+    cancelledExcluded: "{count} 次取消，不计入成功率",
+    allCancelled: "全部 {count} 次请求均已取消",
     // Error drill-down (dashboard success-rate cell links here)
     viewErrors: "查看错误",
     viewErrorsForRate: "查看错误（成功率 {rate}）",
@@ -2082,6 +2086,8 @@ export default {
     lastNDays: "近 {n} 天",
     requests: "请求数",
     requestsShort: "次",
+    cancelled: "已取消",
+    notAvailable: "不适用",
     inputTokens: "输入 Tokens",
     outputTokens: "输出 Tokens",
     successRate: "成功率",
@@ -2357,6 +2363,7 @@ export default {
       outcome_success: "成功",
       outcome_failure: "失败",
       outcome_error: "错误",
+      outcome_cancelled: "已取消",
       // Auth method labels
       authMethod_api_key: "API 密钥",
       authMethod_jwt: "JWT",

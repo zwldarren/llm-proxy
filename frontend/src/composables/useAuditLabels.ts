@@ -31,6 +31,7 @@ export function useAuditLabels() {
     success: "success",
     failure: "warning",
     error: "error",
+    cancelled: "unknown",
   };
 
   /**
@@ -38,6 +39,7 @@ export function useAuditLabels() {
    * - success -> "success"
    * - failure -> "warning"
    * - error   -> "error"
+   * - cancelled -> "unknown" (a 499 is not a failure)
    */
   const outcomeStatus = (
     value: string | null | undefined

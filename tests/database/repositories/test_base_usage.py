@@ -148,6 +148,7 @@ def _usage_row(**overrides) -> SimpleNamespace:
         total_output_tokens=2000,
         avg_response_time_ms=350.0,
         success_count=95,
+        cancelled_count=0,
         total_cache_creation_tokens=10,
         total_cache_read_tokens=20,
         total_cached_prompt_tokens=30,
@@ -243,13 +244,41 @@ class TestGetUsageStats:
 
         assert stats["success_rate"] == 95.0
 
-    async def test_success_rate_zero_when_no_requests(self):
+    async def test_cancelled_requests_leave_the_success_rate_denominator(self):
+        row = _usage_row(total_requests=100, success_count=90, cancelled_count=10)
+        repo = self._repo_with_row(_make_model(with_ttft=True), row)
+
+        stats = await repo.get_usage_stats()
+
+        assert stats["total_requests"] == 100
+        assert stats["cancelled_requests"] == 10
+        assert stats["success_rate"] == 100.0
+
+    async def test_partial_cancellations_keep_real_failures_in_the_denominator(self):
+        row = _usage_row(total_requests=100, success_count=72, cancelled_count=20)
+        repo = self._repo_with_row(_make_model(with_ttft=True), row)
+
+        stats = await repo.get_usage_stats()
+
+        assert stats["success_rate"] == 90.0
+
+    async def test_all_cancelled_requests_have_no_success_rate(self):
+        row = _usage_row(total_requests=10, success_count=0, cancelled_count=10)
+        repo = self._repo_with_row(_make_model(with_ttft=True), row)
+
+        stats = await repo.get_usage_stats()
+
+        assert stats["total_requests"] == 10
+        assert stats["cancelled_requests"] == 10
+        assert stats["success_rate"] is None
+
+    async def test_success_rate_none_when_no_requests(self):
         row = _usage_row(total_requests=0, success_count=0)
         repo = self._repo_with_row(_make_model(with_ttft=True), row)
 
         stats = await repo.get_usage_stats()
 
-        assert stats["success_rate"] == 0.0
+        assert stats["success_rate"] is None
 
     async def test_ttft_omitted_when_disabled(self):
         row = _usage_row()

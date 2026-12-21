@@ -1259,10 +1259,12 @@ export interface ImageEditRequest extends BaseImageRequest {
 export interface UsageSummary {
   total_cost: number;
   total_requests: number;
+  cancelled_requests: number;
   total_input_tokens: number;
   total_output_tokens: number;
   avg_response_time_ms: number;
-  success_rate: number;
+  /** null when every request in the range was cancelled (no rate to compute). */
+  success_rate: number | null;
   avg_ttft_ms: number;
   avg_tokens_per_second: number;
   // Cache token statistics

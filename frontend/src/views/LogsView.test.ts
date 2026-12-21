@@ -69,6 +69,7 @@ vi.mock("@/services/api/logs", () => {
           summary: {
             total_cost: 0,
             total_requests: 0,
+            cancelled_requests: 0,
             total_input_tokens: 0,
             total_output_tokens: 0,
             avg_response_time_ms: 0,

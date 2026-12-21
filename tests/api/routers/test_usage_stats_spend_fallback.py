@@ -9,9 +9,10 @@ from llm_proxy.api.routers.logs import get_usage_stats
 from llm_proxy.database.repositories.usage_repository import UsageRepository
 
 
-def _summary(**overrides: float | int) -> dict[str, float | int]:
-    values: dict[str, float | int] = {
+def _summary(**overrides: float | int | None) -> dict[str, float | int | None]:
+    values: dict[str, float | int | None] = {
         "total_requests": 0,
+        "cancelled_requests": 0,
         "total_cost": 0.0,
         "total_input_tokens": 0,
         "total_output_tokens": 0,
@@ -77,3 +78,16 @@ async def test_an_actually_empty_usage_window_still_falls_back_to_logs(monkeypat
     assert response.summary.total_requests == 1
     assert response.summary.total_cost == 2.0
     assert logs_router._fetch_usage_from_repo.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_all_cancelled_window_reports_no_success_rate(monkeypatch):
+    cancelled = _summary(
+        total_requests=10, cancelled_requests=10, success_rate=None, total_cost=0.5
+    )
+    response = await _call_usage_stats(monkeypatch, cancelled, cancelled)
+
+    assert response.summary.total_requests == 10
+    assert response.summary.cancelled_requests == 10
+    assert response.summary.success_rate is None
+    assert response.summary.total_cost == 0.5

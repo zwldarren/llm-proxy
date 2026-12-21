@@ -135,9 +135,14 @@ const auditActionLabelText = (log: LogItem): string =>
  * Result of an audit operation, as the mobile card's first-line badge.
  * Prefers the backend `outcome`; legacy rows fall back to the status code.
  */
-const auditOutcome = computed(() => {
+type StatusKind = "success" | "warning" | "error" | "unknown";
+
+const auditOutcome = computed<{ status: StatusKind; label: string }>(() => {
   if (props.log.outcome) {
     return { status: outcomeStatus(props.log.outcome), label: formatOutcome(props.log.outcome) };
+  }
+  if (props.log.status_code === 499) {
+    return { status: "unknown", label: formatOutcome("cancelled") };
   }
   const status = getStatusType(props.log.status_code);
   const label =

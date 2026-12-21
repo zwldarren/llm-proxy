@@ -29,9 +29,11 @@ curl -s http://localhost:8080/api/health/ready | jq .
 | Retries and fallbacks | Log metadata: `retry_count`, `fallback_count`, `fallback_providers` |
 | Circuit breaker state | `GET /api/config/circuit-breaker` (admin), with reset endpoints |
 | Latest log timestamp and total count (lightweight, for polling) | `GET /api/logs/stats` |
-| Client disconnects | Logs with status **499** |
+| Client disconnects | Logs with status **499**; counted in `summary.cancelled_requests` and excluded from the success rate |
 
 Usage buckets are always UTC days and hours regardless of server timezone: a `start_date` without an offset selects a UTC day, and `daily_usage` keys are UTC dates. Pass a full ISO timestamp with an offset to query a local day.
+
+The success rate excludes 499 client disconnects (`summary.cancelled_requests`). It is `null` when every request in the range was cancelled.
 
 ::: note Averages, not percentiles
 Latency and throughput are reported as averages; there are no p50/p95/p99 endpoints. To compute percentiles, export request logs (`GET /api/logs`, cursor pagination, up to 200 per page) into your own store.

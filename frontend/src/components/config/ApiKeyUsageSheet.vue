@@ -93,53 +93,67 @@ watch(
 
 const summary = computed(() => usage.value?.summary ?? null);
 const hasData = computed(() => (summary.value?.total_requests ?? 0) > 0);
+const cancelledRequests = computed(() => summary.value?.cancelled_requests ?? 0);
 // Only the very first load shows skeletons; a range change keeps the previous
 // numbers on screen (dimmed) so the layout does not jump.
 const showSkeleton = computed(() => loading.value && !usage.value);
 
-const statCards = computed(() => [
-  {
-    key: "spend",
-    label: t("apiKeys.totalSpend"),
-    value: formatCost(summary.value?.total_cost),
-    // The short form reads at a glance; the exact figure is one hover away.
-    title:
-      summary.value?.total_cost != null
-        ? formatCostWithPrecision(summary.value.total_cost, 6)
-        : undefined,
-  },
-  {
-    key: "requests",
-    label: t("apiKeys.requests"),
-    value: formatNumberWithSuffix(summary.value?.total_requests ?? 0),
-  },
-  {
-    key: "input",
-    label: t("apiKeys.inputTokens"),
-    value: formatNumberWithSuffix(summary.value?.total_input_tokens ?? 0),
-  },
-  {
-    key: "output",
-    label: t("apiKeys.outputTokens"),
-    value: formatNumberWithSuffix(summary.value?.total_output_tokens ?? 0),
-  },
-  {
-    key: "success",
-    label: t("apiKeys.successRate"),
-    value:
-      summary.value && summary.value.total_requests > 0
-        ? formatPercentage(summary.value.success_rate)
-        : "—",
-  },
-  {
-    key: "latency",
-    label: t("apiKeys.avgLatency"),
-    value:
-      summary.value && summary.value.total_requests > 0
-        ? formatDuration(summary.value.avg_response_time_ms)
-        : "—",
-  },
-]);
+const statCards = computed(() => {
+  const cards = [
+    {
+      key: "spend",
+      label: t("apiKeys.totalSpend"),
+      value: formatCost(summary.value?.total_cost),
+      // The short form reads at a glance; the exact figure is one hover away.
+      title:
+        summary.value?.total_cost != null
+          ? formatCostWithPrecision(summary.value.total_cost, 6)
+          : undefined,
+    },
+    {
+      key: "requests",
+      label: t("apiKeys.requests"),
+      value: formatNumberWithSuffix(summary.value?.total_requests ?? 0),
+    },
+    {
+      key: "input",
+      label: t("apiKeys.inputTokens"),
+      value: formatNumberWithSuffix(summary.value?.total_input_tokens ?? 0),
+    },
+    {
+      key: "output",
+      label: t("apiKeys.outputTokens"),
+      value: formatNumberWithSuffix(summary.value?.total_output_tokens ?? 0),
+    },
+    {
+      key: "success",
+      label: t("apiKeys.successRate"),
+      value:
+        summary.value && summary.value.total_requests > 0
+          ? summary.value.success_rate !== null
+            ? formatPercentage(summary.value.success_rate)
+            : t("apiKeys.notAvailable")
+          : "—",
+    },
+    {
+      key: "latency",
+      label: t("apiKeys.avgLatency"),
+      value:
+        summary.value && summary.value.total_requests > 0
+          ? formatDuration(summary.value.avg_response_time_ms)
+          : "—",
+    },
+  ];
+  if (cancelledRequests.value > 0) {
+    cards.push({
+      key: "cancelled",
+      label: t("apiKeys.cancelled"),
+      value: formatNumberWithSuffix(cancelledRequests.value),
+      title: undefined,
+    });
+  }
+  return cards;
+});
 
 // --- Budget window ----------------------------------------------------------
 // The enforced budget is the spend inside the current UTC window (tracked by

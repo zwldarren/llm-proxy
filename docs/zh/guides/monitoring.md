@@ -29,9 +29,11 @@ curl -s http://localhost:8080/api/health/ready | jq .
 | 重试与回退 | 日志元数据：`retry_count`、`fallback_count`、`fallback_providers` |
 | 熔断器状态 | `GET /api/config/circuit-breaker`（管理员），另有重置端点 |
 | 最新日志时间戳与总条数（轻量，适合轮询） | `GET /api/logs/stats` |
-| 客户端断开 | 状态为 **499** 的日志 |
+| 客户端断开 | 状态为 **499** 的日志；计入 `summary.cancelled_requests`，不计入成功率 |
 
 使用统计的桶一律按 UTC 切分，与服务器时区无关：不带时区偏移的 `start_date` 按 UTC 当天解析，`daily_usage` 的键也是 UTC 日期。要按本地日期查询，请传带偏移的完整 ISO 时间戳。
+
+成功率不计入 499 客户端断开（统计在 `summary.cancelled_requests`）。如果所选范围内全部请求都被取消，成功率为 `null`。
 
 ::: note 平均值，不含百分位数
 延迟和吞吐只报告平均值，没有 p50/p95/p99 端点。需要百分位数时，可以通过 `GET /api/logs`（游标分页，每页最多 200 条）将请求日志导出到自己的存储中计算。

@@ -252,8 +252,8 @@ class TestDetermineOutcome:
     def test_failure_400(self):
         assert determine_outcome(400) == Outcome.FAILURE
 
-    def test_failure_499(self):
-        assert determine_outcome(499) == Outcome.FAILURE
+    def test_cancelled_499(self):
+        assert determine_outcome(499) == Outcome.CANCELLED
 
     def test_error_500(self):
         assert determine_outcome(500) == Outcome.ERROR

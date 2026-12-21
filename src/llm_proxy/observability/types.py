@@ -54,6 +54,7 @@ class Outcome(StrEnum):
     SUCCESS = "success"
     FAILURE = "failure"
     ERROR = "error"
+    CANCELLED = "cancelled"
 
 
 class McpOperationType(StrEnum):

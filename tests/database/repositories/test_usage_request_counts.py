@@ -31,6 +31,7 @@ class _StubRow:
     total_output_tokens = 0
     avg_response_time_ms = 0.0
     success_count = 0
+    cancelled_count = 0
     total_cache_creation_tokens = 0
     total_cache_read_tokens = 0
     total_cached_prompt_tokens = 0
@@ -76,6 +77,10 @@ async def test_summary_counts_only_endpoint_rows_for_a_spend_view() -> None:
     success_clause = sql.split("AS success_count")[0]
     assert "usage_records.status_code >= 200" in success_clause
     assert "usage_records.log_type = 'endpoint'" in success_clause
+    # Cancelled requests (499) come from endpoint rows only too.
+    cancelled_clause = sql.split("AS cancelled_count")[0]
+    assert "usage_records.status_code = 499" in cancelled_clause
+    assert "usage_records.log_type = 'endpoint'" in cancelled_clause
 
 
 async def test_an_empty_filter_list_counts_every_row() -> None:

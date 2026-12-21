@@ -30,6 +30,7 @@ from llm_proxy.core.exceptions import (
     ValidationError,
 )
 from llm_proxy.core.request_facts import get_request_identity
+from llm_proxy.core.utils import coerce_float, safe_float, safe_int
 from llm_proxy.database import ApiKeyRepository, UserRepository
 from llm_proxy.database.repositories.api_keys import _UNSET, ApiKeyRecord
 from llm_proxy.database.repositories.usage_repository import (
@@ -304,7 +305,21 @@ async def get_api_key_usage(
     )
 
     return ApiKeyUsageResponse(
-        summary=UsageSummary(**summary),
+        summary=UsageSummary(
+            total_cost=safe_float(summary.get("total_cost", 0.0)),
+            total_requests=safe_int(summary.get("total_requests", 0)),
+            cancelled_requests=safe_int(summary.get("cancelled_requests", 0)),
+            total_input_tokens=safe_int(summary.get("total_input_tokens", 0)),
+            total_output_tokens=safe_int(summary.get("total_output_tokens", 0)),
+            avg_response_time_ms=safe_float(summary.get("avg_response_time_ms", 0.0)),
+            success_rate=coerce_float(summary.get("success_rate")),
+            total_cache_creation_tokens=safe_int(summary.get("total_cache_creation_tokens", 0)),
+            total_cache_read_tokens=safe_int(summary.get("total_cache_read_tokens", 0)),
+            total_cached_prompt_tokens=safe_int(summary.get("total_cached_prompt_tokens", 0)),
+            cache_savings_usd=safe_float(summary.get("cache_savings_usd", 0.0)),
+            avg_ttft_ms=safe_float(summary.get("avg_ttft_ms", 0.0)),
+            avg_tokens_per_second=safe_float(summary.get("avg_tokens_per_second", 0.0)),
+        ),
         by_model=[UsageByModel(**row) for row in by_model],
         daily_usage=[DailyUsage(**row) for row in daily_usage],
     )

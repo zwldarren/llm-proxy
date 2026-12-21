@@ -9,6 +9,10 @@ from sqlalchemy.sql import case
 from llm_proxy.database import is_sqlite
 from llm_proxy.database.repositories.base import BaseRepository
 
+#: HTTP status the proxy logs when the client disconnects before a response
+#: completes. It is counted as a request but not as a failure.
+CANCELLED_STATUS_CODE = 499
+
 
 class BaseUsageRepository(BaseRepository):
     """Shared usage query logic for LogRepository and UsageRepository, parameterized
@@ -109,14 +113,28 @@ class BaseUsageRepository(BaseRepository):
             0,
         )
 
+    def _request_row_conditions(self, log_type: str | Sequence[str] | None) -> list[Any]:
+        """Conditions that narrow a status aggregate the way request counts are."""
+        if self._counts_only_endpoint_rows(log_type):
+            return [self.model.log_type == self.REQUEST_LOG_TYPE]
+        return []
+
     def _success_aggregate(self, log_type: str | Sequence[str] | None) -> Any:
         """The ``success_count`` aggregate, narrowed the same way requests are."""
         conditions: list[Any] = [
             self.model.status_code >= 200,
             self.model.status_code < 300,
+            *self._request_row_conditions(log_type),
         ]
-        if self._counts_only_endpoint_rows(log_type):
-            conditions.append(self.model.log_type == self.REQUEST_LOG_TYPE)
+        return func.coalesce(func.sum(case((and_(*conditions), 1), else_=0)), 0)
+
+    def _cancelled_aggregate(self, log_type: str | Sequence[str] | None) -> Any:
+        """The ``cancelled_count`` aggregate: client disconnects (499), narrowed
+        the same way requests are so they stay in the same denominator family."""
+        conditions: list[Any] = [
+            self.model.status_code == CANCELLED_STATUS_CODE,
+            *self._request_row_conditions(log_type),
+        ]
         return func.coalesce(func.sum(case((and_(*conditions), 1), else_=0)), 0)
 
     def _usage_aggregates(self, log_type: str | Sequence[str] | None = "endpoint") -> list[Any]:
@@ -252,12 +270,16 @@ class BaseUsageRepository(BaseRepository):
         user_id: int | None = None,
         api_key_name: str | None = None,
         model: str | None = None,
-    ) -> dict[str, float | int]:
+    ) -> dict[str, float | int | None]:
         """Aggregated usage statistics.
 
         ``total_requests``/``success_rate`` count only ``endpoint`` rows when the
         filter spans several row kinds: judge calls and batch aggregates carry
         cost but are not requests (ADR-0018, ADR-0058).
+
+        ``cancelled_requests`` are the 499 rows among those requests. They stay
+        in ``total_requests`` but are excluded from the success-rate denominator,
+        so ``success_rate`` is ``None`` when no non-cancelled request remains.
         """
         filters = self._build_time_filters(
             start_ts=start_ts,
@@ -275,6 +297,7 @@ class BaseUsageRepository(BaseRepository):
             func.coalesce(func.sum(self.model.completion_tokens), 0).label("total_output_tokens"),
             func.coalesce(func.avg(self.model.response_time_ms), 0.0).label("avg_response_time_ms"),
             self._success_aggregate(log_type).label("success_count"),
+            self._cancelled_aggregate(log_type).label("cancelled_count"),
             func.coalesce(func.sum(self.model.cache_creation_input_tokens), 0).label(
                 "total_cache_creation_tokens"
             ),
@@ -332,16 +355,21 @@ class BaseUsageRepository(BaseRepository):
         total_output_tokens = int(row.total_output_tokens)
         avg_response_time_ms = float(row.avg_response_time_ms)
         success_count = int(row.success_count)
-        success_rate = (success_count / total_requests * 100) if total_requests > 0 else 0.0
+        cancelled_requests = int(row.cancelled_count)
+        completed_requests = total_requests - cancelled_requests
+        success_rate = (
+            (success_count / completed_requests * 100) if completed_requests > 0 else None
+        )
         total_cache_creation_tokens = int(row.total_cache_creation_tokens)
         total_cache_read_tokens = int(row.total_cache_read_tokens)
         total_cached_prompt_tokens = int(row.total_cached_prompt_tokens)
         cache_savings_usd = float(row.cache_savings_usd)
         avg_tokens_per_second = float(row.avg_tokens_per_second)
 
-        response: dict[str, float | int] = {
+        response: dict[str, float | int | None] = {
             "total_cost": total_cost,
             "total_requests": total_requests,
+            "cancelled_requests": cancelled_requests,
             "total_input_tokens": total_input_tokens,
             "total_output_tokens": total_output_tokens,
             "avg_response_time_ms": avg_response_time_ms,

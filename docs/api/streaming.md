@@ -140,7 +140,8 @@ Configuration and caveats: [Reverse Proxy & TLS](../deployment/reverse-proxy.md#
 ## Disconnects
 
 If the client goes away mid-stream, the upstream call is cancelled and the request is
-logged as **499**; partial usage is still billed and counted.
+logged as **499** and counted as cancelled; partial usage is still billed. Cancelled
+requests are excluded from the success rate.
 
 The proxy only observes that the socket closed, never why: an SDK read timeout, a
 closed browser tab, `proxy_read_timeout` in nginx and a Cloudflare 524 are

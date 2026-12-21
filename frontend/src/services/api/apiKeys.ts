@@ -71,10 +71,11 @@ export interface ApiKeySpendSummary {
 interface UsageSummary {
   total_cost: number;
   total_requests: number;
+  cancelled_requests: number;
   total_input_tokens: number;
   total_output_tokens: number;
   avg_response_time_ms: number;
-  success_rate: number;
+  success_rate: number | null;
   avg_ttft_ms: number;
   avg_tokens_per_second: number;
   total_cache_creation_tokens: number;

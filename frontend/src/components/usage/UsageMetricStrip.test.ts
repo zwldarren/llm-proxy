@@ -30,6 +30,7 @@ import type { UsageByProvider, UsageSummary } from "@/types/schemas";
 const summary: UsageSummary = {
   total_cost: 3.81,
   total_requests: 1234,
+  cancelled_requests: 0,
   total_input_tokens: 100000,
   total_output_tokens: 20000,
   avg_response_time_ms: 1500,
@@ -67,6 +68,10 @@ const byProvider: UsageByProvider[] = [
 
 function mountStrip() {
   return mount(UsageMetricStrip, { props: { summary, byProvider } });
+}
+
+function mountStripWith(usageSummary: UsageSummary) {
+  return mount(UsageMetricStrip, { props: { summary: usageSummary, byProvider } });
 }
 
 describe("UsageMetricStrip", () => {
@@ -114,7 +119,8 @@ describe("UsageMetricStrip", () => {
         summary: {
           ...summary,
           total_requests: 0,
-          success_rate: 0,
+          cancelled_requests: 0,
+          success_rate: null,
           total_cost: 0,
           total_input_tokens: 0,
           total_output_tokens: 0,
@@ -129,6 +135,39 @@ describe("UsageMetricStrip", () => {
     expect(text).toContain("home.noTrafficInRange");
     expect(text).not.toContain("home.viewErrors");
     expect(wrapper.find("[aria-label]").exists()).toBe(false);
+  });
+
+  it("shows N/A instead of a critical tier when every request was cancelled", () => {
+    const wrapper = mount(UsageMetricStrip, {
+      props: {
+        summary: {
+          ...summary,
+          total_requests: 10,
+          cancelled_requests: 10,
+          success_rate: null,
+        },
+        byProvider,
+      },
+    });
+    const text = wrapper.text();
+    expect(text).toContain("home.statusCancelledOnly");
+    expect(text).toContain("home.notAvailable");
+    expect(text).toContain("home.allCancelled");
+    expect(text).not.toContain("home.statusCritical");
+    expect(text).not.toContain("home.viewErrors");
+    expect(wrapper.find("[aria-label]").exists()).toBe(false);
+  });
+
+  it("reports partial cancellations as excluded from the success rate", () => {
+    const text = mountStripWith({
+      ...summary,
+      total_requests: 100,
+      cancelled_requests: 10,
+      success_rate: 100,
+    }).text();
+    expect(text).toContain("home.statusOptimal");
+    expect(text).toContain("home.cancelledExcluded");
+    expect(text).toContain("100.0%");
   });
 
   it("renders the secondary strip (token distribution + cache, with savings)", () => {

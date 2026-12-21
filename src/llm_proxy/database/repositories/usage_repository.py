@@ -64,7 +64,7 @@ class UsageRepository(BaseUsageRepository):
         user_id: int | None = None,
         api_key_name: str | None = None,
         model: str | None = None,
-    ) -> dict[str, float | int]:
+    ) -> dict[str, float | int | None]:
         return await super().get_usage_stats(
             start_ts=start_ts,
             end_ts=end_ts,

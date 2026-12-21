@@ -138,10 +138,14 @@ class LogListResponse(BaseModel):
 class UsageSummary(BaseModel):
     total_cost: float
     total_requests: int
+    #: Client disconnects (499) counted in ``total_requests`` but excluded from
+    #: the success-rate denominator.
+    cancelled_requests: int = 0
     total_input_tokens: int
     total_output_tokens: int
     avg_response_time_ms: float
-    success_rate: float
+    #: ``None`` when every request in the range was cancelled (or there were none).
+    success_rate: float | None
 
     avg_ttft_ms: float = 0.0
     avg_tokens_per_second: float = 0.0

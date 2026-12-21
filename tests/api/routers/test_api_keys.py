@@ -876,6 +876,7 @@ class TestApiKeyBudgetExpiryAndSpend:
             return_value={
                 "total_cost": 2.5,
                 "total_requests": 7,
+                "cancelled_requests": 0,
                 "total_input_tokens": 100,
                 "total_output_tokens": 50,
                 "avg_response_time_ms": 120.0,

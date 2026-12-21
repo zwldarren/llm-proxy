@@ -70,25 +70,30 @@ const cacheHitRate = computed(() => {
 
 // Success tier → semantic status tokens. Color is never the sole signal:
 // the percentage, the tier label and the meter carry the same tier.
-// A range with no requests has no success rate to judge, so it gets a neutral
-// tier instead of inheriting the "0% ⇒ critical" reading.
-type SuccessTier = "success" | "warning" | "error" | "noTraffic";
+// A range with no requests, or only cancelled (499) ones, has no success rate
+// to judge, so it gets a neutral tier instead of the "0% ⇒ critical" reading.
+type SuccessTier = "success" | "warning" | "error" | "noTraffic" | "cancelledOnly";
 
 const hasTraffic = computed(() => props.summary.total_requests > 0);
-const hasErrors = computed(() => hasTraffic.value && props.summary.success_rate < 100);
+const hasRate = computed(() => hasTraffic.value && props.summary.success_rate !== null);
+const cancelledRequests = computed(() => props.summary.cancelled_requests ?? 0);
+const hasErrors = computed(() => hasRate.value && (props.summary.success_rate ?? 100) < 100);
 
 const successActionLabel = computed(() =>
   hasErrors.value ? t("home.viewErrors") : t("home.viewRequests")
 );
-const successActionAriaLabel = computed(() =>
-  hasErrors.value
-    ? t("home.viewErrorsForRate", { rate: formatPercentage(props.summary.success_rate) })
-    : t("home.viewRequestsForRate", { rate: formatPercentage(props.summary.success_rate) })
-);
+const successActionAriaLabel = computed(() => {
+  const rate = props.summary.success_rate;
+  if (rate === null) return "";
+  return hasErrors.value
+    ? t("home.viewErrorsForRate", { rate: formatPercentage(rate) })
+    : t("home.viewRequestsForRate", { rate: formatPercentage(rate) });
+});
 
 const successTier = computed<SuccessTier>(() => {
   if (!hasTraffic.value) return "noTraffic";
   const r = props.summary.success_rate;
+  if (r === null) return "cancelledOnly";
   if (r >= 99) return "success";
   if (r >= 95) return "warning";
   return "error";
@@ -126,6 +131,12 @@ const tierStyles: Record<
     meter: "bg-status-unknown",
     badge: "bg-status-unknown/15 text-status-unknown border-status-unknown/30",
     label: "home.statusNoTraffic",
+  },
+  cancelledOnly: {
+    text: "text-status-unknown",
+    meter: "bg-status-unknown",
+    badge: "bg-status-unknown/15 text-status-unknown border-status-unknown/30",
+    label: "home.statusCancelledOnly",
   },
 };
 
@@ -218,9 +229,9 @@ const tier = computed(() => tierStyles[successTier.value]);
 
       <!-- Success Rate (clickable card into Proxy Logs — filtered to errors when degraded/critical) -->
       <component
-        :is="hasTraffic ? RouterLink : 'div'"
+        :is="hasRate ? RouterLink : 'div'"
         :to="
-          hasTraffic
+          hasRate
             ? hasErrors
               ? {
                   path: '/logs',
@@ -231,19 +242,16 @@ const tier = computed(() => tierStyles[successTier.value]);
         "
         class="flight-card block p-4 transition-colors"
         :class="
-          hasTraffic
+          hasRate
             ? 'hover:border-border hover:bg-card focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50'
             : ''
         "
-        :aria-label="hasTraffic ? successActionAriaLabel : undefined"
-        :title="hasTraffic ? successActionLabel : undefined"
+        :aria-label="hasRate ? successActionAriaLabel : undefined"
+        :title="hasRate ? successActionLabel : undefined"
       >
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-1.5 text-xs text-muted-foreground font-medium">
-            <CheckCircle2
-              class="size-3.5"
-              :class="hasTraffic ? tier.text : 'text-status-unknown'"
-            />
+            <CheckCircle2 class="size-3.5" :class="hasRate ? tier.text : 'text-status-unknown'" />
             {{ t("home.successRate") }}
           </div>
           <span
@@ -256,10 +264,16 @@ const tier = computed(() => tierStyles[successTier.value]);
         <div class="mt-2.5 flex items-baseline justify-between gap-2">
           <span class="text-metric-hero" :class="tier.text">
             <ValueSwap
-              :value="hasTraffic ? formatPercentage(summary.success_rate) : ABSENT_METRIC"
+              :value="
+                hasRate
+                  ? formatPercentage(summary.success_rate ?? 0)
+                  : hasTraffic
+                    ? t('home.notAvailable')
+                    : ABSENT_METRIC
+              "
             />
           </span>
-          <span v-if="hasTraffic" class="text-xs text-muted-foreground font-medium">
+          <span v-if="hasRate" class="text-xs text-muted-foreground font-medium">
             {{ successActionLabel }} →
           </span>
         </div>
@@ -270,11 +284,19 @@ const tier = computed(() => tierStyles[successTier.value]);
           <div
             class="h-full w-full origin-left rounded-full transition-transform duration-500"
             :class="tier.meter"
-            :style="{ transform: `scaleX(${hasTraffic ? summary.success_rate / 100 : 0})` }"
+            :style="{
+              transform: `scaleX(${hasRate ? (summary.success_rate ?? 0) / 100 : 0})`,
+            }"
           />
         </div>
         <div v-if="!hasTraffic" class="mt-2 text-xs text-muted-foreground">
           {{ t("home.noTrafficInRange") }}
+        </div>
+        <div v-else-if="!hasRate" class="mt-2 text-xs text-muted-foreground">
+          {{ t("home.allCancelled", { count: cancelledRequests }) }}
+        </div>
+        <div v-else-if="cancelledRequests > 0" class="mt-2 text-xs text-muted-foreground">
+          {{ t("home.cancelledExcluded", { count: cancelledRequests }) }}
         </div>
       </component>
     </div>

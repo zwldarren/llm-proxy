@@ -201,6 +201,10 @@ export default {
     statusDegraded: "Degraded",
     statusCritical: "Critical",
     statusNoTraffic: "No traffic",
+    statusCancelledOnly: "All cancelled",
+    notAvailable: "N/A",
+    cancelledExcluded: "{count} cancelled, excluded from success rate",
+    allCancelled: "All {count} requests were cancelled",
     // Error drill-down (dashboard success-rate cell links here)
     viewErrors: "View errors",
     viewErrorsForRate: "View errors (success rate {rate})",
@@ -2361,6 +2365,7 @@ export default {
       outcome_success: "Success",
       outcome_failure: "Failure",
       outcome_error: "Error",
+      outcome_cancelled: "Cancelled",
       // Auth method labels
       authMethod_api_key: "API Key",
       authMethod_jwt: "JWT",
@@ -2581,6 +2586,8 @@ export default {
     lastNDays: "Last {n}d",
     requests: "Requests",
     requestsShort: "reqs",
+    cancelled: "Cancelled",
+    notAvailable: "N/A",
     inputTokens: "Input Tokens",
     outputTokens: "Output Tokens",
     successRate: "Success Rate",

@@ -30,7 +30,7 @@ from llm_proxy.api.schemas.logs import (
 from llm_proxy.config.manager import resolve_logging_config
 from llm_proxy.core.exceptions import AuthenticationFailedError, NotFoundError, ValidationError
 from llm_proxy.core.request_facts import get_request_identity
-from llm_proxy.core.utils import safe_float, safe_int
+from llm_proxy.core.utils import coerce_float, safe_float, safe_int
 from llm_proxy.database.connection import get_session_factory, reclaim_sqlite_space
 from llm_proxy.database.repositories import (
     LogRepository,
@@ -444,6 +444,7 @@ async def get_usage_stats(
         summary_dict.get("total_requests", 0)
     ):
         summary_dict["total_requests"] = log_summary["total_requests"]
+        summary_dict["cancelled_requests"] = log_summary.get("cancelled_requests", 0)
         summary_dict["success_rate"] = log_summary["success_rate"]
 
     # Fall back to request_logs when usage_records holds no cost or token evidence
@@ -461,10 +462,11 @@ async def get_usage_stats(
         summary=UsageSummary(
             total_cost=safe_float(summary_dict.get("total_cost", 0.0)),
             total_requests=safe_int(summary_dict.get("total_requests", 0)),
+            cancelled_requests=safe_int(summary_dict.get("cancelled_requests", 0)),
             total_input_tokens=safe_int(summary_dict.get("total_input_tokens", 0)),
             total_output_tokens=safe_int(summary_dict.get("total_output_tokens", 0)),
             avg_response_time_ms=safe_float(summary_dict.get("avg_response_time_ms", 0.0)),
-            success_rate=safe_float(summary_dict.get("success_rate", 0.0)),
+            success_rate=coerce_float(summary_dict.get("success_rate")),
             avg_ttft_ms=safe_float(summary_dict.get("avg_ttft_ms", 0.0)),
             avg_tokens_per_second=safe_float(summary_dict.get("avg_tokens_per_second", 0.0)),
             total_cache_creation_tokens=safe_int(

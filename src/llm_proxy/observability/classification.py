@@ -124,9 +124,12 @@ def determine_outcome(status_code: int | None) -> str:
     """Classify the outcome from the status code.
 
     3xx is SUCCESS (handled, not failed), 4xx FAILURE (client error), 5xx ERROR;
+    499 is CANCELLED (the client disconnected before the response completed);
     a missing status code is ERROR.
     """
     if status_code is not None:
+        if status_code == 499:
+            return Outcome.CANCELLED
         if status_code < 400:
             return Outcome.SUCCESS
         if status_code < 500:
