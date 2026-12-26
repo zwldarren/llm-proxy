@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from llm_proxy.api.middleware.body_limit import body_size_limit_middleware
+from llm_proxy.api.middleware.body_limit import BodySizeLimitMiddleware
 from llm_proxy.config.types import ProxyAuthConfig, ProxyConfig, SecurityParams, ServerParams
 
 _TEST_AUTH = ProxyAuthConfig(jwt_secret="a" * 32)
@@ -22,7 +22,7 @@ def _build_app(max_bytes: int) -> FastAPI:
         )
     )
     app.state.config_manager = config_manager
-    app.middleware("http")(body_size_limit_middleware)
+    app.add_middleware(BodySizeLimitMiddleware)
 
     @app.post("/echo")
     async def echo():

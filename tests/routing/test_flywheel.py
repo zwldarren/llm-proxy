@@ -15,7 +15,6 @@ from llm_proxy.routing.flywheel.pairs import (
     parse_pairwise_answers,
     resolve_pair,
     resolve_verdict,
-    truncate_head_tail,
 )
 from llm_proxy.routing.flywheel.sources import (
     PromptItem,
@@ -29,6 +28,7 @@ from llm_proxy.routing.flywheel.train import (
     build_training_features,
     train_and_gate,
 )
+from llm_proxy.routing.judge.rubric import truncate_head_tail
 from llm_proxy.routing.types import Tier
 
 # ── pairwise rubric ──

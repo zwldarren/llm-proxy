@@ -307,27 +307,6 @@ class NativePassthroughHandler:
         return None
 
     @staticmethod
-    def _rewrite_openresponses_frame(frame: str, payload: dict[str, Any]) -> str:
-        """Replace the data payload of the event block matching *payload*."""
-        target_type = payload.get("type")
-        response = payload.get("response")
-        target_id = response.get("id") if isinstance(response, dict) else None
-        blocks = frame.split("\n\n")
-        for idx, block in enumerate(blocks):
-            for _event_type, parsed in iter_sse_data_events(block):
-                if not isinstance(parsed, dict):
-                    continue
-                if target_type is not None and parsed.get("type") != target_type:
-                    continue
-                parsed_response = parsed.get("response")
-                parsed_id = parsed_response.get("id") if isinstance(parsed_response, dict) else None
-                if target_id is not None and parsed_id != target_id:
-                    continue
-                blocks[idx] = NativePassthroughHandler._replace_event_data(block, payload)
-                return "\n\n".join(blocks)
-        return frame
-
-    @staticmethod
     def _apply_openresponses_usage(event_data: Any, event_context: EventContext | None) -> None:
         """Write a Responses stream event's usage into the EventContext.
 

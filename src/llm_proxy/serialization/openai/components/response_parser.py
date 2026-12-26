@@ -17,7 +17,6 @@ from llm_proxy.models import (
 from llm_proxy.models.types import (
     AudioSource,
     ChoiceLogprobs,
-    ChoiceMetadata,
     TokenLogprob,
     Usage,
 )
@@ -51,8 +50,6 @@ class OpenAIResponseParser:
         finish_reason = None
         logprobs = None
         annotations = None
-        choices_outputs: list[list[ContentBlock]] = []
-        choices_metadata: list[ChoiceMetadata] = []
         choice_records: list[ChoiceData] = []
 
         provider_info: dict[str, Any] = {"provider": "openai"}
@@ -122,15 +119,6 @@ class OpenAIResponseParser:
                     server_tool_calls = message.get("server_tool_calls")
                     if isinstance(server_tool_calls, list) and server_tool_calls:
                         provider_info["server_tool_calls"] = server_tool_calls
-                else:
-                    choices_outputs.append(choice_output)
-                    choices_metadata.append(
-                        ChoiceMetadata(
-                            finish_reason=choice_finish,
-                            logprobs=choice_logprobs,
-                            annotations=choice_annotations,
-                        )
-                    )
 
             if native_finish_reasons:
                 provider_info["native_finish_reasons"] = native_finish_reasons
@@ -182,8 +170,6 @@ class OpenAIResponseParser:
             provider_info=provider_info,
             logprobs=logprobs,
             choices=choice_records,
-            choices_outputs=choices_outputs,
-            choices_metadata=choices_metadata,
         )
 
     def _parse_message_content(self, message: dict[str, Any]) -> list[Any]:

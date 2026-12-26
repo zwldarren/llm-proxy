@@ -100,16 +100,18 @@ def _host_of(base_url: str | None) -> str:
         return ""
 
 
+def _is_openai_chat_host(context: BuildContext) -> bool:
+    provider_type = _context_provider_type(context)
+    return provider_type == "openai" or (
+        provider_type == "openai-compatible" and _host_of(context.base_url) == "api.openai.com"
+    )
+
+
 def _supports_developer_role(context: BuildContext | None) -> bool:
     """Whether the Chat target is known to accept the ``developer`` role."""
-    if context is None:
+    if context is None or context.target_endpoint != "chat_completions":
         return True
-    if context.target_endpoint != "chat_completions":
-        return True
-    provider_type = context.provider_type or context.provider_name
-    if provider_type == "openai":
-        return True
-    return provider_type == "openai-compatible" and _host_of(context.base_url) == "api.openai.com"
+    return _is_openai_chat_host(context)
 
 
 def _supports_native_custom_tools(context: BuildContext | None) -> bool:
@@ -118,21 +120,16 @@ def _supports_native_custom_tools(context: BuildContext | None) -> bool:
         return False
     if context.target_endpoint == "responses":
         return True
-    provider_type = context.provider_type or context.provider_name
-    if provider_type == "openai":
-        return True
-    return provider_type == "openai-compatible" and _host_of(context.base_url) == "api.openai.com"
+    return _is_openai_chat_host(context)
 
 
 def _supports_prompt_cache_breakpoint(context: BuildContext | None) -> bool:
+    """Whether the target accepts prompt-cache breakpoint fields."""
     if context is None:
         return True
     if context.target_endpoint == "responses":
         return True
-    provider_type = context.provider_type or context.provider_name
-    if provider_type == "openai":
-        return True
-    return provider_type == "openai-compatible" and _host_of(context.base_url) == "api.openai.com"
+    return _is_openai_chat_host(context)
 
 
 def _effective_role_for_provider(role: str, context: BuildContext | None = None) -> str:

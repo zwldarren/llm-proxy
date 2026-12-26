@@ -53,6 +53,11 @@ class NativePassthroughChatBase(OpenAICompatibleBase):
     #: Responses path appended to ``_native_root_base_url()`` when the URL is None.
     RESPONSES_PATH = "/responses"
 
+    #: Strip a trailing ``/v1`` off the chat base when deriving native endpoints.
+    NATIVE_ROOT_STRIPS_V1: bool = False
+    #: Keep Responses on the configured chat base even when the root strips ``/v1``.
+    RESPONSES_ON_CHAT_BASE: bool = False
+
     #: Whether captured client fingerprint headers are merged into upstream
     #: requests. Adapters fronting a multi-provider router opt out.
     FORWARD_CLIENT_HEADERS: bool = True
@@ -85,14 +90,20 @@ class NativePassthroughChatBase(OpenAICompatibleBase):
         # for billing parity with the fully parsed path.
         return super()._parse_passthrough_usage(body, request)
 
+    def _chat_base_url(self) -> str:
+        return self._base_url or self.DEFAULT_BASE_URL
+
     def _native_root_base_url(self) -> str:
         """Root that path-derived native endpoints hang off.
 
         Defaults to the configured Chat Completions base URL (xAI and MiniMax share
-        that root for Responses). Adapters whose native endpoints live elsewhere
-        override this (DeepSeek strips the ``/v1`` compatibility alias).
+        that root for Responses). Adapters whose native endpoints live elsewhere set
+        ``NATIVE_ROOT_STRIPS_V1`` or override this (Qwen strips two aliases).
         """
-        return self._base_url or self.DEFAULT_BASE_URL
+        base = self._chat_base_url()
+        if self.NATIVE_ROOT_STRIPS_V1 and base.endswith("/v1"):
+            return base[: -len("/v1")]
+        return base
 
     def _anthropic_messages_url(self, model: str | None = None) -> str:
         if "anthropic_messages" in self._endpoint_base_urls:
@@ -110,7 +121,10 @@ class NativePassthroughChatBase(OpenAICompatibleBase):
             return self._resolve_endpoint_url("responses", "", model=model)
         if self.RESPONSES_URL:
             return self.RESPONSES_URL
-        return f"{self._native_root_base_url()}{self.RESPONSES_PATH}"
+        base = (
+            self._chat_base_url() if self.RESPONSES_ON_CHAT_BASE else self._native_root_base_url()
+        )
+        return f"{base}{self.RESPONSES_PATH}"
 
     def _build_headers(
         self,
@@ -185,7 +199,10 @@ class NativePassthroughChatBase(OpenAICompatibleBase):
         # ``x-api-key``) happens in ``_build_headers`` so ``_stream_raw_sse``, which
         # builds its own headers, stays consistent.
         response = await self._post_json_response_with_retry(url, self._build_headers(), body)
-        result = self._build_passthrough_response(response.json(), request)
+        raw_body = response.json()
+        result = self._build_passthrough_response(raw_body, request)
+        if isinstance(raw_body, dict):
+            result = self._post_process_chat_response(raw_body, result)
         result.provider_info["_rate_limit_headers"] = extract_rate_limit_headers(
             getattr(response, "headers", None)
         )

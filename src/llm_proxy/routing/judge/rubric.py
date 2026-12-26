@@ -14,6 +14,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from llm_proxy.routing.message_extract import message_has_image, message_text
 from llm_proxy.routing.signal_tuning import system_prompt_has_structured_output_constraint
 from llm_proxy.routing.structural import estimate_tokens
 from llm_proxy.routing.types import Tier
@@ -126,7 +127,7 @@ _ESCALATION_CRITERIA: frozendict[str, str] = frozendict(
 )
 
 
-def _truncate(text: str, budget: int) -> str:
+def truncate_head_tail(text: str, budget: int) -> str:
     """Truncate to ``budget`` chars keeping the head AND the tail.
 
     A long turn hides its point at both ends: a question can sit under long
@@ -152,30 +153,6 @@ def _truncate(text: str, budget: int) -> str:
     return text[:head] + marker + text[len(text) - tail :]
 
 
-def _text_of(message: dict[str, Any]) -> str:
-    """Flatten one message's content to text, ignoring non-text parts."""
-    content = message.get("content")
-    if isinstance(content, str):
-        return content
-    parts: list[str] = []
-    if isinstance(content, list):
-        for part in content:
-            if isinstance(part, dict) and isinstance(part.get("text"), str):
-                parts.append(part["text"])
-    return "\n".join(parts)
-
-
-def _has_image(message: dict[str, Any]) -> bool:
-    content = message.get("content")
-    if not isinstance(content, list):
-        return False
-    return any(
-        isinstance(part, dict)
-        and part.get("type") in {"image_url", "image", "input_image", "inline_data"}
-        for part in content
-    )
-
-
 def build_judge_state(
     messages: list[dict[str, Any]] | None,
     *,
@@ -195,7 +172,9 @@ def build_judge_state(
     user_turns = [m for m in rows if m.get("role") == "user"]
 
     current_ask = (
-        _truncate(_text_of(user_turns[-1]).strip(), current_ask_chars) if user_turns else ""
+        truncate_head_tail(message_text(user_turns[-1]).strip(), current_ask_chars)
+        if user_turns
+        else ""
     )
 
     history: list[str] = []
@@ -203,11 +182,11 @@ def build_judge_state(
     for message in reversed(user_turns[:-1]):
         if len(history) >= max(0, prior_user_turns):
             break
-        text = _truncate(_text_of(message).strip(), prior_turn_chars)
+        text = truncate_head_tail(message_text(message).strip(), prior_turn_chars)
         if not text:
             continue
         remaining = current_ask_chars + prior_turn_chars * max(0, prior_user_turns) - used
-        text = _truncate(text, remaining)
+        text = truncate_head_tail(text, remaining)
         used += len(text)
         history.append(text)
 
@@ -229,13 +208,13 @@ def _request_flags(rows: list[dict[str, Any]]) -> dict[str, Any]:
     tool_messages = sum(1 for m in rows if m.get("role") == "tool" or m.get("tool_calls"))
     # Mirrors the conversation-token estimate the router itself uses: per-message
     # overhead plus script-aware text tokens, over the *whole* request.
-    estimated_tokens = sum(estimate_tokens(_text_of(m)) + _MESSAGE_TOKEN_OVERHEAD for m in rows)
+    estimated_tokens = sum(estimate_tokens(message_text(m)) + _MESSAGE_TOKEN_OVERHEAD for m in rows)
     return {
-        "has_images": any(_has_image(m) for m in rows),
+        "has_images": any(message_has_image(m) for m in rows),
         "tool_loop": tool_messages > 0,
         "structured_output_constraint": any(
             m.get("role") == "system"
-            and system_prompt_has_structured_output_constraint(_text_of(m))
+            and system_prompt_has_structured_output_constraint(message_text(m))
             for m in rows
         ),
         "estimated_context_tokens": estimated_tokens,

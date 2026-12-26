@@ -183,13 +183,13 @@ def map_finish_reason(
 
     if source == "gemini" and target == "openai":
         return GEMINI_TO_OPENAI.get(reason)
-    elif source == "gemini" and target == "anthropic":
+    if source == "gemini" and target == "anthropic":
         return GEMINI_TO_ANTHROPIC.get(reason)
-    elif source == "anthropic" and target == "openai":
+    if source == "anthropic" and target == "openai":
         return ANTHROPIC_TO_OPENAI.get(reason)
-    elif source == "openai" and target == "anthropic":
+    if source == "openai" and target == "anthropic":
         return OPENAI_TO_ANTHROPIC.get(reason)
-    elif source == target:
+    if source == target:
         return reason
 
     return None

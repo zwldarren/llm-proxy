@@ -9,6 +9,7 @@ from typing import Any
 import orjson
 from orjson import JSONDecodeError
 
+from llm_proxy.core.utils import reported_int as _reported_count
 from llm_proxy.models import ServerToolUseBlock, TextBlock, ToolUseBlock
 from llm_proxy.models.content_blocks import ContentBlock
 from llm_proxy.models.tools import is_web_search_tool_name
@@ -93,16 +94,6 @@ _CANONICAL_INPUT_DETAILS: frozenset[str] = frozenset(
     {"cached_tokens", "cache_write_tokens", "cache_write_tokens_details"}
 )
 _CANONICAL_OUTPUT_DETAILS: frozenset[str] = frozenset({"reasoning_tokens"})
-
-
-def _reported_count(value: Any) -> int | None:
-    """A count the wire actually reported; a bool is not a count.
-
-    The non-streaming body gets typed ints, so a wire ``true`` must not become 1 on the
-    streaming side alone."""
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return value
 
 
 def _max_count(current: int, incoming: Any) -> int:

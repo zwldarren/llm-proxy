@@ -10,8 +10,8 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
-from llm_proxy.api.middleware.content_encoding import content_encoding_middleware
-from llm_proxy.api.middleware.form_encoded import form_encoded_middleware
+from llm_proxy.api.middleware.content_encoding import ContentEncodingMiddleware
+from llm_proxy.api.middleware.form_encoded import FormEncodedMiddleware
 from llm_proxy.config.types import ProxyAuthConfig, ProxyConfig, SecurityParams, ServerParams
 from llm_proxy.services import runtime_services
 
@@ -32,8 +32,8 @@ def _build_app(max_bytes: int = 10 * 1024 * 1024, *, with_form: bool = False) ->
     if with_form:
         # Registered after content_encoding so form conversion runs after
         # decompression (same relative order as the real app).
-        app.middleware("http")(form_encoded_middleware)
-    app.middleware("http")(content_encoding_middleware)
+        app.add_middleware(FormEncodedMiddleware)
+    app.add_middleware(ContentEncodingMiddleware)
 
     @app.post("/echo")
     async def echo(request: Request):

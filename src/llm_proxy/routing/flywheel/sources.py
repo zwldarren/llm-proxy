@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from llm_proxy.routing.message_extract import message_has_image, message_text
+
 _WHITESPACE_RE = re.compile(r"\s+")
 
 #: Prompts above this many characters are skipped: generation cost becomes
@@ -38,30 +40,6 @@ class PromptItem:
     authored_tier: str | None = None
 
 
-def _message_text(message: dict[str, Any]) -> str:
-    """Flatten one message's content to text, ignoring non-text parts."""
-    content = message.get("content")
-    if isinstance(content, str):
-        return content
-    parts: list[str] = []
-    if isinstance(content, list):
-        for part in content:
-            if isinstance(part, dict) and isinstance(part.get("text"), str):
-                parts.append(part["text"])
-    return "\n".join(parts)
-
-
-def _has_image(message: dict[str, Any]) -> bool:
-    content = message.get("content")
-    if not isinstance(content, list):
-        return False
-    return any(
-        isinstance(part, dict)
-        and part.get("type") in {"image_url", "image", "input_image", "inline_data"}
-        for part in content
-    )
-
-
 def _prompt_is_labelable(messages: list[dict[str, Any]], *, max_chars: int) -> bool:
     """Shared eligibility filter for both sources."""
     if not messages:
@@ -69,18 +47,18 @@ def _prompt_is_labelable(messages: list[dict[str, Any]], *, max_chars: int) -> b
     total = 0
     user_text = ""
     for message in messages:
-        if not isinstance(message, dict) or _has_image(message):
+        if not isinstance(message, dict) or message_has_image(message):
             return False
-        total += len(_message_text(message))
+        total += len(message_text(message))
         if message.get("role") == "user":
-            user_text = _message_text(message)
+            user_text = message_text(message)
     return not (total > max_chars or len(user_text.strip()) < MIN_ASK_CHARS)
 
 
 def _dedupe_key(messages: list[dict[str, Any]]) -> str:
     """Hash of the whitespace-normalized user turns — near-duplicate guard."""
     turns = [
-        _WHITESPACE_RE.sub(" ", _message_text(m).strip().lower())
+        _WHITESPACE_RE.sub(" ", message_text(m).strip().lower())
         for m in messages
         if isinstance(m, dict) and m.get("role") == "user"
     ]

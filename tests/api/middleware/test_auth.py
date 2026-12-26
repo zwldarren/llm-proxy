@@ -7,8 +7,8 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from llm_proxy.api.gate import VerifiedKeyAuth
-from llm_proxy.api.middleware.api_key_auth import api_key_auth_middleware
-from llm_proxy.api.middleware.jwt_auth import jwt_auth_middleware
+from llm_proxy.api.middleware.api_key_auth import ApiKeyAuthMiddleware
+from llm_proxy.api.middleware.jwt_auth import JWTAuthMiddleware
 from llm_proxy.api.middleware.rate_limiting import RateLimitManager
 from llm_proxy.config.types.auth import ProxyAuthConfig
 from llm_proxy.core.request_facts import facts_for, get_request_identity
@@ -82,9 +82,7 @@ class TestAuthBypassPaths:
 
         app.state.config_manager = mock_config_manager
 
-        @app.middleware("http")
-        async def middleware(request: Request, call_next):
-            return await jwt_auth_middleware(request, call_next)
+        app.add_middleware(JWTAuthMiddleware)
 
         return app
 
@@ -210,15 +208,13 @@ class TestApiKeyAuthMCPPermissions:
     async def test_api_key_auth_stores_mcp_permissions_on_scope(self) -> None:
         """API key auth middleware should put auth context on request.state
         and ASGI scope with allowed_mcp_servers and mcp_tool_permissions."""
-        from llm_proxy.api.middleware.api_key_auth import api_key_auth_middleware
-
         app = FastAPI()
 
         @app.get("/servers/test/mcp")
         async def handler(request: Request):
             return _auth_context_response(request)
 
-        app.middleware("http")(api_key_auth_middleware)
+        app.add_middleware(ApiKeyAuthMiddleware)
 
         # Middleware bails out if config_manager is None
         app.state.config_manager = MagicMock()
@@ -263,15 +259,13 @@ class TestApiKeyAuthMCPPermissions:
     async def test_api_key_auth_no_mcp_permissions_when_none(self) -> None:
         """When an API key has no MCP restrictions, the scope auth should
         have None for mcp fields."""
-        from llm_proxy.api.middleware.api_key_auth import api_key_auth_middleware
-
         app = FastAPI()
 
         @app.get("/servers/test/mcp")
         async def handler(request: Request):
             return _auth_context_response(request)
 
-        app.middleware("http")(api_key_auth_middleware)
+        app.add_middleware(ApiKeyAuthMiddleware)
 
         # Middleware bails out if config_manager is None
         app.state.config_manager = MagicMock()
@@ -335,9 +329,7 @@ class TestJwtAuthMCPPermissions:
 
         app.state.config_manager = mock_config_manager
 
-        @app.middleware("http")
-        async def middleware(request: Request, call_next):
-            return await jwt_auth_middleware(request, call_next)
+        app.add_middleware(JWTAuthMiddleware)
 
         valid_admin_token = (
             "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
@@ -390,9 +382,7 @@ class TestJwtAuthMCPPermissions:
 
         app.state.config_manager = mock_config_manager
 
-        @app.middleware("http")
-        async def middleware(request: Request, call_next):
-            return await jwt_auth_middleware(request, call_next)
+        app.add_middleware(JWTAuthMiddleware)
 
         valid_admin_token = (
             "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
@@ -419,7 +409,7 @@ class TestJwtAuthMCPPermissions:
 
 
 class TestApiKeyAuthSessionKeys:
-    """Test that api_key_auth_middleware handles sk-ui- session API keys.
+    """Test that ApiKeyAuthMiddleware handles sk-ui- session API keys.
 
     Session API keys go through the same permission checks as regular API keys:
     - allowed_models=None means all models allowed (default)
@@ -429,8 +419,6 @@ class TestApiKeyAuthSessionKeys:
     @pytest.mark.asyncio
     async def test_session_api_key_valid(self) -> None:
         """A valid sk-ui- token should authenticate and set identity."""
-        from llm_proxy.api.middleware.api_key_auth import api_key_auth_middleware
-
         app = FastAPI()
 
         @app.get("/v1/chat")
@@ -450,7 +438,7 @@ class TestApiKeyAuthSessionKeys:
                 },
             }
 
-        app.middleware("http")(api_key_auth_middleware)
+        app.add_middleware(ApiKeyAuthMiddleware)
         app.state.config_manager = MagicMock()
 
         mock_session_record = MagicMock()
@@ -508,15 +496,13 @@ class TestApiKeyAuthSessionKeys:
     @pytest.mark.asyncio
     async def test_session_api_key_expired(self) -> None:
         """An expired/deactivated sk-ui- token should return 401."""
-        from llm_proxy.api.middleware.api_key_auth import api_key_auth_middleware
-
         app = FastAPI()
 
         @app.get("/v1/chat")
         async def handler(request: Request):
             return {"ok": True}
 
-        app.middleware("http")(api_key_auth_middleware)
+        app.add_middleware(ApiKeyAuthMiddleware)
         app.state.config_manager = MagicMock()
 
         mock_lockout = MagicMock()
@@ -568,9 +554,7 @@ def _build_jwt_test_app():
     async def logout():
         return {"ok": True}
 
-    @app.middleware("http")
-    async def middleware(request: Request, call_next):
-        return await jwt_auth_middleware(request, call_next)
+    app.add_middleware(JWTAuthMiddleware)
 
     return app
 
@@ -713,9 +697,7 @@ class TestForcedPasswordChangeGate:
         async def session_probe():
             return {"authenticated": True}
 
-        @app.middleware("http")
-        async def middleware(request: Request, call_next):
-            return await jwt_auth_middleware(request, call_next)
+        app.add_middleware(JWTAuthMiddleware)
 
         app.state.config_manager = _mock_config_manager()
         headers = {"Authorization": "Bearer x"}
@@ -799,15 +781,13 @@ class TestApiKeyAuthAliasPaths:
         ["/chat/completions", "/messages", "/v1/v1/chat/completions", "/v1/v1/messages"],
     )
     def test_alias_path_requires_api_key(self, path: str) -> None:
-        from llm_proxy.api.middleware.api_key_auth import api_key_auth_middleware
-
         app = FastAPI()
 
         @app.post(path)
         async def handler():
             return {"ok": True}
 
-        app.middleware("http")(api_key_auth_middleware)
+        app.add_middleware(ApiKeyAuthMiddleware)
         app.state.config_manager = MagicMock()
 
         mock_lockout = MagicMock()
@@ -857,10 +837,8 @@ class TestMissingConfigManagerRefusesToServe:
         return app, reached
 
     def test_api_key_gate_refuses_the_request(self) -> None:
-        from llm_proxy.api.middleware.api_key_auth import api_key_auth_middleware
-
         app, reached = self._app_without_a_config_manager("/v1/chat/completions", "post")
-        app.middleware("http")(api_key_auth_middleware)
+        app.add_middleware(ApiKeyAuthMiddleware)
 
         with TestClient(app, raise_server_exceptions=False) as client:
             response = client.post("/v1/chat/completions", json={"model": "m"})
@@ -870,7 +848,7 @@ class TestMissingConfigManagerRefusesToServe:
 
     def test_jwt_gate_refuses_the_request(self) -> None:
         app, reached = self._app_without_a_config_manager("/api/me", "get")
-        app.middleware("http")(jwt_auth_middleware)
+        app.add_middleware(JWTAuthMiddleware)
 
         with TestClient(app, raise_server_exceptions=False) as client:
             response = client.get("/api/me", headers={"Authorization": "Bearer nope"})
@@ -909,7 +887,7 @@ class TestConsoleSessionBinding:
             return {"user": get_request_identity(request).user}
 
         app.state.config_manager = config_manager
-        app.middleware("http")(jwt_auth_middleware)
+        app.add_middleware(JWTAuthMiddleware)
 
         user = MagicMock()
         user.id = 1
@@ -1024,7 +1002,7 @@ class TestMfaEnrollmentGate:
             return {"path": path}
 
         app.state.config_manager = config_manager
-        app.middleware("http")(jwt_auth_middleware)
+        app.add_middleware(JWTAuthMiddleware)
 
         user = MagicMock()
         user.id = 1
@@ -1119,7 +1097,7 @@ class TestConsoleCookieAuth:
             return {"ok": True}
 
         app.state.config_manager = config_manager
-        app.middleware("http")(jwt_auth_middleware)
+        app.add_middleware(JWTAuthMiddleware)
         return app, auth_config
 
     def _repos(self):
@@ -1211,7 +1189,7 @@ class TestV1SessionCookieAuth:
         async def chat():
             return {"ok": True}
 
-        app.middleware("http")(api_key_auth_middleware)
+        app.add_middleware(ApiKeyAuthMiddleware)
         app.state.config_manager = MagicMock()
         mock_lockout = MagicMock()
         mock_lockout.is_locked_out.return_value = False

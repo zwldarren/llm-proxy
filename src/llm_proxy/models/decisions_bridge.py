@@ -7,11 +7,11 @@ serve the other endpoint by converting here; every lossy step is marked
 the override markers so a bridged request stays field-policy-correct.
 """
 
-import json
 from collections import Counter
 from typing import Any, Literal
 
 from llm_proxy.core.exceptions import ProviderError, ValidationError
+from llm_proxy.core.utils import compact_json_text as _json_text
 from llm_proxy.core.utils import image_media_type_from_base64
 from llm_proxy.models.decisions import (
     InternalDecisionRequest,
@@ -32,10 +32,6 @@ UNNAMED_KEY_PREFIX = "__unnamed_question_"
 
 def _unnamed_key(index: int) -> str:
     return f"{UNNAMED_KEY_PREFIX}{index}"
-
-
-def _json_text(value: Any) -> str:
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
 def _question_name(question: dict[str, Any] | None) -> str | None:

@@ -9,11 +9,12 @@ wire translations: anything with no Decisions field is translated or refused wit
 a named 400, never forwarded and never dropped silently.
 """
 
-import json
 import re
 from typing import Any
 
 from llm_proxy.core.exceptions import ValidationError
+from llm_proxy.core.utils import compact_json_text as _json_text
+from llm_proxy.core.utils import reported_int as _count
 from llm_proxy.models.systemone import (
     InternalSystemOneRequest,
     InternalSystemOneResponse,
@@ -283,17 +284,6 @@ def _evaluation_usage(raw_usage: Any) -> Usage | None:
             details if any(v is not None for v in vars(details).values()) else None
         ),
     )
-
-
-def _count(value: Any) -> int | None:
-    """An int the wire actually reported; booleans and floats are not counts."""
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return value
-
-
-def _json_text(value: Any) -> str:
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
 __all__ = ["GeminiEvaluationMixin"]

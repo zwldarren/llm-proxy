@@ -47,7 +47,7 @@ _ENUM_CHARS = frozenset(",;，；、：:·•–—،؛")
 
 def _is_single_question(text: str) -> bool:
     stripped = text.strip()
-    if not (stripped.endswith("?") or stripped.endswith("？")):
+    if not stripped.endswith(("?", "？")):
         return False
     return sum(1 for ch in stripped if ch in _SENTENCE_ENDERS) <= 1
 
@@ -175,7 +175,7 @@ _CODE_BLOCK = re.compile(r"```[\s\S]*?```")
 def score_functional_intent(text: str) -> DimensionScore:
     """Question vs command vs description — structural signals only."""
     stripped = text.strip()
-    is_question = stripped.endswith("?") or stripped.endswith("？")
+    is_question = stripped.endswith(("?", "？"))
     if is_question:
         has_code_block = bool(_CODE_BLOCK.search(stripped))
         if has_code_block:

@@ -280,11 +280,12 @@ def _soften_tier_cap_for_agent_state(
         routine_pressure_support = features.agent_pressure >= 0.65 and v2.tier_id >= 3
         if not routine_pressure_support:
             return tier_cap, f"tier-cap-preserved({cap_reason})"
-    elif (
-        cap_reason == "environment-recovery"
-        or cap_reason == "invocation-recovery"
-        or cap_reason in {"suggestion-mode", "title-generation"}
-    ):
+    elif cap_reason in {
+        "environment-recovery",
+        "invocation-recovery",
+        "suggestion-mode",
+        "title-generation",
+    }:
         return tier_cap, f"tier-cap-preserved({cap_reason})"
     elif cap_reason == "low-risk":
         standalone_complex_support = (
@@ -526,7 +527,7 @@ def _build_signal_row(
                     for p in content:
                         if isinstance(p, dict):
                             p_type = p.get("type")
-                            if p_type == "text" or p_type == "input_text":
+                            if p_type in {"text", "input_text"}:
                                 parts.append(p.get("text", ""))
                             elif p_type in {
                                 "input_image",

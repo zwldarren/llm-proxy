@@ -106,6 +106,25 @@ _GEMINI_SERVICE_TIERS: frozendict[str, str | None] = frozendict(
 #: announced for a future release), so the proxy stops sending them.
 _IGNORED_SAMPLING_PARAMS: frozenset[str] = frozenset({"temperature", "top_p", "top_k"})
 
+#: Extra request keys Gemini rejects as top-level generateContent fields.
+_GEMINI_INVALID_EXTRA_KEYS: frozenset[str] = frozenset(
+    {
+        "reasoning",
+        "previous_response_id",
+        "background",
+        "background_options",
+        "max_tool_calls",
+        "truncation",
+        "include",
+        "responses_tools",
+        "text",
+        "responses_raw_fields",
+        # Synthesized by the Anthropic protocol parser; generateContent
+        # has no parallel-tool-call control and rejects unknown fields.
+        "parallel_tool_calls",
+    }
+)
+
 
 def _resolve_gemini_ref(root: dict[str, Any], ref: str) -> dict[str, Any] | None:
     """Resolve a local JSON pointer ``ref`` against the schema root."""
@@ -337,23 +356,6 @@ class GeminiRequestBuilderMixin:
         if request.extra:
             # Not valid Gemini top-level fields: never sent, not even under
             # "passthrough". Reasoning goes through ``thinkingConfig``.
-            _GEMINI_INVALID_EXTRA_KEYS = frozenset(
-                {
-                    "reasoning",
-                    "previous_response_id",
-                    "background",
-                    "background_options",
-                    "max_tool_calls",
-                    "truncation",
-                    "include",
-                    "responses_tools",
-                    "text",
-                    "responses_raw_fields",
-                    # Synthesized by the Anthropic protocol parser; generateContent
-                    # has no parallel-tool-call control and rejects unknown fields.
-                    "parallel_tool_calls",
-                }
-            )
             # Gemini supports thinking effort only, so richer reasoning fields
             # would otherwise be dropped silently.
             reasoning_extra = request.extra.get("reasoning")

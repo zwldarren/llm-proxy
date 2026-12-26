@@ -166,3 +166,28 @@ def _get(obj: Any, key: str, default: Any) -> Any:
     if isinstance(obj, dict):
         return obj.get(key, default)
     return getattr(obj, key, default)
+
+
+def message_text(message: dict[str, Any]) -> str:
+    """Flatten one message's content to text, ignoring non-text parts."""
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    parts: list[str] = []
+    if isinstance(content, list):
+        for part in content:
+            if isinstance(part, dict) and isinstance(part.get("text"), str):
+                parts.append(part["text"])
+    return "\n".join(parts)
+
+
+def message_has_image(message: dict[str, Any]) -> bool:
+    """Whether one message's content includes an image part."""
+    content = message.get("content")
+    if not isinstance(content, list):
+        return False
+    return any(
+        isinstance(part, dict)
+        and part.get("type") in {"image_url", "image", "input_image", "inline_data"}
+        for part in content
+    )

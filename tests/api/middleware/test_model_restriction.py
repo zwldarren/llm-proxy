@@ -1,17 +1,31 @@
 """Tests for the model restriction middleware."""
 
-from unittest.mock import AsyncMock
-
 import pytest
 from starlette.requests import Request
 
 from llm_proxy.api.middleware import model_restriction as mr
 from llm_proxy.api.middleware.model_restriction import (
+    ModelRestrictionMiddleware,
     check_model_restriction,
     get_model_from_request_body,
-    model_restriction_middleware,
 )
 from llm_proxy.core.request_facts import RequestIdentity, facts_for, set_request_identity
+
+
+class _RequestBoundBody:
+    """Minimal ``BodyReader`` backed by a request's cached body."""
+
+    def __init__(self, request: Request) -> None:
+        self._request = request
+
+    async def read(self) -> bytes:
+        return await self._request.body()
+
+    async def read_limited(self, max_bytes: int) -> bytes:
+        return await self.read()
+
+    def replace(self, body: bytes) -> None:
+        self._request._body = body
 
 
 def _make_request(path: str, body: bytes | None = None) -> Request:
@@ -86,90 +100,83 @@ class TestCheckModelRestriction:
 class TestModelRestrictionMiddleware:
     """End-to-end behavior of the middleware's allow/deny decisions."""
 
-    @pytest.fixture
-    def call_next(self):
-        return AsyncMock(return_value="NEXT_RESPONSE")
-
     async def _run(
         self,
         request: Request,
-        call_next,
         *,
         identity: RequestIdentity | None = None,
     ):
         set_request_identity(request, identity or RequestIdentity(auth_method="api_key"))
-        return await model_restriction_middleware(request, call_next)
+        middleware = ModelRestrictionMiddleware(None)
+        response = await middleware.dispatch(request, _RequestBoundBody(request))
+        return response if response is not None else "NEXT_RESPONSE"
 
-    async def test_jwt_auth_bypasses_restriction(self, call_next):
+    async def test_jwt_auth_bypasses_restriction(self):
         """JWT-authenticated (admin) requests are never model-restricted."""
         request = _make_request("/v1/chat/completions", b'{"model": "claude-3"}')
         facts_for(request).allowed_models = ["gpt-4"]
 
         result = await self._run(
             request,
-            call_next,
             identity=RequestIdentity(auth_method="jwt"),
         )
 
         assert result == "NEXT_RESPONSE"
-        call_next.assert_awaited_once()
 
-    async def test_non_api_path_bypasses(self, call_next):
+    async def test_non_api_path_bypasses(self):
         """Paths outside /v1/ and /servers/ are not restricted."""
         request = _make_request("/api/config", b'{"model": "claude-3"}')
         facts_for(request).allowed_models = ["gpt-4"]
 
-        result = await self._run(request, call_next)
+        result = await self._run(request)
 
         assert result == "NEXT_RESPONSE"
 
-    async def test_servers_path_bypasses_without_reading_body(self, call_next):
+    async def test_servers_path_bypasses_without_reading_body(self):
         """MCP /servers/* JSON-RPC is bypassed without consuming the body."""
         request = _make_request("/servers/abc", b'{"model": "claude-3"}')
         facts_for(request).allowed_models = ["gpt-4"]
 
-        result = await self._run(request, call_next)
+        result = await self._run(request)
 
         assert result == "NEXT_RESPONSE"
 
-    async def test_no_restrictions_bypasses(self, call_next):
+    async def test_no_restrictions_bypasses(self):
         request = _make_request("/v1/chat/completions", b'{"model": "claude-3"}')
         facts_for(request).allowed_models = None
 
-        result = await self._run(request, call_next)
+        result = await self._run(request)
 
         assert result == "NEXT_RESPONSE"
 
-    async def test_allowed_model_passes(self, call_next):
+    async def test_allowed_model_passes(self):
         request = _make_request("/v1/chat/completions", b'{"model": "gpt-4"}')
         facts_for(request).allowed_models = ["gpt-4", "claude-3"]
 
-        result = await self._run(request, call_next)
+        result = await self._run(request)
 
         assert result == "NEXT_RESPONSE"
-        call_next.assert_awaited_once()
 
-    async def test_no_model_field_with_restrictions_allows(self, call_next):
+    async def test_no_model_field_with_restrictions_allows(self):
         """A missing model field is treated as 'no model specified' -> allow."""
         request = _make_request("/v1/chat/completions", b'{"messages": []}')
         facts_for(request).allowed_models = ["gpt-4"]
 
-        result = await self._run(request, call_next)
+        result = await self._run(request)
 
         assert result == "NEXT_RESPONSE"
 
-    async def test_disallowed_model_rejected(self, call_next):
+    async def test_disallowed_model_rejected(self):
         request = _make_request("/v1/chat/completions", b'{"model": "claude-3"}')
         facts_for(request).allowed_models = ["gpt-4"]
         identity = RequestIdentity(auth_method="api_key", api_key_name="my-key")
 
-        result = await self._run(request, call_next, identity=identity)
+        result = await self._run(request, identity=identity)
 
         assert result.status_code == 403
         payload = result.body
         assert b"model_not_allowed" in payload
         assert b"claude-3" in payload
-        call_next.assert_not_awaited()
 
     @pytest.mark.parametrize(
         "path",
@@ -180,18 +187,17 @@ class TestModelRestrictionMiddleware:
             "/v1/v1/messages",
         ],
     )
-    async def test_alias_path_enforces_restriction(self, path, call_next):
+    async def test_alias_path_enforces_restriction(self, path):
         """Alias paths carry no /v1 prefix but are API endpoints: a model
         outside the key's allowlist must still be rejected."""
         request = _make_request(path, b'{"model": "claude-3"}')
         facts_for(request).allowed_models = ["gpt-4"]
         identity = RequestIdentity(auth_method="api_key", api_key_name="my-key")
 
-        result = await self._run(request, call_next, identity=identity)
+        result = await self._run(request, identity=identity)
 
         assert result.status_code == 403
         assert b"model_not_allowed" in result.body
-        call_next.assert_not_awaited()
 
 
 def test_model_restriction_holds_no_lockout_coupling():

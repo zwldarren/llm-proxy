@@ -561,7 +561,7 @@ class ModelBase(BaseModel, ValidatorMixin):
         if v == "":
             return None
         lowered = v.lower()
-        if not (lowered.startswith("http://") or lowered.startswith("https://")):
+        if not lowered.startswith(("http://", "https://")):
             raise ValueError("homepage_url must be an http:// or https:// URL")
         return v
 
@@ -659,7 +659,7 @@ class ModelUpdate(BaseModel):
         if v == "":
             return None
         lowered = v.lower()
-        if not (lowered.startswith("http://") or lowered.startswith("https://")):
+        if not lowered.startswith(("http://", "https://")):
             raise ValueError("homepage_url must be an http:// or https:// URL")
         return v
 

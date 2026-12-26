@@ -8,7 +8,6 @@ from starlette.types import Scope
 from llm_proxy.api.middleware.asgi_utils import (
     BodyReader,
     CoreASGIMiddleware,
-    adapt_http_middleware,
 )
 from llm_proxy.api.session_cookies import CONSOLE_SESSION_COOKIE, csrf_rejection, validate_csrf
 from llm_proxy.core.exceptions import ConfigurationError
@@ -310,10 +309,6 @@ class JWTAuthMiddleware(CoreASGIMiddleware):
 
     async def dispatch(self, request: Request, body: BodyReader) -> Response | None:
         return await _dispatch(request, body)
-
-
-#: ``(request, call_next)`` adapter kept for existing call sites and tests.
-jwt_auth_middleware = adapt_http_middleware(_dispatch)
 
 
 def _validate_token_user(user, payload: dict) -> JSONResponse | None:

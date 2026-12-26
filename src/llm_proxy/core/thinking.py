@@ -431,6 +431,42 @@ def _normalize_gemini_thinking_level(
     return normalized.upper() if uppercase else normalized
 
 
+def _gemini_disabled_level(
+    model: str | None,
+    model_family_overrides: Mapping[str, str] | None,
+    *,
+    uppercase: bool,
+) -> str:
+    level = (
+        "minimal"
+        if model is None or _supports_minimal_thinking_level(model, model_family_overrides)
+        else "low"
+    )
+    return level.upper() if uppercase else level
+
+
+def _gemini_level_from_config(
+    config: ThinkingConfig,
+    model: str | None,
+    model_family_overrides: Mapping[str, str] | None,
+    *,
+    uppercase: bool,
+) -> str | None:
+    if config.effort is not None and config.effort.strip():
+        return _normalize_gemini_thinking_level(
+            config.effort, model, model_family_overrides, uppercase=uppercase
+        )
+    if config.budget_tokens is not None:
+        if config.budget_tokens < 8000:
+            level = "low"
+        elif config.budget_tokens > 24000:
+            level = "high"
+        else:
+            level = "medium"
+        return level.upper() if uppercase else level
+    return None
+
+
 def convert_to_gemini(
     config: ThinkingConfig | None,
     model: str | None = None,
@@ -446,28 +482,17 @@ def convert_to_gemini(
         return None
 
     if config.type == "disabled" or (config.effort or "").lower() == "none":
-        level = (
-            "MINIMAL"
-            if model is None or _supports_minimal_thinking_level(model, model_family_overrides)
-            else "LOW"
-        )
+        level = _gemini_disabled_level(model, model_family_overrides, uppercase=True)
         return {"thinkingConfig": {"thinkingLevel": level}}
 
-    level: str | None = None
-    if config.effort is not None and config.effort.strip():
-        level = _normalize_gemini_thinking_level(
-            config.effort, model, model_family_overrides, uppercase=True
-        )
-    elif config.budget_tokens is not None:
-        if config.budget_tokens < 8000:
-            level = "LOW"
-        elif config.budget_tokens > 24000:
-            level = "HIGH"
-        else:
-            level = "MEDIUM"
-    elif config.type == "between_tools":
+    if (
+        not (config.effort and config.effort.strip())
+        and config.budget_tokens is None
+        and config.type == "between_tools"
+    ):
         return None
 
+    level = _gemini_level_from_config(config, model, model_family_overrides, uppercase=True)
     thinking_cfg: dict[str, Any] = {
         "includeThoughts": _include_thoughts_from_display(config.display)
     }
@@ -490,28 +515,10 @@ def convert_to_gemini_interactions(
         return None
 
     if config.type == "disabled" or (config.effort or "").lower() == "none":
-        level = (
-            "minimal"
-            if model is None or _supports_minimal_thinking_level(model, model_family_overrides)
-            else "low"
-        )
+        level = _gemini_disabled_level(model, model_family_overrides, uppercase=False)
         return {"thinking_level": level}
 
-    level: str | None = None
-    if config.effort is not None and config.effort.strip():
-        level = _normalize_gemini_thinking_level(
-            config.effort, model, model_family_overrides, uppercase=False
-        )
-    elif config.budget_tokens is not None:
-        if config.budget_tokens < 8000:
-            level = "low"
-        elif config.budget_tokens > 24000:
-            level = "high"
-        else:
-            level = "medium"
-    elif config.type == "between_tools":
-        level = None
-
+    level = _gemini_level_from_config(config, model, model_family_overrides, uppercase=False)
     result: dict[str, Any] = {}
     if level is not None:
         result["thinking_level"] = level

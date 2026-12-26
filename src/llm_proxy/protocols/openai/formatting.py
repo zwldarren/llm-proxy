@@ -10,6 +10,7 @@ from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.core.reasoning_credentials import tag_credential
 from llm_proxy.models import (
     AudioBlock,
+    ChoiceData,
     ContentBlock,
     FileBlock,
     ImageBlock,
@@ -115,59 +116,36 @@ class OpenAIFormattingMixin:
             )
 
         choices: list[dict[str, Any]] = []
-
-        if response.choices:
-            for record in sorted(response.choices, key=lambda choice: choice.index):
-                message = self._format_output_to_message(record.output, None)
-                if record.index == 0 and response.provider_info.get("server_tool_calls"):
-                    message["server_tool_calls"] = response.provider_info["server_tool_calls"]
-                message = self._maybe_attach_global_annotations(message, record.output, response)
-                finish_reason = (
-                    record.finish_reason
-                    if record.finish_reason is not None
-                    else response.finish_reason or "stop"
+        records = (
+            sorted(response.choices, key=lambda choice: choice.index)
+            if response.choices
+            else [
+                ChoiceData(
+                    index=0,
+                    output=response.output,
+                    finish_reason=response.finish_reason,
+                    logprobs=response.logprobs,
                 )
-                choices.append(
-                    {
-                        "index": record.index,
-                        "message": message,
-                        "logprobs": _format_choice_logprobs(record.logprobs),
-                        "finish_reason": to_openai_finish_reason(finish_reason),
-                    }
-                )
-        else:
-            # Legacy carriers: a primary output plus optional extra choices.
-            all_outputs: list[list[ContentBlock]] = []
-            if response.output and response.choices_outputs:
-                all_outputs = [response.output, *response.choices_outputs]
-            elif response.choices_outputs:
-                all_outputs = list(response.choices_outputs)
-            else:
-                all_outputs = [response.output]
-            choice_meta = response.choices_metadata
-            for i, output in enumerate(all_outputs):
-                message = self._format_output_to_message(output, response)
-                if i == 0 and response.provider_info.get("server_tool_calls"):
-                    message["server_tool_calls"] = response.provider_info["server_tool_calls"]
-                if i == 0:
-                    finish_reason = response.finish_reason or "stop"
-                    logprobs = response.logprobs
-                else:
-                    meta = choice_meta[i - 1] if i - 1 < len(choice_meta) else None
-                    finish_reason = (
-                        meta.finish_reason
-                        if meta is not None and meta.finish_reason is not None
-                        else response.finish_reason or "stop"
-                    )
-                    logprobs = meta.logprobs if meta is not None else None
-                choices.append(
-                    {
-                        "index": i,
-                        "message": message,
-                        "logprobs": _format_choice_logprobs(logprobs),
-                        "finish_reason": to_openai_finish_reason(finish_reason),
-                    }
-                )
+            ]
+        )
+        for record in records:
+            message = self._format_output_to_message(record.output)
+            if record.index == 0 and response.provider_info.get("server_tool_calls"):
+                message["server_tool_calls"] = response.provider_info["server_tool_calls"]
+            message = self._maybe_attach_global_annotations(message, record.output, response)
+            finish_reason = (
+                record.finish_reason
+                if record.finish_reason is not None
+                else response.finish_reason or "stop"
+            )
+            choices.append(
+                {
+                    "index": record.index,
+                    "message": message,
+                    "logprobs": _format_choice_logprobs(record.logprobs),
+                    "finish_reason": to_openai_finish_reason(finish_reason),
+                }
+            )
 
         result: dict[str, Any] = {
             "id": response.id,
@@ -298,9 +276,7 @@ class OpenAIFormattingMixin:
             return None
         return content_to_openai_parts(blocks)
 
-    def _format_output_to_message(
-        self, output: list[ContentBlock], response: InternalResponse | None = None
-    ) -> dict[str, Any]:
+    def _format_output_to_message(self, output: list[ContentBlock]) -> dict[str, Any]:
         """Format output blocks as an OpenAI message.
 
         Blocks with no Chat equivalent become structured text so nothing is
@@ -499,39 +475,6 @@ class OpenAIFormattingMixin:
 
         if tool_calls:
             message["tool_calls"] = tool_calls
-
-        if response is not None:
-            if "reasoning_content" not in message:
-                reasoning = response.get_thinking_content()
-                if reasoning:
-                    message["reasoning_content"] = reasoning
-            if "refusal" not in message:
-                refusal = response.get_refusal()
-                if refusal:
-                    message["refusal"] = refusal
-            if not collected_annotations:
-                extra_annotations = response.provider_info.get("annotations", [])
-                reported = {
-                    id(citation)
-                    for block in output
-                    if isinstance(block, TextBlock)
-                    for citation in (block.citations or [])
-                }
-                extra_annotations = [c for c in extra_annotations if id(c) not in reported]
-                if extra_annotations:
-                    for citation in extra_annotations:
-                        annotation = normalize_chat_annotation(citation)
-                        if annotation is not None:
-                            collected_annotations.append(annotation)
-                        elif (link := annotation_visible_link(citation)) is not None:
-                            fallback_links.append(link)
-                    if fallback_links:
-                        link_text = " ".join(fallback_links)
-                        message["content"] = (
-                            f"{message['content']} {link_text}"
-                            if message.get("content")
-                            else link_text
-                        )
 
         if collected_annotations:
             message["annotations"] = collected_annotations

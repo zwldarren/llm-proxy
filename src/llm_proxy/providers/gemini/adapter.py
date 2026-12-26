@@ -96,6 +96,9 @@ _INTERACTIONS_CONTENT_KEYS = ("content", "result")
 #: ``type`` values of a flat Content item array (image generation/edit input).
 _INTERACTIONS_CONTENT_ITEM_TYPES = frozenset({"text", "image", "audio", "video", "document"})
 
+#: Statuses on which batchEmbedContents falls back to individual embedContent calls.
+_EMBED_BATCH_FALLBACK_STATUSES = (400, 401, 403, 404, 405)
+
 
 def _is_flat_content_items(input_items: list[dict[str, Any]]) -> bool:
     """Whether *input_items* is a flat Content item array rather than Steps."""
@@ -1161,14 +1164,12 @@ class GeminiAdapter(
             return self._normalize_embedding_encoding(parsed, request.encoding_format)
 
         # Multiple inputs: batchEmbedContents first, falling back to single calls.
-        _FALLBACK_STATUSES = (400, 401, 403, 404, 405)
-
         try:
             response = await self._embed_batch(model, headers, inputs, request.dimensions)
             parsed = serializer.parse_provider_embedding_response(response, model=request.model)
             return self._normalize_embedding_encoding(parsed, request.encoding_format)
         except ProviderError as e:
-            if e.status_code not in _FALLBACK_STATUSES:
+            if e.status_code not in _EMBED_BATCH_FALLBACK_STATUSES:
                 raise
             logger.warning(
                 f"batchEmbedContents failed (HTTP {e.status_code}), "

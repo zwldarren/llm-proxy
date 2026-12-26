@@ -211,16 +211,9 @@ class QwenAdapter(NativePassthroughChatBase):
                 return base[: -len(suffix)]
         return base
 
-    def _responses_url(self, model: str | None = None) -> str:
-        """Responses endpoint on the OpenAI-compatible base (``{base_url}/responses``).
-
-        Unlike the Anthropic endpoint, it keeps the ``/compatible-mode/v1`` alias (the
-        older ``/api/v2/apps/protocols/...`` path is deprecated), so the base URL is
-        used as-is.
-        """
-        if "responses" in self._endpoint_base_urls:
-            return self._resolve_endpoint_url("responses", "", model=model)
-        return f"{self._base_url or self.DEFAULT_BASE_URL}/responses"
+    #: Responses keeps the ``/compatible-mode/v1`` alias (the older
+    #: ``/api/v2/apps/protocols/...`` path is deprecated), unlike Anthropic.
+    RESPONSES_ON_CHAT_BASE = True
 
     def _image_generation_url(self, model: str | None = None) -> str:
         """Submit URL for the native wanx image task endpoint."""

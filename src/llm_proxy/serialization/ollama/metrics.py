@@ -18,7 +18,4 @@ _OLLAMA_DURATION_KEYS = (
 
 def extract_ollama_metrics(payload: dict[str, Any]) -> dict[str, Any]:
     """Extract Ollama native duration metrics, empty when none are present."""
-    metrics = {
-        key: payload.get(key) for key in _OLLAMA_DURATION_KEYS if payload.get(key) is not None
-    }
-    return metrics
+    return {key: payload.get(key) for key in _OLLAMA_DURATION_KEYS if payload.get(key) is not None}

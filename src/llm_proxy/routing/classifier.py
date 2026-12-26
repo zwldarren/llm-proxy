@@ -28,6 +28,11 @@ from llm_proxy.routing.types import (
 _model: ScriptAgnosticClassifier | None = None
 _model_load_attempted = False
 
+#: Fallback complexity for each rule-classified tier.
+_TIER_TO_COMPLEXITY: frozendict[Tier, float] = frozendict(
+    {Tier.SIMPLE: 0.0, Tier.MEDIUM: 0.40, Tier.COMPLEX: 0.90}
+)
+
 # Feature extraction is O(text length) in pure Python (char n-grams, Unicode
 # block proportions and structural scores all scan character by character,
 # synchronously on the event loop). Beyond a few thousand characters extra text
@@ -129,7 +134,7 @@ def _check_trivial(prompt: str, tokens: int) -> Tier | None:
     if (
         len(stripped) < 15
         and not any(c in stripped for c in "{}[]();=<>+-*/\\|@#$%^\u0026")
-        and (stripped.endswith("?") or stripped.endswith("？"))
+        and stripped.endswith(("?", "？"))
     ):
         return Tier.SIMPLE
     return None
@@ -158,7 +163,7 @@ def _soften_low_structure_question(
     if estimated_tokens > 80:
         return tier
     stripped = prompt.strip()
-    if not (stripped.endswith("?") or stripped.endswith("？")):
+    if not stripped.endswith(("?", "？")):
         return tier
     if features.get("s_code_markers", 0.0) > 0.05:
         return tier
@@ -267,7 +272,6 @@ def classify(
         )
 
     tier, confidence = _rule_based_classify(all_features, config)
-    _TIER_TO_COMPLEXITY = {Tier.SIMPLE: 0.0, Tier.MEDIUM: 0.40, Tier.COMPLEX: 0.90}
     complexity = _TIER_TO_COMPLEXITY.get(tier, 0.33)
     struct_dims = extract_structural_features(_bounded_feature_text(prompt))
     signals = [d.signal for d in struct_dims if d.signal is not None]

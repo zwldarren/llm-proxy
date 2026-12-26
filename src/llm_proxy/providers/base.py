@@ -520,7 +520,6 @@ class BaseHttpProvider(BaseAdapter, ABC):
         (MiniMax carries the error code in ``base_resp``). Called on the
         non-streaming body and on every converted stream chunk.
         """
-        return None
 
     def _get_serializer(self):
         """Return the serializer for this provider.

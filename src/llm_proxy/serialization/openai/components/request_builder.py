@@ -110,9 +110,7 @@ class OpenAIRequestBuilder:
         body = self._build_thinking(body, request, context)
         body = self._build_openai_params(body, request, context, dialect_owns_search=native_search)
         body = self._build_extra(body, request, context)
-        body = self.normalize_reasoning_for_request(body, context.base_url, model=body.get("model"))
-
-        return body
+        return self.normalize_reasoning_for_request(body, context.base_url, model=body.get("model"))
 
     @staticmethod
     def _build_stream_options(body: dict[str, Any], request: InternalRequest) -> dict[str, Any]:

@@ -53,9 +53,9 @@ def app(mock_redis):
         )
         return await call_next(request)
 
-    from llm_proxy.api.middleware.form_encoded import form_encoded_middleware
+    from llm_proxy.api.middleware.form_encoded import FormEncodedMiddleware
 
-    app.middleware("http")(form_encoded_middleware)
+    app.add_middleware(FormEncodedMiddleware)
 
     async def mock_get_response_store_required():
         return ResponseStore(redis_client=mock_redis, ttl=86400)

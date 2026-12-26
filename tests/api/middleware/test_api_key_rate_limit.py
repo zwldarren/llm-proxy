@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from llm_proxy.api.gate import VerifiedKeyAuth
-from llm_proxy.api.middleware.api_key_auth import api_key_auth_middleware
+from llm_proxy.api.middleware.api_key_auth import ApiKeyAuthMiddleware
 from llm_proxy.api.middleware.rate_limiting import get_rate_limiter
 
 
@@ -29,9 +29,7 @@ class TestPerKeyRateLimit:
         # The middleware skips auth entirely when no config manager is present.
         app.state.config_manager = MagicMock()
 
-        @app.middleware("http")
-        async def auth(request, call_next):
-            return await api_key_auth_middleware(request, call_next)
+        app.add_middleware(ApiKeyAuthMiddleware)
 
         @app.get("/v1/models")
         async def models():

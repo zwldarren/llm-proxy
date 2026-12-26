@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from llm_proxy.config.types.validation import validate_parameter_overrides
 from llm_proxy.core.exceptions import ValidationError
 from llm_proxy.core.utils import read_field
 
@@ -490,12 +491,7 @@ class ModelProviderConfig(BaseModel):
     @field_validator("parameter_overrides")
     @classmethod
     def validate_parameter_overrides(cls, v):
-        if not isinstance(v, dict):
-            raise ValidationError("parameter_overrides must be a dictionary")
-        for key in v:
-            if not isinstance(key, str):
-                raise ValidationError("Parameter override keys must be strings")
-        return v
+        return validate_parameter_overrides(v)
 
 
 class ModelConfig(BaseModel):
@@ -664,12 +660,7 @@ class ModelConfig(BaseModel):
     @field_validator("parameter_overrides")
     @classmethod
     def validate_parameter_overrides(cls, v):
-        if not isinstance(v, dict):
-            raise ValidationError("parameter_overrides must be a dictionary")
-        for key in v:
-            if not isinstance(key, str):
-                raise ValidationError("Parameter override keys must be strings")
-        return v
+        return validate_parameter_overrides(v)
 
     @field_validator("pricing_tiers")
     @classmethod

@@ -301,13 +301,12 @@ async def get_log_stats(
     start_ts = _parse_iso_datetime_to_ts(start_date)
     end_ts = _parse_iso_datetime_to_ts(end_date, is_end_date=True)
 
-    stats = await repo.get_log_stats(
+    return await repo.get_log_stats(
         start_ts=start_ts,
         end_ts=end_ts,
         log_type=log_type,
         user_id=user_filter,
     )
-    return stats
 
 
 async def _on_own_session(

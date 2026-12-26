@@ -160,7 +160,7 @@ class UnifiedProcessor:
         request_headers = dict(request.headers)
         identity = get_request_identity(request)
 
-        event_context = EventContext(
+        return EventContext(
             request_id=facts_for(request).request_id,
             trace_id=trace_id,
             model=unified_request.model,
@@ -192,8 +192,6 @@ class UnifiedProcessor:
                 "request_type": str(unified_request.request_type),
             },
         )
-
-        return event_context
 
     async def process(
         self,

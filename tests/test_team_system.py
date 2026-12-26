@@ -20,7 +20,7 @@ from sqlalchemy.pool import StaticPool
 from sqlalchemy.sql import select
 
 from llm_proxy.api.middleware.exceptions import register_exception_handlers
-from llm_proxy.api.middleware.jwt_auth import jwt_auth_middleware
+from llm_proxy.api.middleware.jwt_auth import JWTAuthMiddleware
 from llm_proxy.api.routers.api_keys import router as api_keys_router
 from llm_proxy.api.routers.auth import router as auth_router
 from llm_proxy.api.routers.config import router as config_router
@@ -207,7 +207,7 @@ async def app_and_db(monkeypatch, request):
     app.state.mcp_manager = mock_mcp_manager
 
     # Add JWT middleware
-    app.middleware("http")(jwt_auth_middleware)
+    app.add_middleware(JWTAuthMiddleware)
 
     # Register routers
     register_exception_handlers(app)

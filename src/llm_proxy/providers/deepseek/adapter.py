@@ -36,17 +36,11 @@ class DeepSeekAdapter(NativePassthroughChatBase):
     #: ``_requires_reasoning_echo``).
     native_protocols = frozenset({"anthropic", "openresponses"})
 
-    #: Native endpoints live at the site root; ``_native_root_base_url`` strips the
-    #: ``/v1`` compatibility alias off the chat base URL.
+    #: Native endpoints live at the site root; strip the ``/v1`` compatibility alias
+    #: off the chat base URL.
+    NATIVE_ROOT_STRIPS_V1 = True
     ANTHROPIC_MESSAGES_PATH = "/anthropic/v1/messages"
     RESPONSES_PATH = "/responses"
-
-    def _native_root_base_url(self) -> str:
-        """Site root hosting the native endpoints, with the ``/v1`` alias stripped."""
-        base = self._base_url or self.DEFAULT_BASE_URL
-        if base.endswith("/v1"):
-            base = base[: -len("/v1")]
-        return base
 
     def _requires_reasoning_echo(self, request: InternalRequest) -> bool:
         """DeepSeek always enforces thinking-mode reasoning echo.

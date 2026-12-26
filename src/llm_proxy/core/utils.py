@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import json
 import re
 import uuid
 from collections.abc import Callable
@@ -89,6 +90,18 @@ def optional_int(value: Any) -> int | None:
         return int(value)
     except TypeError, ValueError:
         return None
+
+
+def reported_int(value: Any) -> int | None:
+    """An int the wire actually reported; booleans and floats are not counts."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def compact_json_text(value: Any) -> str:
+    """Serialize as compact JSON, keeping non-ASCII characters literal."""
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
 def coerce_float(value: Any) -> float | None:
@@ -243,8 +256,7 @@ def create_image_source_from_url(url: str, _detail: str | None = None) -> Any:
             media_type, data = parsed
             return ImageSource(type="base64", data=data, media_type=media_type)
         return None
-    else:
-        return ImageSource(type="url", data=url, media_type=None)
+    return ImageSource(type="url", data=url, media_type=None)
 
 
 _TOOL_ID_RE = re.compile(r"[a-zA-Z0-9_-]+$")

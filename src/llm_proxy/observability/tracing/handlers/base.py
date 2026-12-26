@@ -50,7 +50,6 @@ class TracingHandler:
         context: EventContext,
     ) -> None:
         """Called before processing a request."""
-        pass
 
     async def on_request_end(
         self,
@@ -59,7 +58,6 @@ class TracingHandler:
         context: EventContext,
     ) -> None:
         """Called after successfully processing a request."""
-        pass
 
     async def on_error(
         self,
@@ -68,7 +66,6 @@ class TracingHandler:
         context: EventContext,
     ) -> None:
         """Called when an error occurs during request processing."""
-        pass
 
     async def on_stream_start(
         self,
@@ -76,7 +73,6 @@ class TracingHandler:
         context: EventContext,
     ) -> None:
         """Called when a streaming response starts."""
-        pass
 
     async def on_stream_chunk(
         self,
@@ -85,7 +81,6 @@ class TracingHandler:
         context: EventContext,
     ) -> None:
         """Called for each chunk in a streaming response."""
-        pass
 
     async def on_stream_end(
         self,
@@ -94,14 +89,12 @@ class TracingHandler:
         error: Exception | None = None,
     ) -> None:
         """Called when a streaming response ends."""
-        pass
 
     async def shutdown(self) -> None:
         """Called during application shutdown to flush pending data and release resources.
 
         Subclasses override this to flush pending trace data to external services.
         """
-        pass
 
     async def release(self) -> None:
         """Called when the handler is dropped from a live registry.
@@ -111,7 +104,6 @@ class TracingHandler:
         still hold this handler and must be able to finish recording, so a handler
         holding external resources flushes and keeps working. Default is a no-op.
         """
-        pass
 
     def get_observation_id(self) -> str | None:
         """The current observation ID for trace correlation, or ``None``."""

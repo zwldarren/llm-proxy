@@ -78,6 +78,16 @@ _SERVICE_TIER_MAP: frozendict[str, str | None] = frozendict(
     }
 )
 
+#: Common sampling parameters and their Interactions generation_config keys.
+_INTERACTIONS_SIMPLE_PARAM_MAP: frozendict[str, str] = frozendict(
+    {
+        "max_tokens": "max_output_tokens",
+        "temperature": "temperature",
+        "top_p": "top_p",
+        "seed": "seed",
+    }
+)
+
 # generateContent-only parameters this dialect does not support: warned about
 # and ignored (need them -> stay on the default variant).
 _UNSUPPORTED_COMMON_PARAMS = ("frequency_penalty", "presence_penalty")
@@ -123,7 +133,7 @@ def normalize_generation_config(raw: dict[str, Any]) -> dict[str, Any]:
     normalized: dict[str, Any] = {}
     dropped: list[str] = []
     for key, value in raw.items():
-        if key == "includeThoughts" or key == "include_thoughts":
+        if key in {"includeThoughts", "include_thoughts"}:
             normalized["thinking_summaries"] = "auto" if value else "none"
             continue
         mapped = _GENERATION_CONFIG_KEY_MAP.get(key)
@@ -392,14 +402,8 @@ class GeminiInteractionsRequestBuilderMixin:
         effective_model = model or request.model
         config: dict[str, Any] = {}
 
-        _SIMPLE_PARAM_MAP: dict[str, str] = {
-            "max_tokens": "max_output_tokens",
-            "temperature": "temperature",
-            "top_p": "top_p",
-            "seed": "seed",
-        }
         ignoring_sampling = ignores_sampling_params(effective_model, model_family_overrides)
-        for attr, key in _SIMPLE_PARAM_MAP.items():
+        for attr, key in _INTERACTIONS_SIMPLE_PARAM_MAP.items():
             value = getattr(params, attr, None)
             if value is None:
                 continue

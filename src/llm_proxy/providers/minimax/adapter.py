@@ -49,24 +49,9 @@ class MiniMaxAdapter(NativePassthroughChatBase):
 
     #: Anthropic Messages lives on the site root (``{root}/anthropic/v1/messages``),
     #: like DeepSeek; US Hosting moves the host with ``base_url``.
+    NATIVE_ROOT_STRIPS_V1 = True
+    RESPONSES_ON_CHAT_BASE = True
     ANTHROPIC_MESSAGES_PATH = "/anthropic/v1/messages"
-
-    def _native_root_base_url(self) -> str:
-        """Site root hosting the native Anthropic endpoints.
-
-        The chat base carries a ``/v1`` alias that the Anthropic path does not;
-        stripping it keeps US Hosting and relay hosts in sync.
-        """
-        base = self._base_url or self.DEFAULT_BASE_URL
-        if base.endswith("/v1"):
-            base = base[: -len("/v1")]
-        return base
-
-    def _responses_url(self, model: str | None = None) -> str:
-        """Responses rides the configured chat base (including its ``/v1`` alias)."""
-        if "responses" in self._endpoint_base_urls:
-            return self._resolve_endpoint_url("responses", "", model=model)
-        return f"{self._base_url or self.DEFAULT_BASE_URL}/responses"
 
     #: ``reasoning_split`` is MiniMax's own output switch: with it off, thinking
     #: stays inside ``content`` wrapped in ``<think>`` tags rather than moving to

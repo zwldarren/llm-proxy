@@ -18,7 +18,6 @@ from starlette.types import Scope
 from llm_proxy.api.middleware.asgi_utils import (
     BodyReader,
     CoreASGIMiddleware,
-    adapt_http_middleware,
 )
 
 _FORM_ENCODED = "application/x-www-form-urlencoded"
@@ -91,7 +90,3 @@ class FormEncodedMiddleware(CoreASGIMiddleware):
 
     async def dispatch(self, request: Request, body: BodyReader) -> JSONResponse | None:
         return await _dispatch(request, body)
-
-
-#: ``(request, call_next)`` adapter kept for existing call sites and tests.
-form_encoded_middleware = adapt_http_middleware(_dispatch)

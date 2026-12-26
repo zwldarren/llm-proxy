@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx2
 
-from llm_proxy.routing.judge.rubric import build_judge_state
+from llm_proxy.routing.judge.rubric import build_judge_state, truncate_head_tail
 
 PAIRWISE_QUESTION_ID = "better"
 
@@ -50,27 +50,6 @@ _PAIRWISE_CRITERIA: dict[str, str] = {
 #: separately so one verbose role cannot crowd the other out.
 _REQUEST_EXCERPT_CHARS = 16_000
 _ANSWER_EXCERPT_CHARS = 6_000
-
-_TRUNCATION_TAIL_RATIO = 4
-_TRUNCATION_TAIL_SHARE = 3
-
-
-def truncate_head_tail(text: str, budget: int) -> str:
-    """Truncate to ``budget`` characters keeping the head AND the tail.
-
-    Same shape as the tier judge's excerpt (rubric ``_truncate``): a request's
-    point can sit at either end, so a one-sided cut biases the comparison.
-    """
-    if budget <= 0:
-        return ""
-    if len(text) <= budget:
-        return text
-    tail = min(len(text) // _TRUNCATION_TAIL_RATIO, budget // _TRUNCATION_TAIL_SHARE)
-    head = budget - tail
-    omitted = len(text) - head - tail
-    marker = f"\n...[truncated {omitted} characters, middle omitted]...\n"
-    head -= len(marker)
-    return text[:head] + marker + text[len(text) - tail :]
 
 
 def build_pairwise_questions() -> dict[str, dict[str, Any]]:
@@ -217,8 +196,7 @@ def resolve_pair(first: VoteOutcome, second: VoteOutcome) -> str:
     if (
         first.abstained
         or second.abstained
-        or first.choice == CHOICE_AMBIGUOUS
-        or second.choice == CHOICE_AMBIGUOUS
+        or CHOICE_AMBIGUOUS in (first.choice, second.choice)
         or first.choice not in valid
         or second.choice not in valid
     ):

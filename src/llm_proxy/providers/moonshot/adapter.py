@@ -34,20 +34,9 @@ class MoonshotAdapter(NativePassthroughChatBase):
 
     #: The Anthropic endpoint hangs off the site root, so custom/relay hosts
     #: (including ``api.moonshot.cn``) move with ``base_url``.
+    NATIVE_ROOT_STRIPS_V1 = True
+    RESPONSES_ON_CHAT_BASE = True
     ANTHROPIC_MESSAGES_PATH = "/anthropic/v1/messages"
-
-    def _native_root_base_url(self) -> str:
-        """Site root hosting the Anthropic endpoint, with the ``/v1`` alias stripped."""
-        base = self._base_url or self.DEFAULT_BASE_URL
-        if base.endswith("/v1"):
-            base = base[: -len("/v1")]
-        return base
-
-    def _responses_url(self, model: str | None = None) -> str:
-        """Responses keeps the configured chat base, including its ``/v1`` alias."""
-        if "responses" in self._endpoint_base_urls:
-            return self._resolve_endpoint_url("responses", "", model=model)
-        return f"{self._base_url or self.DEFAULT_BASE_URL}/responses"
 
     def _build_request_body(self, request: Any) -> dict[str, Any]:
         body = super()._build_request_body(request)

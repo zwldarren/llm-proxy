@@ -652,11 +652,6 @@ def conversation_to_input_items(
     return items
 
 
-def _parse_tool_arguments(args: Any) -> tuple[dict[str, Any], str | None]:
-    """Parse a ``function_call`` arguments value, preserving invalid strings."""
-    return parse_wire_tool_arguments(args)
-
-
 def _parse_tool_choice(choice: Any) -> ToolChoiceSpec | None:
     if choice is None:
         return None
@@ -924,7 +919,7 @@ def _process_function_call_item(
     item_dict: dict[str, Any],
     pending_assistant_blocks: list[ContentBlock],
 ) -> None:
-    parsed_args, raw_args = _parse_tool_arguments(item_dict.get("arguments", "{}"))
+    parsed_args, raw_args = parse_wire_tool_arguments(item_dict.get("arguments", "{}"))
     extra: dict[str, Any] = (
         {"thought_signature": item_dict["thought_signature"]}
         if item_dict.get("thought_signature")
@@ -2487,7 +2482,6 @@ __all__ = [
     "_convert_input_content",
     "conversation_to_input_items",
     "_parse_tool",
-    "_parse_tool_arguments",
     "extract_custom_tool_names",
     "unwrap_custom_tool_arguments",
 ]

@@ -580,15 +580,13 @@ class TestV1MiddlewareBudgetResponse:
     def app(self):
         from fastapi import FastAPI
 
-        from llm_proxy.api.middleware.api_key_auth import api_key_auth_middleware
+        from llm_proxy.api.middleware.api_key_auth import ApiKeyAuthMiddleware
 
         app = FastAPI()
         # The middleware skips auth entirely when no config manager is present.
         app.state.config_manager = MagicMock()
 
-        @app.middleware("http")
-        async def auth(request, call_next):
-            return await api_key_auth_middleware(request, call_next)
+        app.add_middleware(ApiKeyAuthMiddleware)
 
         @app.get("/v1/models")
         async def models():

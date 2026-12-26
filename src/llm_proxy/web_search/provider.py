@@ -71,12 +71,10 @@ class WebSearchProvider(ABC):
 
         Raises ``WebSearchError`` when the search fails.
         """
-        pass
 
     @abstractmethod
     async def close(self) -> None:
         """Clean up resources (e.g., close HTTP client)."""
-        pass
 
 
 #: HTTP status a search provider's failure maps to, as the Anthropic wire's

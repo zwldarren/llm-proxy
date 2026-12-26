@@ -1,4 +1,3 @@
-import json
 from typing import Any
 
 from llm_proxy.models import (
@@ -9,6 +8,7 @@ from llm_proxy.models import (
     ToolUseBlock,
 )
 from llm_proxy.models.types import ChoiceLogprobs, TokenLogprob
+from llm_proxy.serialization.tool_arguments import parse_tool_arguments_or_raw
 from llm_proxy.serialization.usage import parse_usage as parse_wire_usage
 
 #: Cohere's documented ``finish_reason`` enum, onto the canonical OpenAI
@@ -71,7 +71,7 @@ class CohereResponseParserMixin:
                 ToolUseBlock(
                     id=str(call.get("id") or ""),
                     name=str(function.get("name") or ""),
-                    input=_parse_arguments(function.get("arguments")),
+                    input=parse_tool_arguments_or_raw(function.get("arguments")),
                     extra=plan_extra,
                 )
             )
@@ -247,23 +247,6 @@ def cohere_logprobs_wire(raw: Any) -> dict[str, Any] | None:
     return {
         "content": [{"token": token.token, "logprob": token.logprob} for token in parsed.content]
     }
-
-
-def _parse_arguments(arguments: Any) -> dict[str, Any]:
-    """Decode a tool call's ``arguments`` string; v2 always sends JSON text.
-
-    A malformed payload surfaces as a single ``_raw`` key rather than being dropped
-    or raised: the call's id and name are still valid.
-    """
-    if isinstance(arguments, dict):
-        return arguments
-    if not isinstance(arguments, str) or not arguments:
-        return {}
-    try:
-        parsed = json.loads(arguments)
-    except ValueError:
-        return {"_raw": arguments}
-    return parsed if isinstance(parsed, dict) else {"_raw": parsed}
 
 
 __all__ = [

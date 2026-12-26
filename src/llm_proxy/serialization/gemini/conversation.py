@@ -190,16 +190,14 @@ class GeminiConversationMixin:
                     msg.content, context, call_id_to_name
                 )
 
-                # Drop empty placeholder text parts when other content exists.
                 meaningful = [
                     p
                     for p in parts
                     if not (isinstance(p, dict) and p.get("text") == "" and len(p) == 1)
                 ]
-                if meaningful:
-                    parts = meaningful
-                elif not meaningful:
+                if not meaningful:
                     continue
+                parts = meaningful
 
             if parts:
                 # Gemini's contents alternate user/model. Clients on the OpenAI

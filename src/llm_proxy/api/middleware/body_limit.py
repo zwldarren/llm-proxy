@@ -13,7 +13,6 @@ from llm_proxy.api.middleware.asgi_utils import (
     BodyReader,
     BodyTooLargeError,
     CoreASGIMiddleware,
-    adapt_http_middleware,
 )
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.services import runtime_services
@@ -118,7 +117,3 @@ class BodySizeLimitMiddleware(CoreASGIMiddleware):
 
     async def dispatch(self, request: Request, body: BodyReader) -> JSONResponse | None:
         return await _dispatch(request, body)
-
-
-#: ``(request, call_next)`` adapter kept for existing call sites and tests.
-body_size_limit_middleware = adapt_http_middleware(_dispatch)

@@ -313,9 +313,8 @@ class RateLimitManager:
                         "reset_time": time.time() + window_size,
                         "limit": limit,
                     }
-                else:
-                    logger.warning("Rate limiting failing open (allowing request)")
-                    return False, {"remaining": limit, "reset_time": 0, "limit": limit}
+                logger.warning("Rate limiting failing open (allowing request)")
+                return False, {"remaining": limit, "reset_time": 0, "limit": limit}
 
         current_time = time.time()
 

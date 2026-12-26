@@ -15,7 +15,10 @@ from llm_proxy.core.errors import (
     is_context_length_finish_reason,
     is_retryable_stream_finish_reason,
 )
-from llm_proxy.core.processing.strategies.chunk_parser import OpenAIStreamChunkParser
+from llm_proxy.core.processing.strategies.chunk_parser import (
+    OpenAIStreamChunkParser,
+    has_meaningful_value,
+)
 from llm_proxy.core.processing.stream_lifecycle import close_stream_quietly
 from llm_proxy.streaming.sse_parse import iter_sse_data_events
 
@@ -221,21 +224,13 @@ def _event_name(event: NativeEvent) -> str | None:
     return payload_type if isinstance(payload_type, str) else None
 
 
-def _has_value(value: Any) -> bool:
-    if value is None:
-        return False
-    if isinstance(value, str):
-        return value != ""
-    if isinstance(value, list | dict | tuple | set):
-        return bool(value)
-    return True
-
-
 def _has_payload_fields(mapping: Any, *, ignored: frozenset[str] = frozenset()) -> bool:
     if not isinstance(mapping, dict):
-        return _has_value(mapping)
+        return has_meaningful_value(mapping)
     return any(
-        _has_value(value) for key, value in mapping.items() if key not in ignored and key != "type"
+        has_meaningful_value(value)
+        for key, value in mapping.items()
+        if key not in ignored and key != "type"
     )
 
 
@@ -301,7 +296,7 @@ def _responses_event_is_meaningful(event: NativeEvent) -> bool:
     if event_type.endswith(".done"):
         return True
     if event_type.endswith(".delta"):
-        return _has_value(payload.get("delta"))
+        return has_meaningful_value(payload.get("delta"))
     return False
 
 

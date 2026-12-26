@@ -6,11 +6,7 @@ Chat wire nests the required range/title fields under ``url_citation``.
 
 from typing import Any
 
-
-def _as_int(value: Any) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return value
+from llm_proxy.core.utils import reported_int as _as_int
 
 
 def normalize_chat_annotation(citation: Any, *, offset: int = 0) -> dict[str, Any] | None:

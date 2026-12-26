@@ -186,7 +186,7 @@ async def _create_oauth_user(session: AsyncSession, *, email: str) -> UserRecord
     users = UserRepository(session)
     base = _username_base(email)
     last_error: Exception | None = None
-    for suffix in range(0, 100):
+    for suffix in range(100):
         username = base if suffix == 0 else f"{base}-{suffix}"
         try:
             return await users.create_user(

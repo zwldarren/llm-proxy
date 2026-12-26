@@ -93,8 +93,7 @@ class ChutesAdapter(OpenAICompatibleBase):
         if url_pattern == "model_in_url":
             normalized = self._normalize_model_name(model)
             return f"https://chutes-{normalized}.chutes.ai/generate"
-        else:
-            return "https://image.chutes.ai/generate"
+        return "https://image.chutes.ai/generate"
 
     def _build_chutes_image_request_body(
         self, request: InternalImageRequest, config: Mapping[str, Any]

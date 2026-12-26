@@ -40,6 +40,23 @@ def parse_wire_tool_arguments(args: Any) -> tuple[dict[str, Any], str | None]:
     return {}, args
 
 
+def parse_tool_arguments_or_raw(args: Any) -> dict[str, Any]:
+    """Decode wire argument text to an object, preserving malformed values.
+
+    Malformed or non-object JSON is wrapped as ``{"_raw": value}`` so the call's
+    id and name still reach the client.
+    """
+    if isinstance(args, dict):
+        return args
+    if not isinstance(args, str) or not args.strip():
+        return {}
+    try:
+        parsed = json.loads(args)
+    except ValueError, TypeError:
+        return {"_raw": args}
+    return parsed if isinstance(parsed, dict) else {"_raw": parsed}
+
+
 def is_valid_non_object_json(raw: str) -> bool:
     """Whether *raw* parses as valid JSON whose value is not an object."""
     if not raw.strip():
@@ -104,6 +121,7 @@ def tool_arguments_object(block: Any, provider_name: str) -> dict[str, Any]:
 __all__ = [
     "RAW_ARGUMENTS_KEY",
     "is_valid_non_object_json",
+    "parse_tool_arguments_or_raw",
     "parse_wire_tool_arguments",
     "tool_arguments_json",
     "tool_arguments_object",

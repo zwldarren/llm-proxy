@@ -159,15 +159,6 @@ class ChoiceLogprobs:
 
 
 @dataclass
-class ChoiceMetadata:
-    """Per-choice finish_reason, logprobs and annotations for ``n > 1`` responses."""
-
-    finish_reason: str | None = None
-    logprobs: ChoiceLogprobs | None = None
-    annotations: list[dict[str, Any]] | None = None
-
-
-@dataclass
 class StreamOptions:
     """Streaming options; ``include_usage`` defaults to False like the OpenAI API."""
 

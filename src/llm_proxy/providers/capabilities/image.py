@@ -125,8 +125,8 @@ class ImageStreamEventNormalizer:
         normalized: list[dict[str, Any]] = []
         for payload in payloads:
             event_type = payload.get("type")
-            if isinstance(event_type, str) and (
-                event_type.startswith("image_generation.") or event_type.startswith("image_edit.")
+            if isinstance(event_type, str) and event_type.startswith(
+                ("image_generation.", "image_edit.")
             ):
                 event = dict(payload)
                 event["type"] = event_type

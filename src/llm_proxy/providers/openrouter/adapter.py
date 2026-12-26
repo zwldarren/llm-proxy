@@ -242,20 +242,6 @@ class OpenRouterAdapter(
             # Only meaningful alongside HTTP-Referer, which is always present by now.
             headers["X-OpenRouter-App-Visibility"] = "hidden"
 
-    async def _native_completion(self, request: InternalRequest) -> InternalResponse:
-        """Native Responses completion with OpenRouter cost extraction.
-
-        The base carries the upstream body verbatim and parses only usage; OpenRouter
-        also reports the billed cost in ``usage.cost``, which billing reads from
-        ``provider_info["openrouter_cost"]``. Reusing the chat path's post-processing
-        keeps the two tiers' metadata identical.
-        """
-        result = await super()._native_completion(request)
-        body = result.provider_info.get("_raw_response_body")
-        if isinstance(body, dict):
-            result = self._post_process_chat_response(body, result)
-        return result
-
     def _check_upstream_body_error(self, body: dict[str, Any]) -> None:
         """Promote an in-body error to ``ProviderError`` even on HTTP 200.
 

@@ -8,6 +8,17 @@ from llm_proxy.streaming.sse_parse import parse_sse_data_line
 logger = get_logger(__name__)
 
 
+def has_meaningful_value(value: Any) -> bool:
+    """Whether a parsed chunk field carries anything beyond an empty carrier."""
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return value != ""
+    if isinstance(value, list | dict | tuple | set):
+        return bool(value)
+    return True
+
+
 class OpenAIStreamChunkParser:
     """Parse OpenAI-compatible SSE chunks and judge the output they carry."""
 
@@ -29,15 +40,6 @@ class OpenAIStreamChunkParser:
     def chunk_has_meaningful_content(self, parsed: dict[str, Any]) -> bool:
         """Whether a parsed chunk carries anything beyond metadata."""
 
-        def _has_value(value: Any) -> bool:
-            if value is None:
-                return False
-            if isinstance(value, str):
-                return value != ""
-            if isinstance(value, list | dict | tuple | set):
-                return bool(value)
-            return True
-
         choices = parsed.get("choices")
         if not isinstance(choices, list):
             # Provider JSON is unvalidated here: a malformed ``choices`` (absent,
@@ -46,7 +48,7 @@ class OpenAIStreamChunkParser:
         for choice in choices:
             if not isinstance(choice, dict):
                 continue
-            if _has_value(choice.get("finish_reason")):
+            if has_meaningful_value(choice.get("finish_reason")):
                 return True
 
             delta = choice.get("delta", {})
@@ -56,10 +58,10 @@ class OpenAIStreamChunkParser:
             for key, value in delta.items():
                 if key == "role":
                     continue
-                if _has_value(value):
+                if has_meaningful_value(value):
                     return True
 
-            if _has_value(choice.get("logprobs")):
+            if has_meaningful_value(choice.get("logprobs")):
                 return True
 
         metadata_keys = {
@@ -94,7 +96,7 @@ class OpenAIStreamChunkParser:
                 if _has_usage_value(value):
                     return True
                 continue
-            if _has_value(value):
+            if has_meaningful_value(value):
                 return True
 
         return False

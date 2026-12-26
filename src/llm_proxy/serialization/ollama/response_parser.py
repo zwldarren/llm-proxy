@@ -1,7 +1,5 @@
 from typing import Any
 
-import orjson
-
 from llm_proxy.core.utils import generate_response_id
 from llm_proxy.models import (
     ContentBlock,
@@ -21,6 +19,7 @@ from llm_proxy.serialization.ollama.tool_utils import (
     normalize_logprob_entries,
     normalize_tool_calls,
 )
+from llm_proxy.serialization.tool_arguments import parse_tool_arguments_or_raw
 from llm_proxy.serialization.usage import parse_usage as parse_wire_usage
 
 
@@ -59,7 +58,7 @@ class OllamaResponseParserMixin:
                 for tc in tool_calls:
                     if isinstance(tc, dict):
                         fn_dict = tc.get("function", {})
-                        args = _parse_tool_arguments_object(fn_dict.get("arguments", {}))
+                        args = parse_tool_arguments_or_raw(fn_dict.get("arguments", {}))
                         output.append(
                             ToolUseBlock(
                                 id=tc.get("id", generate_response_id()),
@@ -144,16 +143,3 @@ class OllamaResponseParserMixin:
 
     # Tool-call and logprob normalization come from OllamaStreamingMixin via MRO
     # (serialization/ollama/streaming.py).
-
-
-def _parse_tool_arguments_object(arguments: Any) -> dict[str, Any]:
-    """Decode Ollama tool arguments into a JSON object, preserving malformed text."""
-    if isinstance(arguments, dict):
-        return arguments
-    if not isinstance(arguments, str) or not arguments.strip():
-        return {}
-    try:
-        parsed = orjson.loads(arguments)
-    except orjson.JSONDecodeError:
-        return {"_raw": arguments}
-    return parsed if isinstance(parsed, dict) else {"_raw": parsed}

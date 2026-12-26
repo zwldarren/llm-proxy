@@ -17,6 +17,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from llm_proxy.core.utils import reported_int as _int
 from llm_proxy.models.types import CompletionTokensDetails, PromptTokensDetails, Usage
 from llm_proxy.serialization.usage.folds import (
     fold_deepseek_cache_hits,
@@ -42,13 +43,6 @@ __all__ = ["UsageDialect", "parse_usage"]
 
 def _as_dict(value: Any) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
-
-
-def _int(value: Any) -> int | None:
-    """An int the wire actually reported; booleans and floats are not counts."""
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return value
 
 
 def _positive_int(value: Any) -> int | None:

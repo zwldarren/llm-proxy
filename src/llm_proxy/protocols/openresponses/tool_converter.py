@@ -122,7 +122,7 @@ def convert_responses_tools(
             )
             preserved_tools.append(tool_dict)
             continue
-        elif is_web_search_tool_type(tool_type):
+        if is_web_search_tool_type(tool_type):
             tools.append(_build_web_search_tool(tool_dict))
         elif tool_type == "function":
             tools.append(_parse_tool(tool_dict))

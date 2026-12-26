@@ -12,7 +12,6 @@ from starlette.types import Scope
 from llm_proxy.api.middleware.asgi_utils import (
     BodyReader,
     CoreASGIMiddleware,
-    adapt_http_middleware,
 )
 from llm_proxy.core.request_facts import facts_for, get_request_identity
 from llm_proxy.observability.log_intake import record_rejection
@@ -181,7 +180,3 @@ class ModelRestrictionMiddleware(CoreASGIMiddleware):
 
     async def dispatch(self, request: Request, body: BodyReader) -> JSONResponse | None:
         return await _dispatch(request, body)
-
-
-#: ``(request, call_next)`` adapter kept for existing call sites and tests.
-model_restriction_middleware = adapt_http_middleware(_dispatch)

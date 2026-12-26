@@ -222,7 +222,7 @@ class StreamingTransformer(ABC):
         }
         return [create_sse_error(error_dict, include_done=True)]
 
-    async def finalize_persistence(
+    async def finalize_persistence(  # noqa: B027
         self,
         unified_request: InternalRequest,
         response_store: Any,
@@ -233,7 +233,6 @@ class StreamingTransformer(ABC):
         Default no-op. OpenResponses overrides it so ``previous_response_id``
         continuations and ``GET /v1/responses/{id}`` work.
         """
-        return None
 
     def convert_chunk(self, chunk: dict[str, Any]) -> dict[str, Any] | None:
         """Provider-side verb: convert a native chunk to a canonical OpenAI chunk dict.
@@ -356,21 +355,19 @@ class StreamingTransformer(ABC):
         """
         return None
 
-    def accumulate_native_frame(self, frame: Any) -> None:
+    def accumulate_native_frame(self, frame: Any) -> None:  # noqa: B027
         """Accumulate one protocol-native frame for the request log.
 
         Only called on transformers that declare ``native_frame_accumulation``;
         the frame is a raw SSE frame or an already-parsed event payload.
         """
-        return None
 
-    def flush_pending_accumulation(self) -> None:
+    def flush_pending_accumulation(self) -> None:  # noqa: B027
         """Finalize content still buffered when the stream ended early.
 
         A client abort or an upstream cut ends the stream without its terminal
         events, so buffered content would otherwise be missing from the log.
         """
-        return None
 
     def native_log_body(self) -> dict[str, Any] | None:
         """The whole body a native passthrough stream's terminal event already carries.

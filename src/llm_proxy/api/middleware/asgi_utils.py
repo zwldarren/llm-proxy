@@ -3,21 +3,16 @@
 Starlette's ``BaseHTTPMiddleware`` allocates a memory object stream, two task groups and
 several wrapper objects on *every* request, even for a middleware that only inspects a
 header; LiteLLM measured a 74% throughput gain from replacing one such middleware with
-a plain ASGI callable. Middleware is implemented once as a
+a plain ASGI callable. Middleware is implemented as a
 ``dispatch(request, body) -> Response | None`` coroutine: :class:`CoreASGIMiddleware`
-drives it from ``__call__`` with a :class:`BodyBuffer` as the receive channel, and
-:func:`adapt_http_middleware` exposes the same dispatch in the ``(request, call_next)``
-shape used by existing call sites and tests.
+drives it from ``__call__`` with a :class:`BodyBuffer` as the receive channel.
 """
 
-from collections.abc import Awaitable, Callable
 from typing import Protocol
 
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
-
-NextHandler = Callable[[Request], Awaitable[Response]]
 
 
 class BodyTooLargeError(Exception):
@@ -40,31 +35,6 @@ class BodyReader(Protocol):
     async def read_limited(self, max_bytes: int) -> bytes: ...
 
     def replace(self, body: bytes) -> None: ...
-
-
-class FunctionalBodyReader:
-    """Body access for a ``BaseHTTPMiddleware``-style handler.
-
-    ``BaseHTTPMiddleware`` replays the body cached on the request object, so replacing
-    the body only means overwriting that cache.
-    """
-
-    def __init__(self, request: Request) -> None:
-        self._request = request
-
-    async def read(self) -> bytes:
-        return await self._request.body()
-
-    async def read_limited(self, max_bytes: int) -> bytes:
-        # The body is already materialised by ``BaseHTTPMiddleware``; the cap
-        # is checked after the fact rather than enforced during the read.
-        body = await self.read()
-        if len(body) > max_bytes:
-            raise BodyTooLargeError(max_bytes)
-        return body
-
-    def replace(self, body: bytes) -> None:
-        self._request._body = body
 
 
 class BodyBuffer:
@@ -177,20 +147,6 @@ class CoreASGIMiddleware:
             await response(scope, receive, send)
             return
         await self.app(scope, body, send)
-
-
-def adapt_http_middleware(
-    dispatch: Callable[[Request, BodyReader], Awaitable[Response | None]],
-) -> Callable[[Request, NextHandler], Awaitable[Response]]:
-    """Wrap a ``dispatch`` function in the ``(request, call_next)`` shape."""
-
-    async def middleware(request: Request, call_next: NextHandler) -> Response:
-        response = await dispatch(request, FunctionalBodyReader(request))
-        if response is not None:
-            return response
-        return await call_next(request)
-
-    return middleware
 
 
 def merge_response_headers(message: Message, headers: dict[str, str]) -> None:

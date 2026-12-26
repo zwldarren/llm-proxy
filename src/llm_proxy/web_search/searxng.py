@@ -93,7 +93,7 @@ class SearXNGProvider(HttpWebSearchProvider):
                     tz = location["timezone"]
                     if tz.startswith("America/"):
                         params["language"] = "en"
-                    elif tz.startswith("Europe/") or tz.startswith("Asia/"):
+                    elif tz.startswith(("Europe/", "Asia/")):
                         params["language"] = kwargs.get("lang", "en")
 
             headers = {}

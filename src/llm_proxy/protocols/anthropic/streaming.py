@@ -806,7 +806,7 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
             self._flush_wire_block(result_chunks)
             self._open_tool_source = None
         elif entry is not None and entry.get("opened"):
-            # Should not happen; close at the current slot so indices stay paired.
+            # Opened entry missing from the order queue: close it so wire slots stay paired.
             self._flush_wire_block(result_chunks)
 
     def _flush_all_tool_calls(self, result_chunks: list[str]) -> None:
@@ -840,7 +840,6 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                 if not self._tool_order or self._tool_order[0] != index:
                     continue
                 if not entry["opened"]:
-                    # open manually
                     if self._wire_open_kind is not None:
                         self._flush_wire_block(result_chunks)
                     block_type = (

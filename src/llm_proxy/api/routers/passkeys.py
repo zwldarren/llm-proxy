@@ -1,7 +1,7 @@
 """WebAuthn registration, login and credential management."""
 
 import json
-from typing import Any
+from typing import Any, NamedTuple
 
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,7 +55,16 @@ PASSKEY_STEP_UP_PURPOSE = "passkey_step_up"
 PASSKEY_CHALLENGE_TTL_SECONDS = 300
 
 
-def _webauthn():
+class _WebAuthnRuntime(NamedTuple):
+    module: Any
+    options_to_json: Any
+    authenticator_selection: Any
+    credential_descriptor: Any
+    resident_key: Any
+    user_verification: Any
+
+
+def _webauthn() -> _WebAuthnRuntime:
     """Import py_webauthn only when a WebAuthn endpoint is called."""
     import webauthn
     from webauthn.helpers import options_to_json
@@ -66,18 +75,18 @@ def _webauthn():
         UserVerificationRequirement,
     )
 
-    return (
-        webauthn,
-        options_to_json,
-        AuthenticatorSelectionCriteria,
-        PublicKeyCredentialDescriptor,
-        ResidentKeyRequirement,
-        UserVerificationRequirement,
+    return _WebAuthnRuntime(
+        module=webauthn,
+        options_to_json=options_to_json,
+        authenticator_selection=AuthenticatorSelectionCriteria,
+        credential_descriptor=PublicKeyCredentialDescriptor,
+        resident_key=ResidentKeyRequirement,
+        user_verification=UserVerificationRequirement,
     )
 
 
 def _webauthn_module():
-    return _webauthn()[0]
+    return _webauthn().module
 
 
 def _options_dict(options: Any, options_to_json: Any) -> dict[str, Any]:
@@ -152,32 +161,25 @@ async def begin_registration(
     user: UserRecord = Depends(require_recent_auth),
 ):
     _, relying_party_id = await _passkey_context(request)
-    (
-        webauthn,
-        options_to_json,
-        AuthenticatorSelectionCriteria,
-        PublicKeyCredentialDescriptor,
-        ResidentKeyRequirement,
-        UserVerificationRequirement,
-    ) = _webauthn()
+    webauthn = _webauthn()
     existing = await PasskeyRepository(session).list_for_user(user.id)
     exclude = [
-        PublicKeyCredentialDescriptor(
+        webauthn.credential_descriptor(
             id=PasskeyRepository.decode_credential_id(record),
             transports=None,
         )
         for record in existing
     ]
-    options = webauthn.generate_registration_options(
+    options = webauthn.module.generate_registration_options(
         rp_id=relying_party_id,
         rp_name="LLM Proxy",
         user_id=str(user.id).encode("utf-8"),
         user_name=user.username,
         user_display_name=user.username,
         exclude_credentials=exclude or None,
-        authenticator_selection=AuthenticatorSelectionCriteria(
-            user_verification=UserVerificationRequirement.REQUIRED,
-            resident_key=ResidentKeyRequirement.REQUIRED,
+        authenticator_selection=webauthn.authenticator_selection(
+            user_verification=webauthn.user_verification.REQUIRED,
+            resident_key=webauthn.resident_key.REQUIRED,
         ),
     )
     auth_manager = await get_jwt_manager(request)
@@ -187,7 +189,7 @@ async def begin_registration(
         ttl_seconds=PASSKEY_CHALLENGE_TTL_SECONDS,
     )
     return PasskeyRegisterBeginResponse(
-        options=_options_dict(options, options_to_json),
+        options=_options_dict(options, webauthn.options_to_json),
         challenge_token=token,
     )
 
@@ -313,9 +315,7 @@ async def begin_login(
     session: AsyncSession = get_async_session_dep,
 ):
     _, relying_party_id = await _passkey_context(request)
-    webauthn, options_to_json, _, PublicKeyCredentialDescriptor, _, UserVerificationRequirement = (
-        _webauthn()
-    )
+    webauthn = _webauthn()
     user = None
     records = []
     if data.username:
@@ -323,16 +323,16 @@ async def begin_login(
         if user is not None and user.is_active:
             records = await PasskeyRepository(session).list_for_user(user.id)
     allow_credentials = [
-        PublicKeyCredentialDescriptor(
+        webauthn.credential_descriptor(
             id=PasskeyRepository.decode_credential_id(record),
             transports=None,
         )
         for record in records
     ]
-    options = webauthn.generate_authentication_options(
+    options = webauthn.module.generate_authentication_options(
         rp_id=relying_party_id,
         allow_credentials=allow_credentials or None,
-        user_verification=UserVerificationRequirement.REQUIRED,
+        user_verification=webauthn.user_verification.REQUIRED,
     )
     auth_manager = await get_jwt_manager(request)
     token = auth_manager.create_scoped_token(
@@ -344,7 +344,7 @@ async def begin_login(
         ttl_seconds=PASSKEY_CHALLENGE_TTL_SECONDS,
     )
     return PasskeyLoginBeginResponse(
-        options=_options_dict(options, options_to_json),
+        options=_options_dict(options, webauthn.options_to_json),
         challenge_token=token,
     )
 
@@ -481,24 +481,22 @@ async def begin_step_up(
     user: UserRecord = Depends(get_current_user),
 ):
     _, relying_party_id = await _passkey_context(request)
-    webauthn, options_to_json, _, PublicKeyCredentialDescriptor, _, UserVerificationRequirement = (
-        _webauthn()
-    )
+    webauthn = _webauthn()
     records = await PasskeyRepository(session).list_for_user(user.id)
     if not records:
         raise ValidationError(
             message="No passkey is registered for this account", code="no_passkey"
         )
-    options = webauthn.generate_authentication_options(
+    options = webauthn.module.generate_authentication_options(
         rp_id=relying_party_id,
         allow_credentials=[
-            PublicKeyCredentialDescriptor(
+            webauthn.credential_descriptor(
                 id=PasskeyRepository.decode_credential_id(record),
                 transports=None,
             )
             for record in records
         ],
-        user_verification=UserVerificationRequirement.REQUIRED,
+        user_verification=webauthn.user_verification.REQUIRED,
     )
     auth_manager = await get_jwt_manager(request)
     identity = get_request_identity(request)
@@ -512,7 +510,7 @@ async def begin_step_up(
         ttl_seconds=PASSKEY_CHALLENGE_TTL_SECONDS,
     )
     return PasskeyLoginBeginResponse(
-        options=_options_dict(options, options_to_json),
+        options=_options_dict(options, webauthn.options_to_json),
         challenge_token=token,
     )
 

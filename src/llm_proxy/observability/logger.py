@@ -12,6 +12,20 @@ from typing import Any
 import orjson
 from pydantic import BaseModel, Field
 
+_NOISY_LOGGERS: tuple[str, ...] = (
+    "httpcore.http11",
+    "httpcore2.connection",
+    "httpcore2.http11",
+    "httpx2",
+    "urllib3.connectionpool",
+    "aiosqlite",
+    "asyncio",
+    "mcp.server.lowlevel.server",
+    "mcp.server.streamable_http_manager",
+    "alembic.runtime.plugins",
+    "alembic.runtime.migration",
+)
+
 
 class LogLevel(StrEnum):
     DEBUG = "DEBUG"
@@ -215,24 +229,6 @@ class LoggingManager:
         root_logger.handlers.clear()
 
         # Noisy third-party loggers stay at WARNING: errors visible, chatter hidden.
-        _NOISY_LOGGERS = [
-            # HTTP connection / transport noise
-            "httpcore.http11",
-            "httpcore2.connection",
-            "httpcore2.http11",
-            "httpx2",
-            "urllib3.connectionpool",
-            # Database query noise
-            "aiosqlite",
-            # Asyncio event-loop debug
-            "asyncio",
-            # MCP server internals
-            "mcp.server.lowlevel.server",
-            "mcp.server.streamable_http_manager",
-            # Alembic migration internals
-            "alembic.runtime.plugins",
-            "alembic.runtime.migration",
-        ]
         for name in _NOISY_LOGGERS:
             logging.getLogger(name).setLevel(logging.WARNING)
 

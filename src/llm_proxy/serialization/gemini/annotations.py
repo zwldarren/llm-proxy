@@ -14,7 +14,7 @@ from typing import Any
 from llm_proxy.models.types import UrlCitation
 
 
-def _byte_offset_to_char(text: str, byte_offset: int) -> int:
+def byte_offset_to_char(text: str, byte_offset: int) -> int:
     """Convert a UTF-8 byte offset into a character offset in *text*; truncated
     multi-byte sequences at the boundary are dropped, matching the API's own
     segment truncation.
@@ -69,9 +69,9 @@ def citation_metadata_annotations(
         url = source.get("uri") or source.get("url")
         if not url:
             continue
-        start = _byte_offset_to_char(text, int(source.get("startIndex", 0) or 0))
+        start = byte_offset_to_char(text, int(source.get("startIndex", 0) or 0))
         end_value = source.get("endIndex")
-        end = _byte_offset_to_char(text, int(end_value)) if end_value is not None else end_index
+        end = byte_offset_to_char(text, int(end_value)) if end_value is not None else end_index
         annotations.append(_citation(str(url), str(source.get("title", "")), start, end))
     return annotations
 
@@ -89,8 +89,8 @@ def _support_annotations(
         segment = support.get("segment") if isinstance(support.get("segment"), dict) else {}
         start_raw = segment.get("startIndex", segment.get("start_index"))
         end_raw = segment.get("endIndex", segment.get("end_index"))
-        start = _byte_offset_to_char(text, int(start_raw)) if start_raw is not None else 0
-        end = _byte_offset_to_char(text, int(end_raw)) if end_raw is not None else end_index
+        start = byte_offset_to_char(text, int(start_raw)) if start_raw is not None else 0
+        end = byte_offset_to_char(text, int(end_raw)) if end_raw is not None else end_index
         indices = (
             support.get("groundingChunkIndices") or support.get("grounding_chunk_indices") or []
         )

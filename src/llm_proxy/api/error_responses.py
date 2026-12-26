@@ -9,12 +9,7 @@ from typing import Any
 from fastapi.responses import JSONResponse
 
 from llm_proxy.core.errors.protocols import ErrorFormatter, ErrorProtocol
-from llm_proxy.core.errors.utils import extract_error_details
 from llm_proxy.core.exceptions import ProviderError
-
-# Re-exported for backward compatibility; the canonical home is
-# llm_proxy.core.errors.utils, which lower layers import to avoid depending on api.
-
 
 # The Anthropic wire error vocabulary (platform.claude.com/docs/en/api/errors):
 # 11 official ``error.type`` values, so official SDKs can dispatch a typed exception.
@@ -278,7 +273,6 @@ __all__ = [
     "auth_error_body",
     "budget_check_unavailable_error_body",
     "budget_exceeded_error_body",
-    "extract_error_details",
     "lockout_error_body",
     "rate_limit_exceeded_error_body",
     "user_budget_exceeded_error_body",

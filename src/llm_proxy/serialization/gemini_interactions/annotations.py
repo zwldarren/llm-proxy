@@ -13,14 +13,7 @@ so they are converted through the UTF-8 decoding of the annotated text.
 from typing import Any
 
 from llm_proxy.models.types import UrlCitation
-
-
-def _byte_offset_to_char(text: str, byte_offset: int) -> int:
-    """Convert a UTF-8 byte offset into a character offset within *text*."""
-    if byte_offset <= 0:
-        return 0
-    encoded = text.encode("utf-8")
-    return len(encoded[:byte_offset].decode("utf-8", errors="ignore"))
+from llm_proxy.serialization.gemini.annotations import byte_offset_to_char
 
 
 def _offset(annotation: dict[str, Any], key: str, text: str, default: int) -> int:
@@ -28,7 +21,7 @@ def _offset(annotation: dict[str, Any], key: str, text: str, default: int) -> in
     if value is None:
         return default
     try:
-        return _byte_offset_to_char(text, int(value))
+        return byte_offset_to_char(text, int(value))
     except TypeError, ValueError:
         return default
 

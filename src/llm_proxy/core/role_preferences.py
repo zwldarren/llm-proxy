@@ -21,7 +21,7 @@ _lock = threading.Lock()
 
 
 def _valid_role(role: Any) -> bool:
-    return role == "system" or role == "developer"
+    return role in {"system", "developer"}
 
 
 def _key(provider_type: Any, base_url: Any, model: Any) -> tuple[str, str, str] | None:

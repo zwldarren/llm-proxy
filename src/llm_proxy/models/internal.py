@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from llm_proxy.models.content_blocks import AudioBlock, ContentBlock
 from llm_proxy.models.content_blocks.extended import RefusalBlock, ThinkingBlock
@@ -11,14 +11,10 @@ from llm_proxy.models.params import GenerationParams
 from llm_proxy.models.tools import ToolChoiceSpec, ToolDefinition
 from llm_proxy.models.types import (
     ChoiceLogprobs,
-    ChoiceMetadata,
     ResponseStatus,
     StreamOptions,
     Usage,
 )
-
-if TYPE_CHECKING:
-    pass
 
 
 @dataclass
@@ -188,11 +184,6 @@ class InternalResponse:
 
     # Complete per-choice records when a response can carry several choices.
     choices: list[ChoiceData] = field(default_factory=list)
-
-    # Legacy multi-choice carriers kept for callers that only use the first
-    # two arrays; new code should prefer ``choices``.
-    choices_outputs: list[list[ContentBlock]] = field(default_factory=list)
-    choices_metadata: list[ChoiceMetadata] = field(default_factory=list)
 
     created_at: int | None = None  # Unix timestamp of response creation
 

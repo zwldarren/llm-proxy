@@ -24,7 +24,6 @@ from llm_proxy.api.middleware.asgi_utils import (
     BodyReader,
     BodyTooLargeError,
     CoreASGIMiddleware,
-    adapt_http_middleware,
     get_scope_header,
 )
 from llm_proxy.observability.logger import get_logger
@@ -304,7 +303,3 @@ class ContentEncodingMiddleware(CoreASGIMiddleware):
 
     async def dispatch(self, request: Request, body: BodyReader) -> JSONResponse | None:
         return await _dispatch(request, body)
-
-
-#: ``(request, call_next)`` adapter kept for existing call sites and tests.
-content_encoding_middleware = adapt_http_middleware(_dispatch)

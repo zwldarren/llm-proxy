@@ -515,7 +515,7 @@ class StreamingProcessor:
             if ctx is not None:
                 tracker.apply_to(ctx)
 
-        response = await self._run_generic_stream(
+        return await self._run_generic_stream(
             adapter,
             unified_request,
             context,
@@ -526,8 +526,6 @@ class StreamingProcessor:
             trace_chunks=True,
             chunk_observer=_img_observer,
         )
-
-        return response
 
     async def _process_speech_streaming(
         self,

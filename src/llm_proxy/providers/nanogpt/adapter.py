@@ -58,13 +58,6 @@ class NanoGPTAdapter(NativePassthroughChatBase):
             result.provider_info[key] = value
         return result
 
-    async def _native_completion(self, request: Any) -> Any:
-        result = await super()._native_completion(request)
-        body = result.provider_info.get("_raw_response_body")
-        if isinstance(body, dict):
-            result = self._post_process_chat_response(body, result)
-        return result
-
     def _stream_transform_chunk(
         self, chunk: dict[str, Any], context: dict[str, Any]
     ) -> dict[str, Any] | None:
