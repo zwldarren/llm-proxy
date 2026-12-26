@@ -8,7 +8,7 @@ import pytest
 
 from llm_proxy.config.types import LoggingConfig
 from llm_proxy.config.types.provider import ProviderConfig
-from llm_proxy.core.exceptions import WebSearchError
+from llm_proxy.core.exceptions import ProviderError, WebSearchError
 from llm_proxy.core.processing.base import RequestContext, ServiceDependencies
 from llm_proxy.core.processing.strategies import StreamingResponseMarker
 from llm_proxy.core.processing.unified import UnifiedProcessor
@@ -913,6 +913,209 @@ async def test_streaming_prefetch_retries_retryable_finish_reason_before_output(
     orchestrator.should_retry.assert_called_once()
     assert facts_for(req).provider == "fallback"
     assert primary_stream_closed is True
+
+
+@pytest.mark.asyncio
+async def test_native_anthropic_http_error_falls_back_before_commit() -> None:
+    """An HTTP rejection on the native Anthropic tier is detected by prefetch,
+    so the client only sees the healthy fallback provider's stream."""
+
+    async def _primary_stream():
+        raise ProviderError(
+            message="The provider rejected this request",
+            error_type="invalid_request_error",
+            status_code=400,
+            provider_name="primary",
+        )
+        yield ""  # pragma: no cover - marks this as a generator
+
+    async def _fallback_stream():
+        yield (
+            "event: message_start\n"
+            'data: {"type":"message_start","message":{"id":"msg_f","model":"glm-5"}}\n\n'
+        )
+        yield (
+            "event: content_block_delta\n"
+            'data: {"type":"content_block_delta","index":0,'
+            '"delta":{"type":"text_delta","text":"fallback ok"}}\n\n'
+        )
+        yield (
+            "event: message_delta\n"
+            'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n'
+        )
+        yield 'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+
+    primary_adapter = MagicMock()
+    primary_adapter.supports_native_streaming = MagicMock(return_value=True)
+    primary_adapter.native_streaming_veto = MagicMock(return_value=False)
+    primary_adapter.provider_name = "primary"
+    primary_adapter.close = AsyncMock()
+    primary_adapter.stream_chat_completion_native = AsyncMock(return_value=_primary_stream())
+
+    fallback_adapter = MagicMock()
+    fallback_adapter.supports_native_streaming = MagicMock(return_value=True)
+    fallback_adapter.native_streaming_veto = MagicMock(return_value=False)
+    fallback_adapter.provider_name = "fallback"
+    fallback_adapter.close = AsyncMock()
+    fallback_adapter.stream_chat_completion_native = AsyncMock(return_value=_fallback_stream())
+
+    selection = MagicMock()
+    selection.provider_name = "fallback"
+    selection.provider_model_name = "glm-5"
+    selection.parameter_overrides = {}
+
+    orchestrator = MagicMock()
+    orchestrator.should_retry.return_value = True
+    orchestrator.select_next_provider.return_value = selection
+    orchestrator.needs_role_transform.return_value = False
+    orchestrator.exhausted = False
+
+    adapter_factory = AsyncMock(return_value=fallback_adapter)
+    context = RequestContext(
+        orchestrator=orchestrator,
+        services=ServiceDependencies(adapter_factory=adapter_factory),
+        protocol_name="anthropic",
+    )
+
+    req = _build_mock_request()
+    processor = UnifiedProcessor(protocol_endpoint=anthropic_protocol)
+    response = await processor._streaming_processor.process(
+        streaming_marker=StreamingResponseMarker(_build_unified_request(), primary_adapter),
+        raw_request_data={"model": "glm-5", "stream": True},
+        req=req,
+        context=context,
+        trace_id="trace-native-anthropic-fallback",
+    )
+
+    payload = await _collect_stream_text(response)
+    assert "fallback ok" in payload
+    assert "The provider rejected this request" not in payload
+    adapter_factory.assert_awaited_once()
+    orchestrator.should_retry.assert_called_once()
+    assert facts_for(req).provider == "fallback"
+
+
+@pytest.mark.asyncio
+async def test_native_responses_in_band_failure_falls_back_before_commit() -> None:
+    """A leading ``response.failed`` event on the native Responses tier falls
+    back before any frame reaches the client."""
+
+    async def _primary_stream():
+        yield (
+            "event: response.created\n"
+            'data: {"type":"response.created","response":{"id":"resp_1"}}\n\n'
+        )
+        yield (
+            "event: response.failed\n"
+            'data: {"type":"response.failed","response":{"status":"failed",'
+            '"error":{"code":"server_error","message":"boom"}}}\n\n'
+        )
+
+    async def _fallback_stream():
+        yield (
+            "event: response.created\n"
+            'data: {"type":"response.created","response":{"id":"resp_2"}}\n\n'
+        )
+        yield (
+            "event: response.output_text.delta\n"
+            'data: {"type":"response.output_text.delta","output_index":0,"delta":"fallback ok"}\n\n'
+        )
+        yield (
+            "event: response.completed\n"
+            'data: {"type":"response.completed","response":{"id":"resp_2",'
+            '"status":"completed","output":[]}}\n\n'
+        )
+
+    primary_adapter = MagicMock()
+    primary_adapter.supports_native_streaming = MagicMock(return_value=True)
+    primary_adapter.native_streaming_veto = MagicMock(return_value=False)
+    primary_adapter.provider_name = "primary"
+    primary_adapter.close = AsyncMock()
+    primary_adapter.stream_chat_completion_native = AsyncMock(return_value=_primary_stream())
+
+    fallback_adapter = MagicMock()
+    fallback_adapter.supports_native_streaming = MagicMock(return_value=True)
+    fallback_adapter.native_streaming_veto = MagicMock(return_value=False)
+    fallback_adapter.provider_name = "fallback"
+    fallback_adapter.close = AsyncMock()
+    fallback_adapter.stream_chat_completion_native = AsyncMock(return_value=_fallback_stream())
+
+    selection = MagicMock()
+    selection.provider_name = "fallback"
+    selection.provider_model_name = "glm-5"
+    selection.parameter_overrides = {}
+
+    orchestrator = MagicMock()
+    orchestrator.should_retry.return_value = True
+    orchestrator.select_next_provider.return_value = selection
+    orchestrator.needs_role_transform.return_value = False
+    orchestrator.exhausted = False
+
+    context = RequestContext(
+        orchestrator=orchestrator,
+        services=ServiceDependencies(adapter_factory=AsyncMock(return_value=fallback_adapter)),
+        protocol_name="openresponses",
+    )
+
+    req = _build_mock_request()
+    processor = UnifiedProcessor(protocol_endpoint=openresponses_protocol)
+    response = await processor._streaming_processor.process(
+        streaming_marker=StreamingResponseMarker(_build_unified_request(), primary_adapter),
+        raw_request_data={"model": "glm-5", "stream": True, "input": "hello"},
+        req=req,
+        context=context,
+        trace_id="trace-native-responses-fallback",
+    )
+
+    payload = await _collect_stream_text(response)
+    assert "fallback ok" in payload
+    assert "response.failed" not in payload
+    orchestrator.should_retry.assert_called_once()
+    assert facts_for(req).provider == "fallback"
+
+
+@pytest.mark.asyncio
+async def test_streaming_setup_abort_uses_client_protocol_error_shape() -> None:
+    """When no provider remains, the error body speaks the client's protocol."""
+
+    async def _failing_stream():
+        raise ProviderError(
+            message="The provider rejected this request",
+            error_type="invalid_request_error",
+            status_code=400,
+            provider_name="primary",
+        )
+        yield ""  # pragma: no cover - marks this as a generator
+
+    adapter = MagicMock()
+    adapter.supports_native_streaming = MagicMock(return_value=False)
+    adapter.provider_name = "primary"
+    adapter.close = AsyncMock()
+    adapter.stream_chat_completion = AsyncMock(return_value=_failing_stream())
+
+    orchestrator = MagicMock()
+    orchestrator.should_retry.return_value = False
+    orchestrator.select_next_provider.return_value = None
+    orchestrator.needs_role_transform.return_value = False
+    orchestrator.exhausted = False
+
+    context = RequestContext(
+        orchestrator=orchestrator,
+        services=ServiceDependencies(adapter_factory=AsyncMock()),
+        protocol_name="anthropic",
+    )
+    processor = UnifiedProcessor(protocol_endpoint=anthropic_protocol)
+    response = await processor._streaming_processor.process(
+        streaming_marker=StreamingResponseMarker(_build_unified_request(), adapter),
+        raw_request_data={"model": "glm-5", "stream": True},
+        req=_build_mock_request(),
+        context=context,
+        trace_id="trace-abort-shape",
+    )
+
+    body = response.body
+    text = body.decode() if isinstance(body, bytes) else str(body)
+    assert '"type":"error"' in text
 
 
 @pytest.mark.asyncio

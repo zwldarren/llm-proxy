@@ -13,6 +13,7 @@ from fastapi.responses import Response
 
 from llm_proxy.core.adapter import BaseAdapter
 from llm_proxy.core.errors.handler import ErrorHandler
+from llm_proxy.core.errors.protocols import ErrorProtocol
 from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.core.processing.base import RequestContext
 from llm_proxy.core.processing.stages.fallback import (
@@ -41,9 +42,11 @@ class FallbackHandler:
         self,
         error_handler: ErrorHandler,
         param_override_service: ParameterOverrideService,
+        error_protocol: ErrorProtocol = "openai",
     ):
         self._error_handler = error_handler
         self._param_override_service = param_override_service
+        self._error_protocol = error_protocol
 
     @staticmethod
     async def switch_adapter(
@@ -177,7 +180,9 @@ class FallbackHandler:
 
         if decision.action is FallbackAction.ABORT:
             context.orchestrator.record_last_failure(decision.error.status_code)
-            return self._error_handler.format_response(decision.error)
+            return self._error_handler.format_response(
+                decision.error, protocol=self._error_protocol
+            )
 
         if decision.action is FallbackAction.RETRY_ROLE_TRANSFORM:
             apply_role_transform_retry(

@@ -58,8 +58,16 @@ class DecodedItem:
     ``payloads`` decide the loop; ``raw`` is what a verbatim tier replays.
     """
 
-    payloads: tuple[dict[str, Any], ...] = ()
+    payloads: tuple[Any, ...] = ()
     raw: Any = None
+
+
+@dataclass(frozen=True)
+class NativeEvent:
+    """One SSE data event on a protocol-native stream, event name included."""
+
+    event_type: str | None
+    payload: dict[str, Any]
 
 
 class PrefetchDecoder(Protocol):
@@ -74,6 +82,14 @@ class PrefetchDecoder(Protocol):
     def render(self, decoded: DecodedItem) -> str | None: ...
 
 
+class PrefetchPolicyProtocol(Protocol):
+    """The policy surface the read-ahead loop consumes."""
+
+    def classify(self, payloads: Sequence[Any]) -> PrefetchSignal | None: ...
+
+    def is_meaningful(self, payloads: Sequence[Any]) -> bool: ...
+
+
 class PrefetchPolicy:
     """Reads one parsed payload: fallback signals and user-visible content.
 
@@ -85,11 +101,13 @@ class PrefetchPolicy:
     def __init__(self, chunk_parser: OpenAIStreamChunkParser) -> None:
         self._chunk_parser = chunk_parser
 
-    def classify(self, payloads: Sequence[dict[str, Any]]) -> PrefetchSignal | None:
+    def classify(self, payloads: Sequence[Any]) -> PrefetchSignal | None:
         """The signals these payloads carry, or ``None``. The last of each kind wins."""
         context_reason: str | None = None
         retryable_reason: str | None = None
         for payload in payloads:
+            if not isinstance(payload, dict):
+                continue
             # Provider JSON is unvalidated: skip a malformed chunk instead of
             # failing the whole attempt.
             choices = payload.get("choices")
@@ -114,9 +132,13 @@ class PrefetchPolicy:
             retryable_stream_finish_reason=retryable_reason,
         )
 
-    def is_meaningful(self, payloads: Sequence[dict[str, Any]]) -> bool:
+    def is_meaningful(self, payloads: Sequence[Any]) -> bool:
         """Whether any payload carries user-visible output."""
-        return any(self._chunk_parser.chunk_has_meaningful_content(payload) for payload in payloads)
+        return any(
+            self._chunk_parser.chunk_has_meaningful_content(payload)
+            for payload in payloads
+            if isinstance(payload, dict)
+        )
 
 
 class ConvertedStreamDecoder:
@@ -157,15 +179,182 @@ class NativeBlockDecoder:
         return decoded.raw
 
 
+class ProtocolNativeDecoder:
+    """Protocol-native passthrough: SSE events paired with their event names.
+
+    The protocol's own event names decide what a frame means; the raw block is
+    still replayed byte for byte.
+    """
+
+    def __init__(self, protocol_name: str) -> None:
+        self.protocol_name = protocol_name
+
+    def decode(self, item: Any) -> DecodedItem | None:
+        if not isinstance(item, str):
+            return None
+        events = tuple(
+            NativeEvent(event_type, payload)
+            for event_type, payload in iter_sse_data_events(item)
+            if isinstance(payload, dict)
+        )
+        return DecodedItem(payloads=events, raw=item)
+
+    def render(self, decoded: DecodedItem) -> str | None:
+        return decoded.raw
+
+
 #: The native tier's decoder is stateless, so one instance serves every request.
 NATIVE_BLOCKS = NativeBlockDecoder()
+
+
+def _event_name(event: NativeEvent) -> str | None:
+    if event.event_type:
+        return event.event_type
+    payload_type = event.payload.get("type")
+    return payload_type if isinstance(payload_type, str) else None
+
+
+def _has_value(value: Any) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return value != ""
+    if isinstance(value, list | dict | tuple | set):
+        return bool(value)
+    return True
+
+
+def _has_payload_fields(mapping: Any, *, ignored: frozenset[str] = frozenset()) -> bool:
+    if not isinstance(mapping, dict):
+        return _has_value(mapping)
+    return any(
+        _has_value(value) for key, value in mapping.items() if key not in ignored and key != "type"
+    )
+
+
+def _anthropic_error_reason(payload: dict[str, Any]) -> str:
+    error = payload.get("error")
+    if isinstance(error, dict):
+        error_type = error.get("type")
+        if isinstance(error_type, str) and error_type:
+            return error_type
+    return "error"
+
+
+def _responses_error_reason(payload: dict[str, Any]) -> str:
+    response = payload.get("response")
+    for container in (payload, response):
+        if not isinstance(container, dict):
+            continue
+        error = container.get("error")
+        if isinstance(error, dict):
+            for key in ("type", "code"):
+                value = error.get(key)
+                if isinstance(value, str) and value:
+                    return value
+        code = container.get("code")
+        if isinstance(code, str) and code:
+            return code
+    return "error"
+
+
+def _anthropic_context_reason(event_type: str | None, payload: dict[str, Any]) -> str | None:
+    if event_type != "message_delta":
+        return None
+    delta = payload.get("delta")
+    stop_reason = delta.get("stop_reason") if isinstance(delta, dict) else None
+    return stop_reason if is_context_length_finish_reason(stop_reason) else None
+
+
+def _responses_context_reason(payload: dict[str, Any]) -> str | None:
+    response = payload.get("response")
+    container = response if isinstance(response, dict) else payload
+    details = container.get("incomplete_details")
+    reason = details.get("reason") if isinstance(details, dict) else None
+    return reason if is_context_length_finish_reason(reason) else None
+
+
+def _anthropic_event_is_meaningful(event: NativeEvent) -> bool:
+    event_type = _event_name(event)
+    payload = event.payload
+    if event_type == "content_block_delta":
+        return _has_payload_fields(payload.get("delta"))
+    if event_type == "content_block_start":
+        return _has_payload_fields(payload.get("content_block"))
+    return event_type in ("message_delta", "message_stop")
+
+
+def _responses_event_is_meaningful(event: NativeEvent) -> bool:
+    event_type = _event_name(event)
+    if event_type is None:
+        return False
+    payload = event.payload
+    if event_type in ("response.completed", "response.incomplete"):
+        return True
+    if event_type.endswith(".done"):
+        return True
+    if event_type.endswith(".delta"):
+        return _has_value(payload.get("delta"))
+    return False
+
+
+class NativeProtocolPolicy:
+    """Fallback signals and commit point for Anthropic/Responses native SSE."""
+
+    def __init__(self, protocol_name: str) -> None:
+        self._protocol_name = protocol_name
+
+    def classify(self, payloads: Sequence[Any]) -> PrefetchSignal | None:
+        context_reason: str | None = None
+        retryable_reason: str | None = None
+        for event in payloads:
+            if not isinstance(event, NativeEvent):
+                continue
+            event_type = _event_name(event)
+            payload = event.payload
+            if self._protocol_name == "anthropic":
+                if event_type == "error" or payload.get("type") == "error":
+                    retryable_reason = _anthropic_error_reason(payload)
+                    break
+                reason = _anthropic_context_reason(event_type, payload)
+                if reason is not None:
+                    context_reason = reason
+            else:
+                if event_type in ("error", "response.failed") or payload.get("type") in (
+                    "error",
+                    "response.failed",
+                ):
+                    retryable_reason = _responses_error_reason(payload)
+                    break
+                reason = _responses_context_reason(payload)
+                if reason is not None:
+                    context_reason = reason
+        if context_reason is None and retryable_reason is None:
+            return None
+        return PrefetchSignal(
+            context_exceeded_reason=context_reason,
+            retryable_stream_finish_reason=retryable_reason,
+        )
+
+    def is_meaningful(self, payloads: Sequence[Any]) -> bool:
+        if self._protocol_name == "anthropic":
+            return any(
+                _anthropic_event_is_meaningful(event)
+                for event in payloads
+                if isinstance(event, NativeEvent)
+            )
+        return any(
+            _responses_event_is_meaningful(event)
+            for event in payloads
+            if isinstance(event, NativeEvent)
+        )
 
 
 async def prefetch_stream(
     stream: AsyncIterator[Any],
     *,
     decoder: PrefetchDecoder,
-    policy: PrefetchPolicy,
+    policy: PrefetchPolicyProtocol,
 ) -> PrefetchResult:
     """Read the leading items of *stream* until the attempt commits.
 

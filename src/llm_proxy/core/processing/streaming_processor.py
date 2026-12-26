@@ -40,8 +40,9 @@ from llm_proxy.core.processing.stream_lifecycle import (
 from llm_proxy.core.processing.stream_prefetch import (
     NATIVE_BLOCKS,
     ConvertedStreamDecoder,
+    NativeProtocolPolicy,
     PrefetchPolicy,
-    PrefetchResult,
+    ProtocolNativeDecoder,
     prefetch_stream,
 )
 from llm_proxy.core.processing.web_search_streaming import (
@@ -105,7 +106,11 @@ class StreamingProcessor:
         self._chunk_parser = chunk_parser or OpenAIStreamChunkParser()
         self._prefetch_policy = PrefetchPolicy(self._chunk_parser)
         self._web_search_processor = web_search_processor or WebSearchStreamProcessor()
-        self._fallback_handler = FallbackHandler(error_handler, param_override_service)
+        self._fallback_handler = FallbackHandler(
+            error_handler,
+            param_override_service,
+            error_protocol=self._error_protocol,
+        )
         self._native_passthrough_handler = NativePassthroughHandler()
 
     async def process(
@@ -222,19 +227,25 @@ class StreamingProcessor:
                         stream = await current_adapter.stream_chat_completion_native(
                             unified_request, cancel_token=stream_cancel_token
                         )
-                        if protocol_name == "openai":
-                            # Prefetch the leading blocks so upstream failures (HTTP
-                            # errors on generator start, retryable finish reasons,
-                            # empty or error-payload streams) still trigger the
-                            # fallback handlers before any byte reaches the client.
-                            # The rest of the stream flows through verbatim.
-                            prefetch = await prefetch_stream(
-                                stream, decoder=NATIVE_BLOCKS, policy=self._prefetch_policy
-                            )
+                        native_protocol = protocol_name or self.protocol_endpoint.name
+                        if native_protocol == "openai":
+                            native_decoder = NATIVE_BLOCKS
+                            native_policy = self._prefetch_policy
                         else:
-                            # Anthropic/Responses native tiers frame failures in-band
-                            # and do not prefetch.
-                            prefetch = PrefetchResult.without_prefetch()
+                            # Native Anthropic/Responses streams need their own event
+                            # vocabulary to spot content and fallback signals, but HTTP
+                            # errors on generator start must still fall back before the
+                            # response commits.
+                            native_decoder = ProtocolNativeDecoder(native_protocol)
+                            native_policy = NativeProtocolPolicy(native_protocol)
+                        # Prefetch the leading blocks so upstream failures (HTTP
+                        # errors on generator start, retryable finish reasons,
+                        # empty or error-payload streams) still trigger the
+                        # fallback handlers before any byte reaches the client.
+                        # The rest of the stream flows through verbatim.
+                        prefetch = await prefetch_stream(
+                            stream, decoder=native_decoder, policy=native_policy
+                        )
                     else:
                         stream = await current_adapter.stream_chat_completion(
                             unified_request, cancel_token=stream_cancel_token
