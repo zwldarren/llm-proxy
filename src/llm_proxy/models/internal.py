@@ -98,6 +98,10 @@ class InternalRequest:
     # body must be rebuilt (the upstream cannot resolve proxy-local ids).
     previous_response_materialized: bool = field(default=False, repr=False)
 
+    # Stable tenant identifier (the API key name) used to partition shared
+    # in-memory caches such as reasoning restoration.
+    tenant_id: str | None = field(default=None, repr=False)
+
     # The wire dialect the selected upstream serves this model on (e.g.
     # "chat", "responses"), resolved per attempt by
     # ``adapter.resolve_provider_wire``. ``None`` means unresolved, not "chat".
@@ -147,6 +151,17 @@ class InternalRequest:
 
 
 @dataclass
+class ChoiceData:
+    """One complete choice of a response, keeping its upstream index."""
+
+    index: int
+    output: list[ContentBlock]
+    finish_reason: str | None = None
+    logprobs: ChoiceLogprobs | None = None
+    annotations: list[dict[str, Any]] | None = None
+
+
+@dataclass
 class InternalResponse:
     """Protocol-agnostic response: adapters build it, protocol formatters render it."""
 
@@ -171,9 +186,12 @@ class InternalResponse:
     # re-insert it where it belongs.
     raw_output: list[tuple[int, dict[str, Any]]] | None = None
 
-    # Multiple choices output (for n > 1). Each inner list is a choice's ContentBlock list.
+    # Complete per-choice records when a response can carry several choices.
+    choices: list[ChoiceData] = field(default_factory=list)
+
+    # Legacy multi-choice carriers kept for callers that only use the first
+    # two arrays; new code should prefer ``choices``.
     choices_outputs: list[list[ContentBlock]] = field(default_factory=list)
-    # Per-choice metadata for n > 1; index 0 is the first additional choice.
     choices_metadata: list[ChoiceMetadata] = field(default_factory=list)
 
     created_at: int | None = None  # Unix timestamp of response creation

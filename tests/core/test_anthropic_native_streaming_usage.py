@@ -138,3 +138,19 @@ def test_anthropic_no_space_message_start_usage_extraction():
     handler.maybe_capture_native_streaming_usage(frame, ctx)
     assert _record(ctx).input_tokens == 1500
     assert _record(ctx).total_tokens == 1500
+
+
+def test_anthropic_native_usage_without_event_line():
+    """Compatible proxies may omit the event: line; the payload type identifies it."""
+    frame = (
+        'data:{"type":"message_start","message":{"id":"msg_123","usage":'
+        '{"input_tokens":1000,"output_tokens":0}}}\n\n'
+    )
+    ctx = EventContext(
+        request_id="r1",
+        trace_id="t1",
+        model="kimi-k2",
+        request_type=RequestType.CHAT,
+    )
+    handler.maybe_capture_native_streaming_usage(frame, ctx)
+    assert _record(ctx).input_tokens == 1000

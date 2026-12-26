@@ -52,7 +52,23 @@ class TestAnthropicMapping:
         assert ANTHROPIC_TO_OPENAI["stop_sequence"] == "stop_sequence"
 
     def test_map_pause_turn(self):
-        assert ANTHROPIC_TO_OPENAI["pause_turn"] == "stop"
+        assert ANTHROPIC_TO_OPENAI["pause_turn"] == "pause_turn"
+
+    def test_pause_turn_round_trips(self):
+        canonical = map_finish_reason("pause_turn", "anthropic", "openai")
+        assert canonical == "pause_turn"
+        assert map_finish_reason(canonical, "openai", "anthropic") == "pause_turn"
+
+    def test_invalid_gemini_tool_reasons_are_not_tool_use(self):
+        from llm_proxy.models.finish_reasons import GEMINI_TO_ANTHROPIC
+
+        for reason in (
+            "MALFORMED_FUNCTION_CALL",
+            "UNEXPECTED_TOOL_CALL",
+            "TOO_MANY_TOOL_CALLS",
+        ):
+            assert GEMINI_TO_OPENAI[reason] == "stop"
+            assert GEMINI_TO_ANTHROPIC[reason] == "end_turn"
 
     def test_map_refusal(self):
         assert ANTHROPIC_TO_OPENAI["refusal"] == "content_filter"

@@ -99,8 +99,9 @@ keeps working:
   stale signature stripped.
 - Plaintext reasoning is what survives a fallback. DeepSeek and Kimi need a
   thinking block on a replayed tool turn, so the proxy restores it from the
-  reasoning it cached for that call, or writes a neutral placeholder stating the
-  turn happened.
+  reasoning it cached for that call. On the Chat bridge a still-missing turn
+  returns 400 instead of inventing reasoning; the Anthropic admission path keeps
+  its neutral placeholder.
 - On the Responses wire the proxy writes the plaintext into both `summary` and
   `content` (a `reasoning_text` part), because OpenAI reads the first and
   DeepSeek reads only the second.

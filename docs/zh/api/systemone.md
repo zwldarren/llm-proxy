@@ -103,13 +103,14 @@ System One 的提供商（`typesafe`、`openrouter`、`ollama`、`command-code` 
 
 | `type` | 形态 | `criteria` |
 | --- | --- | --- |
-| `noul` | 是／否问题，返回答案为「是」的概率 | 可选对象，含 `true` / `false` 的描述；两个键可以只给一个（OpenRouter 在给出 `criteria` 时要求两个都有） |
+| `noul` | 是／否问题，返回答案为「是」的概率 | 可选对象，含 `true` / `false` 的描述；两个键可以只给一个，值也可以为 `null` |
 | `choice` | 选出一个选项，返回该选项和完整分布 | 必填的「选项 → 评分说明」映射（`null` 表示不加说明；最多 255 项） |
-| `score` | 按评分标准打分，返回概率加权后的数值 | 必填的有序档位描述数组（2–26；TypeSafe 和 OpenRouter 上限为 10） |
+| `multi_choice` | 选出任意多个选项；仅原生 OpenRouter 模型支持（桥接到 `/v1/decisions` 时会以 `400` 拒绝） | 必填的非空「选项 → 评分说明」映射（最多 255 项） |
+| `score` | 按评分标准打分，返回概率加权后的数值 | 必填的有序档位描述数组（1–26；TypeSafe 和 OpenRouter 上限为 10） |
 | `box` | 在图像中定位指令描述的内容，按图像宽高的比例返回其边界 | 无。仅 System One 支持（Jev 1.14，或带危险区请求头的 TypeSafe）；`/v1/decisions` 和 `gemini` 模型会以 `400` 拒绝 |
 
-`instructions` 可以是字符串，也可以是结构化对象／数组：其中一个字段放问题本身，其他字段
-放它引用的数据。OpenRouter 专属的可选字段 `provider`（路由偏好）、`session_id`、`trace`
+`instructions` 可以省略或为 `null`；给出时可以是字符串，也可以是结构化对象／数组：其中
+一个字段放问题本身，其他字段放它引用的数据。OpenRouter 专属的可选字段 `provider`（路由偏好）、`session_id`、`trace`
 和 `user` 会被接受并转发给 OpenRouter；TypeSafe 没有文档说明这些字段，因此在请求到达它
 之前会被剥离。
 
@@ -135,9 +136,9 @@ OpenRouter 不抓取远程 URL，所以片段的 `url` 必须是 base64 data URL
 请求里的问题格式不对时，代理会立即以 `422` 拒绝并指出是哪一个。各上游的限制不一致时，
 代理取并集，让不支持该请求的上游自己去应答：
 
-- `score` 接受 2–26 个有序档位：Ollama 的上限。TypeSafe 和 OpenRouter 只到 10，因此
-  超过 10 的评分标准由 Ollama 承接，另两家会在上游拒绝。
-- `choice` 最多 255 个选项（Ollama 自己的上限是 26）。
+- `score` 接受 1–26 个有序档位：TypeSafe 的最低要求与 Ollama 的上限。TypeSafe 和
+  OpenRouter 只到 10，因此超过 10 的评分标准由 Ollama 承接，另两家会在上游拒绝。
+- `choice` 和 `multi_choice` 最多 255 个选项（Ollama 自己的上限是 26）。
 
 Ollama 还有两条代理不做校验的限制，因为只有它知道当前加载的上下文窗口：请求体不带图像
 时 64 KiB、带图像时 32 MiB，且整个输入必须能装进已加载的上下文。输入永远不会被截断。
@@ -147,8 +148,12 @@ Ollama 还有两条代理不做校验的限制，因为只有它知道当前加�
 `model` 是执行评估的模型，`answers` 按你提供的 id 给出每个问题的答案。`usage` 报告
 `input_tokens` / `output_tokens`；如果上游使用其他字段名（例如 Gemini 的
 `total_input_tokens`），代理会把计数映射到这一对字段上。由 OpenRouter 承接请求时，响应
-还会带 `id` 和 `provider`，并保留 `usage.cost`。没有流式形态：System One 是一次同步
-评估。
+还会带 `id` 和 `provider`，顶层 `annotations` 原样保留，`usage.cost` 也会保留。没有
+流式形态：System One 是一次同步评估。
+
+错误使用 System One 的信封：TypeSafe 风格为 `{"detail": ...}`（请求校验失败时为
+FastAPI 的 `{"detail": [{loc, msg, type}]}`）；选中的提供商为 OpenRouter 时为
+`{"error": {"code": <number>, "message": ...}}`。
 
 ## 提供商支持
 
@@ -164,7 +169,7 @@ Ollama 还有两条代理不做校验的限制，因为只有它知道当前加�
 | `ollama` | `http://localhost:11434` | Ollama v0.35 或更新版本上的 System One 模型（`nimble`、`clef`、`tev`），本地或 Ollama 云端（云端模型需要 v0.40.5 或更新版本）。chat 和嵌入走原生 `/api/*` 接口；`/v1/systemone` 挂在 Ollama 的 OpenAI 兼容前缀下。 |
 | `opencode-zen`、`opencode-go` | 该线路的 base URL | 为 System One 模型提供该信封。图像以顶层 `state` 数组里的 Chat 风格 `image_url` 片段传输；问题自带的图像会并入共用 state。 |
 | `command-code` | `https://api.commandcode.ai/provider/v1` | Provider API 为 `typesafe/jev` 模型提供的 `/systemone` 端点。chat 请求会被拒绝。不支持图像，桥接过来的 Decisions 请求里的图像会被丢弃。 |
-| `gemini` | `https://generativelanguage.googleapis.com/v1beta` | Gemini Decision 1（`gemini-decision-1`）。使用 Google 的 `POST /decisions` 路由，接受与本信封相同的问题结构：按 id 索引的 `questions` 映射、`noul`／`choice`／`score`，以及相同的 `criteria` 形状。代理把 `state` 作为 `input` 发送：字符串原样透传，结构化 `state` 转成 JSON 文本，图像以带类型的内容块传递（内联 base64 加 `mime_type`）。上游只接受文本形式的问题指令，结构化 `instructions` 会转成 JSON 文本，问题自带的图像会并入共用证据。`box` 会以 `400` 拒绝。代理自身的 26 档评分上限仍然生效，尽管 Gemini 支持到 255 档。 |
+| `gemini` | `https://generativelanguage.googleapis.com/v1beta` | Gemini Decision 1（`gemini-decision-1`）。使用 Google 的 `POST /decisions` 路由，接受与本信封相同的问题结构：按 id 索引的 `questions` 映射、`noul`／`choice`／`score`，以及相同的 `criteria` 形状。代理把 `state` 作为 `input` 发送：字符串原样透传，结构化 `state` 转成 JSON 文本，图像以带类型的内容块传递（内联 base64 加 `mime_type`）。上游只接受文本形式的问题指令，结构化 `instructions` 会转成 JSON 文本，问题自带的图像会并入共用证据。`box` 会以 `400` 拒绝。代理自身的 26 档评分上限仍然生效，尽管 Gemini 支持到 255 档；`multi_choice` 不会转发给它。 |
 | `openai` | `https://api.openai.com/v1` | 桥接：把 `state` 和带类型的 `questions` 翻译成 `POST /v1/decisions` 请求，再把答案翻译回来。`noul` 的 `criteria` 映射会并入问题文本，`box` 问题以 `400` 拒绝，只属于上游的字段会被丢弃。 |
 
 上表中的每个提供商对同样的模型也都提供 [`/v1/decisions`](/zh/api/decisions)。OpenRouter

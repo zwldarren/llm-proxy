@@ -335,6 +335,8 @@ async def _background_input_items(
     else:
         raw_items = [raw_input]
 
+    from llm_proxy.protocols.openresponses.handler import ensure_input_item_ids
+
     prev_id = getattr(request, "previous_response_id", None)
     if prev_id and store is not None and api_key_name:
         try:
@@ -347,8 +349,10 @@ async def _background_input_items(
                 prev_input = [{"type": "message", "role": "user", "content": prev_input}]
             elif not isinstance(prev_input, list):
                 prev_input = []
-            return [*(prev_input or []), *(prev.get("output") or []), *raw_items]
-    return raw_items
+            return ensure_input_item_ids(
+                [*(prev_input or []), *(prev.get("output") or []), *raw_items]
+            )
+    return ensure_input_item_ids(raw_items)
 
 
 def _log_background_task_failure(task: asyncio.Task) -> None:

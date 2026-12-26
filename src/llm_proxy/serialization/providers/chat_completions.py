@@ -25,6 +25,22 @@ from llm_proxy.serialization.providers.base import (
 )
 from llm_proxy.serialization.providers.registry import register_provider_serializer
 
+OPENAI_CHAT_SUPPORTED_BLOCKS = frozenset(
+    {
+        TextBlock,
+        ImageBlock,
+        AudioBlock,
+        FileBlock,
+        DocumentBlock,
+        VideoBlock,
+        ToolUseBlock,
+        ToolResultBlock,
+        ThinkingBlock,
+        RedactedThinkingBlock,
+        RefusalBlock,
+    }
+)
+
 
 @register_provider_serializer("openrouter")
 @register_provider_serializer("deepseek")
@@ -33,21 +49,7 @@ class OpenAIProviderSerializer(ProviderSerializer):
     builder and response parser."""
 
     _DEFAULT_PROVIDER_NAME = "openai"
-    supported_content_blocks = frozenset(
-        {
-            TextBlock,
-            ImageBlock,
-            AudioBlock,
-            FileBlock,
-            DocumentBlock,
-            VideoBlock,
-            ToolUseBlock,
-            ToolResultBlock,
-            ThinkingBlock,
-            RedactedThinkingBlock,
-            RefusalBlock,
-        }
-    )
+    supported_content_blocks = OPENAI_CHAT_SUPPORTED_BLOCKS
 
     def __init__(self) -> None:
         super().__init__()

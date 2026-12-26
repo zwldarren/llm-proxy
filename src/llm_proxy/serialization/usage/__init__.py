@@ -15,7 +15,12 @@ from llm_proxy.serialization.usage.adapters import (
     count_billable_events,
     parse_usage,
 )
-from llm_proxy.serialization.usage.merge import add_usage, copy_usage, merge_latest
+from llm_proxy.serialization.usage.merge import (
+    add_usage,
+    copy_usage,
+    merge_latest,
+    merge_latest_anthropic,
+)
 
 __all__ = [
     "UsageAccumulator",
@@ -24,5 +29,6 @@ __all__ = [
     "copy_usage",
     "count_billable_events",
     "merge_latest",
+    "merge_latest_anthropic",
     "parse_usage",
 ]

@@ -36,7 +36,7 @@ class TestCustomToolUseBlock:
         assert content[0]["type"] == "tool_use"
         assert content[0]["id"] == "custom_1"
         assert content[0]["name"] == "my_custom_tool"
-        assert content[0]["input"] == {"key": "value"}
+        assert content[0]["input"] == {"input": '{"key": "value"}'}
 
     def test_custom_tool_use_block_string_input(self, serializer):
         """CustomToolUseBlock with non-JSON string input is wrapped."""

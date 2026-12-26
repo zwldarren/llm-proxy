@@ -253,7 +253,7 @@ def test_build_provider_request_with_corrupted_base64_image_raises(serializer):
 def test_build_provider_request_with_tool_use_thought_signature(serializer):
     """Test that ToolUseBlock thought_signature is passed into Gemini functionCall part."""
     request = InternalRequest(
-        model="gemini-2.0-flash",
+        model="gemini-3-pro-preview",
         conversation=ConversationContext(
             messages=[
                 Message(role="user", content=[TextBlock(text="What's the weather?")]),
@@ -691,8 +691,9 @@ class TestSanitizeGeminiSchema:
                 ],
             }
         )
-        # minLength/minimum/default are documented Schema fields — kept.
-        assert result["anyOf"][0] == {"type": "string", "minLength": 1}
+        # minLength/minimum/default are documented Schema fields — kept; const
+        # becomes a single-value enum.
+        assert result["anyOf"][0] == {"type": "string", "minLength": 1, "enum": ["x"]}
         assert result["anyOf"][1] == {"type": "number", "minimum": 0, "default": 5}
 
     def test_keeps_documented_schema_constraint_keywords(self):
@@ -882,16 +883,17 @@ class TestSanitizeGeminiSchema:
         body = serializer.build_provider_request(request)
         contents = body["contents"]
 
-        # The mid-conversation system message becomes a user turn, and the user
-        # message that follows merges into it (roles must alternate).
-        assert len(contents) == 2
-        sys_msg = contents[1]
+        # The mid-conversation system message becomes a user turn; consecutive
+        # user turns merge so Gemini's alternating-role contract holds.
+        assert len(contents) == 1
+        sys_msg = contents[0]
         assert sys_msg["role"] == "user", f"Expected 'user', got '{sys_msg['role']}'"
-        assert len(sys_msg["parts"]) == 2
-        assert "<system-prompt>" in sys_msg["parts"][0]["text"]
-        assert "Speak only French." in sys_msg["parts"][0]["text"]
-        assert "</system-prompt>" in sys_msg["parts"][0]["text"]
-        assert sys_msg["parts"][1]["text"] == "How are you?"
+        assert len(sys_msg["parts"]) == 3
+        assert sys_msg["parts"][0]["text"] == "Hello"
+        assert "<system-prompt>" in sys_msg["parts"][1]["text"]
+        assert "Speak only French." in sys_msg["parts"][1]["text"]
+        assert "</system-prompt>" in sys_msg["parts"][1]["text"]
+        assert sys_msg["parts"][2]["text"] == "How are you?"
 
 
 class TestGeminiResponseDetails:
@@ -1669,3 +1671,15 @@ def test_streaming_grounding_fallback_only_emits_new_chunks():
     annotations = second["choices"][0]["delta"]["annotations"]
     assert len(annotations) == 1
     assert annotations[0]["url_citation"]["url"] == "https://b.example"
+
+
+def test_malformed_function_call_finish_reason_is_stop_with_native_reason(serializer):
+    response = serializer.parse_provider_response(
+        {
+            "responseId": "resp_1",
+            "candidates": [{"content": {"parts": []}, "finishReason": "MALFORMED_FUNCTION_CALL"}],
+        },
+        model="gemini-2.5-flash",
+    )
+    assert response.finish_reason == "stop"
+    assert response.provider_info["native_finish_reason"] == "MALFORMED_FUNCTION_CALL"

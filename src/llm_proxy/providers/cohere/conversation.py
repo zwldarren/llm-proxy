@@ -15,6 +15,8 @@ from llm_proxy.core.utils import as_http_url, normalize_media_type, parse_data_u
 from llm_proxy.models import (
     ContentBlock,
     ConversationContext,
+    CustomToolUseBlock,
+    DocumentBlock,
     FileBlock,
     ImageBlock,
     Message,
@@ -23,6 +25,7 @@ from llm_proxy.models import (
     ToolResultBlock,
     ToolUseBlock,
 )
+from llm_proxy.serialization._shared_conversion import try_convert_block
 from llm_proxy.serialization._shared_degradation import (
     degrade_block_to_text,
     should_degrade_block,
@@ -30,16 +33,22 @@ from llm_proxy.serialization._shared_degradation import (
 from llm_proxy.serialization.content_parsers import (
     TOOL_MEDIA_IMAGE_LABEL,
     LiftedMediaPart,
+    document_block_text,
     file_block_image_media_type,
     lift_tool_media,
     tool_message_text,
 )
 from llm_proxy.serialization.context import BuildContext
 from llm_proxy.serialization.responses_toolkit.namespace import flatten_history_tool_name
+from llm_proxy.serialization.tool_arguments import RAW_ARGUMENTS_KEY
 
 #: Roles that v2 folds into the single leading ``system`` message: the API has
 #: one system slot, and OpenAI's ``developer`` spelling has no v2 equivalent.
 _SYSTEM_ROLES = frozenset({"system", "developer"})
+
+#: Placeholder for a tool message whose only payload was images lifted to the
+#: following user turn; v2 rejects an empty tool content string.
+_TOOL_IMAGE_PLACEHOLDER = "[Image returned in follow-up user message]"
 
 
 def _media_url(source: Any, default_media_type: str = "image/png") -> str:
@@ -100,6 +109,7 @@ class CohereConversationMixin:
             TextBlock,
             ImageBlock,
             ToolUseBlock,
+            CustomToolUseBlock,
             ToolResultBlock,
             ThinkingBlock,
         }
@@ -142,10 +152,13 @@ class CohereConversationMixin:
                 # mid-conversation system slot.
                 continue
             rendered, tool_images = self._cohere_messages_for(message, policy, namespace_map)
-            if any(entry.get("role") != "tool" for entry in rendered):
-                _flush_tool_images()
-            messages.extend(rendered)
+            tool_entries = [entry for entry in rendered if entry.get("role") == "tool"]
+            other_entries = [entry for entry in rendered if entry.get("role") != "tool"]
+            messages.extend(tool_entries)
             pending_tool_images.extend(tool_images)
+            if other_entries:
+                _flush_tool_images()
+                messages.extend(other_entries)
         _flush_tool_images()
         return messages
 
@@ -189,13 +202,19 @@ class CohereConversationMixin:
         tool_images: list[dict[str, Any]] = []
 
         for block in message.content:
+            converted = try_convert_block(block)
+            if converted is not None:
+                block = converted
             match block:
                 case TextBlock():
-                    parts.append({"type": "text", "text": block.text})
+                    if block.text:
+                        parts.append({"type": "text", "text": block.text})
                 case ThinkingBlock() if assistant:
-                    # v2 replays the model's reasoning as an assistant content block.
-                    parts.append({"type": "thinking", "thinking": block.thinking})
-                case ImageBlock():
+                    # v2 replays the model's reasoning as an assistant content block,
+                    # which requires a non-empty thinking string.
+                    if block.thinking:
+                        parts.append({"type": "thinking", "thinking": block.thinking})
+                case ImageBlock() if not assistant:
                     image_url = _image_source_url(block.source)
                     if image_url is not None:
                         parts.append(_image_part(block, image_url))
@@ -203,7 +222,7 @@ class CohereConversationMixin:
                         degraded = degrade_block_to_text(block)
                         if degraded:
                             parts.append({"type": "text", "text": degraded})
-                case FileBlock():
+                case FileBlock() if not assistant:
                     # An uploaded picture arrives as a ``file`` part; v2 takes it as
                     # the ``image_url`` block it actually is.
                     file_image_url = _file_block_image_url(block)
@@ -213,7 +232,25 @@ class CohereConversationMixin:
                         degraded = degrade_block_to_text(block)
                         if degraded:
                             parts.append({"type": "text", "text": degraded})
+                case ImageBlock() | FileBlock():
+                    # Assistant content cannot carry images on v2; follow the
+                    # unsupported-block policy instead of emitting an illegal block.
+                    if should_degrade_block(
+                        policy, block, self.provider_name, supported_blocks=frozenset()
+                    ):
+                        degraded = degrade_block_to_text(block)
+                        if degraded:
+                            parts.append({"type": "text", "text": degraded})
+                case DocumentBlock():
+                    doc_text = document_block_text(block)
+                    if doc_text:
+                        parts.append({"type": "text", "text": doc_text})
+                    elif not self._cohere_dropped(block, policy):
+                        degraded = degrade_block_to_text(block)
+                        if degraded:
+                            parts.append({"type": "text", "text": degraded})
                 case ToolUseBlock():
+                    raw_args = block.extra.get(RAW_ARGUMENTS_KEY)
                     tool_calls.append(
                         {
                             "id": block.id,
@@ -222,7 +259,11 @@ class CohereConversationMixin:
                                 # History calls carry the short name; the upstream
                                 # definitions are flattened.
                                 "name": flatten_history_tool_name(namespace_map, block.name),
-                                "arguments": json.dumps(block.input or {}),
+                                "arguments": (
+                                    raw_args
+                                    if isinstance(raw_args, str)
+                                    else json.dumps(block.input or {})
+                                ),
                             },
                         }
                     )
@@ -232,6 +273,17 @@ class CohereConversationMixin:
                         # the call and this path hands it back where it arrived.
                         stored = block.extra.get("cohere_tool_plan")
                         tool_plan = stored if isinstance(stored, str) else None
+                case CustomToolUseBlock():
+                    tool_calls.append(
+                        {
+                            "id": block.id,
+                            "type": "function",
+                            "function": {
+                                "name": flatten_history_tool_name(namespace_map, block.name),
+                                "arguments": json.dumps({"content": block.input}),
+                            },
+                        }
+                    )
                 case ToolResultBlock():
                     tool_msg, images = self._cohere_tool_message(block, policy)
                     tool_messages.append(tool_msg)
@@ -254,9 +306,11 @@ class CohereConversationMixin:
                 message_body["tool_plan"] = tool_plan
             if len(message_body) > 1:
                 rendered.append(message_body)
-        elif parts:
-            rendered.append({"role": "user", "content": self._cohere_content(parts)})
-        rendered.extend(tool_messages)
+            rendered.extend(tool_messages)
+        else:
+            rendered.extend(tool_messages)
+            if parts:
+                rendered.append({"role": "user", "content": self._cohere_content(parts)})
         return rendered, tool_images
 
     @staticmethod
@@ -295,7 +349,17 @@ class CohereConversationMixin:
         if isinstance(content_raw, str):
             content = content_raw
         else:
-            leftovers, lifted = lift_tool_media(content_raw, self._cohere_tool_media_part)
+            blocks: list[ContentBlock] = []
+            for item in content_raw:
+                converted = try_convert_block(item)
+                if converted is not None:
+                    item = converted
+                if isinstance(item, DocumentBlock):
+                    doc_text = document_block_text(item)
+                    if doc_text:
+                        item = TextBlock(text=doc_text)
+                blocks.append(item)
+            leftovers, lifted = lift_tool_media(blocks, self._cohere_tool_media_part)
             images = [lifted_part.part for lifted_part in lifted]
             content = tool_message_text(
                 leftovers,
@@ -303,6 +367,8 @@ class CohereConversationMixin:
                 provider_name=self.provider_name,
                 supported_blocks=self.supported_content_blocks,
             )
+        if not content and images:
+            content = _TOOL_IMAGE_PLACEHOLDER
         return (
             {
                 "role": "tool",

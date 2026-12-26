@@ -32,39 +32,40 @@ def _as_int(value: Any, default: int) -> int:
         return default
 
 
-def to_anthropic_citation(citation: Any, text: str = "") -> dict[str, Any] | None:
-    """Translate one citation/annotation dict into an Anthropic citation shape.
+def url_citation_visible_text(citation: Any) -> str | None:
+    """A markdown link carrying a provider URL annotation's URL and title.
 
-    Returns ``None`` for an unusable ``url_citation`` (no URL); unknown dicts
-    without an Anthropic type are returned unchanged so nothing is dropped.
+    Anthropic citations must point at a real input document or server-tool
+    search result; a bare OpenAI ``url_citation`` cannot prove either, so the
+    URL is kept visible in the answer text instead of fabricating a location.
     """
-    if not isinstance(citation, dict):
+    if not isinstance(citation, dict) or citation.get("type") != "url_citation":
         return None
-    citation_type = citation.get("type")
-    if citation_type in ANTHROPIC_CITATION_TYPES:
-        return citation
-    if citation_type != "url_citation":
-        return citation
     inner = citation.get("url_citation")
     source = inner if isinstance(inner, dict) else citation
     url = source.get("url") or source.get("uri")
     if not isinstance(url, str) or not url:
         return None
     title = source.get("title") or url
-    start = _as_int(source.get("start_index", source.get("startIndex")), 0)
-    end_value = source.get("end_index", source.get("endIndex"))
-    end = _as_int(end_value, len(text)) if end_value is not None else len(text)
-    start = max(0, min(start, len(text)))
-    end = max(start, min(end, len(text)))
-    return {
-        "type": "char_location",
-        "cited_text": text[start:end] if text else "",
-        "document_index": 0,
-        "document_title": str(title),
-        "file_id": url,
-        "start_char_index": start,
-        "end_char_index": end,
-    }
+    return f"[{title}]({url})"
 
 
-__all__ = ["ANTHROPIC_CITATION_TYPES", "to_anthropic_citation"]
+def to_anthropic_citation(citation: Any, text: str = "") -> dict[str, Any] | None:
+    """Translate one citation/annotation dict into an Anthropic citation shape.
+
+    Anthropic citation types pass through untouched. A ``url_citation`` has no
+    trustworthy document index or encrypted index here, so it returns ``None``
+    (the caller renders :func:`url_citation_visible_text` instead); unknown
+    dicts are returned unchanged so nothing is dropped.
+    """
+    if not isinstance(citation, dict):
+        return None
+    citation_type = citation.get("type")
+    if citation_type in ANTHROPIC_CITATION_TYPES:
+        return citation
+    if citation_type == "url_citation":
+        return None
+    return citation
+
+
+__all__ = ["ANTHROPIC_CITATION_TYPES", "to_anthropic_citation", "url_citation_visible_text"]

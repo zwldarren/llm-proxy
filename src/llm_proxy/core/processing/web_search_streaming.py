@@ -8,12 +8,12 @@ result SSE events, and builds the follow-up requests of a multi-turn search
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from llm_proxy.core.adapter import BaseAdapter
 from llm_proxy.core.context import RequestUserContext
-from llm_proxy.core.utils import quiet_aclose
+from llm_proxy.core.utils import quiet_aclose, server_tool_id
 from llm_proxy.models import (
     InternalRequest,
     Message,
@@ -108,9 +108,11 @@ class WebSearchStreamProcessor:
 
         for idx, tool_use in web_search_blocks:
             server_tool_use = ServerToolUseBlock(
-                id=tool_use.id,
+                id=server_tool_id(tool_use.id),
                 name=tool_use.name,
                 input=tool_use.input,
+                extra=dict(tool_use.extra),
+                thought_signature_origin=tool_use.thought_signature_origin,
             )
 
             result = await web_search_interceptor.execute_search(
@@ -128,7 +130,7 @@ class WebSearchStreamProcessor:
                 events.append(
                     transformer.web_search_result_block(
                         current_index,
-                        tool_use.id,
+                        server_tool_use.id,
                         [result.result_block.content],
                         is_error=True,
                         query=query,
@@ -139,7 +141,7 @@ class WebSearchStreamProcessor:
                 events.append(
                     transformer.web_search_result_block(
                         current_index,
-                        tool_use.id,
+                        server_tool_use.id,
                         result.result_block.content,
                         is_error=False,
                         query=query,
@@ -287,6 +289,7 @@ class WebSearchStreamProcessor:
             metadata=original_request.metadata,
             extra=original_request.extra,
             user_facing_model=original_request.user_facing_model,
+            tenant_id=original_request.tenant_id,
         )
 
     @staticmethod
@@ -444,6 +447,7 @@ class WebSearchStreamProcessor:
                 if callable(absorb):
                     absorb(cont_transformer)
 
+                state.transformers.append(cont_transformer)
                 state.transformer = cont_transformer
                 state.depth += 1
             finally:
@@ -456,12 +460,21 @@ class ContinuationState:
     """Hand-off record between the streaming processor and the continuation loop.
 
     The loop may replace the transformer and the stream request; this object
-    carries those mutations back so finalize and the usage merge see them.
+    carries those mutations back so finalize and the usage merge see them. Every
+    hop transformer is kept in arrival order so the client-wire usage merge, the
+    logged body and the reasoning cache cover multi-round continuations too.
     """
 
     transformer: Any
     stream_request: Any
     depth: int = 0
+    transformers: list[Any] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if not self.transformers:
+            self.transformers = [self.transformer]
+        elif not any(t is self.transformer for t in self.transformers):
+            self.transformers.append(self.transformer)
 
 
 def merge_continuation_usage(original: Any, continuation: Any) -> None:

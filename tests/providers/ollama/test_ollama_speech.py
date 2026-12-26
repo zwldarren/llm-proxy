@@ -1,6 +1,5 @@
 """Ollama speech compatibility (POST /v1/audio/speech, Ollama v0.40.8+)."""
 
-import logging
 from collections.abc import AsyncIterator
 from typing import Any
 from unittest.mock import patch
@@ -28,7 +27,7 @@ def provider() -> OllamaAdapter:
 
 
 @pytest.mark.asyncio
-async def test_speech_uses_ollama_compat_endpoint_and_defaults_to_wav(
+async def test_speech_uses_ollama_compat_endpoint_with_wav(
     provider: OllamaAdapter, mock_response_cls, make_mock_client
 ) -> None:
     response = mock_response_cls(
@@ -38,7 +37,7 @@ async def test_speech_uses_ollama_compat_endpoint_and_defaults_to_wav(
     client = make_mock_client(response)
 
     with patch.object(provider, "_get_client", return_value=client):
-        result = await provider.speech(_request())
+        result = await provider.speech(_request(response_format="wav"))
 
     assert client.post.call_args.args[0] == "http://localhost:11434/v1/audio/speech"
     assert client.post.call_args.kwargs["json"] == {
@@ -70,25 +69,14 @@ async def test_speech_forwards_pcm_response_format(
 
 
 @pytest.mark.asyncio
-async def test_speech_falls_back_to_wav_for_unsupported_format(
-    provider: OllamaAdapter, mock_response_cls, make_mock_client, caplog
-) -> None:
-    caplog.set_level(logging.INFO, logger="llm_proxy.providers.ollama.adapter")
-    response = mock_response_cls(
-        content_data=b"RIFF",
-        headers={"content-type": "audio/wav"},
-    )
-    client = make_mock_client(response)
+async def test_speech_rejects_unsupported_format(provider: OllamaAdapter) -> None:
+    from llm_proxy.core.exceptions import ValidationError
 
-    with patch.object(provider, "_get_client", return_value=client):
+    with pytest.raises(ValidationError, match="supports response_format"):
         await provider.speech(_request(response_format="mp3"))
-
-    assert client.post.call_args.kwargs["json"]["response_format"] == "wav"
-    assert any("supports WAV/PCM only" in record.message for record in caplog.records)
 
 
 def test_stream_media_type_matches_effective_format(provider: OllamaAdapter) -> None:
-    assert provider.speech_stream_media_type(_request()) == "audio/wav"
     assert provider.speech_stream_media_type(_request(response_format="wav")) == "audio/wav"
     assert provider.speech_stream_media_type(_request(response_format="pcm")) == "audio/pcm"
 
@@ -101,7 +89,7 @@ async def test_speech_sends_bearer_api_key(mock_response_cls, make_mock_client) 
     )
 
     with patch.object(provider, "_get_client", return_value=client):
-        await provider.speech(_request())
+        await provider.speech(_request(response_format="wav"))
 
     assert client.post.call_args.kwargs["headers"]["Authorization"] == "Bearer ollama-key"
 
@@ -122,7 +110,7 @@ async def test_speech_maps_upstream_400(
         patch.object(provider, "_get_client", return_value=client),
         pytest.raises(ProviderError) as exc_info,
     ):
-        await provider.speech(_request(speed=2.0))
+        await provider.speech(_request(speed=2.0, response_format="wav"))
 
     assert exc_info.value.status_code == 400
     assert exc_info.value.error_type == "invalid_request_error"
@@ -172,7 +160,7 @@ async def test_stream_speech_relays_raw_audio(provider: OllamaAdapter, make_mock
     client = make_mock_client(response)
 
     with patch.object(provider, "_get_client", return_value=client):
-        stream = await provider.stream_speech(_request(stream=True))
+        stream = await provider.stream_speech(_request(stream=True, response_format="wav"))
         chunks = [chunk async for chunk in stream]
 
     assert chunks == [b"chunk1", b"chunk2"]

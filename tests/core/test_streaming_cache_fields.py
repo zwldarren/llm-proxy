@@ -48,7 +48,9 @@ def test_openai_streaming_usage_returns_none_without_usage():
 
 def test_openai_streaming_fields_include_cache_tokens():
     """Cache token fields must pass through to the client-facing chunk."""
-    transformer = OpenAIStreamingTransformer(model="claude-3", request_id="test")
+    transformer = OpenAIStreamingTransformer(
+        model="claude-3", request_id="test", include_usage=True
+    )
     chunk = {
         "id": "msg_123",
         "object": "chat.completion.chunk",
@@ -63,11 +65,16 @@ def test_openai_streaming_fields_include_cache_tokens():
             "cache_creation_input_tokens": 200,
         },
     }
-    result = transformer.transform(chunk)
-    assert result is not None
-    data = orjson.loads(result.removeprefix("data: ").removesuffix("\n\n"))
-    assert data["usage"]["cache_read_input_tokens"] == 300
-    assert data["usage"]["cache_creation_input_tokens"] == 200
+    assert transformer.transform(chunk) is None
+    final = transformer.finalize()
+    data = orjson.loads(final.split("\n\n", 1)[0].removeprefix("data: "))
+    usage = data["usage"]
+    assert "cache_read_input_tokens" not in usage
+    assert "cache_creation_input_tokens" not in usage
+    assert usage["prompt_tokens_details"] == {
+        "cached_tokens": 300,
+        "cache_write_tokens": 200,
+    }
 
 
 def test_openai_streaming_usage_folds_deepseek_cache_hits():
@@ -96,8 +103,41 @@ def test_openai_streaming_usage_folds_deepseek_cache_hits():
     assert usage is not None
     assert usage.cache_read_input_tokens == 64
     assert usage.prompt_tokens_details is None
-    # The raw fields stay in the pending usage for client echo fidelity.
-    assert transformer._pending_usage["prompt_cache_hit_tokens"] == 64
+    # The flat provider alias folds into the OpenAI-dialect details object.
+    assert "prompt_cache_hit_tokens" not in transformer._pending_usage
+    assert transformer._pending_usage["prompt_tokens_details"]["cached_tokens"] == 64
+
+
+def test_openai_streaming_usage_folds_gemini_flat_cache_and_reasoning():
+    """Gemini's flat cache/reasoning counters reach Chat clients in the official shape."""
+    transformer = OpenAIStreamingTransformer(
+        model="gemini-2.5-pro", request_id="test", include_usage=True
+    )
+    chunk = {
+        "id": "chatcmpl-x",
+        "object": "chat.completion.chunk",
+        "created": 1,
+        "model": "gemini-2.5-pro",
+        "choices": [],
+        "usage": {
+            "prompt_tokens": 100,
+            "completion_tokens": 50,
+            "total_tokens": 150,
+            "cache_read_input_tokens": 40,
+            "reasoning_tokens": 30,
+        },
+    }
+    assert transformer.transform(chunk) is None
+    final = transformer.finalize()
+    data = orjson.loads(final.split("\n\n", 1)[0].removeprefix("data: "))
+    usage = data["usage"]
+    assert usage == {
+        "prompt_tokens": 100,
+        "completion_tokens": 50,
+        "total_tokens": 150,
+        "prompt_tokens_details": {"cached_tokens": 40},
+        "completion_tokens_details": {"reasoning_tokens": 30},
+    }
 
 
 def test_openai_streaming_usage_dedups_cache_read_dialect_copy():

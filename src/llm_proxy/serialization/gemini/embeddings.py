@@ -1,9 +1,11 @@
 from typing import Any
 
+from llm_proxy.core.exceptions import ValidationError
 from llm_proxy.models.embedding import (
     EmbeddingData,
     InternalEmbeddingRequest,
     InternalEmbeddingResponse,
+    is_token_id_input,
 )
 from llm_proxy.models.types import Usage
 
@@ -35,11 +37,20 @@ class GeminiEmbeddingsMixin:
         # ``EmbedContentRequest.model`` is required ("models/{model}") even though
         # the model is also in the URL; clients send either spelling, so the
         # prefix is normalized rather than doubled.
+        if is_token_id_input(request.input):
+            raise ValidationError(
+                message=(
+                    "Gemini embeddings accept text inputs only; token-id arrays cannot "
+                    "be mapped onto Gemini's text content parts."
+                ),
+                code="invalid_request_error",
+                status_code=400,
+            )
         model = request.model.removeprefix("models/")
         body: dict[str, Any] = {
             "model": f"models/{model}",
             "content": {"parts": [{"text": request.input}]},
         }
-        if request.dimensions:
+        if request.dimensions is not None:
             body["embedContentConfig"] = {"outputDimensionality": request.dimensions}
         return body

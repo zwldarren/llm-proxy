@@ -42,7 +42,11 @@ def _build_function_tool(
 
 class OpenAIToolsHandler:
     def build_tools(
-        self, tools: list[ToolDefinition], target_endpoint: str = "chat_completions"
+        self,
+        tools: list[ToolDefinition],
+        target_endpoint: str = "chat_completions",
+        *,
+        native_custom: bool = False,
     ) -> list[dict[str, Any]]:
         """Convert the internal tool list to OpenAI tools format.
 
@@ -127,12 +131,25 @@ class OpenAIToolsHandler:
                                 format_dict["syntax"] = tool.grammar_syntax
                         tool_def["format"] = format_dict
                     result.append(tool_def)
+                elif native_custom:
+                    custom_def: dict[str, Any] = {"name": tool.name}
+                    if tool.description:
+                        custom_def["description"] = tool.description
+                    if tool.format_type:
+                        if tool.format_type == "grammar":
+                            custom_def["format"] = {
+                                "type": "grammar",
+                                "grammar": {
+                                    "definition": tool.grammar_definition or "",
+                                    "syntax": tool.grammar_syntax or "",
+                                },
+                            }
+                        else:
+                            custom_def["format"] = {"type": tool.format_type}
+                    result.append({"type": "custom", "custom": custom_def})
                 else:
-                    # Chat Completions: bridge to a function tool with a single
-                    # ``content`` string parameter, grammar riding the description
-                    # so the model produces correctly-formatted output. The
-                    # response side unwraps the content back into
-                    # ``custom_tool_call.input`` (Codex).
+                    # Chat Completions without native custom support: bridge to a
+                    # function tool with a single ``content`` string parameter.
                     result.append(
                         {
                             "type": "function",
@@ -147,7 +164,13 @@ class OpenAIToolsHandler:
                 )
         return result
 
-    def build_tool_choice(self, tool_choice: Any, target_endpoint: str = "chat_completions") -> Any:
+    def build_tool_choice(
+        self,
+        tool_choice: Any,
+        target_endpoint: str = "chat_completions",
+        *,
+        native_custom: bool = False,
+    ) -> Any:
         match tool_choice:
             case ToolChoice():
                 # Anthropic uses "any" where OpenAI uses "required".
@@ -159,7 +182,9 @@ class OpenAIToolsHandler:
             case ToolChoiceCustom():
                 if target_endpoint == "responses":
                     return {"type": "custom", "name": tool_choice.name}
-                # Custom tools become function tools on chat; force the call by name.
+                if native_custom:
+                    return {"type": "custom", "custom": {"name": tool_choice.name}}
+                # Bridged custom tools are function tools on chat; force by name.
                 return {"type": "function", "function": {"name": tool_choice.name}}
             case ToolChoiceHosted():
                 # Chat Completions has no hosted-tool choice, so it degrades to

@@ -44,6 +44,7 @@ from llm_proxy.providers.session_headers import (
     prompt_cache_key_for_session_id,
 )
 from llm_proxy.serialization.providers import get_provider_serializer
+from llm_proxy.streaming.sse_parse import iter_sse_blocks
 
 logger = get_logger(__name__)
 _serializer = get_provider_serializer("openai")
@@ -208,6 +209,11 @@ class OpenAIAdapter(
     def _responses_url(self, model: str | None = None) -> str:
         return self._resolve_endpoint_url("chat_completion", self.RESPONSES_ENDPOINT, model=model)
 
+    async def input_tokens(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Call the public ``POST /responses/input_tokens`` counting endpoint."""
+        url = f"{self._responses_url().rstrip('/')}/input_tokens"
+        return await self._post_json_with_retry(url, self._build_headers(), body)
+
     async def compact_response(self, request: dict[str, Any], **_kwargs: Any) -> tuple[int, Any]:
         """Forward a /v1/responses/compact body verbatim to the native upstream.
 
@@ -265,6 +271,7 @@ class OpenAIAdapter(
                     body.get("output"),
                     body.get("id", "") or "",
                     logger_prefix="OpenAINative",
+                    tenant=request.tenant_id,
                 )
         else:
             result = self._parse_response(
@@ -276,7 +283,7 @@ class OpenAIAdapter(
             )
             from llm_proxy.core.reasoning_cache import try_cache_reasoning_from_response
 
-            try_cache_reasoning_from_response(result)
+            try_cache_reasoning_from_response(result, tenant=request.tenant_id)
         result.provider_info["_rate_limit_headers"] = extract_rate_limit_headers(
             getattr(response, "headers", None)
         )
@@ -325,32 +332,27 @@ class OpenAIAdapter(
                     await self._raise_for_stream_status(response)
                     self._stash_stream_response_headers(response)
 
-                    current_event_type = None
-
-                    async for line_str in self._iter_stream_lines(response, cancel_token):
-                        if line_str.startswith("event:"):
-                            current_event_type = line_str[6:].strip()
+                    async for event_type, data_str in iter_sse_blocks(
+                        self._iter_stream_lines(response, cancel_token)
+                    ):
+                        data_str = data_str.strip()
+                        if not data_str:
                             continue
-                        if line_str.startswith("data:"):
-                            data_str = line_str[5:].strip()
-                            if data_str == "[DONE]":
-                                for final_chunk in converter.finalize_chunks():
-                                    yield final_chunk
-                                yield "[DONE]"
-                                return
-                            try:
-                                data = orjson.loads(data_str)
-                                event_type = current_event_type or data.get("type")
-                                current_event_type = None
-                                data["event_type"] = event_type
-                                chunk = converter.convert_chunk(data)
-                                if chunk is not None:
-                                    yield chunk
-                            except orjson.JSONDecodeError:
-                                logger.warning(
-                                    f"Failed to decode SSE data payload: {data_str[:200]}"
-                                )
-                                continue
+                        if data_str == "[DONE]":
+                            for final_chunk in converter.finalize_chunks():
+                                yield final_chunk
+                            yield "[DONE]"
+                            return
+                        try:
+                            data = orjson.loads(data_str)
+                            event_type = event_type or data.get("type")
+                            data["event_type"] = event_type
+                            chunk = converter.convert_chunk(data)
+                            if chunk is not None:
+                                yield chunk
+                        except orjson.JSONDecodeError:
+                            logger.warning(f"Failed to decode SSE data payload: {data_str[:200]}")
+                            continue
 
                     # Stream ended without [DONE]: flush any pending final chunks.
                     for final_chunk in converter.finalize_chunks():
@@ -437,8 +439,12 @@ class OpenAIAdapter(
         outbound = self._build_outbound_body(request, request_type="image_generation")
         if outbound.json_body is None:
             raise ValueError("_build_outbound_body returned no json_body for image_generation")
-        response = await self._post_json_with_retry(url, headers, outbound.json_body)
-        return self.from_image_provider_format(response)
+        response = await self._post_json_response_with_retry(url, headers, outbound.json_body)
+        result = self.from_image_provider_format(response.json())
+        result.provider_info["_rate_limit_headers"] = extract_rate_limit_headers(
+            getattr(response, "headers", None)
+        )
+        return result
 
     async def image_edit(
         self, request: InternalImageEditRequest, **kwargs: Any
@@ -460,14 +466,18 @@ class OpenAIAdapter(
                     files=outbound.files,
                 )
                 await self._check_response_status(response)
-                return response.json()
+                return response
 
             response = await self._with_retry(_make_form_request)
         else:
             if outbound.json_body is None:
                 raise ValueError("Expected JSON or multipart body for image edit request")
-            response = await self._post_json_with_retry(url, headers, outbound.json_body)
-        return self.from_image_edit_provider_format(response)
+            response = await self._post_json_response_with_retry(url, headers, outbound.json_body)
+        result = self.from_image_edit_provider_format(response.json())
+        result.provider_info["_rate_limit_headers"] = extract_rate_limit_headers(
+            getattr(response, "headers", None)
+        )
+        return result
 
 
 __all__ = ["OpenAIAdapter"]

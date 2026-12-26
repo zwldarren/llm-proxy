@@ -20,7 +20,9 @@ class ToolDefinition:
 class FunctionTool(ToolDefinition):
     parameters: dict[str, Any] = field(default_factory=dict)
     description: str | None = None
-    strict: bool = False
+    strict: bool | None = False
+    #: Whether the client explicitly supplied ``strict`` (preserves false vs omitted).
+    strict_provided: bool = False
     allowed_callers: list[str] | None = None
     defer_loading: bool | None = None
     eager_input_streaming: bool | None = None
@@ -169,3 +171,58 @@ def declares_web_search_tool(tools: Any) -> bool:
         if is_web_search_tool_name(str(name or "")):
             return True
     return False
+
+
+def filter_tools_for_allowed_choice(tools: Any, tool_choice: Any) -> list[Any]:
+    """Keep only tools allowed by an ``allowed_tools`` hard constraint.
+
+    Matching requires both the declared name and kind (function/custom/hosted),
+    so a same-named tool of another kind cannot slip through. An empty allowed
+    set yields an empty list rather than falling back to the full tool set.
+    """
+    items = list(tools or [])
+    if not isinstance(tool_choice, ToolChoiceAllowedTools):
+        return items
+    entries = tool_choice.allowed_tools.tools or []
+    allowed: list[tuple[str | None, str]] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        entry_type = entry.get("type")
+        name = entry.get("name")
+        if not isinstance(name, str):
+            function = entry.get("function")
+            custom = entry.get("custom")
+            if isinstance(function, dict) and isinstance(function.get("name"), str):
+                name = function["name"]
+            elif isinstance(custom, dict) and isinstance(custom.get("name"), str):
+                name = custom["name"]
+        if isinstance(name, str) and name:
+            allowed.append((entry_type if isinstance(entry_type, str) else None, name))
+    if not allowed:
+        return []
+    kept: list[Any] = []
+    for tool in items:
+        tool_name = getattr(tool, "name", None)
+        for entry_type, name in allowed:
+            if tool_name != name:
+                continue
+            if entry_type == "function":
+                matches = isinstance(tool, FunctionTool)
+            elif entry_type == "custom":
+                matches = isinstance(tool, CustomTool)
+            else:
+                tool_type = getattr(tool, "type", None)
+                matches = (
+                    entry_type is None
+                    or tool_type == entry_type
+                    or (
+                        isinstance(entry_type, str)
+                        and entry_type.startswith("web_search")
+                        and not isinstance(tool, (FunctionTool, CustomTool))
+                    )
+                )
+            if matches:
+                kept.append(tool)
+                break
+    return kept

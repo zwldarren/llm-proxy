@@ -49,28 +49,30 @@ print(img.data[0].url)
 ## 请求字段
 
 `prompt`（必填）、`model`、`n`（1–12）、`quality`、`size`、`style`、
-`response_format`（默认 `url`，或 `b64_json`）、`user`、`background`、`moderation`、
-`output_format`、`output_compression`、`partial_images`、`stream`。
+`response_format`（默认 `url`，或 `b64_json`）、`user`、`safety_identifier`、
+`background`、`moderation`、`output_format`、`output_compression`、`complexity`、
+`frame_count`、`frame_duration_ms`、`partial_images`、`stream`、`svg`。
 
 - `size`：`auto`，或 `宽x高`：两条边都 ≥ 16 且能被 16 整除，较长边 ≤ 3840，宽高比
   在 1:3–3:1 之间。
 - `n`：schema 接受 1–12（各提供商公开的最宽范围）。实际生效的上限由提供商自己决定，
   见[厂商扩展字段](#vendor-extension-fields)。
 - `gpt-image-*` 系列的模型还会收到 `background`、`moderation`、`output_compression`、
-  `output_format`、`complexity`、`frame_count`、`frame_duration_ms`、
-  `partial_images`；对它们不下发 `response_format` 和 `style`。
+  `output_format`、`complexity`、`frame_count`、`frame_duration_ms`、`partial_images`、
+  `safety_identifier` 和 `svg`；对它们不下发 `response_format` 和 `style`。
 
 ## GIF 与 SVG 输出 {#animated-gif-and-svg-output}
 
 GPT Image 2.6（`gpt-image-2.6-flare`、`gpt-image-2.6-sunburst`）在
 `/v1/images/generations` 的 `output_format` 上增加了 `gif` 和 `svg`。
 
-- `gif`：`frame_count` 为 2–64（默认 9），`frame_duration_ms` 为 20–2000（默认 200，
-  提供商按 10 ms 取整）。`size` 取 `auto`，或两条边都是 16 的倍数的 `宽x高`。
-- `svg`：`n` 必须为 `1`。
+- `gif`：`frame_count` 为 2–16（默认 9），`frame_duration_ms` 最小 20（默认 200；
+  提供商按 10 ms 取整，并把编码后的单帧时长封顶在 655,350 ms）。`size` 取 `auto`，
+  或两条边都是 16 的倍数的 `宽x高`。
+- `svg`：`n` 必须为 `1`；`svg` 携带 `{model?, reasoning?}` 作者设置。
 - 两种格式都不接受 `stream`、`partial_images` 和 `output_compression`，带上会返回
-  **400** `invalid_request_error`；它们也不在 `/v1/images/edits` 上提供，该端点仍是
-  `png`、`jpeg`、`webp`。
+  **400** `invalid_request_error`。在 `/v1/images/edits` 上，`gif` 还不接受 `mask`，
+  两种格式的 `n`／流式／压缩约束与生成端点相同。
 - `frame_count` 和 `frame_duration_ms` 只对 GIF 有效：与其它 `output_format` 一起发送
   返回 **400**。
 
@@ -118,14 +120,19 @@ OpenAI 的遮罩用透明表示可编辑区域，发送前需要反转极性。�
 
 ## 响应
 
-`{"created": <int>, "data":[{"url"|"b64_json", "revised_prompt"?}], …}`，可能附带
-`usage`（`input_tokens`、`output_tokens`、
-`input_tokens_details.{text_tokens,image_tokens}`）。
+`{"created": <int>, "model"?, "data":[{"url"|"b64_json", "revised_prompt"?,
+"encrypted_edit_state"?}], …}`，可能附带 `background`、`output_format`、`quality`、
+`size`、`safety_identifier`、`svg_usage` 和 `usage`（`input_tokens`、`output_tokens`、
+`total_tokens`、`input_tokens_details.{text_tokens,image_tokens}`，以及可选的
+`output_tokens_details.{text_tokens,image_tokens}`）。
 
-- 图像响应里没有 `model` 字段，代理也不会在 `url` 和 `b64_json` 之间转换，提供商返回
-  什么就是什么。
-- `stream: true` 会发出 SSE 事件 `image_generation.partial_image`（含 `b64_json`、
-  `partial_image_index`）和 `image_generation.completed`，最后是 `[DONE]`。
+- 代理不会在 `url` 和 `b64_json` 之间转换，提供商返回什么就是什么。
+  `encrypted_edit_state` 会保留，用于编辑续接流程。
+- `stream: true` 会发出 SSE 事件 `image_generation.partial_image` 和
+  `image_generation.completed`，最后是 `[DONE]`。代理合成的 partial 事件带请求的
+  `background`、`output_format`、`quality`、`size` 和 `partial_image_index`；completed
+  事件带最终 `b64_json` 与完整 `usage`。图像与 usage 分在不同 chunk 时，仍只产出一个同时
+  携带两者的 completed 事件。
 - 没有异步或后台图像模式。
 
 ## 提供商支持

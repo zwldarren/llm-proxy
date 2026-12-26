@@ -148,6 +148,44 @@ class TestOpenRouterRerank:
 
         assert result.provider_info["rerank_usage"] == {"total_tokens": 12}
 
+    async def test_zero_cost_is_echoed(self, adapter, mock_response_cls, monkeypatch):
+        async def mock_post(url, **kwargs):
+            return mock_response_cls(
+                json_data={
+                    "model": "cohere/rerank-v3.5",
+                    "results": [{"index": 0, "relevance_score": 0.9}],
+                    "usage": {"total_tokens": 0, "search_units": 0, "cost": 0},
+                }
+            )
+
+        client = await adapter._get_client()
+        monkeypatch.setattr(client, "post", mock_post)
+
+        result = await adapter.rerank(_request())
+
+        assert result.provider_info["rerank_usage"]["cost"] == 0
+        assert result.provider_info["openrouter_cost"] == 0
+
+    async def test_return_documents_true_backfills_missing_echo(
+        self, adapter, mock_response_cls, monkeypatch
+    ):
+        async def mock_post(url, **kwargs):
+            return mock_response_cls(
+                json_data={
+                    "model": "cohere/rerank-v3.5",
+                    "results": [{"index": 1, "relevance_score": 0.9}],
+                }
+            )
+
+        client = await adapter._get_client()
+        monkeypatch.setattr(client, "post", mock_post)
+
+        result = await adapter.rerank(_request(return_documents=True))
+
+        assert result.results[0].document == RerankDocument(
+            text="Berlin is the capital of Germany."
+        )
+
     async def test_return_documents_false_drops_echoed_documents(
         self, adapter, mock_response_cls, monkeypatch
     ):

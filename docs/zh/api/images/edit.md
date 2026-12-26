@@ -49,16 +49,24 @@ print(img.data[0].url)
 
 ## JSON 请求体
 
-`images`（1–16 条，每条带 `file_id` 或 `image_url`），可选的 `mask`
-（`file_id`/`image_url`），以及 `prompt`、`model`、`n`、`size`、`quality`、
-`response_format`、`user`、`background`、`input_fidelity`、`moderation`、
-`output_compression`、`output_format`、`partial_images`、`stream`。未知字段作为扩展
-参数进入提供商（见[厂商扩展字段](/zh/api/images/create#vendor-extension-fields)）；对
-`qwen`/`qwen-intl` 来说，这些扩展字段包括 `watermark`、`seed`、`bbox_list`、
-`color_palette` 和 `enable_sequential`。
+`prompt` 加来源：`images`（1–16 条，每条带 `file_id` 或 `image_url`），或通过
+`previous_request_id` 续接已保存的编辑（值为上次响应的 `x-request-id` 请求头），此时可以
+省略 `images`。还可带 `mask` 和 `markup`（`file_id`/`image_url`）、`model`、`n`、`size`、
+`quality`、`response_format`、`user`、`safety_identifier`、`background`、
+`input_fidelity`、`moderation`、`complexity`、`encrypted_edit_state`、`frame_count`、
+`frame_duration_ms`、`output_compression`、`output_format`、`partial_images`、`store`、
+`stream` 和 `svg`。未知字段作为扩展参数进入提供商（见
+[厂商扩展字段](/zh/api/images/create#vendor-extension-fields)）；对 `qwen`/`qwen-intl`
+来说，这些扩展字段包括 `watermark`、`seed`、`bbox_list`、`color_palette` 和
+`enable_sequential`。
 
-本端点的 `output_format` 只有 `png`、`jpeg`、`webp`；`gif` 和 `svg` 仅用于生成端点
-（见 [GIF 与 SVG 输出](/zh/api/images/create#animated-gif-and-svg-output)）。
+`output_format` 接受 `png`、`jpeg`、`webp`、`gif` 和 `svg`（GIF/SVG 约束见
+[GIF 与 SVG 输出](/zh/api/images/create#animated-gif-and-svg-output)；编辑端点还规定 `gif`
+不接受 `mask`，且 `mask` 与 `markup` 不能同时使用）。`store: false` 会显式转发，不会被
+未知字段策略删除。续接请求的 `images` 为空时，上游请求体不发送 `images`。
+
+响应的 `x-request-id` 请求头在上游给出时即上游请求 id，客户端可以把它作为下一次的
+`previous_request_id`。
 
 ## Multipart
 
@@ -68,8 +76,10 @@ print(img.data[0].url)
 
 ## 响应
 
-结构与[生成图像](/zh/api/images/create)相同：`{"created", "data":[{"url"|"b64_json"}], …}`，可能带
-`usage`。流式编辑会发出 `image_edit.partial_image` / `image_edit.completed` SSE 事件。
+结构与[生成图像](/zh/api/images/create)相同：`{"created", "model"?, "data":[{"url"|"b64_json",
+"encrypted_edit_state"?}], …}`，可能带 `safety_identifier`、`svg_usage` 和 `usage`（含
+`output_tokens_details`）。流式编辑会发出 `image_edit.partial_image` /
+`image_edit.completed` 事件，同样带完整元数据、最终图像和 usage。
 
 ## 提供商支持
 

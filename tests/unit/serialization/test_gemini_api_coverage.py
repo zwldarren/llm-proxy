@@ -284,14 +284,12 @@ class TestDroppedParams:
     turn an accepted request into a 400.
     """
 
-    def test_n_above_one_warns_and_is_not_sent(self, serializer, caplog):
-        caplog.set_level(logging.WARNING)
-        request = _request_with_blocks("gemini-3.8-flash", params=GenerationParams(), n=2)
-        body = serializer.build_provider_request(request)
+    def test_n_above_one_is_rejected(self, serializer):
+        from llm_proxy.core.exceptions import ProviderError
 
-        assert "candidateCount" not in body.get("generationConfig", {})
-        assert "n=2" in caplog.text
-        assert "candidateCount" in caplog.text
+        request = _request_with_blocks("gemini-3.8-flash", params=GenerationParams(), n=2)
+        with pytest.raises(ProviderError, match="n > 1"):
+            serializer.build_provider_request(request)
 
     def test_params_n_still_reaches_candidate_count(self, serializer, caplog):
         caplog.set_level(logging.WARNING)
@@ -444,7 +442,7 @@ class TestFamilyOverrides:
             "gemini-flash-latest", temperature=0.2, thinking=ThinkingConfig(type="disabled")
         )
         config = serializer.build_provider_request(request)["generationConfig"]
-        assert config["thinkingConfig"] == {"thinkingLevel": "MINIMAL"}
+        assert config["thinkingConfig"] == {"thinkingLevel": "LOW"}
         assert config["temperature"] == 0.2
 
     def test_override_pins_the_unparseable_id_to_a_modern_family(self, serializer):
@@ -455,7 +453,7 @@ class TestFamilyOverrides:
             request, model_family_overrides={"gemini-flash-latest": "4.0"}
         )
         config = serializer.build_provider_request(request, context)["generationConfig"]
-        assert config["thinkingConfig"] == {"thinkingLevel": "MINIMAL"}
+        assert config["thinkingConfig"] == {"thinkingLevel": "LOW"}
         assert "temperature" not in config
 
     def test_override_pins_the_unparseable_id_to_25_budget(self, serializer):

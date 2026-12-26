@@ -207,6 +207,67 @@ class TestTranscriptionProtocolEndpoint:
         with pytest.raises(ValidationError, match="Invalid temperature value"):
             await transcription_protocol.parse_http_request(mock_request)
 
+    @pytest.mark.asyncio
+    async def test_parse_http_request_current_transcription_fields(self):
+        mock_request = MagicMock()
+
+        async def mock_read():
+            return b"fake-audio-bytes"
+
+        file_field = UploadFile(filename="audio.mp3", file=MagicMock())
+        file_field.read = mock_read
+        multi_items = [
+            ("model", "gpt-4o-transcribe-diarize"),
+            ("file", file_field),
+            ("chunking_strategy", '{"type":"server_vad","threshold":0.6}'),
+            ("languages[]", "en"),
+            ("languages[]", "fr"),
+            ("keywords[]", "agent"),
+            ("known_speaker_names[]", "agent"),
+            ("known_speaker_references[]", "data:audio/wav;base64,AAAA"),
+            ("stream", "false"),
+        ]
+        mock_form = MagicMock()
+        mock_form.get = lambda key, default="": next(
+            (value for k, value in multi_items if k == key), default
+        )
+        mock_form.multi_items = lambda: multi_items
+        mock_request.form = AsyncMock(return_value=mock_form)
+
+        result = await transcription_protocol.parse_http_request(mock_request)
+        dumped = result.model_dump()
+        assert dumped["chunking_strategy"] == {"type": "server_vad", "threshold": 0.6}
+        assert dumped["languages"] == ["en", "fr"]
+        assert dumped["keywords"] == ["agent"]
+        assert dumped["known_speaker_names"] == ["agent"]
+        assert dumped["known_speaker_references"] == ["data:audio/wav;base64,AAAA"]
+        assert dumped["stream"] is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("raw_stream", ["garbage", "1", "TRUE!"])
+    async def test_parse_http_request_rejects_malformed_stream(self, raw_stream):
+        mock_request = MagicMock()
+
+        async def mock_read():
+            return b"fake-audio-bytes"
+
+        file_field = UploadFile(filename="audio.mp3", file=MagicMock())
+        file_field.read = mock_read
+        multi_items = [
+            ("model", "whisper-1"),
+            ("file", file_field),
+            ("stream", raw_stream),
+        ]
+        mock_form = MagicMock()
+        mock_form.get = lambda key, default="": next(
+            (value for k, value in multi_items if k == key), default
+        )
+        mock_form.multi_items = lambda: multi_items
+        mock_request.form = AsyncMock(return_value=mock_form)
+
+        with pytest.raises(ValidationError, match="Invalid stream value"):
+            await transcription_protocol.parse_http_request(mock_request)
+
     def test_parse_request_from_wrapper(self):
         """Test parsing from _TranscriptionRequestWrapper."""
         wrapper = _TranscriptionRequestWrapper(
@@ -526,6 +587,19 @@ class TestOpenAIAudioSerializer:
         assert result["duration"] == 5.0
         assert result["task"] == "transcribe"
 
+    def test_format_transcription_response_preserves_languages(self):
+        serializer = OpenAIAudioSerializer()
+        response = InternalTranscriptionResponse(
+            text="Hello",
+            languages=[{"code": "en"}],
+            _response_format="json",
+        )
+        result = serializer.format_transcription_response(response, "json")
+        assert result == {"text": "Hello", "languages": [{"code": "en"}]}
+
+        empty = InternalTranscriptionResponse(text="Hello", languages=[], _response_format="json")
+        assert serializer.format_transcription_response(empty, "json")["languages"] == []
+
     def test_parse_translation_request(self):
         """Test parsing translation request."""
         serializer = OpenAIAudioSerializer()
@@ -609,7 +683,39 @@ class TestOpenAIAudioSerializer:
         assert isinstance(result, InternalTranscriptionRequest)
 
     def test_parse_request_dispatch_translation(self):
-        """Test parse_request dispatches to translation parser."""
+        """Test parse_request dispatches to translation parser for the translation endpoint."""
+        serializer = OpenAIAudioSerializer()
+        data = {
+            "model": "whisper-1",
+            "file": b"audio",
+            "filename": "audio.mp3",
+            "_audio_request_kind": "translation",
+        }
+        result = serializer.parse_request(data)
+
+        assert isinstance(result, InternalTranslationRequest)
+
+    @pytest.mark.parametrize(
+        "extra_fields",
+        [
+            {"stream": True},
+            {"languages": ["en"]},
+        ],
+    )
+    def test_parse_request_non_minimal_transcription_shapes(self, extra_fields):
+        serializer = OpenAIAudioSerializer()
+        data = {
+            "model": "gpt-transcribe",
+            "file": b"audio",
+            "filename": "audio.mp3",
+            "_audio_request_kind": "transcription",
+            **extra_fields,
+        }
+        result = serializer.parse_request(data)
+        assert isinstance(result, InternalTranscriptionRequest)
+
+    def test_parse_request_minimal_file_defaults_to_transcription(self):
+        """A minimal file+model request is a valid transcription."""
         serializer = OpenAIAudioSerializer()
         data = {
             "model": "whisper-1",
@@ -618,7 +724,7 @@ class TestOpenAIAudioSerializer:
         }
         result = serializer.parse_request(data)
 
-        assert isinstance(result, InternalTranslationRequest)
+        assert isinstance(result, InternalTranscriptionRequest)
 
     def test_parse_request_missing_file_raises(self):
         """Test parse_request raises when file bytes missing for transcription."""

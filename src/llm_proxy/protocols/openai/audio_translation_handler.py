@@ -30,6 +30,7 @@ class _TranslationRequestWrapper:
             **self._data,
             "file": self.file,
             "filename": self.filename,
+            "_audio_request_kind": "translation",
         }
 
 

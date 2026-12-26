@@ -14,7 +14,7 @@ stays empty: every Cohere turn is a full conversion.
 
 from typing import Any
 
-from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.core.exceptions import ProviderError, ValidationError
 from llm_proxy.core.thinking import resolve_thinking
 from llm_proxy.models import (
     CustomTool,
@@ -30,8 +30,9 @@ from llm_proxy.models import (
     ToolChoiceFunction,
     ToolChoiceHosted,
     ToolChoiceNamed,
+    filter_tools_for_allowed_choice,
 )
-from llm_proxy.models.embedding import EmbeddingData
+from llm_proxy.models.embedding import EmbeddingData, is_token_id_input
 from llm_proxy.models.tools import custom_tool_bridge_description
 from llm_proxy.models.types import unwrap_json_schema_wrapper
 from llm_proxy.observability.logger import get_logger
@@ -39,7 +40,7 @@ from llm_proxy.providers.cohere.conversation import CohereConversationMixin
 from llm_proxy.providers.cohere.response_parser import CohereResponseParserMixin
 from llm_proxy.serialization.context import BuildContext
 from llm_proxy.serialization.providers.base import ProviderSerializer
-from llm_proxy.serialization.providers.field_utils import as_count, reported_cost
+from llm_proxy.serialization.providers.field_utils import as_count, reported_echo_cost
 from llm_proxy.serialization.providers.registry import register_provider_serializer
 from llm_proxy.serialization.usage import parse_usage as parse_wire_usage
 
@@ -96,11 +97,11 @@ class CohereProviderSerializer(
         context: BuildContext,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {
-            "model": request.model,
+            "model": context.model or request.model,
             "messages": self._build_cohere_messages(request, context),
             # v2 documents the field as required with a false default; state it so a
             # streaming turn is never ambiguous.
-            "stream": bool(request.stream),
+            "stream": bool(context.stream),
         }
         self._apply_sampling(body, request)
         self._apply_thinking(body, request)
@@ -141,7 +142,14 @@ class CohereProviderSerializer(
             body["presence_penalty"] = common.presence_penalty
         if common.seed is not None:
             body["seed"] = common.seed
-        if common.n is not None and common.n > 1:
+        if params.openai is not None and params.openai.logprobs is not None:
+            body["logprobs"] = bool(params.openai.logprobs)
+        if params.anthropic is not None and params.anthropic.top_k is not None:
+            body["k"] = params.anthropic.top_k
+        elif params.gemini is not None and params.gemini.top_k is not None:
+            body["k"] = params.gemini.top_k
+        effective_n = common.n if common.n is not None else getattr(request, "n", None)
+        if effective_n is not None and effective_n > 1:
             # v2 has no ``n``: one request is one completion, and fanning out would
             # multiply the billed request count.
             raise ProviderError(
@@ -186,19 +194,27 @@ class CohereProviderSerializer(
             # v2 takes the plain JSON Schema, not OpenAI's ``{name, description,
             # schema, strict}`` wrapper, and has no strict-mode flag.
             schema = unwrap_json_schema_wrapper(response_format.json_schema)
-            body["response_format"] = {"type": "json_object", "json_schema": schema or {}}
+            payload: dict[str, Any] = {"type": "json_object"}
+            if isinstance(schema, dict) and schema:
+                payload["json_schema"] = schema
+            body["response_format"] = payload
 
     def _apply_tools(self, body: dict[str, Any], request: InternalRequest) -> None:
         """Render function tools and the tool-choice mode Cohere understands."""
-        tools = self._cohere_tools(request)
+        source_tools = filter_tools_for_allowed_choice(request.tools or [], request.tool_choice)
+        tools = self._cohere_tools(source_tools)
         if tools:
             body["tools"] = tools
+            if source_tools and all(
+                isinstance(tool, FunctionTool) and tool.strict for tool in source_tools
+            ):
+                body["strict_tools"] = True
             tool_choice = self._cohere_tool_choice(request.tool_choice)
             if tool_choice is not None:
                 body["tool_choice"] = tool_choice
 
     @staticmethod
-    def _cohere_tools(request: InternalRequest) -> list[dict[str, Any]]:
+    def _cohere_tools(tools: list[Any]) -> list[dict[str, Any]]:
         """Render the request's tools as v2 ``function`` entries.
 
         v2 declares ``parameters`` as required, so a schema-less tool gets the empty
@@ -207,7 +223,7 @@ class CohereProviderSerializer(
         and is dropped with the reason.
         """
         rendered: list[dict[str, Any]] = []
-        for tool in request.tools or []:
+        for tool in tools:
             if isinstance(tool, FunctionTool):
                 function: dict[str, Any] = {
                     "name": tool.name,
@@ -266,7 +282,7 @@ class CohereProviderSerializer(
             return None
         else:
             return None
-        match mode:
+        match mode.lower() if isinstance(mode, str) else "":
             case "required" | "any":
                 return "REQUIRED"
             case "none":
@@ -288,6 +304,15 @@ class CohereProviderSerializer(
         ``input`` -> ``texts``, ``dimensions`` -> ``output_dimension`` and
         ``encoding_format: "base64"`` -> ``embedding_types: ["base64"]``.
         """
+        if is_token_id_input(request.input):
+            raise ValidationError(
+                message=(
+                    "Cohere embeddings accept text inputs only; token-id arrays cannot "
+                    "be mapped onto Cohere's texts field."
+                ),
+                code="invalid_request_error",
+                status_code=400,
+            )
         inputs = request.input if isinstance(request.input, list) else [request.input]
         if len(inputs) > COHERE_MAX_EMBED_INPUTS:
             raise ProviderError(
@@ -342,11 +367,29 @@ class CohereProviderSerializer(
     def build_provider_rerank_request(self, request: InternalRerankRequest) -> dict[str, Any]:
         """Build a v2 rerank body.
 
-        v2 takes plain-string documents only, so a document that carries an image and
-        no text is refused rather than flattened to an empty string.
-        ``return_documents`` is a response projection the proxy applies itself; the
-        other v2 fields ride ``request.extra``.
+        v2 takes plain-string documents and a string query only, so a structured
+        document/query or v1-only ranking control (``rank_fields``,
+        ``max_chunks_per_doc``) is refused instead of silently downgraded.
         """
+        for key in ("rank_fields", "max_chunks_per_doc"):
+            if request.extra.get(key) is not None:
+                raise ValidationError(
+                    message=(
+                        f"Cohere v2 rerank does not support '{key}'; it is a Cohere v1 "
+                        "feature and cannot be expressed on /v2/rerank."
+                    ),
+                    code="invalid_request_error",
+                    status_code=400,
+                )
+        if not isinstance(request.query, str):
+            raise ValidationError(
+                message=(
+                    "Cohere v2 rerank accepts a string query only; structured or image "
+                    "queries have no representation on this endpoint."
+                ),
+                code="invalid_request_error",
+                status_code=400,
+            )
         documents: list[str] = []
         for document in request.documents:
             if isinstance(document, str):
@@ -359,7 +402,19 @@ class CohereProviderSerializer(
                         "document has no representation on this endpoint."
                     ),
                     error_type="invalid_request_error",
+                    code="invalid_request_error",
+                    status_code=400,
                     provider_name="cohere",
+                )
+            if document.image is not None or document.extra:
+                raise ValidationError(
+                    message=(
+                        "Cohere v2 rerank accepts plain-string documents only; a "
+                        "structured document with extra ranking fields cannot be "
+                        "expressed on /v2/rerank."
+                    ),
+                    code="invalid_request_error",
+                    status_code=400,
                 )
             documents.append(document.text)
 
@@ -404,21 +459,23 @@ def _cohere_usage_echo(meta: dict[str, Any]) -> dict[str, Any]:
     of them yields nothing and the formatter falls back to canonical usage.
     """
     echo: dict[str, Any] = {}
-    tokens = meta.get("tokens")
-    if isinstance(tokens, dict):
-        # Cohere declares both counters as *doubles*, so a body may carry ``192.0``;
-        # ``as_count`` reads a whole float as the same count.
-        input_tokens = as_count(tokens.get("input_tokens"))
-        output_tokens = as_count(tokens.get("output_tokens"))
-        if input_tokens is not None and output_tokens is not None:
-            echo["total_tokens"] = input_tokens + output_tokens
-        elif input_tokens is not None:
-            echo["total_tokens"] = input_tokens
-    billed = meta.get("billed_units")
-    search_units = as_count(billed.get("search_units")) if isinstance(billed, dict) else None
+    raw_billed = meta.get("billed_units")
+    billed: dict[str, Any] = raw_billed if isinstance(raw_billed, dict) else {}
+    input_tokens = as_count(billed.get("input_tokens"))
+    output_tokens = as_count(billed.get("output_tokens"))
+    if input_tokens is None and output_tokens is None:
+        tokens = meta.get("tokens")
+        if isinstance(tokens, dict):
+            # Cohere declares both counters as *doubles*, so a body may carry ``192.0``;
+            # ``as_count`` reads a whole float as the same count.
+            input_tokens = as_count(tokens.get("input_tokens"))
+            output_tokens = as_count(tokens.get("output_tokens"))
+    if input_tokens is not None or output_tokens is not None:
+        echo["total_tokens"] = (input_tokens or 0) + (output_tokens or 0)
+    search_units = as_count(billed.get("search_units")) if billed else None
     if search_units is not None:
         echo["search_units"] = search_units
-    cost = reported_cost(meta)
+    cost = reported_echo_cost(meta)
     if cost is not None:
         echo["cost"] = cost
     return echo

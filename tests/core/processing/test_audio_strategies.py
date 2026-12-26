@@ -107,6 +107,19 @@ class TestSpeechStrategy:
         assert result.adapter == mock_adapter
 
     @pytest.mark.asyncio
+    async def test_stream_format_sse_selects_streaming(self, mock_adapter, mock_context):
+        strategy = SpeechStrategy()
+        request = InternalSpeechRequest(
+            model="tts-1",
+            input="Hello",
+            voice="alloy",
+            stream=False,
+            stream_format="sse",
+        )
+        result = await strategy.execute(request, mock_adapter, mock_context)
+        assert isinstance(result, StreamingResponseMarker)
+
+    @pytest.mark.asyncio
     async def test_format_response(self, mock_adapter, mock_context):
         """Test speech response formatting."""
         strategy = SpeechStrategy()

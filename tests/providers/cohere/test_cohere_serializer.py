@@ -9,7 +9,7 @@ The wire facts asserted here are transcribed from Cohere's reference:
 
 import pytest
 
-from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.core.exceptions import ProviderError, ValidationError
 from llm_proxy.models import (
     ConversationContext,
     CustomTool,
@@ -439,7 +439,9 @@ class TestChatResponse:
         result = serializer.parse_provider_response(response)
 
         assert result.finish_reason == "tool_calls"
-        call = result.output[0]
+        assert isinstance(result.output[0], ThinkingBlock)
+        assert result.output[0].thinking == "I will look up the weather"
+        call = result.output[1]
         assert isinstance(call, ToolUseBlock)
         assert (call.id, call.name, call.input) == ("t1", "get_weather", {"city": "MIA"})
         assert call.extra["cohere_tool_plan"] == "I will look up the weather"
@@ -485,7 +487,16 @@ class TestChatResponse:
         output = serializer.parse_provider_response(response).output
 
         assert output[0].citations is None
-        assert output[1].citations == [citation]
+        assert output[1].citations == [
+            {
+                "type": "char_location",
+                "cited_text": "yes",
+                "document_index": 0,
+                "document_title": "",
+                "start_char_index": 0,
+                "end_char_index": 3,
+            }
+        ]
 
     @pytest.mark.parametrize(
         ("raw", "expected"),
@@ -614,7 +625,33 @@ class TestRerank:
             documents=[RerankDocument(image="https://x/a.png")],
         )
 
-        with pytest.raises(ProviderError, match="text documents only"):
+        with pytest.raises(ProviderError, match="text documents only") as exc_info:
+            serializer.build_provider_rerank_request(request)
+        assert exc_info.value.status_code == 400
+
+    def test_v1_only_ranking_controls_are_refused(self):
+        serializer = _serializer()
+        for extra in (
+            {"rank_fields": ["title", "text"]},
+            {"max_chunks_per_doc": 2},
+        ):
+            request = InternalRerankRequest(
+                model="rerank-v5.0-pro",
+                query="q",
+                documents=["a"],
+                extra=extra,
+            )
+            with pytest.raises(ValidationError, match="Cohere v2 rerank does not support"):
+                serializer.build_provider_rerank_request(request)
+
+    def test_structured_document_with_extra_fields_is_refused(self):
+        serializer = _serializer()
+        request = InternalRerankRequest(
+            model="rerank-v5.0-pro",
+            query="q",
+            documents=[RerankDocument(text="body", extra={"title": "Paris"})],
+        )
+        with pytest.raises(ValidationError, match="plain-string documents only"):
             serializer.build_provider_rerank_request(request)
 
     def test_response_results_carry_no_document(self):
@@ -695,7 +732,9 @@ class TestResponseContentForms:
             },
         }
 
-        first, second = serializer.parse_provider_response(response).output
+        plan_block, first, second = serializer.parse_provider_response(response).output
 
+        assert isinstance(plan_block, ThinkingBlock)
+        assert plan_block.thinking == "call both"
         assert first.extra["cohere_tool_plan"] == "call both"
         assert second.extra == {}

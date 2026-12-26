@@ -286,9 +286,9 @@ class TestContinuationStateAdoption:
         )
         continuation.adopt_continuation_state(original)
 
-        # Only the search item travels, and it travels closed: the first hop
-        # opened it, so the continuation must not re-open it.
-        assert continuation.state.pending_items == {7: {"type": "web_search_call", "id": "ws_1"}}
+        # Only the completed search item snapshot travels, closed.
+        assert set(continuation.state.adopted_output_items) == {7}
+        assert continuation.state.adopted_output_items[7]["id"] == "ws_1"
         assert continuation.state.closed_items == {7}
         # The encrypted-reasoning decision depends on include/store, which the
         # continuation kwargs do not carry, so it has to survive the hop.
@@ -302,7 +302,7 @@ class TestContinuationStateAdoption:
             model="m", request_id="r", start_index=3
         )
         continuation.adopt_continuation_state(original)
-        continuation.state.pending_items[7]["id"] = "ws_1_mutated"
+        continuation.state.adopted_output_items[7]["id"] = "ws_1_mutated"
 
         assert original.state.pending_items[7]["id"] == "ws_1"
 
@@ -471,3 +471,28 @@ def test_openresponses_terminal_snapshot_reads_canonical_flat_usage_aliases():
         "input_tokens_details": {"cached_tokens": 4096, "cache_write_tokens": 0},
         "output_tokens_details": {"reasoning_tokens": 40},
     }
+
+
+def test_sum_usage_dicts_handles_none_and_nested_details():
+    from llm_proxy.streaming.transformer import sum_usage_dicts
+
+    target = {
+        "input_tokens": 10,
+        "cache_read_input_tokens": None,
+        "prompt_tokens_details": {"cached_tokens": 5},
+        "completion_tokens_details": {"reasoning_tokens": 2},
+        "server_tool_use": {"web_search_requests": 1},
+    }
+    source = {
+        "input_tokens": 20,
+        "cache_read_input_tokens": 5,
+        "prompt_tokens_details": {"cached_tokens": 3, "audio_tokens": 4},
+        "completion_tokens_details": {"reasoning_tokens": 1},
+        "server_tool_use": {"web_search_requests": 2},
+    }
+    sum_usage_dicts(target, source)
+    assert target["input_tokens"] == 30
+    assert target["cache_read_input_tokens"] == 5
+    assert target["prompt_tokens_details"] == {"cached_tokens": 8, "audio_tokens": 4}
+    assert target["completion_tokens_details"] == {"reasoning_tokens": 3}
+    assert target["server_tool_use"] == {"web_search_requests": 3}

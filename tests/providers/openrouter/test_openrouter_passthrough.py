@@ -550,6 +550,71 @@ class TestEndpointExemptExtraKeys:
         assert body["provider"] == {"order": ["openai"]}
 
     @pytest.mark.asyncio
+    async def test_openrouter_embedding_usage_cost_details_and_byok(self, adapter, monkeypatch):
+        class _Response:
+            headers: dict[str, str] = {}
+            status_code = 200
+
+            def json(self):
+                return {
+                    "object": "list",
+                    "model": "openai/text-embedding-3-small",
+                    "data": [{"object": "embedding", "embedding": [0.1], "index": 0}],
+                    "usage": {
+                        "prompt_tokens": 2,
+                        "total_tokens": 2,
+                        "cost": 0.125,
+                        "cost_details": {"upstream": 0.1},
+                        "is_byok": False,
+                    },
+                }
+
+        async def mock_post(url, **kwargs):
+            return _Response()
+
+        client = await adapter._get_client()
+        monkeypatch.setattr(client, "post", mock_post)
+
+        result = await adapter.embeddings(
+            InternalEmbeddingRequest(
+                model="openai/text-embedding-3-small",
+                input="hello",
+            )
+        )
+
+        assert result.provider_info["openrouter_cost"] == 0.125
+        assert result.provider_info["openrouter_cost_details"] == {"upstream": 0.1}
+        assert result.provider_info["openrouter_is_byok"] is False
+
+    @pytest.mark.asyncio
+    async def test_openrouter_embedding_zero_cost_is_preserved(self, adapter, monkeypatch):
+        class _Response:
+            headers: dict[str, str] = {}
+            status_code = 200
+
+            def json(self):
+                return {
+                    "object": "list",
+                    "model": "openai/text-embedding-3-small",
+                    "data": [{"object": "embedding", "embedding": [0.1], "index": 0}],
+                    "usage": {"prompt_tokens": 2, "total_tokens": 2, "cost": 0},
+                }
+
+        async def mock_post(url, **kwargs):
+            return _Response()
+
+        client = await adapter._get_client()
+        monkeypatch.setattr(client, "post", mock_post)
+
+        result = await adapter.embeddings(
+            InternalEmbeddingRequest(
+                model="openai/text-embedding-3-small",
+                input="hello",
+            )
+        )
+        assert result.provider_info["openrouter_cost"] == 0
+
+    @pytest.mark.asyncio
     async def test_transcription_provider_options_reach_the_wire(self, adapter, monkeypatch):
         """The JSON STT body is finalized by the adapter, not the chokepoint."""
         sent: dict = {}

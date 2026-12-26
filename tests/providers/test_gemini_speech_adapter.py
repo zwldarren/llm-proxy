@@ -20,7 +20,12 @@ PCM_B64 = base64.b64encode(PCM).decode()
 
 
 def _request(**overrides) -> InternalSpeechRequest:
-    kwargs = {"model": TTS_MODEL, "input": "Hello world", "voice": "Kore"}
+    kwargs = {
+        "model": TTS_MODEL,
+        "input": "Hello world",
+        "voice": "Kore",
+        "response_format": "wav",
+    }
     kwargs.update(overrides)
     return InternalSpeechRequest(**kwargs)
 
@@ -158,17 +163,38 @@ class TestFormatNegotiation:
         assert content == PCM
         assert content_type == "audio/L16"
 
-    def test_mp3_request_falls_back_to_wav_honestly(self):
-        """Gemini cannot produce mp3; we return WAV and say so."""
+    def test_mp3_request_is_rejected(self):
+        """Gemini cannot produce mp3; silently substituting WAV is not allowed."""
+        from llm_proxy.core.exceptions import ValidationError
+
         adapter = GeminiAdapter(api_key="k")
-        content, content_type = adapter._encode_speech_output(PCM, DEFAULT_SAMPLE_RATE, "mp3")
-        assert content[:4] == b"RIFF"
-        assert content_type == "audio/wav"
+        with pytest.raises(ValidationError, match="supports response_format"):
+            adapter._encode_speech_output(PCM, DEFAULT_SAMPLE_RATE, "mp3")
+        with pytest.raises(ValidationError, match="supports response_format"):
+            adapter.speech_stream_media_type(_request(response_format="mp3"))
 
     def test_stream_media_type(self):
         adapter = GeminiAdapter(api_key="k")
-        assert adapter.speech_stream_media_type(_request(response_format="mp3")) == "audio/wav"
+        assert adapter.speech_stream_media_type(_request(response_format="wav")) == "audio/wav"
         assert adapter.speech_stream_media_type(_request(response_format="pcm")) == "audio/L16"
+
+    def test_already_wav_unary_output_is_not_double_wrapped(self):
+        adapter = GeminiAdapter(api_key="k")
+        wav = b"RIFF" + b"\x00" * 40 + PCM
+        content, content_type = adapter._encode_speech_output(
+            wav, DEFAULT_SAMPLE_RATE, "wav", "audio/wav"
+        )
+        assert content == wav
+        assert content.count(b"RIFF") == 1
+        assert content_type == "audio/wav"
+
+    def test_pcm_request_with_wav_container_is_refused(self):
+        from llm_proxy.core.exceptions import ProviderError
+
+        adapter = GeminiAdapter(api_key="k")
+        wav = b"RIFF" + b"\x00" * 40 + PCM
+        with pytest.raises(ProviderError, match="WAV container"):
+            adapter._encode_speech_output(wav, DEFAULT_SAMPLE_RATE, "pcm", "audio/wav")
 
 
 # ---------------------------------------------------------------------------

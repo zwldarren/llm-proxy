@@ -5,7 +5,6 @@ ImageBlock, DocumentBlock, FileBlock, and ToolResultBlock in
 _format_output_to_message().
 """
 
-import orjson
 import pytest
 
 from llm_proxy.models import (
@@ -146,16 +145,10 @@ class TestToolResultBlockDowngrade:
 
 
 class TestCustomToolUseBlockFormat:
-    """CustomToolUseBlock must serialize as a function tool call for Chat clients.
+    """CustomToolUseBlock serializes natively on the non-streaming Chat wire."""
 
-    ``type: "custom"`` only exists in the Responses API. A Chat Completions
-    client would reject it with "unknown variant `custom`, expected `function`",
-    so the format layer re-wraps the freeform input in the ``{"content": ...}``
-    bridge envelope instead.
-    """
-
-    def test_custom_tool_use_becomes_function_tool_call(self, serializer):
-        """CustomToolUseBlock produces a type='function' tool call."""
+    def test_custom_tool_use_keeps_native_custom_shape(self, serializer):
+        """Chat Completions responses carry native ``type: "custom"`` calls."""
         from llm_proxy.models import CustomToolUseBlock
 
         block = CustomToolUseBlock(
@@ -169,9 +162,11 @@ class TestCustomToolUseBlockFormat:
         message = result["choices"][0]["message"]
         assert message.get("tool_calls") is not None
         tool_call = message["tool_calls"][0]
-        assert tool_call["id"] == "call_custom_1"
-        assert tool_call["type"] == "function"
-        assert tool_call["function"]["name"] == "exec"
-        assert orjson.loads(tool_call["function"]["arguments"]) == {
-            "content": "const r = await tools.exec_command({ cmd: 'ls' });"
+        assert tool_call == {
+            "id": "call_custom_1",
+            "type": "custom",
+            "custom": {
+                "name": "exec",
+                "input": "const r = await tools.exec_command({ cmd: 'ls' });",
+            },
         }

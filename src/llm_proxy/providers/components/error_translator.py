@@ -28,15 +28,18 @@ class ErrorTranslator:
             message = error_data.get("message", str(error_body))
             error_type = error_data.get("type", get_error_type_for_status(status_code))
             code = error_data.get("code")
+            param = error_data.get("param")
         else:
             message = str(error_data) if error_data else str(error_body)
             error_type = get_error_type_for_status(status_code)
             code = None
+            param = None
 
         return ProviderError(
             message=message,
             error_type=error_type,
-            code=code,
+            code=code if isinstance(code, str) or code is None else str(code),
+            param=param if isinstance(param, str) else None,
             status_code=status_code,
             provider_name=self._provider_name,
             original_error=error_body,

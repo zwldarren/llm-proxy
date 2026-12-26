@@ -196,3 +196,82 @@ async def test_transcription_streaming_response_media_type():
     async for chunk in response.body_iterator:
         chunks.append(chunk)
     assert chunks == ['{"text":"Hello"}\n']
+
+
+@pytest.mark.asyncio
+async def test_speech_stream_format_sse_sets_event_stream_and_converts_audio():
+    async def _mock_stream():
+        yield b"chunk1"
+        yield b"chunk2"
+
+    adapter = MagicMock()
+    adapter.provider_name = "gemini"
+    adapter.stream_speech = AsyncMock(return_value=_mock_stream())
+
+    orchestrator = MagicMock()
+    orchestrator.pin_last_selected_provider = AsyncMock()
+    orchestrator.should_retry.return_value = False
+
+    context = RequestContext(
+        orchestrator=orchestrator,
+        services=ServiceDependencies(adapter_factory=AsyncMock(return_value=adapter)),
+    )
+    stage = _create_execution_stage(speech_protocol)
+    request = InternalSpeechRequest(
+        model="gemini-3.1-flash-tts-preview",
+        input="Hello",
+        voice="Kore",
+        response_format="wav",
+        stream_format="sse",
+    )
+    response = await stage._streaming_processor.process(
+        streaming_marker=StreamingResponseMarker(request, adapter),
+        raw_request_data={"model": request.model, "stream_format": "sse"},
+        req=_build_mock_request(),
+        context=context,
+        trace_id="trace-1",
+    )
+    assert response.media_type == "text/event-stream"
+    chunks = [chunk async for chunk in response.body_iterator]
+    body = "".join(c if isinstance(c, str) else c.decode() for c in chunks)
+    assert "event: speech.audio.delta" in body
+    assert '"audio":"Y2h1bmsx"' in body
+    assert "event: speech.audio.done" in body
+
+
+@pytest.mark.asyncio
+async def test_speech_stream_format_sse_relays_native_openai_events():
+    native = b'event: speech.audio.delta\ndata: {"type":"speech.audio.delta","audio":"QQ=="}\n\n'
+
+    async def _mock_stream():
+        yield native
+
+    adapter = MagicMock()
+    adapter.provider_name = "openai"
+    adapter.stream_speech = AsyncMock(return_value=_mock_stream())
+
+    orchestrator = MagicMock()
+    orchestrator.pin_last_selected_provider = AsyncMock()
+    orchestrator.should_retry.return_value = False
+    context = RequestContext(
+        orchestrator=orchestrator,
+        services=ServiceDependencies(adapter_factory=AsyncMock(return_value=adapter)),
+    )
+    stage = _create_execution_stage(speech_protocol)
+    request = InternalSpeechRequest(
+        model="gpt-4o-mini-tts",
+        input="Hello",
+        voice="alloy",
+        response_format="wav",
+        stream_format="sse",
+    )
+    response = await stage._streaming_processor.process(
+        streaming_marker=StreamingResponseMarker(request, adapter),
+        raw_request_data={"model": request.model, "stream_format": "sse"},
+        req=_build_mock_request(),
+        context=context,
+        trace_id="trace-1",
+    )
+    assert response.media_type == "text/event-stream"
+    chunks = [chunk async for chunk in response.body_iterator]
+    assert chunks == [native]

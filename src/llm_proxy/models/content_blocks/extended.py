@@ -32,6 +32,10 @@ class ThinkingBlock(ContentBlock):
     signature: str | None = None
     signature_origin: SignatureOrigin | None = None
     encrypted_content: str | None = None
+    #: Responses ``summary_text`` when it differs from the raw reasoning content.
+    summary_text: str | None = None
+    #: True when a Responses item had only ``summary`` (no ``content`` array text).
+    summary_only: bool = False
     cache_control: Any | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -53,6 +57,8 @@ class RedactedThinkingBlock(ContentBlock):
 @dataclass
 class RefusalBlock(ContentBlock):
     refusal: str
+    #: Responses assistant message ``phase`` (``commentary``/``final_answer``), if known.
+    phase: str | None = None
     cache_control: Any | None = None
 
 

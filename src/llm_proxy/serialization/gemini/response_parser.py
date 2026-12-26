@@ -57,20 +57,33 @@ class GeminiResponseParserMixin:
             # ``toolCall``/``toolResponse`` parts are the built-in tools' invocation
             # log; they precede their functionCall and replay verbatim.
             pending_tool_parts: list[dict[str, Any]] = []
+            call_index = 0
             for part in parts:
                 if not isinstance(part, dict):
                     continue
 
-                match part:
-                    case {"thought": True, "text": str(text)}:
-                        sig = part.get("thoughtSignature") or part.get("thought_signature")
+                if part.get("thought") is True:
+                    thought_text = part.get("text")
+                    sig = part.get("thoughtSignature") or part.get("thought_signature")
+                    if isinstance(thought_text, str) and thought_text:
                         output.append(
                             ThinkingBlock(
-                                thinking=text,
+                                thinking=thought_text,
                                 signature=sig,
                                 signature_origin=GEMINI_ISSUER if sig else None,
                             )
                         )
+                    elif sig:
+                        output.append(
+                            ThinkingBlock(
+                                thinking="",
+                                signature=sig,
+                                signature_origin=GEMINI_ISSUER,
+                            )
+                        )
+                    continue
+
+                match part:
                     case {"text": str(text)}:
                         text_parts.append(text)
                         sig = part.get("thoughtSignature") or part.get("thought_signature")
@@ -84,12 +97,15 @@ class GeminiResponseParserMixin:
                         if pending_tool_parts:
                             extra["gemini_tool_parts"] = list(pending_tool_parts)
                             pending_tool_parts.clear()
+                        name = fc.get("name", "")
+                        call_id = fc.get("id") or f"{name}_call_{call_index}"
+                        call_index += 1
                         output.append(
                             ToolUseBlock(
                                 # The correlation id the client echoes back in
-                                # FunctionResponse.
-                                id=fc.get("id") or f"{fc.get('name', '')}_call",
-                                name=fc.get("name", ""),
+                                # FunctionResponse; unique per parallel call.
+                                id=call_id,
+                                name=name,
                                 input=fc.get("args", {}),
                                 extra=extra,
                             )
@@ -167,8 +183,16 @@ class GeminiResponseParserMixin:
                 annotations = extract_gemini_annotations(candidate, text)
 
             if text_parts:
+                last_thinking = max(
+                    (i for i, block in enumerate(output) if isinstance(block, ThinkingBlock)),
+                    default=-1,
+                )
+                first_tool = next(
+                    (i for i, block in enumerate(output) if isinstance(block, ToolUseBlock)),
+                    len(output),
+                )
                 output.insert(
-                    0,
+                    min(first_tool, last_thinking + 1),
                     TextBlock(
                         text=text,
                         citations=annotations or None,
@@ -179,6 +203,8 @@ class GeminiResponseParserMixin:
 
             gemini_reason = candidate.get("finishReason")
             finish_reason = map_finish_reason(gemini_reason, "gemini", "openai")
+            if gemini_reason:
+                provider_info["native_finish_reason"] = gemini_reason
             # Gemini ends function-call turns with STOP; promote to the OpenAI
             # convention, mirroring the gemini_interactions parser.
             if finish_reason == "stop" and any(isinstance(b, ToolUseBlock) for b in output):
@@ -218,6 +244,17 @@ class GeminiResponseParserMixin:
 
         if "promptFeedback" in response:
             provider_info["promptFeedback"] = response["promptFeedback"]
+            prompt_feedback = response["promptFeedback"]
+            block_reason = (
+                prompt_feedback.get("blockReason") if isinstance(prompt_feedback, dict) else None
+            )
+            if (
+                finish_reason is None
+                and isinstance(block_reason, str)
+                and block_reason
+                and block_reason != "BLOCK_REASON_UNSPECIFIED"
+            ):
+                finish_reason = "content_filter"
         if "modelVersion" in response:
             provider_info["modelVersion"] = response["modelVersion"]
 

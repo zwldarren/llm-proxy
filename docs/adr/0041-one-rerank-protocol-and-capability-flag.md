@@ -10,10 +10,12 @@ Retrieval had one client-facing endpoint: `/v1/embeddings`. Reranking is a
 different operation — an embedding maps each document to a vector independently,
 while a reranker scores the candidate documents *jointly* against the query and
 returns an ordered `(index, relevance_score)` list, never generated text. The
-providers the proxy supports happen to agree on the wire: Cohere's
+providers the proxy supports largely agree on the v1 wire: Cohere's
 `POST /v1/rerank` shape is what OpenRouter's `/api/v1/rerank` and the
-vLLM/SGLang/Jina `/rerank` route also speak. Cohere's own v2 API serves the same
-body at `POST /v2/rerank`, and its official SDK targets that path.
+vLLM/SGLang/Jina `/rerank` route also speak. Cohere's own v2 API at
+`POST /v2/rerank` is **not** the same wire: v2 takes string-only documents,
+puts usage in `meta`, echoes no documents and has no `return_documents` or
+v1-only `rank_fields`/`max_chunks_per_doc`.
 
 Two questions had to be answered before writing the endpoint: whether a rerank
 request rides the existing retrieval capability (`supports_embedding`) or needs
@@ -27,9 +29,11 @@ only where their vendor does.**
 - **The protocol owns `/v1/rerank`.** `protocols/rerank/` is a normal protocol
   module: `ProtocolEndpoint`, a client schema, and a `ProtocolSerializer`
   registered in the protocol registry. The wire is the shared Cohere-compatible
-  shape; `/v2/rerank` is registered as an alias of the same handler (Cohere's
-  SDK posts there) by declaring both paths on the endpoint, not by a second
-  module.
+  shape; `/v2/rerank` is **not** an alias because Cohere v2 has a different
+  contract, and Cohere's v2 SDK is not claimed as an unchanged client. The
+  Cohere provider adapter translates on the provider side and refuses v1-only
+  controls or structured documents/queries it cannot represent instead of
+  downgrading them.
 - **The internal pair is protocol-agnostic.** `InternalRerankRequest` /
   `InternalRerankResponse` live in `models/rerank.py`. Documents are
   `str | RerankDocument`, where a structured document carries `text` and/or
@@ -40,9 +44,9 @@ only where their vendor does.**
   "rerank")`, one `_post_json_response_with_retry`, rate-limit headers), and
   `ProviderSerializer` carries the shared body builder and response parser. A
   provider overrides only its own deviation: Cohere takes plain-string documents
-  and echoes none back (the adapter projects the request's own documents back,
-  since the client-facing protocol reports them), and an image-only document is
-  refused there rather than flattened.
+  and echoes none back (the proxy applies the client's `return_documents`
+  projection itself, backfilling from the request when explicitly true), and an
+  image-only or structured document is refused there rather than flattened.
 - **`supports_rerank` is its own flag.** A reranker is not an embedding model,
   and the two endpoints are served by disjoint model sets at most vendors, so
   reusing `supports_embedding` would either over-grant or under-grant one of
@@ -54,9 +58,12 @@ only where their vendor does.**
   documents only that an omitted `top_n` returns every document, so clamping
   keeps a client that over-asks working without depending on an upstream
   behaviour nobody states; `return_documents` is a response projection the proxy
-  applies itself and is never forwarded; `user`, `provider`, `session_id` and
-  `trace` ride `extra` and reach only upstreams that document them, through the
-  existing unknown-field policy.
+  applies itself and is never forwarded (explicit false drops, explicit true
+  backfills, omitted follows the upstream default); `user`, `provider`,
+  `session_id`, `trace`, Cohere v1 ranking controls and Jina `max_doc_length`/
+  `return_embeddings` ride `extra` and reach only upstreams that document them,
+  through the existing unknown-field policy. Jina's result `embedding` is carried
+  through, and image/text query objects are accepted for m0.
 - **A request field the proxy forwards is a response field it carries back.**
   Cohere's v2-only knobs (`max_tokens_per_doc`, `relevant_spans`, `priority`)
   are declared on the request schema and forwarded through `extra`, and
@@ -80,17 +87,19 @@ only where their vendor does.**
   override today (text-only documents, no echoed document, a normalized usage
   block); a future provider with the same deviations can reuse that serializer
   or share its own.
-- Cohere's SDK works unchanged against the proxy because the alias exists; a
-  client that hard-codes `/v2/rerank` on a rerank provider without a v2 path
-  still fails, which is the correct amount of knowledge for the proxy to have.
+- Cohere v2's SDK does not work unchanged against the proxy: `/v2/rerank` is not
+  served, and clients use the normalized `/v1/rerank` contract. Provider-side
+  translations (Cohere v2's text-only documents and `meta` usage) live in the
+  Cohere serializer rather than in the shared wire.
 
 ## Alternatives rejected
 
 - **Reuse `supports_embedding`.** Conflates two capabilities and forces a
   provider that serves only one of them to lie, or makes the gate untestable per
   endpoint.
-- **One wire per provider.** OpenRouter, vLLM, SGLang, Jina and Cohere all serve
-  the same body shape; five serializers would restate one.
+- **One wire per provider.** OpenRouter, vLLM, SGLang and Jina serve the same v1
+  body shape; only Cohere v2 needs a provider-side translation, so one shared
+  wire plus one serializer override covers it.
 - **An OpenAI-shaped rerank endpoint.** No vendor defines one; Cohere's is the
   de-facto shared wire, so inventing a different one would translate on both
   sides for no gain.

@@ -11,7 +11,7 @@ from typing import Any
 
 from llm_proxy.core.request_type import RequestType
 from llm_proxy.models.types import Usage
-from llm_proxy.serialization.usage import copy_usage, merge_latest
+from llm_proxy.serialization.usage import copy_usage, merge_latest, merge_latest_anthropic
 
 
 def _is_count(value: Any) -> bool:
@@ -145,7 +145,7 @@ class EventContext:
     # Key-level failover attempts within the same provider mapping
     key_attempts: list[dict[str, Any]] = field(default_factory=list)
 
-    def update_usage(self, usage: Usage | None) -> None:
+    def update_usage(self, usage: Usage | None, *, anthropic: bool = False) -> None:
         """Fold one observation of a turn's usage into the record.
 
         Usage arrives cumulatively (the native passthrough tier captures one streaming
@@ -168,6 +168,8 @@ class EventContext:
 
         if self.usage is None:
             self.usage = copy_usage(usage)
+        elif anthropic:
+            merge_latest_anthropic(self.usage, copy_usage(usage))
         else:
             merge_latest(self.usage, copy_usage(usage))
 

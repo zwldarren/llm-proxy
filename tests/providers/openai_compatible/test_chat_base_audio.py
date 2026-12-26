@@ -524,8 +524,8 @@ async def test_translation_captures_rate_limit_headers(openai_adapter):
     }
 
 
-def test_stream_transcription_includes_usage_include(openai_adapter):
-    """Streaming transcription auto-injects include[]=usage (gpt-4o-transcribe)."""
+def test_stream_transcription_does_not_inject_usage_include(openai_adapter):
+    """The current include enum has only logprobs; never invent include[]=usage."""
     from llm_proxy.models import InternalTranscriptionRequest
 
     request = InternalTranscriptionRequest(
@@ -537,6 +537,71 @@ def test_stream_transcription_includes_usage_include(openai_adapter):
     data, _ = openai_adapter._build_transcription_data(request, stream=True)
 
     assert data.get("stream") == "true"
-    includes = data.get("include[]", [])
-    assert "usage" in includes
-    assert "logprobs" in includes
+    assert data.get("include[]") == ["logprobs"]
+
+
+@pytest.mark.asyncio
+async def test_stream_transcription_preserves_sse_blank_delimiters(openai_adapter):
+    mock_response = MockStreamResponse(
+        200,
+        raw_chunks=[],
+        lines=[
+            b'data: {"type":"transcript.text.delta","delta":"Hel"}',
+            b"",
+            b'data: {"type":"transcript.text.done","text":"Hello"}',
+            b"",
+        ],
+    )
+    mock_client = MagicMock()
+    mock_client.post = AsyncMock(return_value=mock_response)
+    openai_adapter._http_client = mock_client
+
+    request = InternalTranscriptionRequest(
+        model="gpt-transcribe",
+        file=b"fake-audio",
+        filename="audio.mp3",
+        stream=True,
+    )
+    stream = await openai_adapter.stream_transcription(request)
+    chunks = [chunk async for chunk in stream]
+    assert "".join(chunks) == (
+        'data: {"type":"transcript.text.delta","delta":"Hel"}\n\n'
+        'data: {"type":"transcript.text.done","text":"Hello"}\n\n'
+    )
+
+
+def test_transcription_current_fields_survive_default_outbound_policy():
+    from llm_proxy.providers.openai.adapter import OpenAIAdapter
+
+    adapter = OpenAIAdapter(api_key="k")
+    request = InternalTranscriptionRequest(
+        model="gpt-4o-transcribe-diarize",
+        file=b"fake-audio",
+        filename="audio.mp3",
+        language="en",
+        response_format="diarized_json",
+        chunking_strategy={"type": "server_vad", "threshold": 0.6},
+        languages=["en"],
+        keywords=["agent"],
+        known_speaker_names=["agent"],
+        known_speaker_references=["data:audio/wav;base64,AAAA"],
+    )
+    outbound = adapter._build_outbound_body(request, request_type="transcription")
+    data = outbound.form_data
+    assert data["chunking_strategy"] == '{"type":"server_vad","threshold":0.6}'
+    assert data["languages[]"] == ["en"]
+    assert data["keywords[]"] == ["agent"]
+    assert data["known_speaker_names[]"] == ["agent"]
+    assert data["known_speaker_references[]"] == ["data:audio/wav;base64,AAAA"]
+
+
+def test_transcription_languages_round_trip_adapter_to_protocol():
+    from llm_proxy.protocols.openai.audio_serializer import OpenAIAudioSerializer
+
+    adapter = OpenAICompatibleBase(api_key="k", base_url="https://api.openai.com/v1")
+    parsed = adapter._parse_transcription_response(
+        {"text": "hello", "languages": [{"code": "en"}]}, "json"
+    )
+    assert parsed.languages == [{"code": "en"}]
+    body = OpenAIAudioSerializer().format_response(parsed)
+    assert body["languages"] == [{"code": "en"}]

@@ -7,8 +7,6 @@ Content parsing is shared with the provider side through
 import logging
 from typing import Any
 
-import orjson
-
 from llm_proxy.core.reasoning_credentials import untag_block_credential
 from llm_proxy.core.thinking import normalize_thinking
 from llm_proxy.models import (
@@ -16,6 +14,7 @@ from llm_proxy.models import (
     ContentBlock,
     ConversationContext,
     CustomToolUseBlock,
+    FunctionTool,
     GenerationParams,
     InternalRequest,
     Message,
@@ -58,6 +57,10 @@ from llm_proxy.serialization.content_parsers import (
 from llm_proxy.serialization.responses_toolkit import (
     parse_function_tool,
     read_tool_controls,
+)
+from llm_proxy.serialization.tool_arguments import (
+    RAW_ARGUMENTS_KEY,
+    parse_wire_tool_arguments,
 )
 
 logger = logging.getLogger(__name__)
@@ -111,6 +114,8 @@ class OpenAIParsingMixin:
             "stream_options",
             "tools",
             "tool_choice",
+            "functions",
+            "function_call",
             "parallel_tool_calls",
             "user",
             "request_id",
@@ -169,14 +174,38 @@ class OpenAIParsingMixin:
         if data.get("parallel_tool_calls") is False:
             extra["disable_parallel_tool_use"] = True
 
+        tools = self._parse_tools(data.get("tools"))
+        raw_functions = data.get("functions")
+        if not tools and isinstance(raw_functions, list):
+            legacy_tools: list[ToolDefinition] = []
+            for entry in raw_functions:
+                if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+                    continue
+                legacy_tools.append(
+                    FunctionTool(
+                        name=entry["name"],
+                        description=entry.get("description"),
+                        parameters=entry.get("parameters") or {"type": "object"},
+                    )
+                )
+            tools = legacy_tools or None
+        if isinstance(raw_functions, list) and raw_functions:
+            extra["_legacy_functions"] = raw_functions
+        tool_choice = self._parse_tool_choice(data.get("tool_choice"))
+        raw_function_call = data.get("function_call")
+        if tool_choice is None and raw_function_call is not None:
+            tool_choice = self._parse_legacy_function_call(raw_function_call)
+        if raw_function_call is not None:
+            extra["_legacy_function_call"] = raw_function_call
+
         return InternalRequest(
             model=model,
             conversation=conversation,
             params=params,
-            tools=self._parse_tools(data.get("tools")),
-            tool_choice=self._parse_tool_choice(data.get("tool_choice")),
+            tools=tools,
+            tool_choice=tool_choice,
             n=data.get("n"),
-            stream=data.get("stream", False),
+            stream=bool(data.get("stream")),
             stream_options=stream_opts,
             metadata=metadata,
             extra=extra,
@@ -198,15 +227,58 @@ class OpenAIParsingMixin:
                         if tc_id and func_name:
                             tool_call_id_to_name[tc_id] = func_name
 
+        seen_conversation_message = False
+        legacy_call_counter = 0
+        legacy_call_by_name: dict[str, str] = {}
+        last_legacy_call: tuple[str, str] | None = None
         for msg in messages:
             role = msg.get("role", "user")
             content = msg.get("content")
             name = msg.get("name")
 
-            if role in ("system", "developer"):
+            if role in ("system", "developer") and not seen_conversation_message:
                 text_content = self._extract_text_content(content)
                 system_messages.append(
                     SystemMessage.from_text(role=role, text=text_content, name=name)
+                )
+                continue
+            seen_conversation_message = True
+
+            if role in ("system", "developer"):
+                conv_messages.append(
+                    Message(
+                        role=role,
+                        content=self.parse_content_blocks(content),
+                        name=name,
+                    )
+                )
+                continue
+
+            if role == "function":
+                func_name = name or (last_legacy_call[1] if last_legacy_call else "")
+                call_id = legacy_call_by_name.get(func_name or "", "")
+                if not call_id and last_legacy_call:
+                    call_id = last_legacy_call[0]
+                content_blocks = self.parse_content_blocks(content)
+                if all(isinstance(b, TextBlock) for b in content_blocks):
+                    result_content: str | list[ContentBlock] = " ".join(
+                        b.text for b in content_blocks if isinstance(b, TextBlock)
+                    )
+                else:
+                    result_content = content_blocks
+                conv_messages.append(
+                    Message(
+                        role="tool",
+                        content=[
+                            ToolResultBlock(
+                                tool_use_id=call_id,
+                                content=result_content,
+                                name=func_name or None,
+                                extra={"legacy_function": True},
+                            )
+                        ],
+                        name=name,
+                    )
                 )
                 continue
 
@@ -242,6 +314,28 @@ class OpenAIParsingMixin:
             content_blocks = self.parse_content_blocks(content)
 
             if role == "assistant":
+                legacy_call = msg.get("function_call")
+                if isinstance(legacy_call, dict):
+                    legacy_call_counter += 1
+                    call_id = f"call_legacy_{legacy_call_counter}"
+                    func_name = legacy_call.get("name", "")
+                    args_str = legacy_call.get("arguments", "{}")
+                    args, raw_args = parse_wire_tool_arguments(args_str)
+                    extra: dict[str, Any] = {"legacy_function_call": True}
+                    if raw_args is not None:
+                        extra[RAW_ARGUMENTS_KEY] = raw_args
+                    content_blocks.append(
+                        ToolUseBlock(
+                            id=call_id,
+                            name=func_name,
+                            input=args,
+                            extra=extra,
+                        )
+                    )
+                    last_legacy_call = (call_id, func_name)
+                    if func_name:
+                        legacy_call_by_name[func_name] = call_id
+
                 tool_calls = msg.get("tool_calls")
 
                 if tool_calls:
@@ -252,21 +346,19 @@ class OpenAIParsingMixin:
                         if tc_type == "function":
                             func = tc.get("function") or {}
                             args_str = func.get("arguments", "{}")
-                            try:
-                                args = (
-                                    orjson.loads(args_str)
-                                    if isinstance(args_str, str)
-                                    else args_str
-                                )
-                            except orjson.JSONDecodeError:
-                                args = {}
+                            args, raw_args = parse_wire_tool_arguments(args_str)
+                            extra = (
+                                {"thought_signature": tc["thought_signature"]}
+                                if tc.get("thought_signature")
+                                else {}
+                            )
+                            if raw_args is not None:
+                                extra[RAW_ARGUMENTS_KEY] = raw_args
                             tool_block = ToolUseBlock(
                                 id=tc.get("id", ""),
                                 name=func.get("name", ""),
                                 input=args,
-                                extra={"thought_signature": tc.get("thought_signature")}
-                                if tc.get("thought_signature")
-                                else {},
+                                extra=extra,
                             )
                             untag_block_credential(tool_block)
                             content_blocks.append(tool_block)
@@ -309,13 +401,18 @@ class OpenAIParsingMixin:
 
                 audio_data = msg.get("audio")
                 if audio_data and isinstance(audio_data, dict):
+                    audio_bytes = audio_data.get("data") or ""
+                    audio_id = audio_data.get("id")
+                    audio_type = "base64" if audio_bytes else "file_id"
                     content_blocks.append(
                         AudioBlock(
                             source=AudioSource(
-                                type="base64",
-                                data=audio_data.get("data", "") or "",
+                                type=audio_type,
+                                data=audio_bytes if audio_type == "base64" else "",
                                 media_type="audio/wav",
-                                id=audio_data.get("id"),
+                                id=audio_id,
+                                expires_at=audio_data.get("expires_at"),
+                                transcript=audio_data.get("transcript"),
                             )
                         )
                     )
@@ -323,7 +420,21 @@ class OpenAIParsingMixin:
                 # OpenAI sets content=None alongside tool_calls;
                 # parse_content_blocks turns that into one empty TextBlock.
 
-            conv_messages.append(Message(role=role, content=content_blocks, name=name))
+                provider_extra = None
+                if role == "assistant" and isinstance(msg.get("prefix"), bool):
+                    provider_extra = {"prefix": msg["prefix"]}
+
+            else:
+                provider_extra = None
+
+            conv_messages.append(
+                Message(
+                    role=role,
+                    content=content_blocks,
+                    name=name,
+                    provider_extra=provider_extra,
+                )
+            )
 
         return ConversationContext(system_messages=system_messages, messages=conv_messages)
 
@@ -460,6 +571,16 @@ class OpenAIParsingMixin:
             openai=openai_specific,
             thinking=normalize_thinking(data),
         )
+
+    @staticmethod
+    def _parse_legacy_function_call(raw: Any) -> Any:
+        if isinstance(raw, str):
+            if raw in ("auto", "none"):
+                return ToolChoice(mode=raw)
+            return ToolChoiceFunction(name=raw)
+        if isinstance(raw, dict) and isinstance(raw.get("name"), str):
+            return ToolChoiceFunction(name=raw["name"])
+        return None
 
     def _parse_tools(self, tools: list[dict] | None) -> list[ToolDefinition] | None:
         if not tools:

@@ -14,6 +14,7 @@ from llm_proxy.core.utils import (
 from llm_proxy.models import (
     AudioBlock,
     ContentBlock,
+    DocumentBlock,
     FileBlock,
     ImageBlock,
     RedactedThinkingBlock,
@@ -61,6 +62,52 @@ def file_block_image_media_type(block: FileBlock) -> str | None:
         or image_media_type_from_name(block.file_url)
         or image_media_type_from_name(block.file_data)
     )
+
+
+def document_block_text(block: DocumentBlock) -> str | None:
+    """Extract plain-text content from a ``DocumentBlock`` when it carries text.
+
+    ``text``/``content`` sources and base64 ``text/*`` media decode to text;
+    binary documents return ``None`` so the caller can degrade or drop them.
+    """
+    import base64
+
+    source = block.source
+    source_type = source.type
+    data = source.data
+
+    if source_type in ("text", "content"):
+        if isinstance(data, str):
+            return data if data else None
+        if isinstance(data, list):
+            parts: list[str] = []
+            for chunk in data:
+                if isinstance(chunk, dict):
+                    if chunk.get("type") == "text":
+                        text = chunk.get("text", "")
+                        if text:
+                            parts.append(text)
+                    else:
+                        parts.append(f"[{chunk.get('type', 'content')}]")
+                elif isinstance(chunk, str) and chunk:
+                    parts.append(chunk)
+            return " ".join(parts) if parts else None
+        return str(data) if data else None
+
+    if (
+        source_type == "base64"
+        and isinstance(source.media_type, str)
+        and source.media_type.startswith("text/")
+    ):
+        if not isinstance(data, str) or not data:
+            return None
+        try:
+            decoded = base64.b64decode(data).decode("utf-8", errors="replace")
+        except Exception:
+            return None
+        return decoded or None
+
+    return None
 
 
 def collapse_text_blocks(blocks: Sequence[ContentBlock], *, drop_empty: bool = False) -> str | None:

@@ -34,8 +34,8 @@ class TestCacheReasoningFromResponsesOutput:
             },
             {"type": "function_call", "call_id": "call_1", "name": "f"},
         ]
-        cache_reasoning_from_responses_output(output, "resp_1")
-        assert reasoning_cache.get("call_1") == "chain"
+        cache_reasoning_from_responses_output(output, "resp_1", tenant="t1")
+        assert reasoning_cache.get("call_1", tenant="t1") == "chain"
 
     def test_call_before_reasoning_backfills(self):
         """A model may emit the function_call before its reasoning."""
@@ -46,22 +46,22 @@ class TestCacheReasoningFromResponsesOutput:
                 "summary": [{"type": "summary_text", "text": "late chain"}],
             },
         ]
-        cache_reasoning_from_responses_output(output, "resp_1")
-        assert reasoning_cache.get("call_1") == "late chain"
+        cache_reasoning_from_responses_output(output, "resp_1", tenant="t1")
+        assert reasoning_cache.get("call_1", tenant="t1") == "late chain"
 
     def test_missing_response_id_is_noop(self):
         output = [
             {"type": "reasoning", "content": [{"type": "reasoning_text", "text": "x"}]},
             {"type": "function_call", "call_id": "call_1"},
         ]
-        cache_reasoning_from_responses_output(output, "")
-        assert reasoning_cache.get("call_1") is None
+        cache_reasoning_from_responses_output(output, "", tenant="t1")
+        assert reasoning_cache.get("call_1", tenant="t1") is None
 
     def test_no_reasoning_is_noop(self):
         cache_reasoning_from_responses_output(
-            [{"type": "function_call", "call_id": "call_1"}], "resp_1"
+            [{"type": "function_call", "call_id": "call_1"}], "resp_1", tenant="t1"
         )
-        assert reasoning_cache.get("call_1") is None
+        assert reasoning_cache.get("call_1", tenant="t1") is None
 
 
 class TestCacheReasoningFromChatCompletionBody:
@@ -84,8 +84,8 @@ class TestCacheReasoningFromChatCompletionBody:
                 }
             ],
         }
-        cache_reasoning_from_chat_completion_body(body)
-        assert reasoning_cache.get("call_1") == "thinking hard"
+        cache_reasoning_from_chat_completion_body(body, tenant="t1")
+        assert reasoning_cache.get("call_1", tenant="t1") == "thinking hard"
 
     def test_raw_reasoning_field_accepted(self):
         """The pre-rename provider field name still feeds the cache."""
@@ -101,8 +101,8 @@ class TestCacheReasoningFromChatCompletionBody:
                 }
             ],
         }
-        cache_reasoning_from_chat_completion_body(body)
-        assert reasoning_cache.get("call_2") == "raw field"
+        cache_reasoning_from_chat_completion_body(body, tenant="t1")
+        assert reasoning_cache.get("call_2", tenant="t1") == "raw field"
 
     def test_reasoning_without_tool_calls_not_cached(self):
         """Cache entries are keyed by call_id; bare reasoning has no key."""
@@ -110,9 +110,9 @@ class TestCacheReasoningFromChatCompletionBody:
             "id": "chatcmpl-1",
             "choices": [{"message": {"role": "assistant", "reasoning_content": "x"}}],
         }
-        cache_reasoning_from_chat_completion_body(body)
+        cache_reasoning_from_chat_completion_body(body, tenant="t1")
         # Nothing to assert against a key — the cache must simply stay empty.
-        assert reasoning_cache.get("call_1") is None
+        assert reasoning_cache.get("call_1", tenant="t1") is None
 
 
 class TestNativeStreamReasoningCache:
@@ -121,7 +121,7 @@ class TestNativeStreamReasoningCache:
 
     def test_terminal_snapshot_feeds_cache(self):
         transformer = types.SimpleNamespace(
-            state=types.SimpleNamespace(final_response_payload=None)
+            state=types.SimpleNamespace(final_response_payload=None, tenant_id="t1")
         )
         chunk = (
             "event: response.completed\n"
@@ -134,7 +134,7 @@ class TestNativeStreamReasoningCache:
 
         NativePassthroughHandler.maybe_capture_native_openresponses(chunk, transformer, None)
 
-        assert reasoning_cache.get("call_9") == "chain"
+        assert reasoning_cache.get("call_9", tenant="t1") == "chain"
         # Snapshot bookkeeping still happens alongside the cache write.
         assert transformer.state.final_response_payload["id"] == "resp_9"
 
@@ -149,24 +149,43 @@ class TestEvictionPrunesCallIndex:
 
     def test_evicted_response_is_removed_from_the_index(self, monkeypatch):
         monkeypatch.setattr(reasoning_cache, "_MAX_ENTRIES", 2)
-        reasoning_cache.store("resp_1", "call_a", "one")
-        reasoning_cache.store("resp_2", "call_b", "two")
+        reasoning_cache.store("resp_1", "call_a", "one", tenant="t1")
+        reasoning_cache.store("resp_2", "call_b", "two", tenant="t1")
         # Storing a third response evicts resp_1.
-        reasoning_cache.store("resp_3", "call_c", "three")
+        reasoning_cache.store("resp_3", "call_c", "three", tenant="t1")
 
-        assert reasoning_cache.get("call_a") is None
-        assert "call_a" not in reasoning_cache._call_index
-        assert reasoning_cache.get("call_b") == "two"
-        assert reasoning_cache.get("call_c") == "three"
+        assert reasoning_cache.get("call_a", tenant="t1") is None
+        assert ("t1", "call_a") not in reasoning_cache._call_index
+        assert reasoning_cache.get("call_b", tenant="t1") == "two"
+        assert reasoning_cache.get("call_c", tenant="t1") == "three"
 
     def test_reused_call_id_is_not_stale_ambiguous(self, monkeypatch):
         monkeypatch.setattr(reasoning_cache, "_MAX_ENTRIES", 2)
-        reasoning_cache.store("resp_1", "call_x", "old")
-        reasoning_cache.store("resp_2", "call_y", "two")
+        reasoning_cache.store("resp_1", "call_x", "old", tenant="t1")
+        reasoning_cache.store("resp_2", "call_y", "two", tenant="t1")
         # Evicts resp_1; call_x's back-link must go with it.
-        reasoning_cache.store("resp_3", "call_z", "three")
+        reasoning_cache.store("resp_3", "call_z", "three", tenant="t1")
         # Reuse the same call id in a live response: it must resolve, not be
         # treated as ambiguous against the evicted response.
-        reasoning_cache.store("resp_3", "call_x", "new")
+        reasoning_cache.store("resp_3", "call_x", "new", tenant="t1")
 
-        assert reasoning_cache.get("call_x") == "new"
+        assert reasoning_cache.get("call_x", tenant="t1") == "new"
+
+
+class TestTenantIsolation:
+    """Reasoning cached for one tenant is never visible to another or anonymously."""
+
+    def test_cross_tenant_lookup_misses(self):
+        output = [
+            {"type": "reasoning", "content": [{"type": "reasoning_text", "text": "secret"}]},
+            {"type": "function_call", "call_id": "shared_call", "name": "f"},
+        ]
+        cache_reasoning_from_responses_output(output, "resp_1", tenant="tenant-a")
+        assert reasoning_cache.get("shared_call", tenant="tenant-a") == "secret"
+        assert reasoning_cache.get("shared_call", tenant="tenant-b") is None
+        assert reasoning_cache.get("shared_call") is None
+
+    def test_missing_tenant_disables_writes(self):
+        reasoning_cache.store("resp_1", "call_1", "secret")
+        assert reasoning_cache.get("call_1", tenant="tenant-a") is None
+        assert reasoning_cache.get("call_1") is None

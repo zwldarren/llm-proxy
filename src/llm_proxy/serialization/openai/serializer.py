@@ -8,8 +8,8 @@ from typing import Any
 from uuid import uuid4
 
 import orjson
-from orjson import JSONDecodeError
 
+from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.core.thinking import resolve_thinking, thinking_config_to_reasoning_effort
 from llm_proxy.core.utils import generate_response_id
 from llm_proxy.models import (
@@ -68,6 +68,7 @@ from llm_proxy.serialization.openai.converter import (
 from llm_proxy.serialization.openai.response_fields import RESPONSE_PASSTHROUGH_KEYS
 from llm_proxy.serialization.providers.base import ProviderSerializer
 from llm_proxy.serialization.providers.registry import register_provider_serializer
+from llm_proxy.serialization.responses_parts import audio_input_part
 from llm_proxy.serialization.responses_toolkit import (
     extract_reasoning_text,
     extract_summary_text,
@@ -110,21 +111,16 @@ def _audio_placeholder(part: dict[str, Any]) -> str:
 
 
 def _reject_unaddressable_tool_media(blocks: list[Any], context: BuildContext) -> None:
-    """Fail under ``error`` when a tool result carries audio or video.
-
-    ``function_call_output.output`` accepts ``input_text``/``input_image``/
-    ``input_file`` only, so a media payload there has no wire field; ``drop`` and
-    ``degrade`` keep the placeholder, ``error`` fails the request (ADR-0071).
-    """
+    """Fail under ``error`` when a tool result carries video (audio is supported)."""
     if context.unsupported_block_policy != "error":
         return
     for block in blocks:
-        if isinstance(block, (AudioBlock, VideoBlock)):
+        if isinstance(block, VideoBlock):
             media_payload_placeholder(
                 block,
                 provider_name=context.provider_name,
                 policy="error",
-                reason="function_call_output.output has no audio or video part",
+                reason="function_call_output.output has no video part",
             )
 
 
@@ -172,6 +168,35 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
         ``encrypted_content`` so multi-turn tool-calling context survives; tool
         results become ``function_call_output`` items keyed by ``call_id``.
         """
+        if request.n is not None and request.n > 1:
+            raise ProviderError(
+                message=(
+                    "OpenAI Responses API returns a single response; n > 1 is "
+                    "not supported by this endpoint."
+                ),
+                error_type="invalid_request_error",
+                status_code=400,
+                provider_name=self.provider_name,
+            )
+
+        openai_params = request.params.openai
+        if openai_params is not None and (
+            openai_params.audio is not None
+            or any(
+                isinstance(mode, str) and mode.lower() == "audio"
+                for mode in (openai_params.modalities or [])
+            )
+        ):
+            raise ProviderError(
+                message=(
+                    "Chat Completions audio output parameters (audio/modalities) have "
+                    "no equivalent on the OpenAI Responses target."
+                ),
+                error_type="invalid_request_error",
+                status_code=400,
+                provider_name=self.provider_name,
+            )
+
         items: list[dict[str, Any]] = []
 
         for sys_msg in request.conversation.system_messages:
@@ -194,13 +219,15 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
             # converter would flatten images/files to a text placeholder.
             tool_results = [b for b in msg.content if isinstance(b, ToolResultBlock)]
             if tool_results:
+                # Function outputs must follow the call immediately; a residual user
+                # message inserted before them breaks the call/output pairing.
+                for block in tool_results:
+                    items.append(self._tool_result_to_function_call_output(block, context))
                 remaining = [b for b in msg.content if not isinstance(b, ToolResultBlock)]
                 if remaining:
                     converted = _message_to_openai(replace(msg, content=remaining), context)
                     for cm in converted if isinstance(converted, list) else [converted]:
                         items.append(self._chat_message_to_item(cm))
-                for block in tool_results:
-                    items.append(self._tool_result_to_function_call_output(block, context))
                 continue
 
             converted = _message_to_openai(msg, context)
@@ -217,6 +244,15 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
 
         if context.stream:
             body["stream"] = True
+
+        if (
+            context.stream
+            and request.stream_options is not None
+            and request.stream_options.include_obfuscation is not None
+        ):
+            body["stream_options"] = {
+                "include_obfuscation": request.stream_options.include_obfuscation
+            }
 
         if request.params.temperature is not None:
             body["temperature"] = request.params.temperature
@@ -268,6 +304,8 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
                     "responses_raw_fields",
                     "background_options",
                     "_system_blocks",
+                    "_legacy_functions",
+                    "_legacy_function_call",
                 ):
                     body[k] = v
 
@@ -312,9 +350,9 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
                     fmt["schema"] = schema
                 if js.get("name") is not None:
                     fmt["name"] = js["name"]
-                if js.get("description") is not None:
+                if "description" in js and js["description"] is not None:
                     fmt["description"] = js["description"]
-                if js.get("strict") is not None:
+                if "strict" in js:
                     fmt["strict"] = js["strict"]
             body["text"] = {"format": fmt}
         elif rf_type == "text":
@@ -419,14 +457,40 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
         content = getattr(block, "content", "")
         if isinstance(content, list):
             _reject_unaddressable_tool_media(content, context)
-            parts = content_to_openai_parts(content, context)
-            output: Any = (
-                self._normalize_responses_content(parts, "user")
-                if isinstance(parts, list)
-                else parts
-            )
-            if isinstance(output, list):
-                output = [self._tool_output_part(part) for part in output]
+            output_parts: list[dict[str, Any]] = []
+            for item in content:
+                if isinstance(item, AudioBlock):
+                    audio_part = audio_input_part(item)
+                    if audio_part is not None:
+                        output_parts.append(audio_part)
+                    else:
+                        output_parts.append(
+                            {
+                                "type": "input_text",
+                                "text": media_payload_placeholder(
+                                    item,
+                                    provider_name=context.provider_name,
+                                    policy=context.unsupported_block_policy,
+                                    reason="audio source has no Responses input_audio field",
+                                ),
+                            }
+                        )
+                    continue
+                converted = content_to_openai_parts([item], context)
+                if isinstance(converted, str):
+                    parts: Any = [{"type": "text", "text": converted}]
+                elif isinstance(converted, list):
+                    parts = converted
+                else:
+                    parts = [converted]
+                normalized = self._normalize_responses_content(parts, "user")
+                if isinstance(normalized, list):
+                    output_parts.extend(
+                        self._tool_output_part(part)
+                        for part in normalized
+                        if isinstance(part, dict)
+                    )
+            output: Any = output_parts
         elif content is None:
             output = ""
         else:
@@ -438,11 +502,32 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
             elif isinstance(output, list):
                 output = [{"type": "input_text", "text": "Error: "}, *output]
 
-        return {
-            "type": "function_call_output",
+        discovered = getattr(block, "discovered_tools", None)
+        if discovered is not None:
+            meta = getattr(block, "extra", None) or {}
+            item = {
+                "type": "tool_search_output",
+                "call_id": meta.get("responses_call_id", getattr(block, "tool_use_id", "")),
+                "status": meta.get("responses_status") or "completed",
+                "execution": meta.get("responses_execution") or "client",
+                "tools": discovered,
+            }
+            if meta.get("responses_id"):
+                item["id"] = meta["responses_id"]
+            return item
+        meta = getattr(block, "extra", None) or {}
+        item = {
+            "type": meta.get("responses_output_type", "function_call_output"),
             "call_id": getattr(block, "tool_use_id", ""),
             "output": output,
         }
+        namespace = getattr(block, "namespace", None)
+        if namespace:
+            item["namespace"] = namespace
+        name = getattr(block, "name", None) or meta.get("responses_name")
+        if name and meta.get("responses_output_type"):
+            item["name"] = name
+        return item
 
     @staticmethod
     def _tool_output_part(part: dict[str, Any]) -> dict[str, Any]:
@@ -455,6 +540,8 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
         """
         part_type = part.get("type")
         if part_type == "input_audio":
+            if part.get("audio_url") or part.get("file_id"):
+                return part
             return {"type": "input_text", "text": _audio_placeholder(part)}
         if part_type == "input_video_reference":
             return {"type": "input_text", "text": "[Video]"}
@@ -583,6 +670,30 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
                 )
 
         def append_tool_call(block: Any) -> None:
+            if (
+                isinstance(block, (ToolUseBlock, ServerToolUseBlock))
+                and block.name == "tool_search"
+            ):
+                meta = block.extra or {}
+                args = meta.get("responses_raw_arguments", block.input)
+                if isinstance(args, dict) and set(args) == {"arguments"}:
+                    args = args["arguments"]
+                item: dict[str, Any] = {
+                    "type": "tool_search_call",
+                    "arguments": args if isinstance(args, dict) else {},
+                }
+                if meta.get("responses_id"):
+                    item["id"] = meta["responses_id"]
+                if meta.get("responses_call_id") is not None:
+                    item["call_id"] = meta["responses_call_id"]
+                elif isinstance(block, ToolUseBlock) and not isinstance(block, ServerToolUseBlock):
+                    item["call_id"] = block.id
+                if meta.get("responses_status"):
+                    item["status"] = meta["responses_status"]
+                if meta.get("responses_execution"):
+                    item["execution"] = meta["responses_execution"]
+                items.append(item)
+                return
             converted = _assistant_message_to_openai(replace(msg, content=[block]), context)
             assistant_msg = converted[0] if isinstance(converted, list) else converted
             for tc in assistant_msg.get("tool_calls", []):
@@ -590,33 +701,53 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
                 if tc_type == "function":
                     func = tc.get("function", {})
                     if func.get("name"):
-                        items.append(
-                            {
-                                "type": "function_call",
-                                "call_id": tc.get("id", ""),
-                                "name": func["name"],
-                                "arguments": func.get("arguments", ""),
-                            }
-                        )
+                        item = {
+                            "type": "function_call",
+                            "call_id": tc.get("id", ""),
+                            "name": func["name"],
+                            "arguments": func.get("arguments", ""),
+                        }
+                        namespace = getattr(block, "namespace", None) or tc.get("namespace")
+                        if namespace and (
+                            context.namespace_map is None
+                            or func["name"] == getattr(block, "name", None)
+                        ):
+                            item["namespace"] = namespace
+                        items.append(item)
                 elif tc_type == "custom":
                     custom = tc.get("custom", {})
                     if custom.get("name"):
-                        items.append(
-                            {
-                                "type": "custom_tool_call",
-                                "call_id": tc.get("id", ""),
-                                "name": custom["name"],
-                                "input": custom.get("input", ""),
-                            }
+                        item = {
+                            "type": "custom_tool_call",
+                            "call_id": tc.get("id", ""),
+                            "name": custom["name"],
+                            "input": custom.get("input", ""),
+                        }
+                        namespace = getattr(block, "namespace", None) or (
+                            (getattr(block, "extra", None) or {}).get("namespace")
                         )
+                        if namespace and (
+                            context.namespace_map is None
+                            or custom["name"] == getattr(block, "name", None)
+                        ):
+                            item["namespace"] = namespace
+                        items.append(item)
 
         for block in msg.content:
             if isinstance(block, ThinkingBlock):
                 flush_visible_blocks()
                 ri: dict[str, Any] = {"type": "reasoning", "summary": []}
-                if block.thinking:
-                    ri["summary"] = [{"type": "summary_text", "text": block.thinking}]
-                    ri["content"] = [{"type": "reasoning_text", "text": block.thinking}]
+                summary_text = block.summary_text
+                if summary_text is None:
+                    if block.thinking:
+                        ri["summary"] = [{"type": "summary_text", "text": block.thinking}]
+                        ri["content"] = [{"type": "reasoning_text", "text": block.thinking}]
+                else:
+                    content_text = "" if block.summary_only else block.thinking
+                    if content_text:
+                        ri["content"] = [{"type": "reasoning_text", "text": content_text}]
+                    if summary_text:
+                        ri["summary"] = [{"type": "summary_text", "text": summary_text}]
                 encrypted = block.encrypted_content
                 if (
                     not encrypted
@@ -690,7 +821,7 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
                 }
                 if tool.description:
                     tool_def["description"] = tool.description
-                if tool.strict:
+                if tool.strict_provided or tool.strict:
                     tool_def["strict"] = tool.strict
                 write_tool_controls(tool_def, tool)
                 if tool.output_schema is not None:
@@ -764,7 +895,7 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
                         "accepted on the Responses wire"
                     )
             elif isinstance(tool, OpenAIToolSearchTool):
-                result.append({"type": "tool_search"})
+                result.append({"type": "tool_search", **tool.params})
             elif isinstance(tool, CustomTool):
                 # Responses targets carry custom tools natively (flat format).
                 tool_def: dict[str, Any] = {
@@ -827,29 +958,29 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
             item_type = item.get("type", "")
             if item_type == "message":
                 content = item.get("content", [])
+                phase = item.get("phase")
+                phase = phase if phase in ("commentary", "final_answer") else None
                 for part in content:
                     if isinstance(part, dict):
                         if part.get("type") == "output_text":
                             text = part.get("text", "")
                             if text:
-                                # Surface url_citations for the OpenResponses formatter.
                                 citations = [
-                                    a
+                                    dict(a)
                                     for a in (part.get("annotations") or [])
-                                    if isinstance(a, dict) and a.get("type") == "url_citation"
+                                    if isinstance(a, dict)
                                 ] or None
-                                output.append(TextBlock(text=text, citations=citations))
+                                output.append(
+                                    TextBlock(text=text, citations=citations, phase=phase)
+                                )
                         elif part.get("type") == "refusal":
                             refusal = part.get("refusal", "")
                             if refusal:
-                                output.append(RefusalBlock(refusal=refusal))
+                                output.append(RefusalBlock(refusal=refusal, phase=phase))
             elif item_type == "reasoning":
-                # Preserve the reasoning item for multi-turn tool-calling
-                # context. Prefer ``content`` reasoning_text, fall back to
-                # ``summary``; ``encrypted_content`` passes through.
-                thinking = extract_reasoning_text(item.get("content", []))
-                if not thinking:
-                    thinking = extract_summary_text(item.get("summary", []))
+                content_text = extract_reasoning_text(item.get("content", []))
+                summary_text = extract_summary_text(item.get("summary", []))
+                thinking = content_text or summary_text
                 encrypted = item.get("encrypted_content")
                 if thinking == REDACTED_THINKING_TEXT and encrypted:
                     output.append(RedactedThinkingBlock(data=encrypted))
@@ -857,31 +988,33 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
                     output.append(
                         ThinkingBlock(
                             thinking=thinking,
+                            summary_text=summary_text if content_text else None,
+                            summary_only=bool(summary_text and not content_text),
                             encrypted_content=encrypted,
                         )
                     )
             elif item_type == "function_call":
-                args = item.get("arguments", "{}")
-                if isinstance(args, str):
-                    try:
-                        parsed = orjson.loads(args)
-                        args = parsed if isinstance(parsed, dict) else {"value": parsed}
-                    except JSONDecodeError:
-                        args = {"value": args}
-                elif not isinstance(args, dict):
-                    args = {"value": args}
+                from llm_proxy.serialization.tool_arguments import (
+                    RAW_ARGUMENTS_KEY,
+                    parse_wire_tool_arguments,
+                )
+
+                args_input, raw_args = parse_wire_tool_arguments(item.get("arguments", "{}"))
+                extra_args = {RAW_ARGUMENTS_KEY: raw_args} if raw_args is not None else {}
                 output.append(
                     ToolUseBlock(
                         id=item.get("call_id", str(uuid4())),
                         name=item.get("name", ""),
-                        input=args,
+                        input=args_input,
+                        extra=extra_args,
+                        namespace=item.get("namespace"),
                     )
                 )
             elif item_type == "custom_tool_call":
-                # Codex freeform tools (apply_patch etc.): preserve the raw JSON
-                # string as ``input`` so the OpenResponses formatter round-trips
-                # it without re-wrapping.
                 raw_input = item.get("input")
+                extra: dict[str, Any] = {}
+                if item.get("namespace"):
+                    extra["namespace"] = item["namespace"]
                 output.append(
                     CustomToolUseBlock(
                         id=item.get("call_id", item.get("id") or str(uuid4())),
@@ -891,16 +1024,29 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
                             if isinstance(raw_input, str)
                             else orjson.dumps(raw_input).decode()
                         ),
+                        extra=extra,
                     )
                 )
             elif item_type == "tool_search_call":
-                # A server-side tool_search_call mirrors the proxy's own
-                # emission: becomes a tool_search ServerToolUseBlock.
+                meta: dict[str, Any] = {}
+                if item.get("id"):
+                    meta["responses_id"] = item["id"]
+                if "call_id" in item:
+                    meta["responses_call_id"] = item.get("call_id")
+                if item.get("status") is not None:
+                    meta["responses_status"] = item["status"]
+                if item.get("execution") is not None:
+                    meta["responses_execution"] = item["execution"]
+                if "arguments" in item:
+                    meta["responses_raw_arguments"] = item.get("arguments")
                 output.append(
                     ServerToolUseBlock(
-                        id=item.get("id") or str(uuid4()),
+                        id=item.get("id") or item.get("call_id") or str(uuid4()),
                         name="tool_search",
-                        input={"arguments": item.get("arguments") or {}},
+                        input=item.get("arguments")
+                        if isinstance(item.get("arguments"), dict)
+                        else {},
+                        extra=meta,
                     )
                 )
             elif item_type == "tool_search_output":
@@ -908,10 +1054,20 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
                     ToolSearchToolResultBlock,
                 )
 
+                meta = {}
+                if item.get("id"):
+                    meta["responses_id"] = item["id"]
+                if item.get("call_id") is not None:
+                    meta["responses_call_id"] = item.get("call_id")
+                if item.get("status") is not None:
+                    meta["responses_status"] = item["status"]
+                if item.get("execution") is not None:
+                    meta["responses_execution"] = item["execution"]
                 output.append(
                     ToolSearchToolResultBlock(
-                        tool_use_id=item.get("call_id", ""),
+                        tool_use_id=item.get("call_id") or item.get("id") or "",
                         content=item.get("tools") or [],
+                        extra=meta,
                     )
                 )
             elif item_type == "web_search_call":
@@ -940,9 +1096,21 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
                 # keep the raw item for verbatim protocol re-emission.
                 raw_output.append((len(output), dict(item)))
 
+        service_tier = response.get("service_tier")
+        if isinstance(service_tier, str) and service_tier:
+            provider_info["service_tier"] = service_tier
+
+        incomplete_details = response.get("incomplete_details")
+        incomplete_reason = None
+        if isinstance(incomplete_details, dict):
+            raw_reason = incomplete_details.get("reason")
+            if isinstance(raw_reason, str) and raw_reason:
+                incomplete_reason = raw_reason
+                provider_info["incomplete_reason"] = raw_reason
+
         response_status = response.get("status", "completed")
         if response_status in ("incomplete", "incomplete_max_output_tokens"):
-            finish_reason = "length"
+            finish_reason = "content_filter" if incomplete_reason == "content_filter" else "length"
         elif response_status in ("failed", "cancelled"):
             # A failure/cancellation can arrive inside an HTTP 2xx object. It
             # must surface as a failed response, not a successful empty
@@ -950,14 +1118,6 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
             # provider_info and the protocol formatter emits status=failed + error.
             finish_reason = "error"
 
-        # Preserve the upstream incomplete reason (max_output_tokens /
-        # content_filter) so the protocol formatter does not collapse every
-        # truncation to a generic "length".
-        incomplete_details = response.get("incomplete_details")
-        if isinstance(incomplete_details, dict):
-            incomplete_reason = incomplete_details.get("reason")
-            if isinstance(incomplete_reason, str) and incomplete_reason:
-                provider_info["incomplete_reason"] = incomplete_reason
         if finish_reason == "error":
             upstream_error = response.get("error")
             provider_info["upstream_error"] = (
@@ -970,7 +1130,7 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
                 provider_info[passthrough_key] = value
 
         if finish_reason is None:
-            has_tool_calls = any(isinstance(b, ToolUseBlock) for b in output)
+            has_tool_calls = any(isinstance(b, (ToolUseBlock, CustomToolUseBlock)) for b in output)
             finish_reason = "tool_calls" if has_tool_calls else "stop"
 
         # Logprobs live on output_text parts (requested via top_logprobs +

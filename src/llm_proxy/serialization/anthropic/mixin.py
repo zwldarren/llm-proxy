@@ -3,6 +3,7 @@ both ``AnthropicProtocolSerializer`` and ``AnthropicProviderSerializer``.
 """
 
 import base64
+import copy
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import orjson
@@ -56,7 +57,10 @@ from llm_proxy.serialization._shared_degradation import (
     media_payload_placeholder,
     should_degrade_block,
 )
-from llm_proxy.serialization.anthropic.citations import to_anthropic_citation
+from llm_proxy.serialization.anthropic.citations import (
+    to_anthropic_citation,
+    url_citation_visible_text,
+)
 from llm_proxy.serialization.content_parsers import (
     parse_audio_block_anthropic,
     parse_audio_block_openai,
@@ -68,6 +72,7 @@ from llm_proxy.serialization.content_parsers import (
 from llm_proxy.serialization.responses_toolkit.namespace import (
     flatten_history_tool_name,
 )
+from llm_proxy.serialization.tool_arguments import tool_arguments_object
 
 if TYPE_CHECKING:
     from llm_proxy.serialization.context import BuildContext
@@ -183,6 +188,27 @@ class AnthropicContentMixin:
             type=raw.get("type", "ephemeral"),
             ttl=raw.get("ttl"),
         )
+
+    @staticmethod
+    def _validated_tool_input(part: dict[str, Any]) -> dict[str, Any]:
+        """Anthropic requires ``tool_use.input`` to be a JSON object."""
+        value = part.get("input", {})
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            from llm_proxy.core.exceptions import ProviderError
+
+            raise ProviderError(
+                message=(
+                    f"Anthropic tool_use '{part.get('name', '')}' has a non-object input "
+                    f"({type(value).__name__}); expected a JSON object."
+                ),
+                error_type="api_error",
+                status_code=502,
+                provider_name="anthropic",
+                original_error=part if isinstance(part, dict) else None,
+            )
+        return value
 
     def parse_content_blocks(self, content: Any) -> list[ContentBlock]:
         from llm_proxy.models import (
@@ -305,7 +331,7 @@ class AnthropicContentMixin:
                             ToolUseBlock(
                                 id=part.get("id", ""),
                                 name=part.get("name", ""),
-                                input=part.get("input", {}),
+                                input=self._validated_tool_input(part),
                                 cache_control=cache_control,
                                 extra=extra,
                             )
@@ -321,7 +347,7 @@ class AnthropicContentMixin:
                             ServerToolUseBlock(
                                 id=part.get("id", ""),
                                 name=part.get("name", ""),
-                                input=part.get("input", {}),
+                                input=self._validated_tool_input(part),
                                 cache_control=cache_control,
                                 extra=server_extra,
                             )
@@ -338,6 +364,7 @@ class AnthropicContentMixin:
                                 tool_use_id=part.get("tool_use_id", ""),
                                 content=result_content,
                                 is_error=part.get("is_error", False),
+                                status=part.get("status"),
                                 toolset_name=part.get("toolset_name"),
                                 cache_control=cache_control,
                             )
@@ -558,9 +585,19 @@ class AnthropicContentMixin:
         return self._format_unsupported_block(block, context=context)
 
     def _format_text_block(self, block: TextBlock) -> dict[str, Any]:
-        text_block: dict[str, Any] = {"type": "text", "text": block.text}
+        text = block.text
+        links: list[str] = []
+        for citation in block.citations or []:
+            link = url_citation_visible_text(citation)
+            if link is not None:
+                links.append(link)
+        if links:
+            text = f"{text} {' '.join(links)}".strip()
+        text_block: dict[str, Any] = {"type": "text", "text": text}
         if block.citations:
-            text_block["citations"] = self._format_citations(block.citations, block.text)
+            citations = self._format_citations(block.citations, block.text)
+            if citations:
+                text_block["citations"] = citations
         if block.cache_control:
             text_block["cache_control"] = self._format_cache_control(block.cache_control)
         return text_block
@@ -574,7 +611,7 @@ class AnthropicContentMixin:
             "name": flatten_history_tool_name(
                 context.namespace_map if context else None, block.name
             ),
-            "input": block.input,
+            "input": tool_arguments_object(block, "anthropic"),
         }
         if block.extra.get("caller") is not None:
             tool_block["caller"] = block.extra["caller"]
@@ -591,7 +628,7 @@ class AnthropicContentMixin:
             "type": "server_tool_use",
             "id": block.id,
             "name": block.name,
-            "input": block.input,
+            "input": tool_arguments_object(block, "anthropic"),
         }
         if block.extra.get("caller") is not None:
             server_tool_block["caller"] = block.extra["caller"]
@@ -602,23 +639,16 @@ class AnthropicContentMixin:
     def _format_custom_tool_use_block(
         self, block: CustomToolUseBlock, context: BuildContext | None
     ) -> dict[str, Any]:
-        tool_input: dict[str, Any] = {}
-        try:
-            parsed = orjson.loads(block.input)
-            if isinstance(parsed, dict):
-                tool_input = parsed
-        except orjson.JSONDecodeError, TypeError:
-            # Raw freeform input (e.g. Codex ``exec`` JavaScript) wraps under the
-            # same ``input`` key the bridged schema declares, so history and the
-            # echo stay consistent.
-            tool_input = {"input": block.input}
+        # The bridged custom-tool schema declares one required string property
+        # ``input``; the raw string always wraps under it regardless of whether
+        # it happens to parse as JSON.
         custom_tool_block: dict[str, Any] = {
             "type": "tool_use",
             "id": block.id,
             "name": flatten_history_tool_name(
                 context.namespace_map if context else None, block.name
             ),
-            "input": tool_input,
+            "input": {"input": block.input},
         }
         return custom_tool_block
 
@@ -633,16 +663,16 @@ class AnthropicContentMixin:
         from an Anthropic target instead of guessing what the blob was.
         """
         signature = block.signature or block.encrypted_content
-        if not block.thinking and not signature:
+        # A thinking block without a verifiable credential cannot be replayed by
+        # Claude; emitting it with a missing/empty signature produces a shape the
+        # Messages API rejects, so omit it instead of impersonating real thought.
+        if not signature:
             return None
         thinking_block: dict[str, Any] = {
             "type": "thinking",
             "thinking": block.thinking,
+            "signature": self._bridged_signature(block.signature_origin, signature),
         }
-        # Responses clients carry the signature (or redacted payload) in the
-        # reasoning item's ``encrypted_content``; restore it for verification.
-        if signature:
-            thinking_block["signature"] = self._bridged_signature(block.signature_origin, signature)
         return thinking_block
 
     def _format_redacted_thinking_block(self, block: RedactedThinkingBlock) -> dict[str, Any]:
@@ -1016,13 +1046,15 @@ class AnthropicContentMixin:
     ) -> dict[str, Any]:
         content = block.content
         if isinstance(content, list):
-            content = self.format_content_blocks(content, context=context)
+            content = self.format_content_blocks(content, context=context) if content else ""
         tr_block: dict[str, Any] = {
             "type": "tool_result",
             "tool_use_id": block.tool_use_id,
             "content": content,
         }
-        if block.is_error:
+        if block.status is not None:
+            tr_block["status"] = block.status
+        elif block.is_error:
             tr_block["is_error"] = True
         if block.toolset_name:
             tr_block["toolset_name"] = block.toolset_name
@@ -1033,7 +1065,7 @@ class AnthropicContentMixin:
     def _format_raw_block(self, block: RawBlock) -> dict[str, Any]:
         """Pass an Anthropic RawBlock through; anything foreign becomes text."""
         if block.provider_type.startswith("anthropic:"):
-            return block.data
+            return copy.deepcopy(block.data)
         # Degrade foreign RawBlock to text placeholder
         return {"type": "text", "text": f"[Raw block: {block.provider_type}]"}
 
@@ -1051,18 +1083,17 @@ class AnthropicContentMixin:
         return None
 
     def _finalize_content_blocks(self, result: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Strip empty text blocks and guarantee a non-empty result."""
-        # Only when other blocks exist: OpenAI-style null content would otherwise
-        # become an empty text block.
-        if len(result) > 1:
-            result = [
-                r
-                for r in result
-                if not (isinstance(r, dict) and r.get("type") == "text" and r.get("text") == "")
-            ]
-        if not result:
-            result = [{"type": "text", "text": ""}]
-        return result
+        """Drop invalid empty text blocks without fabricating a placeholder.
+
+        Messages text blocks require length >= 1; pre-warm responses and empty
+        server-tool result arrays legitimately carry zero blocks and must stay
+        empty rather than gaining an invalid empty text block.
+        """
+        return [
+            r
+            for r in result
+            if not (isinstance(r, dict) and r.get("type") == "text" and r.get("text") == "")
+        ]
 
     def _format_citations(self, citations: list, text: str = "") -> list[dict[str, Any]]:
         formatted = []
@@ -1106,8 +1137,10 @@ class AnthropicContentMixin:
         self, block_type: str, block, context: BuildContext | None = None
     ) -> dict[str, Any]:
         if isinstance(block.content, list):
-            if block.content and isinstance(block.content[0], dict):
-                content = block.content
+            if not block.content:
+                content = []
+            elif isinstance(block.content[0], dict):
+                content = copy.deepcopy(block.content)
             else:
                 content = self.format_content_blocks(block.content, context=context)
         elif isinstance(block.content, dict):

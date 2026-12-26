@@ -7,7 +7,11 @@ from typing import Any
 from fastapi import Request
 
 from llm_proxy.core.errors.classification import is_key_level_status
-from llm_proxy.core.exceptions import AuthenticationFailedError, ModelNotFoundError
+from llm_proxy.core.exceptions import (
+    AuthenticationFailedError,
+    ModelNotFoundError,
+    ProviderError,
+)
 from llm_proxy.core.reasoning_admission import WireDialect, sanitize_wire_body
 from llm_proxy.models.content_blocks import TextBlock
 from llm_proxy.observability.logger import get_logger
@@ -162,6 +166,17 @@ async def handle_count_tokens(
         # must reach the client: masking them with an estimate would bypass key
         # policy. Upstream transport failures fall through to the estimate.
         raise
+    except ProviderError as exc:
+        status = exc.status_code
+        if status is not None and 400 <= status < 500 and status != 408:
+            # A deterministic upstream request error (400/429/...) is actionable
+            # by the client; only transport/timeout failures degrade to an estimate.
+            raise
+        stack_trace = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+        logger.warning(
+            "count_tokens upstream forwarding failed; using local estimate",
+            extra={"exception": stack_trace},
+        )
     except Exception as exc:  # noqa: BLE001 - unexpected failure degrades to estimate
         stack_trace = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
         logger.warning(
@@ -221,6 +236,9 @@ async def _forward_count_tokens(
             if count_tokens_fn is None:
                 return None
             body = request.model_dump(exclude_none=True)
+            # Body-level compatibility aliases (``betas``, ``workspace_id``, ...)
+            # become the same headers the main Messages route would send.
+            _merge_body_betas(body)
             # Strip fields the count endpoint does not define (max_tokens, stream,
             # container, ...) so a strict upstream cannot reject the body.
             body = {k: v for k, v in body.items() if k in _COUNT_TOKENS_FORWARD_FIELDS}

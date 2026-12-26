@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from llm_proxy.models import (
         InternalDecisionRequest,
         InternalEmbeddingRequest,
+        InternalEmbeddingResponse,
         InternalRequest,
         InternalRerankRequest,
         InternalSpeechRequest,
@@ -153,6 +154,14 @@ class EmbeddingSelf(CapabilityHost, Protocol):
     def _embeddings_url(self, request: InternalEmbeddingRequest) -> str: ...
 
     def _embeddings_headers(self) -> dict[str, str]: ...
+
+    def _post_process_embedding_response(
+        self, response: dict[str, Any], result: InternalEmbeddingResponse
+    ) -> InternalEmbeddingResponse: ...
+
+    def _normalize_embedding_encoding(
+        self, response: InternalEmbeddingResponse, encoding_format: str | None
+    ) -> InternalEmbeddingResponse: ...
 
 
 class RerankSelf(CapabilityHost, Protocol):
@@ -288,6 +297,8 @@ class ImageSelf(CapabilityHost, Protocol):
     def _image_edit_url(self, model: str | None = None) -> str: ...
 
     def _build_image_request_body(self, request: Any) -> dict[str, Any]: ...
+
+    def _stash_stream_response_headers(self, response: Any) -> None: ...
 
     def _stream_image_request(
         self,

@@ -376,3 +376,148 @@ def test_unwrap_custom_tool_arguments_shapes():
     # Non-JSON and empty input fall through unchanged.
     assert unwrap_custom_tool_arguments("not json") == "not json"
     assert unwrap_custom_tool_arguments("") == ""
+
+
+def _anthropic_provider_body(protocol: str, raw: dict[str, Any]) -> dict[str, Any]:
+    from llm_proxy.protocols.registry import get_protocol_serializer
+
+    internal = get_protocol_serializer(protocol).parse_request(raw)
+    return AnthropicProviderSerializer().build_provider_request(internal)
+
+
+def test_openai_parallel_tool_results_merge_into_one_anthropic_user_turn(serializer):
+    body = _anthropic_provider_body(
+        "openai",
+        {
+            "model": "claude-sonnet-4-5",
+            "messages": [
+                {"role": "user", "content": "check two cities"},
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "c1",
+                            "type": "function",
+                            "function": {"name": "w", "arguments": '{"c":"NYC"}'},
+                        },
+                        {
+                            "id": "c2",
+                            "type": "function",
+                            "function": {"name": "w", "arguments": '{"c":"LA"}'},
+                        },
+                    ],
+                },
+                {"role": "tool", "tool_call_id": "c1", "content": "72F"},
+                {"role": "tool", "tool_call_id": "c2", "content": "80F"},
+            ],
+        },
+    )
+
+    messages = body["messages"]
+    assert len(messages) == 3
+    assert [block["id"] for block in messages[1]["content"] if block["type"] == "tool_use"] == [
+        "c1",
+        "c2",
+    ]
+    assert messages[2]["role"] == "user"
+    tool_results = [b for b in messages[2]["content"] if b["type"] == "tool_result"]
+    assert [b["tool_use_id"] for b in tool_results] == ["c1", "c2"]
+
+
+def test_openresponses_parallel_function_outputs_merge_into_one_anthropic_user_turn(
+    serializer,
+):
+    body = _anthropic_provider_body(
+        "openresponses",
+        {
+            "model": "claude-sonnet-4-5",
+            "input": [
+                {"role": "user", "content": "check two cities"},
+                {
+                    "type": "function_call",
+                    "call_id": "c1",
+                    "name": "w",
+                    "arguments": '{"c":"NYC"}',
+                },
+                {
+                    "type": "function_call",
+                    "call_id": "c2",
+                    "name": "w",
+                    "arguments": '{"c":"LA"}',
+                },
+                {"type": "function_call_output", "call_id": "c1", "output": "72F"},
+                {"type": "function_call_output", "call_id": "c2", "output": "80F"},
+            ],
+        },
+    )
+    messages = body["messages"]
+    assert len(messages) == 3
+    assert messages[2]["role"] == "user"
+    assert [b["tool_use_id"] for b in messages[2]["content"]] == ["c1", "c2"]
+
+
+def _anthropic_mixed_tool_raw() -> dict[str, Any]:
+    return {
+        "model": "claude-sonnet-4-5",
+        "max_tokens": 128,
+        "messages": [
+            {"role": "user", "content": "check weather"},
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "call_1",
+                        "name": "w",
+                        "input": {"city": "SF"},
+                    }
+                ],
+            },
+            {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": "call_1", "content": "72F sunny"},
+                    {"type": "text", "text": "Now summarize that"},
+                ],
+            },
+        ],
+    }
+
+
+def test_anthropic_mixed_tool_result_and_text_reaches_chat_with_tool_first():
+    from llm_proxy.protocols.registry import get_protocol_serializer
+    from llm_proxy.serialization.openai import format_conversation
+
+    internal = get_protocol_serializer("anthropic").parse_request(_anthropic_mixed_tool_raw())
+    messages = format_conversation(internal.conversation)
+    assert [m["role"] for m in messages] == ["user", "assistant", "tool", "user"]
+    assert messages[2]["tool_call_id"] == "call_1"
+
+
+def test_anthropic_mixed_tool_result_and_text_reaches_responses_with_output_first():
+    from llm_proxy.protocols.registry import get_protocol_serializer
+    from llm_proxy.serialization import get_provider_serializer
+    from llm_proxy.serialization.context import BuildContext
+
+    internal = get_protocol_serializer("anthropic").parse_request(_anthropic_mixed_tool_raw())
+    provider = get_provider_serializer("openai")
+    ctx = BuildContext.from_request(
+        internal,
+        provider_name="openai",
+        target_endpoint="responses",
+        unknown_fields_policy="ignore",
+        unsupported_block_policy="drop",
+        supported_content_blocks=provider.supported_content_blocks,
+    )
+    body = provider.build_provider_request(internal, ctx)
+    items = body["input"]
+    output_idx = next(
+        i for i, item in enumerate(items) if item.get("type") == "function_call_output"
+    )
+    user_text_idx = next(
+        i
+        for i, item in enumerate(items)
+        if item.get("role") == "user" and "Now summarize that" in str(item)
+    )
+    assert output_idx < user_text_idx

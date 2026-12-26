@@ -27,7 +27,8 @@ def sum_usage_dicts(target: dict[str, Any], source: dict[str, Any]) -> None:
 
     The original turn and the web-search continuation are independent upstream
     calls, each billed separately, so totals add; ``max()`` would undercount
-    output, cache and re-sent input tokens.
+    output, cache and re-sent input tokens. Sparse ``None`` values contribute
+    nothing, and nested details/server-tool-use blocks add recursively.
     """
     for key in (
         "input_tokens",
@@ -40,7 +41,32 @@ def sum_usage_dicts(target: dict[str, Any], source: dict[str, Any]) -> None:
         "total_tokens",
     ):
         if key in target or key in source:
-            target[key] = target.get(key, 0) + source.get(key, 0)
+            target[key] = (target.get(key) or 0) + (source.get(key) or 0)
+    for key in ("prompt_tokens_details", "completion_tokens_details", "server_tool_use"):
+        source_block = source.get(key)
+        if isinstance(source_block, dict):
+            target_block = target.get(key)
+            if not isinstance(target_block, dict):
+                target_block = {}
+                target[key] = target_block
+            _sum_mapping(target_block, source_block)
+
+
+def _sum_mapping(target: dict[str, Any], source: dict[str, Any]) -> None:
+    """Recursively add numeric values of *source* into *target*."""
+    for key, value in source.items():
+        if isinstance(value, dict):
+            existing = target.get(key)
+            if not isinstance(existing, dict):
+                existing = {}
+                target[key] = existing
+            _sum_mapping(existing, value)
+        elif isinstance(value, bool):
+            target.setdefault(key, value)
+        elif isinstance(value, int | float):
+            target[key] = (target.get(key) or 0) + value
+        elif key not in target or target.get(key) is None:
+            target[key] = value
 
 
 class PendingTerminalState:
@@ -184,7 +210,16 @@ class StreamingTransformer(ABC):
         from llm_proxy.streaming.sse_builder import create_sse_error
 
         error_type = exc.error_type if isinstance(exc, ProviderError) else "api_error"
-        error_dict = {"error": {"message": str(exc), "type": error_type}}
+        param = exc.param if isinstance(exc, ProviderError) else None
+        code = exc.code if isinstance(exc, ProviderError) else None
+        error_dict = {
+            "error": {
+                "message": str(exc),
+                "type": error_type,
+                "param": param,
+                "code": code,
+            }
+        }
         return [create_sse_error(error_dict, include_done=True)]
 
     async def finalize_persistence(

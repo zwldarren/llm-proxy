@@ -51,6 +51,7 @@ from llm_proxy.models.image import (
     InternalImageResponse,
 )
 from llm_proxy.models.internal import (
+    ChoiceData,
     ConversionTier,
     InternalRequest,
     InternalResponse,
@@ -87,6 +88,7 @@ from llm_proxy.models.tools.core import (
     ToolChoiceNamed,
     ToolChoiceSpec,
     ToolDefinition,
+    filter_tools_for_allowed_choice,
 )
 from llm_proxy.models.types import (
     Annotation,
@@ -119,6 +121,7 @@ __all__ = [
     "AudioSource",
     "CacheCreation",
     "ChoiceLogprobs",
+    "ChoiceData",
     "ChoiceMetadata",
     "CitationsConfig",
     "CommonParams",
@@ -133,6 +136,7 @@ __all__ = [
     "DocumentSource",
     "EmbeddingData",
     "FileBlock",
+    "filter_tools_for_allowed_choice",
     "FinishReason",
     "FunctionTool",
     "GeminiSpecificParams",

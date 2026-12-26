@@ -31,7 +31,7 @@ from llm_proxy.serialization._shared_degradation import (
 from llm_proxy.serialization.responses_toolkit import generate_item_id
 from llm_proxy.serialization.usage import UsageAccumulator, merge_latest
 from llm_proxy.streaming.accumulation import CanonicalDelta, SegmentAccumulator
-from llm_proxy.streaming.sse_parse import iter_sse_data_events
+from llm_proxy.streaming.sse_parse import iter_sse_data_events, parse_sse_data_line
 from llm_proxy.streaming.transformer import (
     PendingTerminalState,
     StreamingTransformer,
@@ -105,6 +105,20 @@ def _reported_count(value: Any) -> int | None:
     return value
 
 
+def _max_count(current: int, incoming: Any) -> int:
+    """Monotonic merge for a cumulative streaming counter (missing leaves it unchanged)."""
+    count = _reported_count(incoming)
+    if count is None:
+        return current
+    return max(current, count)
+
+
+def _merge_extra_details_max(target: dict[str, int], incoming: dict[str, int]) -> None:
+    """Monotonically merge non-canonical detail counters from a streaming snapshot."""
+    for key, value in incoming.items():
+        target[key] = max(target.get(key, 0), value)
+
+
 def _extra_details(block: Any, canonical: frozenset[str]) -> dict[str, int]:
     """The detail keys ``block`` reports that have no canonical scalar.
 
@@ -131,7 +145,10 @@ class OpenResponsesStreamingState:
     accumulated_tool_args: dict[int, str] = field(default_factory=dict)
     has_tool_calls: bool = False
     tool_call_ids: dict[int, str] = field(default_factory=dict)
+    tool_search_call_ids: dict[int, str | None] = field(default_factory=dict)
     tool_call_names: dict[int, str] = field(default_factory=dict)
+    tool_call_executions: dict[int, str] = field(default_factory=dict)
+    tool_call_statuses: dict[int, str] = field(default_factory=dict)
     tool_call_thought_signatures: dict[int, str] = field(default_factory=dict)
     # Issuer per tool-call thought signature, tagged onto the emitted value so a
     # later request can gate it (``core.reasoning_credentials``).
@@ -164,6 +181,19 @@ class OpenResponsesStreamingState:
     )
     # Whether stream_options.include_obfuscation was requested
     include_obfuscation: bool | None = None
+    # Terminal error payload captured from an upstream error/failed event.
+    pending_terminal_error: dict[str, Any] | None = None
+    # Original upstream incomplete reason (e.g. content_filter/max_output_tokens).
+    pending_incomplete_reason: str | None = None
+    # Complete items carried over from earlier hops of a web-search continuation.
+    adopted_output_items: dict[int, dict[str, Any]] = field(default_factory=dict)
+    # Number of annotation.added events already emitted per (item, content) part.
+    emitted_annotation_count: dict[tuple[int, int], int] = field(default_factory=dict)
+    # Native passthrough tracking: terminal event seen and response id.
+    native_terminal_seen: bool = False
+    native_response_id: str | None = None
+    # Current assistant message phase from the upstream (commentary/final_answer).
+    current_message_phase: str | None = None
     # Sequence number for OpenResponses events (starts from -1, first event → 0)
     sequence_number: int = -1
     # Track items that have been closed (emitted output_item.done)
@@ -212,6 +242,8 @@ class OpenResponsesStreamingState:
     namespace_map: dict[str, list[str]] | None = None
     # Effective ``store`` (OpenAI default true): echoed in snapshots, gates persistence.
     store: bool = False
+    # Tenant (API key name) partitioning the shared reasoning cache.
+    tenant_id: str | None = None
     # Request-field echo for snapshots (spec: ResponseResource carries the effective
     # request configuration), populated from the FormatContext so streaming and
     # non-streaming bodies agree.
@@ -279,6 +311,7 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
         if ctx is not None:
             # ``store`` defaults to true (normalized in set_format_context).
             self.state.store = ctx.store if ctx.store is not None else True
+            self.state.tenant_id = ctx.tenant_id
             # Echo the effective request configuration the non-streaming formatter emits.
             for echo_field in (
                 "previous_response_id",
@@ -354,6 +387,46 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
             if isinstance(payload, dict):
                 self._accumulate_native_event(event_type, payload)
 
+    def observe_native_frame(self, frame: str | dict[str, Any]) -> None:
+        """Track id, sequence numbers and terminal status on native passthrough frames.
+
+        Runs on every native frame regardless of request-log capture so mid-stream
+        failure frames continue the wire's numbering and ids instead of restarting."""
+        if not isinstance(frame, str) or not frame.strip():
+            return
+        for event_type, payload in iter_sse_data_events(frame):
+            if not isinstance(payload, dict):
+                continue
+            event = payload.get("type") or event_type
+            seq = payload.get("sequence_number")
+            if isinstance(seq, int) and not isinstance(seq, bool):
+                self.state.sequence_number = max(self.state.sequence_number, seq)
+            response = payload.get("response")
+            if isinstance(response, dict):
+                rid = response.get("id")
+                if isinstance(rid, str) and rid:
+                    self.state.native_response_id = rid
+                    self.response_id = rid
+                    self._factory.response_id = rid
+            if event == "response.created":
+                self.state.response_created = True
+            elif event in ("response.completed", "response.failed", "response.incomplete"):
+                self.state.native_terminal_seen = True
+                self.state.is_done = True
+                if isinstance(response, dict) and response:
+                    self.state.final_response_payload = response
+
+    def native_missing_terminal_frames(self) -> str:
+        """Failure frames for a native stream that ended without a terminal event."""
+        if self.state.native_terminal_seen:
+            return ""
+        self.state.native_terminal_seen = True
+        return self._factory._create_response_failed_event(
+            error_code="stream_error",
+            error_message="Upstream stream ended without a terminal response event.",
+            error_type="server_error",
+        )
+
     def native_log_body(self) -> dict[str, Any] | None:
         """Return the native stream's body for the request log.
 
@@ -415,21 +488,54 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
         return instance
 
     def adopt_continuation_state(self, previous: Any) -> None:
-        """Take over the previous hop's reasoning decision and open search items.
-
-        The continuation is a second upstream call for the same client-visible response, so the
-        encrypted-reasoning decision must survive the hop and the web_search_call items the
-        first hop opened but never closed must be carried over."""
+        """Carry the previous hop's numbering, snapshots and reasoning decision over."""
         previous_state = getattr(previous, "state", None)
         if previous_state is None:
             return
         self.state.include_reasoning_encrypted = getattr(
             previous_state, "include_reasoning_encrypted", False
         )
-        for idx, item in previous_state.pending_items.items():
-            if item.get("type") == "web_search_call":
-                self.state.pending_items[idx] = dict(item)
-                self.state.closed_items.add(idx)
+        self.state.sequence_number = max(
+            self.state.sequence_number, getattr(previous_state, "sequence_number", -1)
+        )
+        self.state.created_at = getattr(previous_state, "created_at", self.state.created_at)
+        self.state.tenant_id = getattr(previous_state, "tenant_id", None) or self.state.tenant_id
+        prior_adopted = getattr(previous_state, "adopted_output_items", {}) or {}
+        for idx, item in prior_adopted.items():
+            self.state.adopted_output_items[idx] = dict(item)
+        previous_factory = getattr(previous, "_factory", None)
+        if previous_factory is not None:
+            previous_items = previous_factory._build_final_output()
+            closed = set(getattr(previous_state, "closed_items", set()))
+            combined = sorted({*previous_state.pending_items.keys(), *prior_adopted.keys()})
+            for idx, item in zip(combined, previous_items, strict=False):
+                if idx in prior_adopted:
+                    continue
+                pending = previous_state.pending_items.get(idx, {})
+                if idx in closed or pending.get("type") == "web_search_call":
+                    self.state.adopted_output_items[idx] = dict(item)
+                    if pending.get("type") == "web_search_call":
+                        self.state.closed_items.add(idx)
+
+    def merge_terminal_state(self, other: Any) -> None:
+        """Sum another hop's usage into this hop's client snapshot (ADR-0007).
+
+        The snapshot rendered by :meth:`finalize` reads the counters on ``state``, not
+        ``_pending_usage``, so multi-hop web-search usage must be added there too."""
+        super().merge_terminal_state(other)
+        other_state = getattr(other, "state", None)
+        if other_state is None:
+            return
+        self.state.input_tokens += other_state.input_tokens
+        self.state.output_tokens += other_state.output_tokens
+        self.state.cached_tokens += other_state.cached_tokens
+        self.state.cache_write_tokens += other_state.cache_write_tokens
+        self.state.cache_write_long_tokens += other_state.cache_write_long_tokens
+        self.state.reasoning_tokens += other_state.reasoning_tokens
+        for key, value in other_state.input_details.items():
+            self.state.input_details[key] = self.state.input_details.get(key, 0) + value
+        for key, value in other_state.output_details.items():
+            self.state.output_details[key] = self.state.output_details.get(key, 0) + value
 
     def _highest_claimed_index(self) -> int:
         """Highest output index a pending or closed item already occupies, or ``-1``.
@@ -438,7 +544,14 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
         items under their original indices, so a cursor built from
         ``current_item_index`` alone lands on an item the client already saw.
         """
-        return max([*self.state.pending_items.keys(), *self.state.closed_items], default=-1)
+        return max(
+            [
+                *self.state.pending_items.keys(),
+                *self.state.closed_items,
+                *self.state.adopted_output_items.keys(),
+            ],
+            default=-1,
+        )
 
     def block_cursor(self) -> int:
         """First collision-free output-item index for streamed web search results."""
@@ -472,10 +585,10 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
         if isinstance(chunk, dict):
             return self._transform_chunk(chunk)
 
-        if not isinstance(chunk, str) or not chunk.strip() or "[DONE]" in chunk:
+        if not isinstance(chunk, str) or not chunk.strip():
             return None
 
-        data_str = chunk.removeprefix("data: ").strip()
+        data_str = parse_sse_data_line(chunk)
         if not data_str or data_str == "[DONE]":
             return None
 
@@ -501,11 +614,38 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
         self._pending_terminal_finish = None
         if finish_reason is not None:
             reason = incomplete_reason_from_finish(finish_reason)
-            if reason is not None:
+            if finish_reason == "schema_enforcement_failed":
+                events += self._factory._create_response_failed_event(
+                    error_code="schema_enforcement_failed",
+                    error_message="Provider response failed schema enforcement.",
+                    input_tokens=self.state.input_tokens,
+                    output_tokens=self.state.output_tokens,
+                )
+            elif finish_reason == "error":
+                upstream = self.state.pending_terminal_error or {}
+                code = str(upstream.get("code") or "provider_error")
+                message = str(upstream.get("message") or "Provider returned a failed response.")
+                error_type = upstream.get("type")
+                error_type = error_type if isinstance(error_type, str) and error_type else None
+                param = upstream.get("param")
+                events += self._factory._create_response_failed_event(
+                    error_code=code,
+                    error_message=message,
+                    input_tokens=self.state.input_tokens,
+                    output_tokens=self.state.output_tokens,
+                    error_type=error_type,
+                    error_param=param if isinstance(param, str) else None,
+                )
+            elif reason is not None:
+                reason_value = (
+                    self.state.pending_incomplete_reason
+                    if self.state.pending_incomplete_reason
+                    else reason
+                )
                 events += self._factory._create_response_incomplete_event(
                     input_tokens=self.state.input_tokens,
                     output_tokens=self.state.output_tokens,
-                    reason=reason,
+                    reason=reason_value,
                 )
             else:
                 events += self._factory._create_response_completed_event(
@@ -513,6 +653,12 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
                     input_tokens=self.state.input_tokens,
                     output_tokens=self.state.output_tokens,
                 )
+        elif not self.state.is_done and self.state.response_created:
+            events += self._factory._create_response_failed_event(
+                error_code="stream_error",
+                error_message="Stream ended without a terminal response event.",
+                error_type="server_error",
+            )
         return events + "data: [DONE]\n\n"
 
     def error_frames(self, exc: Exception) -> list[str]:
@@ -548,10 +694,14 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
         payload = self.state.final_response_payload
         if not isinstance(payload, dict):
             return
-        store_flag = payload.get("store")
-        if store_flag is None:
-            # Upstream snapshots echo their own store value; fall back to the request's.
-            store_flag = self.state.store
+        from llm_proxy.protocols.openresponses.handler import client_requested_store
+
+        if getattr(unified_request, "protocol_name", None) == "openresponses":
+            store_flag = client_requested_store(unified_request, payload)
+        else:
+            store_flag = payload.get("store")
+            if store_flag is None:
+                store_flag = self.state.store
         if not store_flag:
             return
         response_id = payload.get("id")
@@ -565,17 +715,21 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
             try:
                 # Continuations restore instructions from the response field, so the matching
                 # system message stays out of the serialized input.
+                from llm_proxy.protocols.openresponses.handler import ensure_input_item_ids
+
                 items = conversation_to_input_items(
                     conversation, exclude_system_text=payload.get("instructions")
                 )
                 if items:
-                    body["input"] = items
+                    body["input"] = ensure_input_item_ids(items)
             except Exception:
                 logger.debug("Failed to materialize streamed input items", exc_info=True)
         if "input" not in body:
             raw_data = unified_request._raw_protocol_data
             if isinstance(raw_data, dict) and raw_data.get("input") is not None:
-                body["input"] = raw_data["input"]
+                from llm_proxy.protocols.openresponses.handler import ensure_input_item_ids
+
+                body["input"] = ensure_input_item_ids(raw_data["input"])
 
         await response_store.store(api_key_name, response_id, body)
 
@@ -601,14 +755,22 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
         # response.created / in_progress.
         if chunk_type == "response.created":
             self.state.response_created = True
+            rid = (
+                data.get("response", {}).get("id")
+                if isinstance(data.get("response"), dict)
+                else None
+            )
+            if isinstance(rid, str) and rid:
+                self.state.native_response_id = rid
         elif chunk_type == "response.completed":
             response_data = data.get("response", {})
             usage = response_data.get("usage")
             if usage:
                 self._update_responses_api_usage(usage)
             self.state.is_done = True
+            self.state.native_terminal_seen = True
             self._segments.finish()
-            # Keep the upstream completed snapshot for store=true persistence.
+            self.capture_stop_reason("stop")
             if isinstance(response_data, dict) and response_data:
                 self.state.final_response_payload = response_data
         elif chunk_type == "response.incomplete":
@@ -618,7 +780,25 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
                 if usage:
                     self._update_responses_api_usage(usage)
                 self.state.final_response_payload = response_data
+            details = (
+                response_data.get("incomplete_details") if isinstance(response_data, dict) else None
+            )
+            reason = details.get("reason") if isinstance(details, dict) else None
+            if isinstance(reason, str) and reason:
+                self.state.pending_incomplete_reason = reason
+            self.capture_stop_reason("content_filter" if reason == "content_filter" else "length")
             self.state.is_done = True
+            self.state.native_terminal_seen = True
+            self._segments.finish()
+        elif chunk_type == "response.failed":
+            response_data = data.get("response", {})
+            if isinstance(response_data, dict):
+                err = response_data.get("error")
+                if isinstance(err, dict):
+                    self.state.pending_terminal_error = dict(err)
+            self.capture_stop_reason("error")
+            self.state.is_done = True
+            self.state.native_terminal_seen = True
             self._segments.finish()
         elif chunk_type in (
             "response.output_text.delta",
@@ -682,31 +862,48 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
         return f"event: {emitted_type}\ndata: {serialized}\n\n"
 
     def _update_responses_api_usage(self, usage: dict[str, Any]) -> None:
-        self.state.input_tokens = usage.get("input_tokens", self.state.input_tokens)
-        self.state.output_tokens = usage.get("output_tokens", self.state.output_tokens)
+        self.state.input_tokens = _max_count(self.state.input_tokens, usage.get("input_tokens"))
+        self.state.output_tokens = _max_count(self.state.output_tokens, usage.get("output_tokens"))
 
         input_details = usage.get("input_tokens_details") or {}
-        self.state.cached_tokens = input_details.get("cached_tokens", self.state.cached_tokens) or 0
-        self.state.cache_write_tokens = (
-            input_details.get("cache_write_tokens", self.state.cache_write_tokens) or 0
-        )
-        write_details = input_details.get("cache_write_tokens_details")
-        write_long = (
-            write_details.get("ttl_12h_tokens") if isinstance(write_details, dict) else None
-        )
-        self.state.cache_write_long_tokens = min(write_long or 0, self.state.cache_write_tokens)
-        self.state.input_details.update(_extra_details(input_details, _CANONICAL_INPUT_DETAILS))
+        if isinstance(input_details, dict):
+            self.state.cached_tokens = _max_count(
+                self.state.cached_tokens, input_details.get("cached_tokens")
+            )
+            self.state.cache_write_tokens = _max_count(
+                self.state.cache_write_tokens, input_details.get("cache_write_tokens")
+            )
+            write_details = input_details.get("cache_write_tokens_details")
+            write_long = (
+                write_details.get("ttl_12h_tokens") if isinstance(write_details, dict) else None
+            )
+            if write_long is not None:
+                self.state.cache_write_long_tokens = min(
+                    _max_count(self.state.cache_write_long_tokens, write_long),
+                    self.state.cache_write_tokens,
+                )
+            _merge_extra_details_max(
+                self.state.input_details,
+                _extra_details(input_details, _CANONICAL_INPUT_DETAILS),
+            )
 
         output_details = usage.get("output_tokens_details") or {}
-        self.state.reasoning_tokens = (
-            output_details.get("reasoning_tokens", self.state.reasoning_tokens) or 0
-        )
-        self.state.output_details.update(_extra_details(output_details, _CANONICAL_OUTPUT_DETAILS))
+        if isinstance(output_details, dict):
+            self.state.reasoning_tokens = _max_count(
+                self.state.reasoning_tokens, output_details.get("reasoning_tokens")
+            )
+            _merge_extra_details_max(
+                self.state.output_details,
+                _extra_details(output_details, _CANONICAL_OUTPUT_DETAILS),
+            )
 
     def _transform_chat_completions_chunk(self, data: dict[str, Any]) -> str:
         events = ""
 
-        self._maybe_capture_encrypted_content(data)
+        captured_blob = self._maybe_capture_encrypted_content(data)
+        chunk_error = data.get("error")
+        if isinstance(chunk_error, dict):
+            self.state.pending_terminal_error = dict(chunk_error)
 
         choices = data.get("choices", [])
         usage = data.get("usage")
@@ -726,11 +923,22 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
                 return ""
             delta = choice.get("delta", {})
             finish_reason = choice.get("finish_reason")
+            if isinstance(delta, dict) and delta.get("phase") in ("commentary", "final_answer"):
+                pending = self.state.pending_items.get(self.state.current_item_index)
+                if pending is not None:
+                    pending["phase"] = delta["phase"]
 
             if delta:
                 events += self._process_delta(delta)
+        elif chunk_error is not None:
+            finish_reason = "error"
+        elif captured_blob:
+            events += self._ensure_reasoning_item()
 
         if finish_reason and not self.state.is_done:
+            incomplete_reason = data.get("incomplete_reason")
+            if isinstance(incomplete_reason, str) and incomplete_reason:
+                self.state.pending_incomplete_reason = incomplete_reason
             # Close the lanes: the web-search interceptor reads the canonical blocks right after
             # this chunk, and an open tool lane would hide the call. finish() is idempotent and
             # non-latching (ADR-0031).
@@ -739,7 +947,7 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
 
         return events
 
-    def _maybe_capture_encrypted_content(self, data: dict[str, Any]) -> None:
+    def _maybe_capture_encrypted_content(self, data: dict[str, Any]) -> bool:
         """Capture encrypted reasoning content from the chunk when requested.
 
         Genuine OpenAI encrypted reasoning needs ``reasoning.encrypted_content`` in ``include``.
@@ -758,22 +966,44 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
                     origin = delta.get("signature_origin")
                     redacted = bool(delta.get("reasoning_is_redacted"))
         if not blob or not isinstance(blob, str):
-            return
+            return False
         if not (self.state.include_reasoning_encrypted or redacted):
-            return
+            return False
         if blob in self.state.seen_reasoning_encrypted:
-            return
+            return False
         self.state.seen_reasoning_encrypted.add(blob)
         self.state.pending_reasoning_encrypted.append(
             (blob, origin if isinstance(origin, str) and origin else None)
+        )
+        return True
+
+    def _ensure_reasoning_item(self) -> str:
+        """Open a reasoning item for credential-only deltas (no visible text yet)."""
+        idx = self.state.current_item_index
+        existing = self.state.pending_items.get(idx)
+        if existing is not None:
+            if existing.get("type") == "reasoning":
+                return ""
+            if idx in self.state.closed_items:
+                self.state.current_item_index += 1
+                idx = self.state.current_item_index
+            else:
+                return ""
+        item_id = generate_item_id()
+        self.state.pending_items[idx] = {"id": item_id, "type": "reasoning"}
+        self.state.current_content_type = "reasoning_text"
+        return self._factory._create_output_item_added_event(
+            item_id=item_id, item_type="reasoning", item_index=idx
         )
 
     def _update_usage(self, usage: Any) -> None:
         if not isinstance(usage, dict):
             return
 
-        self.state.input_tokens = usage.get("prompt_tokens", self.state.input_tokens)
-        self.state.output_tokens = usage.get("completion_tokens", self.state.output_tokens)
+        self.state.input_tokens = _max_count(self.state.input_tokens, usage.get("prompt_tokens"))
+        self.state.output_tokens = _max_count(
+            self.state.output_tokens, usage.get("completion_tokens")
+        )
 
         ptd = usage.get("prompt_tokens_details")
         ptd = ptd if isinstance(ptd, dict) else {}
@@ -785,30 +1015,39 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
         if cached is None:
             cached = usage.get("cache_read_input_tokens")
         if cached is not None:
-            self.state.cached_tokens = cached or 0
+            self.state.cached_tokens = _max_count(self.state.cached_tokens, cached)
         cache_write = ptd.get("cache_write_tokens")
         if cache_write is None:
             cache_write = usage.get("cache_creation_input_tokens")
         if cache_write is not None:
-            self.state.cache_write_tokens = cache_write or 0
+            self.state.cache_write_tokens = _max_count(self.state.cache_write_tokens, cache_write)
         write_details = ptd.get("cache_write_tokens_details")
         write_long = None
         if isinstance(write_details, dict):
             write_long = write_details.get("ttl_12h_tokens")
         if write_long is not None:
-            self.state.cache_write_long_tokens = min(write_long or 0, self.state.cache_write_tokens)
+            self.state.cache_write_long_tokens = min(
+                _max_count(self.state.cache_write_long_tokens, write_long),
+                self.state.cache_write_tokens,
+            )
         # Detail facts with no canonical scalar must reach the snapshot as they do the
         # non-streaming body.
-        self.state.input_details.update(_extra_details(ptd, _CANONICAL_INPUT_DETAILS))
+        _merge_extra_details_max(
+            self.state.input_details,
+            _extra_details(ptd, _CANONICAL_INPUT_DETAILS),
+        )
 
         ctd = usage.get("completion_tokens_details")
         ctd = ctd if isinstance(ctd, dict) else {}
-        self.state.output_details.update(_extra_details(ctd, _CANONICAL_OUTPUT_DETAILS))
+        _merge_extra_details_max(
+            self.state.output_details,
+            _extra_details(ctd, _CANONICAL_OUTPUT_DETAILS),
+        )
         reasoning = ctd.get("reasoning_tokens")
         if reasoning is None:
             reasoning = usage.get("reasoning_tokens")
         if reasoning is not None:
-            self.state.reasoning_tokens = reasoning or 0
+            self.state.reasoning_tokens = _max_count(self.state.reasoning_tokens, reasoning)
 
     def _process_delta(self, delta: dict[str, Any]) -> str:
         events = ""
@@ -816,9 +1055,14 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
         # The engine returns events that are ignored here: the emitter renders the wire from
         # the delta and its own per-item bookkeeping.
         self._segments.feed(delta)
+        phase = delta.get("phase")
+        if phase in ("commentary", "final_answer"):
+            self.state.current_message_phase = phase
 
         signature = delta.get("reasoning_signature")
         if signature:
+            if self.state.current_item_index not in self.state.pending_items:
+                events += self._ensure_reasoning_item()
             # Provider-emitted thinking signature (Anthropic upstream).
             self.state.reasoning_signatures.setdefault(self.state.current_item_index, signature)
             origin = delta.get("signature_origin")
@@ -829,7 +1073,9 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
 
         reasoning_content = delta.get("reasoning_content")
         if reasoning_content:
-            events += self._emitter._emit_reasoning_content(reasoning_content)
+            events += self._emitter._emit_reasoning_content(
+                reasoning_content, is_summary=bool(delta.get("_reasoning_summary"))
+            )
         content = delta.get("content")
         if content:
             events += self._emitter._emit_text_content(content)
@@ -886,6 +1132,7 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
 
     def _process_finish(self, finish_reason: str) -> str:
         events = ""
+        self.capture_stop_reason(finish_reason)
 
         # A truncated turn's last open item is marked ``incomplete`` and must be the last item
         # emitted, matching the non-streaming formatter.
@@ -929,6 +1176,17 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
             elif item_type in ("custom_tool_call", "tool_search_call"):
                 if item_idx in self.state.web_search_tool_indices:
                     continue
+                args = self.state.accumulated_tool_args.get(item_idx, "")
+                if item_type == "custom_tool_call":
+                    from llm_proxy.protocols.openresponses.serializer import (
+                        unwrap_custom_tool_arguments,
+                    )
+
+                    events += self._factory._create_custom_tool_call_input_done_event(
+                        item_index=item_idx,
+                        input_text=unwrap_custom_tool_arguments(args),
+                        item_id=item_id,
+                    )
                 events += self._factory._create_output_item_done_event(
                     item_id=item_id,
                     item_index=item_idx,
@@ -959,24 +1217,42 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
             else:
                 accumulated = self.state.accumulated_text.get(key, "")
                 content_type = self.state.content_types.get(key, "output_text")
-                if accumulated:
-                    events += self._factory._create_content_done_event(
+                annotations = self.state.accumulated_annotations.get(key)
+                if item_type == "reasoning":
+                    summary_text = accumulated
+                    if summary_text:
+                        events += self._factory._create_content_done_event(
+                            item_index=item_idx,
+                            content_index=content_idx,
+                            text=summary_text,
+                            item_id=item_id,
+                            content_type="reasoning_text",
+                            item_type=item_type,
+                        )
+                        events += self._factory._create_reasoning_summary_part_done_event(
+                            item_index=item_idx,
+                            summary_index=0,
+                            text=summary_text,
+                            item_id=item_id,
+                        )
+                else:
+                    if accumulated:
+                        events += self._factory._create_content_done_event(
+                            item_index=item_idx,
+                            content_index=content_idx,
+                            text=accumulated,
+                            item_id=item_id,
+                            content_type=content_type,
+                            item_type=item_type,
+                        )
+                    events += self._factory._create_content_part_done_event(
                         item_index=item_idx,
                         content_index=content_idx,
-                        text=accumulated,
                         item_id=item_id,
                         content_type=content_type,
-                        item_type=item_type,
+                        text=accumulated,
+                        annotations=annotations,
                     )
-
-                events += self._factory._create_content_part_done_event(
-                    item_index=item_idx,
-                    content_index=content_idx,
-                    item_id=item_id,
-                    content_type=content_type,
-                    text=accumulated,
-                    annotations=self.state.accumulated_annotations.get(key),
-                )
                 events += self._factory._create_output_item_done_event(
                     item_id=item_id,
                     item_index=item_idx,
@@ -984,7 +1260,7 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
                     status=done_status,
                     content_type=content_type,
                     text=accumulated,
-                    annotations=self.state.accumulated_annotations.get(key),
+                    annotations=annotations,
                 )
 
         if self._has_pending_web_search_continuation():

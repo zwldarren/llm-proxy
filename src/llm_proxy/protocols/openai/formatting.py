@@ -1,11 +1,12 @@
 """OpenAI response formatting for ``OpenAIProtocolSerializer``."""
 
-import copy
 import logging
+import time
 from typing import TYPE_CHECKING, Any
 
 import orjson
 
+from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.core.reasoning_credentials import tag_credential
 from llm_proxy.models import (
     AudioBlock,
@@ -20,13 +21,18 @@ from llm_proxy.models import (
     VideoBlock,
 )
 from llm_proxy.models.finish_reasons import to_openai_finish_reason
-from llm_proxy.models.types import ChoiceLogprobs
+from llm_proxy.models.types import ChoiceLogprobs, TokenLogprob
 from llm_proxy.serialization._shared_degradation import (
     document_output_placeholder,
     file_output_placeholder,
     media_output_placeholder,
 )
 from llm_proxy.serialization.content_parsers import REDACTED_THINKING_TEXT
+from llm_proxy.serialization.openai.annotations import (
+    annotation_visible_link,
+    normalize_chat_annotation,
+)
+from llm_proxy.serialization.tool_arguments import tool_arguments_json
 
 logger = logging.getLogger(__name__)
 
@@ -60,69 +66,108 @@ def _citation_to_annotation(citation) -> dict[str, Any]:
     return ann
 
 
+def _format_token_logprob(token: TokenLogprob, *, include_top: bool) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "token": token.token,
+        "logprob": token.logprob,
+        "bytes": token.bytes,
+    }
+    if include_top:
+        entry["top_logprobs"] = [
+            _format_token_logprob(candidate, include_top=False)
+            for candidate in (token.top_logprobs or [])
+        ]
+    return entry
+
+
+def _format_choice_logprobs(logprobs: ChoiceLogprobs | None) -> dict[str, Any] | None:
+    if logprobs is None:
+        return None
+    return {
+        "content": (
+            [_format_token_logprob(t, include_top=True) for t in logprobs.content]
+            if logprobs.content is not None
+            else None
+        ),
+        "refusal": (
+            [_format_token_logprob(t, include_top=True) for t in logprobs.refusal]
+            if logprobs.refusal is not None
+            else None
+        ),
+    }
+
+
 class OpenAIFormattingMixin:
     def format_response(
         self, response: InternalResponse, context: FormatContext | None = None
     ) -> dict[str, Any]:
-        import time
+        if response.status == "error" or response.finish_reason == "error":
+            upstream = response.provider_info.get("upstream_error")
+            upstream = upstream if isinstance(upstream, dict) else {}
+            raise ProviderError(
+                message=upstream.get("message") or "Provider returned a failed response.",
+                error_type=upstream.get("type") or "api_error",
+                param=upstream.get("param"),
+                code=upstream.get("code") or "provider_error",
+                status_code=502,
+                provider_name=(response.provider_info or {}).get("provider"),
+                original_error=upstream or None,
+            )
 
         choices: list[dict[str, Any]] = []
-        num_choices = 1
-        if context is not None and context.n is not None and context.n > 0:
-            num_choices = context.n
 
-        # Guard against an empty primary output with non-empty choices_outputs.
-        all_outputs: list[list[ContentBlock]] = []
-        if response.output and response.choices_outputs:
-            all_outputs = [response.output, *response.choices_outputs]
-        elif response.choices_outputs:
-            all_outputs = list(response.choices_outputs)
-        else:
-            all_outputs = [response.output]
-
-        # Pre-format so deepcopy works on plain dicts, not live block objects.
-        formatted_messages: list[dict[str, Any]] = [
-            self._format_output_to_message(out, response) for out in all_outputs
-        ]
-
-        choice_meta = response.choices_metadata
-
-        for i in range(num_choices):
-            if i < len(formatted_messages):
-                message = copy.deepcopy(formatted_messages[i])
-            else:
-                # The provider returned fewer distinct outputs than requested n;
-                # remaining choices duplicate the last real output.
-                logger.warning(
-                    "Provider returned %d distinct outputs but n=%d was requested; "
-                    "duplicating last output for remaining choices",
-                    len(formatted_messages),
-                    num_choices,
+        if response.choices:
+            for record in sorted(response.choices, key=lambda choice: choice.index):
+                message = self._format_output_to_message(record.output, None)
+                if record.index == 0 and response.provider_info.get("server_tool_calls"):
+                    message["server_tool_calls"] = response.provider_info["server_tool_calls"]
+                message = self._maybe_attach_global_annotations(message, record.output, response)
+                finish_reason = (
+                    record.finish_reason
+                    if record.finish_reason is not None
+                    else response.finish_reason or "stop"
                 )
-                message = copy.deepcopy(formatted_messages[-1])
-
-            if i == 0:
-                finish_reason = response.finish_reason or "stop"
-            elif i - 1 < len(choice_meta) and choice_meta[i - 1].finish_reason is not None:
-                finish_reason = choice_meta[i - 1].finish_reason
+                choices.append(
+                    {
+                        "index": record.index,
+                        "message": message,
+                        "logprobs": _format_choice_logprobs(record.logprobs),
+                        "finish_reason": to_openai_finish_reason(finish_reason),
+                    }
+                )
+        else:
+            # Legacy carriers: a primary output plus optional extra choices.
+            all_outputs: list[list[ContentBlock]] = []
+            if response.output and response.choices_outputs:
+                all_outputs = [response.output, *response.choices_outputs]
+            elif response.choices_outputs:
+                all_outputs = list(response.choices_outputs)
             else:
-                finish_reason = response.finish_reason or "stop"
-            # Canonical extras (Anthropic ``compaction``/``stop_sequence``, the
-            # internal ``context_length`` sentinel) are not in the OpenAI enum.
-            finish_reason = to_openai_finish_reason(finish_reason)
-
-            if i == 0 and response.provider_info.get("server_tool_calls"):
-                message["server_tool_calls"] = response.provider_info["server_tool_calls"]
-
-            choice_entry: dict[str, Any] = {
-                "index": i,
-                "message": message,
-                # ``logprobs`` is required (nullable) on a Chat Completions
-                # choice, and real OpenAI emits it on every choice.
-                "logprobs": None,
-                "finish_reason": finish_reason,
-            }
-            choices.append(choice_entry)
+                all_outputs = [response.output]
+            choice_meta = response.choices_metadata
+            for i, output in enumerate(all_outputs):
+                message = self._format_output_to_message(output, response)
+                if i == 0 and response.provider_info.get("server_tool_calls"):
+                    message["server_tool_calls"] = response.provider_info["server_tool_calls"]
+                if i == 0:
+                    finish_reason = response.finish_reason or "stop"
+                    logprobs = response.logprobs
+                else:
+                    meta = choice_meta[i - 1] if i - 1 < len(choice_meta) else None
+                    finish_reason = (
+                        meta.finish_reason
+                        if meta is not None and meta.finish_reason is not None
+                        else response.finish_reason or "stop"
+                    )
+                    logprobs = meta.logprobs if meta is not None else None
+                choices.append(
+                    {
+                        "index": i,
+                        "message": message,
+                        "logprobs": _format_choice_logprobs(logprobs),
+                        "finish_reason": to_openai_finish_reason(finish_reason),
+                    }
+                )
 
         result: dict[str, Any] = {
             "id": response.id,
@@ -139,14 +184,9 @@ class OpenAIFormattingMixin:
                 "total_tokens": response.usage.total_tokens,
             }
             completion_details = response.usage.completion_tokens_details
-            # Thinking tokens live in the canonical flat field (the dialect alias
-            # is cleared at parse time, ADR-0025); fold it back into the
-            # OpenAI-dialect object, mirroring the cache-read fold below.
             reasoning_tokens = completion_details.reasoning_tokens if completion_details else None
             if reasoning_tokens is None:
                 reasoning_tokens = response.usage.reasoning_tokens
-            # A reported zero is still a report: emit the details object when
-            # there is one, but do not fabricate it from an absent value.
             if completion_details is not None or reasoning_tokens is not None:
                 usage_dict["completion_tokens_details"] = {
                     k: v
@@ -161,6 +201,10 @@ class OpenAIFormattingMixin:
                             "audio_tokens",
                             completion_details.audio_tokens if completion_details else None,
                         ),
+                        (
+                            "image_tokens",
+                            completion_details.image_tokens if completion_details else None,
+                        ),
                         ("reasoning_tokens", reasoning_tokens),
                         (
                             "rejected_prediction_tokens",
@@ -168,41 +212,40 @@ class OpenAIFormattingMixin:
                             if completion_details
                             else None,
                         ),
+                        (
+                            "text_tokens",
+                            completion_details.text_tokens if completion_details else None,
+                        ),
                     ]
                     if v is not None
                 }
-            # Cache reads arrive either in the dialect details object or in the flat
-            # canonical field (Anthropic/Gemini/Ollama); fold the flat one in so clients
-            # read ``cached_tokens`` regardless of provider.
             prompt_details = response.usage.prompt_tokens_details
             cached_tokens = prompt_details.cached_tokens if prompt_details else None
             if cached_tokens is None:
                 cached_tokens = response.usage.cache_read_input_tokens
-            # Cache writes live in ``cache_creation_input_tokens`` on the canonical
-            # record; report the same split here so cache accounting does not
-            # depend on the transport.
             cache_write_tokens = prompt_details.cache_write_tokens if prompt_details else None
             if cache_write_tokens is None:
                 cache_write_tokens = response.usage.cache_creation_input_tokens
-            # The long-lifetime slice of that write, the one part upstreams price
-            # apart (OpenAI bills a 12-hour write above a 30-minute one); nested
-            # because it is a subset of the write, not another write.
             cache_write_long_tokens = (
                 prompt_details.cache_write_long_tokens if prompt_details else None
             )
+            cache_write_long_ttl = prompt_details.cache_write_long_ttl if prompt_details else None
             cache_write_details = (
-                {"ttl_12h_tokens": cache_write_long_tokens} if cache_write_long_tokens else None
+                {"ttl_12h_tokens": cache_write_long_tokens}
+                if cache_write_long_tokens and cache_write_long_ttl != "1h"
+                else None
             )
-            # Only emit the details object for a provider-sent object or observed
-            # cache activity; a reported zero stays in the canonical record.
             if prompt_details is not None or cached_tokens or cache_write_tokens:
                 usage_dict["prompt_tokens_details"] = {
                     k: v
                     for k, v in [
                         ("audio_tokens", prompt_details.audio_tokens if prompt_details else None),
                         ("cached_tokens", cached_tokens),
+                        ("image_tokens", prompt_details.image_tokens if prompt_details else None),
+                        ("text_tokens", prompt_details.text_tokens if prompt_details else None),
                         ("cache_write_tokens", cache_write_tokens),
                         ("cache_write_tokens_details", cache_write_details),
+                        ("video_tokens", prompt_details.video_tokens if prompt_details else None),
                     ]
                     if v is not None
                 }
@@ -214,42 +257,39 @@ class OpenAIFormattingMixin:
         if response.provider_info.get("service_tier"):
             result["service_tier"] = response.provider_info["service_tier"]
 
-        # Echo the upstream's top-level moderation result (input + output).
         if response.provider_info.get("moderation") is not None:
             result["moderation"] = response.provider_info["moderation"]
 
-        if response.logprobs or choice_meta:
-            for i, choice in enumerate(choices):
-                logprobs_for_choice: ChoiceLogprobs | None = None
-                if i == 0:
-                    logprobs_for_choice = response.logprobs
-                elif i - 1 < len(choice_meta):
-                    logprobs_for_choice = choice_meta[i - 1].logprobs
-
-                if logprobs_for_choice:
-                    logprobs_dict: dict[str, Any] = {}
-                    if logprobs_for_choice.content:
-                        logprobs_dict["content"] = [
-                            {
-                                "token": t.token,
-                                "logprob": t.logprob,
-                                **({"bytes": t.bytes} if t.bytes is not None else {}),
-                            }
-                            for t in logprobs_for_choice.content
-                        ]
-                    if logprobs_for_choice.refusal:
-                        logprobs_dict["refusal"] = [
-                            {
-                                "token": t.token,
-                                "logprob": t.logprob,
-                                **({"bytes": t.bytes} if t.bytes is not None else {}),
-                            }
-                            for t in logprobs_for_choice.refusal
-                        ]
-                    if logprobs_dict:
-                        choice["logprobs"] = logprobs_dict
-
         return result
+
+    @staticmethod
+    def _maybe_attach_global_annotations(
+        message: dict[str, Any], output: list[ContentBlock], response: InternalResponse
+    ) -> dict[str, Any]:
+        if message.get("annotations"):
+            return message
+        extras = response.provider_info.get("annotations") or []
+        if not extras or not any(isinstance(b, TextBlock) and b.text for b in output):
+            return message
+        reported = {
+            id(citation)
+            for block in output
+            if isinstance(block, TextBlock)
+            for citation in (block.citations or [])
+        }
+        extras = [c for c in extras if id(c) not in reported]
+        annotations = []
+        for citation in extras:
+            annotation = normalize_chat_annotation(citation)
+            if annotation is not None:
+                annotations.append(annotation)
+            elif (link := annotation_visible_link(citation)) is not None:
+                message["content"] = (
+                    f"{message.get('content')} {link}" if message.get("content") else link
+                )
+        if annotations:
+            message["annotations"] = annotations
+        return message
 
     def format_content_blocks(self, blocks: list[ContentBlock]) -> Any:
         from llm_proxy.serialization.openai.converter import content_to_openai_parts
@@ -291,7 +331,9 @@ class OpenAIFormattingMixin:
         text_parts: list[str] = []
         tool_calls: list[dict[str, Any]] = []
         collected_annotations: list[dict[str, Any]] = []
+        fallback_links: list[str] = []
         collected_reasoning_details: list[dict[str, Any]] = []
+        text_length = 0
         # Ordered ``(tool-call count, segment)`` pairs, applied after the loop so
         # interleaved segments keep their position instead of overwriting.
         reasoning_segments: list[tuple[int, ThinkingBlock | RedactedThinkingBlock]] = []
@@ -299,37 +341,43 @@ class OpenAIFormattingMixin:
         for block in output:
             match block:
                 case TextBlock():
+                    offset = text_length + (1 if text_parts else 0)
                     text_parts.append(block.text)
+                    text_length = offset + len(block.text)
                     if block.citations:
-                        collected_annotations.extend(
-                            _citation_to_annotation(c) for c in block.citations
-                        )
+                        for citation in block.citations:
+                            raw_citation = _citation_to_annotation(citation)
+                            annotation = normalize_chat_annotation(raw_citation, offset=offset)
+                            if annotation is not None:
+                                collected_annotations.append(annotation)
+                            elif (link := annotation_visible_link(raw_citation)) is not None:
+                                fallback_links.append(link)
                 case ToolUseBlock():
-                    tc: dict[str, Any] = {
-                        "id": block.id,
-                        "type": "function",
-                        "function": {
+                    if block.extra.get("legacy_function_call"):
+                        message["function_call"] = {
                             "name": block.name,
-                            "arguments": orjson.dumps(block.input).decode(),
-                        },
-                    }
-                    if block.thought_signature:
-                        tc["thought_signature"] = tag_credential(
-                            block.thought_signature_origin, block.thought_signature
-                        )
-                    tool_calls.append(tc)
-                case CustomToolUseBlock():
-                    # Chat clients only understand ``type: "function"`` calls, so re-wrap
-                    # freeform input in the custom-tool bridge's ``{"content": ...}``
-                    # envelope (mirror of OpenAIToolsHandler._custom_tool_to_function).
-                    tool_calls.append(
-                        {
+                            "arguments": tool_arguments_json(block, canonical=False),
+                        }
+                    else:
+                        tc: dict[str, Any] = {
                             "id": block.id,
                             "type": "function",
                             "function": {
                                 "name": block.name,
-                                "arguments": orjson.dumps({"content": block.input}).decode(),
+                                "arguments": tool_arguments_json(block),
                             },
+                        }
+                        if block.thought_signature:
+                            tc["thought_signature"] = tag_credential(
+                                block.thought_signature_origin, block.thought_signature
+                            )
+                        tool_calls.append(tc)
+                case CustomToolUseBlock():
+                    tool_calls.append(
+                        {
+                            "id": block.id,
+                            "type": "custom",
+                            "custom": {"name": block.name, "input": block.input},
                         }
                     )
                 case ThinkingBlock():
@@ -345,21 +393,25 @@ class OpenAIFormattingMixin:
                 case RefusalBlock():
                     message["refusal"] = block.refusal
                 case AudioBlock():
-                    if block.source:
+                    source = block.source
+                    complete_audio = (
+                        source is not None
+                        and source.type == "base64"
+                        and isinstance(source.id, str)
+                        and isinstance(source.data, str)
+                        and isinstance(source.expires_at, int)
+                        and not isinstance(source.expires_at, bool)
+                        and isinstance(source.transcript, str)
+                    )
+                    if complete_audio:
                         message["audio"] = {
-                            "id": block.source.id if hasattr(block.source, "id") else None,
-                            "data": block.source.data if block.source.type == "base64" else None,
-                            "expires_at": (
-                                block.source.expires_at
-                                if hasattr(block.source, "expires_at")
-                                else None
-                            ),
-                            "transcript": (
-                                block.source.transcript
-                                if hasattr(block.source, "transcript")
-                                else None
-                            ),
+                            "id": source.id,
+                            "data": source.data,
+                            "expires_at": source.expires_at,
+                            "transcript": source.transcript,
                         }
+                    else:
+                        text_parts.append(media_output_placeholder(block))
                 case ServerToolUseBlock():
                     text_parts.append(
                         orjson.dumps(
@@ -438,15 +490,11 @@ class OpenAIFormattingMixin:
                                 texts.append(str(cb))
                         text_parts.append(" ".join(texts))
 
-        has_refusal = "refusal" in message
-
+        if fallback_links:
+            text_parts.append(" ".join(fallback_links))
         if text_parts:
             message["content"] = " ".join(text_parts)
         else:
-            message["content"] = None
-
-        # OpenAI API requires content to be None when refusal is present
-        if has_refusal:
             message["content"] = None
 
         if tool_calls:
@@ -461,16 +509,29 @@ class OpenAIFormattingMixin:
                 refusal = response.get_refusal()
                 if refusal:
                     message["refusal"] = refusal
-                    has_refusal = True
-                    message["content"] = None
-            if "audio" not in message:
-                audio = response.get_audio()
-                if audio:
-                    message["audio"] = audio
             if not collected_annotations:
                 extra_annotations = response.provider_info.get("annotations", [])
+                reported = {
+                    id(citation)
+                    for block in output
+                    if isinstance(block, TextBlock)
+                    for citation in (block.citations or [])
+                }
+                extra_annotations = [c for c in extra_annotations if id(c) not in reported]
                 if extra_annotations:
-                    collected_annotations = list(extra_annotations)
+                    for citation in extra_annotations:
+                        annotation = normalize_chat_annotation(citation)
+                        if annotation is not None:
+                            collected_annotations.append(annotation)
+                        elif (link := annotation_visible_link(citation)) is not None:
+                            fallback_links.append(link)
+                    if fallback_links:
+                        link_text = " ".join(fallback_links)
+                        message["content"] = (
+                            f"{message['content']} {link_text}"
+                            if message.get("content")
+                            else link_text
+                        )
 
         if collected_annotations:
             message["annotations"] = collected_annotations

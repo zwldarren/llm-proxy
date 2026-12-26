@@ -113,6 +113,8 @@ class TargetAdmission:
     #: for a caller that is not a live chat turn (a token count, a compaction
     #: snapshot) and for a request that disables thinking.
     ensure_tool_turn_text: bool = True
+    #: Stable tenant identifier partitioning the shared reasoning cache.
+    tenant_id: str | None = None
 
 
 _WIRE_PROFILES: frozendict[WireDialect, AdmissionProfile] = frozendict(
@@ -214,6 +216,7 @@ def admission_for(
     *,
     profile: AdmissionProfile | None = None,
     ensure_tool_turn_text: bool = True,
+    tenant_id: str | None = None,
 ) -> TargetAdmission:
     """Bind ``wire``'s rules to one target, defaulting to the table's row.
 
@@ -224,6 +227,7 @@ def admission_for(
         profile=profile or profile_for(provider_type, wire),
         issuer=provider_type,
         ensure_tool_turn_text=ensure_tool_turn_text,
+        tenant_id=tenant_id,
     )
 
 
@@ -321,17 +325,22 @@ def ensure_thinking_text(
     call_ids = [block.id for block in blocks if isinstance(block, ToolUseBlock)]
     if not call_ids:
         return blocks
-    return [ThinkingBlock(thinking=_synthesized_thinking_text(call_ids, reasoning_lookup)), *blocks]
+    text = _synthesized_thinking_text(call_ids, reasoning_lookup, tenant_id=admission.tenant_id)
+    return [ThinkingBlock(thinking=text), *blocks]
 
 
 def _synthesized_thinking_text(
     call_ids: list[str],
-    reasoning_lookup: Callable[[str], str | None] = cached_reasoning,
+    reasoning_lookup: Callable[..., str | None] = cached_reasoning,
+    *,
+    tenant_id: str | None = None,
 ) -> str:
     """Cached plaintext for a tool turn served elsewhere, else the placeholder."""
-    return next((text for text in map(reasoning_lookup, call_ids) if text), None) or (
-        _PLAINTEXT_FALLBACK
-    )
+    if tenant_id:
+        texts = [reasoning_lookup(call_id, tenant=tenant_id) for call_id in call_ids]
+    else:
+        texts = []
+    return next((text for text in texts if text), None) or _PLAINTEXT_FALLBACK
 
 
 def sanitize_wire_body(
@@ -429,7 +438,7 @@ def _sanitize_anthropic_body(body: dict, admission: TargetAdmission) -> None:
             sanitized_messages.append({**message, "content": kept})
 
     if profile.thinking is ThinkingAdmission.REQUIRE_TEXT and admission.ensure_tool_turn_text:
-        _insert_missing_thinking_blocks(sanitized_messages)
+        _insert_missing_thinking_blocks(sanitized_messages, tenant_id=admission.tenant_id)
     body["messages"] = sanitized_messages
 
 
@@ -440,7 +449,7 @@ def _unwrapped_copy(container: dict, key: str) -> dict:
     return copied
 
 
-def _insert_missing_thinking_blocks(messages: list) -> None:
+def _insert_missing_thinking_blocks(messages: list, *, tenant_id: str | None = None) -> None:
     """Give each tool-call assistant turn a thinking block when it has none.
 
     The plaintext of a turn served elsewhere is unrecoverable from the wire body,
@@ -461,7 +470,7 @@ def _insert_missing_thinking_blocks(messages: list) -> None:
         ]
         if not tool_ids:
             continue
-        text = _synthesized_thinking_text(tool_ids)
+        text = _synthesized_thinking_text(tool_ids, tenant_id=tenant_id)
         content.insert(0, {"type": "thinking", "thinking": text})
 
 

@@ -8,12 +8,24 @@ Responses URL derives from the configured base URL so relays work;
 ``endpoint_base_urls["responses"]`` overrides it.
 """
 
+import re
 from typing import Any
 
 from llm_proxy.core.adapter import register_adapter
 from llm_proxy.models import InternalRequest
 from llm_proxy.providers.openai_compatible._native import NativePassthroughChatBase
 from llm_proxy.serialization.hosted_tools import normalize_responses_web_search_tools_in_body
+
+# Current Grok reasoning families; old non-reasoning grok-2 models still accept stop.
+_REASONING_MODEL_RE = re.compile(r"grok-(?:3-mini|[4-9])(?:$|[-.])")
+_UNSUPPORTED_SAMPLING_FIELDS = ("presence_penalty", "frequency_penalty")
+
+
+def _is_reasoning_model(model: str | None) -> bool:
+    if not model:
+        return False
+    base = str(model).lower().rsplit("/", 1)[-1]
+    return _REASONING_MODEL_RE.prefixmatch(base) is not None
 
 
 @register_adapter("xai")
@@ -31,6 +43,15 @@ class XAIAdapter(NativePassthroughChatBase):
     #: xAI speaks the Responses API natively from the same root as Chat Completions,
     #: so the URL derives from base_url and needs no constant.
     native_protocols = frozenset({"openresponses"})
+
+    def _build_request_body(self, request: InternalRequest) -> dict[str, Any]:
+        body = super()._build_request_body(request)
+        model = body.get("model") or request.model
+        for key in _UNSUPPORTED_SAMPLING_FIELDS:
+            body.pop(key, None)
+        if _is_reasoning_model(model):
+            body.pop("stop", None)
+        return body
 
     def native_body_hook(self, body: dict[str, Any]) -> dict[str, Any]:
         body = super().native_body_hook(body)

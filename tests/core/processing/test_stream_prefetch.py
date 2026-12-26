@@ -282,3 +282,54 @@ class TestDecoders:
         empty = NATIVE_BLOCKS.decode("")
         assert empty is not None
         assert NATIVE_BLOCKS.render(empty) == ""
+
+
+class TestMetadataOnlyRoleChunks:
+    def test_role_chunk_with_provider_metadata_is_not_meaningful(self) -> None:
+        chooser = OpenAIStreamChunkParser()
+        for envelope in (
+            {"service_tier": "default"},
+            {"obfuscation": "abcdef"},
+            {"provider": "openrouter"},
+            {"usage": {"prompt_tokens": 0, "completion_tokens": 0}},
+        ):
+            chunk = {
+                "id": "1",
+                "object": "chat.completion.chunk",
+                "created": 1,
+                "model": "m",
+                **envelope,
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {"role": "assistant", "content": ""},
+                        "finish_reason": None,
+                    }
+                ],
+            }
+            assert chooser.chunk_has_meaningful_content(chunk) is False
+
+    def test_nonzero_usage_chunk_is_meaningful(self) -> None:
+        chooser = OpenAIStreamChunkParser()
+        chunk = {"choices": [], "usage": {"prompt_tokens": 5, "completion_tokens": 1}}
+        assert chooser.chunk_has_meaningful_content(chunk) is True
+
+    async def test_prefetch_keeps_reading_past_metadata_role_chunk_until_error_signal(self) -> None:
+        stream = _stream(
+            {
+                "id": "1",
+                "model": "m",
+                "service_tier": "default",
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {"role": "assistant", "content": ""},
+                        "finish_reason": None,
+                    }
+                ],
+            },
+            _payload(finish_reason="context_length_exceeded"),
+        )
+        decoder = ConvertedStreamDecoder(OpenAIStreamChunkParser(), _Transformer())
+        result = await prefetch_stream(stream, decoder=decoder, policy=_policy())
+        assert result.context_exceeded is True

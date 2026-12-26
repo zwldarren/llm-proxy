@@ -33,6 +33,7 @@ from llm_proxy.serialization._shared_degradation import (
 from llm_proxy.serialization.content_parsers import (
     TOOL_MEDIA_IMAGE_LABEL,
     LiftedMediaPart,
+    document_block_text,
     lift_tool_media,
     tool_message_text,
 )
@@ -40,6 +41,7 @@ from llm_proxy.serialization.context import BuildContext
 from llm_proxy.serialization.responses_toolkit.namespace import (
     flatten_history_tool_name,
 )
+from llm_proxy.serialization.tool_arguments import tool_arguments_object
 
 logger = get_logger(__name__)
 
@@ -105,7 +107,7 @@ class OllamaConversationMixin:
                 prepared.append({"role": role, "content": text})
 
         for msg in conversation.messages:
-            if msg.role == "system":
+            if msg.role in ("system", "developer"):
                 _flush_tool_images()
                 sys_text = msg.text_content
                 wrapped = (
@@ -115,13 +117,11 @@ class OllamaConversationMixin:
                 )
                 prepared.append({"role": "user", "content": wrapped})
                 continue
-            # Ollama native chat only supports system/user/assistant/tool.
-            role = "system" if msg.role == "developer" else msg.role
-            if role != "tool":
-                _flush_tool_images()
+            role = msg.role
             out: dict[str, Any] = {"role": role}
             texts: list[str] = []
             images: list[str] = []
+            thinkings: list[str] = []
             tool_calls_out: list[dict[str, Any]] = []
             tool_result_msgs: list[dict[str, Any]] = []
             msg_tool_images: list[str] = []
@@ -162,7 +162,7 @@ class OllamaConversationMixin:
                 elif isinstance(block, DocumentBlock):
                     # No document part here: plain-text content is extracted when
                     # available, otherwise the block degrades to a placeholder.
-                    doc_text = self._extract_document_text(block)
+                    doc_text = document_block_text(block)
                     if doc_text:
                         texts.append(doc_text)
                     else:
@@ -170,13 +170,13 @@ class OllamaConversationMixin:
                         if degraded:
                             texts.append(degraded)
                 elif isinstance(block, ThinkingBlock):
-                    if block.thinking:
-                        out["thinking"] = block.thinking
+                    if msg.role == "assistant" and block.thinking:
+                        thinkings.append(block.thinking)
                 elif isinstance(block, (CustomToolUseBlock, ToolUseBlock)):
                     if isinstance(block, CustomToolUseBlock):
                         arguments = {"content": block.input}
                     else:
-                        arguments = self._try_parse_tool_arguments(block.input)
+                        arguments = tool_arguments_object(block, "ollama")
                     tool_calls_out.append(
                         {
                             "function": {
@@ -198,7 +198,7 @@ class OllamaConversationMixin:
                     ),
                 ):
                     tool_msg, tr_images = self._tool_result_to_ollama_tool_message(
-                        block, tool_id_to_name, policy
+                        block, tool_id_to_name, policy, namespace_map
                     )
                     tool_result_msgs.append(tool_msg)
                     msg_tool_images.extend(tr_images)
@@ -220,28 +220,43 @@ class OllamaConversationMixin:
                     if degraded:
                         texts.append(degraded)
 
-            if (not texts and not images and not tool_calls_out) and "thinking" not in out:
-                prepared.extend(tool_result_msgs)
-                pending_tool_images.extend(msg_tool_images)
+            if thinkings:
+                out["thinking"] = "\n\n".join(thinkings)
+
+            has_payload = bool(texts or images or tool_calls_out or "thinking" in out)
+            has_tools = bool(tool_result_msgs)
+            if not has_payload and not has_tools:
                 continue
 
-            if texts and images:
-                out["content"] = " ".join(texts)
-                out["images"] = images
-            elif texts:
-                out["content"] = " ".join(texts)
-            elif images:
-                out["content"] = ""
-                out["images"] = images
+            if has_payload:
+                if texts and images:
+                    out["content"] = " ".join(texts)
+                    out["images"] = images
+                elif texts:
+                    out["content"] = " ".join(texts)
+                elif images:
+                    out["content"] = ""
+                    out["images"] = images
+                else:
+                    out["content"] = ""
+
+                if tool_calls_out:
+                    out["tool_calls"] = tool_calls_out
+
+            if role == "assistant":
+                if has_payload:
+                    _flush_tool_images()
+                    prepared.append(out)
+                if has_tools:
+                    prepared.extend(tool_result_msgs)
+                    pending_tool_images.extend(msg_tool_images)
             else:
-                out["content"] = ""
-
-            if tool_calls_out:
-                out["tool_calls"] = tool_calls_out
-
-            prepared.append(out)
-            prepared.extend(tool_result_msgs)
-            pending_tool_images.extend(msg_tool_images)
+                if has_tools:
+                    prepared.extend(tool_result_msgs)
+                    pending_tool_images.extend(msg_tool_images)
+                if has_payload:
+                    _flush_tool_images()
+                    prepared.append(out)
 
         _flush_tool_images()
         return prepared
@@ -274,7 +289,11 @@ class OllamaConversationMixin:
         return None
 
     def _tool_result_to_ollama_tool_message(
-        self, block: Any, tool_id_to_name: dict[str, str], policy: str
+        self,
+        block: Any,
+        tool_id_to_name: dict[str, str],
+        policy: str,
+        namespace_map: dict[str, list[str]] | None = None,
     ) -> tuple[dict[str, Any], list[str]]:
         """Convert a tool result block to Ollama tool message + extracted base64 images."""
         content_raw = getattr(block, "content", "")
@@ -298,7 +317,8 @@ class OllamaConversationMixin:
             content_str = str(content_raw) if content_raw is not None else ""
 
         tool_use_id = getattr(block, "tool_use_id", "")
-        tool_name = getattr(block, "name", None) or tool_id_to_name.get(tool_use_id, "")
+        raw_name = tool_id_to_name.get(tool_use_id) or getattr(block, "name", None)
+        tool_name = flatten_history_tool_name(namespace_map, raw_name) if raw_name else ""
         tool_msg: dict[str, Any] = {
             "role": "tool",
             "content": content_str,
@@ -331,46 +351,7 @@ class OllamaConversationMixin:
         ``text``/``content`` sources and base64 ``text/*`` media decode to text;
         binary documents return ``None`` so the caller degrades them instead.
         """
-        import base64
-
-        source = block.source
-        source_type = source.type
-        data = source.data
-
-        if source_type in ("text", "content"):
-            if isinstance(data, str):
-                return data if data else None
-            if isinstance(data, list):
-                parts: list[str] = []
-                for chunk in data:
-                    if isinstance(chunk, dict):
-                        if chunk.get("type") == "text":
-                            text = chunk.get("text", "")
-                            if text:
-                                parts.append(text)
-                        else:
-                            # A placeholder keeps the chunk from being lost.
-                            parts.append(f"[{chunk.get('type', 'content')}]")
-                    elif isinstance(chunk, str) and chunk:
-                        parts.append(chunk)
-                return " ".join(parts) if parts else None
-            return str(data) if data else None
-
-        if (
-            source_type == "base64"
-            and isinstance(source.media_type, str)
-            and source.media_type.startswith("text/")
-        ):
-            if not isinstance(data, str) or not data:
-                return None
-            try:
-                decoded = base64.b64decode(data).decode("utf-8", errors="replace")
-            except Exception:
-                logger.debug("Failed to decode base64 text document", exc_info=True)
-                return None
-            return decoded or None
-
-        return None
+        return document_block_text(block)
 
     def _extract_base64_from_image_url(self, url: str) -> str | None:
         if not url:

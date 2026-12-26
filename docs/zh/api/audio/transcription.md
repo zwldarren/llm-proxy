@@ -58,18 +58,21 @@ print(text.text)
 ## 请求字段
 
 `file`（必填）、`model`（必填）、`language`、`prompt`、`response_format`（默认
-`json`）、`temperature`、`stream`、多值字段 `timestamp_granularities[]` 和
-`include[]`。其他表单字段会原样转发。
+`json`）、`temperature`、`stream`（严格布尔 `true`/`false`，其他值返回 `400`）、
+`chunking_strategy`、多值字段 `timestamp_granularities[]`、`include[]`、`languages[]`、
+`keywords[]`、`known_speaker_names[]` 和 `known_speaker_references[]`。其他表单字段仍按提供商的
+未知字段策略处理。
 
 ## 响应格式
 
-- `json` → `{"text": …}`（默认）
+- `json` → `{"text": …}`（默认），上游报告时带上 `languages`
 - `verbose_json` → 额外带上 `task`、`language`、`duration`、`segments`、`words`
 - `text` / `srt` / `vtt` → `text/plain`
 - `diarized_json` → `duration`、`segments`、`task`
 
-上游报告了 `usage` 时会一并返回（Token 数或音频时长）。`stream: true` 返回 SSE；代理会
-自动在上游请求里补上 `include[]=usage`。
+上游报告了 `usage` 时会一并返回。Token 形态为 `type: "tokens"`、各 Token 计数以及
+`input_token_details.{audio_tokens,text_tokens}`；时长形态为 `{type: "duration", seconds}`。
+`stream: true` 返回保留空行事件分隔符的 SSE；代理不会自动注入 `include[]=usage`。
 
 ## 提供商支持
 

@@ -121,12 +121,15 @@ class GeminiStreamingTransformer(StreamingTransformer):
         audio_mime: str = ""
 
         for part in parts:
+            if part.get("thought") is True:
+                thought_text = part.get("text")
+                if isinstance(thought_text, str) and thought_text:
+                    reasoning_parts.append(thought_text)
+                sig = part.get("thoughtSignature") or part.get("thought_signature")
+                if sig and not self._reasoning_signature_buffer:
+                    self._reasoning_signature_buffer = sig
+                continue
             match part:
-                case {"thought": True, "text": str(text)}:
-                    reasoning_parts.append(text)
-                    sig = part.get("thoughtSignature") or part.get("thought_signature")
-                    if sig and not self._reasoning_signature_buffer:
-                        self._reasoning_signature_buffer = sig
                 case {"text": str(text)}:
                     text_parts.append(text)
                     sig = part.get("thoughtSignature") or part.get("thought_signature")
@@ -257,10 +260,16 @@ class GeminiStreamingTransformer(StreamingTransformer):
             return None
 
         if not finish_reason and isinstance(chunk.get("promptFeedback"), dict):
-            # The prompt (not the response) was blocked and no candidates will
-            # follow; an explicit content_filter finish keeps clients from
-            # reading the empty stream as a normal end.
-            finish_reason = "content_filter"
+            block_reason = chunk["promptFeedback"].get("blockReason")
+            if (
+                isinstance(block_reason, str)
+                and block_reason
+                and block_reason != "BLOCK_REASON_UNSPECIFIED"
+            ):
+                # The prompt (not the response) was blocked and no candidates will
+                # follow; an explicit content_filter finish keeps clients from
+                # reading the empty stream as a normal end.
+                finish_reason = "content_filter"
         # Gemini ends function-call turns with STOP; promote to the OpenAI
         # convention when tool calls were seen in this chunk or earlier ones.
         if finish_reason == "stop" and (tool_calls or self._tool_calls_buffer):

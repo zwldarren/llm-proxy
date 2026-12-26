@@ -29,6 +29,7 @@ class ProviderSelectionStage(PipelineStage):
         internal_model = state.unified_request.model
         facts.model = state.unified_request.model
         facts.provider = selection.provider_name
+        facts.provider_type = getattr(adapter, "_adapter_type", None) or None
 
         state.event_context.provider = selection.provider_name
         state.event_context.provider_key_id = selection.api_key_id

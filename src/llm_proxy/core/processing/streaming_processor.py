@@ -1,6 +1,7 @@
 """Streaming request processing: chat-completion SSE with provider fallback."""
 
 import asyncio
+import base64
 import inspect
 import uuid
 from contextlib import AsyncExitStack
@@ -12,6 +13,7 @@ if TYPE_CHECKING:
     from llm_proxy.core.provider_selector import ProviderSelector
     from llm_proxy.protocols.base import ProtocolEndpoint
 
+import orjson
 from fastapi import Request, Response
 from fastapi.responses import StreamingResponse
 
@@ -66,6 +68,30 @@ logger = get_logger(__name__)
 #: Anthropic client keys on ``msg_``; upstream ids are never rewritten.
 _STREAM_ID_PREFIX: frozendict[str, str] = frozendict({"anthropic": "msg_"})
 _DEFAULT_STREAM_ID_PREFIX = "chatcmpl-"
+
+
+async def _speech_sse_events(stream: Any) -> Any:
+    """Relay native speech SSE or encode raw audio chunks as speech.audio events."""
+    is_native: bool | None = None
+    async for chunk in stream:
+        if chunk is None:
+            continue
+        probe = bytes(chunk) if isinstance(chunk, (bytes, bytearray)) else chunk.encode("utf-8")
+        if is_native is None:
+            stripped = probe.lstrip()
+            is_native = stripped.startswith((b"data:", b"event:", b":"))
+        if is_native:
+            yield chunk
+            continue
+        if not probe:
+            continue
+        payload = {
+            "type": "speech.audio.delta",
+            "audio": base64.b64encode(probe).decode("ascii"),
+        }
+        yield (f"event: speech.audio.delta\ndata: {orjson.dumps(payload).decode('utf-8')}\n\n")
+    if is_native is False:
+        yield 'event: speech.audio.done\ndata: {"type":"speech.audio.done"}\n\n'
 
 
 def stream_response_id(protocol_name: str | None) -> str:
@@ -191,8 +217,10 @@ class StreamingProcessor:
                 )
 
                 include_obfuscation = None
+                include_usage = False
                 if hasattr(unified_request, "stream_options") and unified_request.stream_options:
                     include_obfuscation = unified_request.stream_options.include_obfuscation
+                    include_usage = bool(unified_request.stream_options.include_usage)
 
                 # Values are heterogeneous (str, bool, int), so the mapping is typed
                 # loosely; the kwargs are filtered by ``init_params`` above.
@@ -203,6 +231,8 @@ class StreamingProcessor:
                 init_params = _transformer_init_params(transformer_cls)
                 if include_obfuscation is not None and "include_obfuscation" in init_params:
                     transformer_kwargs["include_obfuscation"] = include_obfuscation
+                if "include_usage" in init_params:
+                    transformer_kwargs["include_usage"] = include_usage
 
                 # Tells the transformer to intercept server-side or emit to the client.
                 if "intercept_web_search" in init_params:
@@ -312,6 +342,23 @@ class StreamingProcessor:
                         final_error = self._error_handler.create_retryable_stream_error(
                             current_adapter.provider_name, retryable_stream_finish_reason
                         )
+                        if prefetch.retryable_error:
+                            upstream = prefetch.retryable_error
+                            final_error = ProviderError(
+                                message=str(upstream.get("message") or final_error.message),
+                                error_type=str(
+                                    upstream.get("type") or final_error.error_type or "api_error"
+                                ),
+                                param=upstream.get("param")
+                                if isinstance(upstream.get("param"), str)
+                                else None,
+                                code=upstream.get("code")
+                                if isinstance(upstream.get("code"), str)
+                                else None,
+                                status_code=502,
+                                provider_name=current_adapter.provider_name,
+                                original_error=upstream,
+                            )
                         result_response = self._error_handler.format_response(
                             final_error, protocol=self._error_protocol
                         )
@@ -492,7 +539,11 @@ class StreamingProcessor:
         adapter = streaming_marker.adapter
         tracing_registry = context.tracing_registry or self._get_tracing_registry()
 
+        is_sse = unified_request.stream_format == "sse"
+
         def _build_response(gen):
+            if is_sse:
+                return StreamingResponse(gen, media_type="text/event-stream")
             media_type = adapter.speech_stream_media_type(unified_request)
             if not isinstance(media_type, str) or not media_type:
                 media_type = f"audio/{unified_request.response_format}"
@@ -501,7 +552,10 @@ class StreamingProcessor:
             return StreamingResponse(gen, media_type=media_type)
 
         async def stream_coro():
-            return await adapter.stream_speech(unified_request)
+            stream = await adapter.stream_speech(unified_request)
+            if is_sse:
+                return _speech_sse_events(stream)
+            return stream
 
         return await self._run_generic_stream(
             adapter,
@@ -576,7 +630,12 @@ class StreamingProcessor:
                 trace_chunks=trace_chunks,
                 chunk_observer=chunk_observer,
             )
-            return build_response(lifecycle.events())
+            response = build_response(lifecycle.events())
+            pop_headers = getattr(adapter, "pop_stream_response_headers", None)
+            if callable(pop_headers):
+                for key, value in pop_headers().items():
+                    response.headers.setdefault(key, value)
+            return response
         except Exception as e:
             if event_context:
                 event_context.error_message = str(e)

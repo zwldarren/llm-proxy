@@ -3,6 +3,7 @@ from abc import abstractmethod
 from collections.abc import Mapping
 from typing import Any
 
+from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.core.thinking import (
     convert_to_gemini,
     convert_to_gemini_legacy,
@@ -25,6 +26,7 @@ from llm_proxy.models.tools import (
     ToolChoiceNamed,
     ToolDefinition,
     WebSearchTool,
+    filter_tools_for_allowed_choice,
 )
 from llm_proxy.models.tools.openai_builtin import with_web_search_options
 from llm_proxy.models.types import unwrap_json_schema_wrapper
@@ -105,31 +107,151 @@ _GEMINI_SERVICE_TIERS: frozendict[str, str | None] = frozendict(
 _IGNORED_SAMPLING_PARAMS: frozenset[str] = frozenset({"temperature", "top_p", "top_k"})
 
 
-def sanitize_gemini_schema(schema: dict[str, Any] | None) -> dict[str, Any]:
-    """Recursively remove unsupported JSON Schema keywords from a schema dict.
+def _resolve_gemini_ref(root: dict[str, Any], ref: str) -> dict[str, Any] | None:
+    """Resolve a local JSON pointer ``ref`` against the schema root."""
+    if not ref.startswith("#/"):
+        return None
+    current: Any = root
+    for raw_part in ref[2:].split("/"):
+        part = raw_part.replace("~1", "/").replace("~0", "~")
+        if not isinstance(current, dict) or part not in current:
+            return None
+        current = current[part]
+    return current if isinstance(current, dict) else None
 
-    Only the deprecated ``responseSchema``/``parameters`` pair needs this (it
-    takes an OpenAPI 3.0 subset); Gemini 3+ strips nothing.
+
+def _infer_json_type(value: Any) -> str:
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "number"
+    if isinstance(value, list):
+        return "array"
+    if isinstance(value, dict):
+        return "object"
+    return "string"
+
+
+def sanitize_gemini_schema(
+    schema: dict[str, Any] | None,
+    *,
+    _root: dict[str, Any] | None = None,
+    _ref_path: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Rewrite a JSON Schema into the OpenAPI 3.0 subset Gemini 2.5 takes.
+
+    Only the deprecated ``responseSchema``/``parameters`` pair needs this;
+    Gemini 3+ strips nothing. Local ``$ref``s are inlined before unsupported
+    keywords are dropped, ``type`` arrays become a single type plus
+    ``nullable`` (or ``anyOf``), ``oneOf`` becomes ``anyOf``, and ``const``
+    becomes a single-value ``enum``.
     """
     if schema is None:
         return {}
+    root = schema if _root is None else _root
+
+    ref = schema.get("$ref") or schema.get("ref")
+    if isinstance(ref, str):
+        target = _resolve_gemini_ref(root, ref)
+        if ref in _ref_path:
+            target_type = target.get("type") if isinstance(target, dict) else None
+            if isinstance(target_type, str) and target_type != "object":
+                return {"type": target_type}
+            return {"type": "object", "properties": {"_": {"type": "string"}}}
+        if target is not None:
+            merged = {**target, **{k: v for k, v in schema.items() if k not in ("$ref", "ref")}}
+            return sanitize_gemini_schema(merged, _root=root, _ref_path=(*_ref_path, ref))
+
     cleaned: dict[str, Any] = {}
+    type_nullable = False
     for key, value in schema.items():
+        if key in ("$ref", "ref", "const", "oneOf", "anyOf"):
+            continue
         if key in _GEMINI_UNSUPPORTED_SCHEMA_KEYS:
             continue
+        if key == "type" and isinstance(value, list):
+            non_null = [t for t in value if isinstance(t, str) and t != "null"]
+            type_nullable = any(t == "null" for t in value)
+            if len(non_null) == 1:
+                cleaned["type"] = non_null[0]
+            elif len(non_null) > 1:
+                cleaned["anyOf"] = [{"type": t} for t in non_null]
+            continue
+        if key == "properties" and isinstance(value, dict):
+            cleaned["properties"] = {
+                prop: sanitize_gemini_schema(subschema, _root=root, _ref_path=_ref_path)
+                if isinstance(subschema, dict)
+                else subschema
+                for prop, subschema in value.items()
+            }
+            continue
         if isinstance(value, dict):
-            cleaned[key] = sanitize_gemini_schema(value)
+            cleaned[key] = sanitize_gemini_schema(value, _root=root, _ref_path=_ref_path)
         elif isinstance(value, list):
             cleaned[key] = [
-                sanitize_gemini_schema(item) if isinstance(item, dict) else item for item in value
+                sanitize_gemini_schema(item, _root=root, _ref_path=_ref_path)
+                if isinstance(item, dict)
+                else item
+                for item in value
             ]
         else:
             cleaned[key] = value
+
+    # Merge an existing ``anyOf`` with the alternatives produced by a union
+    # ``type`` array; handling it after the loop keeps the result independent of
+    # the key order in the source schema.
+    any_of_alternatives: list[Any] = []
+    existing_any_of = schema.get("anyOf")
+    if isinstance(existing_any_of, list):
+        any_of_alternatives.extend(
+            sanitize_gemini_schema(item, _root=root, _ref_path=_ref_path)
+            if isinstance(item, dict)
+            else item
+            for item in existing_any_of
+        )
+    type_any_of = cleaned.get("anyOf")
+    if isinstance(type_any_of, list):
+        any_of_alternatives.extend(type_any_of)
+    if any_of_alternatives:
+        cleaned["anyOf"] = any_of_alternatives
+    if type_nullable and ("type" in cleaned or "anyOf" in cleaned):
+        cleaned["nullable"] = True
+
+    if "const" in schema:
+        const_value = schema["const"]
+        if "type" not in cleaned and "anyOf" not in cleaned:
+            cleaned["type"] = _infer_json_type(const_value)
+        if "enum" not in cleaned:
+            cleaned["enum"] = [str(const_value)]
+
+    one_of = schema.get("oneOf")
+    if isinstance(one_of, list):
+        converted = [
+            sanitize_gemini_schema(item, _root=root, _ref_path=_ref_path)
+            if isinstance(item, dict)
+            else item
+            for item in one_of
+        ]
+        existing_any_of = cleaned.get("anyOf")
+        cleaned["anyOf"] = (
+            existing_any_of + converted if isinstance(existing_any_of, list) else converted
+        )
+
     # Gemini requires every entry in `required` to have a corresponding definition in `properties`.
     if isinstance(cleaned.get("properties"), dict) and isinstance(cleaned.get("required"), list):
         cleaned["required"] = [r for r in cleaned["required"] if r in cleaned["properties"]]
         if not cleaned["required"]:
             del cleaned["required"]
+
+    # OpenAPI 3.0's Schema requires every node to name a type/union, and an
+    # OBJECT node to carry non-empty properties; a cycle-break ref or a schema
+    # stripped to nothing gets a safe placeholder instead of an invalid ``{}``.
+    if "type" not in cleaned and "anyOf" not in cleaned:
+        cleaned["type"] = "string"
+    if cleaned.get("type") == "object" and not cleaned.get("properties"):
+        cleaned["properties"] = {"_": {"type": "string"}}
     return cleaned
 
 
@@ -137,6 +259,16 @@ class GeminiRequestBuilderMixin:
     def _build_provider_request(
         self, request: InternalRequest, context: BuildContext
     ) -> dict[str, Any]:
+        if request.n is not None and request.n > 1:
+            raise ProviderError(
+                message=(
+                    "Gemini generateContent returns one candidate; n > 1 is not "
+                    "supported by this provider."
+                ),
+                error_type="invalid_request_error",
+                status_code=400,
+                provider_name="gemini",
+            )
         # GenerateContentRequest.model is the resource name: "models/{model}".
         model = context.model or request.model
         body: dict[str, Any] = {"model": f"models/{model}" if model else model}
@@ -160,6 +292,8 @@ class GeminiRequestBuilderMixin:
             request.tools,
             request.chat_web_search_options,
         )
+        if isinstance(request.tool_choice, ToolChoiceAllowedTools):
+            tools_for_body = filter_tools_for_allowed_choice(tools_for_body, request.tool_choice)
         tool_entries = (
             self._convert_tools_to_gemini(
                 tools_for_body, model, model_family_overrides=context.model_family_overrides
@@ -338,11 +472,15 @@ class GeminiRequestBuilderMixin:
         thinking = resolve_thinking(request)
         if thinking is not None:
             if uses_thinking_level(effective_model, model_family_overrides):
-                gemini_thinking = convert_to_gemini(thinking)
+                gemini_thinking = convert_to_gemini(
+                    thinking, effective_model, model_family_overrides
+                )
                 if gemini_thinking:
                     config.update(gemini_thinking)
             elif uses_thinking_budget(effective_model, model_family_overrides):
-                gemini_thinking = convert_to_gemini_legacy(thinking)
+                gemini_thinking = convert_to_gemini_legacy(
+                    thinking, effective_model, model_family_overrides
+                )
                 if gemini_thinking:
                     config.update(gemini_thinking)
             else:
@@ -435,7 +573,7 @@ class GeminiRequestBuilderMixin:
         elif response_format.type != "json_object":
             return
 
-        if supports_json_schema_fields(model):
+        if supports_json_schema_fields(model, model_family_overrides):
             # ``TextResponseFormat.mime_type`` is a string enum, not a MIME string:
             # ``application/json`` is a bare 400 and a member-less text object is
             # rejected. The plain string form lives on legacy ``responseMimeType``.
@@ -631,9 +769,39 @@ class GeminiRequestBuilderMixin:
         if has_google_search:
             entry["google_search"] = google_search_tool
         for hosted in hosted_entries:
-            entry.update(hosted)
+            self._merge_hosted_gemini_tool(entry, hosted)
 
         return [entry] if entry else None
+
+    @staticmethod
+    def _merge_hosted_gemini_tool(entry: dict[str, Any], hosted: dict[str, Any]) -> None:
+        """Merge one hosted tool into the shared Tool object without overwriting lists."""
+        for key, value in hosted.items():
+            if key == "mcpServers" and isinstance(value, list):
+                existing = entry.setdefault(key, [])
+                if isinstance(existing, list):
+                    existing.extend(value)
+                else:
+                    entry[key] = value
+                continue
+            if key == "file_search" and isinstance(value, dict):
+                existing = entry.get(key)
+                if isinstance(existing, dict):
+                    merged = dict(existing)
+                    stores = list(existing.get("fileSearchStoreNames") or [])
+                    for store in value.get("fileSearchStoreNames") or []:
+                        if store not in stores:
+                            stores.append(store)
+                    if stores:
+                        merged["fileSearchStoreNames"] = stores
+                    for nested_key, nested_value in value.items():
+                        if nested_key != "fileSearchStoreNames" and nested_key not in merged:
+                            merged[nested_key] = nested_value
+                    entry[key] = merged
+                else:
+                    entry[key] = value
+                continue
+            entry[key] = value
 
     def _build_tool_config(
         self,
@@ -665,7 +833,13 @@ class GeminiRequestBuilderMixin:
                 if tool_choice not in mode_map:
                     allowed_names = [tool_choice]
             elif isinstance(tool_choice, ToolChoice):
-                mode_map = {"auto": "AUTO", "none": "NONE", "required": "ANY", "any": "ANY"}
+                mode_map = {
+                    "auto": "AUTO",
+                    "none": "NONE",
+                    "required": "ANY",
+                    "any": "ANY",
+                    "validated": "VALIDATED",
+                }
                 mode = mode_map.get(tool_choice.mode, "AUTO")
                 if tool_choice.name:
                     allowed_names = [tool_choice.name]
@@ -674,7 +848,12 @@ class GeminiRequestBuilderMixin:
                 if tool_choice.name:
                     allowed_names = [tool_choice.name]
             elif isinstance(tool_choice, ToolChoiceAllowedTools):
-                mode_map = {"auto": "AUTO", "required": "ANY", "none": "NONE"}
+                mode_map = {
+                    "auto": "AUTO",
+                    "required": "ANY",
+                    "none": "NONE",
+                    "validated": "VALIDATED",
+                }
                 mode = mode_map.get(tool_choice.allowed_tools.mode, "AUTO")
                 tool_names = [
                     t["name"]
@@ -687,9 +866,11 @@ class GeminiRequestBuilderMixin:
                 # Gemini cannot force an OpenAI hosted tool; let the model choose.
                 mode = "AUTO"
 
-            # ``allowedFunctionNames`` is only permitted with mode ANY (or
-            # VALIDATED); sending it with AUTO or NONE is a 400.
-            effective_allowed = allowed_names if mode == "ANY" else None
+            # ``allowedFunctionNames`` only goes with ANY/VALIDATED; AUTO plus a
+            # whitelist is a 400, so upgrade to VALIDATED and keep the list.
+            if allowed_names and mode == "AUTO":
+                mode = "VALIDATED"
+            effective_allowed = allowed_names if mode in ("ANY", "VALIDATED") else None
             if not (include_server_side and mode == "AUTO" and not effective_allowed):
                 function_calling: dict[str, Any] = {"mode": mode}
                 if effective_allowed:

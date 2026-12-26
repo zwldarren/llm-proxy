@@ -86,11 +86,16 @@ from llm_proxy.serialization.responses_toolkit import (
     NamespaceMapping,
     extract_reasoning_text,
     extract_summary_text,
+    flatten_history_tool_name,
     generate_item_id,
     restore_tool_name,
 )
 from llm_proxy.serialization.responses_toolkit import (
     parse_function_tool as _parse_tool,
+)
+from llm_proxy.serialization.tool_arguments import (
+    RAW_ARGUMENTS_KEY,
+    parse_wire_tool_arguments,
 )
 
 logger = logging.getLogger(__name__)
@@ -307,24 +312,34 @@ def _tool_search_call_item(
     arguments: Any,
     *,
     client_executed: bool,
+    extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build a ``tool_search_call`` input item.
-
-    A client-executed ``ToolUseBlock`` carries ``call_id``/``status``/``execution``; a
-    ``ServerToolUseBlock`` from the upstream's hosted call carries ``id`` only."""
+    """Build a ``tool_search_call`` input item preserving the dedicated wire fields."""
+    meta = extra or {}
+    item: dict[str, Any] = {"type": "tool_search_call"}
+    item_id = meta.get("responses_id")
+    if not item_id and not client_executed and block_id:
+        item_id = block_id
+    if isinstance(item_id, str) and item_id:
+        item["id"] = item_id
+    call_id = meta.get("responses_call_id")
+    if call_id is None and client_executed:
+        call_id = block_id
+    if call_id is not None:
+        item["call_id"] = call_id
+    status = meta.get("responses_status")
     if client_executed:
-        return {
-            "type": "tool_search_call",
-            "call_id": block_id,
-            "status": "completed",
-            "execution": "client",
-            "arguments": arguments,
-        }
-    return {
-        "type": "tool_search_call",
-        "id": block_id,
-        "arguments": arguments if isinstance(arguments, dict) else {},
-    }
+        item["status"] = status if isinstance(status, str) and status else "completed"
+    elif isinstance(status, str) and status:
+        item["status"] = status
+    execution = meta.get("responses_execution")
+    if not isinstance(execution, str) or not execution:
+        execution = "client" if client_executed else None
+    if execution:
+        item["execution"] = execution
+    args = meta.get("responses_arguments", arguments)
+    item["arguments"] = args if isinstance(args, dict) else (args if args is not None else {})
+    return item
 
 
 def _content_block_to_input_part(block: ContentBlock) -> dict[str, Any] | None:
@@ -390,12 +405,9 @@ def conversation_to_input_items(
 ) -> list[dict[str, Any]]:
     """Convert a materialized conversation back into OpenResponses input items.
 
-    The inverse of ``_dispatch_input_item``, so the result can be stored as
-    ``response.input`` and replayed by a ``previous_response_id`` request. System and
-    developer messages come first, then reasoning, tool calls and results, then content as
-    ``message`` items keeping the assistant ``phase``; document blocks become ``input_file``.
-    ``exclude_system_text`` skips the system message carrying the request ``instructions``,
-    which the response's own field restores."""
+    Items are emitted in block order so a turn's reasoning, text and tool calls keep
+    their original sequence. ``exclude_system_text`` skips the system message carrying
+    the request ``instructions``, which the response's own field restores."""
     from llm_proxy.models import RefusalBlock
     from llm_proxy.models.content_blocks import RedactedThinkingBlock
 
@@ -418,30 +430,128 @@ def conversation_to_input_items(
             sys_item["name"] = sys_msg.name
         items.append(sys_item)
 
-    for msg in conversation.messages:
-        reasoning_items: list[dict[str, Any]] = []
-        content_parts: list[dict[str, Any]] = []
-        tool_call_items: list[dict[str, Any]] = []
-        tool_output_items: list[dict[str, Any]] = []
+    def content_part(block: ContentBlock) -> dict[str, Any] | None:
+        part = _content_block_to_input_part(block)
+        if part is not None:
+            return part
+        if isinstance(block, RefusalBlock):
+            return {"type": "refusal", "refusal": block.refusal}
+        if isinstance(block, DocumentBlock):
+            if block.source.type == "base64":
+                media_type = block.source.media_type or "application/pdf"
+                document_part: dict[str, Any] = {
+                    "type": "input_file",
+                    "file_data": f"data:{media_type};base64,{block.source.data}",
+                }
+            elif block.source.type == "url":
+                document_part = {"type": "input_file", "file_url": block.source.data}
+            elif block.source.type == "file_id":
+                document_part = {"type": "input_file", "file_id": block.source.data}
+            elif block.source.type == "text":
+                return {
+                    "type": "input_text",
+                    "text": str(block.source.data) if block.source.data else "",
+                }
+            else:
+                return None
+            if block.title:
+                document_part["filename"] = block.title
+            return document_part
+        return None
 
+    def emit_tool_result(block: ToolResultBlock) -> None:
+        if block.discovered_tools is not None:
+            meta = block.extra or {}
+            output_item: dict[str, Any] = {
+                "type": "tool_search_output",
+                "id": meta.get("responses_id") or generate_item_id(),
+                "call_id": meta.get("responses_call_id", block.tool_use_id),
+                "status": meta.get("responses_status") or "completed",
+                "execution": meta.get("responses_execution") or "client",
+                "tools": block.discovered_tools,
+            }
+            items.append(output_item)
+            return
+        output_type = block.extra.get("responses_output_type", "function_call_output")
+        output: Any = block.content
+        if isinstance(output, list):
+            collapsed = collapse_text_blocks(output, drop_empty=True)
+            if collapsed is not None:
+                output = collapsed
+            else:
+                output = [
+                    part
+                    for part in (_content_block_to_input_part(p) for p in output)
+                    if part is not None
+                ]
+        output_item = {
+            "type": output_type,
+            "call_id": block.tool_use_id,
+            "output": output,
+        }
+        if block.namespace:
+            output_item["namespace"] = block.namespace
+        if block.name:
+            output_item["name"] = block.name
+        items.append(output_item)
+
+    def flush_message(role: str, phase: str | None, parts: list[dict[str, Any]]) -> None:
+        if not parts or role not in ("user", "assistant", "system", "developer"):
+            parts.clear()
+            return
+        output_parts = parts
+        if role == "assistant":
+            output_parts = [
+                {**part, "type": "output_text"} if part.get("type") == "input_text" else part
+                for part in parts
+            ]
+        content: Any = list(output_parts)
+        if (
+            role in ("system", "developer")
+            and len(parts) == 1
+            and parts[0] == {"type": "input_text", "text": parts[0].get("text", "")}
+        ):
+            content = parts[0]["text"]
+        message_item: dict[str, Any] = {
+            "type": "message",
+            "role": role,
+            "content": content,
+        }
+        if role == "assistant" and phase in ("commentary", "final_answer"):
+            message_item["phase"] = phase
+        items.append(message_item)
+        parts.clear()
+
+    for msg in conversation.messages:
+        pending_parts: list[dict[str, Any]] = []
         for block in msg.content:
             if isinstance(block, ThinkingBlock):
+                flush_message(msg.role, msg.phase, pending_parts)
                 reasoning_item: dict[str, Any] = {"type": "reasoning", "summary": []}
-                if block.thinking:
+                summary_text = block.summary_text
+                content_text = "" if block.summary_only else block.thinking
+                if content_text:
+                    reasoning_item["content"] = [{"type": "reasoning_text", "text": content_text}]
+                if summary_text is not None:
+                    if summary_text:
+                        reasoning_item["summary"] = [{"type": "summary_text", "text": summary_text}]
+                elif block.thinking:
                     reasoning_item["summary"] = [{"type": "summary_text", "text": block.thinking}]
                     reasoning_item["content"] = [{"type": "reasoning_text", "text": block.thinking}]
-                # Bridge Anthropic verification payloads into ``encrypted_content``, the only
-                # Responses field that round-trips them. ``signature`` wins over a genuine
-                # ``encrypted_content``; keep this order identical to ``_format_thinking_block``.
                 native_payload = block.signature or block.encrypted_content
                 if native_payload:
                     reasoning_item["encrypted_content"] = tag_credential(
                         block.signature_origin, native_payload
                     )
-                if reasoning_item["summary"] or reasoning_item.get("encrypted_content"):
-                    reasoning_items.append(reasoning_item)
+                if (
+                    reasoning_item["summary"]
+                    or reasoning_item.get("content")
+                    or reasoning_item.get("encrypted_content")
+                ):
+                    items.append(reasoning_item)
             elif isinstance(block, RedactedThinkingBlock) and block.data:
-                reasoning_items.append(
+                flush_message(msg.role, msg.phase, pending_parts)
+                items.append(
                     {
                         "type": "reasoning",
                         "content": [{"type": "reasoning_text", "text": REDACTED_THINKING_TEXT}],
@@ -450,40 +560,53 @@ def conversation_to_input_items(
                     }
                 )
             elif isinstance(block, ToolUseBlock):
+                flush_message(msg.role, msg.phase, pending_parts)
                 if block.name == "tool_search":
-                    # Keep the native tool_search type so a continuation replays it as a tool_search
-                    # call, preserving the client's lazy-loading semantics.
-                    tool_call_items.append(
+                    items.append(
                         _tool_search_call_item(
                             block.id,
                             block.input,
                             client_executed=True,
+                            extra=block.extra,
                         )
                     )
                 else:
+                    raw_args = block.extra.get(RAW_ARGUMENTS_KEY)
                     function_call_item: dict[str, Any] = {
                         "type": "function_call",
                         "call_id": block.id,
                         "name": block.name,
-                        "arguments": orjson.dumps(block.input).decode(),
+                        "arguments": (
+                            raw_args
+                            if isinstance(raw_args, str)
+                            else orjson.dumps(block.input).decode()
+                        ),
                     }
+                    if block.namespace:
+                        function_call_item["namespace"] = block.namespace
                     if block.thought_signature:
                         function_call_item["thought_signature"] = tag_credential(
                             block.thought_signature_origin, block.thought_signature
                         )
-                    tool_call_items.append(function_call_item)
+                    items.append(function_call_item)
             elif isinstance(block, CustomToolUseBlock):
-                tool_call_items.append(
-                    {
-                        "type": "custom_tool_call",
-                        "call_id": block.id,
-                        "name": block.name,
-                        "input": block.input,
-                    }
-                )
+                flush_message(msg.role, msg.phase, pending_parts)
+                custom_item: dict[str, Any] = {
+                    "type": "custom_tool_call",
+                    "call_id": block.id,
+                    "name": block.name,
+                    "input": block.input,
+                }
+                namespace = block.extra.get("namespace") if block.extra else None
+                if isinstance(namespace, str) and namespace:
+                    custom_item["namespace"] = namespace
+                if block.extra.get("thought_signature"):
+                    custom_item["thought_signature"] = tag_credential(
+                        None, block.extra["thought_signature"]
+                    )
+                items.append(custom_item)
             elif isinstance(block, ServerToolUseBlock):
-                # Native item types keep the round-trip semantics: a custom_tool_call would turn web
-                # search into an opaque client tool instead of a completed server search.
+                flush_message(msg.role, msg.phase, pending_parts)
                 if is_web_search_tool_name(block.name):
                     upstream_action = block.extra.get("responses_action") if block.extra else None
                     if not isinstance(upstream_action, dict):
@@ -504,7 +627,10 @@ def conversation_to_input_items(
                         block.id,
                         block.input.get("arguments", block.input),
                         client_executed=False,
+                        extra=block.extra,
                     )
+                    if block.extra and block.extra.get("responses_raw_arguments") is not None:
+                        item["arguments"] = block.extra["responses_raw_arguments"]
                 else:
                     item = {
                         "type": "custom_tool_call",
@@ -516,102 +642,19 @@ def conversation_to_input_items(
                             else block.input
                         ),
                     }
-                tool_call_items.append(item)
-            elif isinstance(block, ToolResultBlock) and block.discovered_tools is not None:
-                # Re-emit ``tool_search_output`` from the definitions the block carries, not from
-                # their JSON rendering in ``content``.
-                tool_output_items.append(
-                    {
-                        "type": "tool_search_output",
-                        "call_id": block.tool_use_id,
-                        "status": "completed",
-                        "execution": "client",
-                        "tools": block.discovered_tools,
-                    }
-                )
+                items.append(item)
             elif isinstance(block, ToolResultBlock):
-                output: Any = block.content
-                if isinstance(output, list):
-                    collapsed = collapse_text_blocks(output, drop_empty=True)
-                    if collapsed is not None:
-                        output = collapsed
-                    else:
-                        output = [
-                            part
-                            for part in (_content_block_to_input_part(p) for p in output)
-                            if part is not None
-                        ]
-                if output:
-                    tool_output_items.append(
-                        {
-                            "type": "function_call_output",
-                            "call_id": block.tool_use_id,
-                            "output": output,
-                        }
-                    )
-            elif (part := _content_block_to_input_part(block)) is not None:
-                content_parts.append(part)
-            elif isinstance(block, DocumentBlock):
-                # No ``document`` content type on this wire: re-emit as ``input_file`` (or
-                # ``input_text`` for a text source) so a document survives storage.
-                if block.source.type == "base64":
-                    media_type = block.source.media_type or "application/pdf"
-                    document_part: dict[str, Any] = {
-                        "type": "input_file",
-                        "file_data": f"data:{media_type};base64,{block.source.data}",
-                    }
-                elif block.source.type == "url":
-                    document_part = {"type": "input_file", "file_url": block.source.data}
-                elif block.source.type == "file_id":
-                    document_part = {"type": "input_file", "file_id": block.source.data}
-                elif block.source.type == "text":
-                    content_parts.append(
-                        {
-                            "type": "input_text",
-                            "text": str(block.source.data) if block.source.data else "",
-                        }
-                    )
-                    continue
-                else:
-                    continue
-                if block.title:
-                    document_part["filename"] = block.title
-                content_parts.append(document_part)
-            elif isinstance(block, RefusalBlock):
-                content_parts.append({"type": "refusal", "refusal": block.refusal})
-
-        items.extend(reasoning_items)
-        if content_parts and msg.role in ("user", "assistant", "system", "developer"):
-            message_item: dict[str, Any] = {
-                "type": "message",
-                "role": msg.role,
-                "content": content_parts,
-            }
-            if msg.role == "assistant" and msg.phase in ("commentary", "final_answer"):
-                message_item["phase"] = msg.phase
-            items.append(message_item)
-        items.extend(tool_call_items)
-        items.extend(tool_output_items)
+                flush_message(msg.role, msg.phase, pending_parts)
+                emit_tool_result(block)
+            elif (part := content_part(block)) is not None:
+                pending_parts.append(part)
+        flush_message(msg.role, msg.phase, pending_parts)
     return items
 
 
-def _parse_tool_arguments(args: Any) -> dict[str, Any]:
-    """Parse a ``function_call`` arguments value into a dict.
-
-    ``ToolUseBlock.input`` is typed ``dict[str, Any]``; keeping the raw JSON string would
-    make the Chat converter double-encode it, so the model would receive garbage.
-    Invalid JSON becomes ``{}`` and non-object values are wrapped under ``"value"``."""
-    if not args:
-        return {}
-    if isinstance(args, dict):
-        return args
-    if not isinstance(args, str):
-        return {"value": args}
-    try:
-        parsed = orjson.loads(args)
-    except orjson.JSONDecodeError:
-        return {}
-    return parsed if isinstance(parsed, dict) else {"value": parsed}
+def _parse_tool_arguments(args: Any) -> tuple[dict[str, Any], str | None]:
+    """Parse a ``function_call`` arguments value, preserving invalid strings."""
+    return parse_wire_tool_arguments(args)
 
 
 def _parse_tool_choice(choice: Any) -> ToolChoiceSpec | None:
@@ -696,68 +739,82 @@ def _parse_tool_choice(choice: Any) -> ToolChoiceSpec | None:
 def _tool_call_like_item_to_use_block(
     item_dict: dict[str, Any],
 ) -> ToolUseBlock | CustomToolUseBlock | None:
-    """Map a tool-call-like input item to a ToolUseBlock.
-
-    Covers custom_tool_call, local_shell_call and tool_search_call; ``function_call`` is
-    handled inline by callers to keep ``thought_signature`` passthrough."""
+    """Map a tool-call-like input item to a ToolUseBlock, preserving wire metadata."""
     item_type = item_dict.get("type")
     if item_type is None and "role" in item_dict and "content" in item_dict:
-        # EasyInputMessage omits ``type: "message"``; recover it when a nested
-        # validation miss caused ItemParam to fall back to raw dict.
         item_type = "message"
-    call_id = item_dict.get("call_id") or generate_item_id()
+    call_id = item_dict.get("call_id")
+    item_id = item_dict.get("id")
+    namespace = item_dict.get("namespace")
     if item_type == "custom_tool_call":
-        # Keep the raw freeform input (e.g. Codex's exec JavaScript) instead of parsing JSON
-        # arguments; provider serializers re-wrap it into the custom-tool bridge's
-        # {"content": ...} envelope.
         raw_input = item_dict.get("input", "")
         if not isinstance(raw_input, str):
             raw_input = orjson.dumps(raw_input).decode()
+        extra: dict[str, Any] = {}
+        if isinstance(namespace, str) and namespace:
+            extra["namespace"] = namespace
+        if item_dict.get("thought_signature"):
+            extra["thought_signature"] = item_dict["thought_signature"]
         return CustomToolUseBlock(
-            id=call_id,
+            id=call_id or item_id or generate_item_id(),
             name=item_dict.get("name", ""),
             input=raw_input,
+            extra=extra,
         )
     if item_type == "local_shell_call":
         action = item_dict.get("action")
         return ToolUseBlock(
-            id=call_id,
+            id=call_id or item_id or generate_item_id(),
             name="local_shell",
             input=action if isinstance(action, dict) else {"type": "exec"},
         )
     if item_type == "tool_search_call":
         args = item_dict.get("arguments")
+        extra = {
+            "responses_id": item_id,
+            "responses_call_id": call_id,
+            "responses_execution": item_dict.get("execution"),
+            "responses_status": item_dict.get("status"),
+            "responses_raw_arguments": args,
+        }
         return ToolUseBlock(
-            id=call_id,
+            id=call_id or item_id or generate_item_id(),
             name="tool_search",
             input=args if isinstance(args, dict) else {},
+            extra={k: v for k, v in extra.items() if v is not None},
         )
     return None
 
 
 def _tool_output_like_item_to_result_block(item_dict: dict[str, Any]) -> ToolResultBlock | None:
-    """Map a tool-output-like input item to a ToolResultBlock.
-
-    Covers custom_tool_call_output, local_shell_call_output and tool_search_output;
-    ``function_call_output`` is handled inline by callers."""
+    """Map a tool-output-like input item to a ToolResultBlock preserving its subtype."""
     item_type = item_dict.get("type")
     if item_type is None and "role" in item_dict and "content" in item_dict:
-        # EasyInputMessage omits ``type: "message"``; recover it when a nested
-        # validation miss caused ItemParam to fall back to raw dict.
         item_type = "message"
     if item_type in ("custom_tool_call_output", "local_shell_call_output"):
+        extra = {"responses_output_type": item_type}
+        if item_dict.get("name"):
+            extra["responses_name"] = item_dict["name"]
         return ToolResultBlock(
             tool_use_id=item_dict.get("call_id", ""),
             content=_parse_tool_output_content(item_dict.get("output", "")),
+            namespace=item_dict.get("namespace"),
+            name=item_dict.get("name"),
+            extra=extra,
         )
     if item_type == "tool_search_output":
-        # ``discovered_tools`` is the structured copy, so the materialize round-trip re-emits
-        # them without re-parsing ``content``.
         tools = _discovered_tools_from_item(item_dict)
+        extra = {
+            "responses_id": item_dict.get("id"),
+            "responses_call_id": item_dict.get("call_id"),
+            "responses_execution": item_dict.get("execution"),
+            "responses_status": item_dict.get("status"),
+        }
         return ToolResultBlock(
-            tool_use_id=item_dict.get("call_id") or generate_item_id(),
+            tool_use_id=item_dict.get("call_id") or item_dict.get("id") or generate_item_id(),
             content=orjson.dumps(tools).decode() if tools else "",
-            discovered_tools=tools or None,
+            discovered_tools=tools,
+            extra={k: v for k, v in extra.items() if v is not None},
         )
     return None
 
@@ -801,11 +858,14 @@ def _flush_pending_turn(
     pending_web_search_calls: list[tuple[str, str]],
     messages: list[Message],
     pending_phase: list[str | None],
+    pending_has_message: list[bool] | None = None,
 ) -> None:
     _flush_pending_assistant(
         pending_assistant_blocks, pending_web_search_calls, messages, pending_phase[0]
     )
     pending_phase[0] = None
+    if pending_has_message is not None:
+        pending_has_message[0] = False
 
 
 def _process_message_item(
@@ -815,43 +875,47 @@ def _process_message_item(
     pending_assistant_blocks: list[ContentBlock],
     pending_web_search_calls: list[tuple[str, str]],
     pending_phase: list[str | None],
+    pending_has_message: list[bool],
 ) -> None:
     role = item_dict.get("role", "")
     content = item_dict.get("content")
     if role == "system":
         _flush_pending_turn(
-            pending_assistant_blocks, pending_web_search_calls, messages, pending_phase
+            pending_assistant_blocks,
+            pending_web_search_calls,
+            messages,
+            pending_phase,
+            pending_has_message,
         )
-        if isinstance(content, str):
-            system_content = content
-        elif isinstance(content, list):
-            parts = []
-            for part in content:
-                if isinstance(part, dict):
-                    parts.append(part.get("text", ""))
-                elif hasattr(part, "text"):
-                    parts.append(part.text)
-            system_content = "\n".join(parts)
-        else:
-            system_content = str(content) if content else ""
-        system_messages.append(SystemMessage.from_text(role="system", text=system_content))
+        content_blocks = _convert_input_content(content)
+        messages.append(Message(role="system", content=content_blocks))
         return
     content_blocks = _convert_input_content(content)
     if role == "assistant":
         phase = item_dict.get("phase")
-        if phase in ("commentary", "final_answer"):
-            # A phase change splits one assistant turn into distinct items (commentary then
-            # final_answer), so flush the pending blocks first instead of merging them under the
-            # last phase.
-            if pending_phase[0] is not None and pending_phase[0] != phase:
-                _flush_pending_turn(
-                    pending_assistant_blocks, pending_web_search_calls, messages, pending_phase
-                )
+        if phase not in ("commentary", "final_answer"):
+            phase = None
+        if pending_has_message[0] or (
+            phase is not None and pending_phase[0] is not None and pending_phase[0] != phase
+        ):
+            _flush_pending_turn(
+                pending_assistant_blocks,
+                pending_web_search_calls,
+                messages,
+                pending_phase,
+                pending_has_message,
+            )
+        if phase is not None:
             pending_phase[0] = phase
+        pending_has_message[0] = True
         pending_assistant_blocks.extend(content_blocks)
     else:
         _flush_pending_turn(
-            pending_assistant_blocks, pending_web_search_calls, messages, pending_phase
+            pending_assistant_blocks,
+            pending_web_search_calls,
+            messages,
+            pending_phase,
+            pending_has_message,
         )
         messages.append(Message(role=role, content=content_blocks))
 
@@ -860,13 +924,20 @@ def _process_function_call_item(
     item_dict: dict[str, Any],
     pending_assistant_blocks: list[ContentBlock],
 ) -> None:
+    parsed_args, raw_args = _parse_tool_arguments(item_dict.get("arguments", "{}"))
+    extra: dict[str, Any] = (
+        {"thought_signature": item_dict["thought_signature"]}
+        if item_dict.get("thought_signature")
+        else {}
+    )
+    if raw_args is not None:
+        extra[RAW_ARGUMENTS_KEY] = raw_args
     block = ToolUseBlock(
         id=item_dict.get("call_id", generate_item_id()),
         name=item_dict.get("name", ""),
-        input=_parse_tool_arguments(item_dict.get("arguments", "{}")),
-        extra={"thought_signature": item_dict.get("thought_signature")}
-        if item_dict.get("thought_signature")
-        else {},
+        input=parsed_args,
+        extra=extra,
+        namespace=item_dict.get("namespace"),
     )
     untag_block_credential(block)
     pending_assistant_blocks.append(block)
@@ -962,6 +1033,8 @@ def _process_function_call_output_item(
                 ToolResultBlock(
                     tool_use_id=item_dict.get("call_id", ""),
                     content=output,
+                    namespace=item_dict.get("namespace"),
+                    name=item_dict.get("name"),
                 )
             ],
         )
@@ -985,18 +1058,33 @@ def _process_reasoning_item(
     item_dict: dict[str, Any],
     pending_assistant_blocks: list[ContentBlock],
 ) -> None:
-    thinking_text = extract_reasoning_text(item_dict.get("content", []))
-    if not thinking_text:
-        thinking_text = extract_summary_text(item_dict.get("summary", []))
+    content_text = extract_reasoning_text(item_dict.get("content", []))
+    summary_text = extract_summary_text(item_dict.get("summary", []))
     encrypted = item_dict.get("encrypted_content")
-    if thinking_text == REDACTED_THINKING_TEXT and encrypted:
-        # Round-trip of a redacted_thinking block: the opaque data rides in
-        # ``encrypted_content`` (see conversation_to_input_items).
+    if (content_text or summary_text) == REDACTED_THINKING_TEXT and encrypted:
         redacted_block = RedactedThinkingBlock(data=encrypted)
         untag_block_credential(redacted_block)
         pending_assistant_blocks.append(redacted_block)
-    elif thinking_text or encrypted:
-        thinking_block = ThinkingBlock(thinking=thinking_text, encrypted_content=encrypted)
+    elif content_text or summary_text or encrypted:
+        if content_text:
+            thinking_block = ThinkingBlock(
+                thinking=content_text,
+                summary_text=summary_text,
+                encrypted_content=encrypted,
+            )
+        elif summary_text:
+            thinking_block = ThinkingBlock(
+                thinking=summary_text,
+                summary_text=summary_text,
+                summary_only=True,
+                encrypted_content=encrypted,
+            )
+        else:
+            thinking_block = ThinkingBlock(
+                thinking="",
+                summary_text=None,
+                encrypted_content=encrypted,
+            )
         untag_block_credential(thinking_block)
         pending_assistant_blocks.append(thinking_block)
 
@@ -1124,6 +1212,7 @@ def _dispatch_input_item(
     pending_assistant_blocks: list[ContentBlock],
     pending_web_search_calls: list[tuple[str, str]],
     pending_phase: list[str | None],
+    pending_has_message: list[bool],
     request: Any,
     seen_items: dict[str, dict[str, Any]],
     unresolved_refs: list[tuple[int, str]] | None = None,
@@ -1154,6 +1243,7 @@ def _dispatch_input_item(
                     pending_web_search_calls,
                     messages,
                     pending_phase,
+                    pending_has_message,
                 )
                 unresolved_refs.append((len(messages), ref_id))
             return
@@ -1172,6 +1262,7 @@ def _dispatch_input_item(
             pending_assistant_blocks,
             pending_web_search_calls,
             pending_phase,
+            pending_has_message,
         )
     elif item_type == "function_call":
         _process_function_call_item(item_dict, pending_assistant_blocks)
@@ -1179,7 +1270,11 @@ def _dispatch_input_item(
         _process_tool_call_like_item(item_dict, pending_assistant_blocks)
     elif item_type == "function_call_output":
         _flush_pending_turn(
-            pending_assistant_blocks, pending_web_search_calls, messages, pending_phase
+            pending_assistant_blocks,
+            pending_web_search_calls,
+            messages,
+            pending_phase,
+            pending_has_message,
         )
         _process_function_call_output_item(item_dict, messages)
     elif item_type in (
@@ -1188,7 +1283,11 @@ def _dispatch_input_item(
         "tool_search_output",
     ):
         _flush_pending_turn(
-            pending_assistant_blocks, pending_web_search_calls, messages, pending_phase
+            pending_assistant_blocks,
+            pending_web_search_calls,
+            messages,
+            pending_phase,
+            pending_has_message,
         )
         _process_tool_output_like_item(item_dict, messages, discovered)
     elif item_type == "reasoning":
@@ -1208,6 +1307,7 @@ def _dispatch_input_item(
                     pending_assistant_blocks,
                     pending_web_search_calls,
                     pending_phase,
+                    pending_has_message,
                     request,
                     seen_items,
                     unresolved_refs,
@@ -1217,14 +1317,22 @@ def _dispatch_input_item(
             _process_compaction_item(item_dict, pending_assistant_blocks)
     elif item_type == "agent_message":
         _flush_pending_turn(
-            pending_assistant_blocks, pending_web_search_calls, messages, pending_phase
+            pending_assistant_blocks,
+            pending_web_search_calls,
+            messages,
+            pending_phase,
+            pending_has_message,
         )
         _process_agent_message_item(item_dict, messages)
     elif item_type == "web_search_call":
         _process_web_search_call_item(item_dict, pending_assistant_blocks, pending_web_search_calls)
     elif item_type == "additional_tools":
         _flush_pending_turn(
-            pending_assistant_blocks, pending_web_search_calls, messages, pending_phase
+            pending_assistant_blocks,
+            pending_web_search_calls,
+            messages,
+            pending_phase,
+            pending_has_message,
         )
         _process_additional_tools_item(item_dict, request)
 
@@ -1264,6 +1372,7 @@ def _convert_request_to_unified(
         pending_web_search_calls: list[tuple[str, str]] = []
         # Mutable holder for the phase of the assistant turn being accumulated.
         pending_phase: list[str | None] = [None]
+        pending_has_message: list[bool] = [False]
         # Items seen so far, by id, for ``item_reference`` resolution.
         seen_items: dict[str, dict[str, Any]] = {}
 
@@ -1276,6 +1385,7 @@ def _convert_request_to_unified(
                 pending_assistant_blocks,
                 pending_web_search_calls,
                 pending_phase,
+                pending_has_message,
                 request,
                 seen_items,
                 unresolved_item_refs,
@@ -1295,7 +1405,10 @@ def _convert_request_to_unified(
             convert_responses_tools,
         )
 
-        raw_tools = [t if isinstance(t, dict) else t.model_dump() for t in request.tools]
+        raw_tools = [
+            t if isinstance(t, dict) else t.model_dump(exclude_none=True, by_alias=True)
+            for t in request.tools
+        ]
         tools, namespace_mapping, preserved_tools = convert_responses_tools(raw_tools)
         if not tools:
             tools = None
@@ -1312,6 +1425,27 @@ def _convert_request_to_unified(
     namespace_map.update(discovered_namespace_map)
 
     tool_choice = _parse_tool_choice(request.tool_choice)
+    if namespace_map and tool_choice is not None:
+        from llm_proxy.models.tools import ToolChoiceCustom, ToolChoiceFunction, ToolChoiceNamed
+
+        raw_choice = request.tool_choice
+        raw_namespace = getattr(raw_choice, "namespace", None)
+        if raw_namespace is None and isinstance(raw_choice, dict):
+            raw_namespace = raw_choice.get("namespace")
+        namespace_arg = raw_namespace if isinstance(raw_namespace, str) else None
+        if isinstance(tool_choice, (ToolChoiceFunction, ToolChoiceNamed)):
+            if tool_choice.name:
+                tool_choice = ToolChoiceFunction(
+                    name=flatten_history_tool_name(
+                        namespace_map, tool_choice.name, namespace=namespace_arg
+                    )
+                )
+        elif isinstance(tool_choice, ToolChoiceCustom):
+            tool_choice = ToolChoiceCustom(
+                name=flatten_history_tool_name(
+                    namespace_map, tool_choice.name, namespace=namespace_arg
+                )
+            )
 
     openai_params = OpenAISpecificParams()
     has_openai_params = False
@@ -1358,9 +1492,7 @@ def _convert_request_to_unified(
             if fmt_type == "json_schema":
                 # Internal convention (as in the Chat parser): the full wrapper
                 # {name, description, schema, strict} lives in ``ResponseFormat.json_schema``.
-                wrapper: dict[str, Any] = {
-                    k: v for k, v in fmt_dict.items() if k != "type" and v is not None
-                }
+                wrapper: dict[str, Any] = {k: v for k, v in fmt_dict.items() if k != "type"}
                 # Guard against model_dump() with alias disabled producing schema_.
                 if "schema_" in wrapper and "schema" not in wrapper:
                     wrapper["schema"] = wrapper.pop("schema_")
@@ -1683,6 +1815,8 @@ def normalize_responses_annotation(citation: dict[str, Any]) -> dict[str, Any] |
             "end_index": 0,
             "title": citation.get("title") or citation.get("document_title", ""),
         }
+    if ctype in ("file_citation", "container_file_citation", "file_path"):
+        return dict(citation)
     return None
 
 
@@ -1719,12 +1853,13 @@ def _format_text_block(
                 for t in response.logprobs.content
             ]
         text_part["logprobs"] = logprobs_list
+    phase = block.phase if block.phase in ("commentary", "final_answer") else "final_answer"
     return {
         "type": "message",
         "id": generate_item_id(),
         "status": "completed",
         "role": "assistant",
-        "phase": "final_answer",
+        "phase": phase,
         "content": [text_part],
     }
 
@@ -1737,32 +1872,33 @@ def _format_thinking_block(
 ) -> dict[str, Any]:
     """Format a thinking block as a completed reasoning item.
 
-    The plaintext rides both carriers a Responses endpoint may read: ``summary``
-    (OpenAI) and ``content``/``reasoning_text`` (DeepSeek, which documents
-    ``summary`` as unsupported and would otherwise lose the reasoning silently).
-
-    A verification payload (signature, redacted data) has no Responses field, so
-    ``encrypted_content`` carries it ungated; it is tagged with its issuer
-    (``core.reasoning_credentials``) so a later request can tell an Anthropic
-    signature from a genuine OpenAI blob. A genuine ``encrypted_content`` stays
-    include-gated while the response is stored."""
+    ``content`` (``reasoning_text``) and ``summary`` (``summary_text``) stay separate
+    when the source carried both; an explicit encrypted credential is always emitted."""
+    del include, stateless
     text = REDACTED_THINKING_TEXT if isinstance(block, RedactedThinkingBlock) else block.thinking
     origin = block.signature_origin
+    summary_text = getattr(block, "summary_text", None)
+    summary_only = bool(getattr(block, "summary_only", False))
+    if summary_text is None:
+        content_parts = [{"type": "reasoning_text", "text": text}] if text else []
+        summary_parts = [{"type": "summary_text", "text": text}] if text else []
+    else:
+        source_text = text if isinstance(block, RedactedThinkingBlock) else block.thinking
+        content_text = "" if summary_only else source_text
+        content_parts = [{"type": "reasoning_text", "text": content_text}] if content_text else []
+        summary_parts = [{"type": "summary_text", "text": summary_text}] if summary_text else []
     reasoning_item: dict[str, Any] = {
         "type": "reasoning",
         "id": generate_item_id(),
         "status": "completed",
-        "content": [{"type": "reasoning_text", "text": text}] if text else [],
-        "summary": [{"type": "summary_text", "text": text}] if text else [],
+        "content": content_parts,
+        "summary": summary_parts,
     }
     native_payload = getattr(block, "signature", None) or getattr(block, "data", None)
-    requested = stateless or (bool(include) and "reasoning.encrypted_content" in include)
     encrypted = getattr(block, "encrypted_content", None)
     if native_payload:
-        # It wins over a genuine encrypted_content, which stays include-gated:
-        # dropping it would leave the next turn's block unsigned at its issuer.
         reasoning_item["encrypted_content"] = tag_credential(origin, native_payload)
-    elif encrypted and requested:
+    elif encrypted:
         reasoning_item["encrypted_content"] = tag_credential(origin, encrypted)
     return reasoning_item
 
@@ -1829,6 +1965,7 @@ def _format_tool_use_block(
         return ws_item
 
     if name == "tool_search":
+        meta = block.extra or {}
         ts_args = block.input
         if isinstance(ts_args, str):
             try:
@@ -1839,20 +1976,56 @@ def _format_tool_use_block(
                     ts_args[:200],
                 )
                 ts_args = {}
-        return {
+        if "responses_raw_arguments" in meta:
+            ts_args = meta["responses_raw_arguments"]
+        elif (
+            isinstance(block, ServerToolUseBlock)
+            and not meta
+            and isinstance(block.input, dict)
+            and set(block.input) == {"arguments"}
+        ):
+            ts_args = block.input["arguments"]
+        if isinstance(block, ServerToolUseBlock) and not meta:
+            return {
+                "type": "tool_search_call",
+                "id": block.id,
+                "arguments": ts_args if isinstance(ts_args, dict) else {},
+            }
+        item: dict[str, Any] = {
             "type": "tool_search_call",
-            "id": generate_item_id(),
-            "call_id": block.id,
-            "status": "completed",
-            "execution": "client",
+            "id": meta.get("responses_id") or generate_item_id(),
             "arguments": ts_args if isinstance(ts_args, dict) else {},
         }
+        if isinstance(block, ToolUseBlock) and not isinstance(block, ServerToolUseBlock):
+            item["call_id"] = meta.get("responses_call_id", block.id)
+        elif meta.get("responses_call_id") is not None:
+            item["call_id"] = meta["responses_call_id"]
+        if "responses_status" in meta:
+            item["status"] = meta["responses_status"]
+        if "responses_execution" in meta:
+            item["execution"] = meta["responses_execution"]
+        elif isinstance(block, ToolUseBlock) and not isinstance(block, ServerToolUseBlock):
+            item["status"] = item.get("status", "completed")
+            item["execution"] = item.get("execution", "client")
+        return item
 
     display_name, namespace = restore_tool_name(context.namespace_map, block.name)
+    block_namespace = getattr(block, "namespace", None)
+    if not block_namespace and isinstance(block, CustomToolUseBlock):
+        block_namespace = (block.extra or {}).get("namespace")
+    if block_namespace:
+        namespace = block_namespace
+        mapped = context.namespace_map.get(display_name) if context.namespace_map else None
+        if mapped and len(mapped) >= 2 and mapped[0] == block_namespace:
+            display_name = mapped[-1]
 
-    args = block.input
-    if isinstance(args, dict):
-        args = orjson.dumps(args).decode()
+    raw_args = block.extra.get(RAW_ARGUMENTS_KEY)
+    if isinstance(raw_args, str):
+        args = raw_args
+    else:
+        args = block.input
+        if isinstance(args, dict):
+            args = orjson.dumps(args).decode()
 
     # Keep the custom tool type when the request declared this name as a custom tool;
     # matching tolerates the short history name (``exec``) instead of the flattened
@@ -1880,7 +2053,9 @@ def _format_tool_use_block(
     else:
         func_call_item["arguments"] = args
     if isinstance(block, ToolUseBlock) and block.extra.get("thought_signature"):
-        func_call_item["thought_signature"] = block.extra["thought_signature"]
+        func_call_item["thought_signature"] = tag_credential(
+            block.thought_signature_origin, block.extra["thought_signature"]
+        )
     return func_call_item
 
 
@@ -1961,26 +2136,35 @@ def _format_tool_result_block(block: Any) -> dict[str, Any] | None:
                     tools[:200],
                 )
                 tools = []
-        return {
+        meta = block.extra or {}
+        item: dict[str, Any] = {
             "type": "tool_search_output",
-            "id": generate_item_id(),
-            "call_id": block.tool_use_id,
-            "status": "completed",
-            "execution": "client",
+            "id": meta.get("responses_id") or generate_item_id(),
+            "call_id": meta.get("responses_call_id", block.tool_use_id),
+            "status": meta.get("responses_status") or "completed",
+            "execution": meta.get("responses_execution") or "client",
             "tools": tools,
         }
+        return item
     content = block.content
     if isinstance(content, list):
         content = _content_blocks_to_text(content)
     elif not isinstance(content, str):
         content = str(content)
-    return {
-        "type": "function_call_output",
-        "id": generate_item_id(),
+    meta = getattr(block, "extra", None) or {}
+    output_type = meta.get("responses_output_type", "function_call_output")
+    item = {
+        "type": output_type,
+        "id": meta.get("responses_id") or generate_item_id(),
         "call_id": block.tool_use_id,
         "output": content,
         "status": "completed",
     }
+    if getattr(block, "namespace", None):
+        item["namespace"] = block.namespace
+    if getattr(block, "name", None):
+        item["name"] = block.name
+    return item
 
 
 def _format_output_item(
@@ -2047,6 +2231,14 @@ def _build_status_and_error(
         provider_reason = (response.provider_info or {}).get("incomplete_reason")
         incomplete_reason = provider_reason or incomplete_reason_from_finish(finish_reason)
         incomplete_details = {"reason": incomplete_reason}
+    elif finish_reason == "schema_enforcement_failed":
+        status = "failed"
+        error = {
+            "code": "schema_enforcement_failed",
+            "message": "Provider response failed schema enforcement.",
+            "type": "invalid_request_error",
+            "param": None,
+        }
     elif finish_reason == "error":
         status = "failed"
         # A 2xx response object whose status is failed/cancelled must surface the upstream
@@ -2103,11 +2295,17 @@ def _build_usage(response: InternalResponse) -> dict[str, Any]:
         if response.usage.prompt_tokens_details
         else None
     )
-    if long_writes:
+    long_ttl = (
+        response.usage.prompt_tokens_details.cache_write_long_ttl
+        if response.usage.prompt_tokens_details
+        else None
+    )
+    if long_writes and long_ttl != "1h":
         prompt_details["cache_write_tokens_details"] = {"ttl_12h_tokens": long_writes}
     # The canonical record's snake_case keys duplicate what the client reads under
     # ``input_tokens_details``; leaving both would report one fact twice.
     prompt_details.pop("cache_write_long_tokens", None)
+    prompt_details.pop("cache_write_long_ttl", None)
     if prompt_details:
         usage_payload["prompt_tokens_details"] = prompt_details
     completion_details = (
@@ -2262,7 +2460,12 @@ class OpenResponsesProtocolSerializer(ProtocolSerializer):
 
         # Cache reasoning by call_id for the next turn; a write failure must never fail the
         # response.
-        try_cache_reasoning_from_responses_output(output, response_id, logger_prefix="Serializer")
+        try_cache_reasoning_from_responses_output(
+            output,
+            response_id,
+            logger_prefix="Serializer",
+            tenant=getattr(context, "tenant_id", None),
+        )
 
         return _build_response_resource(
             context,

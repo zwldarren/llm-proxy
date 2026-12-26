@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import re
 import uuid
 from collections.abc import Callable
@@ -120,9 +121,9 @@ def safe_float(value: Any, default: float = 0.0) -> float:
     return default if coerced is None else coerced
 
 
-# ``data:<media_type>[;param=value]*;base64,<data>``
+# ``data:[<media_type>][;param=value]*;base64,<data>`` (the media type may be omitted)
 _DATA_URI_PATTERN = re.compile(
-    r"data:([^;,]+)(?:;[^;,]*)*;base64,(.+)",
+    r"data:([^;,]*)(?:;[^;,]*)*;base64,(.+)",
     re.IGNORECASE | re.DOTALL,
 )
 
@@ -130,7 +131,8 @@ _DATA_URI_PATTERN = re.compile(
 def parse_data_uri(url: str) -> tuple[str | None, str] | None:
     """Split a data URI into ``(media_type, base64_data)``, None if unparseable.
 
-    ``media_type`` is None when the URI carries none.
+    ``media_type`` is None when the URI carries none. Extracted media types are
+    lowercased and the ``image/jpg`` alias normalizes to ``image/jpeg``.
     """
     if url[:5].lower() != "data:":
         return None
@@ -139,7 +141,9 @@ def parse_data_uri(url: str) -> tuple[str | None, str] | None:
     if not match:
         return None
 
-    media_type = match.group(1).strip() or None
+    media_type = match.group(1).strip().lower() or None
+    if media_type == "image/jpg":
+        media_type = "image/jpeg"
     data = "".join(match.group(2).split())
     if not data:
         return None
@@ -165,6 +169,28 @@ _IMAGE_NAME_SUFFIXES: frozendict[str, str] = frozendict(
 
 #: Longer values are payloads, not names: sniffing them wastes CPU and never matches.
 _MAX_NAME_SNIFF_LENGTH = 512
+
+
+def image_media_type_from_base64(base64_data: str) -> str:
+    """Identify an image's media type from the leading bytes of its base64.
+
+    Only the first bytes are decoded, so a truncated payload still yields its
+    magic number; an undecodable one falls back to PNG.
+    """
+    try:
+        header = base64.b64decode(base64_data[:24], validate=False)
+    except ValueError:
+        # binascii.Error is a ValueError: bad padding or alphabet.
+        return "image/png"
+    if header.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if header.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if header.startswith(b"GIF8"):
+        return "image/gif"
+    if header[:4] == b"RIFF" and header[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/png"
 
 
 def image_media_type_from_name(value: Any) -> str | None:
@@ -202,9 +228,15 @@ def as_http_url(value: Any) -> str | None:
 
 
 def create_image_source_from_url(url: str, _detail: str | None = None) -> Any:
-    """Build an ``ImageSource`` from a data URI or a plain HTTP URL."""
+    """Build an ``ImageSource`` from a data URI or a plain HTTP URL.
+
+    An empty or whitespace-only URL is unparseable and yields ``None`` so callers
+    substitute their unparseable-image placeholder.
+    """
     from llm_proxy.models.types import ImageSource
 
+    if not url or not url.strip():
+        return None
     if url[:5].lower() == "data:":
         parsed = parse_data_uri(url)
         if parsed:
@@ -213,3 +245,14 @@ def create_image_source_from_url(url: str, _detail: str | None = None) -> Any:
         return None
     else:
         return ImageSource(type="url", data=url, media_type=None)
+
+
+_TOOL_ID_RE = re.compile(r"[a-zA-Z0-9_-]+$")
+
+
+def server_tool_id(tool_id: str) -> str:
+    """A legal ``srvtoolu_`` id for a proxy-side intercepted server tool call."""
+    if tool_id.startswith("srvtoolu_") and _TOOL_ID_RE.prefixmatch(tool_id):
+        return tool_id
+    suffix = re.sub(r"[^a-zA-Z0-9_]", "_", tool_id).strip("_") or "call"
+    return f"srvtoolu_{suffix}"

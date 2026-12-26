@@ -20,11 +20,25 @@ class EmbeddingData:
     object: str = "embedding"
 
 
+#: OpenAI accepts text, a single token-ID sequence, or a batch of token-ID
+#: sequences; both token forms have distinct semantics from text batches.
+EmbeddingInput = str | list[str] | list[int] | list[list[int]]
+
+
+def is_token_id_input(value: object) -> bool:
+    """Whether an embedding input is a token-ID sequence or batch of sequences."""
+    if not isinstance(value, list) or not value:
+        return False
+    if all(isinstance(item, int) and not isinstance(item, bool) for item in value):
+        return True
+    return all(isinstance(item, list) for item in value)
+
+
 @dataclass
 class InternalEmbeddingRequest:
     request_type: str = field(default="embedding", init=False)
     model: str
-    input: str | list[str]
+    input: EmbeddingInput
     stream: bool = False
     tools: list[ToolDefinition] | None = None
     conversation: ConversationContext | None = None
@@ -45,3 +59,12 @@ class InternalEmbeddingResponse:
     usage: Usage | None = None
     request_id: str | None = None
     provider_info: dict[str, Any] = field(default_factory=dict)
+
+
+__all__ = [
+    "EmbeddingData",
+    "EmbeddingInput",
+    "InternalEmbeddingRequest",
+    "InternalEmbeddingResponse",
+    "is_token_id_input",
+]

@@ -29,6 +29,8 @@ class TextBlock(ContentBlock):
 
     text: str
     citations: list[dict[str, Any]] | None = None
+    #: Responses assistant message ``phase`` (``commentary``/``final_answer``), if known.
+    phase: str | None = None
     cache_control: Any | None = None
     signature: str | None = None
     signature_origin: SignatureOrigin | None = None
@@ -95,6 +97,8 @@ class ToolUseBlock(ContentBlock):
     #: ``core.reasoning_credentials``). The signature itself stays in ``extra`` so
     #: every wire path keeps round-tripping it unchanged.
     thought_signature_origin: SignatureOrigin | None = None
+    #: Responses namespace grouping this call belongs to (short ``name`` + namespace).
+    namespace: str | None = None
 
     @property
     def thought_signature(self) -> str | None:
@@ -108,6 +112,11 @@ class ToolResultBlock(ContentBlock):
     tool_use_id: str
     content: str | list[ContentBlock]
     is_error: bool = False
+    #: Translation/provenance flags (for example a legacy ``function`` result).
+    extra: dict[str, Any] = field(default_factory=dict)
+    # Async tool results carry an explicit status (``running``), which is
+    # mutually exclusive with ``is_error`` on the Anthropic wire.
+    status: str | None = None
     name: str | None = None
     toolset_name: str | None = None
     cache_control: Any | None = None
@@ -115,3 +124,5 @@ class ToolResultBlock(ContentBlock):
     # item, kept structured so ``conversation_to_input_items`` need not re-parse
     # the text rendering in ``content``. None for every other tool result.
     discovered_tools: list[dict[str, Any]] | None = None
+    #: Responses namespace grouping carried by the matching call/output item.
+    namespace: str | None = None

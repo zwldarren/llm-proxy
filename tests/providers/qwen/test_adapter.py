@@ -13,8 +13,10 @@ DashScope task API hanging off the site root (help.aliyun.com/zh/model-studio/
 wan-image-generation-and-editing-api-reference).
 """
 
+import base64
 from unittest.mock import AsyncMock, patch
 
+import orjson
 import pytest
 
 from llm_proxy.core.adapter import get_adapter, list_providers
@@ -486,32 +488,33 @@ class TestImageGeneration:
                 json_data={"output": {"task_status": "PENDING", "task_id": "t1"}}
             )
         )
-        mock_client.get = AsyncMock(
-            return_value=mock_response_cls(
-                json_data={
-                    "output": {
-                        "task_status": "SUCCEEDED",
-                        "choices": [
-                            {
-                                "message": {
-                                    "content": [
-                                        {"image": "https://dashscope.oss.example.com/a.png"}
-                                    ]
-                                }
+        poll_response = mock_response_cls(
+            json_data={
+                "output": {
+                    "task_status": "SUCCEEDED",
+                    "choices": [
+                        {
+                            "message": {
+                                "content": [{"image": "https://dashscope.oss.example.com/a.png"}]
                             }
-                        ],
-                    },
-                    "usage": {"total_tokens": 5},
-                }
-            )
+                        }
+                    ],
+                },
+                "usage": {"total_tokens": 5},
+            }
         )
+        image_response = mock_response_cls(content_data=b"\x89PNG\r\n\x1a\nimage-bytes")
+        mock_client.get = AsyncMock(side_effect=[poll_response, image_response])
         with patch.object(adapter, "_get_client", return_value=mock_client):
             stream_gen = await adapter.stream_image_generation(request)
             frames = [frame async for frame in stream_gen]
 
         assert frames[0].startswith("event: image_generation.completed\n")
-        assert '"url":"https://dashscope.oss.example.com/a.png"' in frames[0]
-        assert '"type":"image_generation.completed"' in frames[0]
+        assert '"url"' not in frames[0]
+        payload = orjson.loads(frames[0].split("data: ", 1)[1].strip())
+        assert payload["b64_json"] == base64.b64encode(b"\x89PNG\r\n\x1a\nimage-bytes").decode()
+        assert payload["type"] == "image_generation.completed"
+        assert payload["usage"]["input_tokens"] == 0
         assert frames[-1] == "data: [DONE]\n\n"
 
 

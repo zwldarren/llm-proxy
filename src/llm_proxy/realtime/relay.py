@@ -205,7 +205,10 @@ class RealtimeRelay:
                 if self._before_client_send is not None:
                     try:
                         if not await self._before_client_send(kind, data):
-                            continue
+                            # The hook already rejected and closed the client turn;
+                            # stop pumping instead of waiting for the client's
+                            # disconnect after the close frame was sent.
+                            break
                     except Exception as exc:  # noqa: BLE001 - authorization is fail-closed
                         logger.warning(f"Realtime client-message authorization failed: {exc}")
                         break

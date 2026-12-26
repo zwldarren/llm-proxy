@@ -37,6 +37,7 @@ class ImageData:
     url: str | None = None
     b64_json: str | None = None
     revised_prompt: str | None = None
+    encrypted_edit_state: str | None = None
 
 
 @dataclass
@@ -64,6 +65,8 @@ class InternalImageRequest:
     frame_count: int | None = None
     frame_duration_ms: int | None = None
     partial_images: int | None = None
+    safety_identifier: str | None = None
+    svg: dict[str, Any] | None = None
     request_id: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -77,6 +80,8 @@ class InternalImageResponse:
     output_format: str | None = None
     quality: str | None = None
     size: str | None = None
+    safety_identifier: str | None = None
+    svg_usage: dict[str, Any] | None = None
     usage: Usage | None = None
     request_id: str | None = None
     provider_info: dict[str, Any] = field(default_factory=dict)
@@ -115,5 +120,14 @@ class InternalImageEditRequest:
     size: ImageSize | None = None
     size_auto: bool = False
     user: str | None = None
+    complexity: str | None = None
+    encrypted_edit_state: str | None = None
+    frame_count: int | None = None
+    frame_duration_ms: int | None = None
+    markup: ImageEditSource | None = None
+    previous_request_id: str | None = None
+    safety_identifier: str | None = None
+    store: bool | None = None
+    svg: dict[str, Any] | None = None
     request_id: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)

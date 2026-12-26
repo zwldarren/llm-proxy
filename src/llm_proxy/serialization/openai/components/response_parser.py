@@ -1,12 +1,10 @@
 import uuid
 from typing import Any
 
-import orjson
-from orjson import JSONDecodeError
-
 from llm_proxy.core.utils import create_image_source_from_url, generate_response_id
 from llm_proxy.models import (
     AudioBlock,
+    ChoiceData,
     ContentBlock,
     CustomToolUseBlock,
     ImageBlock,
@@ -26,6 +24,10 @@ from llm_proxy.models.types import (
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.serialization.openai.components.request_builder import (
     OpenAIRequestBuilder,
+)
+from llm_proxy.serialization.tool_arguments import (
+    RAW_ARGUMENTS_KEY,
+    parse_wire_tool_arguments,
 )
 from llm_proxy.serialization.usage import parse_usage as parse_wire_usage
 
@@ -51,6 +53,7 @@ class OpenAIResponseParser:
         annotations = None
         choices_outputs: list[list[ContentBlock]] = []
         choices_metadata: list[ChoiceMetadata] = []
+        choice_records: list[ChoiceData] = []
 
         provider_info: dict[str, Any] = {"provider": "openai"}
 
@@ -94,10 +97,27 @@ class OpenAIResponseParser:
                         if isinstance(block, TextBlock) and block.citations is None:
                             block.citations = choice_annotations
                             break
+                choice_finish = choice.get("finish_reason")
+                choice_logprobs = self._parse_logprobs(choice)
+                raw_index = choice.get("index", idx)
+                choice_index = (
+                    raw_index
+                    if isinstance(raw_index, int) and not isinstance(raw_index, bool)
+                    else idx
+                )
+                choice_records.append(
+                    ChoiceData(
+                        index=choice_index,
+                        output=choice_output,
+                        finish_reason=choice_finish,
+                        logprobs=choice_logprobs,
+                        annotations=choice_annotations,
+                    )
+                )
                 if idx == 0:
                     output = choice_output
-                    finish_reason = choice.get("finish_reason")
-                    logprobs = self._parse_logprobs(choice)
+                    finish_reason = choice_finish
+                    logprobs = choice_logprobs
                     annotations = choice_annotations
                     server_tool_calls = message.get("server_tool_calls")
                     if isinstance(server_tool_calls, list) and server_tool_calls:
@@ -106,8 +126,8 @@ class OpenAIResponseParser:
                     choices_outputs.append(choice_output)
                     choices_metadata.append(
                         ChoiceMetadata(
-                            finish_reason=choice.get("finish_reason"),
-                            logprobs=self._parse_logprobs(choice),
+                            finish_reason=choice_finish,
+                            logprobs=choice_logprobs,
                             annotations=choice_annotations,
                         )
                     )
@@ -161,12 +181,30 @@ class OpenAIResponseParser:
             finish_reason=finish_reason,
             provider_info=provider_info,
             logprobs=logprobs,
+            choices=choice_records,
             choices_outputs=choices_outputs,
             choices_metadata=choices_metadata,
         )
 
     def _parse_message_content(self, message: dict[str, Any]) -> list[Any]:
         output: list[Any] = []
+
+        # Reasoning leads an assistant turn on every client wire (Anthropic
+        # rejects a history whose thinking block follows text/tool blocks).
+        reasoning_content = message.get("reasoning_content")
+        if reasoning_content is None:
+            reasoning_content = message.get("reasoning")
+        reasoning_details = message.get("reasoning_details")
+        if isinstance(reasoning_details, list) and reasoning_details:
+            # Structured array alongside (or instead of) the plaintext field.
+            output.append(
+                ThinkingBlock(
+                    thinking=reasoning_content or "",
+                    extra={"reasoning_details": reasoning_details},
+                )
+            )
+        elif reasoning_content:
+            output.append(ThinkingBlock(thinking=reasoning_content))
 
         content = message.get("content")
         if content:
@@ -191,6 +229,23 @@ class OpenAIResponseParser:
                 if texts:
                     output.append(TextBlock(text=" ".join(texts)))
 
+        legacy_call = message.get("function_call")
+        if isinstance(legacy_call, dict):
+            name = legacy_call.get("name", "")
+            args = legacy_call.get("arguments", "{}")
+            input_dict, raw_args = parse_wire_tool_arguments(args)
+            extra: dict[str, Any] = {"legacy_function_call": True}
+            if raw_args is not None:
+                extra[RAW_ARGUMENTS_KEY] = raw_args
+            output.append(
+                ToolUseBlock(
+                    id=f"call_legacy_{uuid.uuid4().hex[:24]}",
+                    name=name,
+                    input=input_dict,
+                    extra=extra,
+                )
+            )
+
         tool_calls = message.get("tool_calls")
         if tool_calls:
             output.extend(self._parse_tool_calls(tool_calls))
@@ -198,21 +253,6 @@ class OpenAIResponseParser:
         refusal = message.get("refusal")
         if refusal:
             output.append(RefusalBlock(refusal=refusal))
-
-        reasoning_content = message.get("reasoning_content")
-        if reasoning_content is None:
-            reasoning_content = message.get("reasoning")
-        reasoning_details = message.get("reasoning_details")
-        if isinstance(reasoning_details, list) and reasoning_details:
-            # Structured array alongside (or instead of) the plaintext field.
-            output.append(
-                ThinkingBlock(
-                    thinking=reasoning_content or "",
-                    extra={"reasoning_details": reasoning_details},
-                )
-            )
-        elif reasoning_content:
-            output.append(ThinkingBlock(thinking=reasoning_content))
 
         audio = message.get("audio")
         if audio and isinstance(audio, dict):
@@ -256,18 +296,18 @@ class OpenAIResponseParser:
                 case "function":
                     func = tc.get("function") or {}
                     args = func.get("arguments", "{}")
-                    try:
-                        input_dict = orjson.loads(args) if isinstance(args, str) else args
-                    except JSONDecodeError:
-                        input_dict = {}
+                    input_dict, raw_args = parse_wire_tool_arguments(args)
+                    extra: dict[str, Any] = {}
+                    if tc.get("thought_signature"):
+                        extra["thought_signature"] = tc["thought_signature"]
+                    if raw_args is not None:
+                        extra[RAW_ARGUMENTS_KEY] = raw_args
                     output.append(
                         ToolUseBlock(
                             id=tc.get("id", str(uuid.uuid4())),
                             name=func.get("name", "") if func else "",
                             input=input_dict,
-                            extra={"thought_signature": tc.get("thought_signature")}
-                            if tc.get("thought_signature")
-                            else {},
+                            extra=extra,
                         )
                     )
                 case "custom":
@@ -284,34 +324,46 @@ class OpenAIResponseParser:
     @staticmethod
     def _parse_logprobs(choice: dict[str, Any]) -> ChoiceLogprobs | None:
         choice_logprobs = choice.get("logprobs")
-        if not choice_logprobs or not isinstance(choice_logprobs, dict):
+        if not isinstance(choice_logprobs, dict):
             return None
 
-        content_logprobs = None
-        refusal_logprobs = None
+        def parse_token(entry: dict[str, Any]) -> TokenLogprob:
+            top_raw = entry.get("top_logprobs")
+            top = (
+                [
+                    TokenLogprob(
+                        token=t.get("token", ""),
+                        logprob=t.get("logprob", 0.0),
+                        bytes=t.get("bytes"),
+                    )
+                    for t in top_raw
+                    if isinstance(t, dict)
+                ]
+                if isinstance(top_raw, list)
+                else None
+            )
+            raw_bytes = entry.get("bytes")
+            return TokenLogprob(
+                token=entry.get("token", ""),
+                logprob=entry.get("logprob", 0.0),
+                bytes=raw_bytes if isinstance(raw_bytes, list) else None,
+                top_logprobs=top,
+            )
 
-        if "content" in choice_logprobs:
-            content_logprobs = [
-                TokenLogprob(
-                    token=t.get("token", ""),
-                    logprob=t.get("logprob", 0.0),
-                    bytes=t.get("bytes"),
-                )
-                for t in choice_logprobs["content"]
-                if isinstance(t, dict)
-            ]
-
-        if "refusal" in choice_logprobs:
-            refusal_logprobs = [
-                TokenLogprob(
-                    token=t.get("token", ""),
-                    logprob=t.get("logprob", 0.0),
-                    bytes=t.get("bytes"),
-                )
-                for t in choice_logprobs["refusal"]
-                if isinstance(t, dict)
-            ]
-
+        content_raw = choice_logprobs.get("content")
+        refusal_raw = choice_logprobs.get("refusal")
+        content_logprobs = (
+            [parse_token(t) for t in content_raw if isinstance(t, dict)]
+            if isinstance(content_raw, list)
+            else None
+        )
+        refusal_logprobs = (
+            [parse_token(t) for t in refusal_raw if isinstance(t, dict)]
+            if isinstance(refusal_raw, list)
+            else None
+        )
+        if not any(k in choice_logprobs for k in ("content", "refusal")):
+            return None
         return ChoiceLogprobs(content=content_logprobs, refusal=refusal_logprobs)
 
     @staticmethod

@@ -190,8 +190,9 @@ class TestSystemPrompt:
             ],
         )
         result = _serializer.parse_request(request.model_dump())
-        assert len(result.conversation.system_messages) == 1
-        assert result.conversation.system_messages[0].text_content == "You are a helpful assistant"
+        system_messages = [m for m in result.conversation.messages if m.role == "system"]
+        assert len(system_messages) == 1
+        assert system_messages[0].text_content == "You are a helpful assistant"
 
     def test_system_message_with_list_content(self):
         """System messages can have list content (e.g., multiple text parts)."""
@@ -210,9 +211,10 @@ class TestSystemPrompt:
             ],
         )
         result = _serializer.parse_request(request.model_dump())
-        assert len(result.conversation.system_messages) == 1
-        assert "Rule 1" in result.conversation.system_messages[0].text_content
-        assert "Rule 2" in result.conversation.system_messages[0].text_content
+        system_messages = [m for m in result.conversation.messages if m.role == "system"]
+        assert len(system_messages) == 1
+        assert "Rule 1" in system_messages[0].text_content
+        assert "Rule 2" in system_messages[0].text_content
 
     def test_instructions_field(self):
         """The `instructions` field should be converted to a system message."""
@@ -391,10 +393,10 @@ class TestToolCalling:
         req = ResponsesRequest(model="gpt-4", input=items)
         assert len(req.input) == len(items)
 
-    def test_function_tool_param_strict_default_false(self):
-        """FunctionToolParam.strict should default to False per spec."""
+    def test_function_tool_param_strict_default_none(self):
+        """Omitted strict stays absent so rebuilds can distinguish it from false."""
         tool = FunctionToolParam(name="test_func")
-        assert tool.strict is False
+        assert tool.strict is None
 
     def test_custom_tool_is_parsed(self):
         """type: 'custom' tool definitions are parsed into CustomTool (flat format)."""
@@ -1836,9 +1838,8 @@ class TestPreviousResponseIdResolution:
         assert req.conversation.messages[0].role == "user"
         assert req.conversation.messages[1].role == "assistant"
         assert req.conversation.messages[2].role == "user"
-        # Should have instructions from previous response
-        assert len(req.conversation.system_messages) == 1
-        assert req.conversation.system_messages[0].text_content == "Be helpful"
+        # Top-level instructions are not inherited by previous_response_id.
+        assert req.conversation.system_messages == []
 
     def test_prepend_previous_with_function_calls(self):
         """replay_stored_response should handle function call items."""
@@ -1991,8 +1992,8 @@ class TestPreviousResponseIdResolution:
         phases = [m.phase for m in req.conversation.messages]
         assert phases == ["commentary", "final_answer"]
 
-    def test_prepend_previous_response_system_items_go_to_system_messages(self):
-        """System items in stored input land back in system_messages."""
+    def test_prepend_previous_response_preserves_system_item_order(self):
+        """System items in stored input keep their ordered position."""
         from llm_proxy.models import ConversationContext, InternalRequest, Message, TextBlock
         from llm_proxy.protocols.openresponses import replay_stored_response
 
@@ -2011,8 +2012,8 @@ class TestPreviousResponseIdResolution:
 
         replay_stored_response(prev_response, req.conversation)
 
-        assert req.conversation.system_messages[0].text_content == "Be terse."
-        assert [m.role for m in req.conversation.messages] == ["user", "user"]
+        assert [m.role for m in req.conversation.messages] == ["system", "user", "user"]
+        assert req.conversation.messages[0].text_content == "Be terse."
 
 
 # =============================================================================

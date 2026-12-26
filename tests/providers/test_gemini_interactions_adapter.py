@@ -9,6 +9,7 @@ import orjson
 import pytest
 
 from llm_proxy.core.adapter import get_adapter
+from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.models import (
     ConversationContext,
     CustomToolUseBlock,
@@ -21,6 +22,7 @@ from llm_proxy.models import (
     ToolUseBlock,
 )
 from llm_proxy.models.image import ImageEditSource, ImageSize, InternalImageEditRequest
+from llm_proxy.models.tools import FunctionTool
 from llm_proxy.providers.gemini import GeminiAdapter  # noqa: F401 - triggers registration
 
 
@@ -173,7 +175,9 @@ class TestChat:
 
         posted = client.post.call_args
         assert posted.kwargs["json"]["stream"] is True
-        assert posted.kwargs["json"]["generation_config"]["stream_function_call_arguments"] is True
+        assert "stream_function_call_arguments" not in (
+            posted.kwargs["json"].get("generation_config") or {}
+        )
         assert "?alt=sse" not in posted.args[0]
 
         contents = [
@@ -255,7 +259,7 @@ class TestSpeech:
         assert body == {
             "model": "gemini-3.1-flash-tts-preview",
             "input": [{"type": "text", "text": "Say hi"}],
-            "response_format": {"type": "audio"},
+            "response_format": {"type": "audio", "mime_type": "audio/wav"},
             "generation_config": {"speech_config": [{"voice": "Kore"}]},
             "store": False,
         }
@@ -320,6 +324,54 @@ class TestSpeech:
         assert result.content_type == "audio/wav"
         assert result.content.startswith(b"RIFF")
         assert result.content[44:] == pcm
+
+    def test_non_streaming_speech_passes_through_unary_wav(
+        self, interactions_adapter, mock_response_cls
+    ):
+        request = InternalSpeechRequest(
+            model="gemini-3.1-flash-tts-preview",
+            input="Say hi",
+            voice="alloy",
+            response_format="wav",
+        )
+        wav = b"RIFF" + b"\x00" * 40 + b"\x00\x01\x02\x03" * 10
+        response = mock_response_cls(
+            status_code=200,
+            json_data={
+                "id": "int_1",
+                "status": "completed",
+                "steps": [
+                    {
+                        "type": "model_output",
+                        "content": [
+                            {
+                                "type": "audio",
+                                "data": base64.b64encode(wav).decode(),
+                                "mime_type": "audio/wav",
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+        client = make_client(mock_response_cls, response=response)
+        adapter = get_adapter("gemini", api_key="k", api_variant="interactions", http_client=client)
+        result = asyncio.run(adapter.speech(request))
+        assert result.content == wav
+        assert result.content.count(b"RIFF") == 1
+        assert result.content_type == "audio/wav"
+
+    def test_non_streaming_speech_requests_l16_for_pcm(
+        self, interactions_adapter, mock_response_cls
+    ):
+        request = InternalSpeechRequest(
+            model="gemini-3.1-flash-tts-preview",
+            input="Say hi",
+            voice="alloy",
+            response_format="pcm",
+        )
+        body = interactions_adapter._build_speech_raw(request)
+        assert body["response_format"] == {"type": "audio", "mime_type": "audio/l16"}
 
     def test_streaming_speech_audio_deltas(self, interactions_adapter, mock_response_cls):
         request = InternalSpeechRequest(
@@ -745,3 +797,72 @@ class TestInteractionsToolResultMediaInlining:
             )
 
         assert steps[1]["result"] == [{"type": "text", "text": "taken"}]
+
+
+class TestStreamFunctionCallArguments:
+    def _post_body(self, mock_response_cls, model: str, *, with_tools: bool) -> dict:
+        request = InternalRequest(
+            model=model,
+            conversation=ConversationContext(
+                messages=[Message(role="user", content=[TextBlock(text="Hi")])]
+            ),
+            params=GenerationParams(),
+        )
+        if with_tools:
+            request.tools = [FunctionTool(name="f", parameters={"type": "object"})]
+        lines = [
+            (
+                b'data: {"type":"interaction.completed","interaction":{"id":"i",'
+                b'"status":"completed"}}\n\n'
+            ),
+        ]
+        client = make_client(mock_response_cls, stream_chunks=lines)
+        adapter = get_adapter("gemini", api_key="k", api_variant="interactions", http_client=client)
+
+        async def collect():
+            gen = await adapter.stream_chat_completion(request)
+            return [c async for c in gen]
+
+        asyncio.run(collect())
+        return client.post.call_args.kwargs["json"]
+
+    def test_set_for_gemini_3_with_function_tools(self, mock_response_cls):
+        body = self._post_body(mock_response_cls, "gemini-3.7-flash", with_tools=True)
+        assert body["generation_config"]["stream_function_call_arguments"] is True
+
+    def test_not_set_for_gemini_25_with_function_tools(self, mock_response_cls):
+        body = self._post_body(mock_response_cls, "gemini-2.5-flash", with_tools=True)
+        assert "stream_function_call_arguments" not in (body.get("generation_config") or {})
+
+    def test_not_set_without_function_tools(self, mock_response_cls):
+        body = self._post_body(mock_response_cls, "gemini-3.7-flash", with_tools=False)
+        assert "stream_function_call_arguments" not in (body.get("generation_config") or {})
+
+
+class TestInteractionsImageStreamErrors:
+    @pytest.mark.parametrize(
+        "line",
+        [
+            b'data: {"type":"error","error":{"code":"internal","message":"Image blocked"}}\n\n',
+            (
+                b'data: {"type":"interaction.status_update","status":"failed",'
+                b'"interaction":{"id":"i","error":'
+                b'{"code":"internal","message":"Image blocked"}}}\n\n'
+            ),
+            (
+                b'data: {"type":"interaction.status_update","status":"cancelled",'
+                b'"status_detail":"Image blocked"}\n\n'
+            ),
+        ],
+    )
+    def test_error_events_raise_without_synthetic_completion(self, mock_response_cls, line):
+        request = InternalImageRequest(model="gemini-3.1-flash-image", prompt="a cat")
+        client = make_client(mock_response_cls, stream_chunks=[line])
+        adapter = get_adapter("gemini", api_key="k", api_variant="interactions", http_client=client)
+
+        async def collect():
+            gen = await adapter.stream_image_generation(request)
+            return [s async for s in gen]
+
+        with pytest.raises(ProviderError):
+            asyncio.run(collect())

@@ -45,6 +45,7 @@ def _chat_request(model: str = "openai/gpt-x") -> InternalRequest:
         params=GenerationParams(),
     )
     req.metadata.protocol_name = "openai"
+    req.tenant_id = "t1"
     return req
 
 
@@ -100,7 +101,7 @@ class TestChatWireReuseResponse:
         # Verbatim tier never produces parsed output blocks.
         assert result.output == []
         # Reasoning cache written from the wire shape, keyed by tool-call id.
-        assert reasoning_cache.get("call_1") == "thinking hard"
+        assert reasoning_cache.get("call_1", tenant="t1") == "thinking hard"
         # The OpenRouter cost hook runs on the verbatim path (billing).
         assert result.provider_info["openrouter_cost"] == 0.01
         # Usage still parsed for billing.
@@ -138,7 +139,7 @@ class TestChatWireReuseResponse:
         assert "_raw_response_body" not in result.provider_info
         assert result.output  # parsed blocks present
         # The parsed path's cache write covers the same pairing.
-        assert reasoning_cache.get("call_1") == "thinking hard"
+        assert reasoning_cache.get("call_1", tenant="t1") == "thinking hard"
 
     @pytest.mark.asyncio
     async def test_native_request_disabled_forces_parsed_response(self, mock_response_cls):
@@ -205,6 +206,7 @@ class TestOpenAINativeNonStreamReasoningCache:
         )
         req.metadata.protocol_name = "openresponses"
         req._raw_protocol_data = raw
+        req.tenant_id = "t1"
 
         upstream = {
             "id": "resp_1",
@@ -228,4 +230,4 @@ class TestOpenAINativeNonStreamReasoningCache:
             result = await adapter.chat_completion(req)
 
         assert result.provider_info["_raw_response_body"] is upstream
-        assert reasoning_cache.get("call_7") == "hidden chain"
+        assert reasoning_cache.get("call_7", tenant="t1") == "hidden chain"

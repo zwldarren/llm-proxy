@@ -252,6 +252,47 @@ class TestAnthropicDialect:
         assert usage is not None
         assert usage.cache_read_input_tokens == 0
 
+    def test_anthropic_one_hour_cache_writes_are_billed_separately(self) -> None:
+        usage = parse_usage(
+            "anthropic",
+            {
+                "usage": {
+                    "input_tokens": 100,
+                    "cache_creation_input_tokens": 1500,
+                    "cache_read_input_tokens": 500,
+                    "cache_creation": {
+                        "ephemeral_5m_input_tokens": 500,
+                        "ephemeral_1h_input_tokens": 1000,
+                    },
+                    "output_tokens": 50,
+                }
+            },
+        )
+
+        assert usage is not None
+        assert usage.prompt_tokens_details is not None
+        assert usage.prompt_tokens_details.cache_write_long_tokens == 1000
+
+
+class TestGeminiThoughtsWithoutTotal:
+    def test_missing_total_still_adds_thoughts_to_output(self) -> None:
+        usage = parse_usage(
+            "gemini",
+            {
+                "usageMetadata": {
+                    "promptTokenCount": 100,
+                    "candidatesTokenCount": 20,
+                    "thoughtsTokenCount": 500,
+                }
+            },
+        )
+
+        assert usage is not None
+        assert usage.input_tokens == 100
+        assert usage.output_tokens == 520
+        assert usage.total_tokens == 620
+        assert usage.reasoning_tokens == 500
+
 
 # ---------------------------------------------------------------------------
 # OpenResponses
@@ -617,7 +658,7 @@ class TestGeminiDialect:
 class TestCohereDialect:
     """Cohere's ``ApiMeta``: ``tokens`` counters, a billed mirror, cache hits."""
 
-    def test_chat_body_usage_is_read_from_tokens(self) -> None:
+    def test_chat_body_usage_is_read_from_billed_units(self) -> None:
         usage = parse_usage(
             "cohere",
             {
@@ -629,8 +670,15 @@ class TestCohereDialect:
             },
         )
 
-        # The token counts are the ones a per-token price applies to; the billed
-        # mirror is only a fallback.
+        # billed_units is what Cohere charges; raw tokens include injected preamble.
+        assert usage == Usage(input_tokens=5, output_tokens=9, total_tokens=14)
+
+    def test_chat_body_falls_back_to_tokens_without_billed_units(self) -> None:
+        usage = parse_usage(
+            "cohere",
+            {"usage": {"tokens": {"input_tokens": 12, "output_tokens": 9}}},
+        )
+
         assert usage == Usage(input_tokens=12, output_tokens=9, total_tokens=21)
 
     def test_terminal_stream_event_nests_usage_under_delta(self) -> None:
@@ -845,6 +893,31 @@ class TestUsageAccumulator:
         assert usage.input_tokens == 150  # 100 + the 50 cache read, once
         assert usage.output_tokens == 40  # the later snapshot's value, not 1 + 40
         assert usage.cache_read_input_tokens == 50  # the delta omitted it; it survives
+
+    def test_anthropic_delta_input_update_keeps_cache_components(self) -> None:
+        accumulator = UsageAccumulator("anthropic")
+        accumulator.observe(
+            {
+                "type": "message_start",
+                "message": {
+                    "usage": {
+                        "input_tokens": 100,
+                        "cache_read_input_tokens": 500,
+                        "output_tokens": 1,
+                    }
+                },
+            }
+        )
+        accumulator.observe(
+            {"type": "message_delta", "usage": {"input_tokens": 250, "output_tokens": 50}}
+        )
+
+        usage = accumulator.result()
+
+        assert usage is not None
+        assert usage.input_tokens == 750
+        assert usage.output_tokens == 50
+        assert usage.cache_read_input_tokens == 500
 
     def test_a_cumulative_counter_never_decreases(self) -> None:
         accumulator = UsageAccumulator("anthropic")

@@ -71,7 +71,7 @@ description: 在控制台添加并测试 OpenAI、Anthropic、Gemini、DeepSeek�
 | `chutes` | Chat Completions | `https://llm.chutes.ai/v1` |
 | `mistral` | Chat Completions | `https://api.mistral.ai/v1` |
 | `cohere` | 原生 Cohere v2（`/v2/chat`、`/v2/embed`、`/v2/rerank`、`/v2/audio/transcriptions`） | `https://api.cohere.com` |
-| `nanogpt` | Chat Completions | `https://nano-gpt.com/api/v1` |
+| `nanogpt` | Chat Completions | `https://api.nano-gpt.com/api/v1` |
 | `opencode-zen` | 按模型选择方言：Chat Completions / Anthropic / Responses / Google / System One（见下文） | `https://opencode.ai/inference` |
 | `opencode-go` | 同一网关，订阅线路（自有模型目录） | `https://opencode.ai/inference/go` |
 | `command-code` | 按模型选择方言：Chat Completions / Anthropic / Responses / System One（见下文） | `https://api.commandcode.ai/provider/v1` |

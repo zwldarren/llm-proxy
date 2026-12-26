@@ -132,6 +132,14 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             status = chunk.get("status")
             if status in FAILED_STATUSES:
                 self._raise_status_error(status, chunk)
+            interaction = chunk.get("interaction")
+            nested = interaction if isinstance(interaction, dict) else {}
+            usage = chunk.get("usage") if isinstance(chunk.get("usage"), dict) else None
+            if usage is None and isinstance(nested.get("usage"), dict):
+                usage = nested["usage"]
+            continuation_token = chunk.get("continuation_token") or nested.get("continuation_token")
+            if usage is not None:
+                self._usage = self._usage_to_record(usage)
             if status in STATUS_TO_FINISH_REASON:
                 # Terminal status on a status_update event: the migration guide
                 # ends tool-call streams at requires_action, the reference models
@@ -139,11 +147,27 @@ class InteractionsStreamingTransformer(StreamingTransformer):
                 # the finish chunk (``_finished`` guards a double emission).
                 if status == "requires_continuation":
                     self._warn_requires_continuation()
-                return self._finish_chunk(self._terminal_finish_reason(status), usage=None)
+                return self._finish_chunk(
+                    self._terminal_finish_reason(status),
+                    usage=usage,
+                    continuation_token=(
+                        continuation_token if isinstance(continuation_token, str) else None
+                    ),
+                )
             return None
 
         if event_type == "interaction.requires_action":
-            return self._finish_chunk("tool_calls", usage=None)
+            interaction = chunk.get("interaction")
+            nested = interaction if isinstance(interaction, dict) else {}
+            usage = chunk.get("usage") if isinstance(chunk.get("usage"), dict) else None
+            continuation_token = chunk.get("continuation_token") or nested.get("continuation_token")
+            return self._finish_chunk(
+                "tool_calls",
+                usage=usage,
+                continuation_token=(
+                    continuation_token if isinstance(continuation_token, str) else None
+                ),
+            )
 
         if event_type == "interaction.completed":
             interaction = chunk.get("interaction") or {}
@@ -154,6 +178,9 @@ class InteractionsStreamingTransformer(StreamingTransformer):
                 self._warn_requires_continuation()
             finish = self._terminal_finish_reason(status)
             usage = interaction.get("usage")
+            continuation_token = interaction.get("continuation_token") or chunk.get(
+                "continuation_token"
+            )
             if self._finished:
                 # A status_update already emitted the finish chunk, but clients
                 # reading usage off the wire (Codex reads
@@ -162,9 +189,18 @@ class InteractionsStreamingTransformer(StreamingTransformer):
                 # their terminal event without opening a second finish.
                 if isinstance(usage, dict):
                     self._usage = self._usage_to_record(usage)
-                    return self._usage_only_chunk(usage)
+                    trailing = self._usage_only_chunk(usage)
+                    if isinstance(continuation_token, str) and continuation_token:
+                        trailing["continuation_token"] = continuation_token
+                    return trailing
                 return None
-            return self._finish_chunk(finish, usage=usage)
+            return self._finish_chunk(
+                finish,
+                usage=usage,
+                continuation_token=(
+                    continuation_token if isinstance(continuation_token, str) else None
+                ),
+            )
 
         if event_type == "step.start":
             return self._on_step_start(chunk)
@@ -220,12 +256,14 @@ class InteractionsStreamingTransformer(StreamingTransformer):
             index = event.get("index", len(self._tool_calls))
             raw_args = step.get("arguments")
             if isinstance(raw_args, dict):
-                initial_args = orjson.dumps(raw_args).decode()
+                # Empty object is the streaming placeholder; deltas supply the JSON.
+                initial_args = orjson.dumps(raw_args).decode() if raw_args else ""
             elif isinstance(raw_args, str):
                 initial_args = raw_args
             else:
                 initial_args = ""
             call_id = step.get("id") or f"call_{index}"
+            tool_index = len(self._tool_calls)
             # Tool context circulation: the built-in steps that preceded this call
             # replay before it next turn, keyed by call id so the accumulated block
             # carries the entry the request builder reads.
@@ -237,10 +275,14 @@ class InteractionsStreamingTransformer(StreamingTransformer):
                 "name": step.get("name", ""),
                 "arguments": initial_args,
                 "emitted": False,
+                "tool_index": tool_index,
                 # Snapshot the latest thought signature: a turn may interleave
                 # several thought/function_call pairs, and each call replays with
-                # the signature that preceded it.
-                "signature": self._reasoning_signature,
+                # the signature that preceded it. A signature on the call step
+                # itself wins over the preceding thought step's.
+                "signature": step.get("signature")
+                or step.get("thought_signature")
+                or self._reasoning_signature,
             }
             return None
 
@@ -367,6 +409,9 @@ class InteractionsStreamingTransformer(StreamingTransformer):
                 # Track the latest signature: each function_call replays with the
                 # signature of the thought step that preceded it.
                 self._reasoning_signature = signature
+                index = event.get("index")
+                if isinstance(index, int) and index in self._tool_calls:
+                    self._tool_calls[index]["signature"] = signature
             return None
 
         if delta_type in ("arguments", "arguments_delta"):
@@ -467,7 +512,13 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         call = self._tool_calls.get(index)
         if call is None:
             # arguments delta without a recorded step.start — create the call.
-            call = {"id": f"call_{index}", "name": "", "arguments": "", "emitted": False}
+            call = {
+                "id": f"call_{index}",
+                "name": "",
+                "arguments": "",
+                "emitted": False,
+                "tool_index": len(self._tool_calls),
+            }
             self._tool_calls[index] = call
 
         # Arguments stream as partial JSON fragments that must be accumulated across
@@ -491,7 +542,7 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         if not tail:
             return None
 
-        tool_delta: dict[str, Any] = {"index": index}
+        tool_delta: dict[str, Any] = {"index": call.get("tool_index", index)}
         if not call["emitted"]:
             call["emitted"] = True
             tool_delta["id"] = call["id"]
@@ -509,6 +560,9 @@ class InteractionsStreamingTransformer(StreamingTransformer):
     def _on_step_stop(self, event: dict[str, Any]) -> dict[str, Any] | None:
         """Handle step completion, flushing tool calls that had no deltas."""
         self._finalize_builtin_step(event)
+        usage = event.get("usage")
+        if isinstance(usage, dict):
+            self._usage = self._usage_to_record(usage)
         index = event.get("index")
         if index is None:
             return None
@@ -518,10 +572,15 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         if call["emitted"]:
             return None
         # No arguments deltas arrived; emit the (possibly empty) call once.
+        tool_call = self._finalize_tool_call(index, call)
+        return self._make_openai_chunk({"tool_calls": [tool_call]})
+
+    @staticmethod
+    def _finalize_tool_call(index: int, call: dict[str, Any]) -> dict[str, Any]:
         call["emitted"] = True
         arguments = call["arguments"] or "{}"
         tool_call: dict[str, Any] = {
-            "index": index,
+            "index": call.get("tool_index", index),
             "id": call["id"],
             "type": "function",
             "function": {"name": call["name"], "arguments": arguments},
@@ -529,7 +588,14 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         if call.get("signature"):
             tool_call["thought_signature"] = call["signature"]
             tool_call["thought_signature_origin"] = GEMINI_ISSUER
-        return self._make_openai_chunk({"tool_calls": [tool_call]})
+        return tool_call
+
+    def _flush_unemitted_tool_calls(self) -> list[dict[str, Any]]:
+        return [
+            self._finalize_tool_call(index, call)
+            for index, call in self._tool_calls.items()
+            if not call.get("emitted")
+        ]
 
     def _terminal_finish_reason(self, status: str | None) -> str:
         """Map a terminal interaction status to an OpenAI finish reason.
@@ -550,13 +616,19 @@ class InteractionsStreamingTransformer(StreamingTransformer):
         finish_reason: str,
         *,
         usage: dict[str, Any] | None,
+        continuation_token: str | None = None,
     ) -> dict[str, Any] | None:
         """Emit the terminal chunk: finish_reason (+ usage when present)."""
         if self._finished:
             return None
         self._finished = True
 
-        chunk = self._make_openai_chunk({}, finish_reason=finish_reason)
+        flushed = self._flush_unemitted_tool_calls()
+        delta: dict[str, Any] = {"tool_calls": flushed} if flushed else {}
+        chunk = self._make_openai_chunk(delta, finish_reason=finish_reason)
+
+        if continuation_token:
+            chunk["continuation_token"] = continuation_token
 
         if isinstance(usage, dict):
             chunk["usage"] = self._usage_to_openai(usage)

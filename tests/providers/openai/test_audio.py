@@ -362,12 +362,7 @@ class TestAudioUsageFormatting:
         )
         response._response_format = "verbose_json"
         result = serializer.format_transcription_response(response, "verbose_json")
-        assert result["usage"]["audio_duration_seconds"] == 120.5
-        assert result["usage"]["type"] == "duration"
-        assert result["usage"]["input_token_details"] == {
-            "audio_tokens": 100,
-            "text_tokens": 10,
-        }
+        assert result["usage"] == {"type": "duration", "seconds": 120.5}
 
     def test_format_transcription_token_usage_has_type_tokens(self):
         from llm_proxy.protocols.openai.audio_serializer import OpenAIAudioSerializer
@@ -382,9 +377,8 @@ class TestAudioUsageFormatting:
         assert result["usage"]["type"] == "tokens"
         assert result["usage"]["input_tokens"] == 10
 
-    def test_format_transcription_folds_flat_thinking_into_output_details(self):
-        """Thinking tokens are canonical flat on the record; the Realtime-dialect
-        output details object is where a client reads them (ADR-0025)."""
+    def test_format_transcription_omits_realtime_output_details(self):
+        """The Audio usage schema has no output_token_details member."""
         from llm_proxy.protocols.openai.audio_serializer import OpenAIAudioSerializer
 
         serializer = OpenAIAudioSerializer()
@@ -399,7 +393,7 @@ class TestAudioUsageFormatting:
         )
         response._response_format = "json"
         result = serializer.format_transcription_response(response, "json")
-        assert result["usage"]["output_token_details"] == {"reasoning_tokens": 3}
+        assert "output_token_details" not in result["usage"]
 
     @pytest.mark.asyncio
     async def test_transcription_verbose_json_with_duration_usage(self, responses_adapter):
@@ -433,5 +427,4 @@ class TestAudioUsageFormatting:
         serializer = OpenAIAudioSerializer()
         response._response_format = "verbose_json"
         result = serializer.format_transcription_response(response, "verbose_json")
-        assert result["usage"]["type"] == "duration"
-        assert result["usage"]["audio_duration_seconds"] == 60
+        assert result["usage"] == {"type": "duration", "seconds": 60}

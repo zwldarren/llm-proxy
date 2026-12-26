@@ -4,13 +4,15 @@ Protocol-side transformer; the provider-side chunk converter lives in
 ``serialization/anthropic/streaming_converter.py``.
 """
 
+import json
 from typing import Any
 
 import orjson
 
 from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.core.reasoning_credentials import tag_credential
-from llm_proxy.models import RawBlock, ThinkingBlock
+from llm_proxy.core.utils import server_tool_id
+from llm_proxy.models import RawBlock, RedactedThinkingBlock, ThinkingBlock
 from llm_proxy.models.content_blocks import ContentBlock
 from llm_proxy.models.finish_reasons import to_anthropic_stop_reason
 from llm_proxy.models.tools import is_web_search_tool_name
@@ -25,7 +27,10 @@ from llm_proxy.serialization.anthropic import (
     ANTHROPIC_USAGE_EXTENSION_KEYS,
     parse_usage_and_provider_extras,
 )
-from llm_proxy.serialization.anthropic.citations import to_anthropic_citation
+from llm_proxy.serialization.anthropic.citations import (
+    to_anthropic_citation,
+    url_citation_visible_text,
+)
 from llm_proxy.serialization.content_parsers import REDACTED_THINKING_TEXT
 from llm_proxy.serialization.usage import UsageAccumulator
 from llm_proxy.streaming.accumulation import (
@@ -39,7 +44,7 @@ from llm_proxy.streaming.accumulation import (
     SegmentPolicy,
     ToolVariant,
 )
-from llm_proxy.streaming.sse_parse import iter_sse_data_events
+from llm_proxy.streaming.sse_parse import iter_sse_data_events, parse_sse_data_line
 from llm_proxy.streaming.transformer import (
     PendingTerminalState,
     StreamingTransformer,
@@ -79,6 +84,27 @@ def _bridged_signature(origin: Any, payload: str) -> str:
     if origin in (None, "anthropic"):
         return payload
     return tag_credential(origin, payload) or payload
+
+
+def _validate_tool_arguments(raw: str, name: str) -> None:
+    """Reject a complete non-object or unparseable final argument payload."""
+    if not raw.strip():
+        return
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        # A partial JSON stream is allowed to be invalid until its final chunk.
+        return
+    if not isinstance(parsed, dict):
+        raise ProviderError(
+            message=(
+                f"Tool call '{name}' arguments are not a JSON object and cannot be "
+                f"emitted on the Anthropic wire: {raw!r}"
+            ),
+            error_type="api_error",
+            status_code=502,
+            provider_name="anthropic",
+        )
 
 
 def _message_delta_usage(usage: dict) -> dict:
@@ -139,12 +165,20 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         # Accumulated visible text for slicing ``cited_text`` when another
         # provider's ``url_citation`` annotation is projected onto Anthropic.
         self._citations_text = ""
-        # Segment engine for the canonical blocks (ADR-0031). This protocol is its
-        # first event consumer: one wire block at a time (sequential tool calls),
-        # variants classified at open, the cursor counting closed blocks.
+        # Wire-side tool call buffers keyed by source index so interleaved
+        # argument fragments never bleed into another call's block.
+        self._tool_entries: dict[int, dict[str, Any]] = {}
+        self._tool_order: list[int] = []
+        self._open_tool_source: int | None = None
+        self._deferred_reasoning_text = ""
+        self._deferred_reasoning_empty = False
+        self._saw_refusal = False
+        self._saw_terminal = False
+        # Segment engine for the canonical blocks (ADR-0031): parallel tool
+        # lanes pool by provider index; the wire renderer emits them sequentially.
         self._segments = SegmentAccumulator(
             SegmentPolicy(
-                tool_coexistence=Coexistence.SEQUENTIAL,
+                tool_coexistence=Coexistence.PARALLEL,
                 cursor=CursorPolicy.NEXT_FREE,
                 classify_tool=self._classify_tool,
             )
@@ -357,9 +391,10 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         if delta_type == "citations_delta":
             citation = delta.get("citation")
             if isinstance(citation, dict):
-                citations = block.setdefault("citations", [])
-                if isinstance(citations, list):
-                    citations.append(citation)
+                existing = block.get("citations")
+                citations = list(existing) if isinstance(existing, list) else []
+                citations.append(citation)
+                block["citations"] = citations
             return
         # ``text_delta``, ``thinking_delta``, ``signature_delta`` and future
         # deltas append onto the matching key of the block opened at start.
@@ -430,14 +465,10 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         if not chunk or not chunk.strip():
             return None
 
-        # Skip non-data lines and [DONE]
-        if not chunk.startswith("data: "):
-            return None
-        if "[DONE]" in chunk:
-            return None
-
-        data = chunk[6:].strip()
-        if not data:
+        # Skip non-data lines and the exact [DONE] sentinel; model text may
+        # legitimately contain the string "[DONE]".
+        data = parse_sse_data_line(chunk)
+        if not data or data == "[DONE]":
             return None
 
         try:
@@ -451,6 +482,8 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
 
         choices = chunk.get("choices", [])
         usage = chunk.get("usage")
+        if chunk.get("_stream_terminal"):
+            self._saw_terminal = True
 
         if usage:
             input_tokens = self._extract_input_tokens(usage)
@@ -462,9 +495,16 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
             # Billing reads the canonical record; the counters above are emission
             # state for the client's own usage blocks.
             self._usage.observe(chunk)
+            normalized_usage = self._normalize_usage(usage)
+            # Missing counters keep the emission state already computed (e.g. the
+            # prompt estimate or the earlier message_start input), never zero.
+            normalized_usage.setdefault("input_tokens", self._input_tokens)
+            normalized_usage.setdefault("output_tokens", self._output_tokens)
             # Fold before message_start so its ``usage`` carries the full shape
             # (cache keys, server_tool_use).
-            self.fold_usage(self._normalize_usage(usage))
+            self.fold_usage(normalized_usage)
+            if not choices:
+                self._saw_terminal = True
         # Capture before message_start so the first message already carries it.
         if "diagnostics" in chunk:
             diag = chunk["diagnostics"]
@@ -511,15 +551,25 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                 if not isinstance(delta, dict):
                     delta = {}
                 finish_reason = choice.get("finish_reason")
+                if finish_reason:
+                    self._saw_terminal = True
                 self._accumulate_citation_text(delta)
 
                 # This adapter renders the wire from the engine's segment events.
                 if delta:
-                    self._render_segments(
-                        self._segments.feed(delta),
-                        result_chunks,
-                        estimated=delta.get("reasoning_estimated_tokens"),
-                    )
+                    block_end = delta.get("_content_block_end")
+                    if "tool_calls" in delta:
+                        delta = self._prepare_tool_delta(delta, result_chunks)
+                    feed_delta = {} if block_end and set(delta) == {"_content_block_end"} else delta
+                    if feed_delta:
+                        self._render_segments(
+                            self._segments.feed(feed_delta),
+                            result_chunks,
+                            estimated=feed_delta.get("reasoning_estimated_tokens"),
+                        )
+                    if block_end:
+                        self._handle_block_end(block_end, result_chunks)
+                    self._drain_tool_wire(result_chunks)
 
                 # Server-side tool results from the converter
                 # (web_search_tool_result, container_upload, ...): replay as a
@@ -543,6 +593,9 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                     )
                     result_chunks.append(self._content_block_stop(self._current_block_index))
                     self._current_block_index += 1
+                    if str(raw_block.get("type", "")).endswith("_tool_result"):
+                        # Server-tool results begin a new thinking phase.
+                        self._text_output_started = False
 
                 # Citations attach only to text blocks: close any tool/thinking
                 # block first, then land the citation on a (possibly fresh) text
@@ -557,14 +610,22 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                         converted = to_anthropic_citation(annotation, self._citations_text)
                         if converted is not None:
                             self._emit_wire_citation(converted, result_chunks)
+                        else:
+                            link = url_citation_visible_text(annotation)
+                            if link is not None:
+                                self._emit_visible_link(link, result_chunks)
 
                 if finish_reason:
+                    self._flush_all_tool_calls(result_chunks)
                     # Close the lanes: the interceptor reads the canonical blocks right
                     # after this chunk. finish() is idempotent and non-latching
                     # (ADR-0031), so finalize's call is a no-op.
                     self._render_segments(self._segments.finish(), result_chunks)
                     self._flush_wire_block(result_chunks)
-                    self.capture_stop_reason(self._map_finish_reason(finish_reason))
+                    mapped_reason = self._map_finish_reason(finish_reason)
+                    if self._saw_refusal and mapped_reason == "end_turn":
+                        mapped_reason = "refusal"
+                    self.capture_stop_reason(mapped_reason)
                 # Native terminal fields on the canonical channel. Read regardless
                 # of finish_reason so finalize replays them even without one.
                 self.capture_stop_sequence(choice.get("stop_sequence"))
@@ -586,6 +647,260 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                     text = part.get("text")
                     if isinstance(text, str):
                         self._citations_text += text
+
+    def _emit_visible_link(self, text: str, result_chunks: list[str]) -> None:
+        """Render a URL annotation as visible text when no Anthropic citation fits."""
+        if self._wire_open_kind in ("tool", "reasoning", "refusal"):
+            self._flush_wire_block(result_chunks)
+        if self._wire_open_kind != "text":
+            result_chunks.append(
+                self._content_block_start(self._current_block_index, {"type": "text", "text": ""})
+            )
+            self._wire_open_kind = "text"
+            self._wire_block_state = "wire_only"
+        self._text_output_started = True
+        result_chunks.append(
+            self._content_block_delta(
+                self._current_block_index, {"type": "text_delta", "text": f" {text}"}
+            )
+        )
+
+    def _prepare_tool_delta(
+        self, delta: dict[str, Any], result_chunks: list[str]
+    ) -> dict[str, Any]:
+        """Collect interleaved tool-call fragments into per-index wire buffers."""
+        raw_calls = delta.get("tool_calls")
+        if not isinstance(raw_calls, list):
+            return delta
+        new_calls = []
+        for tc in raw_calls:
+            if not isinstance(tc, dict):
+                continue
+            tc = dict(tc)
+            index = tc.get("index", 0)
+            index = index if isinstance(index, int) and not isinstance(index, bool) else 0
+            raw_function = tc.get("function")
+            function: dict[str, Any] = raw_function if isinstance(raw_function, dict) else {}
+            raw_arguments = function.get("arguments")
+            args_text = raw_arguments if isinstance(raw_arguments, str) else ""
+            entry: dict[str, Any] | None = self._tool_entries.get(index)
+            if entry is None:
+                entry = {
+                    "id": "",
+                    "name": "",
+                    "args": "",
+                    "server": False,
+                    "caller": None,
+                    "toolset_name": None,
+                    "opened": False,
+                    "wire_args_len": 0,
+                }
+                self._tool_entries[index] = entry
+                self._tool_order.append(index)
+            raw_id = tc.get("id")
+            if isinstance(raw_id, str) and raw_id:
+                entry["id"] = raw_id
+            raw_name = function.get("name")
+            if isinstance(raw_name, str) and raw_name:
+                entry["name"] = raw_name
+            if isinstance(tc.get("caller"), dict):
+                entry["caller"] = tc["caller"]
+            if isinstance(tc.get("toolset_name"), str) and tc["toolset_name"]:
+                entry["toolset_name"] = tc["toolset_name"]
+            if tc.get("server_tool_use"):
+                entry["server"] = True
+            if (
+                entry["id"]
+                and entry["name"]
+                and not entry["server"]
+                and is_web_search_tool_name(entry["name"])
+                and self._intercept_web_search
+            ):
+                entry["server"] = True
+            if entry["server"] and entry["id"] and not entry["id"].startswith("srvtoolu_"):
+                entry["id"] = server_tool_id(entry["id"])
+                tc["id"] = entry["id"]
+            if args_text:
+                entry["args"] += args_text
+                _validate_tool_arguments(entry["args"], entry.get("name", ""))
+                if entry["opened"] and self._open_tool_source == index:
+                    result_chunks.append(
+                        self._content_block_delta(
+                            self._current_block_index,
+                            {"type": "input_json_delta", "partial_json": args_text},
+                        )
+                    )
+                    entry["wire_args_len"] = len(entry["args"])
+            new_calls.append(tc)
+        return {**delta, "tool_calls": new_calls}
+
+    def _drain_tool_wire(self, result_chunks: list[str]) -> None:
+        """Open/stream/close buffered tool calls in source order as they complete."""
+        while self._tool_order:
+            index = self._tool_order[0]
+            entry = self._tool_entries.get(index)
+            if entry is None:
+                self._tool_order.pop(0)
+                continue
+            if not entry["opened"]:
+                if not (entry["id"] and entry["name"]):
+                    return
+                if self._wire_open_kind is not None:
+                    self._flush_wire_block(result_chunks)
+                block_type = (
+                    "server_tool_use"
+                    if entry["server"]
+                    or self._classify_tool(
+                        CanonicalDelta(
+                            kind="tool", tool_name=entry["name"], server_tool=entry["server"]
+                        )
+                    )
+                    == "server_tool_use"
+                    else "tool_use"
+                )
+                block: dict[str, Any] = {
+                    "type": block_type,
+                    "id": entry["id"],
+                    "name": entry["name"],
+                    "input": {},
+                }
+                if entry["caller"] is not None:
+                    block["caller"] = entry["caller"]
+                if entry["toolset_name"] and block_type == "tool_use":
+                    block["toolset_name"] = entry["toolset_name"]
+                result_chunks.append(self._content_block_start(self._current_block_index, block))
+                self._wire_open_kind = "tool"
+                self._wire_block_state = "engine"
+                self._open_tool_source = index
+                entry["opened"] = True
+                pending = entry["args"][entry["wire_args_len"] :]
+                if pending:
+                    result_chunks.append(
+                        self._content_block_delta(
+                            self._current_block_index,
+                            {"type": "input_json_delta", "partial_json": pending},
+                        )
+                    )
+                    entry["wire_args_len"] = len(entry["args"])
+            complete = False
+            if entry["args"]:
+                try:
+                    parsed_args = orjson.loads(entry["args"])
+                except orjson.JSONDecodeError:
+                    parsed_args = None
+                    complete = False
+                else:
+                    if isinstance(parsed_args, dict):
+                        complete = True
+                    elif parsed_args is not None:
+                        _validate_tool_arguments(entry["args"], entry.get("name", ""))
+            if not complete:
+                return
+            self._close_tool_wire(index, result_chunks)
+
+    def _close_tool_wire(self, index: int, result_chunks: list[str]) -> None:
+        entry = self._tool_entries.pop(index, None)
+        if index in self._tool_order:
+            self._tool_order.remove(index)
+        if self._open_tool_source == index:
+            self._flush_wire_block(result_chunks)
+            self._open_tool_source = None
+        elif entry is not None and entry.get("opened"):
+            # Should not happen; close at the current slot so indices stay paired.
+            self._flush_wire_block(result_chunks)
+
+    def _flush_all_tool_calls(self, result_chunks: list[str]) -> None:
+        """Emit every buffered tool call on a terminal boundary (complete or not)."""
+        guard = 0
+        while self._tool_order and guard < 1000:
+            guard += 1
+            index = self._tool_order[0]
+            entry = self._tool_entries[index]
+            if entry["args"]:
+                try:
+                    parsed_args = orjson.loads(entry["args"])
+                except orjson.JSONDecodeError:
+                    raise ProviderError(
+                        message=(
+                            f"Tool call '{entry.get('name', '')}' arguments are not valid "
+                            f"JSON: {entry['args']!r}"
+                        ),
+                        error_type="api_error",
+                        status_code=502,
+                        provider_name="anthropic",
+                    ) from None
+                if not isinstance(parsed_args, dict):
+                    _validate_tool_arguments(entry["args"], entry.get("name", ""))
+            if not (entry["id"] and entry["name"]):
+                self._tool_order.pop(0)
+                self._tool_entries.pop(index, None)
+                continue
+            if not entry["opened"]:
+                self._drain_tool_wire(result_chunks)
+                if not self._tool_order or self._tool_order[0] != index:
+                    continue
+                if not entry["opened"]:
+                    # open manually
+                    if self._wire_open_kind is not None:
+                        self._flush_wire_block(result_chunks)
+                    block_type = (
+                        "server_tool_use"
+                        if entry["server"]
+                        or self._classify_tool(
+                            CanonicalDelta(
+                                kind="tool", tool_name=entry["name"], server_tool=entry["server"]
+                            )
+                        )
+                        == "server_tool_use"
+                        else "tool_use"
+                    )
+                    block = {
+                        "type": block_type,
+                        "id": entry["id"],
+                        "name": entry["name"],
+                        "input": {},
+                    }
+                    if entry["caller"] is not None:
+                        block["caller"] = entry["caller"]
+                    if entry["toolset_name"] and block_type == "tool_use":
+                        block["toolset_name"] = entry["toolset_name"]
+                    result_chunks.append(
+                        self._content_block_start(self._current_block_index, block)
+                    )
+                    self._wire_open_kind = "tool"
+                    self._wire_block_state = "engine"
+                    self._open_tool_source = index
+                    entry["opened"] = True
+            pending = entry["args"][entry["wire_args_len"] :]
+            if pending:
+                result_chunks.append(
+                    self._content_block_delta(
+                        self._current_block_index,
+                        {"type": "input_json_delta", "partial_json": pending},
+                    )
+                )
+                entry["wire_args_len"] = len(entry["args"])
+            self._close_tool_wire(index, result_chunks)
+
+    def _handle_block_end(self, block_type: str, result_chunks: list[str]) -> None:
+        if block_type in ("tool_use", "server_tool_use"):
+            self._flush_all_tool_calls(result_chunks)
+            return
+        kind = (
+            "text"
+            if block_type == "text"
+            else "reasoning"
+            if block_type
+            in (
+                "thinking",
+                "redacted_thinking",
+            )
+            else None
+        )
+        if kind is None:
+            return
+        self._render_segments(self._segments.close_kind(kind), result_chunks)
+        self._flush_wire_block(result_chunks)
 
     def _emit_wire_citation(self, citation: dict[str, Any], result_chunks: list[str]) -> None:
         if self._wire_open_kind in ("tool", "reasoning"):
@@ -648,6 +963,9 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
             "server_tool_use",
             "prompt_tokens_details",
             "completion_tokens_details",
+            "cache_creation",
+            "inference_geo",
+            "prompt_cache_hit_tokens",
         ):
             if key in usage and usage[key] is not None:
                 normalized[key] = usage[key]
@@ -730,12 +1048,26 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         )
 
     def usage_delta(self, usage: dict[str, Any]) -> str:
+        merged = dict(self._pending_usage or {})
+        for key, value in usage.items():
+            if key == "output_tokens":
+                merged[key] = max(merged.get(key) or 0, value or 0)
+            elif key == "server_tool_use" and isinstance(value, dict):
+                existing = merged.get("server_tool_use")
+                if isinstance(existing, dict):
+                    merged["server_tool_use"] = {**existing, **value}
+                else:
+                    merged["server_tool_use"] = value
+            elif value is not None:
+                merged[key] = value
+        merged.setdefault("input_tokens", self._input_tokens)
+        merged.setdefault("output_tokens", self._output_tokens)
         return self._sse_event(
             "message_delta",
             {
                 "type": "message_delta",
                 "delta": {"stop_details": None, "container": None},
-                "usage": usage,
+                "usage": _message_delta_usage(merged),
             },
         )
 
@@ -830,26 +1162,13 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         return delta.tool_variant or "function"
 
     def _open_is_suppressed(self, kind: str, frag: CanonicalDelta) -> bool:
-        """Whether a segment open renders nothing on the wire.
-
-        A refusal has no wire representation; a media segment opens a text block
-        through :meth:`_open_wire_block` instead of being suppressed. Thinking does
-        not resume after text (ADR-0031), though a signature-only fragment still
-        renders, since the signature is what clients echo back.
-        """
-        if kind == "refusal":
-            return True
+        """Whether a segment open renders nothing on the wire."""
         if kind == "reasoning" and self._text_output_started:
             return bool(frag.text or frag.is_redacted)
         return False
 
     def _flush_wire_block(self, chunks: list[str]) -> None:
-        """Emit ``content_block_stop`` for the wire-open block and free its slot.
-
-        Lane closes arrive as ``SegmentClosed`` and are rendered by
-        :meth:`_render_segments`; a block only the wire opened (estimated-tokens
-        thinking, citations text) has no lane, so the adapter closes it here.
-        """
+        """Emit ``content_block_stop`` for the wire-open block and free its slot."""
         if self._wire_open_kind is None:
             return
         chunks.append(self._content_block_stop(self._current_block_index))
@@ -859,15 +1178,32 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         self._wire_is_redacted = False
         self._wire_signature_emitted = False
 
-    def _open_wire_block(self, kind: str, frag: CanonicalDelta, chunks: list[str]) -> None:
-        """Start the wire block for an opened segment, unless one is already open.
+    def _open_reasoning_wire(
+        self, frag: CanonicalDelta | None, chunks: list[str], *, redacted_data: str | None = None
+    ) -> None:
+        if self._wire_open_kind is not None:
+            self._flush_wire_block(chunks)
+        if redacted_data is not None:
+            self._wire_is_redacted = True
+            self._wire_signature_emitted = True
+            chunks.append(
+                self._content_block_start(
+                    self._current_block_index,
+                    {"type": "redacted_thinking", "data": redacted_data},
+                )
+            )
+        else:
+            self._wire_is_redacted = False
+            self._wire_signature_emitted = False
+            chunks.append(
+                self._content_block_start(self._current_block_index, _thinking_block_start())
+            )
+        self._wire_open_kind = "reasoning"
+        self._wire_block_state = "engine"
 
-        A refusal stays suppressed (it is a stop reason here) and thinking after text
-        is suppressed; a tool call without id and name stays unopened. A media segment
-        opens a text block carrying its placeholder, matching the non-streaming
-        formatter's degradation of audio and video.
-        """
-        if kind == "refusal":
+    def _open_wire_block(self, kind: str, frag: CanonicalDelta, chunks: list[str]) -> None:
+        """Start the wire block for an opened segment, unless one is already open."""
+        if kind == "tool":
             return
         if kind == "media":
             placeholder = _media_placeholder(frag)
@@ -878,13 +1214,9 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
             chunks.append(
                 self._content_block_start(self._current_block_index, {"type": "text", "text": ""})
             )
-            # The wire block is a text block, but its lane is media: the kind keeps
-            # ``SegmentClosed`` matching the lane it closes, and further images of the
-            # same lane append to this block.
             self._wire_open_kind = "media"
             self._wire_block_state = "engine"
             self._wire_is_redacted = False
-            # The client has seen text, so thinking must not resume after it (ADR-0031).
             self._text_output_started = True
             chunks.append(
                 self._content_block_delta(
@@ -893,19 +1225,44 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                 )
             )
             return
-        if self._open_is_suppressed(kind, frag):
+        if kind == "refusal":
+            if self._wire_open_kind is not None:
+                self._flush_wire_block(chunks)
+            chunks.append(
+                self._content_block_start(self._current_block_index, {"type": "text", "text": ""})
+            )
+            self._wire_open_kind = "refusal"
+            self._wire_block_state = "engine"
+            self._wire_is_redacted = False
+            self._wire_signature_emitted = False
+            return
+        if kind == "reasoning":
+            if self._open_is_suppressed(kind, frag):
+                return
+            if not (frag.signature or frag.encrypted_content or frag.is_redacted):
+                # Buffer unsigned external reasoning until a credential proves
+                # it is replayable; never emit a forged empty signature.
+                return
+            if self._wire_open_kind == kind and self._wire_block_state in (
+                "wire_only",
+                "adoptable",
+            ):
+                self._wire_block_state = "engine"
+                return
+            if frag.is_redacted and (frag.encrypted_content or frag.text == REDACTED_THINKING_TEXT):
+                self._open_reasoning_wire(
+                    frag, chunks, redacted_data=frag.encrypted_content or frag.text
+                )
+            else:
+                self._open_reasoning_wire(frag, chunks)
             return
         if self._wire_open_kind == kind and self._wire_block_state in (
             "wire_only",
             "adoptable",
         ):
-            # A block the wire keeps up without a live lane (citations text,
-            # estimated-tokens thinking) is adopted by the segment that just
-            # opened; its deltas keep flowing into it.
             self._wire_block_state = "engine"
             return
         if self._wire_open_kind is not None:
-            # A fresh segment while its kind's block is still up: close, reopen.
             self._flush_wire_block(chunks)
         self._wire_is_redacted = False
         self._wire_signature_emitted = False
@@ -913,56 +1270,11 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
             chunks.append(
                 self._content_block_start(self._current_block_index, {"type": "text", "text": ""})
             )
-        elif kind == "reasoning":
-            if frag.is_redacted and (frag.encrypted_content or frag.text == REDACTED_THINKING_TEXT):
-                # The converter keeps "[redacted]" as a display placeholder and
-                # carries the real payload in ``encrypted_content``; clients must
-                # echo the real one back.
-                self._wire_is_redacted = True
-                self._wire_signature_emitted = True
-                chunks.append(
-                    self._content_block_start(
-                        self._current_block_index,
-                        {
-                            "type": "redacted_thinking",
-                            "data": frag.encrypted_content or frag.text,
-                        },
-                    )
-                )
-            else:
-                chunks.append(
-                    self._content_block_start(self._current_block_index, _thinking_block_start())
-                )
-        elif kind == "tool":
-            if not (frag.tool_id and frag.tool_name):
-                return
-            block_type = (
-                "server_tool_use" if self._classify_tool(frag) == "server_tool_use" else "tool_use"
-            )
-            chunks.append(
-                self._content_block_start(
-                    self._current_block_index,
-                    {
-                        "type": block_type,
-                        "id": frag.tool_id,
-                        "name": frag.tool_name or "",
-                        "input": {},
-                    },
-                )
-            )
         self._wire_open_kind = kind
 
     def _emit_signature_delta(self, signature: str, chunks: list[str]) -> None:
         if self._wire_open_kind != "reasoning":
-            if self._wire_open_kind is not None:
-                self._flush_wire_block(chunks)
-            chunks.append(
-                self._content_block_start(self._current_block_index, _thinking_block_start())
-            )
-            self._wire_open_kind = "reasoning"
-            self._wire_block_state = "engine"
-            self._wire_is_redacted = False
-            self._wire_signature_emitted = False
+            self._open_reasoning_wire(None, chunks)
         chunks.append(
             self._content_block_delta(
                 self._current_block_index,
@@ -971,19 +1283,64 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         )
         self._wire_signature_emitted = True
 
+    def _emit_deferred_reasoning_text(self, fallback: str, chunks: list[str]) -> None:
+        text = self._deferred_reasoning_text
+        emit_empty = self._deferred_reasoning_empty
+        self._deferred_reasoning_text = ""
+        self._deferred_reasoning_empty = False
+        if text:
+            chunks.append(
+                self._content_block_delta(
+                    self._current_block_index,
+                    {"type": "thinking_delta", "thinking": text},
+                )
+            )
+        elif not fallback and emit_empty:
+            chunks.append(
+                self._content_block_delta(
+                    self._current_block_index,
+                    {"type": "thinking_delta", "thinking": ""},
+                )
+            )
+
     def _emit_closed_reasoning_signature(self, event: SegmentClosed, chunks: list[str]) -> None:
         if self._wire_open_kind == "reasoning" and self._wire_block_state == "closed":
-            # Consecutive encrypted-only items have no SegmentOpened to rotate the
-            # lazily closed wire block, so their signatures must not share one.
             self._flush_wire_block(chunks)
-        if self._wire_signature_emitted or self._wire_is_redacted or not event.blocks:
+        if not event.blocks:
+            self._deferred_reasoning_text = ""
+            self._deferred_reasoning_empty = False
             return
         block = event.blocks[0]
+        if isinstance(block, RedactedThinkingBlock):
+            if self._wire_is_redacted:
+                return
+            self._deferred_reasoning_text = ""
+            self._deferred_reasoning_empty = False
+            self._open_reasoning_wire(None, chunks, redacted_data=block.data)
+            return
         if not isinstance(block, ThinkingBlock):
             return
         payload = block.signature or block.encrypted_content
         if not payload:
+            self._deferred_reasoning_text = ""
+            self._deferred_reasoning_empty = False
             return
+        if self._wire_open_kind == "reasoning" and self._wire_signature_emitted:
+            return
+        if self._text_output_started and self._wire_open_kind != "reasoning":
+            self._deferred_reasoning_text = ""
+            self._deferred_reasoning_empty = False
+            return
+        opened_here = self._wire_open_kind != "reasoning"
+        if opened_here:
+            self._open_reasoning_wire(None, chunks)
+            if block.thinking and not self._deferred_reasoning_text:
+                # A deferred block's text was buffered outside the wire; use the
+                # canonical block when the incremental pieces were not emitted.
+                self._deferred_reasoning_text = block.thinking
+            if block.extra.get("_empty_thinking_delta"):
+                self._deferred_reasoning_empty = True
+            self._emit_deferred_reasoning_text(block.thinking, chunks)
         self._emit_signature_delta(_bridged_signature(block.signature_origin, payload), chunks)
 
     def _render_segments(
@@ -992,21 +1349,14 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         chunks: list[str],
         estimated: Any = None,
     ) -> None:
-        """Render segment events onto the wire, as the engine's first event consumer.
-
-        ``estimated`` is the delta's ``reasoning_estimated_tokens`` beta value: it
-        rides the first thinking delta, or opens a (possibly empty) thinking block
-        of its own, as the thinking-token-count wire contract requires.
-        """
+        """Render segment events onto the wire, as the engine's first event consumer."""
         pending_estimated = estimated
         for pos, event in enumerate(events):
             if isinstance(event, SegmentClosed):
+                if event.kind == "tool":
+                    continue
                 if event.kind == "reasoning":
                     self._emit_closed_reasoning_signature(event, chunks)
-                # Closes are lazy: the stop is emitted once a visible boundary needs the
-                # slot. A text block whose lane yielded to a suppressed segment stays live
-                # so the next text segment adopts it instead of splitting the client's
-                # block; tool calls never adopt.
                 if self._wire_open_kind == event.kind:
                     nxt = events[pos + 1] if pos + 1 < len(events) else None
                     if (
@@ -1019,9 +1369,13 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                         self._wire_block_state = "closed"
                 continue
             if isinstance(event, SegmentOpened):
+                if event.kind == "tool":
+                    continue
                 self._open_wire_block(event.kind, event.delta, chunks)
                 continue
             kind, frag = event.kind, event.delta
+            if kind == "tool":
+                continue
             if kind == "text":
                 self._text_output_started = True
                 if frag.text:
@@ -1038,34 +1392,51 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                             {"type": "text_delta", "text": frag.markdown},
                         )
                     )
-            elif kind == "reasoning":
-                if frag.text and not self._text_output_started and not self._wire_is_redacted:
-                    thinking_delta: dict[str, Any] = {
-                        "type": "thinking_delta",
-                        "thinking": frag.text,
-                    }
-                    if pending_estimated is not None:
-                        thinking_delta["estimated_tokens"] = pending_estimated
-                        pending_estimated = None
-                    chunks.append(
-                        self._content_block_delta(self._current_block_index, thinking_delta)
-                    )
-                if frag.signature:
-                    self._emit_signature_delta(
-                        _bridged_signature(frag.signature_origin, frag.signature), chunks
-                    )
-            elif kind == "tool":
-                if self._wire_open_kind == "tool" and frag.text:
+            elif kind == "refusal":
+                self._saw_refusal = True
+                self._text_output_started = True
+                if self._wire_open_kind != "refusal":
+                    self._open_wire_block("refusal", frag, chunks)
+                if frag.text:
                     chunks.append(
                         self._content_block_delta(
                             self._current_block_index,
-                            {"type": "input_json_delta", "partial_json": frag.text},
+                            {"type": "text_delta", "text": frag.text},
                         )
                     )
+            elif kind == "reasoning":
+                if self._wire_open_kind == "reasoning" and not self._wire_is_redacted:
+                    if (frag.text or frag.emit_empty) and not self._text_output_started:
+                        thinking_delta: dict[str, Any] = {
+                            "type": "thinking_delta",
+                            "thinking": frag.text,
+                        }
+                        if pending_estimated is not None:
+                            thinking_delta["estimated_tokens"] = pending_estimated
+                            pending_estimated = None
+                        chunks.append(
+                            self._content_block_delta(self._current_block_index, thinking_delta)
+                        )
+                    if frag.signature:
+                        self._emit_signature_delta(
+                            _bridged_signature(frag.signature_origin, frag.signature), chunks
+                        )
+                else:
+                    if frag.text and not self._text_output_started:
+                        self._deferred_reasoning_text += frag.text
+                    if frag.emit_empty:
+                        self._deferred_reasoning_empty = True
+                    if frag.signature and not self._text_output_started:
+                        self._open_reasoning_wire(None, chunks)
+                        self._emit_deferred_reasoning_text("", chunks)
+                        self._emit_signature_delta(
+                            _bridged_signature(frag.signature_origin, frag.signature), chunks
+                        )
+                    elif frag.is_redacted and frag.encrypted_content and not self._wire_is_redacted:
+                        self._open_reasoning_wire(
+                            None, chunks, redacted_data=frag.encrypted_content
+                        )
             elif kind == "media":
-                # The lane's first image opened the placeholder text block; every
-                # further image appends its own so a multi-image turn stays visible.
-                # Audio chunks also arrive as appends and must not repeat the label.
                 payload = frag.payload or {}
                 placeholder = _media_placeholder(frag) if "image" in payload else None
                 if placeholder and self._wire_open_kind == "media":
@@ -1075,7 +1446,6 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
                             {"type": "text_delta", "text": f"\n{placeholder}"},
                         )
                     )
-            # refusal appends render nothing: no wire representation.
 
         if pending_estimated is not None and not self._text_output_started:
             if self._wire_open_kind != "reasoning":
@@ -1104,11 +1474,31 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         """Emit one message_delta with the cached usage/stop_reason, then message_stop."""
         result_chunks = []
 
+        self._flush_all_tool_calls(result_chunks)
         self._render_segments(self._segments.finish(), result_chunks)
         self._flush_wire_block(result_chunks)
 
+        has_terminal = (
+            self._pending_stop_reason is not None or self._pending_safeguard_results is not None
+        )
+        if not has_terminal:
+            # Upstream ended without a trustworthy terminal finish reason. Usage
+            # captured from an earlier frame (e.g. message_start) is not a terminal
+            # signal: report a protocol error instead of a bogus message_stop.
+            error = {
+                "type": "error",
+                "error": {
+                    "type": "api_error",
+                    "message": "Upstream stream ended before a terminal finish reason.",
+                },
+            }
+            result_chunks.append(self._sse_event("error", error))
+            return "".join(result_chunks)
+
         if self._pending_stop_reason is not None:
-            usage = self._pending_usage if self._pending_usage is not None else {"output_tokens": 0}
+            usage = dict(self._pending_usage or {})
+            usage.setdefault("input_tokens", self._input_tokens)
+            usage.setdefault("output_tokens", self._output_tokens)
             result_chunks.append(
                 self._message_delta_with_stop_reason_and_usage(
                     self._pending_stop_reason,
@@ -1117,17 +1507,7 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
             )
             self._pending_stop_reason = None
             self._has_pending_usage = False
-        elif self._has_pending_usage and self._pending_usage is not None:
-            # Official message_delta events carry a stop_reason alongside usage;
-            # "end_turn" is the degenerate fallback when none arrived.
-            result_chunks.append(
-                self._message_delta_with_stop_reason_and_usage(
-                    "end_turn",
-                    _message_delta_usage(self._pending_usage),
-                )
-            )
-            self._has_pending_usage = False
-        elif self._pending_safeguard_results is not None:
+        else:
             result_chunks.append(self._message_delta_with_safeguard_results())
 
         result_chunks.append(self._message_stop())
@@ -1139,11 +1519,12 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
         A bare data frame would be ignored by the SDK's event dispatcher. No
         ``[DONE]`` marker: the wire terminates on connection close.
         """
+        from llm_proxy.api.error_responses import ErrorResponseBuilder
+
         error_type = getattr(exc, "error_type", None) if isinstance(exc, ProviderError) else None
-        error_data = {
-            "type": "error",
-            "error": {"type": error_type or "api_error", "message": str(exc)},
-        }
+        error_data = ErrorResponseBuilder.create_anthropic_error(
+            message=str(exc), error_type=error_type or "api_error"
+        )
         return [f"event: error\ndata: {orjson.dumps(error_data).decode()}\n\n"]
 
     def _own_usage(self) -> Usage | None:

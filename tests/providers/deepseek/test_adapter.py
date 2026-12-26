@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from llm_proxy.core.adapter import get_adapter, list_providers
+from llm_proxy.core.exceptions import ValidationError
 from llm_proxy.models import (
     ConversationContext,
     GenerationParams,
@@ -28,6 +29,7 @@ from llm_proxy.models import (
     ThinkingConfig,
     ToolUseBlock,
 )
+from llm_proxy.models.tools import FunctionTool
 from llm_proxy.providers.deepseek.adapter import DeepSeekAdapter
 from llm_proxy.providers.openai_compatible._base import OpenAICompatibleBase
 
@@ -415,15 +417,33 @@ class TestDeepSeekRequestBody:
     # Thinking-mode reasoning_content echo (multi-provider mixing)
     # ------------------------------------------------------------------
 
-    def test_tool_call_without_reasoning_gets_placeholder(self, deepseek_adapter):
-        """A tool-call assistant message with no reasoning gets the placeholder.
+    def test_tool_call_without_reasoning_is_rejected_when_tools_present(self, deepseek_adapter):
+        """Missing historical reasoning is a clear 400, not a fabricated placeholder."""
+        request = InternalRequest(
+            model="deepseek-v4-pro",
+            conversation=ConversationContext(
+                messages=[
+                    Message(
+                        role="assistant",
+                        content=[
+                            ToolUseBlock(
+                                id="echo_call_ollama",
+                                name="get_weather",
+                                input={"city": "Shanghai"},
+                            )
+                        ],
+                    )
+                ]
+            ),
+            tools=[FunctionTool(name="get_weather", parameters={"type": "object"})],
+        )
+        with pytest.raises(ValidationError) as exc_info:
+            deepseek_adapter._build_request_body(request)
+        assert exc_info.value.status_code == 400
+        assert "reasoning_content" in exc_info.value.message
 
-        DeepSeek's thinking mode requires ``reasoning_content`` to be echoed
-        back for every assistant message that made tool calls (HTTP 400
-        otherwise). Turns served by another provider (e.g. Ollama) can carry
-        tool calls without any reasoning — the adapter must not forward such a
-        message bare.
-        """
+    def test_tool_call_without_reasoning_ignored_without_tools(self, deepseek_adapter):
+        """Without ``tools`` DeepSeek ignores reasoning; nothing is fabricated."""
         request = InternalRequest(
             model="deepseek-v4-pro",
             conversation=ConversationContext(
@@ -442,10 +462,80 @@ class TestDeepSeekRequestBody:
             ),
         )
         body = deepseek_adapter._build_request_body(request)
-        assistant_msg = body["messages"][0]
-        # Minimal factual placeholder naming the tool (real reasoning is
-        # preferred via cache/ThinkingBlock history; this only fills the gap).
-        assert assistant_msg["reasoning_content"] == "Calling get_weather."
+        assert "reasoning_content" not in body["messages"][0]
+
+    def test_missing_reasoning_restored_from_cache_when_tools_present(self, deepseek_adapter):
+        from llm_proxy.core import reasoning_cache
+
+        reasoning_cache.clear()
+        reasoning_cache.store("resp_prev", "echo_call_ollama", "Need weather data.", tenant="t1")
+        try:
+            request = InternalRequest(
+                model="deepseek-v4-pro",
+                conversation=ConversationContext(
+                    messages=[
+                        Message(
+                            role="assistant",
+                            content=[
+                                ToolUseBlock(
+                                    id="echo_call_ollama",
+                                    name="get_weather",
+                                    input={"city": "Shanghai"},
+                                )
+                            ],
+                        )
+                    ]
+                ),
+                tools=[FunctionTool(name="get_weather", parameters={"type": "object"})],
+            )
+            request.tenant_id = "t1"
+            body = deepseek_adapter._build_request_body(request)
+            assert body["messages"][0]["reasoning_content"] == "Need weather data."
+        finally:
+            reasoning_cache.clear()
+
+    def test_all_assistant_turns_require_reasoning_when_tools_present(self, deepseek_adapter):
+        """Both tool-call and ordinary answer turns must echo the field."""
+        request = InternalRequest(
+            model="deepseek-v4-pro",
+            conversation=ConversationContext(
+                messages=[
+                    Message(
+                        role="assistant",
+                        content=[
+                            ThinkingBlock(thinking="prior reasoning"),
+                            TextBlock(text="first answer"),
+                        ],
+                    ),
+                    Message(role="user", content=[TextBlock(text="next")]),
+                    Message(role="assistant", content=[TextBlock(text="second answer")]),
+                ]
+            ),
+            tools=[FunctionTool(name="get_weather", parameters={"type": "object"})],
+        )
+        with pytest.raises(ValidationError) as exc_info:
+            deepseek_adapter._build_request_body(request)
+        assert exc_info.value.status_code == 400
+        assert "messages[2]" in exc_info.value.message
+
+    def test_content_only_assistant_reasoning_preserved_when_tools_present(self, deepseek_adapter):
+        request = InternalRequest(
+            model="deepseek-v4-pro",
+            conversation=ConversationContext(
+                messages=[
+                    Message(
+                        role="assistant",
+                        content=[
+                            ThinkingBlock(thinking="prior reasoning"),
+                            TextBlock(text="second answer"),
+                        ],
+                    )
+                ]
+            ),
+            tools=[FunctionTool(name="get_weather", parameters={"type": "object"})],
+        )
+        body = deepseek_adapter._build_request_body(request)
+        assert body["messages"][0]["reasoning_content"] == "prior reasoning"
 
     def test_tool_call_with_real_reasoning_preserved(self, deepseek_adapter):
         """Real reasoning on a tool-call assistant message is preserved unchanged."""
@@ -464,17 +554,14 @@ class TestDeepSeekRequestBody:
                     )
                 ]
             ),
+            tools=[FunctionTool(name="get_weather", parameters={"type": "object"})],
         )
         body = deepseek_adapter._build_request_body(request)
         assistant_msg = body["messages"][0]
         assert assistant_msg["reasoning_content"] == "Let me check the weather first."
 
-    def test_non_tool_call_assistant_message_untouched(self, deepseek_adapter):
-        """Content-only assistant messages never get an injected placeholder.
-
-        DeepSeek only requires reasoning_content echo for tool-call turns;
-        non-tool-call reasoning is ignored by the API (per its docs).
-        """
+    def test_non_tool_call_assistant_message_untouched_without_tools(self, deepseek_adapter):
+        """Content-only assistant messages need no echo when no tools are sent."""
         request = InternalRequest(
             model="deepseek-v4-pro",
             conversation=ConversationContext(
@@ -485,10 +572,8 @@ class TestDeepSeekRequestBody:
         assistant_msg = body["messages"][0]
         assert "reasoning_content" not in assistant_msg
 
-    def test_mixed_provider_conversation_echoes_reasoning(self, deepseek_adapter):
-        """Mixed deepseek+ollama history stays valid: every tool-call assistant
-        message carries reasoning_content, real reasoning is kept, and
-        content-only messages are untouched."""
+    def test_mixed_provider_conversation_requires_real_reasoning(self, deepseek_adapter):
+        """A turn served elsewhere without real reasoning fails clearly."""
         request = InternalRequest(
             model="deepseek-v4-pro",
             conversation=ConversationContext(
@@ -515,16 +600,15 @@ class TestDeepSeekRequestBody:
                     Message(role="assistant", content=[TextBlock(text="Done.")]),
                 ]
             ),
+            tools=[FunctionTool(name="get_weather", parameters={"type": "object"})],
         )
-        body = deepseek_adapter._build_request_body(request)
-        assistant_msgs = [m for m in body["messages"] if m["role"] == "assistant"]
-        assert assistant_msgs[0]["reasoning_content"] == "Let me check the weather."
-        assert assistant_msgs[1]["reasoning_content"] == "Calling get_weather."
-        assert "reasoning_content" not in assistant_msgs[2]
+        with pytest.raises(ValidationError) as exc_info:
+            deepseek_adapter._build_request_body(request)
+        assert exc_info.value.status_code == 400
+        assert "messages[1]" in exc_info.value.message
 
-    def test_stream_body_echoes_reasoning(self, deepseek_adapter):
-        """The streaming body path (used by stream_chat_completion) applies the
-        same reasoning echo guarantee via _build_request_body."""
+    def test_stream_body_requires_reasoning_when_tools_present(self, deepseek_adapter):
+        """The streaming body path applies the same validation."""
         request = InternalRequest(
             model="deepseek-v4-pro",
             conversation=ConversationContext(
@@ -541,19 +625,14 @@ class TestDeepSeekRequestBody:
                     )
                 ]
             ),
+            tools=[FunctionTool(name="get_weather", parameters={"type": "object"})],
             stream=True,
         )
-        body = deepseek_adapter._stream_body(request)
-        assert body["stream"]
-        assert body["messages"][0]["reasoning_content"] == "Calling get_weather."
+        with pytest.raises(ValidationError):
+            deepseek_adapter._stream_body(request)
 
-    def test_thinking_disabled_skips_placeholder(self, deepseek_adapter):
-        """Thinking mode disabled ⇒ no validation ⇒ no injected placeholder.
-
-        With ``thinking.type == "disabled"`` (or ``reasoning_effort: none``)
-        DeepSeek performs no reasoning-content validation, so injecting a
-        placeholder would only pollute the model's context.
-        """
+    def test_thinking_disabled_skips_reasoning_echo(self, deepseek_adapter):
+        """Thinking disabled ⇒ no validation and no injected field."""
         request = InternalRequest(
             model="deepseek-v4-pro",
             conversation=ConversationContext(
@@ -570,13 +649,14 @@ class TestDeepSeekRequestBody:
                     )
                 ]
             ),
+            tools=[FunctionTool(name="get_weather", parameters={"type": "object"})],
             params=GenerationParams(thinking=ThinkingConfig(type="disabled")),
         )
         body = deepseek_adapter._build_request_body(request)
         assistant_msg = body["messages"][0]
         assert "reasoning_content" not in assistant_msg
 
-    def test_reasoning_effort_none_skips_placeholder(self, deepseek_adapter):
+    def test_reasoning_effort_none_skips_reasoning_echo(self, deepseek_adapter):
         """``reasoning_effort: none`` disables thinking the same way."""
         request = InternalRequest(
             model="deepseek-v4-pro",
@@ -594,28 +674,12 @@ class TestDeepSeekRequestBody:
                     )
                 ]
             ),
+            tools=[FunctionTool(name="get_weather", parameters={"type": "object"})],
             params=GenerationParams(thinking=ThinkingConfig(type="enabled", effort="none")),
         )
         body = deepseek_adapter._build_request_body(request)
         assistant_msg = body["messages"][0]
         assert "reasoning_content" not in assistant_msg
-
-    def test_unnamed_tool_call_gets_generic_placeholder(self, deepseek_adapter):
-        """A tool call without a function name falls back to a generic placeholder."""
-        request = InternalRequest(
-            model="deepseek-v4-pro",
-            conversation=ConversationContext(
-                messages=[
-                    Message(
-                        role="assistant",
-                        content=[ToolUseBlock(id="echo_call_x", name="", input={"a": 1})],
-                    )
-                ]
-            ),
-        )
-        body = deepseek_adapter._build_request_body(request)
-        assistant_msg = body["messages"][0]
-        assert assistant_msg["reasoning_content"] == "Tool call."
 
 
 class TestReasoningEchoAcrossAdapters:
@@ -627,34 +691,32 @@ class TestReasoningEchoAcrossAdapters:
     polluted with injected reasoning.
     """
 
-    def _request(self, model: str):
+    def _request(self, model: str, *, with_reasoning: bool = True):
+        content = [ToolUseBlock(id="echo_call_1", name="get_weather", input={"city": "Shanghai"})]
+        if with_reasoning:
+            content.insert(0, ThinkingBlock(thinking="Need weather."))
         return InternalRequest(
             model=model,
-            conversation=ConversationContext(
-                messages=[
-                    Message(
-                        role="assistant",
-                        content=[
-                            ToolUseBlock(
-                                id="echo_call_1", name="get_weather", input={"city": "Shanghai"}
-                            )
-                        ],
-                    )
-                ]
-            ),
+            conversation=ConversationContext(messages=[Message(role="assistant", content=content)]),
+            tools=[FunctionTool(name="get_weather", parameters={"type": "object"})],
         )
 
     def test_generic_compatible_deepseek_model_gets_echo(self):
-        """A deepseek-named model on the generic adapter gets reasoning_content."""
+        """A deepseek-named model on the generic adapter preserves reasoning_content."""
         adapter = OpenAICompatibleBase(api_key="test-key", base_url="https://example.com/v1")
         body = adapter._build_request_body(self._request("deepseek-v4-pro"))
-        assert body["messages"][0]["reasoning_content"] == "Calling get_weather."
+        assert body["messages"][0]["reasoning_content"] == "Need weather."
+
+    def test_generic_compatible_deepseek_model_rejects_missing_reasoning(self):
+        adapter = OpenAICompatibleBase(api_key="test-key", base_url="https://example.com/v1")
+        with pytest.raises(ValidationError):
+            adapter._build_request_body(self._request("deepseek-v4-pro", with_reasoning=False))
 
     def test_generic_compatible_non_deepseek_model_untouched(self):
         """Non-deepseek models on the generic adapter are never injected."""
         adapter = OpenAICompatibleBase(api_key="test-key", base_url="https://example.com/v1")
         for model in ("gpt-4o", "claude-3-5-sonnet"):
-            body = adapter._build_request_body(self._request(model))
+            body = adapter._build_request_body(self._request(model, with_reasoning=False))
             assert "reasoning_content" not in body["messages"][0]
 
     def test_openrouter_deepseek_model_gets_reasoning_field(self):
@@ -664,7 +726,7 @@ class TestReasoningEchoAcrossAdapters:
         adapter = OpenRouterAdapter(api_key="sk-or-test")
         body = adapter._build_request_body(self._request("deepseek/deepseek-v4-pro"))
         assistant_msg = body["messages"][0]
-        assert assistant_msg["reasoning"] == "Calling get_weather."
+        assert assistant_msg["reasoning"] == "Need weather."
         assert "reasoning_content" not in assistant_msg
 
     def test_openrouter_non_deepseek_model_untouched(self):
@@ -673,14 +735,14 @@ class TestReasoningEchoAcrossAdapters:
 
         adapter = OpenRouterAdapter(api_key="sk-or-test")
         for model in ("anthropic/claude-3-5-sonnet", "openai/gpt-4o"):
-            body = adapter._build_request_body(self._request(model))
+            body = adapter._build_request_body(self._request(model, with_reasoning=False))
             assert "reasoning" not in body["messages"][0]
             assert "reasoning_content" not in body["messages"][0]
 
     def test_generic_compatible_thinking_disabled_skips(self):
         """Thinking disabled skips the echo on the generic adapter as well."""
         adapter = OpenAICompatibleBase(api_key="test-key", base_url="https://example.com/v1")
-        request = self._request("deepseek-v4-pro")
+        request = self._request("deepseek-v4-pro", with_reasoning=False)
         request.params.thinking = ThinkingConfig(type="disabled")
         body = adapter._build_request_body(request)
         assert "reasoning_content" not in body["messages"][0]

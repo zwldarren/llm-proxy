@@ -181,9 +181,8 @@ async def test_stage_prepends_previous_output():
     assert req.conversation.messages[0].role == "user"
     assert req.conversation.messages[1].role == "assistant"
     assert req.conversation.messages[2].role == "user"
-    # Should have instructions from previous response
-    assert len(req.conversation.system_messages) == 1
-    assert req.conversation.system_messages[0].text_content == "Be helpful"
+    # Top-level instructions are not inherited by previous_response_id.
+    assert req.conversation.system_messages == []
     # Verify retrieve was called
     assert len(response_store.retrieve_calls) == 1
     assert response_store.retrieve_calls[0] == ("test-key", "resp_prev")
@@ -985,8 +984,8 @@ async def test_cache_population_reads_summary_and_pairs_every_call():
     )
     try:
         await PreviousResponseResolutionStage().process(state, ctx)
-        assert reasoning_cache.get("call_a") == "I should look at both files."
-        assert reasoning_cache.get("call_b") == "I should look at both files."
+        assert reasoning_cache.get("call_a", tenant="test-key") == "I should look at both files."
+        assert reasoning_cache.get("call_b", tenant="test-key") == "I should look at both files."
     finally:
         reasoning_cache.clear()
 
@@ -1124,7 +1123,7 @@ def test_repair_encrypted_reasoning_handles_custom_tool_calls():
     from llm_proxy.models.content_blocks import CustomToolUseBlock, ThinkingBlock
 
     reasoning_cache.clear()
-    reasoning_cache.store("resp_x", "call_custom", "codex reasoning")
+    reasoning_cache.store("resp_x", "call_custom", "codex reasoning", tenant="t1")
     try:
         msg = Message(
             role="assistant",
@@ -1133,7 +1132,7 @@ def test_repair_encrypted_reasoning_handles_custom_tool_calls():
             ],
         )
         conv = ConversationContext(system_messages=[], messages=[msg])
-        state = SimpleNamespace(unified_request=SimpleNamespace(conversation=conv))
+        state = SimpleNamespace(unified_request=SimpleNamespace(conversation=conv, tenant_id="t1"))
 
         _repair_encrypted_blocks(state)
 

@@ -33,6 +33,7 @@ from llm_proxy.serialization.gemini.request_builder import GeminiRequestBuilderM
 from llm_proxy.serialization.responses_toolkit.namespace import (
     flatten_history_tool_name,
 )
+from llm_proxy.serialization.tool_arguments import tool_arguments_object
 
 # Google's recommended dummy signature for history from models that do not
 # produce thought signatures (base64 of "skip_thought_signature_validator");
@@ -181,19 +182,24 @@ class GeminiConversationMixin:
                     if sys_text
                     else "<system-prompt></system-prompt>"
                 )
-                contents.append({"role": "user", "parts": [{"text": wrapped}]})
-                continue
-            gemini_role = "model" if msg.role == "assistant" else "user"
-            parts = self._convert_content_blocks_to_gemini_parts(
-                msg.content, context, call_id_to_name
-            )
+                gemini_role = "user"
+                parts = [{"text": wrapped}]
+            else:
+                gemini_role = "model" if msg.role == "assistant" else "user"
+                parts = self._convert_content_blocks_to_gemini_parts(
+                    msg.content, context, call_id_to_name
+                )
 
-            # Drop empty placeholder text parts when other content exists.
-            meaningful = [p for p in parts if not (isinstance(p, dict) and p.get("text") == "")]
-            if meaningful:
-                parts = meaningful
-            elif not meaningful:
-                continue
+                # Drop empty placeholder text parts when other content exists.
+                meaningful = [
+                    p
+                    for p in parts
+                    if not (isinstance(p, dict) and p.get("text") == "" and len(p) == 1)
+                ]
+                if meaningful:
+                    parts = meaningful
+                elif not meaningful:
+                    continue
 
             if parts:
                 # Gemini's contents alternate user/model. Clients on the OpenAI
@@ -214,7 +220,7 @@ class GeminiConversationMixin:
             context.model_family_overrides if context else None,
         ):
             contents = self._inject_dummy_thought_signatures(contents)
-        elif not self._all_tool_uses_have_thought_signature(conversation):
+        else:
             contents = self._strip_thought_signatures(contents)
 
         system = "\n".join(system_parts) if system_parts else None
@@ -247,26 +253,13 @@ class GeminiConversationMixin:
         return contents
 
     @staticmethod
-    def _all_tool_uses_have_thought_signature(
-        conversation: ConversationContext,
-    ) -> bool:
-        has_any_tool_use = False
-        for msg in conversation.messages:
-            for block in msg.content:
-                if isinstance(block, ToolUseBlock):
-                    has_any_tool_use = True
-                    if not block.extra.get("thought_signature"):
-                        return False
-        # No tool uses: trivially true, so signatures may be kept.
-        return has_any_tool_use
-
-    @staticmethod
     def _strip_thought_signatures(contents: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for msg in contents:
             parts = msg.get("parts", [])
             for part in parts:
-                if isinstance(part, dict) and "functionCall" in part:
+                if isinstance(part, dict):
                     part.pop("thoughtSignature", None)
+                    part.pop("thought_signature", None)
         return contents
 
     def _convert_content_blocks_to_gemini_parts(
@@ -293,18 +286,23 @@ class GeminiConversationMixin:
                 block = converted
 
             if isinstance(block, TextBlock):
+                has_gemini_sig = bool(block.signature and block.signature_origin == GEMINI_ISSUER)
+                if not block.text and not has_gemini_sig:
+                    continue
+                produced: list[dict[str, Any]]
                 if block.text:
                     model = context.model if context else None
-                    produced: list[dict[str, Any]]
                     if model and GeminiRequestBuilderMixin._is_gemini_image_model(model):
                         produced = self._parse_gemini_markdown_images(block.text)
                     else:
                         produced = [{"text": block.text}]
-                    # Replay Gemini-issued text signatures where they arrived;
-                    # Gemini 3/4 put one on the last part of a response.
-                    if block.signature and block.signature_origin == GEMINI_ISSUER and produced:
-                        produced[-1]["thoughtSignature"] = block.signature
-                    parts.extend(produced)
+                else:
+                    produced = [{"text": ""}]
+                # Replay Gemini-issued text signatures where they arrived;
+                # Gemini 3/4 put one on the last part of a response.
+                if has_gemini_sig and produced:
+                    produced[-1]["thoughtSignature"] = block.signature
+                parts.extend(produced)
             elif isinstance(block, ImageBlock):
                 part = self._make_media_part(
                     block.source.type,
@@ -359,17 +357,18 @@ class GeminiConversationMixin:
                 # Custom tools are bridged to function declarations with a
                 # {"content": string} schema, so the raw input is re-wrapped.
                 parts.extend(self._gemini_tool_context_parts(block))
-                parts.append(
-                    {
-                        "functionCall": {
-                            "name": flatten_history_tool_name(
-                                context.namespace_map if context else None, block.name
-                            ),
-                            "args": {"content": block.input},
-                            **({"id": block.id} if block.id else {}),
-                        }
+                custom_call_part: dict[str, Any] = {
+                    "functionCall": {
+                        "name": flatten_history_tool_name(
+                            context.namespace_map if context else None, block.name
+                        ),
+                        "args": {"content": block.input},
+                        **({"id": block.id} if block.id else {}),
                     }
-                )
+                }
+                if isinstance(block.extra, dict) and block.extra.get("thought_signature"):
+                    custom_call_part["thoughtSignature"] = block.extra["thought_signature"]
+                parts.append(custom_call_part)
             elif isinstance(block, ToolUseBlock):
                 # Cached ``toolCall``/``toolResponse`` parts come first: the API
                 # asks for them back verbatim, in place.
@@ -378,7 +377,7 @@ class GeminiConversationMixin:
                     "name": flatten_history_tool_name(
                         context.namespace_map if context else None, block.name
                     ),
-                    "args": block.input,
+                    "args": tool_arguments_object(block, "gemini"),
                 }
                 # The correlation id the functionResponse must echo back;
                 # Gemini 3 always issues one.
@@ -391,12 +390,13 @@ class GeminiConversationMixin:
                     func_call_part["thoughtSignature"] = block.extra["thought_signature"]
                 parts.append(func_call_part)
             elif isinstance(block, ThinkingBlock):
-                if not block.thinking:
+                has_gemini_sig = bool(block.signature and block.signature_origin == GEMINI_ISSUER)
+                if not block.thinking and not has_gemini_sig:
                     continue
                 thought_part: dict[str, Any] = {"thought": True, "text": block.thinking}
                 # The part field is ``thoughtSignature``, and only Gemini-issued
                 # signatures replay: an Anthropic one would fail validation.
-                if block.signature and block.signature_origin == GEMINI_ISSUER:
+                if has_gemini_sig:
                     thought_part["thoughtSignature"] = block.signature
                 parts.append(thought_part)
             elif isinstance(block, ToolResultBlock):
@@ -414,15 +414,19 @@ class GeminiConversationMixin:
                 # tool_call_id is that id on both the streamed and parsed paths.
                 if block.tool_use_id:
                     function_response["id"] = block.tool_use_id
+                response_key = "error" if block.is_error else "content"
                 if isinstance(block.content, str):
                     try:
                         parsed = orjson.loads(block.content)
                         if isinstance(parsed, dict):
-                            function_response["response"] = parsed
+                            if block.is_error and "error" not in parsed:
+                                function_response["response"] = {"error": parsed}
+                            else:
+                                function_response["response"] = parsed
                         else:
-                            function_response["response"] = {"content": block.content}
+                            function_response["response"] = {response_key: block.content}
                     except orjson.JSONDecodeError, TypeError:
-                        function_response["response"] = {"content": block.content}
+                        function_response["response"] = {response_key: block.content}
                 elif isinstance(block.content, list):
                     # ``FunctionResponse.parts`` accepts ordered multimodal parts
                     # (Gemini 3): base64 media is inlined, and a text placeholder
@@ -440,11 +444,11 @@ class GeminiConversationMixin:
                         degraded = degrade_block_to_text(sub)
                         if degraded:
                             text_parts.append(degraded)
-                    function_response["response"] = {"content": "\n".join(text_parts)}
+                    function_response["response"] = {response_key: "\n".join(text_parts)}
                     if media_parts:
                         function_response["parts"] = media_parts
                 else:
-                    function_response["response"] = {"content": str(block.content)}
+                    function_response["response"] = {response_key: str(block.content)}
                 parts.append({"functionResponse": function_response})
             else:
                 # Shared degradation for unhandled blocks. A block declared as

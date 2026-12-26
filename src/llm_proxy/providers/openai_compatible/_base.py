@@ -9,6 +9,7 @@ from llm_proxy.core.reasoning_cache import (
     try_cache_reasoning_from_chat_completion_body,
     try_cache_reasoning_from_response,
 )
+from llm_proxy.core.request_type import RequestType
 from llm_proxy.http.client import AsyncSession  # noqa: F401 — imported for test mocking
 from llm_proxy.models import (
     ConversionTier,
@@ -80,8 +81,45 @@ class OpenAICompatibleBase(
     TRANSCRIPTION_ENDPOINT = "/audio/transcriptions"
     TRANSLATION_ENDPOINT = "/audio/translations"
 
+    def _is_jina_rerank_upstream(self) -> bool:
+        from urllib.parse import urlparse
+
+        urls = [self._base_url or ""]
+        rerank_override = (
+            self._endpoint_base_urls.get("rerank") if self._endpoint_base_urls else None
+        )
+        if isinstance(rerank_override, str):
+            urls.append(rerank_override)
+        return any((urlparse(url).hostname or "").endswith("jina.ai") for url in urls if url)
+
+    def _exempt_keys_for(
+        self, request_type: RequestType, extra_keys: set[str] | None = None
+    ) -> set[str]:
+        keys = super()._exempt_keys_for(request_type, extra_keys)
+        if request_type == RequestType.RERANK:
+            if self._is_jina_rerank_upstream():
+                keys |= {"max_doc_length", "return_embeddings"}
+            elif getattr(self, "_adapter_type", None) != "openrouter":
+                # Cohere-v1-compatible/generic rerank upstreams document these
+                # ranking controls; the Cohere provider rejects them explicitly.
+                keys |= {"rank_fields", "max_chunks_per_doc"}
+        return keys
+
     def _get_serializer(self):
-        return get_provider_serializer("openrouter")
+        cached = self.__dict__.get("_chat_serializer")
+        if cached is not None:
+            return cached
+        from llm_proxy.core.exceptions import ConfigurationError
+
+        try:
+            serializer = get_provider_serializer(self._adapter_type)
+        except ConfigurationError:
+            # Most OpenAI-compatible adapters share the OpenRouter dialect
+            # serializer; only providers with a dedicated serializer (NanoGPT,
+            # Chutes, ...) hit their own registration by adapter type.
+            serializer = get_provider_serializer("openrouter")
+        self._chat_serializer = serializer
+        return serializer
 
     def _build_chat_raw(self, request: InternalRequest, context: BuildContext) -> dict[str, Any]:
         return self._get_serializer().build_provider_request(request, context)
@@ -92,6 +130,7 @@ class OpenAICompatibleBase(
             raise ValueError("Expected JSON body for chat request")
         body = outbound.json_body
         builder = self._get_request_builder()
+        body = builder.normalize_max_tokens_for_provider(body, self._adapter_type)
         preferred = self._reasoning_field_preference()
         model = body.get("model")
         body = builder.normalize_reasoning_for_request(body, self._base_url, preferred, model=model)
@@ -237,7 +276,7 @@ class OpenAICompatibleBase(
             )
             # Verbatim bodies never become parsed blocks, so write the reasoning
             # cache straight from the wire shape. Never fatal.
-            try_cache_reasoning_from_chat_completion_body(response_data)
+            try_cache_reasoning_from_chat_completion_body(response_data, tenant=request.tenant_id)
         else:
             result = self._parse_response(
                 self._get_serializer(),
@@ -247,7 +286,7 @@ class OpenAICompatibleBase(
                 request=request,
                 base_url=self._base_url,
             )
-            try_cache_reasoning_from_response(result)
+            try_cache_reasoning_from_response(result, tenant=request.tenant_id)
         # Runs on both tiers: provider metadata extraction (e.g. OpenRouter
         # cost fields for billing) only needs the raw body + provider_info.
         result = self._post_process_chat_response(response_data, result)
@@ -368,9 +407,13 @@ class OpenAICompatibleBase(
         headers = self._build_headers()
         outbound = self._build_outbound_body(request, request_type="image_generation")
         if outbound.json_body is None:
-            raise ValueError("Expected JSON body for chat request")
-        response = await self._post_json_with_retry(url, headers, outbound.json_body)
-        return self.from_image_provider_format(response)
+            raise ValueError("Expected JSON body for image generation request")
+        response = await self._post_json_response_with_retry(url, headers, outbound.json_body)
+        result = self.from_image_provider_format(response.json())
+        result.provider_info["_rate_limit_headers"] = extract_rate_limit_headers(
+            getattr(response, "headers", None)
+        )
+        return result
 
     async def image_edit(
         self, request: InternalImageEditRequest, **kwargs: Any
@@ -390,14 +433,18 @@ class OpenAICompatibleBase(
                     files=outbound.files,
                 )
                 await self._check_response_status(response)
-                return response.json()
+                return response
 
             response = await self._with_retry(_make_form_request)
         else:
             if outbound.json_body is None:
                 raise ValueError("Expected JSON or multipart body for image edit request")
-            response = await self._post_json_with_retry(url, headers, outbound.json_body)
-        return self.from_image_edit_provider_format(response)
+            response = await self._post_json_response_with_retry(url, headers, outbound.json_body)
+        result = self.from_image_edit_provider_format(response.json())
+        result.provider_info["_rate_limit_headers"] = extract_rate_limit_headers(
+            getattr(response, "headers", None)
+        )
+        return result
 
 
 __all__ = ["OpenAICompatibleBase"]

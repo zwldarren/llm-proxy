@@ -17,7 +17,7 @@ Every route the proxy serves. `X` in the auth column means "API key
 | --- | --- | --- | --- | --- |
 | POST | `/v1/chat/completions` | X | OpenAI | Chat Completions |
 | POST | `/v1/responses` | X | Responses | JSON or SSE; `background: true` requires Redis. `background_options` is accepted but its `completion_window` is not honored: the proxy runs background requests itself, so the upstream 2h/8h discounted windows do not apply |
-| POST | `/v1/responses/compact` | X | Responses | Native passthrough first, local lossless packing fallback |
+| POST | `/v1/responses/compact` | X | Responses | Native Responses passthrough; non-native providers return 400 `compaction_not_supported` |
 | POST | `/v1/responses/input_tokens` | X | Responses | Estimate the prompt size without invoking the model; native upstream count when available, otherwise a local o200k_base estimate |
 | GET | `/v1/responses/{response_id}` | X | Responses | Retrieve a stored response (24 h TTL) |
 | DELETE | `/v1/responses/{response_id}` | X | Responses | Delete a stored response |
@@ -26,7 +26,7 @@ Every route the proxy serves. `X` in the auth column means "API key
 | POST | `/v1/messages` | X | Anthropic | Anthropic Messages |
 | POST | `/v1/messages/count_tokens` | X | Anthropic | Native upstream count when available, otherwise a local o200k_base estimate |
 | POST | `/v1/embeddings` | X | OpenAI | Embeddings |
-| POST | `/v1/rerank` | X | Cohere-compatible | Rerank documents against a query (`/v2/rerank` is an alias for the Cohere SDK). The named model must carry the `supports_rerank` flag, otherwise `400 invalid_request_error` |
+| POST | `/v1/rerank` | X | Cohere-compatible | Rerank documents against a query. The named model must carry the `supports_rerank` flag, otherwise `400 invalid_request_error` |
 | POST | `/v1/files` | X | OpenAI | Multipart batch JSONL upload (`purpose=batch`) |
 | GET | `/v1/files` | X | OpenAI | List stored files (`limit` 1–100, `after` cursor, `purpose` filter) |
 | GET | `/v1/files/{file_id}` | X | OpenAI | File metadata |

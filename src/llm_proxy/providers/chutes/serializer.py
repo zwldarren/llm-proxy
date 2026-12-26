@@ -4,14 +4,18 @@ import base64
 import struct
 from typing import Any
 
-from llm_proxy.models import InternalRequest, InternalResponse
+from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.models import InternalResponse
 from llm_proxy.models.embedding import (
     EmbeddingData,
     InternalEmbeddingResponse,
 )
 from llm_proxy.models.types import Usage
-from llm_proxy.serialization.context import BuildContext
-from llm_proxy.serialization.providers.base import ProviderSerializer
+from llm_proxy.serialization.openai.components.response_parser import (
+    OpenAIResponseParser,
+)
+from llm_proxy.serialization.providers.base import IdentityChunkConverter, ProviderSerializer
+from llm_proxy.serialization.providers.chat_completions import OPENAI_CHAT_SUPPORTED_BLOCKS
 from llm_proxy.serialization.providers.registry import register_provider_serializer
 
 
@@ -20,10 +24,20 @@ def _decode_base64_embedding(b64_string: str) -> list[float]:
         return []
     try:
         decoded_bytes = base64.b64decode(b64_string)
-        num_floats = len(decoded_bytes) // 4
-        return list(struct.unpack(f"{num_floats}f", decoded_bytes))
     except Exception:
         return []
+    if len(decoded_bytes) % 4:
+        raise ProviderError(
+            message=(
+                "Chutes base64 embedding payload length "
+                f"{len(decoded_bytes)} is not a multiple of 4 bytes"
+            ),
+            error_type="api_error",
+            status_code=502,
+            provider_name="chutes",
+        )
+    num_floats = len(decoded_bytes) // 4
+    return list(struct.unpack(f"<{num_floats}f", decoded_bytes))
 
 
 def _parse_embedding_item(item: dict[str, Any]) -> tuple[list[float], int]:
@@ -40,32 +54,33 @@ def _parse_embedding_item(item: dict[str, Any]) -> tuple[list[float], int]:
 
 @register_provider_serializer("chutes")
 class ChutesProviderSerializer(ProviderSerializer):
-    """Chat delegates to the OpenRouter serializer; embeddings decode Chutes'
+    """Chat shares the OpenAI Chat serializer; embeddings decode Chutes'
     base64/binary payloads.
     """
 
     _DEFAULT_PROVIDER_NAME = "chutes"
+    supported_content_blocks = OPENAI_CHAT_SUPPORTED_BLOCKS
 
-    def _build_provider_request(
-        self, request: InternalRequest, context: BuildContext
-    ) -> dict[str, Any]:
-        from llm_proxy.serialization.providers import get_provider_serializer
+    def __init__(self) -> None:
+        super().__init__()
+        self._response_parser = OpenAIResponseParser(self.request_builder)
 
-        return get_provider_serializer("openrouter").build_provider_request(request, context)
+    @property
+    def compatible_protocols(self) -> frozenset[str]:
+        return frozenset({"openai"})
+
+    def _build_provider_request(self, request: Any, context: Any) -> dict[str, Any]:
+        return self.request_builder.build(request, context)
 
     def parse_provider_response(
         self, response: dict[str, Any], model: str | None = None, **kwargs: Any
     ) -> InternalResponse:
-        from llm_proxy.serialization.providers import get_provider_serializer
+        return self._response_parser.parse(response, model=model, **kwargs)
 
-        return get_provider_serializer("openrouter").parse_provider_response(
-            response, model=model, **kwargs
-        )
-
-    def get_chunk_converter(self, model: str = "", request_id: str = "", issuer: str = ""):
+    def get_chunk_converter(
+        self, model: str = "", request_id: str = "", issuer: str = ""
+    ) -> IdentityChunkConverter:
         """Chutes chunks are already canonical."""
-        from llm_proxy.serialization.providers.base import IdentityChunkConverter
-
         return IdentityChunkConverter()
 
     def parse_provider_embedding_response(
@@ -109,9 +124,19 @@ class ChutesProviderSerializer(ProviderSerializer):
         except ValueError, TypeError:
             return InternalEmbeddingResponse(model=model, data=[])
 
+        if len(vector_bytes) % 4:
+            raise ProviderError(
+                message=(
+                    "Chutes binary embedding payload length "
+                    f"{len(vector_bytes)} is not a multiple of 4 bytes"
+                ),
+                error_type="api_error",
+                status_code=502,
+                provider_name="chutes",
+            )
         try:
             num_floats = len(vector_bytes) // 4
-            embedding = list(struct.unpack(f"{num_floats}f", vector_bytes))
+            embedding = list(struct.unpack(f"<{num_floats}f", vector_bytes))
         except Exception:
             return InternalEmbeddingResponse(model=model, data=[])
 

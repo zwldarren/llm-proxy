@@ -70,6 +70,8 @@ class SystemOneProtocolSerializer(ProtocolSerializer):
                 result["id"] = response.id
             if response.provider is not None:
                 result["provider"] = response.provider
+            if "systemone_annotations" in response.provider_info:
+                result["annotations"] = response.provider_info["systemone_annotations"]
             return result
         if isinstance(response, dict):
             return response

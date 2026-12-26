@@ -417,3 +417,18 @@ class TestNativeUsageFrameBilling:
         ) == (10, 5, 15)
         # A cost is not cumulative: the later report replaces the earlier one.
         assert ctx.provider_reported_cost == 0.02
+
+
+class TestMultiEventModelRewrite:
+    def test_model_rewritten_in_every_event_block(self) -> None:
+        req = MagicMock()
+        req.model = "upstream"
+        req.echo_model = "alias"
+        frame = (
+            'data: {"id":"1","model":"upstream","choices":[{"delta":{"content":"a"}}]}\n\n'
+            'data: {"id":"1","model":"upstream","choices":[{"delta":{"content":"b"}}]}\n\n'
+        )
+        out = NativePassthroughHandler.handle_native_openai_chunk(frame, req, None)
+        assert '"model":"alias"' in out
+        assert out.count('"model":"alias"') == 2
+        assert '"model":"upstream"' not in out

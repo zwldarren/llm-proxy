@@ -36,15 +36,16 @@ def _response() -> InternalResponse:
     return InternalResponse(id="resp_1", model="m", output=_blocks())
 
 
-def test_chat_renders_video_placeholders_and_keeps_audio():
+def test_chat_renders_media_placeholders_when_audio_metadata_is_incomplete():
     message = OpenAIProtocolSerializer().format_response(_response())["choices"][0]["message"]
 
     assert "[Video: https://example.com/v.mp4]" in message["content"]
     assert "[Video: file_id=file_v]" in message["content"]
     # A ``file_id`` image has no Chat URL: the placeholder keeps the reference.
     assert "[Image: file_id=file_i]" in message["content"]
-    # Audio keeps its native Chat Completions channel.
-    assert message["audio"]["data"] == "AAAA"
+    # Inline audio without a complete Chat audio envelope degrades to text.
+    assert "[Audio: audio/wav]" in message["content"]
+    assert "audio" not in message
 
 
 def test_responses_renders_audio_natively_and_the_rest_as_text():

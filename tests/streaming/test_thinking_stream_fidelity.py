@@ -120,6 +120,18 @@ class TestProviderResponsesMultiItemEncrypted:
         chunk_a = converter.convert_chunk(
             {"event_type": "response.reasoning_text.delta", "item_id": "rs_1", "delta": "plan A"}
         )
+        assert "encrypted_content" not in chunk_a["choices"][0]["delta"]
+        done_a = converter.convert_chunk(
+            {
+                "event_type": "response.output_item.done",
+                "item": {
+                    "id": "rs_1",
+                    "type": "reasoning",
+                    "summary": [],
+                    "encrypted_content": "ENC_A",
+                },
+            }
+        )
         # A function call interleaves between the two reasoning items.
         converter.convert_chunk(
             {
@@ -141,9 +153,21 @@ class TestProviderResponsesMultiItemEncrypted:
         chunk_b = converter.convert_chunk(
             {"event_type": "response.reasoning_text.delta", "item_id": "rs_2", "delta": "plan B"}
         )
+        assert "encrypted_content" not in chunk_b["choices"][0]["delta"]
+        done_b = converter.convert_chunk(
+            {
+                "event_type": "response.output_item.done",
+                "item": {
+                    "id": "rs_2",
+                    "type": "reasoning",
+                    "summary": [],
+                    "encrypted_content": "ENC_B",
+                },
+            }
+        )
 
-        assert chunk_a["choices"][0]["delta"]["encrypted_content"] == "ENC_A"
-        assert chunk_b["choices"][0]["delta"]["encrypted_content"] == "ENC_B"
+        assert done_a["encrypted_content"] == "ENC_A"
+        assert done_b["encrypted_content"] == "ENC_B"
 
     def test_encrypted_only_item_emits_blob_at_item_done(self):
         """An encrypted-only reasoning item (empty summary, no deltas) must
@@ -227,6 +251,17 @@ class TestProviderResponsesMultiItemEncrypted:
         )
         converter.convert_chunk(
             {"event_type": "response.reasoning_text.delta", "item_id": "rs_1", "delta": "plan A"}
+        )
+        converter.convert_chunk(
+            {
+                "event_type": "response.output_item.done",
+                "item": {
+                    "id": "rs_1",
+                    "type": "reasoning",
+                    "summary": [],
+                    "encrypted_content": "ENC_A",
+                },
+            }
         )
         converter.convert_chunk(
             {
@@ -941,10 +976,21 @@ class TestProviderResponsesEncryptedDedupe:
                 "item": {"id": "rs_1", "type": "reasoning", "encrypted_content": "ENC"},
             }
         )
-        emitted = converter.convert_chunk(
+        converter.convert_chunk(
             {"event_type": "response.reasoning_text.delta", "item_id": "rs_1", "delta": "plan"}
         )
-        assert emitted["choices"][0]["delta"]["encrypted_content"] == "ENC"
+        emitted = converter.convert_chunk(
+            {
+                "event_type": "response.output_item.done",
+                "item": {
+                    "id": "rs_1",
+                    "type": "reasoning",
+                    "summary": [],
+                    "encrypted_content": "ENC",
+                },
+            }
+        )
+        assert emitted["encrypted_content"] == "ENC"
 
         # The completed snapshot reports the same blob under a different id.
         converter.convert_chunk(

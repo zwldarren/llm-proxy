@@ -87,14 +87,15 @@ class TestSystemMessages:
         assert result[0]["content"] == "You are helpful."
         assert result[1]["role"] == "user"
 
-    def test_developer_role_mapped_to_system(self, serializer):
+    def test_developer_role_wrapped_like_mid_conversation_system(self, serializer):
         conv = ConversationContext(
             messages=[Message(role="developer", content=[TextBlock(text="Dev prompt")])],
         )
         result = serializer._convert_conversation_to_ollama(conv)
         assert len(result) == 1
-        assert result[0]["role"] == "system"
-        assert result[0]["content"] == "Dev prompt"
+        assert result[0]["role"] == "user"
+        assert "<system-prompt>" in result[0]["content"]
+        assert "Dev prompt" in result[0]["content"]
 
     def test_empty_system_message_skipped(self, serializer):
         conv = ConversationContext(
@@ -846,7 +847,7 @@ class TestComplexConversations:
         )
         result = serializer._convert_conversation_to_ollama(conv)
         roles = [m["role"] for m in result]
-        assert roles == ["system", "user", "assistant", "user", "tool", "assistant"]
+        assert roles == ["system", "user", "assistant", "tool", "user", "assistant"]
 
     def test_images_only_message(self, serializer):
         img_data = base64.b64encode(b"img").decode()

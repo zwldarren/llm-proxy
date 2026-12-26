@@ -975,3 +975,113 @@ class TestStreamingResponsesCacheUsage:
         assert usage.cache_creation_input_tokens == 10
         assert usage.prompt_tokens_details is not None
         assert usage.prompt_tokens_details.cache_write_long_tokens == 10
+
+
+class TestIncompleteContentFilterAndCustomToolFinishReason:
+    """XCU-03: content_filter and custom tool finish reasons survive both paths."""
+
+    def test_non_streaming_content_filter_maps_to_canonical_content_filter(self):
+        from llm_proxy.models.finish_reasons import (
+            to_anthropic_stop_reason,
+            to_openai_finish_reason,
+        )
+
+        upstream = {
+            "id": "resp_inc_cf",
+            "object": "response",
+            "created_at": 1750000000,
+            "status": "incomplete",
+            "incomplete_details": {"reason": "content_filter"},
+            "output": [],
+        }
+        parsed = OpenAIResponsesProviderSerializer().parse_provider_response(
+            upstream, model="gpt-5.6"
+        )
+
+        assert parsed.finish_reason == "content_filter"
+        assert to_openai_finish_reason(parsed.finish_reason) == "content_filter"
+        assert to_anthropic_stop_reason(parsed.finish_reason) == "refusal"
+
+    def test_non_streaming_custom_tool_call_is_tool_calls(self):
+        upstream = {
+            "id": "resp_custom",
+            "object": "response",
+            "created_at": 1750000000,
+            "status": "completed",
+            "output": [
+                {
+                    "type": "custom_tool_call",
+                    "id": "ctc_1",
+                    "call_id": "call_1",
+                    "name": "apply_patch",
+                    "input": "*** Begin Patch",
+                }
+            ],
+        }
+        parsed = OpenAIResponsesProviderSerializer().parse_provider_response(
+            upstream, model="gpt-5.6"
+        )
+
+        assert parsed.finish_reason == "tool_calls"
+
+    def test_streaming_content_filter_maps_to_content_filter(self):
+        from llm_proxy.serialization.openai.streaming_converter import (
+            OpenAIResponsesChunkConverter,
+        )
+
+        converter = OpenAIResponsesChunkConverter(model="gpt-5.6", request_id="r")
+        converter.convert_chunk(
+            {
+                "event_type": "response.incomplete",
+                "response": {
+                    "status": "incomplete",
+                    "incomplete_details": {"reason": "content_filter"},
+                    "output": [],
+                },
+            }
+        )
+        chunks = converter.finalize_chunks()
+        assert chunks
+        assert chunks[-1]["choices"][0]["finish_reason"] == "content_filter"
+
+
+@pytest.mark.asyncio
+async def test_stream_chat_multiline_data_event(openai_adapter):
+    """XCU-10: adapters joining SSE lines until the blank delimiter parse split JSON."""
+    from llm_proxy.models import ConversationContext, InternalRequest, Message, TextBlock
+
+    lines = [
+        b"event: response.created\n",
+        b'data: {"type":"response.created",\n',
+        b'data: "response":{"id":"resp_multi"}}\n',
+        b"\n",
+        b"event: response.completed\n",
+        b'data: {"type":"response.completed",\n',
+        b'data: "response":{"id":"resp_multi","status":"completed","output":[]}}\n',
+        b"\n",
+        b"data: [DONE]\n",
+        b"\n",
+    ]
+
+    class MockResponse:
+        status_code = 200
+
+        def json(self):
+            return {}
+
+        def iter_lines(self):
+            return MockAsyncIterator(lines)
+
+    mock_client = MagicMock()
+    mock_client.post = AsyncMock(return_value=MockResponse())
+    request = InternalRequest(
+        model="gpt-4o",
+        conversation=ConversationContext(
+            messages=[Message(role="user", content=[TextBlock(text="hi")])]
+        ),
+        stream=True,
+    )
+    with patch.object(openai_adapter, "_get_client", return_value=mock_client):
+        chunks = [c async for c in await openai_adapter.stream_chat_completion(request)]
+
+    assert any(isinstance(c, dict) and c["choices"][0]["finish_reason"] == "stop" for c in chunks)

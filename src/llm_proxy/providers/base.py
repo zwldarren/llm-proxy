@@ -415,8 +415,7 @@ class BaseHttpProvider(BaseAdapter, ABC):
                 if cancel_token and cancel_token.is_set():
                     logger.debug(f"{self.provider_name} stream cancelled")
                     break
-                if not line:
-                    continue
+                # Yield blank lines too: SSE consumers need the block delimiter.
                 yield line.decode("utf-8") if isinstance(line, bytes) else line
         finally:
             # Close the inner iterator explicitly instead of abandoning it to

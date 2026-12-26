@@ -45,26 +45,40 @@ def _request_with_stash(model: str, raw_messages: list[dict]) -> InternalRequest
 
 class TestFastPathStashImmutability:
     def test_reasoning_echo_does_not_pollute_stash(self):
-        """DeepSeek echo injects reasoning_content into the outbound body only."""
+        """DeepSeek cache-restored reasoning enters the outbound body only."""
+        from llm_proxy.core import reasoning_cache
+
         stash_messages = [
             {"role": "user", "content": "hi"},
             {"role": "assistant", "content": None, "tool_calls": _TOOL_CALLS},
             {"role": "tool", "tool_call_id": "call_1", "content": "sunny"},
         ]
-        request = _request_with_stash("deepseek-v4-pro", stash_messages)
-        adapter = DeepSeekAdapter(api_key="sk-test")
+        reasoning_cache.clear()
+        reasoning_cache.store("resp_prev", "call_1", "Need weather.", tenant="t1")
+        try:
+            request = _request_with_stash("deepseek-v4-pro", stash_messages)
+            request._raw_protocol_data["tools"] = [
+                {
+                    "type": "function",
+                    "function": {"name": "get_weather", "parameters": {"type": "object"}},
+                }
+            ]
+            request.tenant_id = "t1"
+            adapter = DeepSeekAdapter(api_key="sk-test")
 
-        body = adapter._build_request_body(request)
+            body = adapter._build_request_body(request)
 
-        # Outbound body got the placeholder echo…
-        assert body["messages"][1]["reasoning_content"]
-        # …but the stashed raw body is byte-identical to what the client sent.
-        assert stash_messages[1] == {
-            "role": "assistant",
-            "content": None,
-            "tool_calls": _TOOL_CALLS,
-        }
-        assert "reasoning_content" not in request._raw_protocol_data["messages"][1]
+            # Outbound body got the cached real reasoning…
+            assert body["messages"][1]["reasoning_content"] == "Need weather."
+            # …but the stashed raw body is byte-identical to what the client sent.
+            assert stash_messages[1] == {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": _TOOL_CALLS,
+            }
+            assert "reasoning_content" not in request._raw_protocol_data["messages"][1]
+        finally:
+            reasoning_cache.clear()
 
     def test_reasoning_rename_does_not_pollute_stash(self):
         """OpenRouter's reasoning_content→reasoning rename stays off the stash."""

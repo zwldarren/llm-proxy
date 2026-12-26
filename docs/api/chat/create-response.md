@@ -119,15 +119,12 @@ Key parameters:
 `conversation` and `prompt` are forwarded only to native Responses providers; on other
 providers they are dropped. Unknown `include` values are accepted and forwarded.
 
-Reasoning items carry `encrypted_content` when the client requests
-`include: ["reasoning.encrypted_content"]` **or** when the response is stateless
-(`store: false`). Stateless mode returns encrypted reasoning by default; `include`
-remains supported as an explicit opt-in.
-
-Anthropic-origin reasoning items also carry their verification payload
-(`thinking.signature` / `redacted_thinking.data`) in `encrypted_content`
-regardless of `include` or `store`, because the Responses format has no other field
-for it and omitting it breaks extended thinking on the next turn.
+Reasoning items carry `encrypted_content` whenever the source provides an encrypted
+credential. The credential is not gated by `include` or `store`, because the
+Responses format has no other field for it and omitting it breaks thinking or
+tool-call replay on the next turn. Anthropic-origin reasoning items carry their
+verification payload (`thinking.signature` / `redacted_thinking.data`) in the
+same field.
 
 ::: tip Zero Data Retention (ZDR)
 ZDR organizations are stateless upstream, but when `store` is omitted the proxy

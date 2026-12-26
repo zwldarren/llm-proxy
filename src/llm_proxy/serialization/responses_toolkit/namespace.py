@@ -73,15 +73,21 @@ class NamespaceMapping:
         return m
 
 
-def flatten_history_tool_name(namespace_map: dict[str, list[str]] | None, name: str) -> str:
+def flatten_history_tool_name(
+    namespace_map: dict[str, list[str]] | None, name: str, *, namespace: str | None = None
+) -> str:
     """Map a history tool-call name to its flattened tool-definition name.
 
-    History items carry the original short name while upstream definitions are
-    flattened; models echo the history name, so provider serializers rewrite it
-    to keep the conversation consistent. Already-flattened names return as-is; a
-    short name flattens only when exactly one mapping ends with it.
+    When the block carries its namespace the exact (namespace, name) mapping wins,
+    so same-named tools in different namespaces stay unambiguous.
     """
-    if not namespace_map or not name or name in namespace_map:
+    if not namespace_map or not name:
+        return name
+    if namespace:
+        for flat, parts in namespace_map.items():
+            if len(parts) == 2 and parts[0] == namespace and parts[1] == name:
+                return flat
+    if name in namespace_map:
         return name
     matches = [
         flat for flat, parts in namespace_map.items() if len(parts) == 2 and parts[1] == name

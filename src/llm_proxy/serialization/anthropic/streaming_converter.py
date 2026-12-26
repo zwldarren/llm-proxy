@@ -8,6 +8,8 @@ converts canonical chunks back to Anthropic SSE wire format.
 import time
 from typing import Any
 
+import orjson
+
 from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.models.finish_reasons import ANTHROPIC_TO_OPENAI
 from llm_proxy.models.types import Usage
@@ -90,6 +92,11 @@ class AnthropicChunkConverter(PendingTerminalState, StreamingTransformer):
         # ``compaction_delta`` (threshold); buffering until ``content_block_stop``
         # keeps the canonical channel complete.
         self._pending_compaction: dict[str, Any] | None = None
+        # Per content-block index metadata so content_block_stop can emit the
+        # block boundary and, for a no-argument tool call, an explicit ``{}``.
+        self._block_types: dict[int, str] = {}
+        self._block_tool_index: dict[int, int] = {}
+        self._tool_arguments_seen: dict[int, bool] = {}
 
     def convert_chunk(self, chunk: dict[str, Any]) -> dict[str, Any] | None:
         """Convert one parsed Anthropic SSE event to an OpenAI chunk dict, or
@@ -133,6 +140,9 @@ class AnthropicChunkConverter(PendingTerminalState, StreamingTransformer):
                 }
             ],
         )
+        initial_usage = self._chunk_usage(usage)
+        if initial_usage:
+            chunk["usage"] = initial_usage
         # Cache-diagnostics beta: ``diagnostics`` travels with ``message_start``,
         # so forward it for the protocol transformer to replay.
         diagnostics = msg.get("diagnostics")
@@ -144,6 +154,9 @@ class AnthropicChunkConverter(PendingTerminalState, StreamingTransformer):
         """content_block_start: emit placeholder chunk for new content block."""
         block = event.get("content_block", {})
         block_type = block.get("type", "")
+        event_index = event.get("index")
+        if isinstance(event_index, int):
+            self._block_types[event_index] = block_type
 
         if block_type == "text":
             return _make_openai_chunk(
@@ -193,19 +206,32 @@ class AnthropicChunkConverter(PendingTerminalState, StreamingTransformer):
             tool_name = block.get("name", "")
             self._current_tool_index = self._tool_call_index
             self._tool_call_index += 1
+            if isinstance(event_index, int):
+                self._block_tool_index[event_index] = self._current_tool_index
+            initial_input = block.get("input")
+            initial_arguments = (
+                orjson.dumps(initial_input).decode()
+                if isinstance(initial_input, dict) and initial_input
+                else ""
+            )
+            self._tool_arguments_seen[self._current_tool_index] = bool(initial_arguments)
             tool_call: dict[str, Any] = {
                 "index": self._current_tool_index,
                 "id": tool_id,
                 "type": "function",
                 "function": {
                     "name": tool_name,
-                    "arguments": "",
+                    "arguments": initial_arguments,
                 },
             }
             if block_type == "server_tool_use":
                 # Marker the protocol transformer reads to re-emit a
                 # ``server_tool_use`` block instead of a plain ``tool_use``.
                 tool_call["server_tool_use"] = True
+            if block.get("caller") is not None:
+                tool_call["caller"] = block["caller"]
+            if block.get("toolset_name"):
+                tool_call["toolset_name"] = block["toolset_name"]
             return _make_openai_chunk(
                 self._response_id,
                 self._model,
@@ -261,7 +287,10 @@ class AnthropicChunkConverter(PendingTerminalState, StreamingTransformer):
 
         if delta_type == "thinking_delta":
             text = delta.get("thinking", "")
-            thinking_delta: dict[str, Any] = {"reasoning_content": text}
+            thinking_delta: dict[str, Any] = {
+                "reasoning_content": text,
+                "_thinking_delta": True,
+            }
             estimated = delta.get("estimated_tokens")
             if estimated is not None:
                 # thinking-token-count beta: the protocol transformer re-emits it.
@@ -286,6 +315,8 @@ class AnthropicChunkConverter(PendingTerminalState, StreamingTransformer):
 
         if delta_type == "input_json_delta":
             partial = delta.get("partial_json", "")
+            if partial:
+                self._tool_arguments_seen[self._current_tool_index] = True
             return _make_openai_chunk(
                 self._response_id,
                 self._model,
@@ -356,29 +387,61 @@ class AnthropicChunkConverter(PendingTerminalState, StreamingTransformer):
         )
 
     def _handle_content_block_stop(self, event: dict[str, Any]) -> dict[str, Any] | None:
-        """content_block_stop: flush a buffered compaction block or signature."""
+        """content_block_stop: flush a signature, a no-arg tool's ``{}``, and boundary."""
         compaction = self._flush_pending_compaction()
         if compaction is not None:
             return compaction
+        event_index = event.get("index")
+        block_type = self._block_types.pop(event_index, "") if isinstance(event_index, int) else ""
         sig = self._thinking_signature_buffer
         self._thinking_signature_buffer = ""
+
+        delta: dict[str, Any] = {}
         if sig:
-            return _make_openai_chunk(
-                self._response_id,
-                self._model,
-                self._created_at,
-                choices=[
-                    {
-                        "index": 0,
-                        "delta": {
-                            "reasoning_signature": sig,
-                            "signature_origin": self.issuer or None,
-                        },
-                        "finish_reason": None,
-                    }
-                ],
-            )
-        return None
+            delta["reasoning_signature"] = sig
+            delta["signature_origin"] = self.issuer or None
+        if block_type in ("tool_use", "server_tool_use") and isinstance(event_index, int):
+            tool_index = self._block_tool_index.pop(event_index, None)
+            if tool_index is not None and not self._tool_arguments_seen.pop(tool_index, False):
+                # A complete call with no argument fragments needs an explicit
+                # empty object for Chat clients, which parse accumulated JSON.
+                return _make_openai_chunk(
+                    self._response_id,
+                    self._model,
+                    self._created_at,
+                    choices=[
+                        {
+                            "index": 0,
+                            "delta": {
+                                "tool_calls": [
+                                    {
+                                        "index": tool_index,
+                                        "id": None,
+                                        "function": {"arguments": "{}"},
+                                    }
+                                ],
+                                "_content_block_end": block_type,
+                            },
+                            "finish_reason": None,
+                        }
+                    ],
+                )
+        if block_type:
+            delta["_content_block_end"] = block_type
+        if not delta:
+            return None
+        return _make_openai_chunk(
+            self._response_id,
+            self._model,
+            self._created_at,
+            choices=[
+                {
+                    "index": 0,
+                    "delta": delta,
+                    "finish_reason": None,
+                }
+            ],
+        )
 
     def _handle_message_delta(self, event: dict[str, Any]) -> dict[str, Any] | None:
         """message_delta: capture stop_reason/stop_sequence/usage; emits nothing."""
@@ -403,57 +466,77 @@ class AnthropicChunkConverter(PendingTerminalState, StreamingTransformer):
             # Some compatible servers report prompt accounting in the terminal
             # delta too. Counters are cumulative, so a lower or absent value must
             # not erase what was already observed.
-            self._input_tokens = max(self._input_tokens, usage.get("input_tokens") or 0)
-            self._cache_read_input_tokens = max(
-                self._cache_read_input_tokens, usage.get("cache_read_input_tokens") or 0
-            )
-            self._cache_creation_input_tokens = max(
-                self._cache_creation_input_tokens, usage.get("cache_creation_input_tokens") or 0
-            )
-            self._output_tokens = usage.get("output_tokens", 0) or 0
-            total_input = (
-                self._input_tokens
-                + self._cache_read_input_tokens
-                + self._cache_creation_input_tokens
-            )
-            # Values mix ints with nested detail dicts (prompt_tokens_details /
-            # completion_tokens_details below), so the value type must stay Any
-            # for the setdefault subscript assignments to type-check.
-            pending_usage: dict[str, Any] = {
-                "prompt_tokens": total_input,
-                "completion_tokens": self._output_tokens,
-                "total_tokens": total_input + self._output_tokens,
+            if usage.get("input_tokens") is not None:
+                self._input_tokens = max(self._input_tokens, usage.get("input_tokens") or 0)
+            if usage.get("cache_read_input_tokens") is not None:
+                self._cache_read_input_tokens = max(
+                    self._cache_read_input_tokens, usage.get("cache_read_input_tokens") or 0
+                )
+            if usage.get("cache_creation_input_tokens") is not None:
+                self._cache_creation_input_tokens = max(
+                    self._cache_creation_input_tokens,
+                    usage.get("cache_creation_input_tokens") or 0,
+                )
+            if usage.get("output_tokens") is not None:
+                self._output_tokens = usage.get("output_tokens") or 0
+            terminal_usage = {
+                **usage,
+                "input_tokens": self._input_tokens,
                 "cache_read_input_tokens": self._cache_read_input_tokens,
                 "cache_creation_input_tokens": self._cache_creation_input_tokens,
+                "output_tokens": self._output_tokens,
             }
-            # Preserved for Anthropic web-search billing.
-            server_tool_use = usage.get("server_tool_use")
-            if server_tool_use is not None:
-                pending_usage["server_tool_use"] = server_tool_use
-            # Native usage extensions (``output_tokens_details``, ``service_tier``,
-            # fast-mode "speed", "iterations") travel losslessly to the protocol
-            # transformer.
-            for key in ANTHROPIC_USAGE_EXTENSION_KEYS:
-                if usage.get(key) is not None:
-                    pending_usage[key] = usage[key]
-            # Also normalize the counters into the OpenAI-dialect details objects,
-            # so consumers such as the OpenResponses usage folding read one dialect
-            # instead of special-casing Anthropic keys.
-            if self._cache_read_input_tokens:
-                prompt_details = pending_usage.setdefault("prompt_tokens_details", {})
-                prompt_details["cached_tokens"] = self._cache_read_input_tokens
-            if self._cache_creation_input_tokens:
-                prompt_details = pending_usage.setdefault("prompt_tokens_details", {})
-                prompt_details["cache_write_tokens"] = self._cache_creation_input_tokens
-            output_details = usage.get("output_tokens_details")
-            thinking_tokens = (
-                output_details.get("thinking_tokens") if isinstance(output_details, dict) else None
-            )
-            if thinking_tokens is not None:
-                completion_details = pending_usage.setdefault("completion_tokens_details", {})
-                completion_details["reasoning_tokens"] = thinking_tokens
-            self.capture_usage(pending_usage)
+            pending_usage = self._chunk_usage(terminal_usage)
+            if pending_usage:
+                self.capture_usage(pending_usage)
         return None  # State-only event; chunk emitted on message_stop.
+
+    def _chunk_usage(self, usage: dict[str, Any]) -> dict[str, Any] | None:
+        """Anthropic usage event -> canonical Chat usage chunk payload."""
+        if not usage:
+            return None
+        raw_input = usage.get("input_tokens")
+        cache_read = usage.get("cache_read_input_tokens")
+        cache_write = usage.get("cache_creation_input_tokens")
+        output_tokens = usage.get("output_tokens")
+        if all(value is None for value in (raw_input, cache_read, cache_write, output_tokens)):
+            return None
+        exclusive_input = raw_input or 0
+        total_input = exclusive_input + (cache_read or 0) + (cache_write or 0)
+        output = output_tokens or 0
+        pending_usage: dict[str, Any] = {
+            "prompt_tokens": total_input,
+            "completion_tokens": output,
+            "total_tokens": total_input + output,
+        }
+        if cache_read is not None:
+            pending_usage["cache_read_input_tokens"] = cache_read
+        if cache_write is not None:
+            pending_usage["cache_creation_input_tokens"] = cache_write
+        if usage.get("cache_creation") is not None:
+            pending_usage["cache_creation"] = usage["cache_creation"]
+        if usage.get("inference_geo") is not None:
+            pending_usage["inference_geo"] = usage["inference_geo"]
+        server_tool_use = usage.get("server_tool_use")
+        if server_tool_use is not None:
+            pending_usage["server_tool_use"] = server_tool_use
+        for key in ANTHROPIC_USAGE_EXTENSION_KEYS:
+            if usage.get(key) is not None:
+                pending_usage[key] = usage[key]
+        prompt_details: dict[str, Any] = {}
+        if cache_read:
+            prompt_details["cached_tokens"] = cache_read
+        if cache_write:
+            prompt_details["cache_write_tokens"] = cache_write
+        if prompt_details:
+            pending_usage["prompt_tokens_details"] = prompt_details
+        output_details = usage.get("output_tokens_details")
+        thinking_tokens = (
+            output_details.get("thinking_tokens") if isinstance(output_details, dict) else None
+        )
+        if thinking_tokens is not None:
+            pending_usage["completion_tokens_details"] = {"reasoning_tokens": thinking_tokens}
+        return pending_usage
 
     def _handle_error(self, event: dict[str, Any]) -> dict[str, Any] | None:
         """error: raise ``ProviderError`` so the streaming pipeline surfaces the
@@ -505,7 +588,16 @@ class AnthropicChunkConverter(PendingTerminalState, StreamingTransformer):
 
     def _handle_message_stop(self, event: dict[str, Any]) -> dict[str, Any] | None:
         """message_stop: emit the final chunk with finish_reason and usage."""
-        return self._build_final_chunk()
+        chunk = self._build_final_chunk()
+        if chunk is None:
+            chunk = _make_openai_chunk(
+                self._response_id,
+                self._model,
+                self._created_at,
+                choices=[],
+            )
+        chunk["_stream_terminal"] = True
+        return chunk
 
     def _handle_ping(self, event: dict[str, Any]) -> dict[str, Any] | None:
         return None

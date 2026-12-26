@@ -199,6 +199,7 @@ class TestImageEditsProtocolSerializer:
         serializer = get_protocol_serializer("image_edits")
         data = {
             "prompt": "Edit",
+            "images": [{"file_id": "file_123"}],
             "mask": {"file_id": "mask_file_123"},
         }
         result = serializer.parse_request(data)

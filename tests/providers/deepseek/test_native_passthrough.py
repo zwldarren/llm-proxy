@@ -228,8 +228,11 @@ class TestNativeBodies:
         raw = raw_anthropic(messages=messages)
         req = _request(raw)
         _url, body = adapter._native_request_parts(req, stream=False)
-        # Dangling tool_use turn dropped (Anthropic would 400).
-        assert body["messages"] == [{"role": "user", "content": [{"type": "text", "text": "run"}]}]
+        # The dangling tool_use is stripped while assistant text survives.
+        assert body["messages"] == [
+            {"role": "user", "content": [{"type": "text", "text": "run"}]},
+            {"role": "assistant", "content": [{"type": "text", "text": "running"}]},
+        ]
         # The raw stash keeps the original messages.
         assert len(raw["messages"]) == 2
 

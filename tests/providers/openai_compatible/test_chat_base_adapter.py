@@ -766,15 +766,23 @@ class TestSharedRequestBuilder:
         assert adapter._get_request_builder() is expected
         assert adapter._get_request_builder() is expected, "not built per call"
 
-    def test_every_family_member_shares_that_builder(self):
-        """Providers with their own serializer still build through this one."""
+    def test_every_family_member_uses_its_serializer_builder(self):
+        """Dedicated serializers (Chutes, NanoGPT) are reachable and own their builder."""
         from llm_proxy.serialization.providers import get_provider_serializer
 
-        expected = get_provider_serializer("openrouter").request_builder
-
-        for name in ("chutes", "nanogpt", "mistral"):
+        for name in ("chutes", "nanogpt"):
             adapter = get_adapter(name, api_key="test-key")
-            assert adapter._get_request_builder() is expected, name
+            serializer = adapter._get_serializer()
+            assert serializer is get_provider_serializer(name), name
+            assert adapter._get_request_builder() is serializer.request_builder, name
+
+        from llm_proxy.providers.mistral import MistralAdapter
+
+        mistral = MistralAdapter(api_key="test-key")
+        assert mistral._get_serializer() is get_provider_serializer("openrouter")
+        assert (
+            mistral._get_request_builder() is get_provider_serializer("openrouter").request_builder
+        )
 
     def test_a_serializer_without_openai_bodies_answers_with_a_builder(self):
         """The seam is total: no caller probes for the attribute."""

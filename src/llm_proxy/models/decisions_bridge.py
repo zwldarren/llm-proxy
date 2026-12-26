@@ -7,11 +7,12 @@ serve the other endpoint by converting here; every lossy step is marked
 the override markers so a bridged request stays field-policy-correct.
 """
 
-import base64
 import json
+from collections import Counter
 from typing import Any, Literal
 
-from llm_proxy.core.exceptions import ValidationError
+from llm_proxy.core.exceptions import ProviderError, ValidationError
+from llm_proxy.core.utils import image_media_type_from_base64
 from llm_proxy.models.decisions import (
     InternalDecisionRequest,
     InternalDecisionResponse,
@@ -39,7 +40,7 @@ def _json_text(value: Any) -> str:
 
 def _question_name(question: dict[str, Any] | None) -> str | None:
     name = (question or {}).get("name")
-    return name if isinstance(name, str) and name else None
+    return name if isinstance(name, str) else None
 
 
 def choice_key(value: Any) -> str:
@@ -397,6 +398,50 @@ def decisions_to_systemone_request(
     receives the text alone. ``share_question_images`` collects a question's own
     images into the shared evidence for a channel whose instructions take text only.
     """
+    # System One keys questions in a map, so bridge-only collisions are refused
+    # here rather than in the shared Decisions schema (native OpenAI accepts them).
+    names: list[str] = []
+    for question in request.questions:
+        if not isinstance(question, dict):
+            continue
+        name = _question_name(question)
+        if name is not None:
+            if name.startswith(UNNAMED_KEY_PREFIX):
+                raise ValidationError(
+                    message=(
+                        f"question names starting with '{UNNAMED_KEY_PREFIX}' are reserved "
+                        "when bridging to System One"
+                    ),
+                    code="invalid_request_error",
+                    status_code=400,
+                )
+            names.append(name)
+        if question.get("type") == "choice":
+            keys = [
+                choice_key(option.get("value"))
+                for option in question.get("choices") or []
+                if isinstance(option, dict)
+            ]
+            if len(keys) != len(set(keys)):
+                raise ValidationError(
+                    message=(
+                        "choice option values must be distinct when bridging to System One "
+                        "(a boolean and its string form collapse into one criteria key)"
+                    ),
+                    code="invalid_request_error",
+                    status_code=400,
+                )
+    duplicates = sorted(name for name, count in Counter(names).items() if count > 1)
+    if duplicates:
+        raise ValidationError(
+            message=(
+                "question names must be unique when bridging to System One; repeated: "
+                f"{', '.join(duplicates)}"
+            ),
+            code="invalid_request_error",
+            status_code=400,
+        )
+
     sink = _ImageSink(image_channel, share_question_images=share_question_images)
     state = _render_segments(_decision_input_segments(request.input), sink, place="input")
     questions: dict[str, Any] = {}
@@ -404,7 +449,8 @@ def decisions_to_systemone_request(
         if not isinstance(question, dict):
             continue
         name = _question_name(question)
-        questions[name or _unnamed_key(index)] = _decision_question_to_systemone(question, sink)
+        key = name if name is not None else _unnamed_key(index)
+        questions[key] = _decision_question_to_systemone(question, sink)
     if sink.collected:
         # An image a question carried on a channel whose questions take none:
         # it joins the shared evidence. # lossy: its position and question scoping.
@@ -438,7 +484,8 @@ def _question_for_answer(
         if not isinstance(question, dict):
             continue
         name = _question_name(question)
-        if (name or _unnamed_key(position)) == key:
+        effective_name = name if name is not None else _unnamed_key(position)
+        if effective_name == key:
             return question, name
     if 0 <= index < len(questions) and isinstance(questions[index], dict):
         return questions[index], key
@@ -512,23 +559,41 @@ def _systemone_answer_to_decision(
     elif raw.get("type") == "noul":
         answer = {"type": "predicate", "probability": raw.get("noul")}
     elif raw.get("type") == "choice":
+        if raw.get("confidence") is None:
+            raise ProviderError(
+                message=(
+                    f"System One answer '{name}' omitted required field 'confidence' for a "
+                    "choice question; the Decisions response requires it."
+                ),
+                error_type="api_error",
+                status_code=502,
+                provider_name="systemone-bridge",
+            )
         answer = {
             "type": "choice",
             "choice": _typed_choice_value(question, raw.get("choice")),
             "probabilities": _choice_probabilities(question, raw.get("probabilities")),
+            "confidence": raw["confidence"],
         }
-        if raw.get("confidence") is not None:
-            answer["confidence"] = raw["confidence"]
     elif raw.get("type") == "score":
+        if raw.get("confidence") is None:
+            raise ProviderError(
+                message=(
+                    f"System One answer '{name}' omitted required field 'confidence' for a "
+                    "score question; the Decisions response requires it."
+                ),
+                error_type="api_error",
+                status_code=502,
+                provider_name="systemone-bridge",
+            )
         answer = {
             "type": "score",
             "score": raw.get("score"),
             "probabilities": _score_probabilities(
                 question, raw.get("probabilities"), raw.get("legend")
             ),
+            "confidence": raw["confidence"],
         }
-        if raw.get("confidence") is not None:
-            answer["confidence"] = raw["confidence"]
     else:
         # Unknown or already-Decisions shape: pass it through rather than dropping
         # a question's answer.
@@ -551,7 +616,8 @@ def systemone_to_decisions_response(
     for position, question in enumerate(request.questions):
         if not isinstance(question, dict):
             continue
-        key = _question_name(question) or _unnamed_key(position)
+        name = _question_name(question)
+        key = name if name is not None else _unnamed_key(position)
         raw = response.answers.get(key)
         if raw is None:
             continue
@@ -698,6 +764,8 @@ def _decision_content_parts(segments: list[_Segment]) -> list[dict[str, Any]]:
 
 def _decision_instructions(instructions: Any) -> Any:
     """Render System One instructions for the Decisions question envelope."""
+    if instructions is None:
+        return ""
     if isinstance(instructions, str):
         return instructions
     segments = _systemone_content_segments(instructions)
@@ -761,28 +829,6 @@ def _systemone_question_to_decision(
     )
 
 
-def _sniff_image_media_type(base64_data: str) -> str:
-    """Identify an image's media type from the leading bytes of its base64.
-
-    Only the first bytes are decoded, so a truncated payload still yields its
-    magic number; an undecodable one falls back to PNG.
-    """
-    try:
-        header = base64.b64decode(base64_data[:24], validate=False)
-    except ValueError:
-        # binascii.Error is a ValueError: bad padding or alphabet.
-        return "image/png"
-    if header.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    if header.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if header.startswith(b"GIF8"):
-        return "image/gif"
-    if header[:4] == b"RIFF" and header[8:12] == b"WEBP":
-        return "image/webp"
-    return "image/png"
-
-
 def systemone_to_decisions_request(request: InternalSystemOneRequest) -> InternalDecisionRequest:
     """Convert a System One request into the Decisions request that answers it.
 
@@ -802,7 +848,7 @@ def systemone_to_decisions_request(request: InternalSystemOneRequest) -> Interna
     if isinstance(images, list):
         for entry in images:
             if isinstance(entry, str):
-                media_type = _sniff_image_media_type(entry)
+                media_type = image_media_type_from_base64(entry)
                 segments.append(("image", f"data:{media_type};base64,{entry}"))
 
     if any(kind == "image" for kind, _ in segments):

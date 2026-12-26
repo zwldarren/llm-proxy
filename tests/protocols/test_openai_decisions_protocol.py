@@ -76,27 +76,42 @@ class TestSchema:
                 questions=[{"type": "predicate", "instructions": "Is this urgent?", "name": None}],
             )
 
-    def test_duplicate_names_rejected(self):
-        # Answers echo the name, so two questions sharing one cannot be told
-        # apart — and the System One bridge keys a map, which would collapse
-        # them into a single question.
-        with pytest.raises(ValidationError, match="must be unique"):
-            DecisionsRequestSchema(
-                model="m",
-                input="x",
-                questions=[_question(name="dup"), _question(name="dup")],
+    def test_duplicate_names_accepted_natively_and_refused_by_systemone_bridge(self):
+        from llm_proxy.models.decisions import InternalDecisionRequest
+        from llm_proxy.models.decisions_bridge import decisions_to_systemone_request
+
+        schema = DecisionsRequestSchema(
+            model="m",
+            input="x",
+            questions=[_question(name="dup"), _question(name="dup")],
+        )
+        assert len(schema.questions) == 2
+        with pytest.raises(ProxyValidationError, match="unique"):
+            decisions_to_systemone_request(
+                InternalDecisionRequest(
+                    model="m",
+                    input="x",
+                    questions=[_question(name="dup"), _question(name="dup")],
+                )
             )
 
-    def test_unnamed_question_prefix_name_rejected(self):
-        # The bridge keys an unnamed question as ``__unnamed_question_<index>``
-        # in the System One map; a client name under that prefix would collide
-        # with the synthetic key of an unnamed question at the same index and
-        # silently merge their answers, so it is rejected at the edge.
-        with pytest.raises(ValidationError, match="reserved"):
-            DecisionsRequestSchema(
-                model="m",
-                input="x",
-                questions=[_question(name="__unnamed_question_0")],
+    def test_unnamed_question_prefix_accepted_natively_and_refused_by_bridge(self):
+        from llm_proxy.models.decisions import InternalDecisionRequest
+        from llm_proxy.models.decisions_bridge import decisions_to_systemone_request
+
+        schema = DecisionsRequestSchema(
+            model="m",
+            input="x",
+            questions=[_question(name="__unnamed_question_0")],
+        )
+        assert schema.questions[0].name == "__unnamed_question_0"
+        with pytest.raises(ProxyValidationError, match="reserved"):
+            decisions_to_systemone_request(
+                InternalDecisionRequest(
+                    model="m",
+                    input="x",
+                    questions=[_question(name="__unnamed_question_0")],
+                )
             )
 
     def test_name_that_merely_contains_the_prefix_is_allowed(self):
@@ -166,14 +181,45 @@ class TestSchema:
                 questions=[_question("choice", choices=[{"value": 1}])],
             )
 
-    def test_choice_options_that_collapse_to_one_key_rejected(self):
-        # The System One bridge keys a criteria map by string, so ``true`` and
-        # ``"true"`` would become one option and one of the two would be lost.
-        with pytest.raises(ValidationError, match="must be distinct"):
+    def test_typed_choices_accepted_natively_and_collision_refused_by_bridge(self):
+        from llm_proxy.models.decisions import InternalDecisionRequest
+        from llm_proxy.models.decisions_bridge import decisions_to_systemone_request
+
+        schema = DecisionsRequestSchema(
+            model="gpt-6-luna",
+            input="x",
+            questions=[_question("choice", choices=[{"value": True}, {"value": "true"}])],
+        )
+        assert [choice.value for choice in schema.questions[0].choices] == [True, "true"]
+        with pytest.raises(ProxyValidationError, match="distinct"):
+            decisions_to_systemone_request(
+                InternalDecisionRequest(
+                    model="m",
+                    input="x",
+                    questions=[_question("choice", choices=[{"value": True}, {"value": "true"}])],
+                )
+            )
+
+    def test_tool_output_rejects_input_json_parts(self):
+        with pytest.raises(ValidationError):
             DecisionsRequestSchema(
                 model="m",
-                input="x",
-                questions=[_question("choice", choices=[{"value": True}, {"value": "true"}])],
+                input=[
+                    {
+                        "type": "function_call_output",
+                        "call_id": "c",
+                        "output": [{"type": "input_json", "data": {"x": 1}}],
+                    }
+                ],
+                questions=[_question()],
+            )
+
+    def test_input_json_array_must_contain_objects(self):
+        with pytest.raises(ValidationError):
+            DecisionsRequestSchema(
+                model="m",
+                input=_message([{"type": "input_json", "data": [1, "x"]}]),
+                questions=[_question()],
             )
 
     def test_score_requires_levels(self):

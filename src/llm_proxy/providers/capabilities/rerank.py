@@ -2,7 +2,11 @@
 
 from typing import Any
 
-from llm_proxy.models.rerank import InternalRerankRequest, InternalRerankResponse
+from llm_proxy.models.rerank import (
+    InternalRerankRequest,
+    InternalRerankResponse,
+    RerankDocument,
+)
 from llm_proxy.providers.base import extract_rate_limit_headers
 from llm_proxy.providers.capabilities.host import RerankSelf
 
@@ -47,6 +51,20 @@ class RerankCapabilityMixin:
             # the protocol formatter sees them.
             for ranked in result.results:
                 ranked.document = None
+        elif request.return_documents is True:
+            # Explicit true must be honoured even when the upstream did not echo
+            # documents (e.g. Cohere v1 defaults return_documents to false).
+            for ranked in result.results:
+                if ranked.document is not None:
+                    continue
+                if not 0 <= ranked.index < len(request.documents):
+                    continue
+                document = request.documents[ranked.index]
+                ranked.document = (
+                    document
+                    if isinstance(document, RerankDocument)
+                    else RerankDocument(text=document)
+                )
         result.provider_info["_rate_limit_headers"] = extract_rate_limit_headers(
             getattr(response, "headers", None)
         )

@@ -49,12 +49,14 @@ def parse_function_tool(tool: dict[str, Any]) -> FunctionTool:
     src = tool.get("function", tool)
     # Responses puts ``strict`` top-level; Chat nests it under ``function``;
     # an explicit ``strict: null`` is preserved rather than defaulted away.
+    strict_key_present = "strict" in tool or (isinstance(src, dict) and "strict" in src)
     strict = tool["strict"] if "strict" in tool else src.get("strict", False)
     return FunctionTool(
         name=src.get("name", ""),
         description=src.get("description"),
         parameters=src.get("parameters", {"type": "object"}),
         strict=strict,
+        strict_provided=strict_key_present,
         output_schema=tool.get("output_schema"),
         **read_tool_controls(tool),
     )

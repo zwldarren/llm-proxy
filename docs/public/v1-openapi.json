@@ -175,6 +175,16 @@
               }
             }
           },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
           "400": {
             "description": "Error",
             "content": {
@@ -191,16 +201,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -291,6 +291,16 @@
               }
             }
           },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
           "400": {
             "description": "Error",
             "content": {
@@ -307,16 +317,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -373,26 +373,6 @@
               }
             }
           },
-          "400": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
           "404": {
             "description": "Unknown file id.",
             "content": {
@@ -409,6 +389,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -475,16 +475,6 @@
               }
             }
           },
-          "401": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
           "404": {
             "description": "Unknown file id.",
             "content": {
@@ -501,6 +491,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -559,26 +559,6 @@
               }
             }
           },
-          "400": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
           "404": {
             "description": "Unknown file id.",
             "content": {
@@ -595,6 +575,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -661,16 +661,6 @@
               }
             }
           },
-          "401": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
           "404": {
             "description": "Unknown input file id.",
             "content": {
@@ -687,6 +677,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -761,6 +761,16 @@
               }
             }
           },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
           "400": {
             "description": "Error",
             "content": {
@@ -777,16 +787,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -844,26 +844,6 @@
               }
             }
           },
-          "400": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
           "404": {
             "description": "Unknown batch id.",
             "content": {
@@ -880,6 +860,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -947,16 +947,6 @@
               }
             }
           },
-          "401": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
           "404": {
             "description": "Unknown batch id.",
             "content": {
@@ -973,6 +963,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -1029,6 +1029,16 @@
               }
             }
           },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
           "400": {
             "description": "Error",
             "content": {
@@ -1045,16 +1055,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1112,26 +1112,6 @@
               }
             }
           },
-          "400": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
           "404": {
             "description": "Unknown or expired response id.",
             "content": {
@@ -1148,6 +1128,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -1203,26 +1203,6 @@
               }
             }
           },
-          "400": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
           "404": {
             "description": "Unknown or expired response id.",
             "content": {
@@ -1239,6 +1219,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -1296,26 +1296,6 @@
               }
             }
           },
-          "400": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
           "404": {
             "description": "Unknown or expired response id.",
             "content": {
@@ -1342,6 +1322,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -1460,26 +1460,6 @@
               }
             }
           },
-          "400": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
           "404": {
             "description": "Unknown or expired response id.",
             "content": {
@@ -1496,6 +1476,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -1615,6 +1615,16 @@
               }
             }
           },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
           "400": {
             "description": "Error",
             "content": {
@@ -1631,16 +1641,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AnthropicErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1697,6 +1697,16 @@
               }
             }
           },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
           "400": {
             "description": "Error",
             "content": {
@@ -1713,16 +1723,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AnthropicErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1782,6 +1782,16 @@
               }
             }
           },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
           "400": {
             "description": "Error",
             "content": {
@@ -1798,16 +1808,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -2079,6 +2079,16 @@
               }
             }
           },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
           "400": {
             "description": "Error",
             "content": {
@@ -2095,16 +2105,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -2161,6 +2161,16 @@
               }
             }
           },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
           "400": {
             "description": "Error",
             "content": {
@@ -2177,16 +2187,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -2248,6 +2248,16 @@
               }
             }
           },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
           "400": {
             "description": "Error",
             "content": {
@@ -2264,16 +2274,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -2330,6 +2330,16 @@
               }
             }
           },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
           "400": {
             "description": "Error",
             "content": {
@@ -2346,16 +2356,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -2412,6 +2412,16 @@
               }
             }
           },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
           "400": {
             "description": "Error",
             "content": {
@@ -2428,16 +2438,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -2495,6 +2495,16 @@
               }
             }
           },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
           "400": {
             "description": "Error",
             "content": {
@@ -2511,16 +2521,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -2576,6 +2576,16 @@
               }
             }
           },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
           "400": {
             "description": "Error",
             "content": {
@@ -2592,16 +2602,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -3269,11 +3269,7 @@
           "phase": {
             "anyOf": [
               {
-                "type": "string",
-                "enum": [
-                  "commentary",
-                  "final_answer"
-                ]
+                "type": "string"
               },
               {
                 "type": "null"
@@ -4124,9 +4120,15 @@
             "title": "N"
           },
           "stream": {
-            "type": "boolean",
-            "title": "Stream",
-            "default": false
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stream"
           },
           "stream_options": {
             "anyOf": [
@@ -5067,7 +5069,7 @@
           "input"
         ],
         "title": "CompactionRequest",
-        "description": "Request body for POST /v1/responses/compact.\n\nAccepts the spec fields plus the Codex client extras (tools / reasoning / text /\nservice_tier / parallel_tool_calls / cache knobs) so real-world clients such as\nCodex are not rejected; compaction runs locally, so the extras are unused."
+        "description": "Request body for POST /v1/responses/compact.\n\nAccepts the spec fields plus the Codex client extras (tools / reasoning / text /\nservice_tier / parallel_tool_calls / cache knobs) so real-world clients such as\nCodex are not rejected; only a native Responses upstream performs compaction."
       },
       "CompactionTriggerItemParam": {
         "properties": {
@@ -5345,6 +5347,18 @@
             ],
             "title": "Name",
             "description": "Tool name"
+          },
+          "namespace": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Namespace",
+            "description": "Tool namespace"
           },
           "output": {
             "anyOf": [
@@ -5635,16 +5649,12 @@
                     },
                     {
                       "$ref": "#/components/schemas/DecisionInputImageSchema"
-                    },
-                    {
-                      "$ref": "#/components/schemas/DecisionInputJSONSchema"
                     }
                   ],
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
                       "input_image": "#/components/schemas/DecisionInputImageSchema",
-                      "input_json": "#/components/schemas/DecisionInputJSONSchema",
                       "input_text": "#/components/schemas/DecisionInputTextSchema"
                     }
                   }
@@ -5677,12 +5687,15 @@
                 "type": "object"
               },
               {
-                "items": {},
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
                 "type": "array"
               }
             ],
             "title": "Data",
-            "description": "Structured evidence; nested values may be any JSON value."
+            "description": "Structured evidence: an object or an array of objects."
           }
         },
         "additionalProperties": true,
@@ -5878,7 +5891,7 @@
               }
             ],
             "title": "Name",
-            "description": "Identifier the answer echoes back. Optional on the wire, but names must be unique when given: answers are correlated by name."
+            "description": "Identifier the answer echoes back. Optional on the wire. The proxy's System One bridge requires unique names; the native OpenAI path does not."
           },
           "choices": {
             "anyOf": [
@@ -6245,7 +6258,11 @@
           "encoding_format": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "float",
+                  "base64"
+                ]
               },
               {
                 "type": "null"
@@ -6258,7 +6275,8 @@
           "dimensions": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "minimum": 1.0
               },
               {
                 "type": "null"
@@ -6610,6 +6628,18 @@
             "title": "Arguments",
             "description": "JSON-encoded arguments"
           },
+          "namespace": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Namespace",
+            "description": "Tool namespace"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -6678,6 +6708,18 @@
             ],
             "title": "Id",
             "description": "Unique item ID"
+          },
+          "namespace": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Namespace",
+            "description": "Tool namespace"
           },
           "status": {
             "anyOf": [
@@ -6840,6 +6882,30 @@
             "title": "Id",
             "description": "Unique item ID"
           },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "Function name"
+          },
+          "namespace": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Namespace",
+            "description": "Tool namespace"
+          },
           "status": {
             "anyOf": [
               {
@@ -6879,6 +6945,18 @@
             "minLength": 1,
             "title": "Name",
             "description": "Function name to call"
+          },
+          "namespace": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Namespace",
+            "description": "Tool namespace"
           }
         },
         "type": "object",
@@ -6927,18 +7005,77 @@
             "description": "JSON Schema for parameters"
           },
           "strict": {
-            "type": "boolean",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Strict",
-            "description": "Enable strict parameter validation",
-            "default": false
+            "description": "Enable strict parameter validation"
+          },
+          "allowed_callers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Callers",
+            "description": "Allowed caller scopes"
+          },
+          "defer_loading": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defer Loading",
+            "description": "Defer loading until discovered"
+          },
+          "async": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Async",
+            "description": "Allow async results"
+          },
+          "output_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Schema",
+            "description": "JSON Schema describing the function output"
           }
         },
+        "additionalProperties": true,
         "type": "object",
         "required": [
           "name"
         ],
         "title": "FunctionToolParam",
-        "description": "Function tool definition."
+        "description": "Function tool definition, including Responses-only calling controls."
       },
       "HTTPValidationError": {
         "properties": {
@@ -6976,15 +7113,22 @@
             "title": "Model"
           },
           "images": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "maxItems": 16,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
             "description": "Images to edit (up to 16)",
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "maxItems": 16,
-            "minItems": 1,
-            "title": "Images",
-            "type": "array"
+            "title": "Images"
           },
           "mask": {
             "anyOf": [
@@ -6999,6 +7143,20 @@
             "default": null,
             "description": "Optional mask image defining edit areas",
             "title": "Mask"
+          },
+          "markup": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Transparent overlay image referenced by file_id or image_url",
+            "title": "Markup"
           },
           "background": {
             "anyOf": [
@@ -7052,6 +7210,66 @@
             "description": "Content moderation level (e.g., low, auto)",
             "title": "Moderation"
           },
+          "complexity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "How much planning the model does before rendering",
+            "title": "Complexity"
+          },
+          "encrypted_edit_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Opaque edit state from a previous generation or edit",
+            "title": "Encrypted Edit State"
+          },
+          "frame_count": {
+            "anyOf": [
+              {
+                "maximum": 16,
+                "minimum": 2,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Animated GIF frame count (2-16, default 9)",
+            "title": "Frame Count"
+          },
+          "frame_duration_ms": {
+            "anyOf": [
+              {
+                "minimum": 20,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Animated GIF per-frame duration in milliseconds (minimum 20)",
+            "title": "Frame Duration Ms"
+          },
           "n": {
             "anyOf": [
               {
@@ -7088,7 +7306,9 @@
                 "enum": [
                   "png",
                   "jpeg",
-                  "webp"
+                  "webp",
+                  "gif",
+                  "svg"
                 ],
                 "type": "string"
               },
@@ -7097,7 +7317,7 @@
               }
             ],
             "default": null,
-            "description": "Output format (e.g., png, jpeg, webp)",
+            "description": "Output format (png, jpeg, webp, gif, or svg)",
             "title": "Output Format"
           },
           "partial_images": {
@@ -7114,6 +7334,21 @@
             "default": null,
             "description": "Number of partial images for streaming",
             "title": "Partial Images"
+          },
+          "previous_request_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "x-request-id of a stored edit to continue",
+            "title": "Previous Request Id"
           },
           "quality": {
             "anyOf": [
@@ -7136,6 +7371,20 @@
             "default": null,
             "description": "Image quality (low/medium/high/xhigh/max/auto for GPT image models, standard for dall-e-2)",
             "title": "Quality"
+          },
+          "safety_identifier": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stable end-user identifier for safety monitoring",
+            "title": "Safety Identifier"
           },
           "size": {
             "anyOf": [
@@ -7168,6 +7417,19 @@
             "description": "Format for returned images (url or b64_json)",
             "title": "Response Format"
           },
+          "store": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Save this edit for use with previous_request_id (false opts out)",
+            "title": "Store"
+          },
           "stream": {
             "anyOf": [
               {
@@ -7180,6 +7442,20 @@
             "default": null,
             "description": "Enable streaming mode",
             "title": "Stream"
+          },
+          "svg": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "SVG author model and reasoning settings (output_format=svg)",
+            "title": "Svg"
           },
           "user": {
             "anyOf": [
@@ -7196,8 +7472,7 @@
           }
         },
         "required": [
-          "prompt",
-          "images"
+          "prompt"
         ],
         "title": "ImageEditRequestSchema",
         "type": "object"
@@ -7447,7 +7722,7 @@
           "frame_count": {
             "anyOf": [
               {
-                "maximum": 64,
+                "maximum": 16,
                 "minimum": 2,
                 "type": "integer"
               },
@@ -7456,13 +7731,12 @@
               }
             ],
             "default": null,
-            "description": "Animated GIF frame count (2-64, default 9)",
+            "description": "Animated GIF frame count (2-16, default 9)",
             "title": "Frame Count"
           },
           "frame_duration_ms": {
             "anyOf": [
               {
-                "maximum": 2000,
                 "minimum": 20,
                 "type": "integer"
               },
@@ -7471,7 +7745,7 @@
               }
             ],
             "default": null,
-            "description": "Animated GIF per-frame duration in milliseconds (20-2000, default 200)",
+            "description": "Animated GIF per-frame duration in milliseconds (minimum 20, default 200)",
             "title": "Frame Duration Ms"
           },
           "complexity": {
@@ -7491,6 +7765,34 @@
             "default": null,
             "description": "How much planning the model does before rendering",
             "title": "Complexity"
+          },
+          "safety_identifier": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stable end-user identifier for safety monitoring",
+            "title": "Safety Identifier"
+          },
+          "svg": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "SVG author model and reasoning settings (output_format=svg)",
+            "title": "Svg"
           },
           "partial_images": {
             "anyOf": [
@@ -8299,10 +8601,16 @@
             "description": "JSON Schema"
           },
           "strict": {
-            "type": "boolean",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Strict",
-            "description": "Enable strict schema validation",
-            "default": true
+            "description": "Enable strict schema validation"
           }
         },
         "type": "object",
@@ -8311,7 +8619,7 @@
           "schema"
         ],
         "title": "JsonSchemaResponseFormat",
-        "description": "JSON schema response format."
+        "description": "JSON schema response format; preserves the ``schema`` wire alias."
       },
       "LocalShellCallItemParam": {
         "properties": {
@@ -8626,7 +8934,7 @@
           },
           "max_tokens": {
             "type": "integer",
-            "minimum": 0,
+            "minimum": 0.0,
             "title": "Max Tokens",
             "description": "Maximum tokens to generate"
           },
@@ -9278,7 +9586,7 @@
             "anyOf": [
               {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 1.0
               },
               {
                 "type": "null"
@@ -9301,9 +9609,16 @@
             "description": "The rerank model, e.g. 'cohere/rerank-v3.5'."
           },
           "query": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/RerankDocumentSchema"
+              }
+            ],
             "title": "Query",
-            "description": "The search query to rank the documents against."
+            "description": "The search query to rank the documents against (m0 also accepts an image/text object)."
           },
           "documents": {
             "items": {
@@ -9325,7 +9640,7 @@
             "anyOf": [
               {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 1.0
               },
               {
                 "type": "null"
@@ -9344,7 +9659,7 @@
               }
             ],
             "title": "Return Documents",
-            "description": "Whether the response echoes each document. Defaults to true; when false the 'document' field is omitted from every result."
+            "description": "Whether the response echoes each document. False drops echoed documents; true guarantees each result's document (from the upstream echo or the request); omitted follows the upstream default."
           },
           "user": {
             "anyOf": [
@@ -9402,7 +9717,7 @@
             "anyOf": [
               {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 1.0
               },
               {
                 "type": "null"
@@ -9433,6 +9748,60 @@
             ],
             "title": "Priority",
             "description": "Admission priority; lower is handled sooner (Cohere only)."
+          },
+          "rank_fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank Fields",
+            "description": "Document fields to rank on (Cohere v1 only)."
+          },
+          "max_chunks_per_doc": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Chunks Per Doc",
+            "description": "Maximum chunks per document (Cohere v1 only)."
+          },
+          "max_doc_length": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 8192.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Doc Length",
+            "description": "Maximum tokens per document (Jina only)."
+          },
+          "return_embeddings": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Embeddings",
+            "description": "Also return each document's embedding (Jina only)."
           }
         },
         "additionalProperties": true,
@@ -9847,8 +10216,8 @@
             "anyOf": [
               {
                 "type": "number",
-                "maximum": 2,
-                "minimum": 0
+                "maximum": 2.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -9861,8 +10230,8 @@
             "anyOf": [
               {
                 "type": "number",
-                "maximum": 1,
-                "minimum": 0
+                "maximum": 1.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -9875,8 +10244,8 @@
             "anyOf": [
               {
                 "type": "number",
-                "maximum": 2,
-                "minimum": -2
+                "maximum": 2.0,
+                "minimum": -2.0
               },
               {
                 "type": "null"
@@ -9889,8 +10258,8 @@
             "anyOf": [
               {
                 "type": "number",
-                "maximum": 2,
-                "minimum": -2
+                "maximum": 2.0,
+                "minimum": -2.0
               },
               {
                 "type": "null"
@@ -9944,7 +10313,7 @@
             "anyOf": [
               {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 1.0
               },
               {
                 "type": "null"
@@ -9957,7 +10326,7 @@
             "anyOf": [
               {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 1.0
               },
               {
                 "type": "null"
@@ -10056,8 +10425,8 @@
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 20,
-                "minimum": 0
+                "maximum": 20.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -10590,7 +10959,7 @@
             ],
             "title": "Speed",
             "description": "Audio speed (0.25 to 4.0)",
-            "default": 1
+            "default": 1.0
           },
           "stream_format": {
             "anyOf": [
@@ -10711,7 +11080,8 @@
               "noul",
               "choice",
               "score",
-              "box"
+              "box",
+              "multi_choice"
             ],
             "title": "Type"
           },
@@ -10727,6 +11097,9 @@
               {
                 "items": {},
                 "type": "array"
+              },
+              {
+                "type": "null"
               }
             ],
             "title": "Instructions"
@@ -10751,8 +11124,7 @@
         "additionalProperties": true,
         "type": "object",
         "required": [
-          "type",
-          "instructions"
+          "type"
         ],
         "title": "SystemOneQuestionSchema",
         "description": "A typed question: ``noul`` yes/no, ``choice`` from a map, ``score`` on levels.\n\n``box`` locates what the instructions describe in an image; it exists only on\nJev 1.14, served by TypeSafe behind its danger-zone header. Unknown keys are\nallowed."

@@ -271,11 +271,13 @@ class TestSanitizeBlocks:
                 ),
             ]
         )
-        reasoning_cache.store("resp_prev", "call_1", "I should run ls.")
+        reasoning_cache.store("resp_prev", "call_1", "I should run ls.", tenant="t1")
         try:
-            sanitized = sanitize_conversation(conversation, admission_for(ANTHROPIC, "deepseek"))
+            sanitized = sanitize_conversation(
+                conversation, admission_for(ANTHROPIC, "deepseek", tenant_id="t1")
+            )
         finally:
-            reasoning_cache.store("resp_prev", "call_1", "")
+            reasoning_cache.store("resp_prev", "call_1", "", tenant="t1")
         assert isinstance(sanitized.messages[1].content[0], ThinkingBlock)
         assert sanitized.messages[1].content[0].thinking == "I should run ls."
         # The caller's history is untouched: a fallback sanitizes it again.

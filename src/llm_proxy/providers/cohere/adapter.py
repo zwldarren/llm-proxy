@@ -30,7 +30,6 @@ from llm_proxy.models import (
     InternalRerankResponse,
     InternalResponse,
 )
-from llm_proxy.models.rerank import RerankDocument
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.providers.base import BaseHttpProvider, extract_rate_limit_headers
 from llm_proxy.providers.capabilities import (
@@ -40,7 +39,7 @@ from llm_proxy.providers.capabilities import (
     RerankCapabilityMixin,
 )
 from llm_proxy.providers.cohere.serializer import COHERE_CHAT_EXTRA_KEYS
-from llm_proxy.streaming.sse_parse import parse_sse_data_line
+from llm_proxy.streaming.sse_parse import iter_sse_blocks
 
 if TYPE_CHECKING:
     from llm_proxy.models.provider import ProviderModelInfo
@@ -123,12 +122,19 @@ class CohereAdapter(
             request_id=request.request_id,
             request=request,
         )
+        if result.status == "error":
+            raise ProviderError(
+                message="Cohere generation failed with finish_reason ERROR.",
+                error_type="api_error",
+                status_code=500,
+                provider_name=self.provider_name,
+            )
         result.provider_info["_rate_limit_headers"] = extract_rate_limit_headers(
             getattr(response, "headers", None)
         )
         from llm_proxy.core.reasoning_cache import try_cache_reasoning_from_response
 
-        try_cache_reasoning_from_response(result)
+        try_cache_reasoning_from_response(result, tenant=request.tenant_id)
         return result
 
     async def stream_chat_completion(
@@ -168,13 +174,17 @@ class CohereAdapter(
                     await self._raise_for_stream_status(response)
                     self._stash_stream_response_headers(response)
 
-                    async for line in self._iter_stream_lines(response, cancel_token):
-                        payload = parse_sse_data_line(line)
-                        if payload is None:
+                    async for _event_type, data_str in iter_sse_blocks(
+                        self._iter_stream_lines(response, cancel_token)
+                    ):
+                        payload = data_str.strip()
+                        if not payload or payload == "[DONE]":
                             continue
                         try:
                             event = orjson.loads(payload)
                         except JSONDecodeError:
+                            continue
+                        if not isinstance(event, dict):
                             continue
 
                         chunk = converter.convert_chunk(event)
@@ -213,30 +223,13 @@ class CohereAdapter(
             original_error=error_body,
         )
 
-    async def rerank(
-        self, request: InternalRerankRequest, **_kwargs: Any
-    ) -> InternalRerankResponse:
-        """Rerank, re-attaching the documents v2 does not echo.
+    async def rerank(self, request: InternalRerankRequest, **kwargs: Any) -> InternalRerankResponse:
+        """Rerank on v2; the shared mixin projects ``return_documents``.
 
-        v2 answers ranked indexes and scores only, while the proxy's rerank protocol
-        reports each ranked document back; the request's own documents are the texts
-        the upstream scored, so they are projected back by index.
+        v2 echoes no documents, so ``return_documents: true`` is filled from the
+        request by the capability mixin and omitted/false yields no document.
         """
-        result = await super().rerank(request)
-        if request.return_documents is False:
-            # The client asked for indexes and scores only; the mixin already dropped
-            # the documents, so nothing is projected back.
-            return result
-        for ranked in result.results:
-            if ranked.document is not None:
-                continue
-            if not 0 <= ranked.index < len(request.documents):
-                continue
-            document = request.documents[ranked.index]
-            ranked.document = (
-                document if isinstance(document, RerankDocument) else RerankDocument(text=document)
-            )
-        return result
+        return await super().rerank(request, **kwargs)
 
     def _build_transcription_data(
         self, request: Any, stream: bool = False

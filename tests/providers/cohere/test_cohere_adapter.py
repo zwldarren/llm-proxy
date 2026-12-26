@@ -220,7 +220,26 @@ class TestRerank:
         call = client.post.call_args
         assert call.args[0] == "https://api.cohere.com/v2/rerank"
         assert call.kwargs["json"]["documents"] == ["paris", "berlin"]
-        assert [ranked.document.text for ranked in result.results] == ["berlin", "paris"]
+        # Omitted return_documents defaults to false for Cohere v2: no echo.
+        assert [ranked.document for ranked in result.results] == [None, None]
+
+    @pytest.mark.asyncio
+    async def test_return_documents_true_projects_request_documents_back(
+        self, adapter, mock_response_cls
+    ):
+        upstream = {"results": [{"index": 1, "relevance_score": 0.9}]}
+        client = MagicMock()
+        client.post = AsyncMock(return_value=mock_response_cls(json_data=upstream))
+        request = InternalRerankRequest(
+            model="rerank-v5.0-pro",
+            query="q",
+            documents=["paris", "berlin"],
+            return_documents=True,
+        )
+        with patch.object(adapter, "_get_client", return_value=client):
+            result = await adapter.rerank(request)
+        assert result.results[0].document is not None
+        assert result.results[0].document.text == "berlin"
 
     @pytest.mark.asyncio
     async def test_return_documents_false_still_drops_the_projection(

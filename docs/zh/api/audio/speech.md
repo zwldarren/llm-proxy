@@ -48,9 +48,11 @@ Content-Type: audio/mpeg
 
 ## 响应
 
-- 非流式：原始音频字节，content type 沿用上游的（取不到时用 `audio/<format>`；
-  `mp3` → `audio/mpeg`）。
-- `stream: true`：字节流；Gemini TTS 对外声明的是 PCM/WAV。
+- 非流式以及 `stream_format: "audio"`（默认）：原始音频字节，content type 沿用上游的
+  （取不到时用 `audio/<format>`；`mp3` → `audio/mpeg`）。
+- `stream_format: "sse"`：返回 `text/event-stream` 音频事件。原生 OpenAI 语音事件原样转发；
+  其他提供商的音频块会编码成 `speech.audio.delta` 事件，最后发出 `speech.audio.done`。
+  非标准的 `stream: true` 仍兼容接受。
 
 ## 提供商支持
 
@@ -58,9 +60,9 @@ Content-Type: audio/mpeg
 `gemini`（原生 TTS）以及 `ollama`（v0.40.8+，原生 `/v1/audio/speech`），见
 [能力矩阵](/zh/api/endpoints#capability-matrix)。
 
-Ollama 只提供 WAV 或裸 PCM。请求其他 `response_format` 时会按 WAV 返回（上游的 content
-type 也是这么写的）；`instructions`、不为 1 的 `speed`，以及 `audio` 之外的
-`stream_format` 都会被 Ollama 以 `400` 拒绝。
+Ollama 和 Gemini TTS 只提供 `wav` 或 `pcm`。请求其他 `response_format`（包括 OpenAI 默认的
+`mp3`）会直接返回 `400`，不再静默替换成 WAV。Ollama 还会以 `400` 拒绝 `instructions`、
+不为 1 的 `speed`，以及 `audio` 之外的 `stream_format`。
 
 ## 相关
 

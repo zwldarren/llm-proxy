@@ -46,6 +46,7 @@ _FORMAT_CONTEXT_FIELDS: tuple[str, ...] = (
     "prompt_cache_key",
     "include",
     "tool_choice",
+    "tenant_id",
 )
 
 
@@ -126,6 +127,48 @@ def _get_streaming_transformer():
     return OpenResponsesStreamingTransformer
 
 
+def client_requested_store(request: Any, response_data: dict[str, Any] | None = None) -> bool:
+    """Whether the client asked this response to be stored locally.
+
+    The subscription route forces upstream ``store: false``; that upstream flag
+    must not override the client's own storage intent (OpenAI default true).
+    """
+    protocol = getattr(request, "protocol_name", None)
+    if protocol == "openresponses":
+        raw = getattr(request, "_raw_protocol_data", None)
+        if isinstance(raw, dict) and raw.get("store") is not None:
+            return bool(raw["store"])
+        params = getattr(request, "params", None)
+        oai = getattr(params, "openai", None) if params is not None else None
+        if oai is not None and getattr(oai, "store", None) is not None:
+            return bool(oai.store)
+        return True
+    if response_data is None:
+        return False
+    return bool(response_data.get("store"))
+
+
+def ensure_input_item_ids(value: Any) -> list[dict[str, Any]]:
+    """Return input items with stable string ids, assigning missing ones once."""
+    from llm_proxy.serialization.responses_toolkit import generate_item_id
+
+    if isinstance(value, str):
+        raw_items: list[Any] = [{"type": "message", "role": "user", "content": value}]
+    elif isinstance(value, list):
+        raw_items = value
+    else:
+        return []
+    items: list[dict[str, Any]] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        copied = dict(item)
+        if not isinstance(copied.get("id"), str) or not copied["id"]:
+            copied["id"] = generate_item_id()
+        items.append(copied)
+    return items
+
+
 def _materialize_stored_input(
     response_data: dict[str, Any],
     unified_request: Any,
@@ -144,12 +187,12 @@ def _materialize_stored_input(
         try:
             items = conversation_to_input_items(conversation, exclude_system_text=instructions)
             if items:
-                response_data["input"] = items
+                response_data["input"] = ensure_input_item_ids(items)
                 return response_data
         except Exception:
             logger.debug("Failed to materialize conversation input items", exc_info=True)
     if isinstance(raw_request_data, dict) and raw_request_data.get("input") is not None:
-        response_data["input"] = raw_request_data["input"]
+        response_data["input"] = ensure_input_item_ids(raw_request_data["input"])
     return response_data
 
 
@@ -182,4 +225,6 @@ __all__ = [
     "get_format_context",
     "clear_format_context",
     "update_format_context",
+    "client_requested_store",
+    "ensure_input_item_ids",
 ]

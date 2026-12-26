@@ -491,11 +491,11 @@ class TestWebSearchInterceptor:
 
         assert len(modified.output) == 2
         assert isinstance(modified.output[0], ServerToolUseBlock)
-        assert modified.output[0].id == "toolu_ws_001"
+        assert modified.output[0].id.startswith("srvtoolu_")
         assert modified.output[0].name == "web_search"
         assert modified.output[0].input == {"query": "test query"}
         assert isinstance(modified.output[1], WebSearchToolResultBlock)
-        assert modified.output[1].tool_use_id == "toolu_ws_001"
+        assert modified.output[1].tool_use_id == modified.output[0].id
 
     @pytest.mark.asyncio
     async def test_inject_results_preserves_server_tool_use(self, interceptor):
@@ -591,7 +591,7 @@ class TestWebSearchStreamProcessor:
         accumulated = transformer.get_accumulated_output()
         assert len(accumulated) == 1
         assert isinstance(accumulated[0], ServerToolUseBlock)
-        assert accumulated[0].id == "toolu_ws_001"
+        assert accumulated[0].id.startswith("srvtoolu_")
 
     @pytest.mark.asyncio
     async def test_multiple_web_searches_no_duplicates(self):

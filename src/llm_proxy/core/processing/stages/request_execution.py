@@ -318,7 +318,7 @@ class RequestExecutionStage(PipelineStage):
                     await tracing_registry.on_error(
                         state.unified_request, enhanced, state.event_context
                     )
-                    state.response = self._create_error_response(enhanced)
+                    state.response = self._create_error_response(enhanced, state)
                 else:
                     wrapped = ProviderError(
                         message=(f"Unexpected error: {type(final_error).__name__}: {final_error}"),
@@ -329,7 +329,7 @@ class RequestExecutionStage(PipelineStage):
                     await tracing_registry.on_error(
                         state.unified_request, wrapped, state.event_context
                     )
-                    state.response = self._create_error_response(wrapped)
+                    state.response = self._create_error_response(wrapped, state)
 
                 if context.on_request_completed is not None:
                     await context.on_request_completed(state.event_context, False)
@@ -399,9 +399,13 @@ class RequestExecutionStage(PipelineStage):
                     # Background responses are persisted by the background task
                     # under the pollable id it returns up front; storing here too
                     # would orphan an entry under an unreachable id.
+                    from llm_proxy.protocols.openresponses.handler import (
+                        client_requested_store,
+                    )
+
                     if (
                         not getattr(context, "skip_response_store", False)
-                        and response_data.get("store")
+                        and client_requested_store(state.unified_request, response_data)
                         and not response_data.get("background")
                     ):
                         response_id = response_data.get("id")
@@ -453,7 +457,7 @@ class RequestExecutionStage(PipelineStage):
         except ProviderError as e:
             state.event_context.error_message = str(e)
             await tracing_registry.on_error(state.unified_request, e, state.event_context)
-            state.response = self._create_error_response(e)
+            state.response = self._create_error_response(e, state)
         except ConfigurationError:
             raise
 
@@ -481,9 +485,10 @@ class RequestExecutionStage(PipelineStage):
             if data:
                 state.event_context.images_generated = len(data)
 
-    def _create_error_response(self, e: ProviderError) -> Response:
+    def _create_error_response(self, e: ProviderError, state: Any | None = None) -> Response:
+        provider_type = getattr(getattr(state, "adapter", None), "_adapter_type", None)
         return self._error_handler.format_response(
-            e, protocol=protocol_for_name(self.protocol_name)
+            e, protocol=protocol_for_name(self.protocol_name, provider_type)
         )
 
     @staticmethod

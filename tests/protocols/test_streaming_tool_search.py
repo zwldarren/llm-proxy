@@ -83,7 +83,7 @@ class TestToolSearchCallStreaming:
             assert item["call_id"] == "call_ts_1"
             assert item["status"] == "in_progress"
             assert item["execution"] == "client"
-            assert item["name"] == "tool_search"
+            assert "name" not in item
 
             # Verify done event
             assert done_event is not None, "Expected tool_search_call output_item.done event"
@@ -92,7 +92,7 @@ class TestToolSearchCallStreaming:
             assert item["status"] == "completed"
             assert item["execution"] == "client"
             assert item["call_id"] == "call_ts_1"
-            assert item["name"] == "tool_search"
+            assert "name" not in item
         finally:
             clear_format_context()
 

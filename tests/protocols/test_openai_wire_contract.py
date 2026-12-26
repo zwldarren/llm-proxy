@@ -75,7 +75,9 @@ def _chat_response() -> dict[str, Any]:
 
 
 def _chat_stream() -> list[dict[str, Any]]:
-    transformer = OpenAIStreamingTransformer(model=MODEL, request_id="chatcmpl-contract")
+    transformer = OpenAIStreamingTransformer(
+        model=MODEL, request_id="chatcmpl-contract", include_usage=True
+    )
     # Upstream chunks as a provider (or this proxy's own chunk converter) emits
     # them: the transformer is a fidelity-first passthrough and takes the
     # envelope (``id``/``object``/``created``/``model``) from the chunk, so a

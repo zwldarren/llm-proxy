@@ -9,9 +9,14 @@ runtime and cache the choice per (base_url, model), defaulting to
 ``reasoning_content`` until a response teaches the model (ADR-0013).
 """
 
+import logging
+import re
+from collections.abc import Mapping
 from typing import Any
 
 from llm_proxy.models.types import ThinkingConfig
+
+logger = logging.getLogger(__name__)
 
 #: Keys inside ``thinking`` dicts that map onto named ``ThinkingConfig`` fields;
 #: remaining non-None keys (e.g. GLM's ``clear_thinking``) ride ``extra``.
@@ -275,16 +280,68 @@ def convert_to_anthropic(config: ThinkingConfig | None) -> dict[str, Any] | None
         thinking_dict: dict[str, Any] = {"type": config.type}
         if config.budget_tokens is not None:
             thinking_dict["budget_tokens"] = config.budget_tokens
-        if config.display is not None:
-            thinking_dict["display"] = config.display
+        display = _anthropic_display(config.display)
+        if display is not None:
+            thinking_dict["display"] = display
         if config.extra:
             thinking_dict.update(config.extra)
         result["thinking"] = thinking_dict
 
     if config.effort is not None:
-        result["output_config"] = {"effort": config.effort.lower()}
+        effort = _anthropic_effort(config.effort)
+        if effort is not None:
+            result["output_config"] = {"effort": effort}
 
     return result or None
+
+
+#: Anthropic ``thinking.display`` values (``summarized`` is the default).
+_ANTHROPIC_DISPLAY_VALUES: frozendict[str, str] = frozendict(
+    {
+        "summarized": "summarized",
+        "omitted": "omitted",
+        "none": "omitted",
+        "off": "omitted",
+        "hidden": "omitted",
+    }
+)
+
+#: Standard Anthropic ``output_config.effort`` tiers.
+_ANTHROPIC_EFFORT_VALUES: frozenset[str] = frozenset({"low", "medium", "high", "xhigh", "max"})
+
+
+_ANTHROPIC_DISPLAY_ALIASES: frozendict[str, str] = frozendict(
+    {
+        "detailed": "summarized",
+        "concise": "summarized",
+    }
+)
+
+
+def _anthropic_display(display: str | None) -> str | None:
+    """Map a source-protocol display value onto Anthropic's enum."""
+    if display is None:
+        return None
+    lowered = display.lower()
+    if lowered == "auto":
+        return None
+    if lowered in _ANTHROPIC_DISPLAY_ALIASES:
+        lowered = _ANTHROPIC_DISPLAY_ALIASES[lowered]
+    mapped = _ANTHROPIC_DISPLAY_VALUES.get(lowered)
+    if mapped is None:
+        logger.warning("Dropping unsupported Anthropic display value %r", display)
+    return mapped
+
+
+def _anthropic_effort(effort: str) -> str | None:
+    """Map a cross-protocol effort onto Anthropic's standard tiers."""
+    lowered = effort.lower()
+    if lowered == "minimal":
+        return "low"
+    if lowered in _ANTHROPIC_EFFORT_VALUES:
+        return lowered
+    logger.warning("Dropping unsupported Anthropic effort value %r", effort)
+    return None
 
 
 def _include_thoughts_from_display(display: str | None) -> bool:
@@ -292,21 +349,115 @@ def _include_thoughts_from_display(display: str | None) -> bool:
     return (display or "").lower() not in _SUPPRESSED_DISPLAY_VALUES
 
 
-def convert_to_gemini(config: ThinkingConfig | None) -> dict[str, Any] | None:
+#: Valid ``ThinkingLevel`` tiers (there is no ``max`` member upstream).
+_GEMINI_THINKING_LEVELS: frozenset[str] = frozenset({"minimal", "low", "medium", "high", "xhigh"})
+
+#: Models that accept the ``minimal`` thinking level.
+_GEMINI_MINIMAL_THINKING_MODELS: tuple[str, ...] = (
+    "gemini-helium",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-nano-banana-3",
+    "gemini-nano-banana-2.1",
+    "gemini-3-flash-preview",
+    "gemini-robotics-er-2-preview",
+)
+
+_GEMINI_FAMILY_RE = re.compile(r"gemini-(\d+)(?:\.(\d+))?")
+
+
+def _gemini_version(
+    model: str | None, model_family_overrides: Mapping[str, str] | None
+) -> tuple[int, int] | None:
+    if not model:
+        return None
+    if model_family_overrides:
+        pinned = model_family_overrides.get(model)
+        if pinned is not None:
+            match = re.fullmatch(r"(\d+)(?:\.(\d+))?", str(pinned).strip())
+            if match is not None:
+                return (int(match.group(1)), int(match.group(2) or 0))
+    match = _GEMINI_FAMILY_RE.search(model.lower())
+    if match is not None:
+        return (int(match.group(1)), int(match.group(2) or 0))
+    return None
+
+
+def _is_gemini_4_or_helium(
+    model: str | None, model_family_overrides: Mapping[str, str] | None
+) -> bool:
+    version = _gemini_version(model, model_family_overrides)
+    if version is not None:
+        return version >= (4, 0)
+    return bool(model and "helium" in model.lower())
+
+
+def _supports_minimal_thinking_level(
+    model: str | None, model_family_overrides: Mapping[str, str] | None
+) -> bool:
+    if not model:
+        return True
+    lowered = model.lower()
+    return any(marker in lowered for marker in _GEMINI_MINIMAL_THINKING_MODELS)
+
+
+def _normalize_gemini_thinking_level(
+    level: str,
+    model: str | None,
+    model_family_overrides: Mapping[str, str] | None,
+    *,
+    uppercase: bool,
+) -> str:
+    normalized = level.strip().lower()
+    if normalized in ("max", "maximum"):
+        normalized = "xhigh" if _is_gemini_4_or_helium(model, model_family_overrides) else "high"
+    if (
+        normalized == "xhigh"
+        and model is not None
+        and not _is_gemini_4_or_helium(model, model_family_overrides)
+    ):
+        normalized = "high"
+    if normalized not in _GEMINI_THINKING_LEVELS:
+        logger.warning("Thinking level %r is not a Gemini ThinkingLevel; using HIGH", level)
+        normalized = "high"
+    if (
+        normalized == "minimal"
+        and model is not None
+        and not _supports_minimal_thinking_level(model, model_family_overrides)
+    ):
+        logger.warning("Model %r does not support thinkingLevel MINIMAL; using LOW", model)
+        normalized = "low"
+    return normalized.upper() if uppercase else normalized
+
+
+def convert_to_gemini(
+    config: ThinkingConfig | None,
+    model: str | None = None,
+    model_family_overrides: Mapping[str, str] | None = None,
+) -> dict[str, Any] | None:
     """Convert ``ThinkingConfig`` to Gemini 3+ ``thinkingConfig``.
 
-    Effort levels pass through verbatim in uppercase; bare
-    ``enabled``/``adaptive`` omits ``thinkingLevel`` so the model's default applies.
+    Effort levels pass through verbatim in uppercase when valid for the target
+    model; bare ``enabled``/``adaptive`` omits ``thinkingLevel`` so the model's
+    default applies.
     """
     if config is None:
         return None
 
     if config.type == "disabled" or (config.effort or "").lower() == "none":
-        return {"thinkingConfig": {"thinkingLevel": "MINIMAL"}}
+        level = (
+            "MINIMAL"
+            if model is None or _supports_minimal_thinking_level(model, model_family_overrides)
+            else "LOW"
+        )
+        return {"thinkingConfig": {"thinkingLevel": level}}
 
     level: str | None = None
     if config.effort is not None and config.effort.strip():
-        level = config.effort.strip().upper()
+        level = _normalize_gemini_thinking_level(
+            config.effort, model, model_family_overrides, uppercase=True
+        )
     elif config.budget_tokens is not None:
         if config.budget_tokens < 8000:
             level = "LOW"
@@ -325,7 +476,11 @@ def convert_to_gemini(config: ThinkingConfig | None) -> dict[str, Any] | None:
     return {"thinkingConfig": thinking_cfg}
 
 
-def convert_to_gemini_interactions(config: ThinkingConfig | None) -> dict[str, Any] | None:
+def convert_to_gemini_interactions(
+    config: ThinkingConfig | None,
+    model: str | None = None,
+    model_family_overrides: Mapping[str, str] | None = None,
+) -> dict[str, Any] | None:
     """Convert ``ThinkingConfig`` to Gemini Interactions ``generation_config``.
 
     ``thinking_level`` mirrors effort or budget in lowercase, ``thinking_summaries``
@@ -335,11 +490,18 @@ def convert_to_gemini_interactions(config: ThinkingConfig | None) -> dict[str, A
         return None
 
     if config.type == "disabled" or (config.effort or "").lower() == "none":
-        return {"thinking_level": "minimal"}
+        level = (
+            "minimal"
+            if model is None or _supports_minimal_thinking_level(model, model_family_overrides)
+            else "low"
+        )
+        return {"thinking_level": level}
 
     level: str | None = None
     if config.effort is not None and config.effort.strip():
-        level = config.effort.strip().lower()
+        level = _normalize_gemini_thinking_level(
+            config.effort, model, model_family_overrides, uppercase=False
+        )
     elif config.budget_tokens is not None:
         if config.budget_tokens < 8000:
             level = "low"
@@ -361,12 +523,23 @@ def convert_to_gemini_interactions(config: ThinkingConfig | None) -> dict[str, A
     return result or None
 
 
-def convert_to_gemini_legacy(config: ThinkingConfig | None) -> dict[str, Any] | None:
+def convert_to_gemini_legacy(
+    config: ThinkingConfig | None,
+    model: str | None = None,
+    model_family_overrides: Mapping[str, str] | None = None,
+) -> dict[str, Any] | None:
     """Convert ``ThinkingConfig`` to Gemini 2.5 ``thinkingBudget``."""
     if config is None:
         return None
 
     if config.type == "disabled" or (config.effort or "").lower() == "none":
+        # 2.5 Pro rejects thinkingBudget=0; 128 is its minimum budget.
+        if model is not None and "2.5-pro" in model.lower():
+            logger.warning(
+                "Model %r does not support disabling thinking; using the minimum budget 128",
+                model,
+            )
+            return {"thinkingConfig": {"thinkingBudget": 128}}
         return {"thinkingConfig": {"thinkingBudget": 0}}
 
     if config.budget_tokens is not None:

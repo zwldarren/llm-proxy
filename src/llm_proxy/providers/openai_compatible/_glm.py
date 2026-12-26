@@ -11,13 +11,129 @@ Claude Code setup uses ``ANTHROPIC_AUTH_TOKEN`` (Bearer). Sending both everywher
 harmless, so ``_build_headers`` adds ``x-api-key`` alongside the default Bearer header.
 """
 
+import re
 from typing import Any
 
+from llm_proxy.core.exceptions import ValidationError
+from llm_proxy.core.thinking import resolve_thinking
 from llm_proxy.models import InternalRequest
 from llm_proxy.models.tools.core import declares_web_search_tool
 from llm_proxy.models.tools.openai_builtin import web_search_options_requested
 from llm_proxy.providers.openai_compatible._native import NativePassthroughChatBase
 from llm_proxy.serialization.context import BuildContext
+
+_GLM_FORCED_THINKING_RE = re.compile(r"glm-5\.[34](?:$|[-.])")
+_GLM_VERSION_RE = re.compile(r"glm-(\d+)(?:\.(\d+))?")
+_FORCED_EFFORT_VALUES = frozenset({"max", "high", "low"})
+
+
+def _glm_model_name(body: dict[str, Any], request: InternalRequest) -> str:
+    return str(body.get("model") or request.model or "").lower().rsplit("/", 1)[-1]
+
+
+def _is_forced_thinking(model: str) -> bool:
+    return _GLM_FORCED_THINKING_RE.prefixmatch(model) is not None
+
+
+def _supports_reasoning_effort(model: str) -> bool:
+    match = _GLM_VERSION_RE.prefixmatch(model)
+    if match is None:
+        return False
+    major = int(match.group(1))
+    minor = int(match.group(2) or 0)
+    return major > 5 or (major == 5 and minor >= 2)
+
+
+def _is_disabled(body: dict[str, Any], config: Any, effort: Any) -> bool:
+    if config is not None and (
+        config.type == "disabled" or (config.effort or "").lower() == "none"
+    ):
+        return True
+    if isinstance(effort, str) and effort.lower() == "none":
+        return True
+    thinking = body.get("thinking")
+    return isinstance(thinking, dict) and str(thinking.get("type")) == "disabled"
+
+
+def _normalize_glm_thinking(body: dict[str, Any], request: InternalRequest) -> dict[str, Any]:
+    model = _glm_model_name(body, request)
+    config = resolve_thinking(request)
+    effort = body.get("reasoning_effort")
+    disabled = _is_disabled(body, config, effort)
+
+    if _is_forced_thinking(model):
+        if disabled:
+            raise ValidationError(
+                message=(
+                    f"GLM model '{model}' has thinking mode forced on and cannot be "
+                    "disabled; remove the disabled thinking/reasoning_effort setting."
+                ),
+                status_code=400,
+            )
+        if effort is not None and str(effort).lower() not in _FORCED_EFFORT_VALUES:
+            raise ValidationError(
+                message=(
+                    f"GLM model '{model}' only accepts reasoning_effort 'max', 'high', "
+                    f"or 'low' (got {effort!r})."
+                ),
+                status_code=400,
+            )
+        return body
+
+    extra = dict(config.extra) if config is not None and config.extra else {}
+    raw_thinking = body.get("thinking")
+    existing: dict[str, Any] = raw_thinking if isinstance(raw_thinking, dict) else {}
+    if disabled:
+        body.pop("reasoning_effort", None)
+        body["thinking"] = {
+            **existing,
+            **extra,
+            "type": "disabled",
+        }
+        return body
+
+    if effort is not None and not _supports_reasoning_effort(model):
+        body.pop("reasoning_effort", None)
+        body["thinking"] = {
+            **existing,
+            **extra,
+            "type": existing.get("type") or "enabled",
+        }
+    return body
+
+
+def _validate_glm_native_body(body: dict[str, Any]) -> dict[str, Any]:
+    """Apply the forced-thinking validation to native passthrough bodies."""
+    model = str(body.get("model") or "").lower().rsplit("/", 1)[-1]
+    if not _is_forced_thinking(model):
+        return body
+    thinking = body.get("thinking")
+    if isinstance(thinking, dict) and str(thinking.get("type")) == "disabled":
+        raise ValidationError(
+            message=(
+                f"GLM model '{model}' has thinking mode forced on and cannot be "
+                "disabled; remove the disabled thinking setting."
+            ),
+            status_code=400,
+        )
+    effort = body.get("reasoning_effort")
+    if effort is None:
+        reasoning = body.get("reasoning")
+        if isinstance(reasoning, dict):
+            effort = reasoning.get("effort")
+    if effort is None:
+        output_config = body.get("output_config")
+        if isinstance(output_config, dict):
+            effort = output_config.get("effort")
+    if effort is not None and str(effort).lower() not in _FORCED_EFFORT_VALUES:
+        raise ValidationError(
+            message=(
+                f"GLM model '{model}' only accepts reasoning_effort 'max', 'high', "
+                f"or 'low' (got {effort!r})."
+            ),
+            status_code=400,
+        )
+    return body
 
 
 def _web_search_to_annotations(items: list[Any]) -> list[dict[str, Any]]:
@@ -36,6 +152,14 @@ def _web_search_to_annotations(items: list[Any]) -> list[dict[str, Any]]:
 
 class GLMBase(NativePassthroughChatBase):
     """GLM platform base: shared header quirk; concrete adapters add URLs."""
+
+    def _build_request_body(self, request: InternalRequest) -> dict[str, Any]:
+        body = super()._build_request_body(request)
+        return _normalize_glm_thinking(body, request)
+
+    def native_body_hook(self, body: dict[str, Any]) -> dict[str, Any]:
+        body = super().native_body_hook(body)
+        return _validate_glm_native_body(body)
 
     def _build_chat_context(self, request: InternalRequest) -> BuildContext:
         ctx = super()._build_chat_context(request)

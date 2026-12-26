@@ -58,8 +58,9 @@ included only when `previous_response_id` is set and resolves in the store.
 }
 ```
 
-When a native Responses upstream handles the request, the upstream's own compaction
-body is returned verbatim instead.
+Only a native Responses upstream performs compaction; its own compaction body is
+returned verbatim. Providers without native Responses compaction return 400
+`compaction_not_supported` instead of faking a local pack.
 
 ## Request parameters
 
@@ -68,26 +69,26 @@ body is returned verbatim instead.
 | `model` | Required; model ID |
 | `input` | Required; text or item list to compact |
 | `previous_response_id` | Optional; includes the stored response's `input` + `output` in the pack |
-| `instructions`, `tools`, `parallel_tool_calls`, `reasoning`, `service_tier`, `text`, `prompt_cache_key`, `prompt_cache_options`, `prompt_cache_retention` | Accepted for Codex client compatibility; ignored when compaction runs locally |
+| `instructions`, `tools`, `parallel_tool_calls`, `reasoning`, `service_tier`, `text`, `prompt_cache_key`, `prompt_cache_options`, `prompt_cache_retention` | Accepted for Codex client compatibility; ignored by the endpoint |
 
 Errors:
 
+- 400 `compaction_not_supported`: the selected provider has no native Responses
+  compaction endpoint.
 - 400 `previous_response_not_found`: `previous_response_id` is set but not in
   the store.
 - 503 `redis_not_available`: `previous_response_id` is used without Redis.
 
 ## How it works
 
-- When a native Responses upstream is available and the referenced response is **not**
-  in the local store, the body is forwarded to the upstream's compaction.
-- Otherwise the proxy packs the stored turns (when `previous_response_id` resolves)
-  plus the new `input` into a `compaction` item locally
-  (`encrypted_content: "llm-proxy-compaction:v1:…"`), which rehydrates when
-  sent back as input.
+- The body is forwarded to a native Responses upstream's compaction endpoint; the
+  upstream's compaction body is returned verbatim.
+- Providers without native Responses compaction return 400
+  `compaction_not_supported`. The proxy does not fabricate a local packing blob.
 - Foreign (e.g. Codex) compaction blobs stay opaque: they pass through unmodified.
 
 Send the returned compaction item back as part of the next [Create response](create-response.md)
-call's `input` to continue the conversation with a smaller footprint.
+call's `input` to continue the conversation.
 
 ## Related
 

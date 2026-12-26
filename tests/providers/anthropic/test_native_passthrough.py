@@ -217,7 +217,12 @@ class TestStreamBodyPassthrough:
         raw = _raw(messages=messages)
         req = _request(raw)
         body = adapter._stream_body(req)
-        assert body["messages"] == [{"role": "user", "content": [{"type": "text", "text": "run"}]}]
+        # The unanswerable tool_use is stripped but the assistant's ordinary
+        # text survives.
+        assert body["messages"] == [
+            {"role": "user", "content": [{"type": "text", "text": "run"}]},
+            {"role": "assistant", "content": [{"type": "text", "text": "running"}]},
+        ]
         # The raw stash is untouched by the repair.
         assert len(raw["messages"]) == 2
 

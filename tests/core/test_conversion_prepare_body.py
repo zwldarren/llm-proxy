@@ -124,7 +124,47 @@ def test_prepare_native_body_hook_repairs_dangling_tool_use():
     ]
     raw = {"model": "client-alias", "messages": messages}
     body = prepare_native_body(adapter, _request(raw, "anthropic"))
-    # Dangling tool_use turn dropped (Anthropic would 400).
-    assert body["messages"] == [{"role": "user", "content": [{"type": "text", "text": "run"}]}]
+    # The dangling tool_use is stripped (Anthropic would 400) while the
+    # assistant's ordinary text is preserved.
+    assert body["messages"] == [
+        {"role": "user", "content": [{"type": "text", "text": "run"}]},
+        {"role": "assistant", "content": [{"type": "text", "text": "running"}]},
+    ]
     # The raw stash keeps the original two messages.
     assert len(raw["messages"]) == 2
+
+
+def test_inject_model_into_message_start_without_trailing_newline():
+    import orjson
+
+    from llm_proxy.core.conversion import NativePassthroughHandler
+
+    frame = (
+        'event: message_start\ndata: {"type":"message_start",'
+        '"message":{"id":"m1","model":"internal-claude"}}'
+    )
+    rewritten = NativePassthroughHandler.inject_model_into_anthropic_message_start(
+        frame, "alias-claude"
+    )
+    data = next(line[6:] for line in rewritten.splitlines() if line.startswith("data: "))
+    parsed = orjson.loads(data)
+    assert parsed["message"]["model"] == "alias-claude"
+
+
+def test_inject_model_rewrites_only_message_start_in_multi_event_frame():
+    import orjson
+
+    from llm_proxy.core.conversion import NativePassthroughHandler
+
+    frame = (
+        'event: message_start\ndata: {"type":"message_start",'
+        '"message":{"id":"m1","model":"internal"}}\n\n'
+        'event: content_block_delta\ndata: {"type":"content_block_delta",'
+        '"delta":{"text":"model internal"}}\n\n'
+    )
+    rewritten = NativePassthroughHandler.inject_model_into_anthropic_message_start(frame, "alias")
+    blocks = [b for b in rewritten.split("\n\n") if b]
+    first = orjson.loads(blocks[0].splitlines()[1][6:])
+    second = orjson.loads(blocks[1].splitlines()[1][6:])
+    assert first["message"]["model"] == "alias"
+    assert second["delta"]["text"] == "model internal"

@@ -126,7 +126,12 @@ class TestStreamingErrorFailedEvent:
         assert events[1][0] == "response.failed"
         data = events[1][1]
         assert data["response"]["status"] == "failed"
-        assert data["response"]["error"] == {"code": "server_error", "message": "boom"}
+        assert data["response"]["error"] == {
+            "type": "server_error",
+            "code": "server_error",
+            "message": "boom",
+            "param": None,
+        }
         assert "error" not in data  # not a top-level sibling
 
     def test_transformer_error_frames_emit_failed_event(self):
@@ -253,8 +258,8 @@ class TestPhaseRoundTrip:
         assert assistant[0].text_content == "step one"
         assert assistant[1].text_content == "step two"
 
-    def test_same_phase_assistant_items_merge(self):
-        """Consecutive items with the same phase still merge into one message."""
+    def test_same_phase_assistant_items_keep_boundaries(self):
+        """Consecutive assistant message items stay distinct with their phase."""
         serializer = OpenResponsesProtocolSerializer()
         req = serializer.parse_request(
             {
@@ -276,9 +281,9 @@ class TestPhaseRoundTrip:
             }
         )
         assistant = [m for m in req.conversation.messages if m.role == "assistant"]
-        assert len(assistant) == 1
-        assert assistant[0].phase == "final_answer"
-        assert assistant[0].text_content == "onetwo"
+        assert len(assistant) == 2
+        assert [m.phase for m in assistant] == ["final_answer", "final_answer"]
+        assert [m.text_content for m in assistant] == ["one", "two"]
 
     def test_phase_forwarded_to_openai_responses(self):
         from llm_proxy.models import ConversationContext, InternalRequest, Message, TextBlock
@@ -822,9 +827,10 @@ class TestConversationToInputItems:
         # System items serialize first (their natural position).
         assert items[0]["content"] == "Be terse."
 
-        # And the items re-parse into the same shape.
+        # And the items re-parse into the same ordered shape.
         reparsed = serializer.parse_request({"model": "gpt-5.2", "input": items})
-        assert reparsed.conversation.system_messages[0].text_content == "Be terse."
+        system_messages = [m for m in reparsed.conversation.messages if m.role == "system"]
+        assert system_messages[0].text_content == "Be terse."
 
     def test_exclude_system_text_skips_instructions_echo(self):
         """The instructions-derived system message is not duplicated into input.
@@ -1585,7 +1591,7 @@ class TestPrefixStability:
     item rather than a top-level field.
     """
 
-    def _rebuilt_body(self) -> dict:
+    def _rebuilt_body(self, live_instructions: str | None = None) -> dict:
         from llm_proxy.protocols.openresponses.replay import replay_stored_response
         from llm_proxy.serialization.context import BuildContext
         from llm_proxy.serialization.openai.serializer import OpenAIResponsesProviderSerializer
@@ -1616,12 +1622,13 @@ class TestPrefixStability:
                 },
             ],
         }
-        internal = OpenResponsesProtocolSerializer().parse_request(
-            {
-                "model": "gpt-6.2-astra",
-                "input": [{"type": "function_call_output", "call_id": "call_1", "output": "42"}],
-            }
-        )
+        raw_request = {
+            "model": "gpt-6.2-astra",
+            "input": [{"type": "function_call_output", "call_id": "call_1", "output": "42"}],
+        }
+        if live_instructions is not None:
+            raw_request["instructions"] = live_instructions
+        internal = OpenResponsesProtocolSerializer().parse_request(raw_request)
         # The previous turn is prepended in front of the live one, exactly as
         # PreviousResponseResolutionStage does it.
         replay_stored_response(stored, internal.conversation, None, None)
@@ -1633,10 +1640,17 @@ class TestPrefixStability:
         )
         return OpenAIResponsesProviderSerializer().build_provider_request(internal, context)
 
-    def test_instructions_travel_inside_input(self):
-        body = self._rebuilt_body()
+    def test_live_instructions_travel_inside_input(self):
+        body = self._rebuilt_body(live_instructions="You are terse.")
         assert "instructions" not in body
         assert body["input"][0]["content"] == "You are terse."
+
+    def test_previous_instructions_are_not_inherited(self):
+        body = self._rebuilt_body()
+        assert "instructions" not in body
+        assert not any(
+            item.get("role") == "system" for item in body["input"] if item["type"] == "message"
+        )
 
     def test_prior_turn_is_an_unchanged_prefix(self):
         items = self._rebuilt_body()["input"]
@@ -1645,7 +1659,6 @@ class TestPrefixStability:
             for item in items
         ]
         assert shape == [
-            "message:system",  # instructions, first item
             "message:user",  # prior input, verbatim
             "reasoning",  # prior turn's reasoning stays in place
             "function_call",
@@ -2070,7 +2083,12 @@ class TestCrossProtocolAndProviderCompatibility:
             }
         )
         gem_auto = GeminiProviderSerializer().build_provider_request(req_auto, ctx)
-        assert gem_auto["toolConfig"] == {"functionCallingConfig": {"mode": "AUTO"}}
+        assert gem_auto["toolConfig"] == {
+            "functionCallingConfig": {
+                "mode": "VALIDATED",
+                "allowedFunctionNames": ["f", "g"],
+            }
+        }
 
     @pytest.mark.asyncio
     async def test_web_search_stage_rewrites_hosted_web_search_tool_choice_and_relaxes_continuation(

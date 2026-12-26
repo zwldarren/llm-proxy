@@ -25,7 +25,7 @@ TYPESAFE_ASSET_FORMATS: frozenset[str] = frozenset({"png", "jpg", "jpeg"})
 #: the union (Ollama allows 26 score levels where TypeSafe and OpenRouter stop at 10)
 #: because the schema runs before provider selection.
 _MAX_CHOICE_OPTIONS = 255
-_MIN_SCORE_LEVELS = 2
+_MIN_SCORE_LEVELS = 1
 _MAX_SCORE_LEVELS = 26
 
 
@@ -39,8 +39,8 @@ class SystemOneQuestionSchema(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    type: Literal["noul", "choice", "score", "box"]
-    instructions: Instructions
+    type: Literal["noul", "choice", "score", "box", "multi_choice"]
+    instructions: Instructions | None = None
     criteria: dict[str, Any] | list[Any] | None = None
 
     @model_validator(mode="after")
@@ -50,19 +50,19 @@ class SystemOneQuestionSchema(BaseModel):
         if self.type == "noul" and self.criteria is not None:
             if not isinstance(self.criteria, dict):
                 raise ValueError("noul criteria must be an object with 'true'/'false' descriptions")
-            # TypeSafe accepts either rubric key alone while OpenRouter insists on
-            # both; the schema runs before provider selection, so it checks only
-            # the shape it can check without picking a provider.
-            for key in ("true", "false"):
-                if key in self.criteria and self.criteria[key] is None:
-                    raise ValueError(f"noul criteria '{key}' must not be null")
-        elif self.type == "choice":
+            # Either rubric key alone is legal, and a null description is legal on
+            # TypeSafe; provider-specific requirements are enforced upstream.
+        elif self.type in ("choice", "multi_choice"):
             if not isinstance(self.criteria, dict):
                 raise ValueError(
                     "choice requires criteria as a map of option to rubric description"
                 )
+            if not self.criteria:
+                raise ValueError(f"{self.type} requires a non-empty criteria map")
             if len(self.criteria) > _MAX_CHOICE_OPTIONS:
-                raise ValueError(f"choice criteria supports at most {_MAX_CHOICE_OPTIONS} options")
+                raise ValueError(
+                    f"{self.type} criteria supports at most {_MAX_CHOICE_OPTIONS} options"
+                )
         elif self.type == "score":
             if not isinstance(self.criteria, list):
                 raise ValueError("score requires criteria as an ordered array of levels")

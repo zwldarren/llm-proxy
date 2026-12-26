@@ -11,11 +11,8 @@ from llm_proxy.core.request_type import RequestType
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.providers.nanogpt.pricing import extract_nanogpt_pricing
 from llm_proxy.providers.openai_compatible._native import NativePassthroughChatBase
-from llm_proxy.serialization.providers import get_provider_serializer
 
 logger = get_logger(__name__)
-
-_serializer = get_provider_serializer("nanogpt")
 
 
 @register_adapter("nanogpt")
@@ -27,7 +24,7 @@ class NanoGPTAdapter(NativePassthroughChatBase):
     DISPLAY_NAME_ZH = "NanoGPT"
     LOBE_ICON_ID = None
 
-    DEFAULT_BASE_URL = "https://nano-gpt.com/api/v1"
+    DEFAULT_BASE_URL = "https://api.nano-gpt.com/api/v1"
     native_protocols = frozenset({"openresponses"})
     # Multi-provider router: client fingerprint headers describe the client's
     # original target, not the routed upstream.
@@ -42,6 +39,31 @@ class NanoGPTAdapter(NativePassthroughChatBase):
     EXEMPT_EXTRA_KEYS = {
         RequestType.CHAT: frozenset({"include_reasoning"}),
     }
+
+    def _post_process_chat_response(self, response: dict[str, Any], result: Any) -> Any:
+        result = super()._post_process_chat_response(response, result)
+        pricing = extract_nanogpt_pricing(response)
+        if not pricing:
+            return result
+        usage = getattr(result, "usage", None)
+        if usage is not None:
+            if "input_tokens" in pricing:
+                usage.input_tokens = pricing["input_tokens"]
+            if "output_tokens" in pricing:
+                usage.output_tokens = pricing["output_tokens"]
+            usage.total_tokens = usage.input_tokens + usage.output_tokens
+        for key, value in pricing.items():
+            if key in ("input_tokens", "output_tokens"):
+                continue
+            result.provider_info[key] = value
+        return result
+
+    async def _native_completion(self, request: Any) -> Any:
+        result = await super()._native_completion(request)
+        body = result.provider_info.get("_raw_response_body")
+        if isinstance(body, dict):
+            result = self._post_process_chat_response(body, result)
+        return result
 
     def _stream_transform_chunk(
         self, chunk: dict[str, Any], context: dict[str, Any]

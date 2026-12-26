@@ -99,28 +99,33 @@ class TestOpenAINamespaceFlattening:
         result = format_conversation(conv, ctx)
         assert result[0]["tool_calls"][0]["function"]["name"] == "functions__exec"
 
-    def test_responses_target_keeps_original(self):
-        """Native Responses upstreams receive un-flattened tool definitions."""
+    def test_responses_target_flattens_to_match_definitions(self):
+        """Flattened namespace tool definitions and history calls use the same map."""
         conv = _assistant_with_calls(ToolUseBlock(id="call_1", name="exec", input={"a": 1}))
         ctx = BuildContext(namespace_map=_NAMESPACE_MAP, target_endpoint="responses")
         result = format_conversation(conv, ctx)
-        assert result[0]["tool_calls"][0]["function"]["name"] == "exec"
+        assert result[0]["tool_calls"][0]["function"]["name"] == "functions__exec"
 
     def test_custom_tool_chat_target_flattens(self):
         conv = _assistant_with_calls(CustomToolUseBlock(id="call_1", name="exec", input="ls"))
-        ctx = BuildContext(namespace_map=_NAMESPACE_MAP, target_endpoint="chat_completions")
+        ctx = BuildContext(
+            namespace_map=_NAMESPACE_MAP,
+            target_endpoint="chat_completions",
+            provider_name="openai-compatible",
+            base_url="https://example.com/v1",
+        )
         result = format_conversation(conv, ctx)
         tc = result[0]["tool_calls"][0]
         assert tc["type"] == "function"
         assert tc["function"]["name"] == "functions__exec"
 
-    def test_custom_tool_responses_target_keeps_original(self):
+    def test_custom_tool_responses_target_flattens(self):
         conv = _assistant_with_calls(CustomToolUseBlock(id="call_1", name="exec", input="ls"))
         ctx = BuildContext(namespace_map=_NAMESPACE_MAP, target_endpoint="responses")
         result = format_conversation(conv, ctx)
         tc = result[0]["tool_calls"][0]
         assert tc["type"] == "custom"
-        assert tc["custom"]["name"] == "exec"
+        assert tc["custom"]["name"] == "functions__exec"
 
 
 class TestNamespaceMapPropagation:

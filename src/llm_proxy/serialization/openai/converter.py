@@ -6,6 +6,7 @@ the provider serializer and the chat-completions request builder.
 
 from dataclasses import dataclass
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 from llm_proxy.core.utils import as_http_url, image_media_type_from_name, normalize_media_type
 from llm_proxy.models import (
@@ -64,6 +65,9 @@ from llm_proxy.serialization.responses_parts import audio_input_part, video_refe
 from llm_proxy.serialization.responses_toolkit.namespace import (
     flatten_history_tool_name,
 )
+from llm_proxy.serialization.tool_arguments import (
+    tool_arguments_json,
+)
 
 logger = get_logger(__name__)
 
@@ -87,21 +91,59 @@ _DEGRADABLE_TOOL_RESULT_BLOCKS = (
 )
 
 
-def _effective_role_for_provider(role: str, context: BuildContext | None = None) -> str:
-    """Role to send upstream, degrading ``developer`` to ``system`` on chat targets.
+def _host_of(base_url: str | None) -> str:
+    if not base_url:
+        return ""
+    try:
+        return (urlparse(base_url).hostname or "").lower()
+    except ValueError:
+        return ""
 
-    OpenAI's own Chat Completions endpoint accepts ``developer``, but many other
-    OpenAI-compatible providers reject it, so the decision keys on the target
-    endpoint, not the provider display name. A request retried after an upstream
-    rejected ``system`` overrides that degradation and sends ``developer``.
-    """
+
+def _supports_developer_role(context: BuildContext | None) -> bool:
+    """Whether the Chat target is known to accept the ``developer`` role."""
+    if context is None:
+        return True
+    if context.target_endpoint != "chat_completions":
+        return True
+    provider_type = context.provider_type or context.provider_name
+    if provider_type == "openai":
+        return True
+    return provider_type == "openai-compatible" and _host_of(context.base_url) == "api.openai.com"
+
+
+def _supports_native_custom_tools(context: BuildContext | None) -> bool:
+    """Whether the Chat target carries native ``custom`` tool definitions/calls."""
+    if context is None:
+        return False
+    if context.target_endpoint == "responses":
+        return True
+    provider_type = context.provider_type or context.provider_name
+    if provider_type == "openai":
+        return True
+    return provider_type == "openai-compatible" and _host_of(context.base_url) == "api.openai.com"
+
+
+def _supports_prompt_cache_breakpoint(context: BuildContext | None) -> bool:
+    if context is None:
+        return True
+    if context.target_endpoint == "responses":
+        return True
+    provider_type = context.provider_type or context.provider_name
+    if provider_type == "openai":
+        return True
+    return provider_type == "openai-compatible" and _host_of(context.base_url) == "api.openai.com"
+
+
+def _effective_role_for_provider(role: str, context: BuildContext | None = None) -> str:
+    """Role to send upstream, degrading ``developer`` only where unsupported."""
     if context is not None and context.role_override and role in ("system", "developer"):
         return context.role_override
     if role != "developer":
         return role
-    if context is None:
+    if _supports_developer_role(context):
         return "developer"
-    return "system" if context.target_endpoint == "chat_completions" else "developer"
+    return "system"
 
 
 def _file_block_data_uri(block: FileBlock) -> str | None:
@@ -307,7 +349,9 @@ def _is_empty_assistant_message(message: dict[str, Any]) -> bool:
     """
     if message.get("role") != "assistant":
         return False
-    if message.get("content") or message.get("tool_calls"):
+    if any(
+        message.get(key) for key in ("content", "tool_calls", "function_call", "refusal", "audio")
+    ):
         return False
     if message.get("reasoning_details"):
         # Details-only turn: OpenRouter returns encrypted/summary reasoning with
@@ -325,17 +369,53 @@ def _message_to_openai(
 ) -> dict[str, Any] | list[dict[str, Any]]:
     """Convert one Message, splitting tool results into separate tool messages."""
     if msg.role == "tool":
+        legacy_function = any(
+            isinstance(block, ToolResultBlock) and block.extra.get("legacy_function")
+            for block in msg.content
+        )
+        if legacy_function and (context is None or context.target_endpoint == "chat_completions"):
+            block = next(
+                b
+                for b in msg.content
+                if isinstance(b, ToolResultBlock) and b.extra.get("legacy_function")
+            )
+            return {
+                "role": "function",
+                "name": block.name or msg.name or "",
+                "content": _tool_result_content_to_output_text(block.content),
+            }
         return _tool_message_to_openai(msg)
     if msg.role == "developer":
-        return {
+        result = {
             "role": _effective_role_for_provider(msg.role, context),
             "content": content_to_openai_parts(msg.content, context),
         }
+        if msg.name is not None:
+            result["name"] = msg.name
+        return result
     if msg.role == "user":
         return _user_message_to_openai(msg, context)
     if msg.role == "assistant":
         return _assistant_message_to_openai(msg, context)
     if msg.role == "system":
+        if context is not None and context.role_override in ("system", "developer"):
+            result = {
+                "role": context.role_override,
+                "content": content_to_openai_parts(msg.content, context),
+            }
+            if msg.name is not None:
+                result["name"] = msg.name
+            return result
+        if context is not None and context.target_endpoint == "responses":
+            result = {"role": "system", "content": content_to_openai_parts(msg.content, context)}
+            if msg.name is not None:
+                result["name"] = msg.name
+            return result
+        if _supports_developer_role(context):
+            result = {"role": "system", "content": content_to_openai_parts(msg.content, context)}
+            if msg.name is not None:
+                result["name"] = msg.name
+            return result
         # Mid-conversation system messages (Anthropic mid_conv_system) are not
         # supported by most OpenAI-format providers: degrade to a user message
         # wrapped in XML tags to preserve semantic intent.
@@ -357,6 +437,8 @@ def _tool_message_to_openai(msg: Message) -> dict[str, Any]:
     for block in msg.content:
         if isinstance(block, ToolResultBlock):
             content_text = _tool_result_content_to_output_text(block.content)
+            if block.is_error:
+                content_text = f"Error: {content_text}"
             tool_call_id = block.tool_use_id
             break
         if isinstance(block, ToolUseBlock):
@@ -420,16 +502,18 @@ def _user_message_to_openai(
 
     result_messages: list[dict[str, Any]] = []
 
+    # Tool results must immediately follow the assistant's tool_calls; a user
+    # turn inserted before them makes Chat Completions reject the request.
+    for tr in tool_results:
+        tool_msg = _tool_result_to_openai_tool_message(tr, msg.name)
+        result_messages.append(tool_msg)
+
     if other_blocks:
         user_content = content_to_openai_parts(other_blocks, context)
         user_msg: dict[str, Any] = {"role": "user", "content": user_content}
         if msg.name is not None:
             user_msg["name"] = msg.name
         result_messages.append(user_msg)
-
-    for tr in tool_results:
-        tool_msg = _tool_result_to_openai_tool_message(tr, msg.name)
-        result_messages.append(tool_msg)
 
     return result_messages
 
@@ -458,6 +542,15 @@ def _tool_result_to_openai_tool_message(block: Any, name: str | None = None) -> 
     return tool_msg
 
 
+def _supports_mistral_prefix(context: BuildContext | None) -> bool:
+    if context is None:
+        return True
+    return (
+        context.target_endpoint == "chat_completions"
+        and _context_provider_type(context) == "mistral"
+    )
+
+
 def _assistant_message_to_openai(
     msg: Message, context: BuildContext | None = None
 ) -> dict[str, Any] | list[dict[str, Any]]:
@@ -470,6 +563,7 @@ def _assistant_message_to_openai(
     reasoning_details: list[dict[str, Any]] = []
     content_parts: list[dict[str, Any]] = []
     tool_calls: list[dict[str, Any]] = []
+    message: dict[str, Any] = {"role": msg.role}
 
     for block in msg.content:
         if isinstance(block, TextBlock):
@@ -503,8 +597,22 @@ def _assistant_message_to_openai(
             # flattened tool definitions sent upstream (models echo the history
             # name); Responses targets keep original names.
             tc_name = block.name
-            if context is not None and context.target_endpoint != "responses":
-                tc_name = flatten_history_tool_name(context.namespace_map, tc_name)
+            if context is not None and context.namespace_map:
+                tc_name = flatten_history_tool_name(
+                    context.namespace_map,
+                    tc_name,
+                    namespace=getattr(block, "namespace", None),
+                )
+            if (
+                isinstance(block, ToolUseBlock)
+                and block.extra.get("legacy_function_call")
+                and (context is None or context.target_endpoint == "chat_completions")
+            ):
+                message["function_call"] = {
+                    "name": block.name,
+                    "arguments": tool_arguments_json(block, canonical=False),
+                }
+                continue
             tc: dict[str, Any] = {
                 "id": block.id,
                 "type": "function",
@@ -512,35 +620,32 @@ def _assistant_message_to_openai(
                     "name": tc_name,
                     # Canonical arguments keep a re-encoded call byte-identical
                     # across turns so upstream prefix/prompt caches keep hitting.
-                    "arguments": canonical_json_string(block.input),
+                    "arguments": tool_arguments_json(block),
                 },
             }
             if isinstance(block, ToolUseBlock) and block.extra.get("thought_signature"):
                 tc["thought_signature"] = block.extra["thought_signature"]
             tool_calls.append(tc)
         elif isinstance(block, CustomToolUseBlock):
-            if context is not None and context.target_endpoint == "responses":
-                # Responses targets carry custom tool calls natively.
+            if _supports_native_custom_tools(context):
+                custom_name = flatten_history_tool_name(
+                    context.namespace_map if context else None,
+                    block.name,
+                    namespace=(block.extra or {}).get("namespace"),
+                )
                 tool_calls.append(
                     {
                         "id": block.id,
                         "type": "custom",
                         "custom": {
-                            "name": block.name,
+                            "name": custom_name,
                             "input": block.input,
                         },
                     }
                 )
             else:
-                # Chat Completions only accepts ``type: "function"`` tool calls
-                # (strict providers reject ``type: "custom"``). Re-wrap the
-                # freeform input in the ``{"content": ...}`` envelope of the
-                # custom-tool function bridge (``OpenAIToolsHandler._custom_tool_to_function``)
-                # so history matches the converted tool definitions upstream.
                 inner = block.input
                 if isinstance(inner, str):
-                    # Normalize parseable freeform input so history calls stay
-                    # byte-identical across turns (same rationale as ``arguments``).
                     inner = canonical_json_string_if_parseable(inner)
                 tool_calls.append(
                     {
@@ -554,20 +659,44 @@ def _assistant_message_to_openai(
                         },
                     }
                 )
-        elif isinstance(block, AudioBlock) and block.source.type == "base64":
-            # Assistant content carries text/refusal only; a prior audio reply is
-            # referenced by ``audio.id``, which an AudioBlock does not hold here.
-            degraded = degrade_block_to_text(block)
-            if degraded:
-                content_parts.append({"type": "text", "text": degraded})
+        elif isinstance(block, AudioBlock):
+            source = block.source
+            if (
+                source is not None
+                and source.id
+                and not source.data
+                and context is not None
+                and context.target_endpoint == "chat_completions"
+                and _supports_native_custom_tools(context)
+            ):
+                message["audio"] = {"id": source.id}
+            else:
+                degraded = degrade_block_to_text(block)
+                if degraded:
+                    content_parts.append({"type": "text", "text": degraded})
         elif isinstance(block, RefusalBlock):
-            content_parts.append({"type": "refusal", "refusal": block.refusal})
+            if context is not None and context.target_endpoint == "responses":
+                content_parts.append({"type": "refusal", "refusal": block.refusal})
+            else:
+                message["refusal"] = block.refusal
         elif isinstance(
             block,
             _TOOL_RESULT_BLOCKS,
         ):
             tool_result_blocks.append(block)
 
+    non_empty_parts = [
+        p
+        for p in content_parts
+        if p.get("type") != "text" or (isinstance(p.get("text"), str) and p["text"])
+    ]
+    has_tool_side = bool(tool_calls) or any(
+        key in message for key in ("function_call", "refusal", "audio")
+    )
+    if not non_empty_parts and has_tool_side or not content_parts and has_tool_side:
+        content_parts = []
+    else:
+        content_parts = non_empty_parts
     use_structured = tool_calls or any(p.get("type") != "text" for p in content_parts)
 
     result: dict[str, Any] = {"role": msg.role}
@@ -575,17 +704,27 @@ def _assistant_message_to_openai(
     if use_structured:
         if content_parts:
             result["content"] = content_parts
+        elif has_tool_side:
+            result["content"] = None
         if tool_calls:
             result["tool_calls"] = tool_calls
     else:
         text_content = " ".join(p.get("text", "") for p in content_parts if p.get("type") == "text")
         if text_content:
             result["content"] = text_content
+        elif has_tool_side:
+            result["content"] = None
+
+    for key in ("function_call", "refusal", "audio"):
+        if key in message:
+            result[key] = message[key]
 
     if reasoning_parts:
         result["reasoning_content"] = " ".join(reasoning_parts)
     elif tool_calls:
-        restored = _restore_reasoning_from_cache(tool_calls)
+        restored = _restore_reasoning_from_cache(
+            tool_calls, tenant=context.tenant_id if context is not None else None
+        )
         if restored:
             result["reasoning_content"] = restored
             logger.info(
@@ -602,6 +741,11 @@ def _assistant_message_to_openai(
     if msg.name is not None:
         result["name"] = msg.name
 
+    if msg.provider_extra and _supports_mistral_prefix(context):
+        prefix = msg.provider_extra.get("prefix")
+        if isinstance(prefix, bool):
+            result["prefix"] = prefix
+
     if not tool_result_blocks:
         return result
 
@@ -614,13 +758,15 @@ def _assistant_message_to_openai(
     return result_messages
 
 
-def _restore_reasoning_from_cache(tool_calls: list[dict[str, Any]]) -> str | None:
+def _restore_reasoning_from_cache(
+    tool_calls: list[dict[str, Any]], *, tenant: str | None = None
+) -> str | None:
     from llm_proxy.core.reasoning_cache import get as _cache_get
 
     for tc in tool_calls:
         cid = tc.get("id")
         if cid:
-            reasoning = _cache_get(cid)
+            reasoning = _cache_get(cid, tenant=tenant)
             if reasoning:
                 return reasoning
     return None
@@ -1243,9 +1389,9 @@ def content_to_openai_parts(
     supported_blocks = context.supported_content_blocks if context else frozenset()
     responses_target = context is not None and context.target_endpoint == "responses"
     # Explicit prompt-cache breakpoints are an OpenAI-dialect feature. Only the
-    # native OpenAI provider and Responses targets accept the content-part field;
-    # every other Chat Completions provider would reject the unknown key.
-    breakpoint_supported = responses_target or provider_name == "openai"
+    # native OpenAI provider/official host and Responses targets accept the
+    # content-part field; every other Chat Completions provider rejects it.
+    breakpoint_supported = _supports_prompt_cache_breakpoint(context)
 
     for block in content:
         if responses_target:
@@ -1309,6 +1455,6 @@ def content_to_openai_parts(
             if degraded:
                 parts.append({"type": "text", "text": degraded})
 
-    if len(parts) == 1 and parts[0].get("type") == "text":
+    if len(parts) == 1 and parts[0].get("type") == "text" and set(parts[0]) <= {"type", "text"}:
         return parts[0].get("text", "")
     return parts

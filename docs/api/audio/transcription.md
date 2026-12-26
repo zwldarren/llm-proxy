@@ -58,18 +58,23 @@ print(text.text)
 ## Request fields
 
 `file` (required), `model` (required), `language`, `prompt`,
-`response_format` (default `json`), `temperature`, `stream`, multi-value
-`timestamp_granularities[]` and `include[]`. Other form fields are forwarded.
+`response_format` (default `json`), `temperature`, `stream` (strict boolean
+`true`/`false`; other values are rejected with `400`), `chunking_strategy`,
+multi-value `timestamp_granularities[]`, `include[]`, `languages[]`, `keywords[]`,
+`known_speaker_names[]` and `known_speaker_references[]`. Other form fields stay
+subject to the provider's unknown-fields policy.
 
 ## Response formats
 
-- `json` → `{"text": …}` (default)
+- `json` → `{"text": …}` (default), plus `languages` when reported
 - `verbose_json` → adds `task`, `language`, `duration`, `segments`, `words`
 - `text` / `srt` / `vtt` → `text/plain`
 - `diarized_json` → `duration`, `segments`, `task`
 
-`usage` is included when reported (tokens or audio duration). `stream: true` returns
-SSE; the proxy adds `include[]=usage` upstream automatically.
+`usage` is included when reported. The token variant carries `type: "tokens"`,
+token counters and `input_token_details.{audio_tokens,text_tokens}`; the duration
+variant is `{type: "duration", seconds}`. `stream: true` returns SSE with
+blank-line event delimiters preserved; the proxy does not inject `include[]=usage`.
 
 ## Provider support
 

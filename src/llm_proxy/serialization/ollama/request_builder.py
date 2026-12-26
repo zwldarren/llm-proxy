@@ -2,14 +2,22 @@ import functools
 import logging
 from typing import Any
 
+from llm_proxy.core.exceptions import ProviderError, ValidationError
 from llm_proxy.core.thinking import convert_to_ollama, resolve_thinking
 from llm_proxy.models import InternalEmbeddingRequest, InternalRequest
+from llm_proxy.models.embedding import is_token_id_input
 from llm_proxy.models.tools import (
     CustomTool,
     FunctionTool,
     OpenAIToolSearchTool,
+    ToolChoice,
+    ToolChoiceAllowedTools,
+    ToolChoiceCustom,
+    ToolChoiceFunction,
+    ToolChoiceNamed,
     ToolDefinition,
     custom_tool_bridge_description,
+    filter_tools_for_allowed_choice,
 )
 from llm_proxy.models.types import unwrap_json_schema_wrapper
 from llm_proxy.serialization.context import BuildContext
@@ -53,8 +61,14 @@ OLLAMA_NATIVE_TOP_LEVEL_KEYS: frozenset[str] = frozenset(
         "think",
         "truncate",
         "shift",
+        "format",
+        "raw",
     }
 )
+
+#: Ollama's documented top-level ``options`` object; merged after the
+#: sampling parameters derived from the unified request.
+OLLAMA_OPTIONS_EXTRA_KEY = "options"
 
 # Responses-API-only extra keys with no Ollama equivalent: never leaked as
 # top-level keys (Ollama ignores them silently, which only confuses).
@@ -106,14 +120,52 @@ class OllamaRequestBuilderMixin:
 
         body["stream"] = context.stream
 
-        if request.tools:
-            tools_list = self._convert_tools_to_ollama(request.tools)
+        if request.n is not None and request.n > 1:
+            raise ProviderError(
+                message="Ollama runs one completion per request; n > 1 is not supported.",
+                error_type="invalid_request_error",
+                status_code=400,
+                provider_name="ollama",
+            )
+
+        tool_choice = request.tool_choice
+        forced_tool_choice = (
+            isinstance(tool_choice, (ToolChoiceFunction, ToolChoiceNamed, ToolChoiceCustom))
+            or (isinstance(tool_choice, str) and tool_choice not in ("auto", "none"))
+            or (isinstance(tool_choice, ToolChoice) and tool_choice.mode not in ("auto", "none"))
+            or (
+                isinstance(tool_choice, ToolChoiceAllowedTools)
+                and tool_choice.allowed_tools.mode == "required"
+            )
+        )
+        if forced_tool_choice:
+            raise ProviderError(
+                message=(
+                    "Ollama does not support forcing a specific tool or requiring a tool call; "
+                    "use tool_choice 'auto' or 'none'."
+                ),
+                error_type="invalid_request_error",
+                status_code=400,
+                provider_name="ollama",
+            )
+        chosen_tools = filter_tools_for_allowed_choice(request.tools or [], tool_choice)
+        if (
+            tool_choice == "none"
+            or (isinstance(tool_choice, ToolChoice) and tool_choice.mode == "none")
+            or (
+                isinstance(tool_choice, ToolChoiceAllowedTools)
+                and tool_choice.allowed_tools.mode == "none"
+            )
+        ):
+            chosen_tools = []
+        if chosen_tools:
+            tools_list = self._convert_tools_to_ollama(chosen_tools)
             if tools_list:
                 body["tools"] = tools_list
 
         # Ollama has no tool_choice parameter; surface the drop rather than
         # ignoring a client's explicit tool selection.
-        if request.tool_choice is not None:
+        if tool_choice is not None:
             _warn_tool_choice_ignored()
 
         if request.params.response_format:
@@ -121,7 +173,8 @@ class OllamaRequestBuilderMixin:
             if rf.type == "json_object":
                 body["format"] = "json"
             elif rf.type == "json_schema":
-                body["format"] = unwrap_json_schema_wrapper(rf.json_schema)
+                schema = unwrap_json_schema_wrapper(rf.json_schema)
+                body["format"] = schema if schema else "json"
 
         options: dict[str, Any] = {}
         if request.params.temperature is not None:
@@ -171,6 +224,14 @@ class OllamaRequestBuilderMixin:
             if native_options:
                 body.setdefault("options", {}).update(native_options)
 
+            extra_options = request.extra.get(OLLAMA_OPTIONS_EXTRA_KEY)
+            if isinstance(extra_options, dict):
+                filtered_options = {
+                    k: v for k, v in extra_options.items() if k not in OLLAMA_STALE_OPTION_KEYS
+                }
+                if filtered_options:
+                    body.setdefault("options", {}).update(filtered_options)
+
             for key in OLLAMA_NATIVE_TOP_LEVEL_KEYS:
                 if key in request.extra:
                     body[key] = request.extra[key]
@@ -179,6 +240,7 @@ class OllamaRequestBuilderMixin:
                 if (
                     key not in OLLAMA_NATIVE_OPTIONS
                     and key not in OLLAMA_NATIVE_TOP_LEVEL_KEYS
+                    and key != OLLAMA_OPTIONS_EXTRA_KEY
                     and key not in OLLAMA_RESPONSES_ONLY_KEYS
                     and key not in OLLAMA_STALE_OPTION_KEYS
                     and key not in body
@@ -194,6 +256,15 @@ class OllamaRequestBuilderMixin:
         ``options``/``keep_alive``/``truncate`` arrive through the extra merge
         path; OpenAI-only fields such as ``encoding_format`` are not sent.
         """
+        if is_token_id_input(request.input):
+            raise ValidationError(
+                message=(
+                    "Ollama embeddings accept text inputs only; token-id arrays cannot "
+                    "be mapped onto Ollama's text input."
+                ),
+                code="invalid_request_error",
+                status_code=400,
+            )
         body: dict[str, Any] = {
             "model": request.model,
             "input": request.input,

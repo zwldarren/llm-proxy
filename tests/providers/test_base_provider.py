@@ -818,3 +818,35 @@ def test_parse_model_falls_back_to_the_id_and_tolerates_odd_metadata():
     assert malformed.architecture is None
     assert malformed.supported_parameters == []
     assert malformed.pricing is None
+
+
+@pytest.mark.asyncio
+async def test_chat_capability_parses_multiline_sse_data():
+    """XCU-10: ChatCapabilityMixin buffers multi-line data until the blank line."""
+
+    async def iter_lines():
+        yield b'data: {"choices":[{"delta":{"content":\n'
+        yield b'data: "split"}}]}\n'
+        yield b"\n"
+        yield b"data: [DONE]\n"
+        yield b"\n"
+
+    response = MagicMock()
+    response.status_code = 200
+    response.iter_lines.return_value = iter_lines()
+    response.raw = None
+    response.__aenter__ = AsyncMock(return_value=response)
+    response.__aexit__ = AsyncMock(return_value=None)
+    client = MagicMock()
+    client.post = AsyncMock(return_value=response)
+
+    provider = StreamingHookProvider(
+        provider_name="streaming_hook",
+        base_url="https://api.example.com",
+        http_client=client,
+    )
+    stream = await provider.stream_chat_completion(MagicMock())
+    chunks = [chunk async for chunk in stream]
+
+    assert chunks[0] == {"choices": [{"delta": {"content": "split"}}]}
+    assert chunks[-1] == "[DONE]"

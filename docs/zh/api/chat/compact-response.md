@@ -57,7 +57,8 @@ curl http://localhost:8080/v1/responses/compact \
 }
 ```
 
-如果由原生 Responses 上游处理请求，则原样返回上游自己的压缩响应体。
+只有原生 Responses 上游会执行压缩，并原样返回上游自己的压缩响应体；不支持原生 Responses
+压缩的提供商返回 400 `compaction_not_supported`，不会伪造本地打包结果。
 
 ## 请求参数
 
@@ -66,24 +67,23 @@ curl http://localhost:8080/v1/responses/compact \
 | `model` | 必填；模型 ID |
 | `input` | 必填；要压缩的字符串或条目列表 |
 | `previous_response_id` | 可选；把已存储响应的 `input` + `output` 一起纳入打包 |
-| `instructions`、`tools`、`parallel_tool_calls`、`reasoning`、`service_tier`、`text`、`prompt_cache_key`、`prompt_cache_options`、`prompt_cache_retention` | 为兼容 Codex 客户端而接受；本地压缩时忽略 |
+| `instructions`、`tools`、`parallel_tool_calls`、`reasoning`、`service_tier`、`text`、`prompt_cache_key`、`prompt_cache_options`、`prompt_cache_retention` | 为兼容 Codex 客户端而接受；端点不使用这些字段 |
 
 错误：
 
+- 400 `compaction_not_supported`：所选提供商没有原生 Responses 压缩端点。
 - 400 `previous_response_not_found`：设置了 `previous_response_id`，但存储里没有。
 - 503 `redis_not_available`：使用了 `previous_response_id` 但没有 Redis。
 
 ## 工作原理
 
-- 如果存在原生 Responses 上游，且引用的响应**不在**本地存储中，请求体会转发给上游
-  做压缩。
-- 否则代理在本地把已存储的轮次（前提是 `previous_response_id` 能解析到）与新的
-  `input` 打包成一个 `compaction` 条目
-  （`encrypted_content: "llm-proxy-compaction:v1:…"`），它作为输入发回时会还原。
+- 请求体会转发给原生 Responses 上游的压缩端点，并原样返回上游的压缩响应体。
+- 不支持原生 Responses 压缩的提供商返回 400 `compaction_not_supported`；代理不会伪造
+  本地打包数据块。
 - 外来的压缩数据块（例如 Codex 的）保持不透明：原样透传，不做修改。
 
 把返回的压缩条目放进下一次 [创建响应](/zh/api/chat/create-response) 调用的 `input` 里一起发送，
-就能以更小的占用继续对话。
+就能继续对话。
 
 ## 相关内容
 

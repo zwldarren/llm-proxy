@@ -284,7 +284,7 @@ class TestToolCallStreaming:
         )
         assert c1["choices"][0]["delta"]["tool_calls"] == [
             {
-                "index": 1,
+                "index": 0,
                 "id": "fc_1",
                 "type": "function",
                 "function": {"name": "get_weather", "arguments": '{"loc'},
@@ -292,7 +292,7 @@ class TestToolCallStreaming:
         ]
         # second delta carries only the incremental tail
         assert c2["choices"][0]["delta"]["tool_calls"] == [
-            {"index": 1, "function": {"arguments": 'ation": "Boston"}'}}
+            {"index": 0, "function": {"arguments": 'ation": "Boston"}'}}
         ]
 
     def test_arguments_delta_alias_form(self):

@@ -19,14 +19,46 @@ logger = get_logger(__name__)
 def _upstream_body_matches_protocol(body: dict[str, Any], protocol: ErrorProtocol) -> bool:
     """Whether a stashed upstream error body already speaks the client's dialect.
 
-    The Anthropic envelope's top-level ``"type": "error"`` member
-    (docs/en/api/errors) is the discriminator; the OpenAI dialect never carries it.
-    Forwarding the other dialect verbatim breaks an official SDK's typed dispatch
-    off the envelope shape, so the caller re-shapes it instead.
+    Validate the full required envelope shape rather than only the outer key:
+    Gemini/Cohere-style error objects can look like OpenAI's ``{"error": ...}``
+    while carrying a numeric ``code`` and missing ``type``/``param``, which must
+    be re-shaped instead of forwarded verbatim.
     """
     if protocol == "anthropic":
-        return body.get("type") == "error"
-    return body.get("type") != "error"
+        if body.get("type") != "error":
+            return False
+        error = body.get("error")
+        return (
+            isinstance(error, dict)
+            and isinstance(error.get("type"), str)
+            and isinstance(error.get("message"), str)
+        )
+    if protocol == "cohere":
+        return isinstance(body.get("message"), str) and "error" not in body
+    if protocol == "typesafe":
+        return "detail" in body and "error" not in body
+    if protocol == "openrouter_systemone":
+        error = body.get("error")
+        if not isinstance(error, dict):
+            return False
+        if not isinstance(error.get("message"), str):
+            return False
+        code = error.get("code")
+        return code is None or (isinstance(code, int) and not isinstance(code, bool))
+    if body.get("type") == "error":
+        return False
+    error = body.get("error")
+    if not isinstance(error, dict):
+        return False
+    if not isinstance(error.get("message"), str) or not isinstance(error.get("type"), str):
+        return False
+    if "param" not in error or "code" not in error:
+        return False
+    param = error.get("param")
+    code = error.get("code")
+    if param is not None and not isinstance(param, str):
+        return False
+    return code is None or isinstance(code, str)
 
 
 _formatter_factory: Callable[[], ErrorFormatter] | None = None
@@ -76,15 +108,10 @@ class ErrorHandler:
 
         original = error.original_error
         error_dict: dict[str, Any] | None = None
-        if (
-            isinstance(original, dict)
-            and isinstance(original.get("error"), dict)
-            and _upstream_body_matches_protocol(original, protocol)
-        ):
-            # The official envelope has exactly three top-level members (type,
-            # error, request_id). The proxy's own ``retry_after`` bookkeeping
-            # rides the same dict, so strip it rather than leak the extra key.
-            error_dict = {k: v for k, v in original.items() if k != "retry_after"}
+        if isinstance(original, dict):
+            candidate = {k: v for k, v in original.items() if k != "retry_after"}
+            if _upstream_body_matches_protocol(candidate, protocol):
+                error_dict = candidate
         # Another dialect is re-shaped for the client protocol.
         if error_dict is None:
             error_dict = self.formatter.from_provider_error(error, protocol=protocol)

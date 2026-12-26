@@ -8,12 +8,10 @@ image deltas plus ``interaction.completed`` usage).
 
 from typing import Any
 
-import orjson
-from orjson import JSONDecodeError
-
 from llm_proxy.models.types import PromptTokensDetails, Usage
 from llm_proxy.observability.event_context import EventContext
 from llm_proxy.serialization.usage import parse_usage as parse_wire_usage
+from llm_proxy.streaming.sse_parse import iter_sse_data_events
 
 
 class ImageStreamUsageTracker:
@@ -49,20 +47,9 @@ class ImageStreamUsageTracker:
     def observe(self, chunk: Any) -> None:
         if not isinstance(chunk, str):
             return
-        for line in chunk.split("\n"):
-            line = line.strip()
-            if not line:
-                continue
-            if not line.startswith("data: "):
-                continue
-            payload = line[6:]
-            if not payload or payload == "[DONE]":
-                continue
-            try:
-                data: dict[str, Any] = orjson.loads(payload)
-            except JSONDecodeError:
-                continue
-            self._observe_json(data)
+        for _event_type, data in iter_sse_data_events(chunk):
+            if isinstance(data, dict):
+                self._observe_json(data)
 
     def _observe_json(self, data: dict[str, Any]) -> None:
         event_type = data.get("type")
@@ -121,15 +108,27 @@ class ImageStreamUsageTracker:
         usage = self._usage
         if isinstance(usage, dict):
             image_details = usage.get("input_tokens_details")
-            image_tokens = (
-                image_details.get("image_tokens") if isinstance(image_details, dict) else None
+            details = image_details if isinstance(image_details, dict) else {}
+            cost = usage.get("cost")
+            provider_cost = (
+                float(cost)
+                if isinstance(cost, int | float) and not isinstance(cost, bool) and cost > 0
+                else None
             )
+            prompt_details = PromptTokensDetails(
+                image_tokens=details.get("image_tokens"),
+                text_tokens=details.get("text_tokens"),
+                cached_tokens=details.get("cached_tokens"),
+            )
+            if all(value is None for value in vars(prompt_details).values()):
+                prompt_details = None
             ctx.update_usage(
                 Usage(
                     input_tokens=usage.get("input_tokens") or 0,
                     output_tokens=usage.get("output_tokens") or 0,
                     total_tokens=usage.get("total_tokens"),
-                    prompt_tokens_details=PromptTokensDetails(image_tokens=image_tokens),
+                    prompt_tokens_details=prompt_details,
+                    provider_reported_cost=provider_cost,
                 )
             )
         elif self._interactions_usage is not None:
@@ -139,15 +138,18 @@ class ImageStreamUsageTracker:
                 interactions_web_search_requests,
             )
 
-            has_search = interactions_web_search_requests(iu) > 0
+            search_requests = interactions_web_search_requests(iu)
             input_tokens, output_tokens = interactions_billable_token_counts(
-                iu, has_search_grounding=has_search
+                iu, has_search_grounding=search_requests > 0
             )
             ctx.update_usage(
                 Usage(
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
                     total_tokens=iu.get("total_tokens"),
+                    cache_read_input_tokens=iu.get("total_cached_tokens") or None,
+                    reasoning_tokens=iu.get("total_thought_tokens") or None,
+                    web_search_requests=search_requests or None,
                 )
             )
         elif self._gemini_payload is not None:

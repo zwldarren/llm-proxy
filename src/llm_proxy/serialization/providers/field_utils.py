@@ -1,3 +1,4 @@
+import math
 from typing import Any
 
 #: Keys placed in ``InternalRequest.extra`` only as a cross-protocol translation
@@ -10,7 +11,14 @@ from typing import Any
 #: itself is NOT internal: the Anthropic protocol parser synthesizes it as the channel
 #: for Anthropic's ``tool_choice.disable_parallel_tool_use``, a real chat/Responses
 #: field.)
-INTERNAL_EXTRA_KEYS: frozenset[str] = frozenset({"disable_parallel_tool_use", "_system_blocks"})
+INTERNAL_EXTRA_KEYS: frozenset[str] = frozenset(
+    {
+        "disable_parallel_tool_use",
+        "_system_blocks",
+        "_legacy_functions",
+        "_legacy_function_call",
+    }
+)
 
 
 def extract_extra_fields(data: dict[str, Any], known_fields: set[str]) -> dict[str, Any]:
@@ -41,21 +49,34 @@ def as_count(value: Any) -> int | None:
     return None
 
 
-def reported_cost(usage: Any) -> float | None:
-    """The billed cost reported in an OpenRouter-style ``usage.cost``.
+def reported_echo_cost(usage: Any) -> float | None:
+    """A finite, nonnegative billed cost for response echo, including zero.
 
-    The billing pipeline reads it from ``provider_info["openrouter_cost"]`` in
-    preference to a local estimate. ``bool`` is rejected explicitly (an ``int``
-    subclass; ``cost: true`` would otherwise read as a 1.0 USD charge). Shared by
-    the OpenRouter adapter's parse paths and the ``ProviderSerializer`` defaults
-    so both apply the same predicate.
+    Zero is a meaningful upstream answer (a free route) and must reach the
+    client; the billing shortcut separately ignores nonpositive values.
     """
     if not isinstance(usage, dict):
         return None
     cost = usage.get("cost")
-    if isinstance(cost, int | float) and not isinstance(cost, bool) and cost > 0:
+    if (
+        isinstance(cost, int | float)
+        and not isinstance(cost, bool)
+        and math.isfinite(cost)
+        and cost >= 0
+    ):
         return float(cost)
     return None
+
+
+def reported_cost(usage: Any) -> float | None:
+    """The positive billed cost reported in an OpenRouter-style ``usage.cost``.
+
+    The billing pipeline reads it from ``provider_info["openrouter_cost"]`` in
+    preference to a local estimate. ``bool`` is rejected explicitly (an ``int``
+    subclass; ``cost: true`` would otherwise read as a 1.0 USD charge).
+    """
+    cost = reported_echo_cost(usage)
+    return cost if cost is not None and cost > 0 else None
 
 
 def extract_unknown_response_fields(
@@ -75,4 +96,5 @@ __all__ = [
     "extract_unknown_response_fields",
     "is_int",
     "reported_cost",
+    "reported_echo_cost",
 ]

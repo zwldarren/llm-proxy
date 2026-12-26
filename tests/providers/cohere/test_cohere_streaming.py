@@ -134,9 +134,9 @@ class TestEventConversion:
         )[0]
 
         assert chunk["choices"][0]["finish_reason"] == "tool_calls"
-        assert chunk["usage"]["prompt_tokens"] == 12
+        assert chunk["usage"]["prompt_tokens"] == 5
         assert chunk["usage"]["completion_tokens"] == 9
-        assert chunk["usage"]["total_tokens"] == 21
+        assert chunk["usage"]["total_tokens"] == 14
         # Cache hits are a subset of the prompt count: their own key only.
         assert chunk["usage"]["cache_read_input_tokens"] == 4
         assert chunk["usage"]["prompt_tokens_details"] == {"cached_tokens": 4}

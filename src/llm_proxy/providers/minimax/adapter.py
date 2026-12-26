@@ -47,11 +47,26 @@ class MiniMaxAdapter(NativePassthroughChatBase):
 
     native_protocols = frozenset({"anthropic", "openresponses"})
 
-    ANTHROPIC_MESSAGES_URL = "https://api.minimax.io/anthropic/v1/messages"
+    #: Anthropic Messages lives on the site root (``{root}/anthropic/v1/messages``),
+    #: like DeepSeek; US Hosting moves the host with ``base_url``.
+    ANTHROPIC_MESSAGES_PATH = "/anthropic/v1/messages"
 
-    #: The Anthropic-compatible token counter, next to the Messages endpoint that
-    #: the chat base URL does not serve.
-    COUNT_TOKENS_URL = "https://api.minimax.io/anthropic/v1/messages/count_tokens"
+    def _native_root_base_url(self) -> str:
+        """Site root hosting the native Anthropic endpoints.
+
+        The chat base carries a ``/v1`` alias that the Anthropic path does not;
+        stripping it keeps US Hosting and relay hosts in sync.
+        """
+        base = self._base_url or self.DEFAULT_BASE_URL
+        if base.endswith("/v1"):
+            base = base[: -len("/v1")]
+        return base
+
+    def _responses_url(self, model: str | None = None) -> str:
+        """Responses rides the configured chat base (including its ``/v1`` alias)."""
+        if "responses" in self._endpoint_base_urls:
+            return self._resolve_endpoint_url("responses", "", model=model)
+        return f"{self._base_url or self.DEFAULT_BASE_URL}/responses"
 
     #: ``reasoning_split`` is MiniMax's own output switch: with it off, thinking
     #: stays inside ``content`` wrapped in ``<think>`` tags rather than moving to
@@ -108,11 +123,8 @@ class MiniMaxAdapter(NativePassthroughChatBase):
         return await self._post_json_with_retry(url, self._build_headers(), payload)
 
     def _count_tokens_url(self) -> str:
-        """The token-count endpoint, following an endpoint_base_urls override."""
-        if "anthropic_messages" in self._endpoint_base_urls:
-            override = self._resolve_endpoint_url("anthropic_messages", "", model=None)
-            return f"{override.rstrip('/')}/count_tokens"
-        return self.COUNT_TOKENS_URL
+        """The token-count endpoint next to the resolved Anthropic endpoint."""
+        return f"{self._anthropic_messages_url().rstrip('/')}/count_tokens"
 
     async def input_tokens(self, body: dict[str, Any]) -> dict[str, Any]:
         """MiniMax serves ``POST /v1/responses/input_tokens`` next to Responses;

@@ -159,6 +159,8 @@ class TestErrorResponseBuilder:
             "error": {
                 "message": "Something went wrong",
                 "type": "api_error",
+                "param": None,
+                "code": None,
             }
         }
 

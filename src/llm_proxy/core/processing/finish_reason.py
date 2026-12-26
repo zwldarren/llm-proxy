@@ -7,6 +7,7 @@ or raw body. ``native_finish_reason`` is recorded when the upstream reports a
 second, provider-specific reason alongside the normalized one.
 """
 
+import re
 from typing import Any
 
 from llm_proxy.observability.event_context import EventContext
@@ -144,11 +145,15 @@ def record_native_frame_finish_reason(
 def _carries_value(chunk: str, key: str) -> bool:
     """Whether a frame sets ``key`` to something other than null.
 
-    Both compact and spaced spellings of the null value are rejected.
+    A batched frame can carry both a null increment and a non-null terminal
+    value (or ``n > 1`` choices); count the non-null occurrences instead of
+    rejecting the whole frame when a null spelling appears.
     """
     if f'"{key}"' not in chunk:
         return False
-    return f'"{key}":null' not in chunk and f'"{key}": null' not in chunk
+    total = chunk.count(f'"{key}"')
+    nulls = len(re.findall(rf'"{re.escape(key)}"\s*:\s*null\b', chunk))
+    return total > nulls
 
 
 def _is_terminal_responses_event(chunk: str) -> bool:

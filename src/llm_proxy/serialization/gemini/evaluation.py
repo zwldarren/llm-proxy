@@ -135,10 +135,10 @@ def _evaluation_question(question: Any, *, key: str, model: str) -> Any:
     kind = question.get("type")
     if kind not in _QUESTION_KINDS:
         raise _unsupported_question(key, kind, model)
-    body: dict[str, Any] = {
-        "type": kind,
-        "instructions": _evaluation_instructions(question.get("instructions")),
-    }
+    body: dict[str, Any] = {"type": kind}
+    rendered_instructions = _evaluation_instructions(question.get("instructions"))
+    if rendered_instructions is not None:
+        body["instructions"] = rendered_instructions
     criteria = question.get("criteria")
     if kind == "noul":
         rubric = _noul_criteria(criteria)
@@ -169,6 +169,8 @@ def _evaluation_instructions(instructions: Any) -> Any:
     Strings and text blocks pass through; a structured payload becomes JSON text.
     ``# lossy``: spelling only, the payload's keys stay addressable.
     """
+    if instructions is None:
+        return None
     if isinstance(instructions, str):
         return instructions
     if isinstance(instructions, dict) and instructions.get("type") == "text":

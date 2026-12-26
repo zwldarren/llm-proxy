@@ -85,6 +85,41 @@ def collect_accumulated_output(transformers: list[Any]) -> list[Any]:
     return blocks
 
 
+def collect_accumulated_choices(transformers: list[Any]) -> list[Any] | None:
+    """Collect per-choice records across transformers, preserving real indices."""
+    merged: dict[int, Any] = {}
+    found = False
+    seen: set[int] = set()
+    for transformer in transformers:
+        if transformer is None or id(transformer) in seen:
+            continue
+        seen.add(id(transformer))
+        getter = getattr(transformer, "get_accumulated_choices", None)
+        if not callable(getter):
+            continue
+        try:
+            choices = getter() or []
+        except Exception:
+            logger.debug("Failed to read accumulated stream choices", exc_info=True)
+            continue
+        found = True
+        for choice in choices:
+            existing = merged.get(choice.index)
+            if existing is None:
+                merged[choice.index] = choice
+            else:
+                existing.output.extend(choice.output)
+                if choice.finish_reason is not None:
+                    existing.finish_reason = choice.finish_reason
+                if choice.logprobs is not None:
+                    existing.logprobs = choice.logprobs
+                if choice.annotations:
+                    existing.annotations = [*(existing.annotations or []), *choice.annotations]
+    if not found:
+        return None
+    return [merged[index] for index in sorted(merged)]
+
+
 def terminal_finish_reason(transformer: Any) -> str | None:
     """Read the terminal finish/stop reason off a streaming transformer, best-effort."""
     get_finish = getattr(transformer, "get_finish_reason", None)
@@ -123,13 +158,14 @@ def assemble_stream_response_body(
     output: list[Any],
     finish_reason: str | None = None,
     provider_info: dict[str, Any] | None = None,
+    choices: list[Any] | None = None,
 ) -> dict[str, Any] | None:
     """Format accumulated stream output as the protocol's non-streaming body.
 
     Returns ``None`` when the body cannot be reassembled (no content, unknown
     protocol), so the caller stores a marker instead. Never raises.
     """
-    if not output or not protocol_name:
+    if (not output and not choices) or not protocol_name:
         return None
     try:
         from llm_proxy.models.internal import InternalResponse
@@ -143,6 +179,7 @@ def assemble_stream_response_body(
             usage=_usage_from_context(context),
             finish_reason=finish_reason,
             provider_info=provider_info or {},
+            choices=choices or [],
         )
         return serializer.format_response(response)
     except Exception:

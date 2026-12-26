@@ -403,8 +403,15 @@ async def test_translation_integration_error_raises(monkeypatch):
 # ── Image generation (integration) ─────────────────────────────────────
 
 
+class _ImageResponse:
+    headers: dict[str, str] = {}
+
+    def json(self):
+        return {"data": [], "created": 1234567890}
+
+
 def _image_gen_response():
-    return {"data": [], "created": 1234567890}
+    return _ImageResponse()
 
 
 @pytest.mark.asyncio
@@ -416,7 +423,7 @@ async def test_image_gen_integration_passthrough_keeps_extra(monkeypatch):
         captured["body"] = body
         return _image_gen_response()
 
-    monkeypatch.setattr(a, "_post_json_with_retry", fake_post)
+    monkeypatch.setattr(a, "_post_json_response_with_retry", fake_post)
     await a.image_generation(_image_gen({"custom_param": "value"}))
     assert captured["body"].get("custom_param") == "value"
 
@@ -430,7 +437,7 @@ async def test_image_gen_integration_ignore_strips_extra(monkeypatch):
         captured["body"] = body
         return _image_gen_response()
 
-    monkeypatch.setattr(a, "_post_json_with_retry", fake_post)
+    monkeypatch.setattr(a, "_post_json_response_with_retry", fake_post)
     await a.image_generation(_image_gen({"custom_param": "value"}))
     assert "custom_param" not in captured["body"]
 
@@ -454,7 +461,7 @@ async def test_image_edit_integration_passthrough_keeps_extra(monkeypatch):
         captured["body"] = body
         return _image_gen_response()
 
-    monkeypatch.setattr(a, "_post_json_with_retry", fake_post)
+    monkeypatch.setattr(a, "_post_json_response_with_retry", fake_post)
     await a.image_edit(_image_edit({"custom_edit_param": "val"}))
     assert captured["body"].get("custom_edit_param") == "val"
 
@@ -468,7 +475,7 @@ async def test_image_edit_integration_ignore_strips_extra(monkeypatch):
         captured["body"] = body
         return _image_gen_response()
 
-    monkeypatch.setattr(a, "_post_json_with_retry", fake_post)
+    monkeypatch.setattr(a, "_post_json_response_with_retry", fake_post)
     await a.image_edit(_image_edit({"custom_edit_param": "val"}))
     assert "custom_edit_param" not in captured["body"]
 

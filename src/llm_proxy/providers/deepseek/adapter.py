@@ -10,7 +10,10 @@ Chat Completions never takes that tier, so the reasoning-echo guarantee keeps
 applying. The machinery is in ``NativePassthroughChatBase``.
 """
 
+from typing import Any
+
 from llm_proxy.core.adapter import register_adapter
+from llm_proxy.core.exceptions import ValidationError
 from llm_proxy.models import InternalRequest
 from llm_proxy.providers.openai_compatible._native import NativePassthroughChatBase
 
@@ -53,6 +56,19 @@ class DeepSeekAdapter(NativePassthroughChatBase):
         (HTTP 400); the base class instead matches model-name markers.
         """
         return True
+
+    def _build_request_body(self, request: Any) -> dict[str, Any]:
+        body = super()._build_request_body(request)
+        response_format = body.get("response_format")
+        if isinstance(response_format, dict) and response_format.get("type") == "json_schema":
+            raise ValidationError(
+                message=(
+                    "DeepSeek Chat Completions only supports response_format.type "
+                    "'text' or 'json_object', not 'json_schema'."
+                ),
+                status_code=400,
+            )
+        return body
 
 
 __all__ = ["DeepSeekAdapter"]

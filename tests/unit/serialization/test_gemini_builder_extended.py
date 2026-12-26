@@ -349,10 +349,16 @@ class TestThinkingConfig:
         tc = body["generationConfig"]["thinkingConfig"]
         assert tc["thinkingLevel"] == "HIGH"
 
-    def test_gemini_3_disabled_thinking_emits_minimal_verbatim(self, builder):
-        """Disabled requests emit ``thinkingLevel: MINIMAL`` without model allowlists."""
+    def test_gemini_3_disabled_thinking_emits_supported_level(self, builder):
+        """Disabled requests degrade MINIMAL to LOW on models that reject it."""
         from llm_proxy.serialization.context import BuildContext
 
+        expected = {
+            "gemini-3.6-flash": "MINIMAL",
+            "gemini-3.8-flash": "LOW",
+            "gemini-4-argon": "LOW",
+            "gemini-3.0-pro": "LOW",
+        }
         for model in ("gemini-3.6-flash", "gemini-3.8-flash", "gemini-4-argon", "gemini-3.0-pro"):
             request = InternalRequest(
                 model=model,
@@ -365,7 +371,7 @@ class TestThinkingConfig:
                 request, BuildContext.from_request(request, base_url="https://test.example.com")
             )
             generation_config = body.get("generationConfig") or {}
-            assert generation_config["thinkingConfig"] == {"thinkingLevel": "MINIMAL"}, model
+            assert generation_config["thinkingConfig"] == {"thinkingLevel": expected[model]}, model
 
     def test_gemini_25_pro_disabled_and_flash_high_effort_budget(self, builder):
         """2.5 Pro emits thinkingBudget=0 verbatim; 2.5 Flash high effort stays <= 24576."""
@@ -382,7 +388,7 @@ class TestThinkingConfig:
         pro_body = builder._build_provider_request(
             pro_req, BuildContext.from_request(pro_req, base_url="https://test.example.com")
         )
-        assert pro_body["generationConfig"]["thinkingConfig"] == {"thinkingBudget": 0}
+        assert pro_body["generationConfig"]["thinkingConfig"] == {"thinkingBudget": 128}
 
         flash_req = InternalRequest(
             model="gemini-2.5-flash",

@@ -136,7 +136,9 @@ class HttpLoggingMiddleware:
                     captured_headers.update(
                         mask_headers(dict(Headers(raw=message.get("headers", []))))
                     )
-                merge_response_headers(message, {"X-Request-Id": request_id})
+                existing_headers = {k.lower() for k, _ in message.get("headers", [])}
+                if b"x-request-id" not in existing_headers:
+                    merge_response_headers(message, {"X-Request-Id": request_id})
             elif message["type"] == "http.response.body" and captured_body is not None:
                 remaining = _MAX_CAPTURED_BYTES - len(captured_body)
                 if remaining > 0:

@@ -211,7 +211,12 @@ class UnifiedProcessor:
         forwarded verbatim.
         """
         if hasattr(protocol_request, "model_dump"):
-            raw_request_data = protocol_request.model_dump(exclude_none=True)
+            if self.protocol_name == "openresponses":
+                # OpenResponses distinguishes an omitted field from an explicit
+                # null (e.g. text.format.strict); exclude_unset keeps explicit nulls.
+                raw_request_data = protocol_request.model_dump(exclude_unset=True)
+            else:
+                raw_request_data = protocol_request.model_dump(exclude_none=True)
         else:
             raw_request_data = {k: v for k, v in dict(protocol_request).items() if v is not None}
 
@@ -229,6 +234,12 @@ class UnifiedProcessor:
             self.protocol_endpoint.on_parse_request(raw_request_data)
 
         unified_request = self._serializer.parse_request(raw_request_data)
+        tenant_id = get_request_identity(req).api_key_name
+        unified_request.tenant_id = tenant_id
+        if self.protocol_name == "openresponses":
+            from llm_proxy.protocols.openresponses.handler import update_format_context
+
+            update_format_context(tenant_id=tenant_id)
 
         if previous_response_materialized:
             unified_request.previous_response_materialized = True
@@ -289,7 +300,8 @@ class UnifiedProcessor:
 
             if state.error is not None:
                 return self._error_handler.format_response(
-                    state.error, protocol=protocol_for_name(self.protocol_name)
+                    state.error,
+                    protocol=protocol_for_name(self.protocol_name, facts_for(req).provider_type),
                 )
 
             if state.response is not None:

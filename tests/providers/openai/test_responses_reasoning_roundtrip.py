@@ -402,7 +402,7 @@ class TestParseProviderResponseReasoning:
 
 
 class TestStreamParserEncryptedContent:
-    def test_encrypted_content_forwarded_on_first_reasoning_delta(self):
+    def test_encrypted_content_emitted_on_item_done(self):
         from llm_proxy.serialization.openai.streaming_converter import (
             OpenAIResponsesChunkConverter,
         )
@@ -417,18 +417,31 @@ class TestStreamParserEncryptedContent:
                 "item": {
                     "id": "rs_1",
                     "type": "reasoning",
-                    "encrypted_content": "ENC_BLOB",
+                    "encrypted_content": "EARLY",
                 },
             }
         )
         chunk = converter.convert_chunk(
             {"event_type": "response.reasoning_text.delta", "delta": "plan"}
         )
-        # The first reasoning delta chunk carries encrypted_content on the delta.
+        # ``added`` is only a candidate; the delta must not carry it yet.
         assert chunk is not None
         delta = chunk["choices"][0]["delta"]
         assert delta["reasoning_content"] == "plan"
-        assert delta["encrypted_content"] == "ENC_BLOB"
+        assert "encrypted_content" not in delta
+        done = converter.convert_chunk(
+            {
+                "event_type": "response.output_item.done",
+                "item": {
+                    "id": "rs_1",
+                    "type": "reasoning",
+                    "summary": [{"type": "summary_text", "text": "plan"}],
+                    "encrypted_content": "FINAL",
+                },
+            }
+        )
+        assert done is not None
+        assert done["encrypted_content"] == "FINAL"
 
     def test_encrypted_content_not_repeated_on_subsequent_deltas(self):
         from llm_proxy.serialization.openai.streaming_converter import (

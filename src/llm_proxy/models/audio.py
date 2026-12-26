@@ -47,6 +47,11 @@ class InternalTranscriptionRequest:
     temperature: float = 0.0
     timestamp_granularities: list[str] | None = None
     include: list[str] | None = None
+    chunking_strategy: str | dict[str, Any] | None = None
+    languages: list[str] | None = None
+    keywords: list[str] | None = None
+    known_speaker_names: list[str] | None = None
+    known_speaker_references: list[str] | None = None
     stream: bool = False
     request_type: str = field(default="transcription", init=False)
     request_id: str | None = None
@@ -66,6 +71,7 @@ class InternalTranscriptionResponse:
     segments: list[dict[str, Any]] | None = None
     words: list[dict[str, Any]] | None = None
     logprobs: list[dict[str, Any]] | None = None
+    languages: list[dict[str, Any]] | None = None
     usage: Usage | None = None
     request_id: str | None = None
     provider_info: dict[str, Any] = field(default_factory=dict)

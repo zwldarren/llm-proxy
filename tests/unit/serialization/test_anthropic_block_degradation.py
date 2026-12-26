@@ -32,9 +32,8 @@ def test_anthropic_drop_skips():
         [VideoBlock(source=VideoSource(type="base64", data="abc"))],
         context=_ctx("drop"),
     )
-    # The VideoBlock should be dropped, leaving only the empty-text invariant.
-    assert len(parts) == 1
-    assert parts[0] == {"type": "text", "text": ""}
+    # The VideoBlock is dropped without fabricating an empty text block.
+    assert parts == []
 
 
 def test_anthropic_error_raises():

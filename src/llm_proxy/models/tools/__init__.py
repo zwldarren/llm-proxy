@@ -24,6 +24,7 @@ from llm_proxy.models.tools.core import (
     ToolDefinition,
     custom_tool_bridge_description,
     declares_web_search_tool,
+    filter_tools_for_allowed_choice,
     is_web_search_tool_name,
     is_web_search_tool_type,
 )
@@ -57,6 +58,7 @@ __all__ = [
     "ToolChoiceSpec",
     "ToolDefinition",
     "custom_tool_bridge_description",
+    "filter_tools_for_allowed_choice",
     "is_web_search_tool_name",
     "is_web_search_tool_type",
     "declares_web_search_tool",

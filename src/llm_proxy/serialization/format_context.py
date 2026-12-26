@@ -32,6 +32,8 @@ class FormatContext:
     prompt_cache_key: str | None = None
     include: list[str] | None = None
     tool_choice: Any | None = None
+    # Tenant (API key name) used to partition shared caches for this request.
+    tenant_id: str | None = None
     # Namespace mapping for Responses→Chat tool name restoration:
     # {"flat_name": ["namespace", "original_name"], ...}
     namespace_map: dict[str, list[str]] | None = None

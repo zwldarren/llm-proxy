@@ -105,13 +105,15 @@ is not sent to the model; answers come back under the same id.
 
 | `type` | Shape | `criteria` |
 | --- | --- | --- |
-| `noul` | Yes/no question; returns the probability the answer is yes | Optional object with `true` / `false` descriptions; either key may be given on its own (OpenRouter requires both when `criteria` is present) |
+| `noul` | Yes/no question; returns the probability the answer is yes | Optional object with `true` / `false` descriptions; either key may be given on its own, and either value may be `null` |
 | `choice` | Picks one option; returns the option and the full distribution | Required map of option → rubric description (`null` for no extra detail; at most 255) |
-| `score` | Rates along a rubric; returns a probability-weighted value | Required ordered array of level descriptions (2–26; TypeSafe and OpenRouter cap at 10) |
+| `multi_choice` | Selects any subset of options; native OpenRouter models only (`/v1/decisions` refuses it with `400` when bridging) | Required non-empty map of option → rubric description (at most 255) |
+| `score` | Rates along a rubric; returns a probability-weighted value | Required ordered array of level descriptions (1–26; TypeSafe and OpenRouter cap at 10) |
 | `box` | Locates what the instructions describe in an image and returns its edges as fractions of the image's width and height | None. System One only (Jev 1.14, or TypeSafe with its danger-zone header); `/v1/decisions` and `gemini` models reject it with a `400` |
 
-`instructions` can be a string, or a structured object/array that holds the
-question in one field and the data it references in others. The optional
+`instructions` is optional and may be omitted or `null`; when given it can be a
+string, or a structured object/array that holds the question in one field and
+the data it references in others. The optional
 OpenRouter-only fields `provider` (routing preferences), `session_id`, `trace`
 and `user` are accepted and forwarded to OpenRouter; TypeSafe does not document
 them, so they are stripped before the request reaches it.
@@ -142,10 +144,10 @@ The proxy rejects a malformed question up front with a `422` naming it. Where
 the upstreams disagree on a limit, the proxy accepts the union and lets the
 upstream that does not support the request answer for itself:
 
-- `score` takes 2–26 ordered levels: Ollama's ceiling. TypeSafe and OpenRouter
-  stop at 10, so a rubric above that is served by Ollama and rejected upstream
-  by the other two.
-- `choice` takes at most 255 options (Ollama's own ceiling is 26).
+- `score` takes 1–26 ordered levels: TypeSafe's minimum and Ollama's ceiling.
+  TypeSafe and OpenRouter stop at 10, so a rubric above that is served by Ollama
+  and rejected upstream by the other two.
+- `choice` and `multi_choice` take at most 255 options (Ollama's own ceiling is 26).
 
 Ollama adds two limits of its own that the proxy does not enforce, because only
 it knows the loaded context window: a request body of 64 KiB without images and
@@ -159,8 +161,13 @@ carries one answer per question, keyed by the ids you supplied. `usage` reports
 `input_tokens` and `output_tokens`; when an upstream uses different field names
 (such as Gemini's `total_input_tokens`), the proxy maps them onto this pair.
 When OpenRouter serves the request, the response also carries `id` and `provider`,
-and `usage.cost` is preserved. There is no streaming variant: System One is a
-single synchronous evaluation.
+top-level `annotations` are preserved verbatim, and `usage.cost` is preserved.
+There is no streaming variant: System One is a single synchronous evaluation.
+
+Errors follow the System One envelopes: TypeSafe-style `{"detail": ...}` for
+errors (and FastAPI's `{"detail": [{loc, msg, type}]}` for request validation),
+or `{"error": {"code": <number>, "message": ...}}` when the selected provider is
+OpenRouter.
 
 ## Provider support
 
@@ -177,7 +184,7 @@ a System One model on the request path without going through this endpoint.
 | `ollama` | `http://localhost:11434` | System One models (`nimble`, `clef`, `tev`) on Ollama v0.35 or later, local or in Ollama's cloud (v0.40.5 or later for cloud models). Chat and embeddings use `/api/*`; `/v1/systemone` is served under Ollama's OpenAI-compatibility prefix. |
 | `opencode-zen`, `opencode-go` | the lane's base URL | Serves this envelope for System One models. Images travel as Chat-style `image_url` parts in the top-level `state` array; a question's own image joins the shared state. |
 | `command-code` | `https://api.commandcode.ai/provider/v1` | The Provider API's `/systemone` endpoint for `typesafe/jev` models. Chat requests are rejected. Images are not supported, so images in bridged Decisions requests are dropped. |
-| `gemini` | `https://generativelanguage.googleapis.com/v1beta` | Gemini Decision 1 (`gemini-decision-1`). Uses Google's `POST /decisions` route with the System One question vocabulary (`questions` map keyed by id, `noul` / `choice` / `score`, and the same `criteria` shapes). The proxy sends `state` as `input`: a string passes through, a structured `state` becomes JSON text, and images become typed content blocks (inline base64 with `mime_type`). Question instructions are text only upstream, so a structured `instructions` value becomes JSON text and a question's own image joins the shared evidence. `box` is refused with a `400`. The proxy's 26-level score ceiling still applies, though Gemini accepts up to 255. |
+| `gemini` | `https://generativelanguage.googleapis.com/v1beta` | Gemini Decision 1 (`gemini-decision-1`). Uses Google's `POST /decisions` route with the System One question vocabulary (`questions` map keyed by id, `noul` / `choice` / `score`, and the same `criteria` shapes). The proxy sends `state` as `input`: a string passes through, a structured `state` becomes JSON text, and images become typed content blocks (inline base64 with `mime_type`). Question instructions are text only upstream, so a structured `instructions` value becomes JSON text and a question's own image joins the shared evidence. `box` is refused with a `400`. The proxy's 26-level score ceiling still applies, though Gemini accepts up to 255. `multi_choice` is not forwarded there. |
 | `openai` | `https://api.openai.com/v1` | Bridged: `state` and typed `questions` are translated into a `POST /v1/decisions` request and the answers translated back. `noul` `criteria` maps are folded into the question text, `box` questions are refused with a `400`, and upstream-only fields are dropped. |
 
 Every provider above also serves [`/v1/decisions`](decisions.md) for the same

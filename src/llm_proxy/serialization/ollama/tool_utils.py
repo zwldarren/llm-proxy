@@ -2,7 +2,7 @@
 the streaming mixin and the response parser mixin.
 """
 
-import time
+import secrets
 from typing import Any, cast
 
 import orjson
@@ -18,7 +18,8 @@ def normalize_tool_calls(
 ) -> list[dict[str, Any]] | None:
     """Normalize Ollama tool calls to the OpenAI shape, or ``None`` when empty.
 
-    ``include_index`` adds ``index``; ``created_at`` seeds generated call ids.
+    ``include_index`` adds ``index``; ids missing upstream get a fresh
+    protocol-safe unique id.
     """
     if not isinstance(tool_calls, list) or not tool_calls:
         return None
@@ -40,7 +41,7 @@ def normalize_tool_calls(
         if raw_index is None:
             raw_index = fn.get("index")
         index: int
-        if isinstance(raw_index, int):
+        if isinstance(raw_index, int) and not isinstance(raw_index, bool):
             index = raw_index
         elif isinstance(raw_index, str) and raw_index.isdigit():
             index = int(raw_index)
@@ -53,15 +54,14 @@ def normalize_tool_calls(
         elif raw_args is None:
             args_str = "{}"
         elif isinstance(raw_args, str):
-            args_str = raw_args
+            args_str = raw_args if raw_args.strip() else "{}"
         else:
             args_str = orjson.dumps(raw_args).decode() if raw_args is not None else "{}"
 
         raw_id = call_dict.get("id")
         call_id = str(raw_id).strip() if isinstance(raw_id, str) else ""
         if not call_id:
-            base = created_at or str(int(time.time() * 1000))
-            call_id = f"call_{base}_{index}"
+            call_id = f"call_{secrets.token_hex(12)}"
 
         call_type = call_dict.get("type")
         if not isinstance(call_type, str) or not call_type:

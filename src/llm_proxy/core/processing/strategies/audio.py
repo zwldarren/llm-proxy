@@ -28,7 +28,7 @@ class SpeechStrategy(ProcessingStrategy):
     async def execute(
         self, unified_request: Any, adapter: BaseAdapter, context: RequestContext
     ) -> Any:
-        if unified_request.stream:
+        if unified_request.stream or unified_request.stream_format == "sse":
             return StreamingResponseMarker(unified_request, adapter)
         return await adapter.speech(unified_request)
 

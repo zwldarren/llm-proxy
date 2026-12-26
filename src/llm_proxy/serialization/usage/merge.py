@@ -102,6 +102,34 @@ def merge_latest(target: Usage, source: Usage) -> None:
     )
 
 
+def merge_latest_anthropic(target: Usage, source: Usage) -> None:
+    """Merge an Anthropic observation, keeping the exclusive prompt components separate.
+
+    Anthropic reports ``input_tokens`` beside (not including) the cache counters,
+    and a later ``message_delta`` may restate ``input_tokens`` without repeating
+    the cache fields. Each component takes its own maximum before the inclusive
+    total is recomposed, matching the client-facing chunk converter.
+    """
+    target_raw_input = (
+        target.input_tokens
+        - (target.cache_read_input_tokens or 0)
+        - (target.cache_creation_input_tokens or 0)
+    )
+    source_raw_input = (
+        source.input_tokens
+        - (source.cache_read_input_tokens or 0)
+        - (source.cache_creation_input_tokens or 0)
+    )
+    merged_raw_input = max(target_raw_input, source_raw_input)
+    merge_latest(target, source)
+    target.input_tokens = (
+        merged_raw_input
+        + (target.cache_read_input_tokens or 0)
+        + (target.cache_creation_input_tokens or 0)
+    )
+    target.total_tokens = max(target.total_tokens or 0, target.input_tokens + target.output_tokens)
+
+
 def _merge_details[DetailsT: PromptTokensDetails | CompletionTokensDetails](
     target: DetailsT | None, source: DetailsT | None
 ) -> DetailsT | None:

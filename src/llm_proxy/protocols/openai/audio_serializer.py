@@ -2,6 +2,7 @@
 
 from typing import Any, cast
 
+from llm_proxy.core.exceptions import ValidationError
 from llm_proxy.models import (
     InternalSpeechRequest,
     InternalSpeechResponse,
@@ -22,8 +23,9 @@ class BaseOpenAIAudioSerializer(ProtocolSerializer):
         return "audio"
 
     def parse_request(self, data: dict[str, Any]) -> Any:
-        """Dispatch on request shape: speech has ``input``+``voice``, the rest carry file bytes."""
-        if "input" in data and "voice" in data:
+        """Dispatch on the explicit endpoint kind (speech vs transcription vs translation)."""
+        kind = data.get("_audio_request_kind")
+        if kind == "speech" or (kind is None and "input" in data and "voice" in data):
             return self.parse_speech_request(data)
 
         # File bytes only arrive here from the fallback reparse, which passes
@@ -31,9 +33,14 @@ class BaseOpenAIAudioSerializer(ProtocolSerializer):
         file = data.get("file")
         filename = data.get("filename", "audio.mp3")
         if file is not None and isinstance(file, (bytes, bytearray)):
-            if "timestamp_granularities" in data or "language" in data or "include" in data:
-                return self.parse_transcription_request(data, file, filename)
-            return self.parse_translation_request(data, file, filename)
+            payload = {k: v for k, v in data.items() if k != "_audio_request_kind"}
+            if kind == "translation":
+                return self.parse_translation_request(payload, file, filename)
+            if kind == "transcription":
+                return self.parse_transcription_request(payload, file, filename)
+            # No endpoint marker: the minimal request shape is a valid
+            # transcription, so default to it rather than guessing translation.
+            return self.parse_transcription_request(payload, file, filename)
 
         msg = (
             "parse_request requires file bytes for transcription/translation. "
@@ -68,6 +75,13 @@ class BaseOpenAIAudioSerializer(ProtocolSerializer):
         return {"error": "Invalid response type"}
 
     def parse_speech_request(self, data: dict[str, Any]) -> InternalSpeechRequest:
+        stream_format = data.get("stream_format")
+        if stream_format is not None and stream_format not in ("audio", "sse"):
+            raise ValidationError(
+                message=f"Invalid stream_format '{stream_format}'. Expected one of: audio, sse",
+                code="invalid_request_error",
+                status_code=400,
+            )
         return InternalSpeechRequest(
             model=data["model"],
             input=data["input"],
@@ -102,55 +116,25 @@ class BaseOpenAIAudioSerializer(ProtocolSerializer):
 
     @staticmethod
     def _build_audio_usage(usage) -> dict[str, Any]:
-        """Build the OpenAI Audio usage dict, including duration-based STT billing fields."""
+        """Build the OpenAI Audio usage dict (token or duration variant)."""
+        if usage.audio_duration_seconds is not None:
+            return {"type": "duration", "seconds": usage.audio_duration_seconds}
+
         result: dict[str, Any] = {
+            "type": "tokens",
             "input_tokens": usage.input_tokens,
             "output_tokens": usage.output_tokens,
             "total_tokens": usage.total_tokens,
         }
-        if usage.audio_duration_seconds is not None:
-            result["audio_duration_seconds"] = usage.audio_duration_seconds
-            result["type"] = "duration"
-        else:
-            result["type"] = "tokens"
-
-        if usage.prompt_tokens_details is not None:
-            ptd = usage.prompt_tokens_details
+        ptd = usage.prompt_tokens_details
+        if ptd is not None:
             details: dict[str, Any] = {}
-            for key in (
-                "audio_tokens",
-                "cached_tokens",
-                "text_tokens",
-                "cache_write_tokens",
-                "image_tokens",
-                "video_tokens",
-            ):
+            for key in ("audio_tokens", "text_tokens"):
                 value = getattr(ptd, key, None)
                 if value is not None:
                     details[key] = value
             if details:
                 result["input_token_details"] = details
-
-        ctd = usage.completion_tokens_details
-        if ctd is not None or usage.reasoning_tokens is not None:
-            details = {}
-            for key in (
-                "accepted_prediction_tokens",
-                "audio_tokens",
-                "reasoning_tokens",
-                "rejected_prediction_tokens",
-                "image_tokens",
-            ):
-                value = getattr(ctd, key, None) if ctd is not None else None
-                if value is not None:
-                    details[key] = value
-            # Thinking tokens are canonical on the record; clients read them under
-            # the Realtime dialect's own key (ADR-0025).
-            if usage.reasoning_tokens is not None:
-                details["reasoning_tokens"] = usage.reasoning_tokens
-            if details:
-                result["output_token_details"] = details
-
         return result
 
     def parse_transcription_request(
@@ -169,6 +153,11 @@ class BaseOpenAIAudioSerializer(ProtocolSerializer):
             temperature=data.get("temperature", 0.0),
             timestamp_granularities=data.get("timestamp_granularities"),
             include=data.get("include"),
+            chunking_strategy=data.get("chunking_strategy"),
+            languages=data.get("languages"),
+            keywords=data.get("keywords"),
+            known_speaker_names=data.get("known_speaker_names"),
+            known_speaker_references=data.get("known_speaker_references"),
             stream=data.get("stream", False),
             extra={
                 k: v
@@ -183,6 +172,11 @@ class BaseOpenAIAudioSerializer(ProtocolSerializer):
                     "temperature",
                     "timestamp_granularities",
                     "include",
+                    "chunking_strategy",
+                    "languages",
+                    "keywords",
+                    "known_speaker_names",
+                    "known_speaker_references",
                     "stream",
                 }
             },
@@ -220,6 +214,9 @@ class BaseOpenAIAudioSerializer(ProtocolSerializer):
 
         if response.logprobs is not None:
             result["logprobs"] = response.logprobs
+
+        if response.languages is not None:
+            result["languages"] = response.languages
 
         if response.usage is not None:
             result["usage"] = self._build_audio_usage(response.usage)

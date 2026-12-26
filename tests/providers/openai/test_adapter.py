@@ -407,11 +407,17 @@ class TestOpenAIStreamingErrorPassthrough:
         )
         captured: dict = {}
 
+        class _Response:
+            headers: dict[str, str] = {"x-request-id": "upstream-req-1"}
+
+            def json(self):
+                return {"data": [], "created": 1}
+
         async def fake_post(_url, _headers, body):
             captured["body"] = body
-            return {"data": [], "created": 1}
+            return _Response()
 
-        adapter._post_json_with_retry = fake_post
+        adapter._post_json_response_with_retry = fake_post
 
         await adapter.image_edit(request)
 

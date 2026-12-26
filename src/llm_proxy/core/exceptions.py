@@ -1,3 +1,6 @@
+from typing import Any
+
+
 class LLMProxyError(Exception):
     """Base exception for all LLM Proxy errors."""
 
@@ -90,12 +93,22 @@ class ProviderError(RequestError):
         status_code: int | None = None,
         provider_name: str | None = None,
         original_error: dict | None = None,
+        metadata: dict[str, Any] | None = None,
     ):
         super().__init__(message, code=code, status_code=status_code)
         self.error_type = error_type
         self.param = param
         self.provider_name = provider_name
         self.original_error = original_error
+        self.metadata = metadata
+
+    @property
+    def provider_code(self) -> str | None:
+        """Upstream provider-specific error code, when the provider reports one."""
+        if not self.metadata:
+            return None
+        value = self.metadata.get("provider_code")
+        return str(value) if value is not None else None
 
 
 class ValidationError(LLMProxyError, ValueError):

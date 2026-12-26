@@ -623,11 +623,11 @@ class TestAuditFollowupFixes:
         assert openai_sse is not None
         assert "https://example.com" in openai_sse
 
-        # 2) Anthropic Messages stream projects url_citation -> citations_delta
+        # 2) Anthropic Messages stream keeps an unverifiable URL visible as text
         anth = AnthropicStreamingTransformer(model="glm-4.5")
         anth_sse = anth.transform(transformed)
         assert anth_sse is not None
-        assert "citations_delta" in anth_sse
+        assert "citations_delta" not in anth_sse
         assert "https://example.com" in anth_sse
 
         # 3) OpenResponses stream emits response.output_text.annotation.added

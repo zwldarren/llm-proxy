@@ -72,10 +72,9 @@ class TestParseImageBlockOpenAI:
         assert block.detail == "high"
 
     def test_missing_image_url_dict(self):
-        """When image_url key is missing, it still produces an ImageBlock with empty data."""
-        block = parse_image_block_openai({"type": "image_url"})
-        assert isinstance(block, ImageBlock)
-        assert block.source.data == ""
+        """A missing/empty URL is unparseable and yields None for placeholder."""
+        assert parse_image_block_openai({"type": "image_url"}) is None
+        assert parse_image_block_openai({"type": "image_url", "image_url": {}}) is None
 
     def test_string_image_url(self):
         """Some OpenAI-compatible clients send the bare-string image_url shape."""
@@ -97,14 +96,27 @@ class TestParseImageBlockOpenAI:
         assert block.source.data == "AAAA"
 
     def test_non_string_image_url_does_not_raise(self):
-        block = parse_image_block_openai({"type": "image_url", "image_url": 12345})
+        assert parse_image_block_openai({"type": "image_url", "image_url": 12345}) is None
+
+    def test_data_uri_without_media_type_parses(self):
+        block = parse_image_block_openai(
+            {"type": "image_url", "image_url": {"url": "data:;base64,AAAA"}}
+        )
         assert isinstance(block, ImageBlock)
-        assert block.source.data == ""
+        assert block.source.type == "base64"
+        assert block.source.data == "AAAA"
+        assert block.source.media_type is None
+
+    def test_data_uri_media_type_is_lowercased_and_jpg_aliased(self):
+        block = parse_image_block_openai(
+            {"type": "image_url", "image_url": {"url": "data:IMAGE/JPG;base64,AAAA"}}
+        )
+        assert isinstance(block, ImageBlock)
+        assert block.source.media_type == "image/jpeg"
 
     @pytest.mark.parametrize(
         "url",
         [
-            "data:;base64,AAAA",  # data URI without a media type
             "data:image/svg+xml,%3Csvg%2F%3E",  # URL-encoded, not base64
             "data:image/png;base64,",  # empty base64 payload
         ],

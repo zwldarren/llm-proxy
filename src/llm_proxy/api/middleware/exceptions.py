@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from fastapi import HTTPException, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from llm_proxy.api.error_responses import ErrorResponseBuilder
@@ -70,14 +72,17 @@ def _is_anthropic_path(path: str) -> bool:
 
 
 def protocol_for_request(request: Request) -> ErrorProtocol:
-    """Select the error protocol from the request path.
-
-    Errors on the Anthropic Messages path are formatted in the Anthropic shape
-    (``{"type": "error", "error": {...}}``) so Claude Code parses them natively;
-    everything else uses the OpenAI envelope.
-    """
-    if _is_anthropic_path(request.scope["path"]):
+    """Select the error envelope from the request path (and selected provider)."""
+    path = request.scope["path"]
+    if _is_anthropic_path(path):
         return "anthropic"
+    protocol_name = protocol_name_for_path(path)
+    if protocol_name == "rerank":
+        return "cohere"
+    if protocol_name == "systemone":
+        if facts_for(request).provider_type == "openrouter":
+            return "openrouter_systemone"
+        return "typesafe"
     return "openai"
 
 
@@ -290,10 +295,12 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
         message = detail.get("message", str(detail))
         error_type = detail.get("type", "api_error")
         code = detail.get("code")
+        param = detail.get("param")
     else:
         message = str(detail)
         error_type = "api_error"
         code = None
+        param = None
 
     record_early_failure(
         request, exc, status_code=exc.status_code, error_type=error_type, error_message=message
@@ -302,6 +309,7 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
     return ErrorResponseBuilder.create_json_response(
         message=message,
         error_type=_error_type_for_request(request, error_type),
+        param=param if isinstance(param, str) else None,
         code=code,
         status_code=exc.status_code,
         error_id=request_id,
@@ -353,9 +361,11 @@ def _create_handler(
             error_message=internal_message,
         )
 
+        param = getattr(exc, "param", None)
         return ErrorResponseBuilder.create_json_response(
             message=client_message,
             error_type=_error_type_for_request(request, error_type or "invalid_request_error"),
+            param=param if isinstance(param, str) else None,
             code=error_code,
             status_code=status_code,
             error_id=request_id,
@@ -365,11 +375,51 @@ def _create_handler(
     return handler
 
 
+async def request_validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Anthropic paths return the spec's HTTP 400 envelope, not FastAPI's 422."""
+    path = request.scope["path"]
+    if not _is_anthropic_path(path):
+        if protocol_name_for_path(path) == "rerank":
+            parts: list[str] = []
+            for error in exc.errors()[:5]:
+                location = ".".join(str(part) for part in error.get("loc", ()) if part != "body")
+                message = error.get("msg", "Invalid value")
+                parts.append(f"{location}: {message}" if location else message)
+            return ErrorResponseBuilder.create_json_response(
+                message="Invalid request: " + "; ".join(parts) if parts else "Invalid request",
+                status_code=422,
+                protocol="cohere",
+            )
+        return await request_validation_exception_handler(request, exc)
+    request_id = facts_for(request).request_id
+    parts: list[str] = []
+    for error in exc.errors()[:5]:
+        location = ".".join(str(part) for part in error.get("loc", ()) if part != "body")
+        message = error.get("msg", "Invalid value")
+        parts.append(f"{location}: {message}" if location else message)
+    message = "Invalid request: " + "; ".join(parts) if parts else "Invalid request"
+    record_early_failure(
+        request,
+        exc,
+        status_code=400,
+        error_type="invalid_request_error",
+        error_message=message,
+    )
+    return ErrorResponseBuilder.create_json_response(
+        message=message,
+        error_type="invalid_request_error",
+        status_code=400,
+        error_id=request_id,
+        protocol="anthropic",
+    )
+
+
 def register_exception_handlers(app) -> None:
     """Register every handler in ``EXCEPTION_HANDLER_REGISTRY`` plus the special cases."""
     for exc_type, meta in EXCEPTION_HANDLER_REGISTRY.items():
         handler = _create_handler(meta)
         app.add_exception_handler(exc_type, handler)
+    app.add_exception_handler(RequestValidationError, request_validation_handler)
 
     # HTTPException needs special handling for dict detail parsing
     app.add_exception_handler(HTTPException, http_exception_handler)

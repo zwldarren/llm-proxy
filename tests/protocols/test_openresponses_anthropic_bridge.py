@@ -89,6 +89,7 @@ class TestAnthropicFinalizeMessageDelta:
 
         transformer = AnthropicStreamingTransformer(model="claude-x", request_id="r1")
         transformer.capture_usage({"output_tokens": 9})
+        transformer.capture_stop_reason("end_turn")
         events = _parse_sse_blocks(transformer.finalize())
         deltas = [d for name, d in events if name == "message_delta"]
         assert deltas == [
@@ -201,11 +202,11 @@ class TestThinkingSignatureBridge:
         reasoning = [i for i in formatted["output"] if i["type"] == "reasoning"]
         assert reasoning[0]["encrypted_content"] == "SIG123"
 
-    def test_include_gated_encrypted_content_not_issued_for_openai_blocks(self):
-        """Genuine encrypted_content stays include-gated per spec."""
+    def test_encrypted_content_issued_for_openai_blocks(self):
+        """Genuine encrypted_content received from upstream is preserved."""
         block = ThinkingBlock(thinking="t", encrypted_content="ENC")
         item = _format_thinking_block(block, include=None)
-        assert "encrypted_content" not in item
+        assert item["encrypted_content"] == "ENC"
         item = _format_thinking_block(block, include=["reasoning.encrypted_content"])
         assert item["encrypted_content"] == "ENC"
 

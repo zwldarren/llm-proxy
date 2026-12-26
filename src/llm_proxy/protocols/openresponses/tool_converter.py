@@ -129,7 +129,14 @@ def convert_responses_tools(
         elif tool_type == "custom":
             tools.append(_build_custom_tool(tool_dict))
         elif tool_type == "tool_search":
-            tools.append(OpenAIToolSearchTool(name="tool_search", type="tool_search"))
+            params = {
+                key: value
+                for key, value in tool_dict.items()
+                if key not in ("type", "name") and value is not None
+            }
+            tools.append(
+                OpenAIToolSearchTool(name="tool_search", type="tool_search", params=params)
+            )
         elif tool_type == "namespace":
             ns_name = tool_dict.get("name", "")
             child_tools = tool_dict.get("tools") or []

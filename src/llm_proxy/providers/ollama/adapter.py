@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, cast
 import orjson
 
 from llm_proxy.core.adapter import register_adapter
-from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.core.exceptions import ProviderError, ValidationError
 from llm_proxy.core.reasoning_admission import WireDialect
 from llm_proxy.core.request_type import RequestType
 from llm_proxy.core.utils import as_http_url
@@ -30,6 +30,7 @@ from llm_proxy.serialization.context import BuildContext
 from llm_proxy.serialization.ollama.request_builder import (
     OLLAMA_NATIVE_OPTIONS,
     OLLAMA_NATIVE_TOP_LEVEL_KEYS,
+    OLLAMA_OPTIONS_EXTRA_KEY,
     OLLAMA_RESPONSES_ONLY_KEYS,
     OLLAMA_STALE_OPTION_KEYS,
 )
@@ -192,6 +193,7 @@ class OllamaAdapter(
         | set(OLLAMA_NATIVE_TOP_LEVEL_KEYS)
         | set(OLLAMA_RESPONSES_ONLY_KEYS)
         | set(OLLAMA_STALE_OPTION_KEYS)
+        | {OLLAMA_OPTIONS_EXTRA_KEY}
     )
 
     def _build_chat_raw(self, request: InternalRequest, context: BuildContext) -> dict[str, Any]:
@@ -206,23 +208,24 @@ class OllamaAdapter(
         return outbound.json_body
 
     def _build_speech_raw(self, request: InternalSpeechRequest) -> dict[str, Any]:
-        """Ollama accepts only ``wav`` and ``pcm``; any other codec is served as
-        WAV, which the upstream labels truthfully in ``Content-Type``.
-        """
+        """Ollama accepts only ``wav`` and ``pcm``; other codecs are refused."""
         body = super()._build_speech_raw(request)
         requested = str(body.get("response_format") or "").lower()
-        if requested in self._OLLAMA_SPEECH_FORMATS:
-            body["response_format"] = requested
-        else:
-            logger.info(
-                "Ollama speech supports WAV/PCM only; returning WAV instead of "
-                f"requested response_format={requested!r}."
+        if requested not in self._OLLAMA_SPEECH_FORMATS:
+            raise ValidationError(
+                message=(
+                    f"Ollama speech supports response_format 'wav' or 'pcm'; "
+                    f"got '{request.response_format}'."
+                ),
+                code="invalid_request_error",
+                status_code=400,
             )
-            body["response_format"] = "wav"
+        body["response_format"] = requested
         return body
 
     def speech_stream_media_type(self, request: InternalSpeechRequest) -> str | None:
         """Media type Ollama streams for the effective speech format."""
+        self._build_speech_raw(request)
         requested = (request.response_format or "").lower()
         return "audio/pcm" if requested == "pcm" else "audio/wav"
 
@@ -239,6 +242,7 @@ class OllamaAdapter(
         headers = self._build_headers()
 
         await self._download_images_in_conversation(request, client)
+        request.stream = False
         body = self._build_request_body(request)
 
         async def _make_request():
@@ -258,7 +262,7 @@ class OllamaAdapter(
         )
         from llm_proxy.core.reasoning_cache import try_cache_reasoning_from_response
 
-        try_cache_reasoning_from_response(result)
+        try_cache_reasoning_from_response(result, tenant=request.tenant_id)
         return result
 
     async def stream_chat_completion(
@@ -333,13 +337,15 @@ class OllamaAdapter(
 
                         try:
                             chunk_data = orjson.loads(line_str)
+                            if not isinstance(chunk_data, dict):
+                                continue
 
                             # Ollama reports mid-stream failures as an
                             # {"error": ...} JSON line inside an HTTP 200 stream; its
                             # server can only set the status for errors preceding any
                             # streamed content. Without this the client would see an
                             # empty or truncated response ending in a normal [DONE].
-                            if "error" in chunk_data:
+                            if chunk_data.get("error"):
                                 error_message, error_type = self._extract_error_from_body(
                                     chunk_data, "Ollama stream error"
                                 )
@@ -367,6 +373,8 @@ class OllamaAdapter(
                             continue
 
                 if not done_sent:
+                    for final_chunk in converter.finalize_chunks():
+                        yield final_chunk
                     yield "[DONE]"
 
             except ProviderError:

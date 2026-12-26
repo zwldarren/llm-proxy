@@ -28,6 +28,9 @@ class BaseOpenAIImagesSerializer(ProtocolSerializer):
     _SIZE_MULTIPLE = 16
     _SIZE_MAX_EDGE = 3840
     _SIZE_MAX_RATIO = 3
+    _STILL_FORMATS = frozenset({"png", "jpeg", "webp"})
+    _OUTPUT_FORMATS = _STILL_FORMATS | frozenset({"gif", "svg"})
+    _ENVELOPE_FORMATS = frozenset({"gif", "svg"})
 
     #: Fields the concrete serializer consumes; every other body key is a provider
     #: extension that rides ``InternalImageRequest.extra`` /
@@ -68,21 +71,22 @@ class BaseOpenAIImagesSerializer(ProtocolSerializer):
         field: str,
         default: int | None,
         minimum: int,
-        maximum: int,
+        maximum: int | None = None,
     ) -> int | None:
         if value is None:
             return default
+        label = f"between {minimum} and {maximum}" if maximum is not None else f"at least {minimum}"
         try:
             parsed = int(value)
         except (TypeError, ValueError) as exc:
             raise ValidationError(
-                message=f"{field} must be an integer between {minimum} and {maximum}",
+                message=f"{field} must be an integer {label}",
                 code="invalid_request_error",
                 status_code=400,
             ) from exc
-        if not minimum <= parsed <= maximum:
+        if parsed < minimum or (maximum is not None and parsed > maximum):
             raise ValidationError(
-                message=f"{field} must be between {minimum} and {maximum}",
+                message=f"{field} must be {label}",
                 code="invalid_request_error",
                 status_code=400,
             )
@@ -148,6 +152,7 @@ class BaseOpenAIImagesSerializer(ProtocolSerializer):
                     ("url", img.url),
                     ("b64_json", img.b64_json),
                     ("revised_prompt", img.revised_prompt),
+                    ("encrypted_edit_state", img.encrypted_edit_state),
                 ]
                 if v is not None
             }
@@ -157,6 +162,8 @@ class BaseOpenAIImagesSerializer(ProtocolSerializer):
             "created": response.created,
             "data": data,
         }
+        if response.model:
+            result["model"] = response.model
         if response.background:
             result["background"] = response.background
         if response.output_format:
@@ -165,6 +172,10 @@ class BaseOpenAIImagesSerializer(ProtocolSerializer):
             result["quality"] = response.quality
         if response.size:
             result["size"] = response.size
+        if response.safety_identifier is not None:
+            result["safety_identifier"] = response.safety_identifier
+        if response.svg_usage is not None:
+            result["svg_usage"] = response.svg_usage
         if response.usage:
             details = response.usage.prompt_tokens_details
             if isinstance(details, dict):
@@ -177,13 +188,34 @@ class BaseOpenAIImagesSerializer(ProtocolSerializer):
                 "text_tokens": text_tokens or 0,
                 "image_tokens": image_tokens or 0,
             }
-            result["usage"] = {
+            usage_body: dict[str, Any] = {
                 "input_tokens": response.usage.input_tokens,
                 "output_tokens": response.usage.output_tokens,
                 "total_tokens": response.usage.total_tokens,
                 "input_tokens_details": input_tokens_details,
             }
+            completion_details = response.usage.completion_tokens_details
+            if completion_details is not None:
+                out_text = getattr(completion_details, "text_tokens", None)
+                out_image = getattr(completion_details, "image_tokens", None)
+                if out_text is not None or out_image is not None:
+                    usage_body["output_tokens_details"] = {
+                        "text_tokens": out_text or 0,
+                        "image_tokens": out_image or 0,
+                    }
+            result["usage"] = usage_body
         return result
+
+    def _parse_svg(self, raw_svg: Any) -> dict[str, Any] | None:
+        if raw_svg is None:
+            return None
+        if not isinstance(raw_svg, dict):
+            raise ValidationError(
+                message="svg must be an object",
+                code="invalid_request_error",
+                status_code=400,
+            )
+        return raw_svg
 
     def _parse_images(self, raw_images: list[dict] | None) -> list[ImageEditSource]:
         if not raw_images:
@@ -244,14 +276,10 @@ class ImageGenerationsSerializer(BaseOpenAIImagesSerializer):
             "frame_duration_ms",
             "partial_images",
             "stream",
+            "safety_identifier",
+            "svg",
         }
     )
-
-    #: GPT Image 2.6 adds ``gif``/``svg`` for generation only; edits keeps these.
-    _STILL_FORMATS = frozenset({"png", "jpeg", "webp"})
-    _OUTPUT_FORMATS = _STILL_FORMATS | frozenset({"gif", "svg"})
-    #: Formats whose envelope cannot stream, return partial images, or compress.
-    _ENVELOPE_FORMATS = frozenset({"gif", "svg"})
 
     @property
     def protocol_name(self) -> str:
@@ -345,15 +373,15 @@ class ImageGenerationsSerializer(BaseOpenAIImagesSerializer):
             maximum=3,
         )
         frame_count = self._parse_int_range(
-            data.get("frame_count"), field="frame_count", default=None, minimum=2, maximum=64
+            data.get("frame_count"), field="frame_count", default=None, minimum=2, maximum=16
         )
         frame_duration_ms = self._parse_int_range(
             data.get("frame_duration_ms"),
             field="frame_duration_ms",
             default=None,
             minimum=20,
-            maximum=2000,
         )
+        svg = self._parse_svg(data.get("svg"))
         self._validate_output_format_constraints(
             output_format=output_format,
             n=n,
@@ -382,6 +410,8 @@ class ImageGenerationsSerializer(BaseOpenAIImagesSerializer):
             frame_count=frame_count,
             frame_duration_ms=frame_duration_ms,
             partial_images=partial_images,
+            safety_identifier=data.get("safety_identifier"),
+            svg=svg,
             extra=self._parse_extra(data),
         )
 
@@ -413,12 +443,80 @@ class ImageEditsSerializer(BaseOpenAIImagesSerializer):
             "size",
             "user",
             "stream",
+            "complexity",
+            "encrypted_edit_state",
+            "frame_count",
+            "frame_duration_ms",
+            "markup",
+            "previous_request_id",
+            "safety_identifier",
+            "store",
+            "svg",
         }
     )
 
     @property
     def protocol_name(self) -> str:
         return "image_edits"
+
+    def _validate_edit_output_constraints(
+        self,
+        *,
+        output_format: str | None,
+        n: int,
+        stream: bool,
+        partial_images: int | None,
+        output_compression: int | None,
+        frame_count: int | None,
+        frame_duration_ms: int | None,
+        has_mask: bool,
+        has_markup: bool,
+    ) -> None:
+        has_frame_params = frame_count is not None or frame_duration_ms is not None
+        if has_frame_params and output_format != "gif":
+            raise ValidationError(
+                message=(
+                    "frame_count and frame_duration_ms are for GIF output only; "
+                    f"output_format is {output_format!r}"
+                ),
+                code="invalid_request_error",
+                status_code=400,
+            )
+        if has_mask and has_markup:
+            raise ValidationError(
+                message="mask and markup cannot be combined",
+                code="invalid_request_error",
+                status_code=400,
+            )
+        if output_format == "gif" and has_mask:
+            raise ValidationError(
+                message="output_format 'gif' does not support mask",
+                code="invalid_request_error",
+                status_code=400,
+            )
+        if output_format not in self._ENVELOPE_FORMATS:
+            return
+        unsupported = []
+        if stream:
+            unsupported.append("stream")
+        if partial_images:
+            unsupported.append("partial_images")
+        if output_compression is not None:
+            unsupported.append("output_compression")
+        if unsupported:
+            raise ValidationError(
+                message=(
+                    f"output_format '{output_format}' does not support {', '.join(unsupported)}"
+                ),
+                code="invalid_request_error",
+                status_code=400,
+            )
+        if output_format == "svg" and n != 1:
+            raise ValidationError(
+                message="output_format 'svg' requires n to be 1",
+                code="invalid_request_error",
+                status_code=400,
+            )
 
     def parse_request(self, data: dict[str, Any]) -> InternalImageEditRequest:
         size = self._parse_size(data.get("size"))
@@ -439,11 +537,22 @@ class ImageEditsSerializer(BaseOpenAIImagesSerializer):
         moderation = self._validate_choice(
             data.get("moderation"), "moderation", frozenset({"low", "auto"})
         )
+        complexity = self._validate_choice(
+            data.get("complexity"), "complexity", frozenset({"low", "medium", "high"})
+        )
         output_format = self._validate_choice(
-            data.get("output_format"), "output_format", frozenset({"png", "jpeg", "webp"})
+            data.get("output_format"), "output_format", self._OUTPUT_FORMATS
         )
         response_format = self._validate_choice(
             data.get("response_format"), "response_format", frozenset({"url", "b64_json"})
+        )
+        stream = bool(data.get("stream", False))
+        output_compression = self._parse_int_range(
+            data.get("output_compression"),
+            field="output_compression",
+            default=None,
+            minimum=0,
+            maximum=100,
         )
         partial_images = self._parse_int_range(
             data.get("partial_images"),
@@ -452,35 +561,69 @@ class ImageEditsSerializer(BaseOpenAIImagesSerializer):
             minimum=0,
             maximum=3,
         )
+        frame_count = self._parse_int_range(
+            data.get("frame_count"), field="frame_count", default=None, minimum=2, maximum=16
+        )
+        frame_duration_ms = self._parse_int_range(
+            data.get("frame_duration_ms"),
+            field="frame_duration_ms",
+            default=None,
+            minimum=20,
+        )
 
         # JSON bodies carry ``images``; multipart ``image``/``image[]``
         # uploads are handled by the endpoint.
         images = self._parse_images(data.get("images"))
+        mask = self._parse_mask(data.get("mask"))
+        markup = self._parse_mask(data.get("markup"))
+        previous_request_id = data.get("previous_request_id")
+        if not images and not previous_request_id:
+            raise ValidationError(
+                message="images is required unless previous_request_id is provided",
+                code="invalid_request_error",
+                status_code=400,
+            )
+        self._validate_edit_output_constraints(
+            output_format=output_format,
+            n=n,
+            stream=stream,
+            partial_images=partial_images,
+            output_compression=output_compression,
+            frame_count=frame_count,
+            frame_duration_ms=frame_duration_ms,
+            has_mask=mask is not None,
+            has_markup=markup is not None,
+        )
+        store_value = data.get("store")
+        store = store_value if isinstance(store_value, bool) else None
 
         return InternalImageEditRequest(
             model=data.get("model", ""),
             prompt=data.get("prompt", ""),
             images=images,
-            mask=self._parse_mask(data.get("mask")),
-            stream=data.get("stream", False),
+            mask=mask,
+            stream=stream,
             background=background,
             input_fidelity=input_fidelity,
             moderation=moderation,
             n=n,
             response_format=response_format,
-            output_compression=self._parse_int_range(
-                data.get("output_compression"),
-                field="output_compression",
-                default=None,
-                minimum=0,
-                maximum=100,
-            ),
+            output_compression=output_compression,
             output_format=output_format,
             partial_images=partial_images,
             quality=quality,
             size=size,
             size_auto=size_raw == "auto",
             user=data.get("user"),
+            complexity=complexity,
+            encrypted_edit_state=data.get("encrypted_edit_state"),
+            frame_count=frame_count,
+            frame_duration_ms=frame_duration_ms,
+            markup=markup,
+            previous_request_id=previous_request_id,
+            safety_identifier=data.get("safety_identifier"),
+            store=store,
+            svg=self._parse_svg(data.get("svg")),
             extra=self._parse_extra(data),
         )
 

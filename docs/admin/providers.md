@@ -109,7 +109,7 @@ search uses its own separate credentials and is not part of the provider key rin
 | `chutes` | Chat Completions | `https://llm.chutes.ai/v1` |
 | `mistral` | Chat Completions | `https://api.mistral.ai/v1` |
 | `cohere` | Native Cohere v2 (`/v2/chat`, `/v2/embed`, `/v2/rerank`, `/v2/audio/transcriptions`) | `https://api.cohere.com` |
-| `nanogpt` | Chat Completions | `https://nano-gpt.com/api/v1` |
+| `nanogpt` | Chat Completions | `https://api.nano-gpt.com/api/v1` |
 | `opencode-zen` | Per-model dialect: Chat Completions / Anthropic / Responses / Google / System One (see below) | `https://opencode.ai/inference` |
 | `opencode-go` | Same gateway, subscription lane (own model catalog) | `https://opencode.ai/inference/go` |
 | `command-code` | Per-model dialect: Chat Completions / Anthropic / Responses / System One (see below) | `https://api.commandcode.ai/provider/v1` |

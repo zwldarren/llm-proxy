@@ -71,11 +71,27 @@ class ErrorResponseBuilder(ErrorFormatter):
                 error_type=error.error_type or "api_error",
                 request_id=request_id,
             )
+        if protocol == "cohere":
+            body: dict[str, Any] = {"message": error.message}
+            original = error.original_error
+            if isinstance(original, dict) and isinstance(original.get("id"), str):
+                body["id"] = original["id"]
+            return body
+        if protocol == "typesafe":
+            return {"detail": error.message}
+        if protocol == "openrouter_systemone":
+            return {
+                "error": {
+                    "code": error.status_code if error.status_code is not None else 500,
+                    "message": error.message,
+                }
+            }
+        code = error.code if error.code and error.code != "internal_error" else None
         return ErrorResponseBuilder._create_openai_error(
             message=error.message,
             error_type=error.error_type or "api_error",
             param=error.param,
-            code=error.code,
+            code=code,
         )
 
     @staticmethod
@@ -102,16 +118,16 @@ class ErrorResponseBuilder(ErrorFormatter):
         code: str | None = None,
         error_id: str | None = None,
     ) -> dict[str, Any]:
+        # The official ErrorResponse schema requires all four members; ``param``
+        # and ``code`` are nullable but must be present.
         error_body: dict[str, Any] = {
             "error": {
                 "message": message,
                 "type": error_type,
+                "param": param,
+                "code": code,
             }
         }
-        if param is not None:
-            error_body["error"]["param"] = param
-        if code is not None:
-            error_body["error"]["code"] = code
         if error_id is not None:
             error_body["error"]["error_id"] = error_id
         return error_body
@@ -164,6 +180,12 @@ class ErrorResponseBuilder(ErrorFormatter):
                 # value as error.error_id.
                 request_id=error_id,
             )
+        elif protocol == "cohere":
+            error_body = {"message": message}
+        elif protocol == "typesafe":
+            error_body = {"detail": message}
+        elif protocol == "openrouter_systemone":
+            error_body = {"error": {"code": status_code, "message": message}}
         else:
             error_body = ErrorResponseBuilder._create_openai_error(
                 message=message,

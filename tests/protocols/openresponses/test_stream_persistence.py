@@ -76,13 +76,12 @@ async def test_persists_completed_stream_response_with_materialized_input():
     assert body["status"] == "completed"
     assert body["output"][0]["content"][0]["text"] == "hello"
     # The materialized conversation is attached so continuations can replay it.
-    assert body["input"] == [
-        {
-            "type": "message",
-            "role": "user",
-            "content": [{"type": "input_text", "text": "hi"}],
-        }
-    ]
+    assert len(body["input"]) == 1
+    stored_item = body["input"][0]
+    assert stored_item["type"] == "message"
+    assert stored_item["role"] == "user"
+    assert stored_item["content"] == [{"type": "input_text", "text": "hi"}]
+    assert isinstance(stored_item["id"], str) and stored_item["id"]
 
 
 @pytest.mark.asyncio

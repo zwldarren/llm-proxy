@@ -84,6 +84,7 @@ class GeminiInteractionsResponseParserMixin:
         # and attach it to the calls that follow. The adapter caches it by tool
         # call id for the next request.
         last_thought_signature: str | None = None
+        call_index = 0
 
         for step in response.get("steps", []) or []:
             if not isinstance(step, dict):
@@ -117,14 +118,17 @@ class GeminiInteractionsResponseParserMixin:
                         )
                     )
             elif step_type == "function_call":
+                name = step.get("name", "")
                 block = ToolUseBlock(
-                    id=step.get("id") or f"{step.get('name', '')}_call",
-                    name=step.get("name", ""),
+                    id=step.get("id") or f"{name}_call_{call_index}",
+                    name=name,
                     input=step.get("arguments") or {},
                 )
+                call_index += 1
                 extra: dict[str, Any] = {}
-                if last_thought_signature:
-                    extra["thought_signature"] = last_thought_signature
+                signature = step.get("signature") or last_thought_signature
+                if signature:
+                    extra["thought_signature"] = signature
                 if builtin_steps:
                     extra["gemini_tool_parts"] = list(builtin_steps)
                     builtin_steps.clear()
@@ -189,6 +193,8 @@ class GeminiInteractionsResponseParserMixin:
             finish_reason = "tool_calls"
 
         provider_info: dict[str, Any] = {"provider": "gemini-interactions"}
+        if response.get("continuation_token"):
+            provider_info["continuationToken"] = response["continuation_token"]
         if search_suggestions:
             # Search Suggestions HTML must be rendered alongside grounded results;
             # preserve it on the internal response for logging/projection.

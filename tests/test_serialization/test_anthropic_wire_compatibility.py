@@ -1438,7 +1438,15 @@ def test_stream_thinking_block_start_carries_signature():
     """
     transformer = AnthropicStreamingTransformer(model="claude-x", request_id="msg_1")
     sse = transformer.transform(
-        {"choices": [{"index": 0, "delta": {"reasoning_content": "step"}, "finish_reason": None}]}
+        {
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {"reasoning_content": "step", "reasoning_signature": "sig"},
+                    "finish_reason": None,
+                }
+            ]
+        }
     )
     start = [frame for frame in (sse or "").split("\n\n") if "content_block_start" in frame]
     assert start, "no content_block_start emitted"
@@ -1574,16 +1582,10 @@ def test_non_streaming_url_citation_projects_to_char_location(protocol):
         ],
     )
     out = protocol.format_response(internal)
-    citation = out["content"][0]["citations"][0]
-    assert citation == {
-        "type": "char_location",
-        "cited_text": "Alpha",
-        "document_index": 0,
-        "document_title": "A",
-        "file_id": "https://a.example",
-        "start_char_index": 0,
-        "end_char_index": 5,
-    }
+    # A bare URL annotation has no verifiable source document: keep it visible
+    # instead of fabricating a char_location against document 0.
+    assert "citations" not in out["content"][0]
+    assert "[A](https://a.example)" in out["content"][0]["text"]
 
 
 def test_stream_annotations_project_to_anthropic_citations_delta():
@@ -1619,7 +1621,6 @@ def test_stream_annotations_project_to_anthropic_citations_delta():
         transformer.finalize(),
     ]
     sse = "".join(frame or "" for frame in frames)
-    assert '"citations_delta"' in sse
-    assert '"type":"char_location"' in sse
-    assert '"cited_text":"Alpha"' in sse
-    assert '"file_id":"https://a.example"' in sse
+    assert '"citations_delta"' not in sse
+    assert '"type":"char_location"' not in sse
+    assert "[A](https://a.example)" in sse

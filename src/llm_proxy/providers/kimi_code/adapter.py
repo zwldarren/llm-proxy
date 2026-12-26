@@ -8,7 +8,10 @@ no OpenAI Responses endpoint, so no Responses passthrough is declared.
 Pay-as-you-go Moonshot keys belong to the ``moonshot`` provider type.
 """
 
+from typing import Any
+
 from llm_proxy.core.adapter import register_adapter
+from llm_proxy.providers.openai_compatible._kimi import apply_kimi_k3_constraints
 from llm_proxy.providers.openai_compatible._native import NativePassthroughChatBase
 
 
@@ -29,6 +32,14 @@ class KimiCodeAdapter(NativePassthroughChatBase):
     #: The Messages endpoint hangs off the same root as the chat base, so it derives
     #: as ``{base_url}/messages`` and follows relay base_url overrides.
     ANTHROPIC_MESSAGES_PATH = "/messages"
+
+    def _build_request_body(self, request: Any) -> dict[str, Any]:
+        body = super()._build_request_body(request)
+        return apply_kimi_k3_constraints(body, request.model)
+
+    def native_body_hook(self, body: dict[str, Any]) -> dict[str, Any]:
+        body = super().native_body_hook(body)
+        return apply_kimi_k3_constraints(body)
 
     def _build_headers(
         self,

@@ -27,7 +27,7 @@ from llm_proxy.models.systemone import (
 from llm_proxy.models.types import Usage
 from llm_proxy.serialization.context import BuildContext
 from llm_proxy.serialization.openai.components.request_builder import OpenAIRequestBuilder
-from llm_proxy.serialization.providers.field_utils import as_count, reported_cost
+from llm_proxy.serialization.providers.field_utils import as_count, reported_echo_cost
 from llm_proxy.serialization.providers.field_utils import (
     extract_unknown_response_fields as _extract_unknown_fields,
 )
@@ -242,9 +242,10 @@ class ProviderSerializer(ABC):
             document if isinstance(document, str) else document.to_wire()
             for document in request.documents
         ]
+        query = request.query if isinstance(request.query, str) else request.query.to_wire()
         body: dict[str, Any] = {
             "model": request.model,
-            "query": request.query,
+            "query": query,
             "documents": documents,
         }
         if request.top_n is not None:
@@ -287,12 +288,14 @@ class ProviderSerializer(ABC):
             if not isinstance(item, dict):
                 continue
             score = item.get("relevance_score", 0.0)
+            embedding = item.get("embedding")
             results.append(
                 RerankResult(
                     index=item.get("index", 0),
                     relevance_score=float(score) if isinstance(score, int | float) else 0.0,
                     document=RerankDocument.from_wire(item.get("document")),
                     relevant_spans=_reported_spans(item.get("relevant_spans")),
+                    embedding=embedding if isinstance(embedding, list | str) else None,
                 )
             )
         return results
@@ -364,11 +367,13 @@ class ProviderSerializer(ABC):
                 reasoning_tokens=reasoning or None,
             )
             provider_info["systemone_usage"] = raw_usage
-            cost = reported_cost(raw_usage)
+            cost = reported_echo_cost(raw_usage)
             if cost is not None:
                 # Provider-reported billed cost; the billing pipeline reads it
                 # in preference to a local estimate (same key as chat/media).
                 provider_info["openrouter_cost"] = cost
+        if "annotations" in response:
+            provider_info["systemone_annotations"] = response["annotations"]
 
         return InternalSystemOneResponse(
             model=response.get("model") or model,
@@ -407,7 +412,7 @@ class ProviderSerializer(ABC):
         provider_info: dict[str, Any] = {}
         if isinstance(raw_usage, dict):
             provider_info["decisions_usage"] = raw_usage
-            cost = reported_cost(raw_usage)
+            cost = reported_echo_cost(raw_usage)
             if cost is not None:
                 # Provider-reported billed cost; the billing pipeline reads it in
                 # preference to a local estimate.
@@ -452,7 +457,7 @@ def _rerank_usage_echo(raw_usage: dict[str, Any]) -> dict[str, Any]:
     search_units = as_count(raw_usage.get("search_units"))
     if search_units is not None:
         echo["search_units"] = search_units
-    cost = reported_cost(raw_usage)
+    cost = reported_echo_cost(raw_usage)
     if cost is not None:
         echo["cost"] = cost
     return echo

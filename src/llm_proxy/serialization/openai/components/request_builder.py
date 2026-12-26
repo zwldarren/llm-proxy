@@ -1,11 +1,12 @@
 import logging
+import re
 import threading
 import time
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 from llm_proxy.models import InternalRequest
-from llm_proxy.models.tools import ToolChoiceAllowedTools
+from llm_proxy.models.tools import ToolChoiceAllowedTools, filter_tools_for_allowed_choice
 from llm_proxy.models.tools.openai_builtin import (
     web_search_options_requested,
     with_web_search_options,
@@ -15,7 +16,10 @@ from llm_proxy.serialization.hosted_tools import (
     chat_search_unsupported_reason,
     render_chat_native_tools,
 )
-from llm_proxy.serialization.openai.converter import format_conversation
+from llm_proxy.serialization.openai.converter import (
+    _supports_native_custom_tools,
+    format_conversation,
+)
 
 if TYPE_CHECKING:
     from llm_proxy.serialization.context import BuildContext
@@ -23,6 +27,12 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _DEFAULT_REASONING_FIELD = "reasoning_content"
+_O_SERIES_MODEL_RE = re.compile(r"^(?:[^/]+/)?o\d+(?:$|[-.])")
+# Dialects whose chat schema only declares ``max_tokens``; the OpenAI alias is
+# either rejected or ignored by them.
+_MAX_TOKENS_ONLY_PROVIDERS = frozenset(
+    {"deepseek", "mistral", "moonshot", "kimi-code", "qwen", "qwen-intl"}
+)
 _CACHE_MAX_SIZE = 100
 _CACHE_TTL_SECONDS = 3600
 
@@ -78,7 +88,7 @@ class OpenAIRequestBuilder:
         }
 
         body = self._build_stream_options(body, request)
-        body = self._build_params(body, request)
+        body = self._build_params(body, request, context)
         body = self._build_response_format(body, request)
 
         # ``web_search_options`` is the OpenAI chat field for "please search".
@@ -127,18 +137,23 @@ class OpenAIRequestBuilder:
         return body
 
     @staticmethod
-    def _build_params(body: dict[str, Any], request: InternalRequest) -> dict[str, Any]:
+    def _build_params(
+        body: dict[str, Any], request: InternalRequest, context: BuildContext | None = None
+    ) -> dict[str, Any]:
         # ``max_completion_tokens`` is OpenAI's non-deprecated, o-series-compatible
         # replacement for ``max_tokens``; the protocol parser mirrors an isolated
         # ``max_completion_tokens`` into ``max_tokens`` so non-OpenAI providers
-        # still get the limit. When both are sent with different values the
-        # explicit ``max_tokens`` wins; otherwise emit ``max_completion_tokens``.
+        # still get the limit. Legacy dialects only declare ``max_tokens``, so the
+        # field name follows the provider capability. When both are sent with
+        # different values the explicit ``max_tokens`` wins.
         max_completion_tokens = (
             request.params.openai.max_completion_tokens
             if request.params.openai is not None
             else None
         )
         max_tokens = request.params.max_tokens
+        model = body.get("model") or request.model or ""
+        supports_completion_field = not OpenAIRequestBuilder._max_tokens_only(context)
         if (
             max_tokens is not None
             and max_completion_tokens is not None
@@ -146,9 +161,15 @@ class OpenAIRequestBuilder:
         ):
             body["max_tokens"] = max_tokens
         elif max_completion_tokens is not None:
-            body["max_completion_tokens"] = max_completion_tokens
+            if supports_completion_field:
+                body["max_completion_tokens"] = max_completion_tokens
+            else:
+                body["max_tokens"] = max_completion_tokens
         elif max_tokens is not None:
-            body["max_tokens"] = max_tokens
+            if supports_completion_field and _O_SERIES_MODEL_RE.prefixmatch(str(model).lower()):
+                body["max_completion_tokens"] = max_tokens
+            else:
+                body["max_tokens"] = max_tokens
         for attr in (
             "temperature",
             "top_p",
@@ -160,6 +181,31 @@ class OpenAIRequestBuilder:
             val = getattr(request.params, attr, None)
             if val is not None:
                 body[attr] = val
+        return body
+
+    @staticmethod
+    def _max_tokens_only(context: BuildContext | None) -> bool:
+        if context is None:
+            return False
+        provider_type = (context.provider_type or context.provider_name or "").lower()
+        return provider_type in _MAX_TOKENS_ONLY_PROVIDERS
+
+    @staticmethod
+    def normalize_max_tokens_for_provider(
+        body: dict[str, Any], provider_type: str | None
+    ) -> dict[str, Any]:
+        """Rename/drop ``max_completion_tokens`` for max_tokens-only dialects.
+
+        Runs on every request tier (including raw-reused bodies) so a client's
+        OpenAI alias never reaches DeepSeek/Mistral/Qwen/Moonshot verbatim.
+        """
+        if (provider_type or "").lower() not in _MAX_TOKENS_ONLY_PROVIDERS:
+            return body
+        if "max_completion_tokens" not in body:
+            return body
+        value = body.pop("max_completion_tokens")
+        if body.get("max_tokens") is None:
+            body["max_tokens"] = value
         return body
 
     @staticmethod
@@ -179,6 +225,13 @@ class OpenAIRequestBuilder:
         context: BuildContext,
         tools: list[Any] | None = None,
     ) -> dict[str, Any]:
+        legacy_functions = request.extra.get("_legacy_functions")
+        if legacy_functions and context.target_endpoint == "chat_completions":
+            body["functions"] = legacy_functions
+            if "_legacy_function_call" in request.extra:
+                body["function_call"] = request.extra["_legacy_function_call"]
+            return body
+
         tool_list = request.tools if tools is None else tools
         if not tool_list and not request.tool_choice:
             return body
@@ -188,18 +241,13 @@ class OpenAIRequestBuilder:
         )
 
         handler = OpenAIToolsHandler()
+        native_custom = _supports_native_custom_tools(context)
         if tool_list:
             tool_list = list(tool_list)
             # Enforce the allowed_tools hard constraint (Chat Completions has no
             # allowed_tools concept): filter the set and use the mode as tool_choice.
             if isinstance(request.tool_choice, ToolChoiceAllowedTools):
-                allowed_names = {
-                    t.get("name", "")
-                    for t in request.tool_choice.allowed_tools.tools
-                    if isinstance(t, dict)
-                }
-                if allowed_names:
-                    tool_list = [t for t in tool_list if getattr(t, "name", None) in allowed_names]
+                tool_list = filter_tools_for_allowed_choice(tool_list, request.tool_choice)
             # Hosted tools run on the upstream, so they render in that provider's
             # dialect instead of going to the handler (functions / custom tools only).
             native_entries: list[dict[str, Any]] = []
@@ -208,7 +256,11 @@ class OpenAIRequestBuilder:
                     tool_list, context.provider_type
                 )
                 body.update(search_body)
-            built = handler.build_tools(tool_list, target_endpoint=context.target_endpoint)
+            built = handler.build_tools(
+                tool_list,
+                target_endpoint=context.target_endpoint,
+                native_custom=native_custom,
+            )
             built = [*(built or []), *native_entries]
             if built:
                 body["tools"] = built
@@ -216,7 +268,9 @@ class OpenAIRequestBuilder:
         # (e.g. every declared tool was a Responses-only hosted tool).
         if request.tool_choice and body.get("tools"):
             body["tool_choice"] = handler.build_tool_choice(
-                request.tool_choice, target_endpoint=context.target_endpoint
+                request.tool_choice,
+                target_endpoint=context.target_endpoint,
+                native_custom=native_custom,
             )
         return body
 
@@ -391,6 +445,7 @@ class OpenAIRequestBuilder:
                     # ``reasoning`` is rebuilt by ``_build_reasoning_object`` so
                     # the derived effort and client fields merge into one object.
                     and not (k == "reasoning" and reasoning_object)
+                    and k not in ("_legacy_functions", "_legacy_function_call", "_system_blocks")
                 }
             )
         if context.reasoning_object:

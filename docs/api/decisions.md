@@ -109,6 +109,11 @@ An `input_image` part takes an **inline base64 data URL**
 is rejected. At most 128 image parts are allowed in one request, counting the
 ones a question's instructions carry.
 
+`input_json.data` is a JSON object or an **array of objects** (arrays of scalars
+are rejected). Tool outputs (`function_call_output` /
+`custom_tool_call_output.output`) accept only `input_text` and `input_image`
+parts, never `input_json`.
+
 `model` (required) selects the decision model. Point the model at a provider
 whose type supports evaluation: `openai` for the Decisions endpoint itself, or
 `typesafe`, `openrouter`, `ollama`, `command-code` and the `opencode-*` gateway
@@ -117,10 +122,12 @@ lanes for the System One models the proxy bridges onto it.
 `questions` (required) is the ordered list of 1–400 questions; answers come back
 in the same order. Every question has a `type` and `instructions`, and may carry
 a `name` (a string when given; explicit `null` is rejected) that the answer
-echoes. Names must be unique, and a name starting with `__unnamed_question_` is
-rejected because the proxy reserves that prefix for unnamed questions when
-translating for a System One upstream. An unnamed question answers with
-`"name": null`.
+echoes. An empty string `""` is a provided name and round-trips unchanged through
+the System One bridge; an omitted name answers with `"name": null`. Native
+OpenAI accepts duplicate names and typed choice values, including `true` beside
+`"true"`; the System One bridge additionally requires unique names, rejects the
+reserved `__unnamed_question_` prefix, and rejects boolean/string choice-key
+collisions with `400`.
 
 `instructions` is a string, or a list of `input_text`/`input_image`/`input_json`
 parts so one question can carry its own image next to its text.
@@ -174,10 +181,10 @@ and lets the upstream that does not support the request answer for itself:
   by the other two.
 - `choice` takes 2–255 options.
 - `questions` takes 1–400 entries.
-- Question names must be unique when given, and choice option values must stay
-  distinct after a boolean is written as its word: the bridge keys a System One
-  `criteria` map by string, where `true` and `"true"` would collapse into one
-  option.
+- The System One bridge (not the native OpenAI path) requires unique non-empty
+  key space for names and choice keys: duplicate names, the reserved
+  `__unnamed_question_` prefix, and a boolean choice beside its string form are
+  rejected with `400` only on that bridge path.
 
 ## Response
 
@@ -199,8 +206,10 @@ this envelope's usage object; an upstream reporting a different vocabulary
 (Gemini's `total_input_tokens`, System One's flat pair) is mapped onto it
 instead, so the client always sees the fields above.
 
-An unnamed question has no `name` in its answer; correlate it by position. A
-bridged answer omits `confidence` when the System One upstream reported none.
+An unnamed question has `"name": null` in its answer; correlate it by position.
+An explicit `""` name stays `""`. A bridged answer whose System One upstream
+omits the required `confidence` fails with a diagnosable `502` rather than
+returning a Decisions body missing a required field.
 
 ## Provider support
 
@@ -269,9 +278,11 @@ Both directions are lossless except where one envelope has no field for a fact:
 
 - A `noul` rubric (`criteria.true`/`criteria.false`) is folded into the
   instructions, since a `predicate` has no rubric field.
-- A `box` question is refused with a `400`: the Decisions envelope has no
-  question that answers with coordinates, so the answer would otherwise have to
-  be invented or dropped.
+- A `box` or `multi_choice` question is refused with a `400`: the Decisions
+  envelope has no question that answers with coordinates or multi-choice
+  subsets, so the answer would otherwise have to be invented or dropped.
+- Missing/null System One `instructions` become an empty string for the
+  Decisions envelope (never the literal text `"null"`).
 - A structured `state` without recognised content parts becomes JSON text.
   OpenRouter/OpenCode `image_url` parts and Gemini typed image blocks in a
   top-level `state` and question `instructions` are converted to inline

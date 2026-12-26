@@ -273,7 +273,9 @@ CASES: dict[str, Case] = {
     "openai_chat_completions": Case(
         protocol="openai",
         formatter=OpenAIProtocolSerializer().format_response,
-        transformer=lambda: OpenAIStreamingTransformer(model=MODEL, request_id="chatcmpl_parity"),
+        transformer=lambda: OpenAIStreamingTransformer(
+            model=MODEL, request_id="chatcmpl_parity", include_usage=True
+        ),
         converter=None,
         stream_facts=_openai_stream_facts,
         body_facts=lambda body: _openai_facts(body.get("usage") or {}),

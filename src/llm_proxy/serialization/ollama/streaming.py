@@ -2,6 +2,7 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
+from llm_proxy.core.utils import image_media_type_from_base64
 from llm_proxy.models.types import Usage
 from llm_proxy.serialization.ollama.metrics import extract_ollama_metrics
 from llm_proxy.serialization.ollama.tool_utils import convert_logprobs, normalize_tool_calls
@@ -34,17 +35,21 @@ class OllamaStreamingMixin:
 
     def convert_native_chunk(self, chunk: dict[str, Any]) -> dict[str, Any]:
         """Convert a provider-native chunk to the OpenAI streaming format."""
-        message = chunk.get("message", {})
+        raw_message = chunk.get("message")
+        message = raw_message if isinstance(raw_message, dict) else {}
         content = message.get("content", "")
         thinking = message.get("thinking", "")
 
-        delta: dict[str, Any] = {"content": content}
+        delta: dict[str, Any] = {}
+        if content:
+            delta["content"] = content
         if thinking:
             delta["reasoning_content"] = thinking
         if message.get("role"):
             delta["role"] = message["role"]
-        if message.get("images"):
-            delta["images"] = message["images"]
+        images = _normalize_images(message.get("images"))
+        if images:
+            delta["images"] = images
 
         if message.get("tool_calls"):
             normalized_tool_calls = self._normalize_tool_calls(
@@ -142,12 +147,19 @@ class OllamaChunkConverter(OllamaStreamingMixin, StreamingTransformer):
         # Usage comes from the terminal ``done`` chunk, through the intake seam so
         # billing does not depend on the protocol transformer seeing it.
         self._usage = UsageAccumulator("ollama")
+        self._terminal_sent: bool = False
+        self._saw_delta: bool = False
+        self._last_model: str = model
 
     def convert_chunk(self, chunk: dict[str, Any]) -> dict[str, Any]:
         """Convert one Ollama JSON-line chunk to a canonical OpenAI chunk,
         overriding tool-call indices with sequential values.
         """
         openai_chunk = self.convert_native_chunk(chunk)
+        if isinstance(chunk.get("model"), str) and chunk["model"]:
+            self._last_model = chunk["model"]
+        if chunk.get("done"):
+            self._terminal_sent = True
 
         # Observe the provider's own payload: the seam merges counters
         # cumulatively, so a chunk reporting nothing cannot withdraw a later one.
@@ -158,6 +170,8 @@ class OllamaChunkConverter(OllamaStreamingMixin, StreamingTransformer):
         choices = openai_chunk.get("choices", [])
         if choices:
             delta = choices[0].get("delta", {})
+            if delta:
+                self._saw_delta = True
 
             # Keep ``role`` only on the first delta; Ollama emits it on every
             # chunk, but the OpenAI wire convention is role-once.
@@ -184,6 +198,27 @@ class OllamaChunkConverter(OllamaStreamingMixin, StreamingTransformer):
 
         return openai_chunk
 
+    def finalize_chunks(self) -> list[dict[str, Any]]:
+        """Close a stream that ended without a ``done: true`` chunk."""
+        if self._terminal_sent or not self._saw_delta:
+            return []
+        self._terminal_sent = True
+        return [
+            {
+                "id": f"chatcmpl-{self._created_at}",
+                "object": "chat.completion.chunk",
+                "created": self._created_at,
+                "model": self._last_model,
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {},
+                        "finish_reason": "tool_calls" if self._saw_tool_calls else "stop",
+                    }
+                ],
+            }
+        ]
+
     def _own_usage(self) -> Usage | None:
         return self._usage.result()
 
@@ -196,3 +231,21 @@ class OllamaChunkConverter(OllamaStreamingMixin, StreamingTransformer):
         ``[DONE]`` directly, so this fallback is never called.
         """
         return "[DONE]"
+
+
+def _normalize_images(images: Any) -> list[dict[str, Any]]:
+    """Wrap Ollama's raw base64 strings as canonical ``image_url`` parts."""
+    if not isinstance(images, list):
+        return []
+    parts: list[dict[str, Any]] = []
+    for item in images:
+        if isinstance(item, dict):
+            parts.append(item)
+        elif isinstance(item, str) and item:
+            if item[:5].lower() == "data:":
+                url = item
+            else:
+                media_type = image_media_type_from_base64(item)
+                url = f"data:{media_type};base64,{item}"
+            parts.append({"type": "image_url", "image_url": {"url": url}})
+    return parts

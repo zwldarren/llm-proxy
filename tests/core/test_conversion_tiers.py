@@ -118,6 +118,7 @@ _PARITY_BASE_RAW: dict = {
         {
             "role": "assistant",
             "content": "ok",
+            "reasoning_content": "thought",
             "tool_calls": [
                 {"id": "call_1", "type": "function", "function": {"name": "f", "arguments": "{}"}}
             ],
@@ -883,6 +884,7 @@ class TestRawReuseHonorsPostParseMutations:
         roles = [m["role"] for m in outbound.json_body["messages"]]
         assert "developer" not in roles
         assert roles[0] == "system"
+        assert "You are precise." in str(outbound.json_body["messages"][0]["content"])
 
     def test_role_normalization_noop_keeps_flag_unset(self):
         req = InternalRequest(
@@ -1006,3 +1008,25 @@ class TestDeclarationPartition:
             "command-code",
             "open-design",
         }
+
+
+class TestMidConversationDeveloperPreservesPosition:
+    def test_developer_role_changes_in_place_with_blocks_intact(self):
+        req = InternalRequest(
+            model="m",
+            conversation=ConversationContext(
+                system_messages=[SystemMessage.from_text(role="system", text="Initial")],
+                messages=[
+                    Message(role="user", content=[TextBlock(text="turn 1")]),
+                    Message(role="assistant", content=[TextBlock(text="reply 1")]),
+                    Message(role="developer", content=[TextBlock(text="mid instruction")]),
+                    Message(role="user", content=[TextBlock(text="turn 2")]),
+                ],
+            ),
+        )
+        assert normalize_developer_roles(req) is True
+        roles = [m.role for m in req.conversation.messages]
+        assert roles == ["user", "assistant", "system", "user"]
+        assert req.conversation.messages[2].text_content == "mid instruction"
+        assert len(req.conversation.system_messages) == 1
+        assert req.conversation.system_messages[0].text_content == "Initial"

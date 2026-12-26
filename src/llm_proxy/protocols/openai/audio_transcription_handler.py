@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import orjson
 from fastapi import Request
 from starlette.datastructures import UploadFile
 
@@ -30,6 +31,7 @@ class _TranscriptionRequestWrapper:
             **self._data,
             "file": self.file,
             "filename": self.filename,
+            "_audio_request_kind": "transcription",
         }
 
 
@@ -60,31 +62,54 @@ async def parse_transcription_request(fastapi_request: Request) -> Any:
     except ValueError:
         raise ValidationError(message="Invalid temperature value. Must be a number.") from None
 
+    stream_raw = form.get("stream", None)
+    stream = False
+    if isinstance(stream_raw, str) and stream_raw != "":
+        lowered = stream_raw.lower()
+        if lowered == "true":
+            stream = True
+        elif lowered != "false":
+            raise ValidationError(
+                message="Invalid stream value. Must be 'true' or 'false'.",
+                code="invalid_request_error",
+                status_code=400,
+            )
+
     data: dict[str, Any] = {
         "model": model,
         "language": _get_str("language") or None,
         "prompt": _get_str("prompt") or None,
         "response_format": _get_str("response_format", "json"),
         "temperature": temperature,
-        "stream": _get_str("stream", "false").lower() == "true",
+        "stream": stream,
     }
 
-    timestamp_granularities: list[str] = []
-    include: list[str] = []
-    for key, val in form.multi_items():
-        if key == "timestamp_granularities[]" and isinstance(val, str):
-            timestamp_granularities.append(val)
-        elif key == "include[]" and isinstance(val, str):
-            include.append(val)
+    chunking_raw = form.get("chunking_strategy", None)
+    if isinstance(chunking_raw, str) and chunking_raw != "":
+        try:
+            parsed_chunking: Any = orjson.loads(chunking_raw)
+        except orjson.JSONDecodeError:
+            parsed_chunking = chunking_raw
+        data["chunking_strategy"] = parsed_chunking
 
-    if timestamp_granularities:
-        data["timestamp_granularities"] = timestamp_granularities
-    if include:
-        data["include"] = include
+    repeated_fields = {
+        "timestamp_granularities[]": "timestamp_granularities",
+        "include[]": "include",
+        "languages[]": "languages",
+        "keywords[]": "keywords",
+        "known_speaker_names[]": "known_speaker_names",
+        "known_speaker_references[]": "known_speaker_references",
+    }
+    collected: dict[str, list[str]] = {}
+    for key, val in form.multi_items():
+        field_name = repeated_fields.get(key)
+        if field_name is not None and isinstance(val, str):
+            collected.setdefault(field_name, []).append(val)
+    for field_name, values in collected.items():
+        data[field_name] = values
 
     # Unknown form fields stay flat so the serializer can lift them into
     # ``InternalTranscriptionRequest.extra``.
-
     known_fields = {
         "model",
         "file",
@@ -93,8 +118,8 @@ async def parse_transcription_request(fastapi_request: Request) -> Any:
         "response_format",
         "temperature",
         "stream",
-        "timestamp_granularities[]",
-        "include[]",
+        "chunking_strategy",
+        *repeated_fields,
     }
     for key, val in form.multi_items():
         if key not in known_fields and key not in data and isinstance(val, str):

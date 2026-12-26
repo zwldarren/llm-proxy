@@ -59,12 +59,26 @@ class RerankProtocolSerializer(ProtocolSerializer):
                 )
             documents.append(document)
 
+        raw_query = data["query"]
+        query: str | RerankDocument
+        if isinstance(raw_query, str):
+            query = raw_query
+        else:
+            parsed_query = RerankDocument.from_wire(raw_query)
+            if parsed_query is None:
+                raise ValidationError(
+                    message="query must be a string or an object with 'text' and/or 'image'.",
+                    code="invalid_request_error",
+                    status_code=422,
+                )
+            query = parsed_query
+
         extra = {
             k: v for k, v in data.items() if k not in self._known_request_fields() and v is not None
         }
         return InternalRerankRequest(
             model=model,
-            query=data["query"],
+            query=query,
             documents=documents,
             top_n=data.get("top_n"),
             return_documents=data.get("return_documents"),
@@ -93,6 +107,8 @@ class RerankProtocolSerializer(ProtocolSerializer):
                     result["document"] = item.document.to_wire()
                 if item.relevant_spans is not None:
                     result["relevant_spans"] = item.relevant_spans
+                if item.embedding is not None:
+                    result["embedding"] = item.embedding
                 results.append(result)
 
             body: dict[str, Any] = {"model": response.model, "results": results}
@@ -100,6 +116,9 @@ class RerankProtocolSerializer(ProtocolSerializer):
                 body["id"] = response.id
             if response.provider is not None:
                 body["provider"] = response.provider
+            meta = response.provider_info.get("cohere_meta")
+            if meta is not None:
+                body["meta"] = meta
             usage = response.provider_info.get("rerank_usage")
             if usage is not None:
                 body["usage"] = usage

@@ -136,13 +136,15 @@ def _prompt_details(raw: Any) -> PromptTokensDetails | None:
     details = _as_dict(raw)
     if details is None:
         return None
+    long_writes = _long_cache_writes(details.get("cache_write_tokens_details"))
     return PromptTokensDetails(
         audio_tokens=_int(details.get("audio_tokens")),
         cached_tokens=_int(details.get("cached_tokens")),
         image_tokens=_int(details.get("image_tokens")),
         text_tokens=_int(details.get("text_tokens")),
         cache_write_tokens=_int(details.get("cache_write_tokens")),
-        cache_write_long_tokens=_long_cache_writes(details.get("cache_write_tokens_details")),
+        cache_write_long_tokens=long_writes,
+        cache_write_long_ttl="12h" if long_writes is not None else None,
         video_tokens=_int(details.get("video_tokens")),
     )
 
@@ -171,6 +173,7 @@ def _completion_details(raw: Any) -> CompletionTokensDetails | None:
         reasoning_tokens=_int(details.get("reasoning_tokens")),
         rejected_prediction_tokens=_int(details.get("rejected_prediction_tokens")),
         image_tokens=_int(details.get("image_tokens")),
+        text_tokens=_int(details.get("text_tokens")),
     )
 
 
@@ -226,6 +229,7 @@ def _normalize_long_cache_writes(
         return prompt_details
     if not cache_write:
         prompt_details.cache_write_long_tokens = None
+        prompt_details.cache_write_long_ttl = None
         return prompt_details
     prompt_details.cache_write_long_tokens = min(
         prompt_details.cache_write_long_tokens, cache_write
@@ -343,6 +347,19 @@ def _parse_anthropic(
     output_tokens = _int(usage.get("output_tokens")) or 0
     output_details = _as_dict(usage.get("output_tokens_details"))
     reasoning_tokens = _int(output_details.get("thinking_tokens")) if output_details else None
+    cache_creation = _as_dict(usage.get("cache_creation"))
+    long_writes = _int(cache_creation.get("ephemeral_1h_input_tokens")) if cache_creation else None
+    prompt_details = (
+        PromptTokensDetails(
+            cache_write_long_tokens=long_writes,
+            cache_write_long_ttl="1h",
+        )
+        if long_writes is not None
+        else None
+    )
+    prompt_details = _normalize_long_cache_writes(prompt_details, cache_write)
+    if prompt_details is not None and all(value is None for value in vars(prompt_details).values()):
+        prompt_details = None
 
     return Usage(
         input_tokens=input_tokens,
@@ -351,6 +368,7 @@ def _parse_anthropic(
         cache_read_input_tokens=cache_read,
         cache_creation_input_tokens=cache_write,
         reasoning_tokens=reasoning_tokens,
+        prompt_tokens_details=prompt_details,
         web_search_requests=(
             _web_search_requests(usage.get("server_tool_use"))
             or _web_search_requests(usage.get("server_tool_use_details"))
@@ -612,25 +630,25 @@ def _cohere_usage_block(payload: Mapping[str, Any]) -> dict[str, Any] | None:
 def _parse_cohere(
     payload: Mapping[str, Any], turn: Mapping[str, Any] | None = None
 ) -> Usage | None:
-    """Cohere's ``ApiMeta``: ``tokens`` counters plus a billed-units mirror.
+    """Cohere's ``ApiMeta``: billable units preferred over raw token counters.
 
-    ``tokens.input_tokens``/``output_tokens`` are the counts the model used and
-    the ones a per-token price applies to; ``billed_units`` mirrors them after
-    cache hits and is only a fallback. ``cached_tokens`` is a subset of the
-    prompt count (the canonical invariant), so it lands in the flat cache field
-    alone, clamped for a provider that breaks it.
+    ``billed_units`` is what Cohere actually charges (the raw ``tokens`` block
+    includes server-injected preamble/control tokens and would overbill);
+    ``tokens`` is the fallback when no billed block is present. ``cached_tokens``
+    is a subset of the prompt count (the canonical invariant), so it lands in the
+    flat cache field alone, clamped for a provider that breaks it.
     """
     usage = _cohere_usage_block(payload)
     if usage is None:
         return None
 
-    tokens = _as_dict(usage.get("tokens")) or {}
-    input_tokens = _count(tokens.get("input_tokens"))
-    output_tokens = _count(tokens.get("output_tokens"))
+    billed = _as_dict(usage.get("billed_units")) or {}
+    input_tokens = _count(billed.get("input_tokens"))
+    output_tokens = _count(billed.get("output_tokens"))
     if input_tokens is None and output_tokens is None:
-        billed = _as_dict(usage.get("billed_units")) or {}
-        input_tokens = _count(billed.get("input_tokens"))
-        output_tokens = _count(billed.get("output_tokens"))
+        tokens = _as_dict(usage.get("tokens")) or {}
+        input_tokens = _count(tokens.get("input_tokens"))
+        output_tokens = _count(tokens.get("output_tokens"))
     if input_tokens is None and output_tokens is None:
         return None
 
@@ -726,8 +744,13 @@ def _gemini_billable_counts(
 
     input_tokens = prompt if has_search_grounding else prompt + tool_use
     output_tokens = candidates
-    if thoughts and total and prompt + candidates + tool_use + thoughts == total:
-        output_tokens = candidates + thoughts
+    if thoughts:
+        # A non-standard upstream may report a total that already includes the
+        # thoughts inside ``candidates`` (exact match without them); otherwise
+        # Google documents candidates and thoughts as disjoint output sides.
+        included_in_candidates = bool(total and prompt + candidates + tool_use == total)
+        if not included_in_candidates:
+            output_tokens = candidates + thoughts
     return input_tokens, output_tokens
 
 

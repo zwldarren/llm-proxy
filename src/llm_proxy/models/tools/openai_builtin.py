@@ -1,6 +1,6 @@
 """OpenAI built-in tool definitions."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from llm_proxy.models.tools.core import (
@@ -53,6 +53,8 @@ class OpenAIToolSearchTool(ToolDefinition):
 
     name: str = "tool_search"
     type: str = "tool_search"
+    #: Extra Responses tool-search controls (``execution`` and future fields).
+    params: dict[str, Any] = field(default_factory=dict)
 
 
 def normalized_user_location(tool: Any) -> dict[str, Any] | None:

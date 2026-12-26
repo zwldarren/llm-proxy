@@ -77,6 +77,9 @@ class RequestFacts:
     #: being served: the value error rows and logs report.
     model: str | None = None
     provider: str | None = None
+    #: Registered adapter type of the selected provider (e.g. ``openrouter``);
+    #: selects provider-specific error envelopes after selection.
+    provider_type: str | None = None
     session_id: str | None = None
     #: The protocol handler's parsed request body, for early-failure logging.
     parsed_request_body: Any = None

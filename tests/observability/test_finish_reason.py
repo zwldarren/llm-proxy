@@ -177,3 +177,14 @@ class TestLogMetadataCarriesIt:
 
         assert log_metadata["finish_reason"] == "length"
         assert log_metadata["native_finish_reason"] == "max_output_tokens"
+
+
+class TestBatchedFinishReasonFrames:
+    def test_batched_frame_with_null_increment_and_terminal_value(self):
+        context = _context()
+        frame = (
+            'data: {"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":null}]}\n\n'
+            'data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}\n\n'
+        )
+        record_native_frame_finish_reason(context, "openai", frame)
+        assert context.metadata["finish_reason"] == "length"

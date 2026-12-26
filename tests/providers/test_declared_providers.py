@@ -126,7 +126,9 @@ ROWS: tuple[Declared, ...] = (
         # Responses is stateless and rides the configured chat base.
         anthropic_url="https://api.minimax.io/anthropic/v1/messages",
         responses_url="https://api.minimax.io/v1/responses",
+        anthropic_follows_base=True,
         responses_follows_base=True,
+        relay_anthropic_url="https://relay.example.com/anthropic/v1/messages",
         relay_responses_url=f"{RELAY_BASE_URL}/responses",
     ),
     Declared(
@@ -140,7 +142,9 @@ ROWS: tuple[Declared, ...] = (
         native_protocols=frozenset({"anthropic", "openresponses"}),
         anthropic_url="https://api.moonshot.ai/anthropic/v1/messages",
         responses_url="https://api.moonshot.ai/v1/responses",
+        anthropic_follows_base=True,
         responses_follows_base=True,
+        relay_anthropic_url="https://relay.example.com/anthropic/v1/messages",
         relay_responses_url=f"{RELAY_BASE_URL}/responses",
     ),
     Declared(

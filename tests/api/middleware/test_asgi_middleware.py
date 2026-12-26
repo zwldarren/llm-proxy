@@ -322,6 +322,21 @@ class TestLoggingRunsAsPureASGI:
         assert response.status_code == 200
         assert response.headers["X-Request-Id"]
 
+    def test_upstream_request_id_header_is_not_overwritten(self) -> None:
+        from llm_proxy.api.middleware.logging import HttpLoggingMiddleware
+
+        app = FastAPI()
+        app.add_middleware(HttpLoggingMiddleware)
+
+        @app.get("/ping")
+        async def ping():
+            from fastapi.responses import JSONResponse
+
+            return JSONResponse({"ok": True}, headers={"X-Request-Id": "upstream-req-1"})
+
+        response = TestClient(app).get("/ping")
+        assert response.headers["X-Request-Id"] == "upstream-req-1"
+
     def test_the_admin_audit_row_carries_what_the_middleware_captured(self) -> None:
         """Capture (middleware, on the scope) and row assembly (intake, on the
         request) meet in the request's facts — one id included (ADR-0022)."""

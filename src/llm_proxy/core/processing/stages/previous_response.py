@@ -27,6 +27,12 @@ def _repair_encrypted_blocks(state: PipelineState) -> None:
     conversation = getattr(state.unified_request, "conversation", None)
     if conversation is None or not hasattr(conversation, "messages"):
         return
+    tenant = getattr(state.unified_request, "tenant_id", None)
+    state_req = getattr(state, "req", None)
+    if not tenant and state_req is not None:
+        tenant = get_request_identity(state_req).api_key_name
+    if not tenant:
+        return
 
     restored = 0
     inserted = 0
@@ -45,7 +51,7 @@ def _repair_encrypted_blocks(state: PipelineState) -> None:
                     None,
                 )
                 if next_tool:
-                    reasoning = reasoning_cache.get(next_tool.id)
+                    reasoning = reasoning_cache.get(next_tool.id, tenant=tenant)
                     if reasoning:
                         block.thinking = reasoning
                         restored += 1
@@ -63,7 +69,7 @@ def _repair_encrypted_blocks(state: PipelineState) -> None:
         has_thinking = any(isinstance(b, ThinkingBlock) and b.thinking for b in msg.content)
         if not has_thinking:
             for tool in tool_blocks:
-                reasoning = reasoning_cache.get(tool.id)
+                reasoning = reasoning_cache.get(tool.id, tenant=tenant)
                 if reasoning:
                     insert_idx = min(
                         idx
@@ -126,6 +132,7 @@ class PreviousResponseResolutionStage(PipelineStage):
         if prev_id and context.response_store is not None:
             identity = get_request_identity(state.req) if state.req is not None else None
             api_key_name = getattr(identity, "api_key_name", None) if identity else None
+            tenant = getattr(req, "tenant_id", None) or api_key_name
             if not api_key_name:
                 logger.warning("previous_response_id requires API key; skipping")
                 return
@@ -173,7 +180,7 @@ class PreviousResponseResolutionStage(PipelineStage):
             # Cache the stored turn's reasoning, keyed by the call it preceded:
             # the cache module owns the pairing rules and reads both carriers.
             reasoning_cache.cache_reasoning_from_responses_output(
-                prev_response.get("output"), prev_response.get("id", "")
+                prev_response.get("output"), prev_response.get("id", ""), tenant=tenant
             )
             _repair_encrypted_blocks(state)
             return

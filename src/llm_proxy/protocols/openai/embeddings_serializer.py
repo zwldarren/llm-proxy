@@ -13,13 +13,21 @@ class OpenAIEmbeddingsSerializer(ProtocolSerializer):
     def protocol_name(self) -> str:
         return "embeddings"
 
+    _KNOWN_FIELDS = frozenset({"model", "input", "encoding_format", "dimensions", "user"})
+
     def parse_request(self, data: dict[str, Any]) -> InternalEmbeddingRequest:
+        extra = {
+            key: value
+            for key, value in data.items()
+            if key not in self._KNOWN_FIELDS and value is not None
+        }
         return InternalEmbeddingRequest(
             model=data["model"],
             input=data.get("input", []),
             encoding_format=data.get("encoding_format"),
             dimensions=data.get("dimensions"),
             user=data.get("user"),
+            extra=extra,
         )
 
     def format_response(self, response: object, context=None) -> dict[str, Any]:

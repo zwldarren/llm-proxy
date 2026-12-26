@@ -105,14 +105,20 @@ curl http://localhost:8080/v1/decisions \
 访问的 HTTP(S) URL**；file id 会被拒绝。一个请求最多允许 128 个图像片段，问题指令里带的
 也算在内。
 
+`input_json.data` 是 JSON 对象或**对象数组**（标量数组会被拒绝）。工具输出
+（`function_call_output` / `custom_tool_call_output.output`）只接受 `input_text` 与
+`input_image` 片段，不接受 `input_json`。
+
 `model`（必填）选择决策模型。把这个模型指向支持评估的提供商：Decisions 端点本身用
 `openai`；代理桥接到 System One 的 `typesafe`、`openrouter`、`ollama`、`command-code`
 以及 `opencode-*` 网关线路则用各自的类型。
 
 `questions`（必填）是 1–400 个问题的有序列表，答案按同样顺序返回。每个问题都有 `type`
 和 `instructions`，还可以带 `name`（给出时必须是字符串，显式 `null` 会被拒绝），答案会
-回显它。名称必须唯一，且不能以 `__unnamed_question_` 开头，因为代理在转换成 System One
-上游请求时保留这个前缀给未命名问题编号。未命名问题的答案里 `"name": null`。
+回显它。空字符串 `""` 是已提供的名字，经过 System One 桥接后仍原样返回；省略名字时答案里
+`"name": null`。原生 OpenAI 路径接受重复名称，也接受 `true` 与 `"true"` 并存的带类型选项；
+System One 桥接路径额外要求名称唯一、拒绝 `__unnamed_question_` 保留前缀，并会以 `400`
+拒绝布尔值与字符串塌成同一键的选项。
 
 `instructions` 是字符串，也可以是 `input_text`/`input_image`/`input_json` 片段列表，这样
 一个问题可以在文字旁边带自己的图像。
@@ -160,8 +166,9 @@ System One 和 Decisions 回答的是同样三种基本问题。代理让两个�
   超过 10 的评分标准由 Ollama 承接，另两家会在上游拒绝。
 - `choice` 接受 2–255 个选项。
 - `questions` 接受 1–400 项。
-- 问题名称给出时必须唯一；选项值在把布尔值写成其字面词之后也必须互不相同：桥接时
-  System One 的 `criteria` 映射以字符串为键，`true` 和 `"true"` 会塌成同一个选项。
+- 仅 System One 桥接路径（不是原生 OpenAI 路径）要求名称与选项键唯一：重复名称、
+  `__unnamed_question_` 保留前缀，以及布尔选项与同文字字符串选项并存时，会以 `400`
+  拒绝。
 
 ## 响应
 
@@ -179,8 +186,9 @@ System One 和 Decisions 回答的是同样三种基本问题。代理让两个�
 词汇（Gemini 的 `total_input_tokens`、System One 的扁平一对）时会先映射成上面的字段，
 客户端看到的始终是这些字段。
 
-未命名问题的答案里没有 `name`，请按位置对应。桥接而来的答案在上游没有报告 `confidence`
-时不含 `confidence`。
+未命名问题的答案里 `"name": null`，请按位置对应；显式 `""` 名称仍返回 `""`。桥接而来的
+答案在上游没有报告必需的 `confidence` 时会产生可诊断的 `502`，不会返回缺少必需字段的
+Decisions 响应体。
 
 ## 提供商支持
 
@@ -237,7 +245,10 @@ endpoint_base_urls:
 
 - `noul` 的评分标准（`criteria.true`/`criteria.false`）并入指令，因为 `predicate` 没有
   评分标准字段。
-- `box` 问题以 `400` 拒绝：Decisions 信封里没有以坐标作答的问题，否则答案只能编造或丢弃。
+- `box` 或 `multi_choice` 问题以 `400` 拒绝：Decisions 信封里既没有以坐标作答的问题，也
+  没有多选答案，否则答案只能编造或丢弃。
+- System One 缺失或为 `null` 的 `instructions` 在 Decisions 信封里变成空字符串（不会变成
+  字面文本 `"null"`）。
 - 没有可识别内容块的结构化 `state`（对象或数组）变成 JSON 文本。顶层 `state` 和问题
   `instructions` 里的 OpenRouter／OpenCode `image_url` 片段与 Gemini 带类型图像块会转成
   内联 `input_image` 片段；Ollama 的 `images` 也会变成内联 `input_image` 片段，媒体类型

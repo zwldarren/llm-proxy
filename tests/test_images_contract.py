@@ -10,7 +10,7 @@ from starlette.datastructures import FormData, UploadFile
 
 from llm_proxy.core.exceptions import ValidationError
 from llm_proxy.models.image import ImageData, ImageEditSource, InternalImageResponse
-from llm_proxy.models.types import PromptTokensDetails, Usage
+from llm_proxy.models.types import CompletionTokensDetails, PromptTokensDetails, Usage
 from llm_proxy.protocols.openai.images_edits_handler import parse_image_edit_request
 from llm_proxy.protocols.openai.images_serializer import (
     ImageEditsSerializer,
@@ -250,29 +250,130 @@ def test_generation_rejects_frame_params_without_gif_output():
 
     with pytest.raises(ValidationError) as frame_range:
         serializer.parse_request({"prompt": "x", "output_format": "gif", "frame_count": 1})
-    assert "frame_count must be between 2 and 64" in str(frame_range.value)
+    assert "frame_count must be between 2 and 16" in str(frame_range.value)
+
+    with pytest.raises(ValidationError) as too_many:
+        serializer.parse_request({"prompt": "x", "output_format": "gif", "frame_count": 17})
+    assert "frame_count must be between 2 and 16" in str(too_many.value)
+
+    # The spec caps the encoded delay at 655,350 ms but sets no 2,000 ms request cap.
+    long_duration = serializer.parse_request(
+        {"prompt": "x", "output_format": "gif", "frame_duration_ms": 5000}
+    )
+    assert long_duration.frame_duration_ms == 5000
 
 
 @pytest.mark.parametrize("output_format", ["gif", "svg"])
-def test_edits_still_reject_animated_and_vector_formats(output_format):
-    """OpenAI documents gif/svg output for generation only."""
-    with pytest.raises(PydanticValidationError):
-        ImageEditRequestSchema.model_validate(
-            {
-                "prompt": "edit",
-                "images": [{"image_url": "https://example.com/a.png"}],
-                "output_format": output_format,
-            }
-        )
-    with pytest.raises(ValidationError) as excinfo:
+def test_edits_accept_animated_and_vector_formats_with_constraints(output_format):
+    schema = ImageEditRequestSchema.model_validate(
+        {
+            "prompt": "edit",
+            "images": [{"image_url": "https://example.com/a.png"}],
+            "output_format": output_format,
+        }
+    )
+    assert schema.output_format == output_format
+    internal = ImageEditsSerializer().parse_request(
+        {
+            "prompt": "edit",
+            "images": [{"image_url": "https://example.com/a.png"}],
+            "output_format": output_format,
+        }
+    )
+    assert internal.output_format == output_format
+
+    with pytest.raises(ValidationError, match="does not support stream"):
         ImageEditsSerializer().parse_request(
             {
                 "prompt": "edit",
                 "images": [{"image_url": "https://example.com/a.png"}],
                 "output_format": output_format,
+                "stream": True,
             }
         )
-    assert "Invalid output_format" in str(excinfo.value)
+
+
+def test_edit_gif_rejects_mask_and_svg_requires_n_one():
+    with pytest.raises(ValidationError, match="does not support mask"):
+        ImageEditsSerializer().parse_request(
+            {
+                "prompt": "edit",
+                "images": [{"image_url": "https://example.com/a.png"}],
+                "mask": {"file_id": "m1"},
+                "output_format": "gif",
+            }
+        )
+    with pytest.raises(ValidationError, match="requires n to be 1"):
+        ImageEditsSerializer().parse_request(
+            {
+                "prompt": "edit",
+                "images": [{"image_url": "https://example.com/a.png"}],
+                "output_format": "svg",
+                "n": 2,
+            }
+        )
+
+
+def test_edit_request_fields_and_store_false_reach_the_outbound_body():
+    data = {
+        "model": "gpt-image-2.6-sunburst",
+        "prompt": "edit",
+        "images": [{"file_id": "file-in"}],
+        "store": False,
+        "complexity": "high",
+        "safety_identifier": "user-1",
+        "svg": {"model": "svg-author", "reasoning": {"effort": "low"}},
+        "output_format": "gif",
+        "frame_count": 16,
+        "frame_duration_ms": 5000,
+    }
+    schema = ImageEditRequestSchema.model_validate(data)
+    internal = ImageEditsSerializer().parse_request(schema.model_dump(exclude_none=True))
+    adapter = OpenAICompatibleBase(api_key="test-key", base_url="https://api.openai.com/v1")
+    body = adapter._build_outbound_body(internal, request_type="image_edit").json_body
+    assert body["store"] is False
+    assert body["complexity"] == "high"
+    assert body["safety_identifier"] == "user-1"
+    assert body["svg"] == {"model": "svg-author", "reasoning": {"effort": "low"}}
+    assert body["output_format"] == "gif"
+    assert body["frame_count"] == 16
+    assert body["frame_duration_ms"] == 5000
+
+
+def test_edit_continuation_accepts_no_images_and_omits_them_upstream():
+    schema = ImageEditRequestSchema.model_validate(
+        {
+            "model": "gpt-image-2.6-sunburst",
+            "prompt": "continue",
+            "previous_request_id": "req-prev",
+            "store": False,
+        }
+    )
+    internal = ImageEditsSerializer().parse_request(schema.model_dump(exclude_none=True))
+    adapter = OpenAICompatibleBase(api_key="test-key", base_url="https://api.openai.com/v1")
+    body = adapter._build_outbound_body(internal, request_type="image_edit").json_body
+    assert body["previous_request_id"] == "req-prev"
+    assert body["store"] is False
+    assert "images" not in body
+
+    with pytest.raises(PydanticValidationError, match="images is required"):
+        ImageEditRequestSchema.model_validate({"model": "m", "prompt": "edit", "store": False})
+
+
+def test_generation_safety_identifier_and_svg_reach_the_outbound_body():
+    internal = ImageGenerationsSerializer().parse_request(
+        {
+            "prompt": "a logo",
+            "model": "gpt-image-2.6-sunburst",
+            "output_format": "svg",
+            "safety_identifier": "user-1",
+            "svg": {"model": "svg-author"},
+        }
+    )
+    adapter = OpenAICompatibleBase(api_key="test-key", base_url="https://api.openai.com/v1")
+    body = adapter._build_outbound_body(internal, request_type="image_generation").json_body
+    assert body["safety_identifier"] == "user-1"
+    assert body["svg"] == {"model": "svg-author"}
 
 
 @pytest.mark.asyncio
@@ -459,6 +560,180 @@ def test_usage_tracker_observes_edit_completed():
     )
     assert tracker.images_completed == 1
     assert tracker.captured_usage["input_tokens"] == 5
+
+
+def test_gemini_split_chunk_completed_keeps_final_image_metadata_and_usage():
+    from llm_proxy.providers.capabilities.image import ImageStreamEventNormalizer
+
+    normalizer = ImageStreamEventNormalizer(
+        event_prefix="image_generation",
+        created_at=123,
+        background="opaque",
+        output_format="webp",
+        quality="high",
+        size="1024x1024",
+    )
+    image_chunk = (
+        "data: "
+        + orjson.dumps(
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [{"inlineData": {"mimeType": "image/webp", "data": "QUJD"}}]
+                        }
+                    }
+                ]
+            }
+        ).decode()
+        + "\n\n"
+    )
+    usage_chunk = (
+        "data: "
+        + orjson.dumps(
+            {
+                "usageMetadata": {
+                    "promptTokenCount": 4,
+                    "candidatesTokenCount": 2,
+                    "totalTokenCount": 6,
+                }
+            }
+        ).decode()
+        + "\n\n"
+    )
+    partials = normalizer.process_chunk(image_chunk)
+    completed = normalizer.process_chunk(usage_chunk)
+    assert len(partials) == 1
+    assert partials[0]["type"] == "image_generation.partial_image"
+    assert partials[0]["b64_json"] == "QUJD"
+    assert partials[0]["background"] == "opaque"
+    assert partials[0]["output_format"] == "webp"
+    assert partials[0]["quality"] == "high"
+    assert partials[0]["size"] == "1024x1024"
+    assert partials[0]["partial_image_index"] == 0
+    assert len(completed) == 1
+    final = completed[0]
+    assert final["type"] == "image_generation.completed"
+    assert final["b64_json"] == "QUJD"
+    assert final["background"] == "opaque"
+    assert final["output_format"] == "webp"
+    assert final["quality"] == "high"
+    assert final["size"] == "1024x1024"
+    assert final["usage"]["total_tokens"] == 6
+
+
+def test_image_stream_done_fallback_is_spec_complete():
+    from llm_proxy.providers.capabilities.image import ImageStreamEventNormalizer
+
+    normalizer = ImageStreamEventNormalizer(
+        event_prefix="image_edit",
+        created_at=55,
+        background="transparent",
+        output_format="png",
+        quality="high",
+        size="auto",
+    )
+    normalizer.process_chunk(
+        "event: image_edit.partial_image\n"
+        "data: "
+        + orjson.dumps(
+            {
+                "type": "image_edit.partial_image",
+                "b64_json": "Rk9P",
+                "partial_image_index": 0,
+            }
+        ).decode()
+        + "\n\n"
+    )
+    fallback = normalizer.finalize()
+    assert fallback is not None
+    assert fallback["type"] == "image_edit.completed"
+    assert fallback["b64_json"] == "Rk9P"
+    assert fallback["background"] == "transparent"
+    assert fallback["output_format"] == "png"
+    assert fallback["quality"] == "high"
+    assert fallback["size"] == "auto"
+    assert fallback["usage"]["input_tokens"] == 0
+
+
+def test_image_response_preserves_full_current_fields():
+    serializer = ImageGenerationsSerializer()
+    response = InternalImageResponse(
+        created=123,
+        model="gpt-image-2.6-sunburst",
+        data=[
+            ImageData(
+                b64_json="QUJD",
+                encrypted_edit_state="enc-state",
+            )
+        ],
+        safety_identifier="user-1",
+        svg_usage={"model": "svg-author", "input_tokens": 3, "output_tokens": 5, "total_tokens": 8},
+        usage=Usage(
+            input_tokens=10,
+            output_tokens=20,
+            total_tokens=30,
+            prompt_tokens_details=PromptTokensDetails(text_tokens=7, image_tokens=3),
+            completion_tokens_details=CompletionTokensDetails(text_tokens=1, image_tokens=2),
+        ),
+    )
+    body = serializer.format_response(response)
+    assert body["model"] == "gpt-image-2.6-sunburst"
+    assert body["data"][0]["encrypted_edit_state"] == "enc-state"
+    assert body["safety_identifier"] == "user-1"
+    assert body["svg_usage"]["model"] == "svg-author"
+    assert body["usage"]["output_tokens_details"] == {"text_tokens": 1, "image_tokens": 2}
+
+
+@pytest.mark.asyncio
+async def test_image_provider_response_parser_keeps_full_fields():
+    adapter = OpenAICompatibleBase(
+        provider_name="test", api_key="test-key", base_url="https://example.com/v1"
+    )
+    result = adapter.from_image_provider_format(
+        {
+            "created": 123,
+            "model": "gpt-image-2.6-sunburst",
+            "data": [{"b64_json": "QUJD", "encrypted_edit_state": "enc"}],
+            "safety_identifier": "user-1",
+            "svg_usage": {"model": "m", "total_tokens": 1},
+            "usage": {
+                "input_tokens": 1,
+                "output_tokens": 2,
+                "total_tokens": 3,
+                "input_tokens_details": {"text_tokens": 1, "image_tokens": 0},
+                "output_tokens_details": {"text_tokens": 2, "image_tokens": 0},
+            },
+        }
+    )
+    assert result.model == "gpt-image-2.6-sunburst"
+    assert result.data[0].encrypted_edit_state == "enc"
+    assert result.safety_identifier == "user-1"
+    assert result.svg_usage == {"model": "m", "total_tokens": 1}
+    assert result.usage.completion_tokens_details.text_tokens == 2
+
+
+@pytest.mark.asyncio
+async def test_openai_image_generation_captures_upstream_request_id():
+    from llm_proxy.providers.openai.adapter import OpenAIAdapter
+
+    class _Response:
+        status_code = 200
+        headers = {"x-request-id": "req-prev"}
+
+        def json(self):
+            return {"created": 123, "data": [{"b64_json": "QUJD"}]}
+
+    adapter = OpenAIAdapter(api_key="k")
+
+    async def fake_post(url, headers, body):
+        return _Response()
+
+    adapter._post_json_response_with_retry = fake_post
+    result = await adapter.image_generation(
+        ImageGenerationsSerializer().parse_request({"prompt": "a cat", "model": "gpt-image-1"})
+    )
+    assert result.provider_info["_rate_limit_headers"]["x-request-id"] == "req-prev"
 
 
 def test_image_provider_response_requires_created_timestamp():

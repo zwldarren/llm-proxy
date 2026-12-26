@@ -107,6 +107,18 @@ class TestSchema:
                 model="m", query="q", documents=["a"], relevant_spans={"mode": "ENABLED"}
             )
 
+    def test_accepts_image_query_and_jina_options(self):
+        schema = RerankRequestSchema(
+            model="jina-reranker-m0",
+            query={"image": "https://example.com/q.png"},
+            documents=[{"text": "a"}],
+            max_doc_length=128,
+            return_embeddings=True,
+        )
+        assert schema.query.image == "https://example.com/q.png"
+        assert schema.max_doc_length == 128
+        assert schema.return_embeddings is True
+
 
 # ---------------------------------------------------------------------------
 # parse_request
@@ -200,6 +212,17 @@ class TestParseRequest:
         with pytest.raises(ProxyValidationError, match=r"documents\[0\]"):
             serializer.parse_request({"model": "m", "query": "q", "documents": [{}]})
 
+    def test_image_query_object_is_parsed(self, serializer):
+        request = serializer.parse_request(
+            {
+                "model": "jina-reranker-m0",
+                "query": {"image": "https://example.com/q.png"},
+                "documents": [{"image": "https://example.com/a.png"}],
+            }
+        )
+        assert isinstance(request.query, RerankDocument)
+        assert request.query.image == "https://example.com/q.png"
+
 
 # ---------------------------------------------------------------------------
 # format_response
@@ -273,12 +296,22 @@ class TestFormatResponse:
 
         assert "relevant_spans" not in serializer.format_response(response)["results"][0]
 
+    def test_result_embedding_and_cohere_meta_are_echoed(self, serializer):
+        response = InternalRerankResponse(
+            model="m",
+            results=[RerankResult(index=0, relevance_score=0.9, embedding=[0.1, 0.2])],
+            provider_info={"cohere_meta": {"billed_units": {"input_tokens": 12}}},
+        )
+        body = serializer.format_response(response)
+        assert body["results"][0]["embedding"] == [0.1, 0.2]
+        assert body["meta"] == {"billed_units": {"input_tokens": 12}}
+
     def test_passes_dict_through(self, serializer):
         assert serializer.format_response({"results": []}) == {"results": []}
 
 
 class TestEndpoint:
-    def test_cohere_sdk_path_is_an_alias_of_the_canonical_route(self):
-        # The official Cohere SDK (``ClientV2.rerank``) posts to ``/v2/rerank``;
-        # the shared rerank wire stays ``/v1/rerank`` and both reach one handler.
-        assert rerank_protocol.paths == ["/v1/rerank", "/v2/rerank"]
+    def test_v2_is_not_aliased_to_the_v1_wire(self):
+        # Cohere v2 rerank differs from the shared v1 shape (string documents,
+        # meta usage, no return_documents), so it is not served as an alias.
+        assert rerank_protocol.paths == ["/v1/rerank"]

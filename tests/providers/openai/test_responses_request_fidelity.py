@@ -13,9 +13,6 @@ These tests pin the translation back to the Responses wire shapes
 text degradation for media the Responses API cannot accept (a video URL).
 """
 
-import pytest
-
-from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.models import (
     AudioBlock,
     ConversationContext,
@@ -394,13 +391,11 @@ class TestVideoTranslation:
         outputs = [i for i in body["input"] if i["type"] == "function_call_output"]
         assert outputs[0]["output"] == [
             {"type": "input_text", "text": "clip"},
-            {"type": "input_text", "text": "[Audio]"},
+            {"type": "input_audio", "audio_url": "data:audio/wav;base64,AAAA"},
             {"type": "input_text", "text": "[Video]"},
         ]
 
-    def test_audio_in_a_tool_output_fails_under_error_policy(self):
-        # The wire has no slot there and the operator asked to fail rather than
-        # rewrite the payload (ADR-0071).
+    def test_audio_in_a_tool_output_survives_error_policy(self):
         request = InternalRequest(
             model="gpt-6-luna",
             conversation=ConversationContext(
@@ -426,17 +421,20 @@ class TestVideoTranslation:
             params=GenerationParams(),
         )
 
-        with pytest.raises(ProviderError, match="cannot represent"):
-            serializer._build_provider_request(
-                request,
-                BuildContext(
-                    provider_name="openai",
-                    model="gpt-6-luna",
-                    target_endpoint="responses",
-                    unsupported_block_policy="error",
-                    supported_content_blocks=serializer.supported_content_blocks,
-                ),
-            )
+        body = serializer._build_provider_request(
+            request,
+            BuildContext(
+                provider_name="openai",
+                model="gpt-6-luna",
+                target_endpoint="responses",
+                unsupported_block_policy="error",
+                supported_content_blocks=serializer.supported_content_blocks,
+            ),
+        )
+        outputs = [i for i in body["input"] if i["type"] == "function_call_output"]
+        assert outputs[0]["output"] == [
+            {"type": "input_audio", "audio_url": "data:audio/wav;base64,AAAA"}
+        ]
 
     def test_video_url_degrades_to_text(self):
         # A video URL has no Responses content part: the block degrades to the

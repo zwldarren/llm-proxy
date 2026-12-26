@@ -48,7 +48,7 @@ class TestRequestBuilder:
 
     def test_basic_request(self, serializer):
         request = InternalRequest(
-            model="gemini-3.7-flash",
+            model="gemini-3.5-flash",
             conversation=ConversationContext(
                 messages=[Message(role="user", content=[TextBlock(text="Hello, world!")])]
             ),
@@ -57,7 +57,7 @@ class TestRequestBuilder:
 
         body = serializer.build_provider_request(request)
 
-        assert body["model"] == "gemini-3.7-flash"
+        assert body["model"] == "gemini-3.5-flash"
         assert body["input"] == [
             {"type": "user_input", "content": [{"type": "text", "text": "Hello, world!"}]}
         ]
@@ -117,7 +117,11 @@ class TestRequestBuilder:
                     Message(
                         role="assistant",
                         content=[
-                            ThinkingBlock(thinking="I should check the tool.", signature="sig_1"),
+                            ThinkingBlock(
+                                thinking="I should check the tool.",
+                                signature="sig_1",
+                                signature_origin="gemini",
+                            ),
                             ToolUseBlock(
                                 id="call_1",
                                 name="get_weather",
@@ -327,7 +331,11 @@ class TestRequestBuilder:
                     Message(
                         role="assistant",
                         content=[
-                            ThinkingBlock(thinking="", signature="REAL_SIG"),
+                            ThinkingBlock(
+                                thinking="",
+                                signature="REAL_SIG",
+                                signature_origin="gemini",
+                            ),
                             TextBlock(text="Let me run that."),
                             CustomToolUseBlock(
                                 id="call_1",
@@ -857,10 +865,9 @@ class TestRequestBuilder:
 
         request.params.thinking = ThinkingConfig(type="enabled", effort="minimal")
         body = serializer.build_provider_request(request)
-        assert body["generation_config"]["thinking_level"] == "minimal"
+        assert body["generation_config"]["thinking_level"] == "low"
 
-        # Explicit efforts (xhigh, minimal, etc.) pass through unconditionally;
-        # upstream validates model support.
+        # xhigh passes through on Gemini 4; minimal degrades on models without it.
         neon_request = InternalRequest(
             model="gemini-4-neon",
             conversation=ConversationContext(
@@ -877,7 +884,7 @@ class TestRequestBuilder:
             type="enabled", budget_tokens=4000, effort="minimal"
         )
         body = serializer.build_provider_request(neon_request)
-        assert body["generation_config"]["thinking_level"] == "minimal"
+        assert body["generation_config"]["thinking_level"] == "low"
 
         # Escape-hatch thinkingLevel is lowercased for the Interactions enum.
         from llm_proxy.serialization.gemini_interactions.request_builder import (
@@ -900,11 +907,11 @@ class TestRequestBuilder:
 
         request.params.thinking = ThinkingConfig(type="enabled", effort="max")
         body = serializer.build_provider_request(request)
-        assert body["generation_config"]["thinking_level"] == "max"
+        assert body["generation_config"]["thinking_level"] == "high"
 
         request.params.thinking = ThinkingConfig(type="disabled")
         body = serializer.build_provider_request(request)
-        assert body["generation_config"]["thinking_level"] == "minimal"
+        assert body["generation_config"]["thinking_level"] == "low"
         assert "thinking_summaries" not in body["generation_config"]
 
     def test_tts_response_format_and_speech_config(self, serializer):
@@ -1291,7 +1298,11 @@ def test_tool_result_with_image_keeps_multimodal_result(serializer):
                 Message(
                     role="assistant",
                     content=[
-                        ThinkingBlock(thinking="take a screenshot", signature="sig_1"),
+                        ThinkingBlock(
+                            thinking="take a screenshot",
+                            signature="sig_1",
+                            signature_origin="gemini",
+                        ),
                         ToolUseBlock(id="call_1", name="shot", input={}),
                     ],
                 ),
@@ -1335,7 +1346,11 @@ def test_tool_result_with_url_image_keeps_uri(serializer):
                 Message(
                     role="assistant",
                     content=[
-                        ThinkingBlock(thinking="take a screenshot", signature="sig_1"),
+                        ThinkingBlock(
+                            thinking="take a screenshot",
+                            signature="sig_1",
+                            signature_origin="gemini",
+                        ),
                         ToolUseBlock(id="call_1", name="shot", input={}),
                     ],
                 ),

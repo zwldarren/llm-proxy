@@ -104,3 +104,46 @@ class TestOpenRouterSystemOne:
         assert result.provider == "TypeSafe"
         assert result.provider_info["openrouter_cost"] == 0.00002
         assert result.provider_info["_rate_limit_headers"] == {"x-ratelimit-remaining": "10"}
+
+    async def test_annotations_are_preserved_from_response(
+        self, adapter, mock_response_cls, monkeypatch
+    ):
+        annotations = [
+            {
+                "type": "url_citation",
+                "url_citation": {"url": "https://example.com", "title": "src"},
+            }
+        ]
+
+        async def mock_post(url, **kwargs):
+            response = mock_response_cls(
+                json_data={
+                    "model": "typesafe/jev-1.13",
+                    "answers": {"team": {"type": "choice", "choice": "billing", "confidence": 0.9}},
+                    "annotations": annotations,
+                    "usage": {"input_tokens": 1, "output_tokens": 1},
+                }
+            )
+            response.headers = {}
+            return response
+
+        client = await adapter._get_client()
+        monkeypatch.setattr(client, "post", mock_post)
+        result = await adapter.systemone(_request())
+        assert result.provider_info["systemone_annotations"] == annotations
+
+    def test_multi_choice_question_is_forwarded_verbatim(self, adapter):
+        question = {
+            "type": "multi_choice",
+            "instructions": "Select all.",
+            "criteria": {"a": "A", "b": "B"},
+        }
+        outbound = adapter._build_outbound_body(
+            InternalSystemOneRequest(
+                model="microsoft/decision-1.1",
+                state="x",
+                questions={"tags": question},
+            ),
+            request_type="systemone",
+        )
+        assert outbound.json_body["questions"]["tags"] == question

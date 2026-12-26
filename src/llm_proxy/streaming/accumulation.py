@@ -14,9 +14,6 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Literal
 
-import orjson
-from orjson import JSONDecodeError
-
 from llm_proxy.core.utils import create_image_source_from_url
 from llm_proxy.models.content_blocks import (
     AudioBlock,
@@ -32,6 +29,7 @@ from llm_proxy.models.content_blocks import (
 )
 from llm_proxy.models.content_blocks.extended import SignatureOrigin
 from llm_proxy.models.types import AudioSource
+from llm_proxy.serialization.tool_arguments import RAW_ARGUMENTS_KEY
 
 #: The segment kinds the engine distinguishes. Wire-only notions (citations,
 #: raw provider blocks) stay out until a protocol needs one as an event kind.
@@ -119,12 +117,20 @@ class CanonicalDelta:
     #: ``tool_calls`` entry); the Anthropic classifier turns it into a
     #: ``ServerToolUseBlock``, the structural default ignores it.
     server_tool: bool = False
+    #: Programmatic tool-call provenance and toolset carried through streaming.
+    caller: dict[str, Any] | None = None
+    toolset_name: str | None = None
+    #: An explicit empty ``thinking_delta`` (omitted thinking) that must render.
+    emit_empty: bool = False
     thought_signature: str | None = None
     #: Which provider produced the thought signature, stamped on the block.
     thought_signature_origin: SignatureOrigin | None = None
     #: Media payload: ``{"image": {...}}`` or ``{"audio_data": str,
     #: "audio_transcript": str}``.
     payload: dict[str, Any] | None = None
+    #: The wire explicitly carried an arguments/input string (even empty), so
+    #: string protocols preserve it instead of synthesizing ``"{}"``.
+    args_present: bool = False
     #: Close the open lane of ``kind`` before feeding this delta, so two
     #: same-kind deltas materialize as separate blocks. An item-addressed
     #: caller states its item/part boundary this way; the default merges a
@@ -180,6 +186,7 @@ class _ReasoningLane:
     encrypted_content: str | None = None
     is_redacted: bool = False
     details: list[dict[str, Any]] | None = None
+    emit_empty: bool = False
 
 
 @dataclass
@@ -188,9 +195,12 @@ class _ToolLane:
     id: str = ""
     name: str = ""
     args: str = ""
+    args_present: bool = False
     variant: ToolVariant = "function"
     thought_signature: str | None = None
     thought_signature_origin: SignatureOrigin | None = None
+    caller: dict[str, Any] | None = None
+    toolset_name: str | None = None
 
 
 @dataclass
@@ -209,7 +219,9 @@ def _build_reasoning_block(lane: _ReasoningLane) -> ThinkingBlock | RedactedThin
     the ``[redacted]`` display placeholder, never a real payload to echo.
     """
     details = lane.details or None
-    extra = {"reasoning_details": details} if details else {}
+    extra: dict[str, Any] = {"reasoning_details": details} if details else {}
+    if lane.emit_empty:
+        extra["_empty_thinking_delta"] = True
     if lane.is_redacted:
         return RedactedThinkingBlock(
             data=lane.encrypted_content or lane.text,
@@ -236,11 +248,32 @@ def _build_tool_block(
     """
     if not (lane.id and lane.name):
         return None
+    raw_arguments: str | None = None
     try:
-        tool_input = orjson.loads(lane.args) if lane.args and lane.variant != "custom" else {}
-    except JSONDecodeError, TypeError:
+        if lane.args and lane.variant != "custom":
+            import json
+
+            parsed = json.loads(lane.args)
+            if not isinstance(parsed, dict):
+                raise TypeError("tool arguments must be a JSON object")
+            tool_input = parsed
+        elif lane.variant != "custom" and lane.args_present:
+            tool_input = {}
+            raw_arguments = lane.args
+        else:
+            tool_input = {}
+    except ValueError, TypeError:
         tool_input = {}
-    extra = {"thought_signature": lane.thought_signature} if lane.thought_signature else {}
+        raw_arguments = lane.args
+    extra: dict[str, Any] = (
+        {"thought_signature": lane.thought_signature} if lane.thought_signature else {}
+    )
+    if raw_arguments is not None:
+        extra[RAW_ARGUMENTS_KEY] = raw_arguments
+    if lane.caller is not None:
+        extra["caller"] = lane.caller
+    if lane.toolset_name:
+        extra["toolset_name"] = lane.toolset_name
     if lane.variant == "server_tool_use":
         return ServerToolUseBlock(
             id=lane.id,
@@ -371,6 +404,10 @@ class SegmentAccumulator:
                 events.extend(self._feed_refusal(delta))
         return tuple(events)
 
+    def close_kind(self, kind: DeltaKind) -> tuple[SegmentEvent, ...]:
+        """Close only the open lane of ``kind`` (an explicit wire block end)."""
+        return tuple(self._close_kind(kind))
+
     def finish(self) -> tuple[SegmentEvent, ...]:
         """Close every non-empty lane in the turn's close order.
 
@@ -463,7 +500,8 @@ class SegmentAccumulator:
         has_signature = isinstance(signature, str) and bool(signature)
         has_encrypted = isinstance(encrypted, str) and bool(encrypted)
         has_details = isinstance(details, list) and bool(details)
-        if reasoning or has_signature or has_encrypted or has_details:
+        emit_empty = bool(delta.get("_thinking_delta"))
+        if reasoning or has_signature or has_encrypted or has_details or emit_empty:
             origin = delta.get("signature_origin")
             fragments.append(
                 CanonicalDelta(
@@ -477,6 +515,7 @@ class SegmentAccumulator:
                     reasoning_details=tuple(d for d in details if isinstance(d, dict))
                     if has_details
                     else None,
+                    emit_empty=emit_empty,
                 )
             )
 
@@ -523,14 +562,17 @@ class SegmentAccumulator:
                     variant = "custom"
                 else:
                     variant = "function"
+                args_present = False
                 if (
                     variant == "custom"
                     and custom is not None
                     and isinstance(custom.get("input"), str)
                 ):
                     args = custom["input"]
+                    args_present = True
                 elif isinstance(function.get("arguments"), str):
                     args = function["arguments"]
+                    args_present = True
                 else:
                     args = ""
                 name = (custom or {}).get("name") or function.get("name") or None
@@ -541,7 +583,12 @@ class SegmentAccumulator:
                         tool_id=tc.get("id") if isinstance(tc.get("id"), str) else None,
                         tool_name=name if isinstance(name, str) else None,
                         tool_variant=variant,
+                        args_present=args_present,
                         server_tool=bool(tc.get("server_tool_use")),
+                        caller=tc.get("caller") if isinstance(tc.get("caller"), dict) else None,
+                        toolset_name=tc.get("toolset_name")
+                        if isinstance(tc.get("toolset_name"), str)
+                        else None,
                         text=args,
                         thought_signature=tc.get("thought_signature")
                         if isinstance(tc.get("thought_signature"), str)
@@ -602,7 +649,7 @@ class SegmentAccumulator:
         if lane is None:
             # An encrypted blob never opens a lane on its own; it waits for
             # the next reasoning fragment to join (ADR-0031).
-            if not (delta.text or delta.signature or delta.reasoning_details):
+            if not (delta.text or delta.signature or delta.reasoning_details or delta.emit_empty):
                 if delta.encrypted_content:
                     if (
                         self._policy.whole_turn_close_order is None
@@ -626,6 +673,8 @@ class SegmentAccumulator:
             events.append(SegmentOpened(kind="reasoning", index=self._index(), delta=delta))
         if delta.text:
             lane.text += delta.text
+        if delta.emit_empty:
+            lane.emit_empty = True
         if delta.signature:
             lane.signature += delta.signature
         if delta.signature_origin:
@@ -697,12 +746,18 @@ class SegmentAccumulator:
             lane.name = delta.tool_name
         # The variant is decided once, at open; later fragments carry the
         # structural default and must not clobber the classifier's verdict.
+        if delta.args_present:
+            lane.args_present = True
         if delta.text:
             lane.args += delta.text
         if delta.thought_signature:
             lane.thought_signature = delta.thought_signature
         if delta.thought_signature_origin:
             lane.thought_signature_origin = delta.thought_signature_origin
+        if delta.caller is not None:
+            lane.caller = delta.caller
+        if delta.toolset_name:
+            lane.toolset_name = delta.toolset_name
 
     def _feed_media(self, delta: CanonicalDelta) -> list[SegmentEvent]:
         lane = self._open_media

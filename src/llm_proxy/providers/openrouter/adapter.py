@@ -8,10 +8,11 @@ during streaming.
 """
 
 import base64
+from collections.abc import AsyncIterator
 from typing import Any
 
 from llm_proxy.core.adapter import register_adapter
-from llm_proxy.core.exceptions import ValidationError
+from llm_proxy.core.exceptions import ProviderError, ValidationError
 from llm_proxy.core.request_type import RequestType
 from llm_proxy.models import InternalRequest, InternalResponse, InternalSystemOneRequest
 from llm_proxy.observability.logger import get_logger
@@ -28,8 +29,8 @@ from llm_proxy.providers.headers import merge_passthrough_headers
 from llm_proxy.providers.openai.client_headers import get_openrouter_client_headers
 from llm_proxy.providers.openai_compatible._native import NativePassthroughChatBase
 from llm_proxy.providers.openrouter.batch import OpenRouterBatchMixin
-from llm_proxy.serialization.providers.field_utils import reported_cost
-from llm_proxy.streaming.sse_parse import parse_sse_data_line
+from llm_proxy.serialization.providers.field_utils import reported_echo_cost
+from llm_proxy.streaming.sse_parse import iter_sse_data_events, parse_sse_data_line
 
 logger = get_logger(__name__)
 
@@ -255,10 +256,108 @@ class OpenRouterAdapter(
             result = self._post_process_chat_response(body, result)
         return result
 
+    def _check_upstream_body_error(self, body: dict[str, Any]) -> None:
+        """Promote an in-body error to ``ProviderError`` even on HTTP 200.
+
+        OpenRouter reports mid-generation failures in the top-level ``error`` or
+        on a ``choices[i].error`` entry; without this check the full-conversion
+        path parses the body into an empty successful response.
+        """
+        if not isinstance(body, dict):
+            return
+        error = body.get("error")
+        if error is None:
+            choices = body.get("choices")
+            if isinstance(choices, list):
+                for choice in choices:
+                    if isinstance(choice, dict) and choice.get("error") is not None:
+                        error = choice["error"]
+                        break
+        if error is None:
+            return
+        if isinstance(error, dict):
+            metadata = error.get("metadata")
+            error_type = error.get("type")
+            if isinstance(metadata, dict) and metadata.get("error_type"):
+                error_type = metadata["error_type"]
+            raw_code = error.get("code")
+            status_code = raw_code if isinstance(raw_code, int) else None
+            raise ProviderError(
+                message=str(error.get("message") or "Upstream provider error"),
+                error_type=str(error_type) if error_type is not None else None,
+                code=str(raw_code) if raw_code is not None else None,
+                status_code=status_code,
+                provider_name=self.provider_name,
+                original_error=error,
+                metadata=dict(metadata) if isinstance(metadata, dict) else None,
+            )
+        raise ProviderError(
+            message=str(error),
+            provider_name=self.provider_name,
+            original_error={"error": error},
+        )
+
+    def _parse_error_response(self, status_code: int, error_body: dict[str, Any]) -> ProviderError:
+        """Map OpenRouter's stable ``metadata.error_type`` and ``provider_code``.
+
+        OpenRouter puts the canonical error class in ``error.metadata.error_type``
+        (``payment_required``, ``rate_limit_exceeded``, ``provider_unavailable``),
+        independent of the HTTP status, so the generic status mapping would lose it.
+        """
+        error = error_body.get("error") if isinstance(error_body, dict) else None
+        if not isinstance(error, dict):
+            return super()._parse_error_response(status_code, error_body)
+        metadata = error.get("metadata")
+        metadata_dict = dict(metadata) if isinstance(metadata, dict) else None
+        error_type = None
+        if metadata_dict and metadata_dict.get("error_type"):
+            error_type = str(metadata_dict["error_type"])
+        if error_type is None and error.get("type"):
+            error_type = str(error["type"])
+        if error_type is None:
+            from llm_proxy.core.errors.utils import get_error_type_for_status
+
+            error_type = get_error_type_for_status(status_code)
+        raw_code = error.get("code")
+        param = error.get("param")
+        return ProviderError(
+            message=str(error.get("message") or error_body),
+            error_type=error_type,
+            code=str(raw_code) if raw_code is not None else None,
+            param=param if isinstance(param, str) else None,
+            status_code=status_code,
+            provider_name=self.provider_name,
+            original_error=error_body,
+            metadata=metadata_dict,
+        )
+
     def _stream_filter_line(self, line_str: str) -> str | None:
         if line_str.startswith(":"):
             return None
         return parse_sse_data_line(line_str)
+
+    async def stream_chat_completion_native(
+        self,
+        request: InternalRequest,
+        cancel_token=None,
+        **kwargs: Any,
+    ) -> AsyncIterator[str]:
+        """Check native Chat Completions frames for OpenRouter's in-band errors."""
+        frames = await super().stream_chat_completion_native(
+            request, cancel_token=cancel_token, **kwargs
+        )
+        if request.protocol_name != "openai":
+            return frames
+
+        async def _checked_frames() -> AsyncIterator[str]:
+            async for frame in frames:
+                if isinstance(frame, str) and '"error"' in frame:
+                    for _event_type, payload in iter_sse_data_events(frame):
+                        if isinstance(payload, dict):
+                            self._check_upstream_body_error(payload)
+                yield frame
+
+        return _checked_frames()
 
     def _post_process_chat_response(
         self, response: dict[str, Any], result: InternalResponse
@@ -271,10 +370,13 @@ class OpenRouterAdapter(
             if unknown_fields:
                 result.provider_info.update(unknown_fields)
 
+        return self._apply_openrouter_usage_metadata(response, result)
+
+    def _apply_openrouter_usage_metadata(self, response: dict[str, Any], result: Any) -> Any:
         # OpenRouter reports cost in usage.cost, on every endpoint here.
         usage = response.get("usage", {})
         if isinstance(usage, dict):
-            cost = reported_cost(usage)
+            cost = reported_echo_cost(usage)
             if cost is not None:
                 result.provider_info["openrouter_cost"] = cost
 
@@ -287,6 +389,9 @@ class OpenRouterAdapter(
                 result.provider_info["openrouter_is_byok"] = is_byok
 
         return result
+
+    def _post_process_embedding_response(self, response: dict[str, Any], result: Any) -> Any:
+        return self._apply_openrouter_usage_metadata(response, result)
 
     def _build_image_raw(self, request: Any) -> dict[str, Any]:
         """Build the Image API body: ``output_format``, not ``response_format``.
@@ -327,7 +432,7 @@ class OpenRouterAdapter(
 
         response = await self._post_json_with_retry(url, headers, outbound.json_body)
 
-        openrouter_cost = reported_cost(response.get("usage"))
+        openrouter_cost = reported_echo_cost(response.get("usage"))
 
         result = self.from_image_provider_format(response)
         if openrouter_cost is not None:
@@ -368,7 +473,7 @@ class OpenRouterAdapter(
         result = self._parse_transcription_response(response_data, request.response_format)
         # STT is billed per second upstream; ``usage.cost`` is authoritative and wins
         # over the local audio-duration estimate.
-        openrouter_cost = reported_cost(response_data.get("usage"))
+        openrouter_cost = reported_echo_cost(response_data.get("usage"))
         if openrouter_cost is not None:
             result.provider_info["openrouter_cost"] = openrouter_cost
         # Parity with AudioCapabilityMixin.transcription: carries Retry-After /
@@ -405,9 +510,8 @@ class OpenRouterAdapter(
             ) as response:
                 await self._raise_for_stream_status(response)
                 async for line in response.iter_lines():
-                    if not line:
-                        continue
                     line_str = line.decode("utf-8") if isinstance(line, bytes) else line
+                    # Keep blank lines: they are the SSE event delimiter.
                     yield f"{line_str}\n"
 
         return self._with_retry_generator(_generator)

@@ -603,3 +603,41 @@ async def test_generate_continuation_enforces_max_uses_across_hops() -> None:
 
     # Second hop's search hit max_uses=1 and did not call provider.search again.
     assert provider.queries == ["q1"]
+
+
+@pytest.mark.asyncio
+async def test_web_search_interception_preserves_thought_signature_metadata() -> None:
+    """XCU-04: superseding a Gemini web_search call keeps its signature and origin."""
+    processor = WebSearchStreamProcessor()
+    transformer = _FakeTransformer()
+    transformer._output.append(
+        ToolUseBlock(
+            id="tu_sig",
+            name="web_search",
+            input={"query": "news"},
+            extra={"thought_signature": "SIG_GEMINI_REAL_123"},
+            thought_signature_origin="gemini",
+        )
+    )
+    transformer._current_block_index = 1
+    interceptor = _fake_interceptor()
+
+    events, results, count = await processor.process_streaming_web_search(
+        transformer, interceptor, None
+    )
+
+    assert events
+    assert count == 1
+    superseded = transformer.get_accumulated_output()[0]
+    assert isinstance(superseded, ServerToolUseBlock)
+    assert superseded.extra == {"thought_signature": "SIG_GEMINI_REAL_123"}
+    assert superseded.thought_signature_origin == "gemini"
+
+    continuation = WebSearchStreamProcessor.build_continuation_request(
+        _request(), transformer.get_accumulated_output(), results, interceptor
+    )
+    assistant = continuation.conversation.messages[-2]
+    assert assistant.role == "assistant"
+    tool_use = assistant.content[0]
+    assert tool_use.extra == {"thought_signature": "SIG_GEMINI_REAL_123"}
+    assert tool_use.thought_signature_origin == "gemini"

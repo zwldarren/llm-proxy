@@ -651,7 +651,7 @@ class TestOpenAIStreamingTransformerNormalizeChunks:
     def test_transform_passes_through_unknown_usage_fields(self):
         """Unknown usage fields reach the client; billing reads known keys."""
 
-        transformer = OpenAIStreamingTransformer(model="test")
+        transformer = OpenAIStreamingTransformer(model="test", include_usage=True)
 
         chunk = {
             "id": "chatcmpl-1",
@@ -669,17 +669,17 @@ class TestOpenAIStreamingTransformerNormalizeChunks:
             },
         }
 
-        result = transformer.transform(chunk)
-
-        assert result is not None
-
-        data = orjson.loads(result.removeprefix("data: ").removesuffix("\n\n"))
+        assert transformer.transform(chunk) is None
+        final = transformer.finalize()
+        first = final.split("\n\n", 1)[0]
+        data = orjson.loads(first.removeprefix("data: "))
 
         usage = data["usage"]
         assert usage["prompt_tokens"] == 100
         assert usage["completion_tokens"] == 50
         assert usage["total_tokens"] == 150
-        assert usage["reasoning_tokens"] == 20
+        assert "reasoning_tokens" not in usage
+        assert usage["completion_tokens_details"]["reasoning_tokens"] == 20
         assert usage["non_standard_field"] == "xxx"
         assert usage["prompt_tokens_details"]["cached_tokens"] == 80
         assert "audio_tokens" not in usage["prompt_tokens_details"]
@@ -707,10 +707,10 @@ class TestOpenAIStreamingTransformerNormalizeChunks:
         assert "usage" not in data
         assert data["choices"][0]["delta"]["content"] == "Hello"
 
-    def test_transform_keeps_usage_in_empty_choices_chunk(self):
-        """Test that usage is kept when choices is empty (usage-only chunk)."""
+    def test_transform_defers_empty_choices_usage_chunk_to_finalize(self):
+        """A usage-only upstream frame is emitted once at stream end, not forwarded."""
 
-        transformer = OpenAIStreamingTransformer(model="test")
+        transformer = OpenAIStreamingTransformer(model="test", include_usage=True)
 
         chunk = {
             "id": "chatcmpl-1",
@@ -721,13 +721,10 @@ class TestOpenAIStreamingTransformerNormalizeChunks:
             "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150},
         }
 
-        result = transformer.transform(chunk)
+        assert transformer.transform(chunk) is None
+        final = transformer.finalize()
+        data = orjson.loads(final.split("\n\n", 1)[0].removeprefix("data: "))
 
-        assert result is not None
-
-        data = orjson.loads(result.removeprefix("data: ").removesuffix("\n\n"))
-
-        assert "usage" in data
         assert data["usage"]["prompt_tokens"] == 100
         assert data["usage"]["completion_tokens"] == 50
         assert data["usage"]["total_tokens"] == 150
@@ -736,7 +733,7 @@ class TestOpenAIStreamingTransformerNormalizeChunks:
     def test_finalize_emits_cached_usage_when_provider_never_sends_usage_only_chunk(self):
         """Test that finalize emits a usage-only chunk when usage only appeared with content."""
 
-        transformer = OpenAIStreamingTransformer(model="test")
+        transformer = OpenAIStreamingTransformer(model="test", include_usage=True)
 
         chunk = {
             "id": "chatcmpl-1",
@@ -846,8 +843,8 @@ class TestOpenAIStreamingTransformerNormalizeChunks:
         assert len(tool_calls) == 1
         assert tool_calls[0]["function"]["name"] == "test"
 
-    def test_transform_filters_incomplete_tool_calls(self):
-        """Test that incomplete tool_calls (missing function field) are filtered."""
+    def test_transform_keeps_initial_tool_call_without_function_payload(self):
+        """A valid first tool chunk carries only ``index``/``id``/``type``."""
 
         transformer = OpenAIStreamingTransformer(model="test")
 
@@ -859,7 +856,7 @@ class TestOpenAIStreamingTransformerNormalizeChunks:
             "choices": [
                 {
                     "index": 0,
-                    "delta": {"tool_calls": [{"index": 0, "type": "function"}], "content": ""},
+                    "delta": {"tool_calls": [{"index": 1, "id": "abc", "type": "function"}]},
                 }
             ],
         }
@@ -871,7 +868,8 @@ class TestOpenAIStreamingTransformerNormalizeChunks:
         data = orjson.loads(result.removeprefix("data: ").removesuffix("\n\n"))
 
         delta = data["choices"][0]["delta"]
-        assert "tool_calls" not in delta or len(delta.get("tool_calls", [])) == 0
+        tool_calls = delta["tool_calls"]
+        assert tool_calls == [{"index": 1, "id": "abc", "type": "function"}]
 
     def test_transform_keeps_partial_tool_calls_with_function(self):
         """Test that tool_calls with partial function data are kept."""

@@ -83,11 +83,11 @@ class TestFormatConversation:
         messages = format_conversation(conv)
 
         assert len(messages) == 2
-        assert messages[0]["role"] == "user"
-        assert messages[0]["content"] == "Here's the result:"
-        assert messages[1]["role"] == "tool"
-        assert messages[1]["tool_call_id"] == "call_456"
-        assert messages[1]["content"] == "Success"
+        assert messages[0]["role"] == "tool"
+        assert messages[0]["tool_call_id"] == "call_456"
+        assert messages[0]["content"] == "Success"
+        assert messages[1]["role"] == "user"
+        assert messages[1]["content"] == "Here's the result:"
 
     def test_user_message_with_multiple_tool_results(self):
         """User message with multiple tool_results should produce multiple tool messages."""

@@ -270,8 +270,8 @@ class TestConvertInputContent:
         "part",
         [
             {"type": "input_image", "image_url": "data:image/svg+xml,%3Csvg%2F%3E"},
-            {"type": "input_image", "image_url": "data:;base64,AAAA"},
             {"type": "input_image"},
+            {"type": "input_image", "image_url": ""},
         ],
     )
     def test_unparseable_input_image_degrades_to_placeholder(self, part):
@@ -279,6 +279,15 @@ class TestConvertInputContent:
         assert len(result) == 1
         assert isinstance(result[0], TextBlock)
         assert result[0].text == "[input_image: unparseable image source]"
+
+    def test_input_image_data_uri_without_media_type_is_accepted(self):
+        from llm_proxy.models.content_blocks import ImageBlock
+
+        result = _convert_input_content([{"type": "input_image", "image_url": "data:;base64,AAAA"}])
+        assert len(result) == 1
+        assert isinstance(result[0], ImageBlock)
+        assert result[0].source.media_type is None
+        assert result[0].source.data == "AAAA"
 
     def test_input_video_becomes_a_video_block(self):
         from llm_proxy.models.content_blocks import VideoBlock
@@ -803,7 +812,7 @@ class TestConvertOpenresponsesRequestToUnified:
             input=[{"type": "message", "role": "system", "content": "You are helpful"}],
         )
         result = _serializer.parse_request(request.model_dump())
-        assert len(result.conversation.system_messages) == 1
+        assert [m.role for m in result.conversation.messages] == ["system"]
 
     def test_function_call_input(self):
         request = ResponsesRequest(
@@ -1369,7 +1378,7 @@ class TestFormatResponse:
         finally:
             clear_format_context()
         reasoning = [o for o in stored["output"] if o["type"] == "reasoning"]
-        assert "encrypted_content" not in reasoning[0]
+        assert reasoning[0]["encrypted_content"] == "ENC"
 
     def test_finish_reason_length(self):
         internal = InternalResponse(
@@ -1787,8 +1796,8 @@ class TestIntegration:
         )
         result = _serializer.parse_request(request.model_dump())
         assert result.model == "gpt-4"
-        assert len(result.conversation.system_messages) == 1
-        assert len(result.conversation.messages) == 1
+        assert len(result.conversation.system_messages) == 0
+        assert len(result.conversation.messages) == 2
         assert len(result.tools) == 1
         assert result.params.temperature == 0.7
         assert result.stream is True
@@ -1989,13 +1998,11 @@ class TestReasoningItemEncryptedGating:
         item = _format_thinking_block(ThinkingBlock(thinking="t", signature="SIG"), include=None)
         assert item["encrypted_content"] == "SIG"
 
-    def test_genuine_encrypted_content_is_include_gated(self):
+    def test_genuine_encrypted_content_is_emitted(self):
         from llm_proxy.protocols.openresponses.serializer import _format_thinking_block
 
         block = ThinkingBlock(thinking="t", encrypted_content="ENC")
-        assert "encrypted_content" not in _format_thinking_block(block, include=None)
-        with_include = _format_thinking_block(block, include=["reasoning.encrypted_content"])
-        assert with_include["encrypted_content"] == "ENC"
+        assert _format_thinking_block(block, include=None)["encrypted_content"] == "ENC"
 
     def test_signature_wins_over_encrypted_content_without_include(self):
         """Both present: the verification payload wins, and the genuine

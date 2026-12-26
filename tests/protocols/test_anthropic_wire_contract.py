@@ -170,15 +170,14 @@ def test_stream_start_message_and_delta_usage_satisfy_the_nested_schemas() -> No
     # ``message_delta``. Both halves must be present or a client's context/usage
     # display is wrong.
     #
-    # ``message_start`` reports zero input here because this composition is the
-    # *converted* tier: the transformer emits ``message_start`` on the first
-    # content chunk, and the upstream's usage chunk only arrives after it. An
-    # Anthropic-speaking upstream that states the count at ``message_start`` is
-    # served verbatim (every such adapter lists ``anthropic`` in
-    # ``native_protocols``), so the real wire keeps it. Do not "fix" the zero by
-    # hoisting usage onto the first chunk: that leaks a premature usage block
-    # onto every other protocol's stream.
-    assert events["message_start"]["message"]["usage"]["input_tokens"] == 0
+    # The converter carries the upstream's ``message_start`` usage on its
+    # initial chunk, so the rebuilt ``message_start`` already reports the real
+    # split instead of zero.
+    start_usage = events["message_start"]["message"]["usage"]
+    assert start_usage["input_tokens"] == 900
+    assert start_usage["output_tokens"] == 1
+    assert start_usage["cache_read_input_tokens"] == 100
+    assert start_usage["cache_creation_input_tokens"] == 50
     delta = events["message_delta"]["usage"]
     assert delta["output_tokens"] == 44
     assert delta["input_tokens"] == 900

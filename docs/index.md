@@ -62,7 +62,7 @@ forwarded unchanged when both sides use the same protocol.
 | **OpenAI Chat Completions** | `POST /v1/chat/completions` |
 | **OpenAI Responses** | `POST /v1/responses` (retrieve, delete, cancel, input items, compact, SSE and WebSocket) |
 | **Anthropic Messages** | `POST /v1/messages` (+ `POST /v1/messages/count_tokens`) |
-| **Cohere-compatible rerank** | `POST /v1/rerank` (alias `POST /v2/rerank`) |
+| **Cohere-compatible rerank** | `POST /v1/rerank` |
 | **Evaluation** | `POST /v1/systemone` · `POST /v1/decisions` |
 | **OpenAI-compatible utilities** | `/v1/embeddings` · `/v1/images/generations` · `/v1/images/edits` · `/v1/audio/speech` · `/v1/audio/transcriptions` · `/v1/audio/translations` · `/v1/models` |
 

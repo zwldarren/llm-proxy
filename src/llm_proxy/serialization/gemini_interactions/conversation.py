@@ -11,11 +11,13 @@ on a call (``extra.gemini_tool_parts``) are emitted right before its
 
 import logging
 import re
+from collections.abc import Mapping
 from typing import Any
 
 import orjson
 
 from llm_proxy.core.exceptions import ValidationError
+from llm_proxy.core.reasoning_credentials import GEMINI_ISSUER
 from llm_proxy.models import (
     AudioBlock,
     ContentBlock,
@@ -38,6 +40,7 @@ from llm_proxy.serialization._shared_degradation import (
 from llm_proxy.serialization.content_parsers import file_block_image_media_type
 from llm_proxy.serialization.context import BuildContext
 from llm_proxy.serialization.gemini.conversation import GeminiConversationMixin
+from llm_proxy.serialization.gemini.model_family import uses_thinking_level
 from llm_proxy.serialization.gemini_interactions.request_builder import (
     GeminiInteractionsRequestBuilderMixin,
 )
@@ -45,6 +48,7 @@ from llm_proxy.serialization.gemini_interactions.tool_steps import replay_step
 from llm_proxy.serialization.responses_toolkit.namespace import (
     flatten_history_tool_name,
 )
+from llm_proxy.serialization.tool_arguments import tool_arguments_object
 
 logger = logging.getLogger(__name__)
 
@@ -322,7 +326,12 @@ class GeminiInteractionsConversationMixin:
                 # strip thoughts from history, so the thought is reconstructed from
                 # the call's cached signature unless a ThinkingBlock exists.
                 replay_signature: str | None = None
-                if not any(isinstance(b, ThinkingBlock) for b in msg.content):
+                if not any(
+                    isinstance(b, ThinkingBlock)
+                    and b.signature
+                    and b.signature_origin == GEMINI_ISSUER
+                    for b in msg.content
+                ):
                     replay_signature = next(
                         (
                             b.extra.get("thought_signature")
@@ -334,6 +343,7 @@ class GeminiInteractionsConversationMixin:
                     )
                 thought_emitted = False
                 pending_content: list[dict[str, Any]] = []
+                call_index = 0
 
                 def _flush_model_output(
                     _replay_signature: str | None = replay_signature,
@@ -355,15 +365,16 @@ class GeminiInteractionsConversationMixin:
                         if isinstance(block, CustomToolUseBlock):
                             arguments: Any = {"content": block.input}
                         else:
-                            arguments = block.input
+                            arguments = tool_arguments_object(block, "gemini")
                         step: dict[str, Any] = {
                             "type": "function_call",
-                            "id": block.id or f"{block.name}_call",
+                            "id": block.id or f"{block.name}_call_{call_index}",
                             "name": flatten_history_tool_name(
                                 context.namespace_map if context else None, block.name
                             ),
                             "arguments": arguments,
                         }
+                        call_index += 1
                         # Stateless replay REQUIRES the thought signature here; the
                         # adapter re-attaches cached ones via block.extra.
                         signature = block.extra.get("thought_signature")
@@ -376,9 +387,19 @@ class GeminiInteractionsConversationMixin:
                         # Stateless replay REQUIRES thought blocks resent as
                         # received: they carry the signatures reasoning continues
                         # from.
+                        block_signature = (
+                            block.signature
+                            if block.signature and block.signature_origin == GEMINI_ISSUER
+                            else None
+                        )
+                        if block_signature is None and not thought_emitted:
+                            block_signature = replay_signature
+                        if not block.thinking and not block_signature:
+                            continue
                         thought_step: dict[str, Any] = {"type": "thought"}
-                        if block.signature is not None:
-                            thought_step["signature"] = block.signature
+                        if block_signature:
+                            thought_step["signature"] = block_signature
+                            thought_emitted = True
                         if block.thinking:
                             thought_step["summary"] = [{"type": "text", "text": block.thinking}]
                         steps.append(thought_step)
@@ -401,16 +422,17 @@ class GeminiInteractionsConversationMixin:
                         or call_id_to_name.get(block.tool_use_id)
                         or block.tool_use_id
                     )
-                    steps.append(
-                        {
-                            "type": "function_result",
-                            "call_id": block.tool_use_id,
-                            "name": flatten_history_tool_name(
-                                context.namespace_map if context else None, raw_name
-                            ),
-                            "result": self._tool_result_content(block.content, context),
-                        }
-                    )
+                    result_step: dict[str, Any] = {
+                        "type": "function_result",
+                        "call_id": block.tool_use_id,
+                        "name": flatten_history_tool_name(
+                            context.namespace_map if context else None, raw_name
+                        ),
+                        "result": self._tool_result_content(block.content, context),
+                    }
+                    if block.is_error:
+                        result_step["is_error"] = True
+                    steps.append(result_step)
 
         # Stateless replay: the API validates only the current turn (steps after
         # the last user_input) and requires its first function_call to be signed.
@@ -439,7 +461,10 @@ class GeminiInteractionsConversationMixin:
             if (
                 first_fc is not None
                 and "signature" not in steps[first_fc]
-                and self._is_gemini_3_series(context.model if context else None)
+                and self._is_gemini_3_series(
+                    context.model if context else None,
+                    context.model_family_overrides if context else None,
+                )
             ):
                 # Render the current turn's call/result pairs to text, keeping
                 # model_output/thought steps: a turn that no longer ends with a
@@ -483,11 +508,15 @@ class GeminiInteractionsConversationMixin:
         return steps
 
     @staticmethod
-    def _is_gemini_3_series(model: str | None) -> bool:
+    def _is_gemini_3_series(
+        model: str | None,
+        model_family_overrides: Mapping[str, str] | None = None,
+    ) -> bool:
         """Whether the target model requires a signature on function_call steps:
-        Gemini 3 and 4 do strictly, Gemini 2.5 treats it as optional.
+        Gemini 3 and later (plus unparseable aliases) do strictly, Gemini 2.5
+        treats it as optional.
         """
-        return bool(model) and ("gemini-3" in model or "gemini-4" in model)
+        return uses_thinking_level(model, model_family_overrides)
 
     @staticmethod
     def _tool_turn_to_text(

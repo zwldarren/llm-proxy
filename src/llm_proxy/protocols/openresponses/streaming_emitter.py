@@ -31,8 +31,39 @@ class StreamingContentEmitter:
         self.state = state
         self._factory = factory
 
-    def _emit_reasoning_content(self, content: str) -> str:
+    def _emit_reasoning_content(self, content: str, *, is_summary: bool = False) -> str:
+        if is_summary:
+            return self._emit_reasoning_summary_content(content)
         return self._emit_content(content, "reasoning_text")
+
+    def _emit_reasoning_summary_content(self, content: str) -> str:
+        """Emit a reasoning summary delta without mixing it into raw content."""
+        events = ""
+        item_idx = self.state.current_item_index
+        if item_idx not in self.state.pending_items:
+            pending_entry = {"id": generate_item_id(), "type": "reasoning"}
+            self.state.pending_items[item_idx] = pending_entry
+            events += self._factory._create_output_item_added_event(
+                item_id=pending_entry["id"],
+                item_type="reasoning",
+            )
+        key = (item_idx, 0)
+        item_id = self.state.pending_items[item_idx]["id"]
+        if key not in self.state.reasoning_summary_text:
+            self.state.reasoning_summary_text[key] = ""
+            events += self._factory._create_reasoning_summary_part_added_event(
+                item_index=item_idx,
+                summary_index=0,
+                item_id=item_id,
+            )
+        self.state.reasoning_summary_text[key] += content
+        events += self._factory._create_reasoning_summary_text_delta_event(
+            item_index=item_idx,
+            summary_index=0,
+            text=content,
+            item_id=item_id,
+        )
+        return events
 
     def _emit_text_content(self, content: str) -> str:
         return self._emit_content(content, "output_text")
@@ -41,46 +72,36 @@ class StreamingContentEmitter:
         return self._emit_content(content, "refusal")
 
     def _emit_annotations(self, annotations: list[Any]) -> str:
-        """Emit ``response.output_text.annotation.added`` events for the streaming text part.
-
-        Accumulated per (item, content) index so the part's ``annotations`` array is
-        complete at content_part.done, output_item.done and the terminal snapshot.
-        Non-dict entries are skipped rather than forwarded as malformed events.
-        """
+        """Buffer annotations until the target content part is open, then emit them."""
         item_idx = self.state.current_item_index
         content_idx = self.state.current_content_index.get(item_idx, 0)
         key = (item_idx, content_idx)
-
-        # The official event requires ``item_id``. _emit_content normally creates
-        # the item, but an annotation can arrive in a text-less delta, so ensure it
-        # exists and announce it as _emit_content does.
+        bucket: list[dict[str, Any]] = self.state.accumulated_annotations.setdefault(key, [])
+        for annotation in annotations:
+            if isinstance(annotation, dict):
+                bucket.append(normalize_responses_annotation(annotation) or annotation)
+        if key not in self.state.accumulated_text:
+            return ""
         pending_item = self.state.pending_items.get(item_idx)
         if pending_item is None:
-            item_id = generate_item_id()
-            self.state.pending_items[item_idx] = {"id": item_id, "type": "message"}
-            events_prefix = self._factory._create_output_item_added_event(
-                item_id=item_id,
-                item_type="message",
-            )
-        else:
-            item_id = pending_item["id"]
-            events_prefix = ""
+            return ""
+        return self._flush_annotation_events(item_idx, content_idx, key, pending_item["id"])
 
-        bucket: list[dict[str, Any]] = self.state.accumulated_annotations.setdefault(key, [])
-
-        events = events_prefix
-        for annotation in annotations:
-            if not isinstance(annotation, dict):
-                continue
-            normalized = normalize_responses_annotation(annotation) or annotation
+    def _flush_annotation_events(
+        self, item_idx: int, content_idx: int, key: tuple[int, int], item_id: str
+    ) -> str:
+        bucket = self.state.accumulated_annotations.get(key, [])
+        emitted = self.state.emitted_annotation_count.get(key, 0)
+        events = ""
+        for index in range(emitted, len(bucket)):
             events += self._factory._create_annotation_added_event(
                 item_index=item_idx,
                 content_index=content_idx,
-                annotation_index=len(bucket),
-                annotation=normalized,
+                annotation_index=index,
+                annotation=bucket[index],
                 item_id=item_id,
             )
-            bucket.append(normalized)
+        self.state.emitted_annotation_count[key] = len(bucket)
         return events
 
     def _emit_audio(self, audio: dict[str, Any]) -> str:
@@ -171,10 +192,11 @@ class StreamingContentEmitter:
         if self.state.current_item_index not in self.state.pending_items:
             item_id = generate_item_id()
             item_type = "reasoning" if content_type == "reasoning_text" else "message"
-            self.state.pending_items[self.state.current_item_index] = {
-                "id": item_id,
-                "type": item_type,
-            }
+            pending_entry: dict[str, Any] = {"id": item_id, "type": item_type}
+            phase = getattr(self.state, "current_message_phase", None)
+            if item_type == "message" and phase in ("commentary", "final_answer"):
+                pending_entry["phase"] = phase
+            self.state.pending_items[self.state.current_item_index] = pending_entry
             events += self._factory._create_output_item_added_event(
                 item_id=item_id,
                 item_type=item_type,
@@ -203,6 +225,9 @@ class StreamingContentEmitter:
                 )
             self.state.accumulated_text[key] = ""
             self.state.content_types[key] = content_type
+            events += self._flush_annotation_events(
+                item_idx, content_idx, key, self.state.pending_items[item_idx]["id"]
+            )
 
         item_id = self.state.pending_items[item_idx]["id"]
         if content_type == "reasoning_text":
@@ -260,6 +285,7 @@ class StreamingContentEmitter:
         accumulated = self.state.accumulated_text.get(key, "")
         content_type = self.state.content_types.get(key, "output_text")
 
+        annotations = self.state.accumulated_annotations.get(key)
         if accumulated:
             events += self._factory._create_content_done_event(
                 item_index=item_idx,
@@ -270,13 +296,14 @@ class StreamingContentEmitter:
                 item_type=item_type,
             )
 
-        if content_type == "reasoning_text":
-            events += self._factory._create_reasoning_summary_part_done_event(
-                item_index=item_idx,
-                summary_index=0,
-                text=accumulated,
-                item_id=item_id,
-            )
+        if content_type == "reasoning_text" or item_type == "reasoning":
+            if accumulated:
+                events += self._factory._create_reasoning_summary_part_done_event(
+                    item_index=item_idx,
+                    summary_index=0,
+                    text=accumulated,
+                    item_id=item_id,
+                )
         else:
             events += self._factory._create_content_part_done_event(
                 item_index=item_idx,
@@ -284,6 +311,7 @@ class StreamingContentEmitter:
                 item_id=item_id,
                 content_type=content_type,
                 text=accumulated,
+                annotations=annotations,
             )
 
         events += self._factory._create_output_item_done_event(
@@ -293,6 +321,7 @@ class StreamingContentEmitter:
             status="completed",
             content_type=content_type,
             text=accumulated,
+            annotations=annotations,
         )
 
         self.state.closed_items.add(item_idx)
@@ -324,6 +353,17 @@ class StreamingContentEmitter:
             events += self._factory._create_function_call_arguments_done_event(
                 item_index=item_idx,
                 arguments=arguments,
+                item_id=item_id,
+            )
+        elif item_type == "custom_tool_call":
+            from llm_proxy.protocols.openresponses.serializer import (
+                unwrap_custom_tool_arguments,
+            )
+
+            arguments = self.state.accumulated_tool_args.get(item_idx, "")
+            events += self._factory._create_custom_tool_call_input_done_event(
+                item_index=item_idx,
+                input_text=unwrap_custom_tool_arguments(arguments),
                 item_id=item_id,
             )
 
@@ -383,14 +423,20 @@ class StreamingContentEmitter:
             tc_id = tc.get("id")
             raw_function = tc.get("function")
             function = raw_function if isinstance(raw_function, dict) else {}
+            raw_custom = tc.get("custom")
+            custom = raw_custom if isinstance(raw_custom, dict) else None
             thought_sig = tc.get("thought_signature")
-            raw_name = function.get("name")
+            raw_name = custom.get("name") if custom is not None else function.get("name")
             tool_name = raw_name if isinstance(raw_name, str) else ""
 
             is_web_search = is_web_search_tool_name(tool_name)
             # Tolerant matching: models often echo the short history name (``exec``)
             # rather than the flattened ``functions__exec`` in custom_tool_names.
-            is_custom = match_custom_tool_name(tool_name, self.state.custom_tool_names) is not None
+            is_custom = (
+                tc.get("type") == "custom"
+                or custom is not None
+                or match_custom_tool_name(tool_name, self.state.custom_tool_names) is not None
+            )
             is_tool_search = tool_name == "tool_search"
             if is_tool_search:
                 item_type = "tool_search_call"
@@ -399,10 +445,27 @@ class StreamingContentEmitter:
             else:
                 item_type = "function_call"
 
-            if tc_id and tc_index not in self.state.tool_call_ids:
-                item_id = generate_item_id()
-                self.state.tool_call_ids[tc_index] = tc_id
-                self.state.tool_call_names[tc_index] = tool_name
+            already_created = tc_index in self.state.tool_call_ids or (
+                tc_index in self.state.tool_search_call_ids
+            )
+            if (tc_id or is_tool_search) and not already_created:
+                raw_item_id = tc.get("item_id")
+                item_id = (
+                    raw_item_id
+                    if isinstance(raw_item_id, str) and raw_item_id
+                    else generate_item_id()
+                )
+                if is_tool_search:
+                    self.state.tool_search_call_ids[tc_index] = (
+                        tc_id if isinstance(tc_id, str) else None
+                    )
+                else:
+                    self.state.tool_call_ids[tc_index] = tc_id
+                    self.state.tool_call_names[tc_index] = tool_name
+                if isinstance(tc.get("execution"), str) and tc["execution"]:
+                    self.state.tool_call_executions[tc_index] = tc["execution"]
+                if isinstance(tc.get("status"), str) and tc["status"]:
+                    self.state.tool_call_statuses[tc_index] = tc["status"]
                 self.state.accumulated_tool_args[tc_index] = ""
                 if thought_sig:
                     self.state.tool_call_thought_signatures[tc_index] = thought_sig
@@ -436,27 +499,25 @@ class StreamingContentEmitter:
                     events += self._factory._create_output_item_added_event(
                         item_id=item_id,
                         item_type=item_type,
-                        call_id=tc_id,
-                        name=tool_name,
+                        call_id=tc_id if isinstance(tc_id, str) else None,
+                        name=None if is_tool_search else tool_name,
                         thought_signature=thought_sig,
                         item_index=tc_index,
                     )
 
-            args = function.get("arguments")
+            args = custom.get("input") if custom is not None else function.get("arguments")
             if args:
                 if tc_index not in self.state.accumulated_tool_args:
                     self.state.accumulated_tool_args[tc_index] = ""
                 self.state.accumulated_tool_args[tc_index] += args
 
-                # web_search, custom and tool_search calls carry their content in
+                # web_search, custom and tool_search calls carry their final content in
                 # output_item.done. Key on the registered pending item type, not per-chunk
-                # flags: argument-only chunks omit the tool name, and client-side web_search
-                # calls are not in web_search_tool_indices.
+                # flags: argument-only chunks omit the tool name.
                 pending_item = self.state.pending_items.get(tc_index)
                 pending_type = pending_item.get("type") if pending_item else None
                 if tc_index not in self.state.web_search_tool_indices and pending_type not in (
                     "web_search_call",
-                    "custom_tool_call",
                     "tool_search_call",
                 ):
                     if pending_item is None:
@@ -464,10 +525,21 @@ class StreamingContentEmitter:
                         # _process_finish still emits them in
                         # function_call_arguments.done.
                         continue
-                    events += self._factory._create_function_call_arguments_delta_event(
-                        item_index=tc_index,
-                        text=args,
-                        item_id=pending_item["id"],
-                    )
+                    if pending_type == "custom_tool_call":
+                        from llm_proxy.protocols.openresponses.serializer import (
+                            unwrap_custom_tool_arguments,
+                        )
+
+                        events += self._factory._create_custom_tool_call_input_delta_event(
+                            item_index=tc_index,
+                            text=unwrap_custom_tool_arguments(args),
+                            item_id=pending_item["id"],
+                        )
+                    else:
+                        events += self._factory._create_function_call_arguments_delta_event(
+                            item_index=tc_index,
+                            text=args,
+                            item_id=pending_item["id"],
+                        )
 
         return events

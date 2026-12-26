@@ -219,7 +219,7 @@ class TestAnthropicProtocolEndpoint:
             id="msg_123",
             model="claude-3-sonnet",
             output=[
-                ThinkingBlock(thinking="Let me think..."),
+                ThinkingBlock(thinking="Let me think...", signature="sig"),
                 TextBlock(text="The answer is 42."),
             ],
         )
@@ -300,10 +300,11 @@ class TestAnthropicProtocolEndpoint:
         )
         transformer.transform(chunk1)
 
-        # Reasoning content first - should start thinking block
+        # Signed reasoning first - should start thinking block
         chunk2 = (
             'data: {"id":"chatcmpl-abc","choices":'
-            '[{"index":0,"delta":{"reasoning_content":"Analyzing"}}]}'
+            '[{"index":0,"delta":{"reasoning_content":"Analyzing",'
+            '"reasoning_signature":"sig"}}]}'
         )
         result2 = transformer.transform(chunk2)
         assert result2 is not None
@@ -311,6 +312,7 @@ class TestAnthropicProtocolEndpoint:
         assert '"type":"thinking"' in result2
         assert "event: content_block_delta" in result2
         assert '"type":"thinking_delta"' in result2
+        assert '"signature_delta"' in result2
 
     def test_streaming_transformer_switches_from_thinking_to_text(self):
         """Test that text is emitted after reasoning_content starts a thinking block."""
@@ -322,7 +324,8 @@ class TestAnthropicProtocolEndpoint:
 
         thinking_chunk = (
             'data: {"id":"chatcmpl-abc","choices":'
-            '[{"index":0,"delta":{"reasoning_content":"Let me think"}}]}'
+            '[{"index":0,"delta":{"reasoning_content":"Let me think",'
+            '"reasoning_signature":"sig"}}]}'
         )
         thinking_result = transformer.transform(thinking_chunk)
         assert thinking_result is not None
@@ -805,12 +808,12 @@ class TestAnthropicProtocolEndpoint:
         result = transformer.transform(chunk)
         assert result is not None
         assert result.count("event: content_block_start") == 2
-        assert result.count("event: content_block_stop") == 1
+        assert result.count("event: content_block_stop") == 2
         assert '"index":0,"content_block":{"type":"tool_use","id":"call_1"' in result
         assert '"index":1,"content_block":{"type":"tool_use","id":"call_2"' in result
 
-    def test_streaming_transformer_emits_usage_without_stop_reason_on_finalize(self):
-        """Test finalize emits usage-only message_delta when no finish_reason was received."""
+    def test_streaming_transformer_usage_without_terminal_reports_error(self):
+        """Usage alone is not a terminal signal; EOF must report an error."""
         transformer = AnthropicStreamingTransformer(model="gpt-4", request_id="msg_123")
 
         transformer.transform('data: {"choices":[{"delta":{"role":"assistant"}}]}')
@@ -820,17 +823,17 @@ class TestAnthropicProtocolEndpoint:
 
         final = transformer.finalize()
 
-        assert "event: message_delta" in final
-        assert '"input_tokens":12' in final
-        assert '"output_tokens":3' in final
-        assert "event: message_stop" in final
+        assert "event: error" in final
+        assert "event: message_stop" not in final
 
     def test_streaming_transformer_finalize_closes_open_block(self):
         """Test finalize emits content_block_stop when a block is still open."""
         transformer = AnthropicStreamingTransformer(model="gpt-4", request_id="msg_123")
 
         transformer.transform('data: {"choices":[{"delta":{"role":"assistant"}}]}')
-        partial = transformer.transform('data: {"choices":[{"delta":{"reasoning_content":"I"}}]}')
+        partial = transformer.transform(
+            'data: {"choices":[{"delta":{"reasoning_content":"I","reasoning_signature":"sig"}}]}'
+        )
 
         assert partial is not None
         assert "event: content_block_start" in partial
@@ -839,7 +842,9 @@ class TestAnthropicProtocolEndpoint:
         final = transformer.finalize()
 
         assert "event: content_block_stop" in final
-        assert "event: message_stop" in final
+        # EOF without a terminal finish reason is reported as a protocol error.
+        assert "event: error" in final
+        assert "event: message_stop" not in final
 
     def test_streaming_transformer_no_null_stop_sequence(self):
         """Test that stop_sequence field is omitted when None, not sent as null.
@@ -1014,7 +1019,9 @@ class TestAnthropicProtocolEndpoint:
         assert "event: message_start" in result1
         assert '"input_tokens":500' in result1
 
-        # Later chunk: provider sends actual usage (different from estimate)
+        # Later chunk: terminal finish, then provider sends actual usage.
+        chunk_finish = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}'
+        transformer.transform(chunk_finish)
         chunk2 = 'data: {"choices":[],"usage":{"prompt_tokens":1234,"completion_tokens":10}}'
         result2 = transformer.transform(chunk2)
 
@@ -1069,7 +1076,7 @@ class TestAnthropicProtocolEndpoint:
         output = transformer.get_accumulated_output()
         assert len(output) == 1
         assert isinstance(output[0], ServerToolUseBlock)
-        assert output[0].id == "call_123"
+        assert output[0].id == "srvtoolu_call_123"
         assert output[0].name == "web_search"
         assert output[0].input == {"query": "test search"}
 
@@ -1140,7 +1147,7 @@ class TestAnthropicProtocolEndpoint:
         assert len(output) == 2
         tool1 = output[0]
         assert isinstance(tool1, ServerToolUseBlock)
-        assert tool1.id == "call_1"
+        assert tool1.id == "srvtoolu_call_1"
         assert tool1.name == "web_search"
         assert tool1.input == {"q": "1"}
         tool2 = output[1]
@@ -1212,7 +1219,6 @@ class TestAnthropicProtocolEndpoint:
 
         assert result is not None
         assert _wire_blocks(result) == [
-            ("content_block_stop", 0),
             ("content_block_start", 1),
             ("content_block_stop", 1),
         ]

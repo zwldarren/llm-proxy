@@ -17,7 +17,7 @@ description: "LLM Proxy 所有 /v1/*、/servers/* 与 /api/* 端点索引，以�
 | --- | --- | --- | --- | --- |
 | POST | `/v1/chat/completions` | X | OpenAI | Chat Completions |
 | POST | `/v1/responses` | X | Responses | JSON 或 SSE；`background: true` 需要 Redis。接受 `background_options`，但其中的 `completion_window` 不生效：后台请求由代理自己执行，上游 2 小时/8 小时的折扣窗口不适用 |
-| POST | `/v1/responses/compact` | X | Responses | 优先原生透传，回退到本地无损打包 |
+| POST | `/v1/responses/compact` | X | Responses | 原生 Responses 透传；非原生提供商返回 400 `compaction_not_supported` |
 | POST | `/v1/responses/input_tokens` | X | Responses | 不调用模型即可估算 prompt 大小；上游支持时用上游的原生计数，否则用本地 o200k_base 估算 |
 | GET | `/v1/responses/{response_id}` | X | Responses | 读取已存储的响应（TTL 24 小时） |
 | DELETE | `/v1/responses/{response_id}` | X | Responses | 删除已存储的响应 |
@@ -26,7 +26,7 @@ description: "LLM Proxy 所有 /v1/*、/servers/* 与 /api/* 端点索引，以�
 | POST | `/v1/messages` | X | Anthropic | Anthropic Messages |
 | POST | `/v1/messages/count_tokens` | X | Anthropic | 上游支持时用上游的原生计数，否则用本地 o200k_base 估算 |
 | POST | `/v1/embeddings` | X | OpenAI | Embeddings |
-| POST | `/v1/rerank` | X | Cohere 兼容 | 按查询语句重排文档（`/v2/rerank` 是给 Cohere SDK 用的别名）。指定的模型必须带 `supports_rerank` 标志，否则返回 `400 invalid_request_error` |
+| POST | `/v1/rerank` | X | Cohere 兼容 | 按查询语句重排文档。指定的模型必须带 `supports_rerank` 标志，否则返回 `400 invalid_request_error` |
 | POST | `/v1/files` | X | OpenAI | multipart 上传批量 JSONL（`purpose=batch`） |
 | GET | `/v1/files` | X | OpenAI | 列出已存文件（`limit` 1–100、`after` 游标、`purpose` 过滤） |
 | GET | `/v1/files/{file_id}` | X | OpenAI | 文件元信息 |

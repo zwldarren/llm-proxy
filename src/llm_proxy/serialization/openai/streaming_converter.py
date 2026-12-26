@@ -8,6 +8,8 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+import orjson
+
 from llm_proxy.models.types import Usage
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.serialization.responses_toolkit import (
@@ -29,6 +31,7 @@ class _ReasoningItemState:
     """
 
     encrypted: str | None = None
+    encrypted_confirmed: bool = False
     encrypted_emitted: bool = False
     text_emitted: bool = False
 
@@ -58,8 +61,12 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         self._status: str = "in_progress"
         self._current_item_id: str = ""
         self._current_item_type: str = ""
+        self._current_message_phase: str | None = None
         self._tool_calls: list[dict[str, Any]] = []
         self._active_tool_calls: dict[str, dict[str, Any]] = {}
+        self._active_custom_calls: dict[str, dict[str, Any]] = {}
+        self._active_tool_search_calls: dict[str, dict[str, Any]] = {}
+        self._logprobs_emitted: bool = False
         self._input_tokens: int = 0
         self._output_tokens: int = 0
         self._reasoning_tokens: int = 0
@@ -170,10 +177,30 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
 
     def _resolve_tool_call(self, data: dict[str, Any]) -> dict[str, Any] | None:
         item_id = data.get("item_id")
-        if item_id and item_id in self._active_tool_calls:
-            return self._active_tool_calls[item_id]
+        if item_id:
+            return self._active_tool_calls.get(item_id)
+        output_index = data.get("output_index")
+        if isinstance(output_index, int):
+            for record in self._active_tool_calls.values():
+                if record.get("output_index") == output_index:
+                    return record
         if self._active_tool_calls:
             return next(reversed(self._active_tool_calls.values()))
+        return None
+
+    def _resolve_custom_call(self, data: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+        item_id = data.get("item_id")
+        if item_id:
+            record = self._active_custom_calls.get(item_id)
+            return (item_id, record) if record is not None else None
+        output_index = data.get("output_index")
+        if isinstance(output_index, int):
+            for key, record in self._active_custom_calls.items():
+                if record.get("output_index") == output_index:
+                    return key, record
+        if self._active_custom_calls:
+            key = next(reversed(self._active_custom_calls))
+            return key, self._active_custom_calls[key]
         return None
 
     def _handle_response_created(self, data: dict[str, Any]) -> dict[str, Any] | None:
@@ -192,6 +219,12 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
             item = {}
         self._current_item_id = item.get("id", generate_item_id())
         self._current_item_type = item.get("type", "message")
+        phase = item.get("phase")
+        self._current_message_phase = (
+            phase
+            if self._current_item_type == "message" and phase in ("commentary", "final_answer")
+            else None
+        )
 
         if self._current_item_type == "message":
             pass
@@ -201,24 +234,116 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
                 "call_id": item.get("call_id", ""),
                 "name": item.get("name", ""),
                 "arguments": "",
+                "output_index": data.get("output_index"),
+            }
+        elif self._current_item_type == "custom_tool_call":
+            parts: list[str] = []
+            initial = item.get("input")
+            if isinstance(initial, str) and initial:
+                parts.append(initial)
+            self._active_custom_calls[self._current_item_id] = {
+                "id": self._current_item_id,
+                "call_id": item.get("call_id", "") or self._current_item_id,
+                "name": item.get("name", ""),
+                "input_parts": parts,
+                "output_index": data.get("output_index"),
+            }
+        elif self._current_item_type == "tool_search_call":
+            self._active_tool_search_calls[self._current_item_id] = {
+                "id": self._current_item_id,
+                "call_id": item.get("call_id"),
+                "arguments": item.get("arguments")
+                if isinstance(item.get("arguments"), dict)
+                else {},
+                "output_index": data.get("output_index"),
+                "execution": item.get("execution"),
+                "status": item.get("status"),
             }
         elif self._current_item_type == "reasoning":
             state = self._reasoning_item_state(self._current_item_id)
             encrypted = item.get("encrypted_content")
-            if isinstance(encrypted, str) and encrypted:
+            if isinstance(encrypted, str) and encrypted and not state.encrypted_confirmed:
+                # Added may carry an incomplete blob; done/final is authoritative.
                 state.encrypted = encrypted
         # A ``web_search_call`` item needs no tracking: it emits no client-visible
         # chunk, and the billable count belongs to the intake seam (ADR-0025).
         return None
 
+    @staticmethod
+    def _canonical_stream_logprobs(raw: Any) -> dict[str, Any] | None:
+        def token_dict(entry: dict[str, Any], *, include_top: bool) -> dict[str, Any]:
+            top_raw = entry.get("top_logprobs")
+            result: dict[str, Any] = {
+                "token": entry.get("token", ""),
+                "logprob": entry.get("logprob", 0.0),
+                "bytes": entry.get("bytes") if isinstance(entry.get("bytes"), list) else None,
+            }
+            if include_top:
+                result["top_logprobs"] = [
+                    token_dict(item, include_top=False)
+                    for item in (top_raw if isinstance(top_raw, list) else [])
+                    if isinstance(item, dict)
+                ]
+            return result
+
+        if isinstance(raw, dict):
+            content_raw = raw.get("content")
+            refusal_raw = raw.get("refusal")
+            return {
+                "content": (
+                    [
+                        token_dict(item, include_top=True)
+                        for item in content_raw
+                        if isinstance(item, dict)
+                    ]
+                    if isinstance(content_raw, list)
+                    else None
+                ),
+                "refusal": (
+                    [
+                        token_dict(item, include_top=True)
+                        for item in refusal_raw
+                        if isinstance(item, dict)
+                    ]
+                    if isinstance(refusal_raw, list)
+                    else None
+                ),
+            }
+        if isinstance(raw, list):
+            return {
+                "content": [
+                    token_dict(item, include_top=True) for item in raw if isinstance(item, dict)
+                ]
+                or None,
+                "refusal": None,
+            }
+        return None
+
+    def _attach_logprobs(self, chunk: dict[str, Any], raw: Any) -> dict[str, Any]:
+        shaped = self._canonical_stream_logprobs(raw)
+        if shaped is not None:
+            chunk["choices"][0]["logprobs"] = shaped
+            self._logprobs_emitted = True
+        return chunk
+
     def _handle_text_delta(self, data: dict[str, Any]) -> dict[str, Any] | None:
         delta = data.get("delta", "")
         if not delta:
             return None
-        return self._make_content_chunk(delta)
+        chunk = self._make_content_chunk(delta)
+        if self._current_message_phase:
+            chunk["choices"][0]["delta"]["phase"] = self._current_message_phase
+        if "logprobs" in data:
+            self._attach_logprobs(chunk, data.get("logprobs"))
+        return chunk
 
-    def _handle_text_done(self, _data: dict[str, Any]) -> dict[str, Any] | None:
-        return None
+    def _handle_text_done(self, data: dict[str, Any]) -> dict[str, Any] | None:
+        if self._logprobs_emitted or "logprobs" not in data:
+            return None
+        chunk = self._make_content_chunk("")
+        chunk["choices"][0]["delta"] = {}
+        self._attach_logprobs(chunk, data.get("logprobs"))
+        return chunk
 
     def _handle_annotation_added(self, data: dict[str, Any]) -> dict[str, Any] | None:
         """Forward the annotation on the delta's ``annotations`` array.
@@ -276,7 +401,7 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         or re-seen after a state-key migration) reaches the client once.
         """
         encrypted = state.encrypted
-        if not encrypted or state.encrypted_emitted:
+        if not state.encrypted_confirmed or not encrypted or state.encrypted_emitted:
             return None
         if encrypted in self._emitted_reasoning_encrypted:
             state.encrypted_emitted = True
@@ -292,13 +417,17 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
             chunk["_reasoning_close"] = True
         self._last_reasoning_item_id = item_id
 
-    def _reasoning_chunk(self, text: str, item_id: str | None = None) -> dict[str, Any]:
+    def _reasoning_chunk(
+        self, text: str, item_id: str | None = None, *, is_summary: bool = False
+    ) -> dict[str, Any]:
         """Chunk carrying a reasoning delta, with the item's ``encrypted_content``
         attached when known but not yet emitted."""
         reasoning_delta: dict[str, Any] = {"reasoning_content": text}
+        if is_summary:
+            reasoning_delta["_reasoning_summary"] = True
         state = self._reasoning_item_state(item_id)
         state.text_emitted = True
-        encrypted = self._take_unemitted_encrypted(state)
+        encrypted = self._take_unemitted_encrypted(state) if state.encrypted_confirmed else None
         if encrypted:
             reasoning_delta["encrypted_content"] = encrypted
             reasoning_delta["signature_origin"] = self.issuer or None
@@ -324,6 +453,12 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
             return None
         return self._reasoning_chunk(delta_text, data.get("item_id"))
 
+    def _handle_reasoning_summary_delta(self, data: dict[str, Any]) -> dict[str, Any] | None:
+        delta_text = data.get("delta", "")
+        if not delta_text:
+            return None
+        return self._reasoning_chunk(delta_text, data.get("item_id"), is_summary=True)
+
     def _handle_reasoning_done(self, _data: dict[str, Any]) -> dict[str, Any] | None:
         return None
 
@@ -336,19 +471,65 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         reach the wire).
         """
         item = data.get("item", {})
+        if isinstance(item, dict) and item.get("type") == "tool_search_call":
+            item_id = item.get("id") or data.get("item_id") or self._current_item_id
+            record = self._active_tool_search_calls.pop(item_id, None)
+            if record is None:
+                record = {
+                    "id": item_id,
+                    "call_id": item.get("call_id"),
+                    "arguments": item.get("arguments")
+                    if isinstance(item.get("arguments"), dict)
+                    else {},
+                    "output_index": data.get("output_index"),
+                    "execution": item.get("execution"),
+                    "status": item.get("status"),
+                }
+            else:
+                if "call_id" in item:
+                    record["call_id"] = item.get("call_id")
+                if isinstance(item.get("arguments"), dict):
+                    record["arguments"] = item["arguments"]
+                if item.get("execution") is not None:
+                    record["execution"] = item.get("execution")
+                if item.get("status") is not None:
+                    record["status"] = item.get("status")
+            self._tool_calls.append(
+                {
+                    "id": record.get("id", ""),
+                    "item_id": record.get("id", ""),
+                    "call_id": record.get("call_id"),
+                    "name": "tool_search",
+                    "arguments": orjson.dumps(record.get("arguments") or {}).decode(),
+                    "variant": "tool_search",
+                    "execution": record.get("execution"),
+                    "status": record.get("status"),
+                }
+            )
+            return self._make_tool_call_chunk(self._tool_calls[-1], len(self._tool_calls) - 1)
+        if isinstance(item, dict) and item.get("type") == "custom_tool_call":
+            item_id = item.get("id") or data.get("item_id") or self._current_item_id
+            record = self._active_custom_calls.get(item_id)
+            if record is None:
+                return None
+            return self._finish_custom_call(item_id, record, override=item.get("input"))
         if not isinstance(item, dict) or item.get("type") != "reasoning":
             return None
 
         item_id = item.get("id") or data.get("item_id") or self._current_item_id
         state = self._resolve_reasoning_item_state(item_id)
         encrypted = item.get("encrypted_content")
-        if isinstance(encrypted, str) and encrypted and not state.encrypted:
+        if isinstance(encrypted, str) and encrypted:
+            if state.encrypted and state.encrypted != encrypted:
+                self._emitted_reasoning_encrypted.discard(state.encrypted)
+                state.encrypted_emitted = False
             state.encrypted = encrypted
+            state.encrypted_confirmed = True
 
         if not state.text_emitted:
             text = extract_summary_text(item.get("summary", []))
             if text:
-                return self._reasoning_chunk(text, item_id)
+                return self._reasoning_chunk(text, item_id, is_summary=True)
 
         pending_encrypted = self._take_unemitted_encrypted(state)
         if pending_encrypted:
@@ -368,6 +549,9 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         delta = data.get("delta", "")
         if not delta:
             return None
+        delta_payload: dict[str, Any] = {"refusal": delta}
+        if self._current_message_phase:
+            delta_payload["phase"] = self._current_message_phase
         return {
             "id": self._response_id or "chatcmpl-proxy",
             "object": "chat.completion.chunk",
@@ -376,7 +560,7 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
             "choices": [
                 {
                     "index": 0,
-                    "delta": {"refusal": delta},
+                    "delta": delta_payload,
                     "finish_reason": None,
                 }
             ],
@@ -407,7 +591,11 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
 
         finalized = tool_call.copy()
         args_parts = finalized.pop("_arguments_parts", [])
-        finalized["arguments"] = "".join(args_parts) if isinstance(args_parts, list) else ""
+        final_args = data.get("arguments")
+        if isinstance(final_args, str):
+            finalized["arguments"] = final_args
+        else:
+            finalized["arguments"] = "".join(args_parts) if isinstance(args_parts, list) else ""
         self._tool_calls.append(finalized)
 
         return {
@@ -435,6 +623,138 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
                 }
             ],
         }
+
+    def _make_tool_call_chunk(self, record: dict[str, Any], index: int) -> dict[str, Any]:
+        variant = record.get("variant", "function")
+        call_id = record.get("call_id")
+        if variant == "tool_search":
+            # A server-executed tool_search has no client call_id; preserve the
+            # explicit null rather than substituting the item id.
+            chunk_id: str | None = call_id if isinstance(call_id, str) else None
+        else:
+            chunk_id = call_id or record.get("id", "")
+        call_entry: dict[str, Any] = {
+            "index": index,
+            "id": chunk_id,
+            "type": "function",
+            "function": {
+                "name": record.get("name", ""),
+                "arguments": record.get("arguments", ""),
+            },
+        }
+        if variant == "custom":
+            call_entry["type"] = "custom"
+            call_entry["custom"] = {
+                "name": record.get("name", ""),
+                "input": record.get("arguments", ""),
+            }
+        if record.get("item_id") or record.get("id"):
+            call_entry["item_id"] = record.get("item_id") or record.get("id")
+        if record.get("execution"):
+            call_entry["execution"] = record["execution"]
+        if record.get("status"):
+            call_entry["status"] = record["status"]
+        return {
+            "id": self._response_id or "chatcmpl-proxy",
+            "object": "chat.completion.chunk",
+            "created": self._created_at or time.time_ns() // 1_000_000_000,
+            "model": self._model,
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {"tool_calls": [call_entry]},
+                    "finish_reason": None,
+                }
+            ],
+        }
+
+    def _finish_custom_call(
+        self, key: str, record: dict[str, Any], *, override: Any = None
+    ) -> dict[str, Any]:
+        self._active_custom_calls.pop(key, None)
+        if isinstance(override, str):
+            input_text = override
+        else:
+            input_text = "".join(
+                part for part in record.get("input_parts", []) if isinstance(part, str)
+            )
+        finalized = {
+            "id": record.get("id", ""),
+            "call_id": record.get("call_id", ""),
+            "name": record.get("name", ""),
+            "arguments": input_text,
+            "variant": "custom",
+        }
+        self._tool_calls.append(finalized)
+        return {
+            "id": self._response_id or "chatcmpl-proxy",
+            "object": "chat.completion.chunk",
+            "created": self._created_at or time.time_ns() // 1_000_000_000,
+            "model": self._model,
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {
+                        "tool_calls": [
+                            {
+                                "index": len(self._tool_calls) - 1,
+                                "id": record.get("call_id") or record.get("id", ""),
+                                "type": "custom",
+                                "custom": {
+                                    "name": record.get("name", ""),
+                                    "input": input_text,
+                                },
+                            }
+                        ]
+                    },
+                    "finish_reason": None,
+                }
+            ],
+        }
+
+    def _handle_custom_call_delta(self, data: dict[str, Any]) -> dict[str, Any] | None:
+        resolved = self._resolve_custom_call(data)
+        if resolved is None:
+            return None
+        _key, record = resolved
+        delta = data.get("delta")
+        if isinstance(delta, str) and delta:
+            parts = record.setdefault("input_parts", [])
+            if isinstance(parts, list):
+                parts.append(delta)
+        elif isinstance(data.get("input"), str):
+            record.setdefault("input_parts", []).append(data["input"])
+        return None
+
+    def _handle_custom_call_done(self, data: dict[str, Any]) -> dict[str, Any] | None:
+        resolved = self._resolve_custom_call(data)
+        if resolved is None:
+            return None
+        key, record = resolved
+        override = data.get("input")
+        if not isinstance(override, str) and isinstance(data.get("arguments"), str):
+            override = data["arguments"]
+        return self._finish_custom_call(key, record, override=override)
+
+    def _resolve_tool_search(self, data: dict[str, Any]) -> dict[str, Any] | None:
+        item_id = data.get("item_id")
+        if item_id:
+            return self._active_tool_search_calls.get(item_id)
+        if self._active_tool_search_calls:
+            return next(reversed(self._active_tool_search_calls.values()))
+        return None
+
+    def _handle_tool_search_call_delta(self, data: dict[str, Any]) -> dict[str, Any] | None:
+        self._resolve_tool_search(data)
+        return None
+
+    def _handle_tool_search_call_done(self, data: dict[str, Any]) -> dict[str, Any] | None:
+        record = self._resolve_tool_search(data)
+        if record is not None:
+            args = data.get("arguments")
+            if isinstance(args, dict):
+                record["arguments"] = args
+        return None
 
     def _handle_response_finished(self, data: dict[str, Any]) -> dict[str, Any] | None:
         response = data.get("response")
@@ -466,10 +786,13 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
                 self._audio_output_tokens = output_details.get("audio_tokens", 0) or 0
 
         finish_reason = "stop"
+        incomplete_reason: str | None = None
         if self._status == "completed":
             finish_reason = "stop" if not self._tool_calls else "tool_calls"
         elif self._status == "incomplete":
-            finish_reason = "length"
+            details = response.get("incomplete_details")
+            incomplete_reason = details.get("reason") if isinstance(details, dict) else None
+            finish_reason = "content_filter" if incomplete_reason == "content_filter" else "length"
         elif self._status == "failed":
             finish_reason = "error"
 
@@ -485,8 +808,11 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
                 continue
             state = self._reasoning_items.get(item.get("id", ""))
             if state is not None:
-                if not state.encrypted:
+                if state.encrypted != encrypted:
+                    self._emitted_reasoning_encrypted.discard(state.encrypted or "")
+                    state.encrypted_emitted = False
                     state.encrypted = encrypted
+                state.encrypted_confirmed = True
                 blob = self._take_unemitted_encrypted(state)
             elif encrypted in self._emitted_reasoning_encrypted:
                 # No state for this id (delta carried none): fall back to the
@@ -508,6 +834,11 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
             self._mark_reasoning_item_delta(enc_chunk, item.get("id"))
             self._final_chunks.append(enc_chunk)
 
+        for key in list(self._active_custom_calls):
+            record = self._active_custom_calls.get(key)
+            if record is not None:
+                self._final_chunks.append(self._finish_custom_call(key, record))
+
         chunk: dict[str, Any] = {
             "id": self._response_id or "chatcmpl-proxy",
             "object": "chat.completion.chunk",
@@ -521,6 +852,22 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
                 }
             ],
         }
+        if incomplete_reason:
+            chunk["incomplete_reason"] = incomplete_reason
+        service_tier = response.get("service_tier")
+        if isinstance(service_tier, str) and service_tier:
+            chunk["service_tier"] = service_tier
+        if finish_reason == "error":
+            upstream_error = response.get("error")
+            if isinstance(upstream_error, dict):
+                chunk["error"] = dict(upstream_error)
+            else:
+                chunk["error"] = {
+                    "message": "Provider returned a failed response.",
+                    "type": "api_error",
+                    "param": None,
+                    "code": "provider_error",
+                }
 
         if usage:
             chunk_usage: dict[str, Any] = {
@@ -539,13 +886,23 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
         return None  # Chunks queued in _final_chunks; adapter flushes them.
 
     def _handle_error(self, data: dict[str, Any]) -> dict[str, Any] | None:
-        error = data.get("error", {})
+        nested = data.get("error")
+        error = nested if isinstance(nested, dict) else {}
+        # Responses ``error`` events use a flat top-level shape; the nested form
+        # appears on some compatible upstreams. Read both, nested taking priority.
+        source = error if error else data
+        error_type = source.get("type") or data.get("type") or "api_error"
+        if not isinstance(error_type, str) or error_type == "error":
+            error_type = "api_error"
+        code = source.get("code")
+        param = source.get("param")
+        message = source.get("message") or "An error occurred"
         return {
             "error": {
-                "type": error.get("type", "api_error"),
-                "code": error.get("code"),
-                "message": error.get("message", "An error occurred"),
-                "param": error.get("param"),
+                "type": error_type,
+                "code": code if isinstance(code, str) or code is None else str(code),
+                "message": message if isinstance(message, str) else str(message),
+                "param": param if isinstance(param, str) else None,
             }
         }
 
@@ -562,7 +919,7 @@ _RESPONSES_EVENT_HANDLERS: frozendict[str, Any] = frozendict(
         "response.reasoning.delta": (OpenAIResponsesChunkConverter._handle_reasoning_delta),
         "response.reasoning_text.delta": (OpenAIResponsesChunkConverter._handle_reasoning_delta),
         "response.reasoning_summary_text.delta": (
-            OpenAIResponsesChunkConverter._handle_reasoning_delta
+            OpenAIResponsesChunkConverter._handle_reasoning_summary_delta
         ),
         "response.reasoning.done": (OpenAIResponsesChunkConverter._handle_reasoning_done),
         "response.reasoning_text.done": (OpenAIResponsesChunkConverter._handle_reasoning_done),
@@ -583,6 +940,24 @@ _RESPONSES_EVENT_HANDLERS: frozendict[str, Any] = frozendict(
         ),
         "response.function_call_arguments.done": (
             OpenAIResponsesChunkConverter._handle_function_call_done
+        ),
+        "response.custom_tool_call_input.delta": (
+            OpenAIResponsesChunkConverter._handle_custom_call_delta
+        ),
+        "response.custom_tool_call_input.done": (
+            OpenAIResponsesChunkConverter._handle_custom_call_done
+        ),
+        "response.custom_tool_call_arguments.delta": (
+            OpenAIResponsesChunkConverter._handle_custom_call_delta
+        ),
+        "response.custom_tool_call_arguments.done": (
+            OpenAIResponsesChunkConverter._handle_custom_call_done
+        ),
+        "response.tool_search_call_arguments.delta": (
+            OpenAIResponsesChunkConverter._handle_tool_search_call_delta
+        ),
+        "response.tool_search_call_arguments.done": (
+            OpenAIResponsesChunkConverter._handle_tool_search_call_done
         ),
         "response.completed": (OpenAIResponsesChunkConverter._handle_response_finished),
         "response.failed": OpenAIResponsesChunkConverter._handle_response_finished,

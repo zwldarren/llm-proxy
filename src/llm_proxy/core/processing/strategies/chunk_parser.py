@@ -3,6 +3,7 @@ from typing import Any
 import orjson
 
 from llm_proxy.observability.logger import get_logger
+from llm_proxy.streaming.sse_parse import parse_sse_data_line
 
 logger = get_logger(__name__)
 
@@ -14,10 +15,7 @@ class OpenAIStreamChunkParser:
         """Parse a raw stream chunk into a dict, or return None if not parseable."""
         if isinstance(chunk, dict):
             return chunk
-        if not chunk.startswith("data: "):
-            return None
-
-        data = chunk[6:].strip()
+        data = parse_sse_data_line(chunk)
         if not data or data == "[DONE]":
             return None
 
@@ -70,10 +68,31 @@ class OpenAIStreamChunkParser:
             "created",
             "model",
             "system_fingerprint",
+            "service_tier",
+            "obfuscation",
+            "provider",
             "choices",
         }
+
+        def _has_usage_value(value: Any) -> bool:
+            if value is None:
+                return False
+            if isinstance(value, dict):
+                return any(_has_usage_value(v) for v in value.values())
+            if isinstance(value, list | tuple | set):
+                return any(_has_usage_value(v) for v in value)
+            if isinstance(value, str):
+                return value != ""
+            if isinstance(value, int | float) and not isinstance(value, bool):
+                return value != 0
+            return bool(value)
+
         for key, value in parsed.items():
             if key in metadata_keys:
+                continue
+            if key == "usage":
+                if _has_usage_value(value):
+                    return True
                 continue
             if _has_value(value):
                 return True

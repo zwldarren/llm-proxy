@@ -7,16 +7,20 @@ Living in core breaks the reverse dependency where ``core/errors/handler.py`` an
 from abc import ABC, abstractmethod
 from typing import Any, Literal
 
-ErrorProtocol = Literal["openai", "anthropic"]
+ErrorProtocol = Literal["openai", "anthropic", "cohere", "typesafe", "openrouter_systemone"]
 
 
-def protocol_for_name(protocol_name: str | None) -> ErrorProtocol:
-    """Map a protocol endpoint name to an ``ErrorProtocol``.
-
-    Only Anthropic Messages formats errors in the Anthropic shape; OpenResponses
-    errors use the OpenAI envelope, so everything else maps to ``openai``.
-    """
-    return "anthropic" if protocol_name == "anthropic" else "openai"
+def protocol_for_name(protocol_name: str | None, provider_type: str | None = None) -> ErrorProtocol:
+    """Map a protocol endpoint (and, where it matters, provider type) to an envelope."""
+    if protocol_name == "anthropic":
+        return "anthropic"
+    if protocol_name == "rerank":
+        return "cohere"
+    if protocol_name == "systemone":
+        if provider_type == "openrouter":
+            return "openrouter_systemone"
+        return "typesafe"
+    return "openai"
 
 
 class ErrorFormatter(ABC):

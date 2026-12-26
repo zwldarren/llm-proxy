@@ -62,7 +62,12 @@ class RerankRequestSchema(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     model: str = Field(..., description="The rerank model, e.g. 'cohere/rerank-v3.5'.")
-    query: str = Field(..., description="The search query to rank the documents against.")
+    query: str | RerankDocumentSchema = Field(
+        ...,
+        description=(
+            "The search query to rank the documents against (m0 also accepts an image/text object)."
+        ),
+    )
     documents: list[str | RerankDocumentSchema] = Field(
         ...,
         min_length=1,
@@ -79,8 +84,9 @@ class RerankRequestSchema(BaseModel):
     return_documents: bool | None = Field(
         None,
         description=(
-            "Whether the response echoes each document. Defaults to true; when "
-            "false the 'document' field is omitted from every result."
+            "Whether the response echoes each document. False drops echoed documents; "
+            "true guarantees each result's document (from the upstream echo or the "
+            "request); omitted follows the upstream default."
         ),
     )
     user: str | None = Field(
@@ -120,6 +126,18 @@ class RerankRequestSchema(BaseModel):
     )
     priority: int | None = Field(
         None, description="Admission priority; lower is handled sooner (Cohere only)."
+    )
+    rank_fields: list[str] | None = Field(
+        None, description="Document fields to rank on (Cohere v1 only)."
+    )
+    max_chunks_per_doc: int | None = Field(
+        None, ge=1, description="Maximum chunks per document (Cohere v1 only)."
+    )
+    max_doc_length: int | None = Field(
+        None, ge=1, le=8192, description="Maximum tokens per document (Jina only)."
+    )
+    return_embeddings: bool | None = Field(
+        None, description="Also return each document's embedding (Jina only)."
     )
 
     @model_validator(mode="after")

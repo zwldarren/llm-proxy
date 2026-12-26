@@ -47,6 +47,9 @@ class Message:
     # system messages carry ``clear_at`` and per-message ``output_config``, both
     # re-emitted verbatim on the rebuilt request path.
     anthropic_extra: dict[str, Any] | None = None
+    # Provider-specific assistant fields that must survive a rebuild (Mistral
+    # ``prefix: true``). Emitted only by dialects that document the field.
+    provider_extra: dict[str, Any] | None = None
 
     @property
     def text_content(self) -> str:

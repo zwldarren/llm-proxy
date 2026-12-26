@@ -5,18 +5,27 @@ from typing import TYPE_CHECKING, Any
 from llm_proxy.models import (
     AudioBlock,
     ConversationContext,
+    DocumentBlock,
+    FileBlock,
     GenerationParams,
+    ImageBlock,
     InternalRequest,
     Message,
+    RefusalBlock,
     SystemMessage,
     TextBlock,
     ToolResultBlock,
     VideoBlock,
 )
+from llm_proxy.models.types import ResponseFormat, stable_schema_name
 from llm_proxy.protocols.anthropic.usage_payload import build_usage_payload, canonical_usage
 from llm_proxy.protocols.registry import register_protocol_serializer
 from llm_proxy.protocols.serializer_base import ProtocolSerializer
-from llm_proxy.serialization._shared_degradation import media_output_placeholder
+from llm_proxy.serialization._shared_degradation import (
+    document_output_placeholder,
+    file_output_placeholder,
+    media_output_placeholder,
+)
 from llm_proxy.serialization.anthropic.mixin import AnthropicContentMixin
 from llm_proxy.serialization.content_parsers import parse_reasoning_blocks
 from llm_proxy.serialization.context import BuildContext
@@ -165,26 +174,37 @@ class AnthropicProtocolSerializer(AnthropicContentMixin, ProtocolSerializer):
         context: FormatContext | None = None,
     ) -> dict[str, Any]:
         # Output rendering always tells the client what the model produced; the
-        # request-side policy governs upstream bodies, never the response body. Audio
-        # and video have no Messages block, so they ride a text placeholder that keeps
-        # the URL or reference the client can still act on (ADR-0071).
-        blocks = [
-            TextBlock(text=media_output_placeholder(block))
-            if isinstance(block, (AudioBlock, VideoBlock))
-            else block
-            for block in response.output
-        ]
+        # request-side policy governs upstream bodies, never the response body.
+        # Input-only blocks (image/document/file/audio/video) degrade to a text
+        # placeholder naming the URL/reference the client can still act on.
+        blocks = []
+        for block in response.output:
+            if isinstance(block, (ImageBlock, AudioBlock, VideoBlock)):
+                blocks.append(TextBlock(text=media_output_placeholder(block)))
+            elif isinstance(block, DocumentBlock):
+                blocks.append(TextBlock(text=document_output_placeholder(block)))
+            elif isinstance(block, FileBlock):
+                blocks.append(TextBlock(text=file_output_placeholder(block)))
+            else:
+                blocks.append(block)
         content = self.format_content_blocks(blocks, _OUTPUT_RENDER_CONTEXT)
 
+        finish_reason = (
+            self._map_finish_reason(response.finish_reason)
+            if response.finish_reason
+            else "end_turn"
+        )
+        if finish_reason in ("end_turn", "stop") and any(
+            isinstance(block, RefusalBlock) for block in response.output
+        ):
+            finish_reason = "refusal"
         result: dict[str, Any] = {
             "id": response.id,
             "type": "message",
             "role": "assistant",
             "content": content if isinstance(content, list) else [content],
             "model": response.model,
-            "stop_reason": self._map_finish_reason(response.finish_reason)
-            if response.finish_reason
-            else "end_turn",
+            "stop_reason": finish_reason,
         }
 
         # One builder owns the usage shape (``anthropic/usage_payload.py``):
@@ -280,11 +300,34 @@ class AnthropicProtocolSerializer(AnthropicContentMixin, ProtocolSerializer):
                 disable_parallel_tool_use=disable_parallel_tool_use,
             )
 
+        response_format: ResponseFormat | None = None
+        output_config = data.get("output_config")
+        if isinstance(output_config, dict):
+            fmt = output_config.get("format")
+            if isinstance(fmt, dict):
+                fmt_type = fmt.get("type", "json_schema")
+                if fmt_type == "json_schema":
+                    schema = fmt.get("schema")
+                    if isinstance(schema, dict):
+                        wrapper: dict[str, Any] = {
+                            "name": fmt.get("name") or stable_schema_name(schema),
+                            "schema": schema,
+                            # Messages structured output enforces the schema;
+                            # mark it strict on targets that make it optional.
+                            "strict": fmt.get("strict", True),
+                        }
+                        if fmt.get("description") is not None:
+                            wrapper["description"] = fmt["description"]
+                        response_format = ResponseFormat(type="json_schema", json_schema=wrapper)
+                elif fmt_type in ("json_object", "text"):
+                    response_format = ResponseFormat(type=fmt_type, json_schema=None)
+
         return GenerationParams(
             max_tokens=data.get("max_tokens"),
             temperature=data.get("temperature"),
             top_p=data.get("top_p"),
             stop=data.get("stop_sequences", data.get("stop")),
+            response_format=response_format,
             anthropic=anthropic_spec,
             thinking=thinking_config,
         )

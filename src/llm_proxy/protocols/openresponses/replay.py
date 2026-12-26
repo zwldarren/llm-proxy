@@ -34,23 +34,10 @@ def replay_stored_response(
     prev_messages: list[Message] = []
     prev_system: list[SystemMessage] = []
 
-    # A live turn's ``instructions`` replaces the stored turn's rather than
-    # stacking, so inherit the stored value only when the live turn has none; skip
-    # an identical message, since duplicates break prompt-cache prefix matching.
-    client_supplied_instructions = bool(
-        request is not None
-        and isinstance(getattr(request, "_raw_protocol_data", None), dict)
-        and request._raw_protocol_data.get("instructions")
-    )
-    prev_instructions = stored.get("instructions")
-    if prev_instructions and not client_supplied_instructions:
-        existing_texts = {m.text_content for m in conversation.system_messages}
-        if prev_instructions not in existing_texts:
-            prev_system.append(SystemMessage.from_text(role="system", text=prev_instructions))
-
     pending_blocks: list = []
     pending_ws: list = []
     pending_phase: list = [None]
+    pending_has_message: list = [False]
     # item_reference entries resolve against items seen earlier in the
     # stored input/output.
     seen_items: dict[str, dict[str, Any]] = {}
@@ -78,21 +65,21 @@ def replay_stored_response(
                 pending_blocks,
                 pending_ws,
                 pending_phase,
+                pending_has_message,
                 tools_sink,
                 seen_items,
                 None,
                 discovered,
             )
 
-    _flush_pending_turn(pending_blocks, pending_ws, prev_messages, pending_phase)
+    _flush_pending_turn(
+        pending_blocks, pending_ws, prev_messages, pending_phase, pending_has_message
+    )
 
     if request is not None:
         discovered.attach_to(request)
 
     if prev_system:
-        # Deduplicate against the live system messages and within prev_system, so a
-        # chain whose intermediate turn inherited instructions into stored ``input``
-        # does not stack duplicates.
         existing_texts = {m.text_content for m in conversation.system_messages}
         deduped_prev: list[SystemMessage] = []
         seen_prev: set[str] = set()
@@ -145,6 +132,7 @@ def _splice_item_references(
         pending_blocks: list = []
         pending_ws: list = []
         pending_phase: list = [None]
+        pending_has_message: list = [False]
         # ``additional_tools`` in a resolved reference is a turn-scoped injection
         # from the previous turn; absorb it like replay_stored_response's sink.
         tools_sink = SimpleNamespace(tools=None)
@@ -157,12 +145,15 @@ def _splice_item_references(
                 pending_blocks,
                 pending_ws,
                 pending_phase,
+                pending_has_message,
                 tools_sink,
                 {},
                 None,
                 discovered,
             )
-            _flush_pending_turn(pending_blocks, pending_ws, produced, pending_phase)
+            _flush_pending_turn(
+                pending_blocks, pending_ws, produced, pending_phase, pending_has_message
+            )
         except Exception:
             logger.warning(f"Failed to resolve item_reference '{ref_id}'", exc_info=True)
             continue

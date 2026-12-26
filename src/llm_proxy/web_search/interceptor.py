@@ -15,6 +15,7 @@ from typing import Any, cast
 import orjson
 
 from llm_proxy.core.context import RequestUserContext
+from llm_proxy.core.utils import server_tool_id
 from llm_proxy.models import (
     ContentBlock,
     InternalResponse,
@@ -421,7 +422,7 @@ class WebSearchInterceptor:
         for tool_use in web_search_blocks:
             if isinstance(tool_use, ToolUseBlock):
                 tool_use = ServerToolUseBlock(
-                    id=tool_use.id,
+                    id=server_tool_id(tool_use.id),
                     name=tool_use.name,
                     input=tool_use.input,
                 )

@@ -10,6 +10,8 @@ deprecated ``user``. These tests pin the mappings that the Responses API
 actually accepts; unsupported fields remain dropped.
 """
 
+import pytest
+
 from llm_proxy.models import ConversationContext, InternalRequest, Message, TextBlock
 from llm_proxy.models.params import GenerationParams, OpenAISpecificParams
 from llm_proxy.models.types import ResponseFormat
@@ -147,8 +149,6 @@ class TestUnsupportedFieldsDropped:
                 openai=OpenAISpecificParams(
                     logit_bias={"1": -1},
                     prediction={"type": "content"},
-                    modalities=["text", "audio"],
-                    audio={"voice": "alloy"},
                     prompt_cache_retention="30m",
                 ),
             )
@@ -158,11 +158,22 @@ class TestUnsupportedFieldsDropped:
             "n",
             "logit_bias",
             "prediction",
-            "modalities",
-            "audio",
             "prompt_cache_retention",
         ):
             assert absent not in body, f"{absent} should be dropped"
+
+    def test_chat_audio_output_parameters_are_rejected(self):
+        from llm_proxy.core.exceptions import ProviderError
+
+        with pytest.raises(ProviderError, match="audio"):
+            _build(
+                GenerationParams(
+                    openai=OpenAISpecificParams(
+                        modalities=["text", "audio"],
+                        audio={"voice": "alloy", "format": "wav"},
+                    )
+                )
+            )
 
 
 def _chat_convert(protocol: str, provider: str, raw: dict) -> dict:

@@ -99,6 +99,7 @@ def _request(model: str = "glm-5", echo_model: str | None = None) -> MagicMock:
     req.model = model
     req.echo_model = echo_model or model
     req.user_facing_model = echo_model or model
+    req.tenant_id = "test-key"
     return req
 
 
@@ -717,7 +718,7 @@ class TestCleanCloseAtStreamEnd:
         monkeypatch.setattr(
             lifecycle_module,
             "try_cache_reasoning_from_blocks",
-            lambda blocks, response_id: cached.append(blocks),
+            lambda blocks, response_id, **kwargs: cached.append(blocks),
         )
 
         async def _receive():
@@ -1489,7 +1490,7 @@ class TestStreamLifecycleLoggedBody:
 
             await _collect(lifecycle.events())
 
-            assert reasoning_cache.get("call_1") == "plan"
+            assert reasoning_cache.get("call_1", tenant="test-key") == "plan"
         finally:
             reasoning_cache.clear()
 
@@ -2069,3 +2070,154 @@ async def test_ttft_observed_once_across_prefetched_chunks() -> None:
     assert lifecycle.first_chunk_time is not None
     orchestrator.record_last_latency.assert_called_once()
     assert orchestrator.record_last_latency.call_args.kwargs["kind"] == KIND_TTFT
+
+
+def _usage_from_frames(frames: list[str]) -> list[dict]:
+    usages = []
+    for frame in frames:
+        for line in frame.splitlines():
+            if not line.startswith("data: "):
+                continue
+            payload_text = line[len("data: ") :].strip()
+            if not payload_text or payload_text == "[DONE]":
+                continue
+            payload = orjson.loads(payload_text)
+            if isinstance(payload, dict) and isinstance(payload.get("usage"), dict):
+                usages.append(payload["usage"])
+    return usages
+
+
+class TestContinuationUsageAcrossHops:
+    async def test_openai_client_receives_one_summed_usage_chunk(self) -> None:
+        original = OpenAIStreamingTransformer(
+            model="m", request_id="r", intercept_web_search=True, include_usage=True
+        )
+        continuation = OpenAIStreamingTransformer.continuation(
+            model="m", request_id="r", start_index=1, include_usage=True
+        )
+        original.transform(
+            {
+                "id": "c1",
+                "object": "chat.completion.chunk",
+                "created": 1,
+                "model": "m",
+                "choices": [],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120},
+            }
+        )
+        continuation.transform(
+            {
+                "id": "c1",
+                "object": "chat.completion.chunk",
+                "created": 1,
+                "model": "m",
+                "choices": [],
+                "usage": {"prompt_tokens": 200, "completion_tokens": 30, "total_tokens": 230},
+            }
+        )
+        lifecycle = _lifecycle(stream=_stream(), transformer=original, protocol_name="openai")
+        lifecycle.state.transformers.append(continuation)
+        lifecycle.state.transformer = continuation
+        lifecycle.state.depth = 1
+
+        frames = await _collect(lifecycle.events())
+
+        usages = _usage_from_frames(frames)
+        assert len(usages) == 1
+        assert usages[0]["prompt_tokens"] == 300
+        assert usages[0]["completion_tokens"] == 50
+        assert usages[0]["total_tokens"] == 350
+
+    async def test_openresponses_snapshot_sums_all_hops_usage(self) -> None:
+        original = OpenResponsesStreamingTransformer(model="m", request_id="r")
+        continuation = OpenResponsesStreamingTransformer.continuation(
+            model="m", request_id="r", start_index=1
+        )
+        for transformer, prompt, completion in ((original, 100, 20), (continuation, 200, 30)):
+            transformer.transform({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+            transformer.transform(
+                {
+                    "choices": [],
+                    "usage": {
+                        "prompt_tokens": prompt,
+                        "completion_tokens": completion,
+                        "total_tokens": prompt + completion,
+                    },
+                }
+            )
+        lifecycle = _lifecycle(
+            stream=_stream(), transformer=original, protocol_name="openresponses"
+        )
+        lifecycle.state.transformers.append(continuation)
+        lifecycle.state.transformer = continuation
+        lifecycle.state.depth = 1
+
+        frames = await _collect(lifecycle.events())
+
+        completed = [
+            orjson.loads(line[len("data: ") :])
+            for line in "".join(frames).splitlines()
+            if line.startswith("data: ") and '"type":"response.completed"' in line
+        ]
+        assert completed
+        usage = completed[-1]["response"]["usage"]
+        assert usage["input_tokens"] == 300
+        assert usage["output_tokens"] == 50
+        assert usage["total_tokens"] == 350
+
+    async def test_multi_hop_log_body_and_reasoning_cache_cover_every_hop(self) -> None:
+        from unittest.mock import patch
+
+        context = _context()
+        first = _FlushableTransformer("first")
+        second = _FlushableTransformer("second")
+        third = _FlushableTransformer("third")
+        lifecycle = _lifecycle(
+            stream=_stream(),
+            transformer=first,
+            event_context=context,
+            protocol_name="openai",
+        )
+        lifecycle.state.transformers = [first, second, third]
+        lifecycle.state.transformer = third
+        lifecycle.state.depth = 2
+
+        with patch(
+            "llm_proxy.core.processing.stream_lifecycle.try_cache_reasoning_from_blocks"
+        ) as cache:
+            await _collect(lifecycle.events())
+
+        assert context.assembled_response_body is not None
+        assert (
+            context.assembled_response_body["choices"][0]["message"]["content"]
+            == "first second third"
+        )
+        assert cache.call_count == 3
+
+
+class TestNativeOpenResponsesDoneAndReplayTerminal:
+    async def test_native_openresponses_does_not_duplicate_upstream_done(self) -> None:
+        lifecycle = _lifecycle(
+            stream=_stream(
+                'data: {"type":"response.completed"}\n\n',
+                "data: [DONE]\n\n",
+            ),
+            native_streaming=True,
+            protocol_name="openresponses",
+        )
+
+        frames = await _collect(lifecycle.events())
+
+        assert "".join(frames).count("data: [DONE]") == 1
+
+    async def test_replayed_terminal_frame_marks_delivery_complete(self) -> None:
+        lifecycle = _lifecycle(
+            first_chunks=['data: {"type":"response.completed"}\n\n'],
+            stream=_stream(),
+            native_streaming=True,
+            protocol_name="openresponses",
+        )
+
+        await _collect(lifecycle.events())
+
+        assert lifecycle._terminal_frames_delivered is True

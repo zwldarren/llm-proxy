@@ -36,16 +36,10 @@ def normalize_developer_roles(request: InternalRequest) -> bool:
             transformed = True
 
     developer_msgs = [msg for msg in request.conversation.messages if msg.role == "developer"]
-    if developer_msgs:
-        for msg in developer_msgs:
-            request.conversation.system_messages.append(
-                SystemMessage.from_text(
-                    role="system",
-                    text=msg.text_content,
-                    name=msg.name,
-                )
-            )
-            request.conversation.messages.remove(msg)
+    for msg in developer_msgs:
+        # Preserve the message's position and block payload (mid-conversation
+        # instructions keep their scope instead of moving to the system prefix).
+        msg.role = "system"
         transformed = True
 
     if transformed:

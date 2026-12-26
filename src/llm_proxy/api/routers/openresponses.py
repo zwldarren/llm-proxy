@@ -32,7 +32,6 @@ from llm_proxy.core.ws_common import (
     receive_with_connection_cap,
     ws_rejection_close,
 )
-from llm_proxy.protocols.openresponses.compaction import build_compaction_response
 from llm_proxy.protocols.openresponses.errors import client_error_message
 from llm_proxy.protocols.openresponses.schemas import (
     ReasoningParam,
@@ -103,7 +102,7 @@ class CompactionRequest(BaseModel):
 
     Accepts the spec fields plus the Codex client extras (tools / reasoning / text /
     service_tier / parallel_tool_calls / cache knobs) so real-world clients such as
-    Codex are not rejected; compaction runs locally, so the extras are unused.
+    Codex are not rejected; only a native Responses upstream performs compaction.
     """
 
     model: str = Field(..., description="Model ID used to generate the response")
@@ -139,7 +138,7 @@ async def _try_native_compact_passthrough(request: Request) -> JSONResponse | No
 
     The upstream performs real model-driven compaction, so the raw body is forwarded
     verbatim and its status and body returned as-is. Returns ``None`` for non-native
-    providers or when the attempt fails, letting the caller fall back to local packing.
+    providers or when the attempt fails; the endpoint then reports unsupported.
     """
     from llm_proxy.core.processing.stages.base import is_native_responses_upstream
 
@@ -151,8 +150,8 @@ async def _try_native_compact_passthrough(request: Request) -> JSONResponse | No
         return None
     # A previous_response_id the proxy holds in its own store may be unknown to the
     # upstream (store=false, TTL expiry, or a response created before the proxy), and
-    # forwarding it would answer 400 previous_response_not_found. Local compaction can
-    # materialize it from the store, so skip the passthrough.
+    # forwarding it would answer 400 previous_response_not_found; leave that id to the
+    # caller instead of guessing where it came from.
     prev_id = raw_body.get("previous_response_id")
     api_key_name = get_request_identity(request).api_key_name
     if prev_id and api_key_name:
@@ -195,18 +194,18 @@ async def _try_native_compact_passthrough(request: Request) -> JSONResponse | No
                 ),
             )
             status, payload = await compact(admitted)
-        # An upstream 4xx (e.g. previous_response_not_found for an id nobody holds):
-        # local lossless packing is a better answer than the upstream error.
+        # An upstream 4xx (e.g. previous_response_not_found) has no local fallback;
+        # the caller reports compaction_not_supported.
         if status >= 400:
             logger.warning(
-                "Native compact passthrough returned %s; falling back to local compaction",
+                "Native compact passthrough returned %s; compaction is not supported",
                 status,
             )
             return None
         return JSONResponse(status_code=status, content=payload)
     except Exception:
         logger.warning(
-            "Native compact passthrough failed; falling back to local compaction",
+            "Native compact passthrough failed; compaction is not supported",
             exc_info=True,
         )
         return None
@@ -218,19 +217,15 @@ async def compact_response(
     request: Request,
     api_key_name: ApiKeyNameDep,
 ) -> Any:
-    """Compact a conversation into a reusable compaction item.
+    """Compact a conversation through a native Responses upstream.
 
-    Returns a ``response.compaction`` object whose output carries one ``compaction``
-    item with an opaque ``encrypted_content`` blob; sending that item back as input
-    on a follow-up request rehydrates the conversation.
+    The upstream's ``response.compaction`` body is returned verbatim. Providers
+    without native compaction return 400 ``compaction_not_supported`` because the
+    proxy does not fabricate a local packing blob.
     """
-    # Native passthrough first (real model-driven compaction); the local packing
-    # below stays the fallback for non-native providers.
     passthrough = await _try_native_compact_passthrough(request)
     if passthrough is not None:
         return passthrough
-
-    items: list[dict[str, Any]] = []
 
     if body.previous_response_id:
         redis_client = runtime_services(request).redis_client()
@@ -249,12 +244,16 @@ async def compact_response(
                 code="previous_response_not_found",
                 status_code=400,
             )
-        items.extend(_as_input_items(prev.get("input")))
-        items.extend(prev.get("output") or [])
-
-    items.extend(_as_input_items(body.input))
-
-    return build_compaction_response(model=body.model, items=items)
+    # Local packing would only wrap the original history verbatim; it does not
+    # reduce the context window. Return a clear unsupported error instead.
+    raise ValidationError(
+        message=(
+            "Local response compaction is not supported for this provider; "
+            "use a native Responses provider that supports /responses/compact."
+        ),
+        code="compaction_not_supported",
+        status_code=400,
+    )
 
 
 # Path aliases: clients whose base_url omits /v1 or double-writes it still reach

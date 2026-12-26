@@ -38,6 +38,7 @@ from llm_proxy.providers.session_headers import (
     prompt_cache_key_for_request,
 )
 from llm_proxy.serialization.providers import get_provider_serializer
+from llm_proxy.streaming.sse_parse import iter_sse_blocks
 
 logger = get_logger(__name__)
 _serializer = get_provider_serializer("openai")
@@ -78,6 +79,10 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
 
     def _get_serializer(self):
         return _serializer
+
+    def accepts_upstream_response_id(self, request: InternalRequest) -> bool:
+        """The subscription route always sends ``store: false``; it cannot resolve an id."""
+        return False
 
     def _target_endpoint(self) -> str:
         return "responses"
@@ -230,6 +235,7 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
                     body.get("output"),
                     body.get("id", "") or "",
                     logger_prefix="OpenAIChatGPTNative",
+                    tenant=request.tenant_id,
                 )
         else:
             result = self._parse_response(
@@ -239,7 +245,7 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
                 request_id=request.request_id,
                 request=request,
             )
-            try_cache_reasoning_from_response(result)
+            try_cache_reasoning_from_response(result, tenant=request.tenant_id)
         result.provider_info["_rate_limit_headers"] = extract_rate_limit_headers(
             getattr(response, "headers", None)
         )
@@ -286,34 +292,32 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
                         await self._raise_for_stream_status(response)
                         self._stash_stream_response_headers(response)
 
-                        current_event_type = None
-                        async for line_str in self._iter_stream_lines(response, cancel_token):
-                            if line_str.startswith("event:"):
-                                current_event_type = line_str[6:].strip()
+                        async for event_type, data_str in iter_sse_blocks(
+                            self._iter_stream_lines(response, cancel_token)
+                        ):
+                            data_str = data_str.strip()
+                            if not data_str:
                                 continue
-                            if line_str.startswith("data:"):
-                                data_str = line_str[5:].strip()
-                                if data_str == "[DONE]":
-                                    for final_chunk in converter.finalize_chunks():
-                                        yielded_any = True
-                                        yield final_chunk
+                            if data_str == "[DONE]":
+                                for final_chunk in converter.finalize_chunks():
                                     yielded_any = True
-                                    yield "[DONE]"
-                                    return
-                                try:
-                                    data = orjson.loads(data_str)
-                                    event_type = current_event_type or data.get("type")
-                                    current_event_type = None
-                                    data["event_type"] = event_type
-                                    chunk = converter.convert_chunk(data)
-                                    if chunk is not None:
-                                        yielded_any = True
-                                        yield chunk
-                                except orjson.JSONDecodeError:
-                                    logger.warning(
-                                        f"Failed to decode SSE data payload: {data_str[:200]}"
-                                    )
-                                    continue
+                                    yield final_chunk
+                                yielded_any = True
+                                yield "[DONE]"
+                                return
+                            try:
+                                data = orjson.loads(data_str)
+                                event_type = event_type or data.get("type")
+                                data["event_type"] = event_type
+                                chunk = converter.convert_chunk(data)
+                                if chunk is not None:
+                                    yielded_any = True
+                                    yield chunk
+                            except orjson.JSONDecodeError:
+                                logger.warning(
+                                    f"Failed to decode SSE data payload: {data_str[:200]}"
+                                )
+                                continue
 
                         for final_chunk in converter.finalize_chunks():
                             yielded_any = True
@@ -399,6 +403,19 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
                     raise error from e
 
         return self._with_retry_generator(_stream_generator, cancel_token=cancel_token)
+
+    async def input_tokens(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Call the Responses input-token counter with the OAuth token."""
+        url = f"{self._responses_url().rstrip('/')}/input_tokens"
+        response = await self._execute_with_oauth_retry(
+            lambda token: self._post_json_response_with_retry(
+                url,
+                self._build_oauth_headers(token),
+                body,
+            )
+        )
+        data = response.json()
+        return data if isinstance(data, dict) else {}
 
     async def list_models(self, client: AsyncSession | None = None) -> list[ProviderModelInfo]:
         """Fetch account-available models from ``GET /v1/models`` using OAuth Bearer auth."""

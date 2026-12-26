@@ -464,3 +464,84 @@ class TestStreamingTtsBillingDimension:
 
         # tts_characters must not be set for non-speech requests
         assert ctx.tts_characters is None
+
+
+class TestNoSpaceFramesAndExtendedUsage:
+    def test_image_tracker_accepts_no_space_data_line(self):
+        tracker = ImageStreamUsageTracker()
+        chunk = (
+            'data:{"type":"image_generation.completed","usage":'
+            '{"input_tokens":100,"output_tokens":50,"total_tokens":150}}\n\n'
+        )
+        tracker.observe(chunk)
+        assert tracker.images_completed == 1
+        assert tracker.captured_usage is not None
+
+    def test_transcription_tracker_accepts_no_space_data_line(self):
+        tracker = TranscriptionStreamUsageTracker()
+        chunk = (
+            'data:{"type":"transcript.text.done","usage":'
+            '{"type":"tokens","input_tokens":100,"output_tokens":50,"total_tokens":150}}\n\n'
+        )
+        tracker.observe(chunk)
+        assert tracker.captured_usage is not None
+        ctx = EventContext(request_id="req", trace_id="trace", model="gpt-4o-transcribe")
+        tracker.apply_to(ctx)
+        assert _record(ctx).input_tokens == 100
+        assert _record(ctx).output_tokens == 50
+
+    def test_openai_image_usage_tracks_text_cached_and_cost(self):
+        tracker = ImageStreamUsageTracker()
+        tracker.observe(
+            _sse(
+                {
+                    "type": "image_generation.completed",
+                    "usage": {
+                        "input_tokens": 10,
+                        "output_tokens": 5,
+                        "total_tokens": 15,
+                        "cost": 0.02,
+                        "input_tokens_details": {
+                            "image_tokens": 3,
+                            "text_tokens": 7,
+                            "cached_tokens": 2,
+                        },
+                    },
+                }
+            )
+        )
+        ctx = EventContext(request_id="req", trace_id="trace", model="gpt-image-1")
+        tracker.apply_to(ctx)
+        record = _record(ctx)
+        assert record.provider_reported_cost == 0.02
+        assert record.prompt_tokens_details.text_tokens == 7
+        assert record.prompt_tokens_details.cached_tokens == 2
+
+    def test_interactions_image_usage_keeps_cache_reasoning_and_search(self):
+        tracker = ImageStreamUsageTracker()
+        tracker.observe(
+            _sse(
+                {
+                    "type": "interaction.completed",
+                    "interaction": {
+                        "id": "int_1",
+                        "status": "completed",
+                        "usage": {
+                            "total_input_tokens": 100,
+                            "total_output_tokens": 20,
+                            "total_thought_tokens": 7,
+                            "total_cached_tokens": 40,
+                            "total_tool_use_tokens": 0,
+                            "total_tokens": 127,
+                            "grounding_tool_count": [{"type": "google_search", "count": 2}],
+                        },
+                    },
+                }
+            )
+        )
+        ctx = EventContext(request_id="req", trace_id="trace", model="gemini-3.1-flash-image")
+        tracker.apply_to(ctx)
+        record = _record(ctx)
+        assert record.cache_read_input_tokens == 40
+        assert record.reasoning_tokens == 7
+        assert record.web_search_requests == 2

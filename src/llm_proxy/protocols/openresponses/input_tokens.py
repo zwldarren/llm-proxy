@@ -16,37 +16,59 @@ from llm_proxy.protocols.openresponses.schemas import (
 
 #: Fields that change the prompt size; everything else a generation request
 #: carries is dropped so a strict upstream cannot reject the forwarded body.
-_COUNT_FIELDS = ("model", "input", "instructions", "tools", "tool_choice", "text", "reasoning")
+_COUNT_FIELDS = (
+    "model",
+    "input",
+    "instructions",
+    "tools",
+    "tool_choice",
+    "text",
+    "reasoning",
+    "previous_response_id",
+    "conversation",
+    "truncation",
+    "prompt",
+)
 
 
 def _estimate_input_tokens(request: InputTokensRequest) -> int:
     """Local prompt-token estimate (o200k) — the fallback when the upstream cannot answer."""
+    import json
+
     from llm_proxy.billing.tokens import count_tokens
 
-    total = 0
-    instructions = request.instructions
-    if instructions:
-        total += count_tokens(instructions)
-    content = request.input
-    if isinstance(content, str):
-        total += count_tokens(content)
-    elif isinstance(content, list):
-        for item in content:
-            if isinstance(item, str):
-                total += count_tokens(item)
-                continue
-            if not isinstance(item, dict):
-                continue
-            text = item.get("text")
-            if isinstance(text, str):
-                total += count_tokens(text)
-            elif isinstance(item.get("content"), str):
-                total += count_tokens(item["content"])
-    for tool in request.tools or []:
-        if isinstance(tool, dict):
-            name = tool.get("name")
-            if isinstance(name, str):
-                total += count_tokens(name)
+    def count_value(value: object) -> int:
+        if isinstance(value, str):
+            return count_tokens(value) if value else 0
+        if isinstance(value, list):
+            return sum(count_value(item) for item in value)
+        if isinstance(value, dict):
+            subtotal = 0
+            for key, item in value.items():
+                if key in (
+                    "text",
+                    "content",
+                    "refusal",
+                    "thinking",
+                    "arguments",
+                    "description",
+                    "name",
+                    "instructions",
+                    "output",
+                    "tools",
+                    "input",
+                ):
+                    subtotal += count_value(item)
+                elif key in ("parameters", "schema") and isinstance(item, dict):
+                    subtotal += count_tokens(
+                        json.dumps(item, separators=(",", ":"), ensure_ascii=False)
+                    )
+            return subtotal
+        return 0
+
+    total = count_value(request.instructions)
+    total += count_value(request.input)
+    total += count_value(request.tools or [])
     return total
 
 
@@ -75,8 +97,11 @@ async def handle_input_tokens(
         if selection.provider_model_name:
             # Replace virtual/aliased model names with the upstream's real one.
             body["model"] = selection.provider_model_name
-        data = await count_fn(body)
-        input_tokens = data.get("input_tokens")
+        try:
+            data = await count_fn(body)
+        except Exception:
+            return InputTokensResponse(input_tokens=_estimate_input_tokens(request))
+        input_tokens = data.get("input_tokens") if isinstance(data, dict) else None
         if isinstance(input_tokens, bool) or not isinstance(input_tokens, int):
             return InputTokensResponse(input_tokens=_estimate_input_tokens(request))
         return InputTokensResponse(input_tokens=input_tokens)

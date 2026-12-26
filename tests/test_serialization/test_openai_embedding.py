@@ -117,6 +117,70 @@ class TestParseEmbeddingRequest:
         assert request.user == "test-user"
 
 
+class TestAuditRegressionEmbeddings:
+    def test_schema_rejects_empty_invalid_enum_nonpositive_dimensions_and_oversize(self):
+        from pydantic import ValidationError as PydanticValidationError
+
+        from llm_proxy.protocols.openai.schemas import EmbeddingRequestSchema
+
+        for data in (
+            {"model": "m", "input": []},
+            {"model": "m", "input": ""},
+            {"model": "m", "input": ["x"] * 2049},
+            {"model": "m", "input": "x", "encoding_format": "hex"},
+            {"model": "m", "input": "x", "dimensions": 0},
+        ):
+            with pytest.raises(PydanticValidationError):
+                EmbeddingRequestSchema.model_validate(data)
+
+    def test_parser_collects_provider_extras_into_extra(self, protocol_serializer):
+        request = protocol_serializer.parse_request(
+            {
+                "model": "m",
+                "input": "hello",
+                "input_type": "query",
+                "session_id": "s1",
+                "trace": {"id": "t"},
+                "provider": {"order": ["openai"]},
+                "keep_alive": "5m",
+                "user": "u1",
+                "encoding_format": "base64",
+            }
+        )
+        assert request.extra == {
+            "input_type": "query",
+            "session_id": "s1",
+            "trace": {"id": "t"},
+            "provider": {"order": ["openai"]},
+            "keep_alive": "5m",
+        }
+        assert request.user == "u1"
+
+    def test_schema_parse_adapter_end_to_end_for_ollama_and_openrouter(self):
+        from pydantic import BaseModel
+
+        from llm_proxy.providers.ollama.adapter import OllamaAdapter
+
+        class _Req(BaseModel):
+            model: str
+            input: str
+            input_type: str | None = None
+            keep_alive: str | None = None
+
+        schema = _Req(model="m", input="hello", input_type="query", keep_alive="5m")
+        internal = protocol_serializer_parse(schema.model_dump(exclude_none=True))
+        assert internal.extra == {"input_type": "query", "keep_alive": "5m"}
+        body = OllamaAdapter()._build_outbound_body(internal, request_type="embedding").json_body
+        assert body["keep_alive"] == "5m"
+        assert "input_type" not in body
+
+
+def protocol_serializer_parse(data):
+    from llm_proxy.protocols.openai.embeddings_serializer import OpenAIEmbeddingsSerializer
+
+    return OpenAIEmbeddingsSerializer().parse_request(data)
+
+
 class TestFormatEmbeddingResponse:
     def test_format_single_embedding(self, protocol_serializer):
         response = InternalEmbeddingResponse(

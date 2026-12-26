@@ -334,15 +334,10 @@ def test_custom_tool_call_in_history_is_kept_for_responses_endpoint(
     assert tool_call["custom"]["input"] == "const x = 1;"
 
 
-def test_developer_role_is_degraded_for_openai_chat_compatible(
+def test_developer_role_is_preserved_for_openai_chat_target(
     builder: OpenAIRequestBuilder,
 ):
-    """Developer messages are degraded when routed through chat_completions.
-
-    OpenAI's own Chat Completions endpoint accepts ``developer``, but the proxy's
-    ``openai-compatible`` adapter targets generic providers that may not. We keep
-    the degradation for any Chat Completions endpoint.
-    """
+    """The official OpenAI Chat Completions target accepts the developer role."""
     request = _codex_like_request()
     context = BuildContext.from_request(
         request,
@@ -353,6 +348,6 @@ def test_developer_role_is_degraded_for_openai_chat_compatible(
     body = builder.build(request, context)
 
     roles = [msg["role"] for msg in body["messages"]]
-    assert "developer" not in roles
-    assert roles.count("system") == 3
+    assert roles.count("developer") == 2
+    assert roles.count("system") == 1
     assert roles.count("user") == 2

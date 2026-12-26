@@ -1157,7 +1157,12 @@ class TestGeminiStreamingErrorPassthrough:
         from llm_proxy.models.audio import InternalSpeechRequest
 
         adapter = GeminiAdapter(api_key="test-key")
-        request = InternalSpeechRequest(model="gemini-2.5-flash", input="hello", voice="Puck")
+        request = InternalSpeechRequest(
+            model="gemini-2.5-flash",
+            input="hello",
+            voice="Puck",
+            response_format="wav",
+        )
 
         with patch.object(adapter, "_get_client", return_value=self._error_client()):
             stream_gen = await adapter.stream_speech(request)
@@ -1338,7 +1343,7 @@ class TestModelFamilyOverrides:
         body = adapter._build_chat_raw(request, adapter._build_chat_context(request))
         config = body["generationConfig"]
         # Gemini 4 shapes: thinkingLevel and no sampling parameters.
-        assert config["thinkingConfig"] == {"thinkingLevel": "MINIMAL"}
+        assert config["thinkingConfig"] == {"thinkingLevel": "LOW"}
         assert "temperature" not in config
 
     @staticmethod

@@ -464,3 +464,29 @@ class TestStreamingUsageCapture:
         )
         assert rewritten is None
         assert transformer.state.final_response_payload is None
+
+
+class TestMultiEventOpenResponsesRewrite:
+    def test_terminal_event_rewritten_without_clobbering_earlier_event(self):
+        ctx = EventContext(request_id="r1", trace_id="t1", model="gpt-5.6-luna")
+        transformer = types.SimpleNamespace(
+            state=types.SimpleNamespace(final_response_payload=None)
+        )
+        chunk = (
+            "event: response.created\n"
+            'data: {"type":"response.created","response":{"id":"resp_1","model":"inner"}}\n\n'
+            "event: response.completed\n"
+            'data: {"type":"response.completed","response":'
+            '{"id":"resp_1","model":"gpt-5.6-luna","output":[]}}\n\n'
+        )
+        rewritten = NativePassthroughHandler.maybe_capture_native_openresponses(
+            chunk, transformer, ctx, model="fast"
+        )
+        assert rewritten is not None
+        blocks = [b for b in rewritten.split("\n\n") if b]
+        import orjson
+
+        created = orjson.loads(blocks[0].splitlines()[1][6:])
+        completed = orjson.loads(blocks[1].splitlines()[1][6:])
+        assert created["response"]["model"] == "inner"
+        assert completed["response"]["model"] == "fast"

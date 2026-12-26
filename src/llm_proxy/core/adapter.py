@@ -142,6 +142,7 @@ class BaseAdapter(ABC):
             profile=self.reasoning_profile(wire),
             ensure_tool_turn_text=ensure_tool_turn_text
             and (request is None or not is_thinking_explicitly_disabled(request)),
+            tenant_id=getattr(request, "tenant_id", None) if request is not None else None,
         )
 
     def _target_endpoint(self) -> str:
@@ -366,6 +367,7 @@ class BaseAdapter(ABC):
                         url=item.get("url"),
                         b64_json=item.get("b64_json"),
                         revised_prompt=item.get("revised_prompt"),
+                        encrypted_edit_state=item.get("encrypted_edit_state"),
                     )
                 )
 
@@ -391,20 +393,33 @@ class BaseAdapter(ABC):
                     text_tokens=input_details.get("text_tokens"),
                     image_tokens=input_details.get("image_tokens"),
                 )
+            output_details = None
+            raw_output_details = raw_usage.get("output_tokens_details")
+            if isinstance(raw_output_details, dict):
+                from llm_proxy.models.types import CompletionTokensDetails
+
+                output_details = CompletionTokensDetails(
+                    image_tokens=raw_output_details.get("image_tokens"),
+                    text_tokens=raw_output_details.get("text_tokens"),
+                )
             usage = Usage(
                 input_tokens=raw_usage.get("input_tokens", 0),
                 output_tokens=raw_usage.get("output_tokens", 0),
                 total_tokens=raw_usage.get("total_tokens"),
                 prompt_tokens_details=prompt_details,
+                completion_tokens_details=output_details,
             )
 
         return InternalImageResponse(
             created=created,
+            model=response.get("model") or "",
             data=data_list,
             background=response.get("background"),
             output_format=response.get("output_format"),
             quality=response.get("quality"),
             size=response.get("size"),
+            safety_identifier=response.get("safety_identifier"),
+            svg_usage=response.get("svg_usage"),
             usage=usage,
         )
 

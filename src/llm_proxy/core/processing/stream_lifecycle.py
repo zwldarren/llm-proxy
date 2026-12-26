@@ -25,6 +25,7 @@ from llm_proxy.core.processing.stream_assembly import (
     accumulate_native_frame,
     assemble_stream_response_body,
     can_accumulate_native_frames,
+    collect_accumulated_choices,
     collect_accumulated_output,
     first_native_log_body,
     flush_pending_accumulation,
@@ -43,7 +44,7 @@ from llm_proxy.observability.cost import finalize_event_cost
 from llm_proxy.observability.event_context import EventContext
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.streaming.handler import ClientDisconnectWatcher
-from llm_proxy.streaming.sse_parse import contains_sse_event
+from llm_proxy.streaming.sse_parse import contains_sse_event, parse_sse_data_line
 
 if TYPE_CHECKING:
     from llm_proxy.core.provider_selector import ProviderSelector
@@ -311,6 +312,8 @@ class StreamLifecycle:
         self.first_chunk_time: datetime | None = None
         # All success frames yielded: a close from here is clean, not a 499.
         self._terminal_frames_delivered = False
+        # Native OpenResponses upstreams may already end with the literal [DONE].
+        self._saw_done_marker = False
         # Read before ``finalize()`` clears it (protocols reset their pending reason there).
         self._finish_reason: str | None = None
         # Provider extras (stop_sequence, stop_details, container, diagnostics).
@@ -350,9 +353,17 @@ class StreamLifecycle:
                 and not self._cancel_requested()
                 and not self.client_gone
             ):
-                # The native Responses upstream ends after response.completed
-                # without the spec-mandated literal ``[DONE]``.
-                yield "data: [DONE]\n\n"
+                terminal_seen = bool(
+                    getattr(getattr(self.transformer, "state", None), "native_terminal_seen", False)
+                )
+                if not terminal_seen:
+                    missing = getattr(self.transformer, "native_missing_terminal_frames", None)
+                    if callable(missing):
+                        frames = missing()
+                        if frames:
+                            yield frames
+                if not self._saw_done_marker:
+                    yield "data: [DONE]\n\n"
 
             if not self.native_streaming and not self.client_disconnected:
                 # The finalize frame carries [DONE], which some SDKs act on by
@@ -489,6 +500,7 @@ class StreamLifecycle:
             await self.tracing_registry.on_stream_chunk(
                 self.stream_request, chunk, self.event_context
             )
+            self._note_terminal_frame(chunk)
             yield chunk
 
     async def _pump_provider_stream(self) -> AsyncIterator[str]:
@@ -565,6 +577,9 @@ class StreamLifecycle:
                 chunk, self.stream_request, self.event_context, self.current_adapter
             )
         elif self.protocol_name == "openresponses":
+            observe = getattr(self.transformer, "observe_native_frame", None)
+            if callable(observe):
+                observe(chunk)
             # Rewrite the snapshot's model to the client-requested alias.
             rewritten = handler.maybe_capture_native_openresponses(
                 chunk,
@@ -574,6 +589,10 @@ class StreamLifecycle:
             )
             if rewritten is not None:
                 chunk = rewritten
+            if isinstance(chunk, str) and any(
+                parse_sse_data_line(line) == "[DONE]" for line in chunk.splitlines()
+            ):
+                self._saw_done_marker = True
         return chunk
 
     def _accumulate_native_chunk(self, chunk: Any) -> None:
@@ -655,10 +674,23 @@ class StreamLifecycle:
         # The continuation round finished: its frames are all out.
         self._terminal_frames_delivered = True
 
+    def _hop_transformers(self) -> list[Any]:
+        """Every transformer that served a hop of this response, in order."""
+        hops: list[Any] = []
+        for candidate in (*self.state.transformers, self.transformer, self.state.transformer):
+            if candidate is None:
+                continue
+            if not any(existing is candidate for existing in hops):
+                hops.append(candidate)
+        return hops
+
     async def _finalize_and_cache(self) -> AsyncIterator[str]:
         state = self.state
-        if state.depth > 0 and self.transformer is not state.transformer:
-            merge_continuation_usage(self.transformer, state.transformer)
+        hops = self._hop_transformers()
+        if state.depth > 0 and len(hops) > 1:
+            for hop in hops:
+                if hop is not state.transformer:
+                    merge_continuation_usage(hop, state.transformer)
 
         # Read before finalize(): protocols clear their pending stop reason there.
         self._finish_reason = terminal_finish_reason(state.transformer)
@@ -666,6 +698,7 @@ class StreamLifecycle:
         # The converted tier's reason is already in the client's vocabulary.
         if self.event_context is not None:
             self.event_context.record_finish_reason(self._finish_reason)
+            self.event_context.update_provider_info(self._terminal_provider_info)
         final_chunk = state.transformer.finalize()
         if final_chunk:
             await self.tracing_registry.on_stream_chunk(
@@ -675,8 +708,9 @@ class StreamLifecycle:
 
         # Cache real reasoning paired with its tool calls so a later turn can
         # restore it even when the client strips reasoning. Continuations split
-        # the output across two transformers, so cache both.
-        self._cache_accumulated_reasoning(state.transformer, self.transformer)
+        # the output across several transformers, so flush and cache every hop.
+        flush_pending_accumulation(hops)
+        self._cache_accumulated_reasoning(*hops)
 
     def _cache_native_reasoning(self) -> None:
         """Cache reasoning accumulated from native-passthrough frames.
@@ -684,7 +718,7 @@ class StreamLifecycle:
         Native tiers skip ``_finalize_and_cache``, so the reasoning cache is
         fed from the frames accumulated for the request log.
         """
-        transformers = [self.state.transformer, self.transformer]
+        transformers = self._hop_transformers()
         flush_pending_accumulation(transformers)
         self._cache_accumulated_reasoning(*transformers)
 
@@ -702,6 +736,8 @@ class StreamLifecycle:
             try_cache_reasoning_from_blocks(
                 target.get_accumulated_output(),
                 response_id=getattr(target, "response_id", "") or "",
+                tenant=getattr(self.stream_request, "tenant_id", None)
+                or (self.event_context.api_key_name if self.event_context is not None else None),
             )
 
     async def _persist_response(self) -> None:
@@ -755,7 +791,7 @@ class StreamLifecycle:
         if context.should_capture_raw_stream:
             # Per-chunk capture already holds the raw SSE text.
             return
-        transformers = [self.transformer, self.state.transformer]
+        transformers = self._hop_transformers()
         # A stream cut before its terminal event (client abort, upstream cut)
         # must flush its buffered content; finalize() clears the buffers.
         flush_pending_accumulation(transformers)
@@ -775,9 +811,16 @@ class StreamLifecycle:
             finish_reason=self._finish_reason or terminal_finish_reason(self.state.transformer),
             provider_info=self._terminal_provider_info
             or terminal_provider_info(self.state.transformer),
+            choices=collect_accumulated_choices(transformers),
         )
 
     async def _teardown(self) -> None:
+        if self.event_context is not None:
+            info = self._terminal_provider_info
+            if info is None:
+                info = terminal_provider_info(self.transformer)
+            if info:
+                self.event_context.update_provider_info(info)
         if self.disconnect_watcher is not None:
             await safe_cleanup(
                 self.disconnect_watcher.aclose(),

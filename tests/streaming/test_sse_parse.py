@@ -98,9 +98,22 @@ class TestIterSseDataEvents:
         chunk = 'event:message_start\ndata:{"a":1}'
         assert list(iter_sse_data_events(chunk)) == [("message_start", {"a": 1})]
 
-    def test_malformed_data_keeps_pending_event(self):
-        chunk = 'event: message_start\ndata: not-json\ndata: {"a":1}'
-        assert list(iter_sse_data_events(chunk)) == [("message_start", {"a": 1})]
+    def test_malformed_event_is_dropped_and_next_event_survives(self):
+        chunk = 'event: message_start\ndata: not-json\n\nevent: message_delta\ndata: {"a":1}'
+        assert list(iter_sse_data_events(chunk)) == [("message_delta", {"a": 1})]
+
+    def test_multiline_data_lines_join_into_one_payload(self):
+        chunk = (
+            'event: message_delta\ndata: {"type": "message_delta",\n'
+            'data: "delta": {"stop_reason": "end_turn"}}\n\n'
+        )
+        assert list(iter_sse_data_events(chunk)) == [
+            ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn"}})
+        ]
+
+    def test_blank_line_resets_event_type(self):
+        chunk = 'event: ping\n\ndata: {"hello": 1}\n\n'
+        assert list(iter_sse_data_events(chunk)) == [(None, {"hello": 1})]
 
     def test_data_without_event_yields_none(self):
         assert list(iter_sse_data_events('data: {"a":1}')) == [(None, {"a": 1})]

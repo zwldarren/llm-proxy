@@ -23,6 +23,7 @@ from llm_proxy.models import (
 from llm_proxy.protocols.anthropic.serializer import AnthropicProtocolSerializer
 from llm_proxy.protocols.openai.parsing import OpenAIParsingMixin
 from llm_proxy.serialization.anthropic.mixin import AnthropicContentMixin
+from llm_proxy.serialization.context import BuildContext
 from llm_proxy.serialization.gemini.conversation import GeminiConversationMixin
 from llm_proxy.serialization.ollama.conversation import OllamaConversationMixin
 from llm_proxy.serialization.openai.converter import format_conversation
@@ -216,14 +217,14 @@ class TestAnthropicProtocolRoundTrip(ReasoningRoundtripTestMixin):
         self.mixin = AnthropicContentMixin()
 
     def test_thinking_block_to_anthropic_format(self):
+        # Unsigned thinking has no replayable credential and is omitted.
         conv = self._make_conv_with_thinking("I need to analyze this")
         for msg in conv.messages:
             formatted = self.mixin.format_content_blocks(msg.content)
             thinking_blocks = [
                 b for b in formatted if isinstance(b, dict) and b.get("type") == "thinking"
             ]
-            assert len(thinking_blocks) == 1
-            assert thinking_blocks[0]["thinking"] == "I need to analyze this"
+            assert len(thinking_blocks) == 0
 
     def test_thinking_block_signature_to_anthropic_format(self):
         conv = self._make_conv_with_thinking("think", signature="sig123")
@@ -414,7 +415,9 @@ class TestGeminiProtocolRoundTrip(ReasoningRoundtripTestMixin):
                 ],
             )
         )
-        contents, _ = self.mixin._convert_conversation_to_gemini(conv)
+        contents, _ = self.mixin._convert_conversation_to_gemini(
+            conv, BuildContext(provider_name="gemini", model="gemini-3.1-pro-preview")
+        )
         parts = contents[0]["parts"]
         thought_parts = [p for p in parts if p.get("thought") is True]
         assert len(thought_parts) == 1
@@ -495,7 +498,9 @@ class TestGeminiProtocolRoundTrip(ReasoningRoundtripTestMixin):
                 ],
             )
         )
-        contents, _ = self.mixin._convert_conversation_to_gemini(conv)
+        contents, _ = self.mixin._convert_conversation_to_gemini(
+            conv, BuildContext(provider_name="gemini", model="gemini-3.1-pro-preview")
+        )
         model_parts = [c for c in contents if c.get("role") == "model"][0]["parts"]
         thought_parts = [p for p in model_parts if p.get("thought") is True]
         assert len(thought_parts) == 1
@@ -794,7 +799,10 @@ class TestStreamingTransformerReasoningHandling:
             "choices": [
                 {
                     "index": 0,
-                    "delta": {"reasoning_content": "I am thinking"},
+                    "delta": {
+                        "reasoning_content": "I am thinking",
+                        "reasoning_signature": "sig",
+                    },
                     "finish_reason": None,
                 }
             ],
@@ -815,7 +823,10 @@ class TestStreamingTransformerReasoningHandling:
             "choices": [
                 {
                     "index": 0,
-                    "delta": {"reasoning": "I am thinking via reasoning field"},
+                    "delta": {
+                        "reasoning": "I am thinking via reasoning field",
+                        "reasoning_signature": "sig",
+                    },
                     "finish_reason": None,
                 }
             ],
@@ -1331,8 +1342,9 @@ class TestReasoningCacheFromBlocks:
                 ToolUseBlock(id="call_1", name="get_weather", input={"city": "Shanghai"}),
             ],
             response_id="resp_1",
+            tenant="t1",
         )
-        assert get("call_1") == "Let me check the weather."
+        assert get("call_1", tenant="t1") == "Let me check the weather."
 
     def test_parser_order_pairs_tool_call_before_thinking(self):
         """Non-streaming parser order (ToolUseBlock then ThinkingBlock) also pairs.
@@ -1348,8 +1360,9 @@ class TestReasoningCacheFromBlocks:
                 ThinkingBlock(thinking="Let me check the weather."),
             ],
             response_id="resp_1",
+            tenant="t1",
         )
-        assert get("call_1") == "Let me check the weather."
+        assert get("call_1", tenant="t1") == "Let me check the weather."
 
     def test_multi_step_turn_pairs_each_tool_call(self):
         """Each tool call pairs with its nearest reasoning block."""
@@ -1363,9 +1376,10 @@ class TestReasoningCacheFromBlocks:
                 ToolUseBlock(id="call_2", name="get_weather", input={}),
             ],
             response_id="resp_1",
+            tenant="t1",
         )
-        assert get("call_1") == "Reasoning for call 1."
-        assert get("call_2") == "Reasoning for call 2."
+        assert get("call_1", tenant="t1") == "Reasoning for call 1."
+        assert get("call_2", tenant="t1") == "Reasoning for call 2."
 
     def test_no_thinking_means_no_cache_entries(self):
         from llm_proxy.core.reasoning_cache import cache_reasoning_from_blocks, get
@@ -1373,8 +1387,9 @@ class TestReasoningCacheFromBlocks:
         cache_reasoning_from_blocks(
             [ToolUseBlock(id="call_1", name="get_weather", input={})],
             response_id="resp_1",
+            tenant="t1",
         )
-        assert get("call_1") is None
+        assert get("call_1", tenant="t1") is None
 
     def test_restored_reasoning_survives_conversation_serialization(self):
         """A bare tool-call turn serializes with reasoning restored from cache.
@@ -1391,6 +1406,7 @@ class TestReasoningCacheFromBlocks:
                 ToolUseBlock(id="call_ollama", name="get_weather", input={"city": "Shanghai"}),
             ],
             response_id="resp_ollama",
+            tenant="t1",
         )
 
         conv = ConversationContext()
@@ -1402,5 +1418,5 @@ class TestReasoningCacheFromBlocks:
                 ],
             )
         )
-        messages = format_conversation(conv)
+        messages = format_conversation(conv, BuildContext(tenant_id="t1"))
         assert messages[0]["reasoning_content"] == "Ollama reasoned about this."

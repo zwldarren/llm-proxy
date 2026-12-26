@@ -1253,3 +1253,64 @@ class TestOpenResponsesNativeFrameAccumulation:
         transformer.accumulate_native_frame("event: response.created\ndata: not-json\n\n")
 
         assert transformer.native_log_body() is None
+
+
+class TestDoneSubstringAndNoSpaceFraming:
+    def test_anthropic_transformer_keeps_content_containing_done_marker(self):
+        transformer = AnthropicStreamingTransformer(model="claude-3", request_id="msg_1")
+        frame = (
+            'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m",'
+            '"choices":[{"index":0,"delta":{"content":"SSE streams end with [DONE]"}'
+            ',"finish_reason":null}]}\n\n'
+        )
+        result = transformer.transform(frame)
+        assert result is not None
+        assert "SSE streams end with [DONE]" in result
+
+    def test_anthropic_transformer_accepts_no_space_data_frame(self):
+        transformer = AnthropicStreamingTransformer(model="claude-3", request_id="msg_1")
+        frame = 'data:{"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":null}]}\n\n'
+        result = transformer.transform(frame)
+        assert result is not None
+        assert "hi" in result
+
+    def test_openresponses_transformer_keeps_content_containing_done_marker(self):
+        transformer = OpenResponsesStreamingTransformer(model="m", request_id="r")
+        frame = (
+            'data: {"choices":[{"index":0,"delta":{"content":"end with [DONE]"}'
+            ',"finish_reason":null}]}\n\n'
+        )
+        result = transformer.transform(frame)
+        assert result is not None
+        assert "end with [DONE]" in result
+
+    def test_chunk_parser_accepts_no_space_data_frame(self):
+        from llm_proxy.core.processing.strategies.chunk_parser import (
+            OpenAIStreamChunkParser,
+        )
+
+        parsed = OpenAIStreamChunkParser().parse_chunk('data:{"a":1}\n\n')
+        assert parsed == {"a": 1}
+
+
+class TestOpenResponsesMonotonicUsageAndFinishReason:
+    def test_partial_zero_usage_does_not_zero_previous_counts(self):
+        transformer = OpenResponsesStreamingTransformer(model="m", request_id="r")
+        transformer.transform(
+            {
+                "choices": [{"index": 0, "delta": {"content": "hi"}, "finish_reason": None}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 0},
+            }
+        )
+        transformer.transform(
+            {"choices": [], "usage": {"prompt_tokens": 0, "completion_tokens": 50}}
+        )
+        assert transformer.state.input_tokens == 100
+        assert transformer.state.output_tokens == 50
+
+    def test_get_finish_reason_tracks_the_terminal_finish(self):
+        transformer = OpenResponsesStreamingTransformer(model="m", request_id="r")
+        transformer.transform(
+            {"choices": [{"index": 0, "delta": {"content": "cut"}, "finish_reason": "length"}]}
+        )
+        assert transformer.get_finish_reason() == "length"

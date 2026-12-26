@@ -35,6 +35,7 @@ from llm_proxy.models import (
 )
 from llm_proxy.models.image import ImageData
 from llm_proxy.models.types import Usage
+from llm_proxy.providers.capabilities.image import ImageStreamEventNormalizer
 from llm_proxy.providers.openai_compatible._native import NativePassthroughChatBase
 
 #: DashScope async task statuses that never transition again.
@@ -100,6 +101,20 @@ class QwenAdapter(NativePassthroughChatBase):
     EXEMPT_EXTRA_KEYS = {
         RequestType.CHAT: frozenset({"enable_thinking", "thinking_budget"}),
     }
+
+    def _build_request_body(self, request: Any) -> dict[str, Any]:
+        body = super()._build_request_body(request)
+        if body.get("enable_thinking"):
+            tool_choice = body.get("tool_choice")
+            if tool_choice in ("required", "any") or isinstance(tool_choice, dict):
+                raise ValidationError(
+                    message=(
+                        "Qwen does not support tool_choice 'required' or an object "
+                        "tool_choice while enable_thinking is true; use 'auto' or 'none'."
+                    ),
+                    status_code=400,
+                )
+        return body
 
     #: Wanx image task endpoints on the site root (the compatible-mode alias carries
     #: no image service): ``{root}/api/v1/services/...``.
@@ -508,28 +523,69 @@ class QwenAdapter(NativePassthroughChatBase):
         task_id = await self._submit_image_task(body)
         return self._parse_image_task_result(await self._poll_image_task(task_id), request.model)
 
+    async def _fetch_image_base64(self, img: ImageData) -> str:
+        if img.b64_json is not None:
+            return img.b64_json
+        if not img.url:
+            raise ProviderError(
+                message="Image task result carried neither b64_json nor a URL",
+                error_type="api_error",
+                status_code=502,
+                provider_name=self.provider_name,
+            )
+        if img.url.startswith("data:"):
+            _header, _sep, payload = img.url.partition(",")
+            return payload
+        client = await self._get_client()
+        response = await client.get(img.url)
+        await self._check_response_status(response)
+        content = response.content
+        if not content:
+            raise ProviderError(
+                message=f"Failed to download generated image from '{img.url}': empty body",
+                error_type="api_error",
+                status_code=502,
+                provider_name=self.provider_name,
+            )
+        return base64.b64encode(bytes(content)).decode("ascii")
+
     def _image_task_stream_events(
-        self, result: InternalImageResponse, *, event_prefix: str
+        self,
+        result: InternalImageResponse,
+        *,
+        event_prefix: str,
+        request: InternalImageRequest | InternalImageEditRequest,
     ) -> AsyncIterator[str]:
-        """Emit one ``{prefix}.completed`` SSE event per generated image."""
+        """Emit one spec-complete ``{prefix}.completed`` SSE event per image."""
 
         async def _generator():
-            event_type = f"{event_prefix}.completed"
-            for img in result.data:
-                event: dict[str, Any] = {
-                    "type": event_type,
-                    "created_at": result.created,
+            size = getattr(request, "size", None)
+            size_value = f"{size.width}x{size.height}" if size is not None else None
+            if size_value is None and getattr(request, "size_auto", False):
+                size_value = "auto"
+            usage_payload: dict[str, Any] | None = None
+            if result.usage is not None:
+                usage_payload = {
+                    "input_tokens": result.usage.input_tokens,
+                    "output_tokens": result.usage.output_tokens,
+                    "total_tokens": result.usage.total_tokens,
+                    "input_tokens_details": {"text_tokens": 0, "image_tokens": 0},
                 }
-                if img.url is not None:
-                    event["url"] = img.url
-                if img.b64_json is not None:
-                    event["b64_json"] = img.b64_json
-                if result.usage is not None:
-                    event["usage"] = {
-                        "input_tokens": result.usage.input_tokens,
-                        "output_tokens": result.usage.output_tokens,
-                        "total_tokens": result.usage.total_tokens,
-                    }
+            for img in result.data:
+                b64_json = await self._fetch_image_base64(img)
+                normalizer = ImageStreamEventNormalizer(
+                    event_prefix=event_prefix,
+                    created_at=result.created,
+                    background=getattr(request, "background", None),
+                    output_format=getattr(request, "output_format", None),
+                    quality=getattr(request, "quality", None),
+                    size=size_value,
+                )
+                normalizer.last_b64_json = b64_json
+                event = normalizer.complete(usage_payload)
+                if event is None:
+                    continue
+                event_type = event["type"]
                 yield f"event: {event_type}\n" + (
                     f"data: {orjson.dumps(event).decode('utf-8')}\n\n"
                 )
@@ -541,13 +597,15 @@ class QwenAdapter(NativePassthroughChatBase):
         self, request: InternalImageRequest, **kwargs: Any
     ) -> AsyncIterator[str]:
         result = await self.image_generation(request, **kwargs)
-        return self._image_task_stream_events(result, event_prefix="image_generation")
+        return self._image_task_stream_events(
+            result, event_prefix="image_generation", request=request
+        )
 
     async def stream_image_edit(
         self, request: InternalImageEditRequest, **kwargs: Any
     ) -> AsyncIterator[str]:
         result = await self.image_edit(request, **kwargs)
-        return self._image_task_stream_events(result, event_prefix="image_edit")
+        return self._image_task_stream_events(result, event_prefix="image_edit", request=request)
 
 
 __all__ = ["QwenAdapter"]

@@ -241,7 +241,9 @@ class StreamingEventFactory:
 
             item["input"] = unwrap_custom_tool_arguments(args)
         elif item_type == "tool_search_call":
-            item["execution"] = "client"
+            item["execution"] = self.state.tool_call_executions.get(item_index, "client")
+            if item_index in self.state.tool_call_statuses:
+                item["status"] = self.state.tool_call_statuses[item_index]
             try:
                 item["arguments"] = orjson.loads(args) if args else {}
             except orjson.JSONDecodeError:
@@ -318,17 +320,23 @@ class StreamingEventFactory:
             "type": item_type,
         }
 
-        if item_type in ("function_call", "tool_search_call", "custom_tool_call") and call_id:
+        include_call_id = item_type in (
+            "function_call",
+            "tool_search_call",
+            "custom_tool_call",
+        ) and (bool(call_id) or item_type == "tool_search_call")
+        if include_call_id:
             item["call_id"] = call_id
             item["status"] = "in_progress"
             if item_type == "function_call":
                 item["arguments"] = ""
             elif item_type == "tool_search_call":
-                item["execution"] = "client"
+                idx = item_index if item_index is not None else self.state.current_item_index
+                item["execution"] = self.state.tool_call_executions.get(idx, "client")
                 item["arguments"] = {}
             elif item_type == "custom_tool_call":
                 item["input"] = ""
-            if name:
+            if name and item_type != "tool_search_call":
                 self._set_call_name(item, name)
             if thought_signature:
                 origin_index = (
@@ -342,7 +350,12 @@ class StreamingEventFactory:
             item["status"] = "in_progress"
             item["role"] = "assistant"
             item["content"] = []
-            item["phase"] = "final_answer"
+            item["phase"] = (
+                self.state.pending_items.get(
+                    item_index if item_index is not None else self.state.current_item_index, {}
+                ).get("phase")
+                or "final_answer"
+            )
         elif item_type == "reasoning":
             item["status"] = "in_progress"
             item["content"] = []
@@ -528,6 +541,36 @@ class StreamingEventFactory:
         if item_id:
             data["item_id"] = item_id
         return self._create_sse_event("response.function_call_arguments.done", data)
+
+    def _create_custom_tool_call_input_delta_event(
+        self,
+        item_index: int,
+        text: str,
+        item_id: str | None = None,
+    ) -> str:
+        data: dict[str, Any] = {
+            "type": "response.custom_tool_call_input.delta",
+            "output_index": item_index,
+            "delta": text,
+        }
+        if item_id:
+            data["item_id"] = item_id
+        return self._create_sse_event("response.custom_tool_call_input.delta", data)
+
+    def _create_custom_tool_call_input_done_event(
+        self,
+        item_index: int,
+        input_text: str,
+        item_id: str | None = None,
+    ) -> str:
+        data: dict[str, Any] = {
+            "type": "response.custom_tool_call_input.done",
+            "output_index": item_index,
+            "input": input_text,
+        }
+        if item_id:
+            data["item_id"] = item_id
+        return self._create_sse_event("response.custom_tool_call_input.done", data)
 
     def _create_refusal_delta_event(
         self,
@@ -719,17 +762,11 @@ class StreamingEventFactory:
         if item_type == "message":
             item["role"] = "assistant"
             item["content"] = []
-            item["phase"] = "final_answer"
+            item["phase"] = (
+                self.state.pending_items.get(item_index, {}).get("phase") or "final_answer"
+            )
             if text:
-                if content_type == "output_text":
-                    item["content"].append(_create_output_text_part(text, annotations))
-                else:
-                    item["content"].append(
-                        {
-                            "type": content_type,
-                            "text": text,
-                        }
-                    )
+                item["content"].append(self._build_content_part(content_type, text, annotations))
         elif item_type == "reasoning":
             # Plaintext rides both carriers: ``summary`` (OpenAI) and
             # ``content``/``reasoning_text`` (DeepSeek reads only that shape).
@@ -742,9 +779,12 @@ class StreamingEventFactory:
                 item["encrypted_content"] = tag_credential(encrypted_origin, encrypted)
         elif item_type in ("custom_tool_call", "function_call", "tool_search_call"):
             self._set_tool_call_args(item, item_index)
-            if item_index in self.state.tool_call_ids:
+            if item_type == "tool_search_call":
+                if item_index in self.state.tool_search_call_ids:
+                    item["call_id"] = self.state.tool_search_call_ids[item_index]
+            elif item_index in self.state.tool_call_ids:
                 item["call_id"] = self.state.tool_call_ids[item_index]
-            if item_index in self.state.tool_call_names:
+            if item_type != "tool_search_call" and item_index in self.state.tool_call_names:
                 name = self.state.tool_call_names[item_index]
                 self._set_call_name(item, name)
             if item_index in self.state.tool_call_thought_signatures:
@@ -823,16 +863,16 @@ class StreamingEventFactory:
         error_message: str = "An error occurred during response generation",
         input_tokens: int = 0,
         output_tokens: int = 0,
+        *,
+        error_type: str | None = None,
+        error_param: str | None = None,
     ) -> str:
-        """Create the spec's streaming error pair: ``error`` then ``response.failed``.
-
-        The error event carries an ErrorPayload; the failed snapshot carries the same code
-        in ``response.error``, as ResponseFailedStreamingEvent requires."""
+        """Create the spec's streaming error pair: ``error`` then ``response.failed``."""
         error_payload = {
-            "type": error_code,
+            "type": error_type or error_code,
             "code": error_code,
             "message": error_message,
-            "param": None,
+            "param": error_param,
         }
         # Error event (spec ErrorStreamingEvent).
         error_event = self._create_sse_event("error", {"type": "error", "error": error_payload})
@@ -854,7 +894,12 @@ class StreamingEventFactory:
                     reasoning=self.state.reasoning,
                     usage_none=True,
                     store=self.state.store,
-                    error={"code": error_code, "message": error_message},
+                    error={
+                        "type": error_type or error_code,
+                        "code": error_code,
+                        "message": error_message,
+                        "param": error_param,
+                    },
                     **self._echo_kwargs(),
                 ),
             },
@@ -910,8 +955,17 @@ class StreamingEventFactory:
             f"pending_items={len(self.state.pending_items)}"
         )
         output: list[dict[str, Any]] = []
-
-        for item_index, item in sorted(self.state.pending_items.items()):
+        combined_indices = sorted(
+            {*self.state.pending_items.keys(), *self.state.adopted_output_items.keys()}
+        )
+        for item_index in combined_indices:
+            if (
+                item_index in self.state.adopted_output_items
+                and item_index not in self.state.pending_items
+            ):
+                output.append(dict(self.state.adopted_output_items[item_index]))
+                continue
+            item = self.state.pending_items[item_index]
             item_id = item["id"]
             item_type = item["type"]
 
@@ -920,13 +974,18 @@ class StreamingEventFactory:
                 continue
 
             if item_type in ("custom_tool_call", "function_call", "tool_search_call"):
+                if item_type == "tool_search_call":
+                    call_id_value = self.state.tool_search_call_ids.get(item_index)
+                else:
+                    call_id_value = self.state.tool_call_ids.get(item_index, item_id)
                 call_item: dict[str, Any] = {
                     "type": item_type,
                     "id": item_id,
-                    "call_id": self.state.tool_call_ids.get(item_index, item_id),
-                    "status": "completed",
+                    "call_id": call_id_value,
+                    "status": self.state.tool_call_statuses.get(item_index, "completed"),
                 }
-                self._set_call_name(call_item, self.state.tool_call_names.get(item_index, ""))
+                if item_type != "tool_search_call":
+                    self._set_call_name(call_item, self.state.tool_call_names.get(item_index, ""))
                 self._set_tool_call_args(call_item, item_index)
                 if item_index in self.state.tool_call_thought_signatures:
                     call_item["thought_signature"] = tag_credential(
@@ -954,6 +1013,7 @@ class StreamingEventFactory:
             content_type = self.state.content_types.get(key, "output_text")
 
             if item_type == "reasoning":
+                summary_explicit = self.state.reasoning_summary_text.get((item_index, 0), "")
                 reasoning_item: dict[str, Any] = {
                     "type": "reasoning",
                     "id": item_id,
@@ -961,16 +1021,10 @@ class StreamingEventFactory:
                     "content": [_create_reasoning_text_part(text)] if text else [],
                     "summary": [],
                 }
-                if text:
+                if summary_explicit:
+                    reasoning_item["summary"].append(_create_summary_text_part(summary_explicit))
+                elif text:
                     reasoning_item["summary"].append(_create_summary_text_part(text))
-                summary_text = self.state.reasoning_summary_text.get((item_index, 0), "")
-                # An upstream may stream both raw reasoning deltas and summary
-                # deltas for the same item; when both accumulate to identical
-                # text, emit it once rather than as duplicate summary parts.
-                if summary_text and summary_text != text:
-                    reasoning_item["summary"].append(_create_summary_text_part(summary_text))
-                if not reasoning_item["content"] and summary_text:
-                    reasoning_item["content"] = [_create_reasoning_text_part(summary_text)]
                 encrypted, encrypted_origin = _reasoning_credential(self.state, item_index)
                 if encrypted:
                     reasoning_item["encrypted_content"] = tag_credential(
@@ -995,13 +1049,16 @@ class StreamingEventFactory:
                     "status": "completed",
                     "role": "assistant",
                     "content": content,
-                    "phase": "final_answer",
+                    "phase": item.get("phase") or "final_answer",
                 }
             )
 
         # Cache reasoning keyed by call_id for next-turn restoration.
         # Best-effort: a cache write failure must never fail the stream.
         try_cache_reasoning_from_responses_output(
-            output, self.response_id, logger_prefix="Streaming"
+            output,
+            self.response_id,
+            logger_prefix="Streaming",
+            tenant=getattr(self.state, "tenant_id", None),
         )
         return output

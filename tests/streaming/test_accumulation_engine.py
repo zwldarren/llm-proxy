@@ -194,7 +194,7 @@ def assemble(
             ],
         ),
         (
-            "unparseable_tool_args_fall_back_to_empty_dict",
+            "unparseable_tool_args_preserved_as_raw_arguments",
             [
                 {
                     "tool_calls": [
@@ -202,7 +202,7 @@ def assemble(
                     ]
                 }
             ],
-            [ToolUseBlock(id="c", name="f", input={})],
+            [ToolUseBlock(id="c", name="f", input={}, extra={"raw_arguments": "{oops"})],
         ),
         (
             "thought_signature_lands_in_extra",

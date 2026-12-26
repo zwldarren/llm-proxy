@@ -22,14 +22,16 @@ GEMINI_TO_OPENAI: frozendict[str, str] = frozendict(
         "SAFETY": "content_filter",
         "RECITATION": "content_filter",
         "LANGUAGE": "content_filter",
-        "MALFORMED_FUNCTION_CALL": "tool_calls",
+        # Invalid or disallowed tool calls carry no executable call; advertising
+        # ``tool_calls`` would make clients expect a payload that is not there.
+        "MALFORMED_FUNCTION_CALL": "stop",
         "IMAGE_SAFETY": "content_filter",
         "IMAGE_PROHIBITED_CONTENT": "content_filter",
         "IMAGE_OTHER": "stop",
         "IMAGE_RECITATION": "content_filter",
         "NO_IMAGE": "content_filter",
-        "UNEXPECTED_TOOL_CALL": "tool_calls",
-        "TOO_MANY_TOOL_CALLS": "tool_calls",
+        "UNEXPECTED_TOOL_CALL": "stop",
+        "TOO_MANY_TOOL_CALLS": "stop",
         "MISSING_THOUGHT_SIGNATURE": "stop",
         "MALFORMED_RESPONSE": "stop",
         "OTHER": "stop",
@@ -53,9 +55,13 @@ ANTHROPIC_TO_OPENAI: frozendict[str, str] = frozendict(
         "max_tokens": "length",
         "tool_use": "tool_calls",
         "stop_sequence": "stop_sequence",
-        "pause_turn": "stop",
+        "pause_turn": "pause_turn",
         "refusal": "content_filter",
         "model_context_window_exceeded": "context_length",
+        # Newer Messages stop reasons: preserve the raw value so a rebuilt
+        # Anthropic response never treats a failed/truncated turn as success.
+        "schema_enforcement_failed": "schema_enforcement_failed",
+        "server_timeout": "server_timeout",
         # Beta compaction turns: preserve the value so the Anthropic client still
         # sees ``stop_reason: "compaction"``.
         "compaction": "compaction",
@@ -73,6 +79,8 @@ OPENAI_TO_ANTHROPIC: frozendict[str, str] = frozendict(
         "context_length": "model_context_window_exceeded",
         "stop_sequence": "stop_sequence",
         "compaction": "compaction",
+        "schema_enforcement_failed": "schema_enforcement_failed",
+        "server_timeout": "server_timeout",
     }
 )
 
@@ -87,6 +95,8 @@ ANTHROPIC_STOP_REASONS: frozenset[str] = frozenset(
         "pause_turn",
         "refusal",
         "model_context_window_exceeded",
+        "schema_enforcement_failed",
+        "server_timeout",
         # Raw compaction value preserved through the canonical channel.
         "compaction",
     }
@@ -126,6 +136,10 @@ def to_openai_finish_reason(reason: str | None) -> str | None:
         return reason
     if reason == "context_length":
         return "length"
+    if reason == "server_timeout":
+        return "length"
+    if reason == "schema_enforcement_failed":
+        return "content_filter"
     return "stop"
 
 
@@ -136,14 +150,14 @@ GEMINI_TO_ANTHROPIC: frozendict[str, str] = frozendict(
         "SAFETY": "refusal",
         "RECITATION": "refusal",
         "LANGUAGE": "refusal",
-        "MALFORMED_FUNCTION_CALL": "tool_use",
+        "MALFORMED_FUNCTION_CALL": "end_turn",
         "IMAGE_SAFETY": "refusal",
         "IMAGE_PROHIBITED_CONTENT": "refusal",
         "IMAGE_OTHER": "end_turn",
         "IMAGE_RECITATION": "refusal",
         "NO_IMAGE": "refusal",
-        "UNEXPECTED_TOOL_CALL": "tool_use",
-        "TOO_MANY_TOOL_CALLS": "tool_use",
+        "UNEXPECTED_TOOL_CALL": "end_turn",
+        "TOO_MANY_TOOL_CALLS": "end_turn",
         "MISSING_THOUGHT_SIGNATURE": "end_turn",
         "MALFORMED_RESPONSE": "end_turn",
         "OTHER": "end_turn",

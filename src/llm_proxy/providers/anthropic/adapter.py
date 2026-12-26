@@ -30,6 +30,7 @@ from llm_proxy.serialization.anthropic import (
     parse_usage_and_provider_extras,
 )
 from llm_proxy.serialization.providers import get_provider_serializer
+from llm_proxy.streaming.sse_parse import parse_sse_data_line
 
 logger = get_logger(__name__)
 
@@ -219,12 +220,13 @@ class AnthropicAdapter(ChatCapabilityMixin, BaseHttpProvider):
 
 
 def _extract_data_from_sse_frame(frame: str) -> str | None:
-    for line in frame.split("\n"):
-        if line.startswith("data:"):
-            data_str = line[5:].strip()
-            if data_str:
-                return data_str
-    return None
+    """Join every ``data:`` line of an SSE frame (multi-line JSON payloads included)."""
+    parts: list[str] = []
+    for line in frame.splitlines():
+        payload = parse_sse_data_line(line)
+        if payload is not None:
+            parts.append(payload)
+    return "\n".join(parts) or None
 
 
 __all__ = ["AnthropicAdapter"]

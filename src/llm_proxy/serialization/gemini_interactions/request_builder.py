@@ -13,9 +13,12 @@ from abc import abstractmethod
 from collections.abc import Mapping
 from typing import Any
 
+from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.core.thinking import convert_to_gemini_interactions, resolve_thinking
 from llm_proxy.models import InternalRequest
 from llm_proxy.models.tools import (
+    CodeExecutionTool,
+    CodeInterpreterTool,
     CustomTool,
     FunctionTool,
     HostedTool,
@@ -29,11 +32,16 @@ from llm_proxy.models.tools import (
     ToolChoiceNamed,
     ToolDefinition,
     WebSearchTool,
+    filter_tools_for_allowed_choice,
 )
 from llm_proxy.models.tools.openai_builtin import with_web_search_options
 from llm_proxy.models.types import unwrap_json_schema_wrapper
 from llm_proxy.serialization.context import BuildContext
 from llm_proxy.serialization.gemini.google_search import interactions_search_types
+from llm_proxy.serialization.gemini.model_family import (
+    ignores_sampling_params,
+    uses_thinking_level,
+)
 from llm_proxy.serialization.gemini.request_builder import GeminiRequestBuilderMixin
 from llm_proxy.serialization.gemini.speech import is_gemini_tts_model, resolve_voice
 from llm_proxy.serialization.hosted_tools import INTERACTIONS_HOSTED_TYPES
@@ -234,6 +242,16 @@ class GeminiInteractionsRequestBuilderMixin:
     def _build_provider_request(
         self, request: InternalRequest, context: BuildContext
     ) -> dict[str, Any]:
+        if request.n is not None and request.n > 1:
+            raise ProviderError(
+                message=(
+                    "Gemini Interactions returns one interaction; n > 1 is not "
+                    "supported by this provider."
+                ),
+                error_type="invalid_request_error",
+                status_code=400,
+                provider_name="gemini-interactions",
+            )
         model = context.model or request.model
         body: dict[str, Any] = {"model": model}
 
@@ -259,6 +277,8 @@ class GeminiInteractionsRequestBuilderMixin:
             request.tools,
             request.chat_web_search_options,
         )
+        if isinstance(request.tool_choice, ToolChoiceAllowedTools):
+            tools_for_body = filter_tools_for_allowed_choice(tools_for_body, request.tool_choice)
         if tools_for_body:
             tools = self._convert_tools_to_interactions(tools_for_body)
             if tools:
@@ -266,11 +286,19 @@ class GeminiInteractionsRequestBuilderMixin:
 
         if body.get("tools"):
             tool_choice = self._build_tool_choice(request)
-            if _uses_tool_circulation(body["tools"]) and tool_choice in (None, "auto"):
+            if _uses_tool_circulation(body["tools"]):
                 # Built-in plus custom tools enable tool context circulation,
                 # whose documented default is ``validated``; ``auto`` is not
                 # supported in that mode.
-                tool_choice = "validated"
+                if tool_choice in (None, "auto"):
+                    tool_choice = "validated"
+                elif isinstance(tool_choice, dict):
+                    allowed = tool_choice.get("allowed_tools")
+                    if isinstance(allowed, dict) and allowed.get("mode") == "auto":
+                        tool_choice = {
+                            **tool_choice,
+                            "allowed_tools": {**allowed, "mode": "validated"},
+                        }
             if tool_choice is not None:
                 gen_config = dict(body.get("generation_config") or {})
                 gen_config["tool_choice"] = tool_choice
@@ -370,18 +398,29 @@ class GeminiInteractionsRequestBuilderMixin:
             "top_p": "top_p",
             "seed": "seed",
         }
+        ignoring_sampling = ignores_sampling_params(effective_model, model_family_overrides)
         for attr, key in _SIMPLE_PARAM_MAP.items():
             value = getattr(params, attr, None)
-            if value is not None:
-                config[key] = value
+            if value is None:
+                continue
+            if ignoring_sampling and attr in ("temperature", "top_p"):
+                logger.warning(
+                    "Gemini model %r ignores %s; omitting it from the Interactions request",
+                    effective_model,
+                    attr,
+                )
+                continue
+            config[key] = value
 
         if params.stop is not None:
             stops = [params.stop] if isinstance(params.stop, str) else params.stop
             config["stop_sequences"] = stops
 
         thinking = resolve_thinking(request)
-        if thinking is not None:
-            interactions_thinking = convert_to_gemini_interactions(thinking)
+        if thinking is not None and uses_thinking_level(effective_model, model_family_overrides):
+            interactions_thinking = convert_to_gemini_interactions(
+                thinking, effective_model, model_family_overrides
+            )
             if interactions_thinking:
                 config.update(interactions_thinking)
 
@@ -432,6 +471,18 @@ class GeminiInteractionsRequestBuilderMixin:
                 return fmt
             if params.response_format.type == "text":
                 return {"type": "text"}
+
+        if params.gemini is not None:
+            gemini_schema = params.gemini.response_schema
+            if gemini_schema is not None:
+                return {
+                    "type": "text",
+                    "mime_type": "application/json",
+                    "schema": gemini_schema,
+                }
+            mime_type = (params.gemini.response_mime_type or "").strip().lower()
+            if mime_type == "application/json":
+                return {"type": "text", "mime_type": "application/json"}
 
         if is_gemini_tts_model(effective_model) or self._wants_openai_audio(params):
             return {"type": "audio"}
@@ -550,7 +601,10 @@ class GeminiInteractionsRequestBuilderMixin:
                         },
                     }
                 )
-            elif isinstance(tool, (WebSearchTool, OpenAIWebSearchTool)):
+            elif isinstance(tool, (CodeExecutionTool, CodeInterpreterTool)):
+                if not any(entry.get("type") == "code_execution" for entry in result):
+                    result.append({"type": "code_execution"})
+            elif isinstance(tool, WebSearchTool | OpenAIWebSearchTool):
                 has_google_search = True
             elif isinstance(tool, HostedTool):
                 # Every built-in is a typed tool here; types without an equivalent
@@ -636,7 +690,12 @@ class GeminiInteractionsRequestBuilderMixin:
             if tool_choice.name:
                 allowed_names = [tool_choice.name]
         elif isinstance(tool_choice, ToolChoiceAllowedTools):
-            mode_map = {"auto": "auto", "required": "any", "none": "none"}
+            mode_map = {
+                "auto": "auto",
+                "required": "any",
+                "none": "none",
+                "validated": "validated",
+            }
             mode = mode_map.get(tool_choice.allowed_tools.mode, "auto")
             tool_names = [
                 t["name"]

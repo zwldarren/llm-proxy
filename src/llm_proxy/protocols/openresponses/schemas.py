@@ -234,7 +234,7 @@ class AssistantMessageItemParam(BaseModel):
     )
     id: str | None = Field(None, description="Unique item ID")
     status: str | None = Field(None, description="Item status")
-    phase: Literal["commentary", "final_answer"] | None = Field(
+    phase: str | None = Field(
         None, description="Assistant message phase (commentary or final_answer)"
     )
 
@@ -247,6 +247,7 @@ class FunctionCallItemParam(BaseModel):
     name: str = Field(..., description="Function name")
     arguments: str = Field(..., description="JSON-encoded arguments")
     id: str | None = Field(None, description="Unique item ID")
+    namespace: str | None = Field(None, description="Tool namespace")
     status: Literal["in_progress", "completed", "incomplete"] | None = Field(
         None, description="Item status"
     )
@@ -280,6 +281,8 @@ class FunctionCallOutputItemParam(BaseModel):
         ..., description="Function output as a plain string or an array of content items"
     )
     id: str | None = Field(None, description="Unique item ID")
+    name: str | None = Field(None, description="Function name")
+    namespace: str | None = Field(None, description="Tool namespace")
     status: Literal["in_progress", "completed", "incomplete"] | None = Field(
         None, description="Item status"
     )
@@ -342,6 +345,7 @@ class CustomToolCallOutputItemParam(BaseModel):
     id: str | None = Field(None, description="Unique item ID")
     call_id: str = Field(..., description="ID of the tool call being responded to")
     name: str | None = Field(None, description="Tool name")
+    namespace: str | None = Field(None, description="Tool namespace")
     output: str | list[FunctionCallOutputContent] = Field(
         ..., description="Tool output as a plain string or an array of content items"
     )
@@ -505,6 +509,7 @@ class FunctionCall(BaseModel):
     call_id: str = Field(..., description="Unique call ID")
     name: str = Field(..., description="Function name")
     arguments: str = Field(..., description="JSON-encoded arguments")
+    namespace: str | None = Field(None, description="Tool namespace")
     status: Literal["in_progress", "completed", "incomplete"] = Field(
         ..., description="Item status"
     )
@@ -568,13 +573,21 @@ ItemField = (
 
 
 class FunctionToolParam(BaseModel):
-    """Function tool definition."""
+    """Function tool definition, including Responses-only calling controls."""
+
+    model_config = ConfigDict(extra="allow", serialize_by_alias=True)
 
     type: Literal["function"] = "function"
     name: str = Field(..., description="Function name")
     description: str | None = Field(None, description="Function description")
     parameters: dict[str, Any] | None = Field(None, description="JSON Schema for parameters")
-    strict: bool = Field(False, description="Enable strict parameter validation")
+    strict: bool | None = Field(None, description="Enable strict parameter validation")
+    allowed_callers: list[str] | None = Field(None, description="Allowed caller scopes")
+    defer_loading: bool | None = Field(None, description="Defer loading until discovered")
+    async_: bool | None = Field(None, alias="async", description="Allow async results")
+    output_schema: dict[str, Any] | None = Field(
+        None, description="JSON Schema describing the function output"
+    )
 
 
 class WebSearchToolParam(BaseModel):
@@ -661,6 +674,7 @@ class FunctionToolChoice(BaseModel):
 
     type: Literal["function"] = "function"
     name: str = Field(..., min_length=1, description="Function name to call")
+    namespace: str | None = Field(None, description="Tool namespace")
 
 
 class TypedToolChoice(BaseModel):
@@ -745,13 +759,15 @@ class JsonObjectResponseFormat(BaseModel):
 
 
 class JsonSchemaResponseFormat(BaseModel):
-    """JSON schema response format."""
+    """JSON schema response format; preserves the ``schema`` wire alias."""
+
+    model_config = ConfigDict(serialize_by_alias=True)
 
     type: Literal["json_schema"] = "json_schema"
     name: str = Field(..., description="Schema name")
     description: str | None = Field(None, description="Schema description")
     schema_: dict[str, Any] = Field(..., alias="schema", description="JSON Schema")
-    strict: bool = Field(True, description="Enable strict schema validation")
+    strict: bool | None = Field(None, description="Enable strict schema validation")
 
 
 TextFormatParam = TextResponseFormat | JsonObjectResponseFormat | JsonSchemaResponseFormat

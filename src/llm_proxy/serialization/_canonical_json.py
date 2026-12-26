@@ -8,6 +8,7 @@ key order between turns would otherwise split the cache. Only *rebuilt* request
 bodies pass through here; raw-reuse tiers forward client bytes verbatim.
 """
 
+import json
 from typing import Any
 
 import orjson
@@ -19,7 +20,11 @@ def canonical_json_string(value: Any) -> str:
     orjson raises on non-``str`` dict keys; protocol-parsed data never carries
     non-string keys, and internally built tool inputs use string literals.
     """
-    return orjson.dumps(value, option=orjson.OPT_SORT_KEYS).decode()
+    try:
+        return orjson.dumps(value, option=orjson.OPT_SORT_KEYS).decode()
+    except TypeError:
+        # orjson rejects integers outside 64 bits; keep them exact via stdlib.
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def canonical_json_string_if_parseable(value: str) -> str:

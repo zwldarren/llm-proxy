@@ -20,10 +20,14 @@ _UNSUPPORTED_BODY_FIELDS: frozenset[str] = frozenset(
         "max_output_tokens",
         "max_tool_calls",
         "metadata",
+        "moderation",
+        "multi_agent",
         "previous_response_id",
         "prompt",
+        "prompt_cache_retention",
         "safety_identifier",
         "temperature",
+        "top_logprobs",
         "top_p",
         "truncation",
         "user",
@@ -455,7 +459,10 @@ def repair_subscription_body(body: dict[str, Any]) -> dict[str, Any]:
             repaired.pop("tools", None)
     declared_tool_names = _collect_tool_names(repaired.get("tools"))
     input_value = repaired.get("input")
-    if isinstance(input_value, list):
+    if isinstance(input_value, str):
+        # The subscription route requires the array form even for a plain prompt.
+        repaired["input"] = [{"type": "message", "role": "user", "content": input_value}]
+    elif isinstance(input_value, list):
         repaired_input, last_effort = _repair_input_items(input_value, declared_tool_names)
         repaired["input"] = repaired_input
         if last_effort:

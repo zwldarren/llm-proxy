@@ -12,7 +12,7 @@ import orjson
 
 from llm_proxy.core.adapter import AdapterConfig, register_adapter
 from llm_proxy.core.errors import get_error_type_for_status
-from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.core.exceptions import ProviderError, ValidationError
 from llm_proxy.core.reasoning_admission import WireDialect
 from llm_proxy.core.reasoning_credentials import GEMINI_ISSUER
 from llm_proxy.core.request_type import RequestType
@@ -30,6 +30,7 @@ from llm_proxy.models import (
     TextBlock,
     ToolUseBlock,
 )
+from llm_proxy.models.embedding import is_token_id_input
 from llm_proxy.models.image import (
     ImageData,
     ImageSize,
@@ -46,16 +47,26 @@ from llm_proxy.providers.capabilities import (
     EmbeddingCapabilityMixin,
     SystemOneCapabilityMixin,
 )
-from llm_proxy.providers.capabilities.image import normalize_image_stream_chunk
+from llm_proxy.providers.capabilities.image import (
+    ImageStreamEventNormalizer,
+    _image_format_from_mime,
+)
 from llm_proxy.providers.gemini.batch import GeminiBatchMixin
 from llm_proxy.providers.gemini.media import inline_gemini_contents_media
-from llm_proxy.serialization.gemini.model_family import normalize_family_overrides
+from llm_proxy.serialization.gemini.model_family import (
+    normalize_family_overrides,
+    uses_thinking_level,
+)
 from llm_proxy.serialization.gemini.speech import (
     build_speech_config,
     parse_audio_mime,
     pcm_to_wav,
     resolve_voice,
     wav_header,
+)
+from llm_proxy.serialization.gemini_interactions.finish_reason import (
+    FAILED_STATUSES,
+    interaction_error_message,
 )
 from llm_proxy.serialization.providers import get_provider_serializer
 from llm_proxy.streaming.sse_parse import strip_sse_data_prefix
@@ -661,10 +672,17 @@ class GeminiAdapter(
             # Interactions selects streaming via a body flag, not a URL suffix.
             body["stream"] = True
             # Tool arguments only stream as ``arguments_delta`` fragments when
-            # the request opts in; without it the whole call arrives at
-            # step.start/stop and OpenAI clients lose incremental tool calls.
-            generation_config = body.setdefault("generation_config", {})
-            generation_config.setdefault("stream_function_call_arguments", True)
+            # the request opts in, on Gemini 3+ and only when function tools are
+            # actually declared.
+            has_function_tool = any(
+                isinstance(tool, dict) and tool.get("type") == "function"
+                for tool in (body.get("tools") or [])
+            )
+            if has_function_tool and uses_thinking_level(
+                request.model, self._model_family_overrides
+            ):
+                generation_config = body.setdefault("generation_config", {})
+                generation_config.setdefault("stream_function_call_arguments", True)
         stream_timeout = self._get_stream_timeout()
 
         async def _stream_generator():
@@ -729,15 +747,27 @@ class GeminiAdapter(
 
         return self._with_retry_generator(_stream_generator, cancel_token=cancel_token)
 
-    # Gemini TTS returns raw PCM (audio/L16). We serve it as-is ("pcm") or wrap it
-    # in a WAV container; every other requested format falls back to WAV (never
-    # mislabeled as mp3/aac/etc.). Docs: https://ai.google.dev/gemini-api/docs/speech-generation
+    # Gemini TTS returns WAV on unary Interactions calls and raw PCM on
+    # generateContent/streaming; we serve raw PCM ("pcm") or wrap PCM in a WAV
+    # container ("wav"). Other formats cannot be produced faithfully.
     _SPEECH_PCM_CONTENT_TYPE = "audio/L16"
     _SPEECH_WAV_CONTENT_TYPE = "audio/wav"
+    _SPEECH_FORMATS: frozenset[str] = frozenset({"wav", "pcm"})
 
     @staticmethod
     def _wants_pcm(format_name: str | None) -> bool:
         return (format_name or "").lower() == "pcm"
+
+    def _validate_speech_format(self, response_format: str | None) -> None:
+        requested = (response_format or "wav").lower()
+        if requested not in self._SPEECH_FORMATS:
+            raise ValidationError(
+                message=(
+                    f"Gemini TTS supports response_format 'wav' or 'pcm'; got '{response_format}'."
+                ),
+                code="invalid_request_error",
+                status_code=400,
+            )
 
     def _speech_url(
         self, request: InternalSpeechRequest | None = None, *, stream: bool | None = None
@@ -745,7 +775,7 @@ class GeminiAdapter(
         if request is None or not request.model:
             raise ValueError("Gemini speech requests require a model")
         if stream is None:
-            stream = bool(request.stream)
+            stream = bool(request.stream) or request.stream_format == "sse"
         return self._build_url(request.model, stream=stream)
 
     #: Gemini serves speech synthesis through ``generateContent`` (``speech`` above)
@@ -760,6 +790,7 @@ class GeminiAdapter(
     )
 
     def speech_stream_media_type(self, request: InternalSpeechRequest) -> str | None:
+        self._validate_speech_format(request.response_format)
         if self._wants_pcm(request.response_format):
             return self._SPEECH_PCM_CONTENT_TYPE
         return self._SPEECH_WAV_CONTENT_TYPE
@@ -771,6 +802,7 @@ class GeminiAdapter(
         popped from ``request.extra`` so the dispatch's extra merge cannot leak them as
         invalid top-level Gemini fields.
         """
+        self._validate_speech_format(request.response_format)
         extra_speech_config = request.extra.pop("speech_config", None)
         language_code = request.extra.pop("language_code", None)
 
@@ -849,10 +881,14 @@ class GeminiAdapter(
                 item["language"] = language_code
             speech_config = [item]
 
+        streaming = bool(request.stream) or request.stream_format == "sse"
+        mime_type = (
+            "audio/l16" if (self._wants_pcm(request.response_format) or streaming) else "audio/wav"
+        )
         return {
             "model": request.model,
             "input": input_payload,
-            "response_format": {"type": "audio"},
+            "response_format": {"type": "audio", "mime_type": mime_type},
             "generation_config": {"speech_config": speech_config},
             "store": False,
         }
@@ -860,8 +896,8 @@ class GeminiAdapter(
     @staticmethod
     def _extract_speech_audio(
         payload: dict[str, Any],
-    ) -> tuple[list[bytes], int | None]:
-        """Extract (audio chunks, sample rate) from a Gemini payload.
+    ) -> tuple[list[bytes], int | None, str | None]:
+        """Extract (audio chunks, sample rate, source MIME) from a Gemini payload.
 
         Works for complete responses and streaming chunks of both dialects: legacy
         ``candidates[].content.parts[].inlineData`` and Interactions
@@ -869,6 +905,7 @@ class GeminiAdapter(
         """
         chunks: list[bytes] = []
         sample_rate: int | None = None
+        source_mime: str | None = None
 
         # Interactions dialect: audio lives in model_output step content or
         # step.delta events (the adapter also feeds parsed events here).
@@ -883,15 +920,17 @@ class GeminiAdapter(
         if isinstance(delta, dict) and delta.get("type") == "audio":
             audio_payloads.append((delta.get("data"), delta.get("mime_type") or ""))
         for data, mime_type in audio_payloads:
-            _, rate = parse_audio_mime(str(mime_type))
+            base_mime, rate = parse_audio_mime(str(mime_type))
             sample_rate = rate
+            if source_mime is None and mime_type:
+                source_mime = base_mime
             if isinstance(data, str) and data:
                 try:
                     chunks.append(base64.b64decode(data))
                 except ValueError:
                     logger.warning("Skipping malformed base64 audio chunk from Gemini TTS")
         if chunks:
-            return chunks, sample_rate
+            return chunks, sample_rate, source_mime
 
         for candidate in payload.get("candidates", []):
             if not isinstance(candidate, dict):
@@ -906,8 +945,10 @@ class GeminiAdapter(
                 mime_type = inline.get("mimeType") or inline.get("mime_type") or ""
                 if not str(mime_type).startswith("audio/"):
                     continue
-                _, rate = parse_audio_mime(str(mime_type))
+                base_mime, rate = parse_audio_mime(str(mime_type))
                 sample_rate = rate
+                if source_mime is None:
+                    source_mime = base_mime
                 data = inline.get("data")
                 if isinstance(data, str) and data:
                     try:
@@ -916,20 +957,32 @@ class GeminiAdapter(
                         # binascii.Error subclasses ValueError; skip malformed chunks rather than
                         # crashing the whole request.
                         logger.warning("Skipping malformed base64 audio chunk from Gemini TTS")
-        return chunks, sample_rate
+        return chunks, sample_rate, source_mime
 
     def _encode_speech_output(
-        self, pcm: bytes, sample_rate: int, response_format: str | None
+        self,
+        data: bytes,
+        sample_rate: int,
+        response_format: str | None,
+        source_mime: str | None = None,
     ) -> tuple[bytes, str]:
-        """Encode PCM into the negotiated wire format: (content, content_type)."""
+        """Encode provider audio into the negotiated wire format: (content, type)."""
+        self._validate_speech_format(response_format)
         if self._wants_pcm(response_format):
-            return pcm, self._SPEECH_PCM_CONTENT_TYPE
-        if response_format and response_format.lower() not in ("wav", "pcm"):
-            logger.info(
-                "Gemini TTS outputs raw PCM; returning WAV instead of requested "
-                f"response_format={response_format!r}."
-            )
-        return pcm_to_wav(pcm, sample_rate=sample_rate), self._SPEECH_WAV_CONTENT_TYPE
+            if data[:4] == b"RIFF":
+                raise ProviderError(
+                    message=(
+                        "Gemini TTS returned a WAV container for a raw PCM request; "
+                        "refusing to label it audio/L16."
+                    ),
+                    error_type="api_error",
+                    status_code=502,
+                    provider_name=self.provider_name,
+                )
+            return data, self._SPEECH_PCM_CONTENT_TYPE
+        if data[:4] == b"RIFF":
+            return data, self._SPEECH_WAV_CONTENT_TYPE
+        return pcm_to_wav(data, sample_rate=sample_rate), self._SPEECH_WAV_CONTENT_TYPE
 
     async def speech(
         self, request: InternalSpeechRequest, **_kwargs: Any
@@ -950,7 +1003,7 @@ class GeminiAdapter(
 
         response = await self._with_retry(_make_request)
 
-        chunks, sample_rate = self._extract_speech_audio(response)
+        chunks, sample_rate, source_mime = self._extract_speech_audio(response)
         if not chunks:
             raise ProviderError(
                 message=(
@@ -965,7 +1018,7 @@ class GeminiAdapter(
             )
 
         content, content_type = self._encode_speech_output(
-            b"".join(chunks), sample_rate or 24000, request.response_format
+            b"".join(chunks), sample_rate or 24000, request.response_format, source_mime
         )
         return InternalSpeechResponse(
             content=content,
@@ -995,11 +1048,13 @@ class GeminiAdapter(
         async def _generator():
             client = await self._get_client()
             header_sent = False
+            already_wav = False
             try:
                 async with self._streaming_post(
                     client, url, headers=headers, json=body, timeout=stream_timeout
                 ) as response:
                     await self._raise_for_stream_status(response)
+                    self._stash_stream_response_headers(response)
 
                     async for line in cast(AsyncIterator[bytes], response.iter_lines()):
                         if not line:
@@ -1011,15 +1066,17 @@ class GeminiAdapter(
                             data = orjson.loads(line_str)
                         except orjson.JSONDecodeError:
                             continue
-                        chunks, sample_rate = self._extract_speech_audio(data)
+                        chunks, sample_rate, _mime = self._extract_speech_audio(data)
                         if not chunks:
                             continue
                         if not header_sent:
                             header_sent = True
                             if not wants_pcm:
-                                # Streaming WAV: header with unknown length, then
-                                # raw PCM frames.
-                                yield wav_header(None, sample_rate=sample_rate or 24000)
+                                already_wav = chunks[0][:4] == b"RIFF"
+                                if not already_wav:
+                                    # Streaming WAV: header with unknown length, then
+                                    # raw PCM frames.
+                                    yield wav_header(None, sample_rate=sample_rate or 24000)
                         for chunk in chunks:
                             yield chunk
             except ProviderError:
@@ -1072,6 +1129,16 @@ class GeminiAdapter(
     ) -> InternalEmbeddingResponse:
         serializer = _serializer
 
+        if is_token_id_input(request.input):
+            raise ValidationError(
+                message=(
+                    "Gemini embeddings accept text inputs only; token-id arrays cannot "
+                    "be mapped onto Gemini's text content parts."
+                ),
+                code="invalid_request_error",
+                status_code=400,
+            )
+
         model = request.model.removeprefix("models/")
         headers = self._build_headers()
 
@@ -1079,9 +1146,10 @@ class GeminiAdapter(
             url = f"{self._base_url}/models/{model}:embedContent"
             body = serializer.build_provider_embedding_request(request)
             response = await self._embed_single(model, url, headers, body)
-            return serializer.parse_provider_embedding_response(response, model=request.model)
+            parsed = serializer.parse_provider_embedding_response(response, model=request.model)
+            return self._normalize_embedding_encoding(parsed, request.encoding_format)
 
-        inputs: list[str] = request.input
+        inputs = cast(list[str], request.input)
         if len(inputs) == 1:
             url = f"{self._base_url}/models/{model}:embedContent"
             single_request = InternalEmbeddingRequest(
@@ -1089,14 +1157,16 @@ class GeminiAdapter(
             )
             body = serializer.build_provider_embedding_request(single_request)
             response = await self._embed_single(model, url, headers, body)
-            return serializer.parse_provider_embedding_response(response, model=request.model)
+            parsed = serializer.parse_provider_embedding_response(response, model=request.model)
+            return self._normalize_embedding_encoding(parsed, request.encoding_format)
 
         # Multiple inputs: batchEmbedContents first, falling back to single calls.
         _FALLBACK_STATUSES = (400, 401, 403, 404, 405)
 
         try:
             response = await self._embed_batch(model, headers, inputs, request.dimensions)
-            return serializer.parse_provider_embedding_response(response, model=request.model)
+            parsed = serializer.parse_provider_embedding_response(response, model=request.model)
+            return self._normalize_embedding_encoding(parsed, request.encoding_format)
         except ProviderError as e:
             if e.status_code not in _FALLBACK_STATUSES:
                 raise
@@ -1127,7 +1197,8 @@ class GeminiAdapter(
         if total_input:
             usage = Usage(input_tokens=total_input)
 
-        return InternalEmbeddingResponse(model=request.model, data=data_list, usage=usage)
+        response_obj = InternalEmbeddingResponse(model=request.model, data=data_list, usage=usage)
+        return self._normalize_embedding_encoding(response_obj, request.encoding_format)
 
     @staticmethod
     def _parse_image_size_to_gemini(size: ImageSize | None) -> dict[str, Any] | None:
@@ -1416,12 +1487,20 @@ class GeminiAdapter(
             body["stream"] = True
 
         stream_timeout = self._get_stream_timeout()
+        size = request.size
+        size_value = f"{size.width}x{size.height}" if size is not None else None
+        if size_value is None and request.size_auto:
+            size_value = "auto"
 
         async def _generator():
-            created_at = int(time.time())
-            partial_image_index = 0
-            completed = False
-            last_b64_json: str | None = None
+            normalizer = ImageStreamEventNormalizer(
+                event_prefix="image_generation",
+                created_at=int(time.time()),
+                background=request.background,
+                output_format=request.output_format,
+                quality=request.quality,
+                size=size_value,
+            )
             client = await self._get_client()
             try:
                 async with self._streaming_post(
@@ -1442,25 +1521,11 @@ class GeminiAdapter(
                             if self._is_interactions_variant():
                                 normalized = self._interactions_image_stream_events(
                                     data,
-                                    created_at=created_at,
+                                    normalizer=normalizer,
                                 )
                             else:
-                                normalized = normalize_image_stream_chunk(
-                                    f"data: {line_str}\n\n",
-                                    created_at=created_at,
-                                    partial_image_index=partial_image_index,
-                                )
-                            partial_image_index += sum(
-                                item.get("type", "").endswith(".partial_image")
-                                for item in normalized
-                            )
+                                normalized = normalizer.process_chunk(f"data: {line_str}\n\n")
                             for event in normalized:
-                                if event.get("type") == "image_generation.completed":
-                                    if completed:
-                                        continue
-                                    completed = True
-                                if event.get("type", "").endswith(".partial_image"):
-                                    last_b64_json = event.get("b64_json")
                                 event_type = event["type"]
                                 yield (
                                     f"event: {event_type}\n"
@@ -1469,16 +1534,12 @@ class GeminiAdapter(
                         except orjson.JSONDecodeError:
                             continue
 
-                if not completed:
-                    event: dict[str, Any] = {
-                        "type": "image_generation.completed",
-                        "created_at": created_at,
-                    }
-                    if last_b64_json is not None:
-                        event["b64_json"] = last_b64_json
+                final_event = normalizer.finalize()
+                if final_event is not None:
+                    event_type = final_event["type"]
                     yield (
-                        "event: image_generation.completed\n"
-                        f"data: {orjson.dumps(event).decode('utf-8')}\n\n"
+                        f"event: {event_type}\n"
+                        f"data: {orjson.dumps(final_event).decode('utf-8')}\n\n"
                     )
                 yield "data: [DONE]\n\n"
 
@@ -1491,39 +1552,68 @@ class GeminiAdapter(
         return self._with_retry_generator(_generator)
 
     @staticmethod
+    def _raise_interaction_stream_error(data: dict[str, Any], interaction: dict[str, Any]) -> None:
+        status = interaction.get("status") or data.get("status")
+        if status not in FAILED_STATUSES:
+            return
+        message = interaction_error_message(interaction) or interaction_error_message(data)
+        raise ProviderError(
+            message=message or f"Gemini interaction ended with status={status!r}",
+            error_type="api_error",
+            status_code=502,
+            provider_name="gemini-interactions",
+            original_error=data,
+        )
+
     def _interactions_image_stream_events(
+        self,
         data: dict[str, Any],
         *,
-        created_at: int,
+        normalizer: ImageStreamEventNormalizer,
     ) -> list[dict[str, Any]]:
-        """Normalize Interactions SSE events into OpenAI Images event dicts.
-
-        ``step.delta`` image events become ``image_generation.partial_image`` and
-        ``interaction.completed`` becomes ``image_generation.completed`` with mapped
-        usage, mirroring ``normalize_image_stream_chunk``.
-        """
-        normalized: list[dict[str, Any]] = []
+        """Normalize Interactions SSE events into OpenAI Images event dicts."""
         event_type = data.get("type") or data.get("event_type")
+
+        if event_type == "error":
+            error = data.get("error") or {}
+            message = (
+                error.get("message")
+                if isinstance(error, dict)
+                else str(error)
+                if error is not None
+                else None
+            )
+            raise ProviderError(
+                message=message or "Gemini interaction image stream error",
+                error_type="api_error",
+                status_code=502,
+                provider_name="gemini-interactions",
+                original_error=data,
+            )
+
+        if event_type in ("interaction.in_progress", "interaction.status_update"):
+            interaction = data.get("interaction")
+            interaction_payload = interaction if isinstance(interaction, dict) else {}
+            self._raise_interaction_stream_error(data, interaction_payload)
+            return []
 
         if event_type == "step.delta":
             delta = data.get("delta")
             if isinstance(delta, dict) and delta.get("type") == "image" and delta.get("data"):
-                normalized.append(
-                    {
-                        "type": "image_generation.partial_image",
-                        "b64_json": delta["data"],
-                        "created_at": created_at,
-                    }
-                )
-            return normalized
+                return [
+                    normalizer.add_image(
+                        delta["data"],
+                        output_format=_image_format_from_mime(delta.get("mime_type")),
+                    )
+                ]
+            return []
 
         if event_type == "interaction.completed":
             interaction = data.get("interaction") or {}
-            usage = interaction.get("usage")
-            completed: dict[str, Any] = {
-                "type": "image_generation.completed",
-                "created_at": created_at,
-            }
+            interaction_payload = interaction if isinstance(interaction, dict) else {}
+            self._raise_interaction_stream_error(data, interaction_payload)
+            usage = interaction_payload.get("usage")
+            usage_body: dict[str, Any] | None = None
             if isinstance(usage, dict):
                 from llm_proxy.serialization.gemini_interactions.usage import (
                     interactions_billable_token_counts,
@@ -1537,7 +1627,7 @@ class GeminiAdapter(
                 )
                 total = usage.get("total_tokens")
                 by_modality = interactions_input_tokens_by_modality(usage)
-                completed["usage"] = {
+                usage_body = {
                     "input_tokens": input_tokens,
                     "output_tokens": output_tokens,
                     "total_tokens": total if total is not None else input_tokens + output_tokens,
@@ -1546,10 +1636,10 @@ class GeminiAdapter(
                         "image_tokens": by_modality.get("image", 0),
                     },
                 }
-            normalized.append(completed)
-            return normalized
+            completed = normalizer.complete(usage_body)
+            return [completed] if completed is not None else []
 
-        return normalized
+        return []
 
     def _build_image_edit_raw(self, request: Any) -> tuple[dict[str, Any], dict[str, Any]]:
         """Build the Gemini image edit body; the dispatch routes image_edit through

@@ -68,6 +68,7 @@ async def test_streaming_image_edit_routes_to_stream_image_edit():
     adapter.provider_name = "openai"
     adapter.stream_image_edit = AsyncMock(return_value=_mock_edit_stream())
     adapter.stream_image_generation = AsyncMock()
+    adapter.pop_stream_response_headers.return_value = {"x-request-id": "upstream-edit-id"}
 
     context = RequestContext(
         orchestrator=MagicMock(),
@@ -94,6 +95,7 @@ async def test_streaming_image_edit_routes_to_stream_image_edit():
     adapter.stream_image_edit.assert_awaited_once()
     adapter.stream_image_generation.assert_not_awaited()
     assert response is not None
+    assert response.headers["x-request-id"] == "upstream-edit-id"
 
 
 @pytest.mark.asyncio

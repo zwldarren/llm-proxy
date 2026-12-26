@@ -33,7 +33,8 @@ class OllamaResponseParserMixin:
     ) -> InternalResponse:
         request_id: str | None = kwargs.get("request_id")
         logprobs: bool = kwargs.get("logprobs", False)
-        message = response.get("message", {})
+        raw_message = response.get("message")
+        message = raw_message if isinstance(raw_message, dict) else {}
         content = message.get("content") or ""
         thinking = message.get("thinking")
 
@@ -48,7 +49,7 @@ class OllamaResponseParserMixin:
         if content:
             output.append(TextBlock(text=content))
 
-        if isinstance(message, dict) and message.get("tool_calls"):
+        if message.get("tool_calls"):
             tool_calls = normalize_tool_calls(
                 message.get("tool_calls"),
                 include_index=False,
@@ -58,12 +59,7 @@ class OllamaResponseParserMixin:
                 for tc in tool_calls:
                     if isinstance(tc, dict):
                         fn_dict = tc.get("function", {})
-                        args = fn_dict.get("arguments", {})
-                        if isinstance(args, str):
-                            try:
-                                args = orjson.loads(args)
-                            except orjson.JSONDecodeError:
-                                args = {}
+                        args = _parse_tool_arguments_object(fn_dict.get("arguments", {}))
                         output.append(
                             ToolUseBlock(
                                 id=tc.get("id", generate_response_id()),
@@ -148,3 +144,16 @@ class OllamaResponseParserMixin:
 
     # Tool-call and logprob normalization come from OllamaStreamingMixin via MRO
     # (serialization/ollama/streaming.py).
+
+
+def _parse_tool_arguments_object(arguments: Any) -> dict[str, Any]:
+    """Decode Ollama tool arguments into a JSON object, preserving malformed text."""
+    if isinstance(arguments, dict):
+        return arguments
+    if not isinstance(arguments, str) or not arguments.strip():
+        return {}
+    try:
+        parsed = orjson.loads(arguments)
+    except orjson.JSONDecodeError:
+        return {"_raw": arguments}
+    return parsed if isinstance(parsed, dict) else {"_raw": parsed}

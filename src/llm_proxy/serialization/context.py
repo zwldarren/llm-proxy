@@ -46,6 +46,7 @@ class BuildContext:
     response_passthrough: bool = True
     reasoning_object: bool = False
     namespace_map: dict[str, list[str]] | None = None
+    tenant_id: str | None = None
     model_family_overrides: dict[str, str] = field(default_factory=dict)
     #: Role to emit for system-level messages (``system`` or ``developer``),
     #: from a role-rejection retry or the learned per-target preference.
@@ -85,6 +86,7 @@ class BuildContext:
             response_passthrough=response_passthrough,
             reasoning_object=reasoning_object,
             namespace_map=request._namespace_map,
+            tenant_id=request.tenant_id,
             model_family_overrides=dict(model_family_overrides or {}),
             role_override=role_override,
             extra=kwargs,

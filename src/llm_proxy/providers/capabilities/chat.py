@@ -8,7 +8,7 @@ import orjson
 from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.models import InternalRequest
 from llm_proxy.providers.capabilities.host import ChatSelf
-from llm_proxy.streaming.sse_parse import parse_sse_data_line
+from llm_proxy.streaming.sse_parse import iter_sse_blocks, parse_sse_data_line
 
 
 class ChatCapabilityMixin:
@@ -78,9 +78,11 @@ class ChatCapabilityMixin:
                 ) as response:
                     await self._raise_for_stream_status(response)
 
-                    async for line_str in self._iter_stream_lines(response, cancel_token):
-                        parsed = self._stream_filter_line(line_str)
-                        if parsed is None:
+                    async for _event_type, data_str in iter_sse_blocks(
+                        self._iter_stream_lines(response, cancel_token)
+                    ):
+                        parsed = data_str.strip()
+                        if not parsed:
                             continue
                         if parsed == "[DONE]":
                             final = self._stream_finalize(context)

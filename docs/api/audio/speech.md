@@ -49,9 +49,12 @@ Content-Type: audio/mpeg
 
 ## Response
 
-- Non-streaming: raw audio bytes with the upstream content type (fallback
-  `audio/<format>`; `mp3` → `audio/mpeg`).
-- `stream: true`: byte stream; Gemini TTS advertises PCM/WAV.
+- Non-streaming and `stream_format: "audio"` (default): raw audio bytes with the
+  upstream content type (fallback `audio/<format>`; `mp3` → `audio/mpeg`).
+- `stream_format: "sse"`: `text/event-stream` audio events. Native OpenAI speech
+  events are relayed verbatim; provider audio chunks are encoded as
+  `speech.audio.delta` events followed by `speech.audio.done`. The non-standard
+  `stream: true` flag remains accepted for clients that used it.
 
 ## Provider support
 
@@ -60,10 +63,10 @@ upstream speech endpoint), `gemini` (native TTS), and `ollama` (v0.40.8+,
 native `/v1/audio/speech`). See the
 [capability matrix](../endpoints.md#capability-matrix).
 
-Ollama serves speech as WAV or raw PCM only. Other requested
-`response_format` values are served as WAV (the upstream content type says so);
-`instructions`, a `speed` other than 1, and a `stream_format` other than
-`audio` are rejected by Ollama with a `400`.
+Ollama and Gemini TTS serve only `wav` or `pcm`. Any other requested
+`response_format` (including the OpenAI default `mp3`) is rejected with a `400`
+instead of silently substituting WAV. Ollama additionally rejects `instructions`,
+a `speed` other than 1, and a `stream_format` other than `audio` with a `400`.
 
 ## Related
 

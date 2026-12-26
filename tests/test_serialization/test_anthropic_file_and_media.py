@@ -95,7 +95,7 @@ class TestFileBlockMapping:
         content = _content(
             [FileBlock(file_data="data:text/plain;base64,!!!not-base64!!!", filename="notes.txt")]
         )
-        assert content == [{"type": "text", "text": ""}]
+        assert content == [{"type": "text", "text": "(continuing the conversation)"}]
 
     def test_file_url_becomes_document_url(self):
         content = _content([FileBlock(file_url="https://example.com/doc.pdf")])
@@ -169,7 +169,9 @@ class TestUnsupportedFilePolicy:
     )
 
     def test_docx_is_dropped_under_drop_policy(self):
-        assert _content([self._DOCX], policy="drop") == [{"type": "text", "text": ""}]
+        assert _content([self._DOCX], policy="drop") == [
+            {"type": "text", "text": "(continuing the conversation)"}
+        ]
 
     def test_docx_degrades_to_a_placeholder_under_degrade_policy(self):
         assert _content([self._DOCX], policy="degrade") == [

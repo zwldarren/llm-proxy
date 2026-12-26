@@ -49,8 +49,9 @@ print(img.data[0].url)
 ## Request fields
 
 `prompt` (required), `model`, `n` (1–12), `quality`, `size`, `style`,
-`response_format` (`url` default, or `b64_json`), `user`, `background`, `moderation`,
-`output_format`, `output_compression`, `partial_images`, `stream`.
+`response_format` (`url` default, or `b64_json`), `user`, `safety_identifier`,
+`background`, `moderation`, `output_format`, `output_compression`, `complexity`,
+`frame_count`, `frame_duration_ms`, `partial_images`, `stream`, `svg`.
 
 - `size`: `auto`, or `WIDTHxHEIGHT` where both edges ≥ 16 and divisible by 16, the
   larger edge ≤ 3840, and the aspect ratio within 1:3–3:1.
@@ -58,21 +59,22 @@ print(img.data[0].url)
   apply their own caps; see [Vendor extension fields](#vendor-extension-fields).
 - `gpt-image-*` models additionally receive `background`, `moderation`,
   `output_compression`, `output_format`, `complexity`, `frame_count`,
-  `frame_duration_ms`, `partial_images`; `response_format` and `style` are
-  omitted for them.
+  `frame_duration_ms`, `partial_images`, `safety_identifier` and `svg`;
+  `response_format` and `style` are omitted for them.
 
 ## Animated GIF and SVG output
 
 GPT Image 2.6 (`gpt-image-2.6-flare`, `gpt-image-2.6-sunburst`) adds `gif` and
 `svg` to `output_format` on `/v1/images/generations`.
 
-- `gif`: `frame_count` is 2–64 (default 9) and `frame_duration_ms` is 20–2000
-  (default 200; the provider rounds it to 10 ms). `size` is `auto` or a
-  `WIDTHxHEIGHT` resolution whose edges are multiples of 16.
-- `svg`: `n` must be `1`.
+- `gif`: `frame_count` is 2–16 (default 9) and `frame_duration_ms` has a minimum
+  of 20 (default 200; the provider rounds to 10 ms and caps the encoded delay at
+  655,350 ms per frame). `size` is `auto` or a `WIDTHxHEIGHT` resolution whose
+  edges are multiples of 16.
+- `svg`: `n` must be `1`; `svg` carries `{model?, reasoning?}` author settings.
 - Both formats reject `stream`, `partial_images` and `output_compression` with
-  **400** `invalid_request_error`, and neither is available on
-  `/v1/images/edits`, which keeps `png`, `jpeg` and `webp`.
+  **400** `invalid_request_error`. On `/v1/images/edits`, `gif` additionally
+  rejects `mask`, and both keep the same `n`/streaming/compression constraints.
 - `frame_count` and `frame_duration_ms` are GIF-only: sending either with another
   `output_format` is a **400**.
 
@@ -126,14 +128,21 @@ provider working.
 
 ## Response
 
-`{"created": <int>, "data":[{"url"|"b64_json", "revised_prompt"?}], …}` with optional
-`usage` (`input_tokens`, `output_tokens`,
-`input_tokens_details.{text_tokens,image_tokens}`).
+`{"created": <int>, "model"?, "data":[{"url"|"b64_json", "revised_prompt"?,
+"encrypted_edit_state"?}], …}` with optional `background`, `output_format`,
+`quality`, `size`, `safety_identifier`, `svg_usage` and `usage` (`input_tokens`,
+`output_tokens`, `total_tokens`, `input_tokens_details.{text_tokens,image_tokens}`,
+optional `output_tokens_details.{text_tokens,image_tokens}`).
 
-- Image responses have no `model` field, and the proxy does not convert between
-  `url` and `b64_json`. You receive whatever the provider produced.
-- `stream: true` emits SSE events `image_generation.partial_image` (with `b64_json`,
-  `partial_image_index`) and `image_generation.completed`, then `[DONE]`.
+- The proxy does not convert between `url` and `b64_json`; you receive whatever the
+  provider produced. `encrypted_edit_state` is preserved for the edits
+  continuation flow.
+- `stream: true` emits SSE events `image_generation.partial_image` and
+  `image_generation.completed`, then `[DONE]`. Proxy-generated events carry the
+  request's `background`, `output_format`, `quality` and `size`; partial events
+  include `partial_image_index`; completed events include the final `b64_json`
+  and a complete `usage`. A chunk split so usage arrives after the image still
+  yields one completed event carrying both.
 - There is no async/background image mode.
 
 ## Provider support

@@ -2,11 +2,9 @@
 
 from typing import Any
 
-import orjson
-from orjson import JSONDecodeError
-
 from llm_proxy.observability.event_context import EventContext
 from llm_proxy.serialization.usage import parse_usage as parse_wire_usage
+from llm_proxy.streaming.sse_parse import iter_sse_data_events
 
 
 class TranscriptionStreamUsageTracker:
@@ -32,18 +30,8 @@ class TranscriptionStreamUsageTracker:
     def observe(self, chunk: Any) -> None:
         if not isinstance(chunk, str):
             return
-        for line in chunk.split("\n"):
-            line = line.strip()
-            if not line.startswith("data: "):
-                continue
-            payload = line[6:]
-            if not payload or payload == "[DONE]":
-                continue
-            try:
-                data: dict[str, Any] = orjson.loads(payload)
-            except JSONDecodeError:
-                continue
-            if isinstance(data.get("usage"), dict):
+        for _event_type, data in iter_sse_data_events(chunk):
+            if isinstance(data, dict) and isinstance(data.get("usage"), dict):
                 self._payload = data
 
     def apply_to(self, ctx: EventContext) -> None:

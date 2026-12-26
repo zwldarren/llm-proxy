@@ -1,5 +1,6 @@
 """Supporting types for unified protocol format."""
 
+import hashlib
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -62,6 +63,7 @@ class CompletionTokensDetails:
     reasoning_tokens: int | None = None
     rejected_prediction_tokens: int | None = None
     image_tokens: int | None = None
+    text_tokens: int | None = None
 
 
 @dataclass
@@ -75,6 +77,11 @@ class PromptTokensDetails:
     # (OpenAI's ``ttl_12h_tokens``): priced 2.5x input against 1.25x for the
     # default 30 minutes. Absent means the write is entirely short-lived.
     cache_write_long_tokens: int | None = None
+    #: Which provider lifetime ``cache_write_long_tokens`` counts: ``"1h"``
+    #: (Anthropic ephemeral_1h) or ``"12h"`` (OpenAI ttl_12h). The billing fields
+    #: share a slot, but client formatters must not relabel one dialect's TTL as
+    #: the other's.
+    cache_write_long_ttl: str | None = None
     video_tokens: int | None = None
 
 
@@ -127,6 +134,14 @@ def unwrap_json_schema_wrapper(json_schema: dict[str, Any] | None) -> dict[str, 
     if isinstance(json_schema, dict) and isinstance(json_schema.get("schema"), dict):
         return json_schema["schema"]
     return json_schema
+
+
+def stable_schema_name(schema: dict[str, Any]) -> str:
+    """Deterministic schema name derived from canonical schema bytes."""
+    import orjson
+
+    digest = hashlib.sha256(orjson.dumps(schema, option=orjson.OPT_SORT_KEYS)).hexdigest()[:16]
+    return f"schema_{digest}"
 
 
 @dataclass

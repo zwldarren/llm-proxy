@@ -572,7 +572,12 @@ class TestBackgroundMode:
 
         stored_bodies = [orjson.loads(v) for v in fake_redis.data.values()]
         completed = next(b for b in stored_bodies if b.get("status") == "completed")
-        assert completed["input"] == [{"type": "message", "role": "user", "content": "hi"}]
+        stored_input = completed["input"]
+        assert len(stored_input) == 1
+        assert stored_input[0]["type"] == "message"
+        assert stored_input[0]["role"] == "user"
+        assert stored_input[0]["content"] == "hi"
+        assert isinstance(stored_input[0].get("id"), str) and stored_input[0]["id"]
 
     def test_background_cancel_aborts_in_flight_task_and_stays_cancelled(self, client, monkeypatch):
         """Cancelling an in-flight background response keeps status=cancelled."""
@@ -782,10 +787,8 @@ class TestCompactionEndpointHTTP:
                 "input": "What is 2+2?",
             },
         )
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["object"] == "response.compaction"
-        assert body["output"][0]["type"] == "compaction"
+        assert response.status_code == 400, response.text
+        assert response.json()["error"]["code"] == "compaction_not_supported"
 
     def test_compact_unknown_previous_response_returns_not_found(self, client):
         """Missing previous responses fail with previous_response_not_found."""
@@ -828,10 +831,8 @@ class TestCompactionEndpointHTTP:
                 "prompt_cache_key": "cache-1",
             },
         )
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["object"] == "response.compaction"
-        assert body["output"][0]["type"] == "compaction"
+        assert response.status_code == 400, response.text
+        assert response.json()["error"]["code"] == "compaction_not_supported"
 
 
 class TestCompactPassthrough:
@@ -918,13 +919,11 @@ class TestCompactPassthrough:
 
         self._patch_context(monkeypatch, FakeAdapter())
         response = client.post("/v1/responses/compact", json={"model": "gpt-5.2", "input": "hi"})
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["object"] == "response.compaction"
-        assert body["output"][0]["type"] == "compaction"
+        assert response.status_code == 400, response.text
+        assert response.json()["error"]["code"] == "compaction_not_supported"
 
-    def test_compact_falls_back_to_local_for_non_native(self, client, monkeypatch):
-        """Non-native providers keep the local lossless packing behavior."""
+    def test_compact_non_native_returns_not_supported(self, client, monkeypatch):
+        """Non-native providers report 400 compaction_not_supported."""
 
         class FakeAdapter:
             is_native_responses_upstream = False
@@ -939,15 +938,11 @@ class TestCompactPassthrough:
         response = client.post(
             "/v1/responses/compact", json={"model": "claude-sonnet", "input": "hi"}
         )
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["object"] == "response.compaction"
-        assert body["output"][0]["type"] == "compaction"
-        # Locally produced blob, not an upstream one.
-        assert body["output"][0]["created_by"] == "llm-proxy"
+        assert response.status_code == 400, response.text
+        assert response.json()["error"]["code"] == "compaction_not_supported"
 
-    def test_compact_falls_back_to_local_on_passthrough_error(self, client, monkeypatch):
-        """Provider resolution/transport failures degrade to local compaction."""
+    def test_compact_passthrough_failure_returns_not_supported(self, client, monkeypatch):
+        """Provider resolution/transport failures report compaction_not_supported."""
         from llm_proxy.api.routers import openresponses as or_module
 
         async def failing_build_request_context(request, req, protocol_name=None):
@@ -955,8 +950,8 @@ class TestCompactPassthrough:
 
         monkeypatch.setattr(or_module, "build_request_context", failing_build_request_context)
         response = client.post("/v1/responses/compact", json={"model": "gpt-5.2", "input": "hi"})
-        assert response.status_code == 200, response.text
-        assert response.json()["output"][0]["type"] == "compaction"
+        assert response.status_code == 400, response.text
+        assert response.json()["error"]["code"] == "compaction_not_supported"
 
 
 class TestPathAliases:
@@ -978,8 +973,8 @@ class TestPathAliases:
         """The compact endpoint answers on the alias paths too."""
         for path in ("/responses/compact", "/v1/v1/responses/compact"):
             resp = client.post(path, json={"model": "gpt-5.2", "input": "hi"})
-            assert resp.status_code == 200, (path, resp.text)
-            assert resp.json()["object"] == "response.compaction"
+            assert resp.status_code == 400, (path, resp.text)
+            assert resp.json()["error"]["code"] == "compaction_not_supported"
 
 
 class TestFormEncodedBody:

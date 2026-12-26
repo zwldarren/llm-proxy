@@ -58,7 +58,7 @@ Cohere rerank 协议         路由：映射、重试、回退、熔断         
 | **OpenAI Chat Completions** | `POST /v1/chat/completions` |
 | **OpenAI Responses** | `POST /v1/responses`（检索、删除、取消、输入条目、压缩、SSE 与 WebSocket） |
 | **Anthropic Messages** | `POST /v1/messages`（以及 `POST /v1/messages/count_tokens`） |
-| **Cohere 兼容 rerank** | `POST /v1/rerank`（别名 `POST /v2/rerank`） |
+| **Cohere 兼容 rerank** | `POST /v1/rerank` |
 | **评估** | `POST /v1/systemone` · `POST /v1/decisions` |
 | **OpenAI 兼容工具集** | `/v1/embeddings` · `/v1/images/generations` · `/v1/images/edits` · `/v1/audio/speech` · `/v1/audio/transcriptions` · `/v1/audio/translations` · `/v1/models` |
 

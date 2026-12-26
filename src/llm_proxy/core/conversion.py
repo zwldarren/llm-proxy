@@ -221,26 +221,38 @@ class NativePassthroughHandler:
     """
 
     @staticmethod
+    def _replace_event_data(block: str, payload: dict[str, Any]) -> str:
+        """Replace the data payload line(s) of one SSE event block."""
+        new_data = orjson.dumps(payload).decode()
+        lines: list[str] = []
+        replaced = False
+        for line in block.split("\n"):
+            field, _ = split_sse_field(line)
+            if field == "data":
+                if not replaced:
+                    lines.append(f"data: {new_data}")
+                    replaced = True
+                continue
+            lines.append(line)
+        return "\n".join(lines)
+
+    @staticmethod
     def inject_model_into_anthropic_message_start(frame: str, model: str) -> str:
-        """Rewrite ``message.model`` inside an Anthropic ``message_start`` frame."""
-        for prefix in ("data: ", "data:"):
-            idx = frame.find(prefix)
-            if idx != -1:
-                start = idx + len(prefix)
-                end = frame.find("\n", start)
-                data_str = frame[start:].strip() if end == -1 else frame[start:end].strip()
-                if not data_str:
+        """Rewrite ``message.model`` inside every Anthropic ``message_start`` event block."""
+        blocks = frame.split("\n\n")
+        for idx, block in enumerate(blocks):
+            for event_type, payload in iter_sse_data_events(block):
+                if not isinstance(payload, dict):
                     continue
-                try:
-                    payload = orjson.loads(data_str)
-                except JSONDecodeError:
-                    continue
+                is_message_start = (
+                    event_type == "message_start" or payload.get("type") == "message_start"
+                )
                 msg = payload.get("message")
-                if isinstance(msg, dict):
+                if is_message_start and isinstance(msg, dict):
                     msg["model"] = model
-                    new_data = orjson.dumps(payload).decode()
-                    return frame[:start] + new_data + frame[end:]
-        return frame
+                    blocks[idx] = NativePassthroughHandler._replace_event_data(block, payload)
+                    break
+        return "\n\n".join(blocks)
 
     @staticmethod
     def maybe_capture_native_openresponses(
@@ -258,47 +270,61 @@ class NativePassthroughHandler:
         if not isinstance(chunk, str):
             return None
 
-        for event_type, parsed in iter_sse_data_events(chunk):
-            effective_type = event_type or (
-                parsed.get("type") if isinstance(parsed, dict) else None
-            )
-            if effective_type in (
-                "response.completed",
-                "response.incomplete",
-                "response.failed",
-            ):
-                payload = parsed.get("response")
-                if isinstance(payload, dict):
-                    state = getattr(transformer, "state", None)
-                    if state is not None and hasattr(state, "final_response_payload"):
-                        state.final_response_payload = payload
-                    NativePassthroughHandler._apply_openresponses_usage(parsed, event_context)
-                    # Reasoning cache: native streams bypass the
-                    # transformer (whose accumulation feeds the cache on
-                    # converted streams), so write it from the terminal
-                    # snapshot instead. Never fatal.
-                    try_cache_reasoning_from_responses_output(
-                        payload.get("output"),
-                        payload.get("id", "") or "",
-                        logger_prefix="NativePassthrough",
-                    )
-                    if model:
-                        payload["model"] = model
-                        return NativePassthroughHandler._rewrite_openresponses_frame(chunk, parsed)
+        blocks = chunk.split("\n\n")
+        for idx, block in enumerate(blocks):
+            for event_type, parsed in iter_sse_data_events(block):
+                if not isinstance(parsed, dict):
+                    continue
+                effective_type = event_type or parsed.get("type")
+                if effective_type in (
+                    "response.completed",
+                    "response.incomplete",
+                    "response.failed",
+                ):
+                    payload = parsed.get("response")
+                    if isinstance(payload, dict):
+                        state = getattr(transformer, "state", None)
+                        if state is not None and hasattr(state, "final_response_payload"):
+                            state.final_response_payload = payload
+                        NativePassthroughHandler._apply_openresponses_usage(parsed, event_context)
+                        # Reasoning cache: native streams bypass the
+                        # transformer (whose accumulation feeds the cache on
+                        # converted streams), so write it from the terminal
+                        # snapshot instead. Never fatal.
+                        try_cache_reasoning_from_responses_output(
+                            payload.get("output"),
+                            payload.get("id", "") or "",
+                            logger_prefix="NativePassthrough",
+                            tenant=getattr(state, "tenant_id", None)
+                            or (event_context.api_key_name if event_context is not None else None),
+                        )
+                        if model:
+                            payload["model"] = model
+                            blocks[idx] = NativePassthroughHandler._replace_event_data(
+                                block, parsed
+                            )
+                            return "\n\n".join(blocks)
         return None
 
     @staticmethod
     def _rewrite_openresponses_frame(frame: str, payload: dict[str, Any]) -> str:
-        """Replace the data payload inside an OpenResponses SSE frame."""
-        new_data = orjson.dumps(payload).decode()
-        for prefix in ("data: ", "data:"):
-            idx = frame.find(prefix)
-            if idx != -1:
-                start = idx + len(prefix)
-                end = frame.find("\n", start)
-                if end == -1:
-                    end = len(frame)
-                return frame[:start] + new_data + frame[end:]
+        """Replace the data payload of the event block matching *payload*."""
+        target_type = payload.get("type")
+        response = payload.get("response")
+        target_id = response.get("id") if isinstance(response, dict) else None
+        blocks = frame.split("\n\n")
+        for idx, block in enumerate(blocks):
+            for _event_type, parsed in iter_sse_data_events(block):
+                if not isinstance(parsed, dict):
+                    continue
+                if target_type is not None and parsed.get("type") != target_type:
+                    continue
+                parsed_response = parsed.get("response")
+                parsed_id = parsed_response.get("id") if isinstance(parsed_response, dict) else None
+                if target_id is not None and parsed_id != target_id:
+                    continue
+                blocks[idx] = NativePassthroughHandler._replace_event_data(block, payload)
+                return "\n\n".join(blocks)
         return frame
 
     @staticmethod
@@ -319,7 +345,7 @@ class NativePassthroughHandler:
         Extraction goes through the anthropic dialect adapter (ADR-0025); the
         EventContext merges ``message_start`` and ``message_delta``.
         """
-        event_context.update_usage(parse_wire_usage("anthropic", data))
+        event_context.update_usage(parse_wire_usage("anthropic", data), anthropic=True)
 
     @staticmethod
     def handle_native_openai_chunk(
@@ -339,15 +365,26 @@ class NativePassthroughHandler:
             return chunk
         if '"usage"' in chunk:
             NativePassthroughHandler._capture_openai_stream_usage(chunk, event_context)
+            stream_options = getattr(stream_request, "stream_options", None)
+            include_usage = bool(stream_options and stream_options.include_usage)
+            chunk = NativePassthroughHandler._filter_native_openai_usage(
+                chunk, include_usage=include_usage
+            )
+            if chunk is None:
+                return None
         if '"reasoning"' in chunk:
             chunk = NativePassthroughHandler._rename_openai_reasoning_fields(
                 chunk, stream_request, adapter
             )
         alias = getattr(stream_request, "echo_model", None)
         if alias and alias != getattr(stream_request, "model", None):
-            chunk = _OPENAI_CHUNK_MODEL_RE.sub(
-                lambda m: m.group(1) + alias + m.group(2), chunk, count=1
-            )
+            blocks = chunk.split("\n\n")
+            for idx, block in enumerate(blocks):
+                if '"model"' in block:
+                    blocks[idx] = _OPENAI_CHUNK_MODEL_RE.sub(
+                        lambda m: m.group(1) + alias + m.group(2), block, count=1
+                    )
+            chunk = "\n\n".join(blocks)
         return chunk
 
     @staticmethod
@@ -396,6 +433,43 @@ class NativePassthroughHandler:
         return "\n".join(rewritten) if changed else chunk
 
     @staticmethod
+    def _filter_native_openai_usage(chunk: str, *, include_usage: bool) -> str | None:
+        """Apply the client's ``include_usage`` choice to native Chat frames."""
+        blocks = chunk.split("\n\n")
+        kept: list[str] = []
+        for block in blocks:
+            if not block:
+                kept.append(block)
+                continue
+            events = [
+                payload
+                for _event_type, payload in iter_sse_data_events(block)
+                if isinstance(payload, dict)
+            ]
+            if not events:
+                kept.append(block)
+                continue
+            new_block = block
+            drop = False
+            for payload in events:
+                if "usage" not in payload:
+                    continue
+                choices = payload.get("choices")
+                if not choices:
+                    if include_usage:
+                        continue
+                    drop = True
+                    break
+                if not include_usage:
+                    cleaned = dict(payload)
+                    cleaned.pop("usage", None)
+                    new_block = NativePassthroughHandler._replace_event_data(block, cleaned)
+            if not drop:
+                kept.append(new_block)
+        joined = "\n\n".join(kept)
+        return joined if joined.strip() else None
+
+    @staticmethod
     def _capture_openai_stream_usage(chunk: str, event_context: EventContext | None) -> None:
         """Extract usage from a native chat-completions usage frame.
 
@@ -415,14 +489,14 @@ class NativePassthroughHandler:
         chunk: str | dict[str, Any], event_context: EventContext | None
     ) -> None:
         """Extract usage from native Anthropic ``message_start``/``message_delta`` frames."""
-        if event_context is None:
-            return
-
-        if not isinstance(chunk, str) or "event:" not in chunk:
+        if event_context is None or not isinstance(chunk, str):
             return
 
         for event_type, parsed in iter_sse_data_events(chunk):
-            if event_type in ("message_start", "message_delta"):
+            if not isinstance(parsed, dict):
+                continue
+            effective_type = event_type or parsed.get("type")
+            if effective_type in ("message_start", "message_delta"):
                 NativePassthroughHandler.process_anthropic_usage_event(parsed, event_context)
 
 

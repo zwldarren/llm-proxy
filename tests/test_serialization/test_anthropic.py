@@ -1357,10 +1357,8 @@ class TestMidConversationSystemConversion:
             combined = " ".join(texts)
             assert "From now on, use only French." in combined
 
-    def test_system_role_message_converts_to_user_xml_for_openai_provider(self):
-        """When ConversationContext.messages contains a Message(role='system'),
-        OpenAI provider serializer must also convert it to role='user' with
-        <system-prompt> XML wrapping (existing behavior from converter.py)."""
+    def test_system_role_message_preserved_for_openai_provider(self):
+        """Official OpenAI Chat targets accept mid-conversation system messages."""
         from llm_proxy.serialization.providers.chat_completions import OpenAIProviderSerializer
 
         provider = OpenAIProviderSerializer()
@@ -1384,12 +1382,8 @@ class TestMidConversationSystemConversion:
 
         assert len(messages) == 3
         sys_msg = messages[1]
-        assert sys_msg["role"] == "user", (
-            f"Expected role='user' for system message, got '{sys_msg['role']}'"
-        )
-        assert "<system-prompt>" in sys_msg["content"]
-        assert "Use only French from now on." in sys_msg["content"]
-        assert "</system-prompt>" in sys_msg["content"]
+        assert sys_msg["role"] == "system"
+        assert sys_msg["content"] == "Use only French from now on."
 
     def test_non_system_roles_unchanged_by_anthropic_serializer(self, serializer):
         """Messages with user/assistant/tool roles must not be affected by

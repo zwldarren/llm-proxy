@@ -14,7 +14,10 @@ ADR-0013) holds for old and new builds. Engine-specific parameters (``top_k``,
 (see ``DEFAULT_UNKNOWN_FIELDS_POLICY``). Native auth is Bearer only.
 """
 
+from typing import Any
+
 from llm_proxy.core.adapter import register_adapter
+from llm_proxy.core.exceptions import ValidationError
 from llm_proxy.providers.openai_compatible._native import NativePassthroughChatBase
 
 
@@ -49,6 +52,19 @@ class VLLMAdapter(NativePassthroughChatBase):
     #: must reach it unchanged. Keeps ``passthrough`` explicit alongside the
     #: base default; an explicit global ``unknown_fields_policy`` still wins.
     DEFAULT_UNKNOWN_FIELDS_POLICY = "passthrough"
+
+    def native_body_hook(self, body: dict[str, Any]) -> dict[str, Any]:
+        body = super().native_body_hook(body)
+        max_tokens = body.get("max_tokens")
+        if isinstance(max_tokens, int) and not isinstance(max_tokens, bool) and max_tokens == 0:
+            raise ValidationError(
+                message=(
+                    "vLLM rejects Anthropic max_tokens=0; use max_tokens=1 for a "
+                    "cache pre-warm request."
+                ),
+                status_code=400,
+            )
+        return body
 
 
 __all__ = ["VLLMAdapter"]

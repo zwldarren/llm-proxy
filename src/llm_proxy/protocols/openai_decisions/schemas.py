@@ -8,12 +8,9 @@ verbatim to a native Decisions upstream and flattens it for a System One one, so
 a shape neither can use is named at the edge.
 """
 
-from collections import Counter
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-
-from llm_proxy.models.decisions_bridge import UNNAMED_KEY_PREFIX, choice_key
 
 #: Choice values are typed: a string and a boolean with the same text are distinct
 #: options, and the bridge keys System One's ``criteria`` by string, so two options
@@ -145,8 +142,8 @@ class DecisionInputJSONSchema(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     type: Literal["input_json"]
-    data: dict[str, Any] | list[Any] = Field(
-        ..., description="Structured evidence; nested values may be any JSON value."
+    data: dict[str, Any] | list[dict[str, Any]] = Field(
+        ..., description="Structured evidence: an object or an array of objects."
     )
 
 
@@ -172,6 +169,10 @@ DecisionInputPart = Annotated[
     DecisionInputTextSchema | DecisionInputImageSchema | DecisionInputJSONSchema,
     Field(discriminator="type"),
 ]
+DecisionToolOutputPart = Annotated[
+    DecisionInputTextSchema | DecisionInputImageSchema,
+    Field(discriminator="type"),
+]
 DecisionOutputPart = Annotated[
     DecisionOutputTextSchema | DecisionRefusalSchema,
     Field(discriminator="type"),
@@ -192,8 +193,8 @@ class DecisionQuestionSchema(BaseModel):
     name: str | None = Field(
         None,
         description=(
-            "Identifier the answer echoes back. Optional on the wire, but names "
-            "must be unique when given: answers are correlated by name."
+            "Identifier the answer echoes back. Optional on the wire. The proxy's "
+            "System One bridge requires unique names; the native OpenAI path does not."
         ),
     )
     choices: list[DecisionChoiceSchema] | None = Field(
@@ -226,12 +227,6 @@ class DecisionQuestionSchema(BaseModel):
                 raise ValueError(f"choice requires at least {MIN_CHOICE_OPTIONS} options")
             if len(self.choices) > MAX_CHOICE_OPTIONS:
                 raise ValueError(f"choice supports at most {MAX_CHOICE_OPTIONS} options")
-            keys = [choice_key(option.value) for option in self.choices]
-            if len(set(keys)) != len(keys):
-                raise ValueError(
-                    "choice option values must be distinct (a boolean and its string form "
-                    "are the same option)"
-                )
         elif self.type == "score":
             if not self.levels:
                 raise ValueError("score requires a non-empty 'levels' array")
@@ -278,7 +273,7 @@ class DecisionInputItemSchema(BaseModel):
     name: str | None = None
     arguments: str | None = None
     input: str | None = None
-    output: str | list[DecisionInputPart] | None = None
+    output: str | list[DecisionToolOutputPart] | None = None
 
     @model_validator(mode="after")
     def _validate_shape(self) -> DecisionInputItemSchema:
@@ -378,20 +373,6 @@ class DecisionsRequestSchema(BaseModel):
     def _validate_questions(self) -> DecisionsRequestSchema:
         if len(self.questions) > MAX_QUESTIONS:
             raise ValueError(f"at most {MAX_QUESTIONS} questions are allowed")
-        names = [question.name for question in self.questions if question.name]
-        reserved = sorted(name for name in names if name.startswith(UNNAMED_KEY_PREFIX))
-        if reserved:
-            # Such a name collides with the synthetic key the bridge gives an
-            # unnamed question at that index, merging two answers into one.
-            raise ValueError(
-                f"question names starting with '{UNNAMED_KEY_PREFIX}' are reserved "
-                "for unnamed questions"
-            )
-        duplicates = sorted(name for name, count in Counter(names).items() if count > 1)
-        if duplicates:
-            # A duplicate name makes an answer ambiguous: the answer echoes the
-            # name, so two questions sharing one cannot be told apart.
-            raise ValueError(f"question names must be unique; repeated: {', '.join(duplicates)}")
         return self
 
     @model_validator(mode="after")
@@ -423,5 +404,6 @@ __all__ = [
     "DecisionPromptCacheOptionsSchema",
     "DecisionQuestionSchema",
     "DecisionRefusalSchema",
+    "DecisionToolOutputPart",
     "DecisionsRequestSchema",
 ]

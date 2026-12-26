@@ -516,10 +516,10 @@ def test_parse_provider_response_with_reasoning_content(provider_serializer):
     response = provider_serializer.parse_provider_response(provider_response)
 
     assert len(response.output) == 2
-    assert isinstance(response.output[0], TextBlock)
-    assert response.output[0].text == "The answer is 42."
-    assert isinstance(response.output[1], ThinkingBlock)
-    assert response.output[1].thinking == "Let me think about this step by step..."
+    assert isinstance(response.output[0], ThinkingBlock)
+    assert response.output[0].thinking == "Let me think about this step by step..."
+    assert isinstance(response.output[1], TextBlock)
+    assert response.output[1].text == "The answer is 42."
 
 
 def test_parse_provider_response_with_reasoning_fallback(provider_serializer):
@@ -540,8 +540,8 @@ def test_parse_provider_response_with_reasoning_fallback(provider_serializer):
     response = provider_serializer.parse_provider_response(provider_response)
 
     assert len(response.output) == 2
-    assert isinstance(response.output[1], ThinkingBlock)
-    assert response.output[1].thinking == "Alternative reasoning field."
+    assert isinstance(response.output[0], ThinkingBlock)
+    assert response.output[0].thinking == "Alternative reasoning field."
 
 
 def test_parse_provider_response_with_audio(provider_serializer):

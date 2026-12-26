@@ -11,7 +11,7 @@ import json
 
 import pytest
 
-from llm_proxy.core.exceptions import ValidationError
+from llm_proxy.core.exceptions import ProviderError, ValidationError
 from llm_proxy.models.decisions import (
     InternalDecisionRequest,
     InternalDecisionResponse,
@@ -477,6 +477,44 @@ class TestDecisionsToSystemOneRequest:
         )
         assert list(request.questions) == ["__unnamed_question_0"]
 
+    def test_empty_string_name_roundtrips_as_an_explicit_name(self):
+        from llm_proxy.models.decisions import InternalDecisionRequest
+
+        decision = InternalDecisionRequest(
+            model="jev-latest",
+            input="x",
+            questions=[{"type": "predicate", "name": "", "instructions": "Urgent?"}],
+        )
+        bridged = decisions_to_systemone_request(decision)
+        assert list(bridged.questions) == [""]
+        restored = systemone_to_decisions_response(
+            InternalSystemOneResponse(
+                model="m",
+                answers={"": {"type": "noul", "noul": 0.9}},
+            ),
+            decision,
+        )
+        assert restored.answers == [{"type": "predicate", "probability": 0.9, "name": ""}]
+
+    def test_bridge_rejects_choice_key_collision_duplicate_and_reserved_names(self):
+        for questions in (
+            [
+                {
+                    "type": "choice",
+                    "name": "flag",
+                    "instructions": "Yes?",
+                    "choices": [{"value": True}, {"value": "true"}],
+                }
+            ],
+            [
+                {"type": "predicate", "name": "dup", "instructions": "One?"},
+                {"type": "predicate", "name": "dup", "instructions": "Two?"},
+            ],
+            [{"type": "predicate", "name": "__unnamed_question_0", "instructions": "One?"}],
+        ):
+            with pytest.raises(ValidationError):
+                decisions_to_systemone_request(_decision_request(questions=questions))
+
     def test_unknown_question_type_passes_through(self):
         request = decisions_to_systemone_request(
             _decision_request(
@@ -577,6 +615,7 @@ class TestSystemOneToDecisionsResponse:
                         "type": "choice",
                         "choice": "other",
                         "probabilities": {"other": 1.0},
+                        "confidence": 1.0,
                     }
                 },
             ),
@@ -637,6 +676,7 @@ class TestSystemOneToDecisionsResponse:
                         "score": 1.0,
                         "probabilities": {"0": 0.5, "1": 0.5},
                         "legend": {"0": "Calm", "1": "Angry"},
+                        "confidence": 1.0,
                     }
                 },
             ),
@@ -653,32 +693,34 @@ class TestSystemOneToDecisionsResponse:
         )
         assert [p["label"] for p in response.answers[0]["probabilities"]] == ["Low", "High"]
 
-    def test_confidence_absent_when_upstream_omits_it(self):
-        # Decisions types confidence as required for choice/score, but inventing
-        # a number would be worse than omitting a field the upstream did not send.
-        response = systemone_to_decisions_response(
-            InternalSystemOneResponse(
-                model="m",
-                answers={
-                    "severity": {
-                        "type": "score",
-                        "score": 0.5,
-                        "probabilities": {"0": 0.5, "1": 0.5},
-                    }
-                },
-            ),
-            _decision_request(
-                questions=[
-                    {
-                        "type": "score",
-                        "name": "severity",
-                        "instructions": "How severe?",
-                        "levels": [{"label": "Low"}, {"label": "High"}],
-                    }
-                ]
-            ),
-        )
-        assert "confidence" not in response.answers[0]
+    def test_missing_confidence_is_a_diagnosable_502(self):
+        # Decisions requires confidence on choice/score answers. Rather than
+        # emitting a spec-invalid body or inventing a number, the bridge refuses.
+        with pytest.raises(ProviderError) as exc_info:
+            systemone_to_decisions_response(
+                InternalSystemOneResponse(
+                    model="m",
+                    answers={
+                        "severity": {
+                            "type": "score",
+                            "score": 0.5,
+                            "probabilities": {"0": 0.5, "1": 0.5},
+                        }
+                    },
+                ),
+                _decision_request(
+                    questions=[
+                        {
+                            "type": "score",
+                            "name": "severity",
+                            "instructions": "How severe?",
+                            "levels": [{"label": "Low"}, {"label": "High"}],
+                        }
+                    ]
+                ),
+            )
+        assert exc_info.value.status_code == 502
+        assert "confidence" in exc_info.value.message
 
     def test_unknown_answer_type_passes_through(self):
         response = systemone_to_decisions_response(
@@ -857,6 +899,26 @@ class TestSystemOneToDecisionsRequest:
             {"label": "Cosmetic", "description": "Appearance only."},
             {"label": "Blocked"},
         ]
+
+    def test_missing_instructions_become_empty_string_not_literal_null(self):
+        request = systemone_to_decisions_request(
+            _systemone_request(questions={"urgent": {"type": "noul"}})
+        )
+        assert request.questions[0]["instructions"] == ""
+
+    def test_multi_choice_is_refused_bridging_to_decisions(self):
+        with pytest.raises(ValidationError, match="no counterpart"):
+            systemone_to_decisions_request(
+                _systemone_request(
+                    questions={
+                        "tags": {
+                            "type": "multi_choice",
+                            "instructions": "Select all.",
+                            "criteria": {"a": "A"},
+                        }
+                    }
+                )
+            )
 
     def test_structured_instructions_become_text(self):
         # Decisions requires a string; System One accepts a structured payload.

@@ -66,6 +66,7 @@ class RerankResult:
     relevance_score: float
     document: RerankDocument | None = None
     relevant_spans: list[dict[str, Any]] | None = None
+    embedding: list[float] | str | None = None
 
 
 @dataclass
@@ -75,7 +76,7 @@ class InternalRerankRequest:
 
     request_type: str = field(default="rerank", init=False)
     model: str
-    query: str
+    query: str | RerankDocument
     documents: list[str | RerankDocument]
     stream: bool = False
     tools: list[ToolDefinition] | None = None

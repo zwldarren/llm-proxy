@@ -55,6 +55,15 @@ not rejected by a client. Fields `required` without a default must be present.
 Without this rule the validator demands keys no client needs and the tests would
 push fabricated values onto the wire.
 
+**Embeddings `usage` may be omitted when the upstream reports none.** OpenAI's
+`CreateEmbeddingResponse` marks `usage` required, but several compatible
+upstreams (Gemini, Ollama, generic OpenAI-compatible gateways) return vectors
+without token counts. The proxy emits `usage` whenever the upstream reports it
+and omits it otherwise, rather than fabricating zero tokens. This is an explicit,
+documented relaxation of the required-field rule for `CreateEmbeddingResponse`
+only; the wire-contract test validates the body without `usage` and validates an
+emitted `usage` when present.
+
 **One Anthropic usage builder.** `protocols/anthropic/usage_payload.py` is the
 only place an Anthropic `usage` object is assembled: the non-streaming
 `Message`, the streaming `message_start` and the terminal `message_delta` all

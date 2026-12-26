@@ -115,19 +115,10 @@ OpenAI / 通用 `openai-compatible` 的 Chat Completions `file` 片段）。两�
 `conversation` 和 `prompt` 只会转发给原生 Responses 提供商，其他提供商会直接丢弃。
 未知的 `include` 取值会被接受并转发。
 
-当客户端请求 `include: ["reasoning.encrypted_content"]`，**或**响应是无状态的
-（`store: false`）时，推理条目会带上 `encrypted_content`。无状态模式默认返回加密的
-推理内容，`include` 作为显式请求方式继续支持。
-
-来自 Anthropic 的推理条目无论 `include` 或 `store` 如何设置，都会把校验载荷
-（`thinking.signature` / `redacted_thinking.data`）放进 `encrypted_content`，因为
-Responses 格式没有其他字段承载它，省略会导致下一轮扩展思考失败。
-
-::: tip 零数据保留（ZDR）
-ZDR 组织在上游是无状态的，但请求省略 `store` 时代理看不出这一点，会按已存储处理，
-从而把加密推理内容本身挡在 `include` 后面。要拿到它，请显式传 `store: false` 或
-`include: ["reasoning.encrypted_content"]`。
-:::
+只要来源提供了加密凭据，推理条目就会带上 `encrypted_content`。该字段不再受
+`include` 或 `store` 门控，因为 Responses 格式没有其他字段承载它，省略会导致下一轮
+思考或工具调用无法回放。来自 Anthropic 的推理条目也把校验载荷
+（`thinking.signature` / `redacted_thinking.data`）放进同一字段。
 
 ## 响应
 

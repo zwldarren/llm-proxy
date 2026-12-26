@@ -61,7 +61,7 @@ async def parse_image_edit_request(
             if isinstance(value, UploadFile):
                 images.append(await _read_image_upload(value))
             continue
-        if key == "mask" and isinstance(value, UploadFile):
+        if key in {"mask", "markup"} and isinstance(value, UploadFile):
             data[key] = await _read_image_upload(value)
             continue
         data[key] = value

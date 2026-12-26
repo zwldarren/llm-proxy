@@ -15,7 +15,7 @@ from typing import Any
 
 from llm_proxy.core.utils import as_http_url
 from llm_proxy.http.media import RequestDownloads
-from llm_proxy.models import DocumentBlock, FileBlock, InternalRequest
+from llm_proxy.models import DocumentBlock, FileBlock, InternalRequest, ToolResultBlock
 from llm_proxy.models.types import DocumentSource
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.serialization.openai.converter import (
@@ -26,21 +26,31 @@ from llm_proxy.serialization.openai.converter import (
 logger = get_logger(__name__)
 
 
+def _iter_blocks(content: list[Any]) -> list[tuple[list[Any], int, Any]]:
+    """Yield ``(container, index, block)`` slots, descending into tool results."""
+    slots: list[tuple[list[Any], int, Any]] = []
+    for index, block in enumerate(content):
+        slots.append((content, index, block))
+        if isinstance(block, ToolResultBlock) and isinstance(block.content, list):
+            slots.extend(_iter_blocks(block.content))
+    return slots
+
+
 def _collect_url_sources(
     request: InternalRequest,
-) -> list[tuple[int, int, str, str]]:
-    """Return ``(msg_idx, block_idx, kind, url)`` for each URL source to inline."""
-    targets: list[tuple[int, int, str, str]] = []
-    for msg_idx, message in enumerate(request.conversation.messages):
-        for block_idx, block in enumerate(message.content):
+) -> list[tuple[list[Any], int, str, str]]:
+    """Return ``(container, index, kind, url)`` for each URL source to inline."""
+    targets: list[tuple[list[Any], int, str, str]] = []
+    for message in request.conversation.messages:
+        for container, block_idx, block in _iter_blocks(message.content):
             if isinstance(block, DocumentBlock) and block.source.type == "url":
                 url = as_http_url(block.source.data)
                 if url:
-                    targets.append((msg_idx, block_idx, "document", url))
+                    targets.append((container, block_idx, "document", url))
             elif isinstance(block, FileBlock):
                 url = as_http_url(block.file_url) or as_http_url(block.file_data)
                 if url:
-                    targets.append((msg_idx, block_idx, "file", url))
+                    targets.append((container, block_idx, "file", url))
     return targets
 
 
@@ -78,7 +88,7 @@ async def inline_chat_document_urls(
             downloaded[url] = result
 
     inlined = 0
-    for msg_idx, block_idx, kind, url in targets:
+    for container, block_idx, kind, url in targets:
         result = downloaded.get(url)
         if result is None:
             continue
@@ -87,19 +97,16 @@ async def inline_chat_document_urls(
             # e.g. a non-PDF document for OpenAI: inlining would not help, so let
             # the converter degrade it instead of emitting a part the API rejects.
             continue
-        message = request.conversation.messages[msg_idx]
-        block = message.content[block_idx]
+        block = container[block_idx]
         if kind == "document":
             new_source = DocumentSource(
                 type="base64",
                 data=_base64_payload(data_url),
                 media_type=media_type,
             )
-            message.content[block_idx] = dataclasses.replace(block, source=new_source)
+            container[block_idx] = dataclasses.replace(block, source=new_source)
         else:
-            message.content[block_idx] = dataclasses.replace(
-                block, file_data=data_url, file_url=None
-            )
+            container[block_idx] = dataclasses.replace(block, file_data=data_url, file_url=None)
         inlined += 1
 
     if inlined:

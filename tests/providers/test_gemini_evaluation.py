@@ -251,6 +251,12 @@ class TestEvaluationBody:
         )
         assert body["questions"]["q"]["instructions"] == '{"question":"Is it?","data":{"id":7}}'
 
+    def test_omitted_instructions_are_not_rendered_as_literal_null(self, serializer):
+        body = serializer.build_provider_systemone_request(
+            _systemone_request(questions={"q": {"type": "noul"}})
+        )
+        assert "instructions" not in body["questions"]["q"]
+
     def test_structured_state_becomes_json_text(self, serializer):
         # Gemini documents JSON objects and arrays to be passed as text so their
         # keys stay data rather than being read as content blocks.

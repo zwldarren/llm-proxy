@@ -6,16 +6,16 @@ from llm_proxy.protocols.rerank.serializer import RerankProtocolSerializer  # no
 
 rerank_protocol = ProtocolEndpoint(
     name="rerank",
-    # ``/v2/rerank`` is an alias, not a second wire: Cohere's SDK targets it,
-    # while the shared shape is the ``/v1/rerank`` one OpenRouter and vLLM serve.
-    paths=["/v1/rerank", "/v2/rerank"],
+    # Cohere's v2 wire differs from this shared v1 shape (documents are strings
+    # only, usage lives in ``meta``, no ``return_documents``), so ``/v2/rerank``
+    # is not an alias.
+    paths=["/v1/rerank"],
     request_model=RerankRequestSchema,
     tags=["rerank"],
     description=(
         "Rerank endpoint: score a document list against a query and return the "
-        "most relevant documents, highest score first. Cohere-compatible; served "
-        "by OpenRouter and the openai-compatible family. ``/v2/rerank`` is an "
-        "alias for the Cohere SDK."
+        "most relevant documents, highest score first. Cohere v1-compatible; served "
+        "by OpenRouter, Jina and the openai-compatible family."
     ),
 )
 

@@ -11,6 +11,8 @@ builders and execution methods.
 from collections.abc import AsyncIterator
 from typing import Any
 
+import orjson
+
 from llm_proxy.core.exceptions import ValidationError
 from llm_proxy.models import (
     InternalSpeechRequest,
@@ -121,20 +123,28 @@ class AudioCapabilityMixin:
             data["prompt"] = request.prompt
         if request.temperature != 0.0:
             data["temperature"] = str(request.temperature)
-        if request.timestamp_granularities is not None:
-            for g in request.timestamp_granularities:
-                data.setdefault("timestamp_granularities[]", []).append(g)
-        if request.include is not None:
-            for i in request.include:
-                data.setdefault("include[]", []).append(i)
+        if request.chunking_strategy is not None:
+            strategy = request.chunking_strategy
+            if isinstance(strategy, str):
+                data["chunking_strategy"] = strategy
+            else:
+                data["chunking_strategy"] = orjson.dumps(strategy).decode("utf-8")
+        repeated = (
+            ("timestamp_granularities", "timestamp_granularities[]"),
+            ("include", "include[]"),
+            ("languages", "languages[]"),
+            ("keywords", "keywords[]"),
+            ("known_speaker_names", "known_speaker_names[]"),
+            ("known_speaker_references", "known_speaker_references[]"),
+        )
+        for attr, form_key in repeated:
+            values = getattr(request, attr, None)
+            if values is None:
+                continue
+            for value in values:
+                data.setdefault(form_key, []).append(value)
         if stream:
             data["stream"] = "true"
-            # OpenAI's streaming transcription only includes usage when
-            # `include[]=usage` is present (gpt-4o-transcribe family). Harmless for
-            # providers that ignore unknown include values.
-            includes: list[str] = data.setdefault("include[]", [])
-            if "usage" not in includes:
-                includes.append("usage")
         files = {"file": (request.filename, request.file)}
         return data, files
 
@@ -163,6 +173,7 @@ class AudioCapabilityMixin:
             segments=data.get("segments"),
             words=data.get("words"),
             logprobs=data.get("logprobs"),
+            languages=data.get("languages"),
             # The audio dialect's usage block through the same seam every other tier
             # reads (ADR-0025): token-based and duration-based shapes, and the
             # audio/text input split, are the adapter's business.
@@ -221,7 +232,8 @@ class AudioCapabilityMixin:
         if outbound.json_body is None:
             raise ValueError("Expected json_body for speech request, got None")
         body = outbound.json_body
-        body["stream"] = True
+        if request.stream_format != "sse":
+            body["stream"] = True
         stream_timeout = self._get_stream_timeout()
 
         async def _generator():
@@ -305,9 +317,8 @@ class AudioCapabilityMixin:
             ) as response:
                 await self._raise_for_stream_status(response)
                 async for line in response.iter_lines():
-                    if not line:
-                        continue
                     line_str = line.decode("utf-8") if isinstance(line, bytes) else line
+                    # Keep blank lines: they are the SSE event delimiter.
                     yield f"{line_str}\n"
 
         return self._with_retry_generator(_generator)

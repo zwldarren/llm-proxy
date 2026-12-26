@@ -17,7 +17,11 @@ from llm_proxy.serialization.usage.adapters import (
     parse_usage,
     turn_dependent_fields,
 )
-from llm_proxy.serialization.usage.merge import copy_usage, merge_latest
+from llm_proxy.serialization.usage.merge import (
+    copy_usage,
+    merge_latest,
+    merge_latest_anthropic,
+)
 
 __all__ = ["UsageAccumulator"]
 
@@ -67,6 +71,8 @@ class UsageAccumulator:
         self._last_payload = payload
         if self._usage is None:
             self._usage = observed
+        elif self._dialect == "anthropic":
+            merge_latest_anthropic(self._usage, observed)
         else:
             merge_latest(self._usage, observed)
 

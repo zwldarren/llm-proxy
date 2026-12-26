@@ -103,15 +103,13 @@ class TestSchema:
             )
 
     def test_score_criteria_level_bounds(self):
-        # Ollama's System One accepts up to 26 levels where TypeSafe and
-        # OpenRouter stop at 10; the schema runs before a provider is selected,
-        # so it enforces the union and lets an over-wide rubric for a given
-        # upstream surface as that provider's own 400.
-        with pytest.raises(ValidationError, match="2 to 26 levels"):
-            SystemOneRequestSchema(
-                state="x", model="m", questions={"s": _question("score", criteria=["Calm"])}
-            )
-        with pytest.raises(ValidationError, match="2 to 26 levels"):
+        # TypeSafe's score schema is 1-10, Ollama allows up to 26; the schema
+        # enforces the union (1-26) before provider selection.
+        schema = SystemOneRequestSchema(
+            state="x", model="m", questions={"s": _question("score", criteria=["Calm"])}
+        )
+        assert schema.questions["s"].criteria == ["Calm"]
+        with pytest.raises(ValidationError, match="1 to 26 levels"):
             SystemOneRequestSchema(
                 state="x",
                 model="m",
@@ -149,12 +147,42 @@ class TestSchema:
             )
             assert schema.questions["n"].criteria == criteria
 
-    def test_noul_criteria_rejects_null_descriptions(self):
-        with pytest.raises(ValidationError, match="must not be null"):
+    def test_noul_criteria_accepts_null_descriptions(self):
+        schema = SystemOneRequestSchema(
+            state="x",
+            model="m",
+            questions={"n": _question("noul", criteria={"true": None})},
+        )
+        assert schema.questions["n"].criteria == {"true": None}
+
+    def test_instructions_may_be_omitted_or_null(self):
+        omitted = SystemOneRequestSchema(state="x", model="m", questions={"n": {"type": "noul"}})
+        assert omitted.questions["n"].instructions is None
+        explicit_null = SystemOneRequestSchema(
+            state="x", model="m", questions={"n": {"type": "noul", "instructions": None}}
+        )
+        assert explicit_null.questions["n"].instructions is None
+
+    def test_multi_choice_question_is_accepted(self):
+        schema = SystemOneRequestSchema(
+            state="x",
+            model="microsoft/decision-1.1",
+            questions={
+                "tags": {
+                    "type": "multi_choice",
+                    "instructions": "Select all.",
+                    "criteria": {"a": "A", "b": "B"},
+                }
+            },
+        )
+        assert schema.questions["tags"].type == "multi_choice"
+
+    def test_multi_choice_requires_non_empty_criteria(self):
+        with pytest.raises(ValidationError, match="non-empty criteria"):
             SystemOneRequestSchema(
                 state="x",
                 model="m",
-                questions={"n": _question("noul", criteria={"true": "Yes", "false": None})},
+                questions={"tags": {"type": "multi_choice", "instructions": "x", "criteria": {}}},
             )
 
     def test_noul_criteria_with_both_keys_accepted(self):
@@ -357,6 +385,25 @@ class TestFormatResponse:
         assert body["usage"] == raw_usage
         assert body["id"] == "gen-1"
         assert body["provider"] == "TypeSafe"
+
+    def test_annotations_are_echoed_verbatim(self, serializer):
+        annotations = [
+            {
+                "type": "url_citation",
+                "url_citation": {
+                    "url": "https://example.com",
+                    "title": "src",
+                    "content": "quote",
+                },
+            }
+        ]
+        response = InternalSystemOneResponse(
+            model="m",
+            answers={"u": {"type": "noul", "noul": 0.9}},
+            provider_info={"systemone_annotations": annotations},
+        )
+        body = serializer.format_response(response)
+        assert body["annotations"] == annotations
 
     def test_usage_defaults_to_zeroes_when_upstream_omits_it(self, serializer):
         # The spec requires usage on every response; a missing upstream usage

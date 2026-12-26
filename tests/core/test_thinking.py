@@ -344,11 +344,11 @@ class TestConvertToAnthropic:
             "output_config": {"effort": "high"},
         }
 
-    def test_minimal_effort_preserved_verbatim(self):
+    def test_minimal_effort_maps_to_low(self):
         config = ThinkingConfig(type="adaptive", effort="minimal")
         assert convert_to_anthropic(config) == {
             "thinking": {"type": "adaptive"},
-            "output_config": {"effort": "minimal"},
+            "output_config": {"effort": "low"},
         }
 
     def test_budget_tokens_without_effort(self):
@@ -402,24 +402,24 @@ class TestConvertToGemini:
         result = convert_to_gemini(config)
         assert result == {"thinkingConfig": {"thinkingLevel": "XHIGH", "includeThoughts": True}}
 
-    def test_from_effort_max_passes_verbatim(self):
+    def test_from_effort_max_clamps_to_supported_tier(self):
         config = ThinkingConfig(type="enabled", effort="max")
         assert convert_to_gemini(config) == {
-            "thinkingConfig": {"thinkingLevel": "MAX", "includeThoughts": True}
+            "thinkingConfig": {"thinkingLevel": "HIGH", "includeThoughts": True}
         }
-        assert convert_to_gemini_interactions(config) == {"thinking_level": "max"}
+        assert convert_to_gemini_interactions(config) == {"thinking_level": "high"}
+        assert convert_to_gemini(config, "gemini-4-neon") == {
+            "thinkingConfig": {"thinkingLevel": "XHIGH", "includeThoughts": True}
+        }
 
-    def test_from_effort_future_tier_passes_through(self):
+    def test_from_effort_future_tier_clamps_for_gemini(self):
         config = ThinkingConfig(type="enabled", effort="ultra")
         assert convert_to_gemini(config) == {
-            "thinkingConfig": {"thinkingLevel": "ULTRA", "includeThoughts": True}
+            "thinkingConfig": {"thinkingLevel": "HIGH", "includeThoughts": True}
         }
-        assert convert_to_gemini_interactions(config) == {"thinking_level": "ultra"}
+        assert convert_to_gemini_interactions(config) == {"thinking_level": "high"}
         assert convert_to_openai(config) == {"reasoning_effort": "ultra"}
-        assert convert_to_anthropic(config) == {
-            "thinking": {"type": "enabled"},
-            "output_config": {"effort": "ultra"},
-        }
+        assert convert_to_anthropic(config) == {"thinking": {"type": "enabled"}}
         assert convert_to_ollama(config) == "ultra"
 
     def test_from_effort_minimal_and_xhigh(self):
@@ -597,12 +597,12 @@ class TestCrossProtocolConversion:
             "thinking": {"type": "adaptive"},
         }
 
-    def test_openai_minimal_to_anthropic_preserves_minimal(self):
+    def test_openai_minimal_to_anthropic_maps_to_low(self):
         data = {"reasoning_effort": "minimal"}
         config = normalize_thinking(data)
         anthropic = convert_to_anthropic(config)
         assert anthropic == {
-            "output_config": {"effort": "minimal"},
+            "output_config": {"effort": "low"},
             "thinking": {"type": "adaptive"},
         }
 

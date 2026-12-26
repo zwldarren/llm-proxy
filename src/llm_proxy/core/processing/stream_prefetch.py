@@ -29,6 +29,7 @@ class PrefetchResult:
     context_exceeded: bool
     context_exceeded_reason: str | None = None
     retryable_stream_finish_reason: str | None = None
+    retryable_error: dict[str, Any] | None = None
 
     @classmethod
     def without_prefetch(cls) -> PrefetchResult:
@@ -49,6 +50,7 @@ class PrefetchSignal:
 
     context_exceeded_reason: str | None = None
     retryable_stream_finish_reason: str | None = None
+    retryable_error: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -105,6 +107,7 @@ class PrefetchPolicy:
         """The signals these payloads carry, or ``None``. The last of each kind wins."""
         context_reason: str | None = None
         retryable_reason: str | None = None
+        retryable_error: dict[str, Any] | None = None
         for payload in payloads:
             if not isinstance(payload, dict):
                 continue
@@ -124,12 +127,16 @@ class PrefetchPolicy:
                     finish_reason
                 ) and not self._chunk_parser.choice_has_non_role_output(choice):
                     retryable_reason = finish_reason
+                    error = payload.get("error")
+                    if isinstance(error, dict):
+                        retryable_error = dict(error)
                     break
         if context_reason is None and retryable_reason is None:
             return None
         return PrefetchSignal(
             context_exceeded_reason=context_reason,
             retryable_stream_finish_reason=retryable_reason,
+            retryable_error=retryable_error,
         )
 
     def is_meaningful(self, payloads: Sequence[Any]) -> bool:
@@ -395,4 +402,5 @@ async def prefetch_stream(
         retryable_stream_finish_reason=(
             signal.retryable_stream_finish_reason if signal is not None else None
         ),
+        retryable_error=signal.retryable_error if signal is not None else None,
     )

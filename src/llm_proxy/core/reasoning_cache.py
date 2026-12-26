@@ -17,57 +17,68 @@ from llm_proxy.observability.logger import get_logger
 logger = get_logger(__name__)
 
 _MAX_ENTRIES = 4096
-# response_id -> {call_id -> reasoning_text}
-_cache: OrderedDict[str, dict[str, str]] = OrderedDict()
-# call_id -> set of response_ids (for ambiguity detection)
-_call_index: dict[str, set[str]] = defaultdict(set)
+# (tenant, response_id) -> {call_id -> reasoning_text}
+_cache: OrderedDict[tuple[str, str], dict[str, str]] = OrderedDict()
+# (tenant, call_id) -> set of response_ids (for ambiguity detection)
+_call_index: dict[tuple[str, str], set[str]] = defaultdict(set)
 
 
-def store(response_id: str, call_id: str, reasoning_text: str) -> None:
-    """Cache reasoning text against a function call_id, scoped by response_id.
+def store(
+    response_id: str,
+    call_id: str,
+    reasoning_text: str,
+    *,
+    tenant: str | None = None,
+) -> None:
+    """Cache reasoning text against a function call_id, scoped by tenant + response.
 
-    Call once per (reasoning, function_call) pair in the response output.
+    A missing tenant disables shared restoration: request identity is part of the
+    cache key so one tenant can never restore another tenant's reasoning.
     """
-    if not call_id or not reasoning_text or not response_id:
+    if not tenant or not call_id or not reasoning_text or not response_id:
         return
-    if response_id not in _cache:
+    key = (tenant, response_id)
+    if key not in _cache:
         if len(_cache) >= _MAX_ENTRIES:
             _evict_oldest_response()
-        _cache[response_id] = {}
-    _cache[response_id][call_id] = reasoning_text
-    _call_index[call_id].add(response_id)
+        _cache[key] = {}
+    _cache[key][call_id] = reasoning_text
+    _call_index[(tenant, call_id)].add(response_id)
 
 
 def _evict_oldest_response() -> None:
-    """LRU-evict the oldest response, pruning its ``_call_index`` back-links.
-
-    Otherwise the index keeps pointing at evicted ids, so ``get()`` sees a
-    call_id as ambiguous and returns None forever.
-    """
-    evicted_id, call_ids = _cache.popitem(last=False)
+    """LRU-evict the oldest response, pruning its ``_call_index`` back-links."""
+    (evicted_tenant, evicted_id), call_ids = _cache.popitem(last=False)
     for call_id in call_ids:
-        response_ids = _call_index.get(call_id)
+        index_key = (evicted_tenant, call_id)
+        response_ids = _call_index.get(index_key)
         if response_ids is None:
             continue
         response_ids.discard(evicted_id)
         if not response_ids:
-            del _call_index[call_id]
+            del _call_index[index_key]
 
 
-def get(call_id: str) -> str | None:
-    """Return cached reasoning text for a call_id, only if unique.
+def get(call_id: str, *, tenant: str | None = None) -> str | None:
+    """Return cached reasoning text for a call_id, only if unique in this tenant.
 
-    None when the call_id is absent or ambiguous (present in several cached
-    responses), which is what prevents stale reasoning after rewind/undo.
+    None when the tenant is missing, or when the call_id is absent or ambiguous
+    (present in several cached responses), which prevents stale reasoning after
+    rewind/undo and cross-tenant reads.
     """
-    response_ids = _call_index.get(call_id)
+    if not tenant:
+        return None
+    index_key = (tenant, call_id)
+    response_ids = _call_index.get(index_key)
     if not response_ids or len(response_ids) != 1:
         return None
     response_id = next(iter(response_ids))
-    return _cache.get(response_id, {}).get(call_id)
+    return _cache.get((tenant, response_id), {}).get(call_id)
 
 
-def cache_reasoning_from_blocks(blocks: list[Any] | None, response_id: str) -> None:
+def cache_reasoning_from_blocks(
+    blocks: list[Any] | None, response_id: str, *, tenant: str | None = None
+) -> None:
     """Cache real reasoning text from internal response output blocks.
 
     Each tool-use block is paired with the nearest ``ThinkingBlock`` by index,
@@ -76,7 +87,7 @@ def cache_reasoning_from_blocks(blocks: list[Any] | None, response_id: str) -> N
     it. Placeholder reasoning injected for DeepSeek-style echo never appears in
     ``InternalResponse.output``, so only genuine reasoning is cached.
     """
-    if not blocks or not response_id:
+    if not blocks or not response_id or not tenant:
         return
     # Lazy: serialization code imports this module, and the models layer must
     # not be imported at module scope here.
@@ -98,25 +109,24 @@ def cache_reasoning_from_blocks(blocks: list[Any] | None, response_id: str) -> N
         nearest = min(thinking_idx, key=lambda ti: abs(ti - i))
         thinking = getattr(blocks[nearest], "thinking", None)
         if thinking:
-            store(response_id, call_id, thinking)
+            store(response_id, call_id, thinking, tenant=tenant)
 
 
-def cache_reasoning_from_response(response: Any) -> None:
+def cache_reasoning_from_response(response: Any, *, tenant: str | None = None) -> None:
     """Cache real reasoning from a parsed ``InternalResponse``."""
     if response is None:
         return
     cache_reasoning_from_blocks(
-        getattr(response, "output", None), getattr(response, "id", "") or ""
+        getattr(response, "output", None),
+        getattr(response, "id", "") or "",
+        tenant=tenant,
     )
 
 
-def try_cache_reasoning_from_response(response: Any) -> None:
-    """Best-effort variant of :func:`cache_reasoning_from_response`; never raises.
-
-    See :func:`try_cache_reasoning_from_blocks` for the contract.
-    """
+def try_cache_reasoning_from_response(response: Any, *, tenant: str | None = None) -> None:
+    """Best-effort variant of :func:`cache_reasoning_from_response`; never raises."""
     with suppress(Exception):
-        cache_reasoning_from_response(response)
+        cache_reasoning_from_response(response, tenant=tenant)
 
 
 def _extract_responses_reasoning_text(item: dict[str, Any]) -> str:
@@ -137,6 +147,8 @@ def cache_reasoning_from_responses_output(
     output: list[dict[str, Any]] | None,
     response_id: str,
     logger_prefix: str = "ReasoningCache",
+    *,
+    tenant: str | None = None,
 ) -> None:
     """Cache reasoning from raw Responses API output items (native paths).
 
@@ -145,7 +157,7 @@ def cache_reasoning_from_responses_output(
     (or carry reasoning in ``summary``), so each call is paired with the nearest
     reasoning text in either direction.
     """
-    if not response_id or not output:
+    if not response_id or not output or not tenant:
         return
 
     last_reasoning: str | None = None
@@ -161,21 +173,21 @@ def cache_reasoning_from_responses_output(
             if text:
                 last_reasoning = text
                 for cid in pending_calls:
-                    store(response_id, cid, last_reasoning)
+                    store(response_id, cid, last_reasoning, tenant=tenant)
                     cached_count += 1
                 pending_calls = []
         elif item_type == "function_call":
             call_id = item.get("call_id", "")
             if call_id:
                 if last_reasoning:
-                    store(response_id, call_id, last_reasoning)
+                    store(response_id, call_id, last_reasoning, tenant=tenant)
                     cached_count += 1
                 else:
                     pending_calls.append(call_id)
 
     for cid in pending_calls:
         if last_reasoning:
-            store(response_id, cid, last_reasoning)
+            store(response_id, cid, last_reasoning, tenant=tenant)
             cached_count += 1
 
     if cached_count:
@@ -196,14 +208,16 @@ def cache_reasoning_from_responses_output(
         )
 
 
-def cache_reasoning_from_chat_completion_body(body: dict[str, Any]) -> None:
+def cache_reasoning_from_chat_completion_body(
+    body: dict[str, Any], *, tenant: str | None = None
+) -> None:
     """Cache reasoning from a raw Chat Completions response body.
 
     Wire-reuse bodies never become parsed blocks: the message's
     ``reasoning_content`` is built into blocks so the pairing rules stay in
     :func:`cache_reasoning_from_blocks`.
     """
-    if not isinstance(body, dict):
+    if not isinstance(body, dict) or not tenant:
         return
     response_id = body.get("id", "") or ""
     choices = body.get("choices")
@@ -232,33 +246,41 @@ def cache_reasoning_from_chat_completion_body(body: dict[str, Any]) -> None:
                 if call_id:
                     blocks.append(ToolUseBlock(id=call_id, name=function.get("name", ""), input={}))
 
-    cache_reasoning_from_blocks(blocks, response_id)
+    cache_reasoning_from_blocks(blocks, response_id, tenant=tenant)
 
 
-def try_cache_reasoning_from_blocks(blocks: list[Any] | None, response_id: str) -> None:
+def try_cache_reasoning_from_blocks(
+    blocks: list[Any] | None, response_id: str, *, tenant: str | None = None
+) -> None:
     """Best-effort variant of :func:`cache_reasoning_from_blocks`; never raises.
 
     The cache is an optimization, so a write failure must never fail a request;
     every raw/stream write site shares this contract (ADR-0012).
     """
     with suppress(Exception):
-        cache_reasoning_from_blocks(blocks, response_id)
+        cache_reasoning_from_blocks(blocks, response_id, tenant=tenant)
 
 
 def try_cache_reasoning_from_responses_output(
     output: list[dict[str, Any]] | None,
     response_id: str,
     logger_prefix: str = "ReasoningCache",
+    *,
+    tenant: str | None = None,
 ) -> None:
     """Best-effort variant of :func:`cache_reasoning_from_responses_output`; never raises."""
     with suppress(Exception):
-        cache_reasoning_from_responses_output(output, response_id, logger_prefix=logger_prefix)
+        cache_reasoning_from_responses_output(
+            output, response_id, logger_prefix=logger_prefix, tenant=tenant
+        )
 
 
-def try_cache_reasoning_from_chat_completion_body(body: dict[str, Any]) -> None:
+def try_cache_reasoning_from_chat_completion_body(
+    body: dict[str, Any], *, tenant: str | None = None
+) -> None:
     """Best-effort variant of :func:`cache_reasoning_from_chat_completion_body`; never raises."""
     with suppress(Exception):
-        cache_reasoning_from_chat_completion_body(body)
+        cache_reasoning_from_chat_completion_body(body, tenant=tenant)
 
 
 def clear() -> None:

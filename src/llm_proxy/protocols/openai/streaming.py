@@ -12,10 +12,16 @@ from typing import Any
 import orjson
 from orjson import JSONDecodeError
 
+from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.models.content_blocks import ContentBlock
 from llm_proxy.models.finish_reasons import to_openai_finish_reason
+from llm_proxy.models.internal import ChoiceData
 from llm_proxy.models.types import Usage
 from llm_proxy.serialization._shared_degradation import image_url_from_part
+from llm_proxy.serialization.openai.annotations import (
+    annotation_visible_link,
+    normalize_chat_annotation,
+)
 from llm_proxy.serialization.usage import UsageAccumulator
 from llm_proxy.streaming.accumulation import SegmentAccumulator
 from llm_proxy.streaming.sse_parse import iter_sse_data_events
@@ -42,6 +48,11 @@ def _strip_internal_keys(mapping: dict[str, Any]) -> dict[str, Any]:
 _CHUNK_ENVELOPE_FIELDS = frozenset(
     {"id", "object", "created", "model", "system_fingerprint", "service_tier"}
 )
+_REASONING_CARRIER_FIELDS = frozenset({"encrypted_content", "signature_origin", "_reasoning_close"})
+
+
+def _random_obfuscation() -> str:
+    return "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(32))
 
 
 class OpenAIStreamingTransformer(StreamingTransformer):
@@ -61,6 +72,8 @@ class OpenAIStreamingTransformer(StreamingTransformer):
         model: str = "",
         request_id: str | None = None,
         include_obfuscation: bool | None = None,
+        intercept_web_search: bool = False,
+        include_usage: bool = False,
     ):
         super().__init__(
             model=model,
@@ -71,18 +84,33 @@ class OpenAIStreamingTransformer(StreamingTransformer):
         # copy above is served to the client; this one is what billing reads.
         self._usage = UsageAccumulator("chat")
         self._emitted_usage_chunk: bool = False
-        # Segment engine for the canonical blocks (ADR-0031), on the default Chat
-        # policy (parallel tool lanes, no cursor, structural classification). Its
-        # events are ignored: this wire derives nothing from the decisions.
+        self._include_usage: bool = include_usage
+        self._defer_usage_chunk: bool = intercept_web_search
+        # Segment engine for the canonical blocks (ADR-0031); multi-choice
+        # streams keep one accumulator per real choice index.
         self._segments = SegmentAccumulator()
+        self._choice_segments: dict[int, SegmentAccumulator] = {0: self._segments}
+        self._seen_choice_indices: set[int] = set()
+        self._choice_finish_reasons: dict[int, str] = {}
         self._include_obfuscation: bool | None = include_obfuscation
         self._finish_reason: str | None = None
         self._system_fingerprint: str | None = None
         self._service_tier: str | None = None
+        self._stream_id: str | None = None
+        self._stream_created: int | None = None
 
     def get_finish_reason(self) -> str | None:
-        """Return the finish_reason seen on the terminal chunk, if any."""
+        """Return the primary choice's terminal finish_reason, if any."""
+        if self._seen_choice_indices:
+            return self._choice_finish_reasons.get(min(self._seen_choice_indices))
         return self._finish_reason
+
+    def _segments_for_index(self, index: int) -> SegmentAccumulator:
+        segments = self._choice_segments.get(index)
+        if segments is None:
+            segments = SegmentAccumulator()
+            self._choice_segments[index] = segments
+        return segments
 
     def get_terminal_provider_info(self) -> dict[str, Any] | None:
         """Envelope fields for the reassembled log body.
@@ -115,13 +143,20 @@ class OpenAIStreamingTransformer(StreamingTransformer):
                 self._accumulate_from_chunk(payload)
 
     def flush_pending_accumulation(self) -> None:
-        """Finalize buffered content when a native stream ends early.
+        """Finalize buffered content when a native stream ends early."""
+        for segments in self._choice_segments.values():
+            segments.finish()
 
-        A native stream with no terminal ``finish_reason`` (client abort,
-        upstream cut) would otherwise log nothing; ``finalize`` does this on
-        the converted path, which native streams skip.
-        """
-        self._segments.finish()
+    def adopt_continuation_state(self, previous: Any) -> None:
+        """Carry client stream options and stream identity across hops."""
+        for attr in (
+            "_include_usage",
+            "_include_obfuscation",
+            "_stream_id",
+            "_stream_created",
+        ):
+            if hasattr(previous, attr):
+                setattr(self, attr, getattr(previous, attr))
 
     @classmethod
     def continuation(
@@ -131,14 +166,17 @@ class OpenAIStreamingTransformer(StreamingTransformer):
         start_index: int,
         *,
         intercept_web_search: bool = True,
+        include_usage: bool = False,
+        include_obfuscation: bool | None = None,
     ) -> OpenAIStreamingTransformer:
-        """Create a transformer that continues an existing stream.
-
-        Chat chunks are self-contained (each carries id/object/created/model), so
-        a fresh instance suffices. ``start_index`` and ``intercept_web_search``
-        are accepted for interface compatibility with the continuation seam.
-        """
-        return cls(model=model, request_id=request_id)
+        """Create a transformer that continues an existing stream."""
+        return cls(
+            model=model,
+            request_id=request_id,
+            intercept_web_search=intercept_web_search,
+            include_usage=include_usage,
+            include_obfuscation=include_obfuscation,
+        )
 
     def transform(self, chunk: str | dict) -> str | None:
         """Transform a chunk to an SSE frame, or None when it should be filtered.
@@ -170,17 +208,44 @@ class OpenAIStreamingTransformer(StreamingTransformer):
 
         return None
 
+    @staticmethod
+    def _raise_stream_error(chunk: dict[str, Any]) -> None:
+        error = chunk.get("error")
+        error = error if isinstance(error, dict) else {}
+        message = error.get("message")
+        if not isinstance(message, str) or not message:
+            message = "Upstream stream failed."
+        error_type = error.get("type")
+        if not isinstance(error_type, str) or not error_type:
+            error_type = "api_error"
+        param = error.get("param") if isinstance(error.get("param"), str) else None
+        raw_code = error.get("code")
+        code = raw_code if isinstance(raw_code, str) else None
+        raise ProviderError(
+            message=message,
+            error_type=error_type,
+            param=param,
+            code=code,
+            status_code=502,
+            provider_name="openai",
+            original_error=dict(error) if error else None,
+        )
+
     def _normalize_chunk(self, chunk: dict | None) -> dict | None:
         """Normalize a parsed chunk for the wire, passing unknown fields through."""
         if chunk is None or not isinstance(chunk, dict):
             return None
+        if isinstance(chunk.get("error"), dict) or chunk.get("error"):
+            self._raise_stream_error(chunk)
+        for raw_choice in chunk.get("choices") or []:
+            if isinstance(raw_choice, dict) and raw_choice.get("finish_reason") == "error":
+                self._raise_stream_error(chunk)
 
         result = _strip_internal_keys(chunk)
-        # choices/usage need per-level normalization; re-added below.
         result.pop("choices", None)
         result.pop("usage", None)
+        result.pop("error", None)
 
-        # Alias the provider-specific model to the user-facing name.
         if self.model:
             result["model"] = self.model
 
@@ -192,51 +257,50 @@ class OpenAIStreamingTransformer(StreamingTransformer):
                     normalized_choices.append(normalized_choice)
             if normalized_choices:
                 result["choices"] = normalized_choices
-            elif "usage" in chunk:
-                # Usage-only chunk: keep the empty choices array, as canonical.
-                result["choices"] = []
 
         has_choices = bool(result.get("choices"))
-        if "usage" in chunk and chunk["usage"] is not None:
+        if chunk.get("usage") is not None:
             normalized_usage = self._normalize_usage(chunk["usage"])
             if normalized_usage:
                 self._pending_usage = normalized_usage
-                # Billing reads the original chunk, not the client-normalized copy.
                 self._usage.observe(chunk)
-                if not has_choices:
-                    result["usage"] = normalized_usage
-                    self._emitted_usage_chunk = True
+        if has_choices and self._include_usage:
+            result["usage"] = None
 
-        # Accumulation for tracing reads the original chunk, never the wire copy.
         self._accumulate_from_chunk(chunk)
 
-        # Any field beyond the standard envelope (provider extensions,
-        # encrypted_content) is deliverable content; envelope-only chunks are
-        # skipped.
-        has_content = (
-            result.get("choices")
-            or "usage" in result
-            or any(key not in _CHUNK_ENVELOPE_FIELDS for key in result)
+        deliverable_extra = any(
+            key not in _CHUNK_ENVELOPE_FIELDS
+            and key not in _REASONING_CARRIER_FIELDS
+            and key not in ("choices", "usage", "obfuscation")
+            for key in result
         )
-        if not has_content:
+        if not has_choices and not deliverable_extra:
+            # Pure usage / encrypted-only / envelope-only frames are internal.
             return None
 
+        self._apply_obfuscation(result)
+        if self._stream_id is None and isinstance(result.get("id"), str) and result["id"]:
+            self._stream_id = result["id"]
+        if (
+            self._stream_created is None
+            and isinstance(result.get("created"), int)
+            and not isinstance(result.get("created"), bool)
+        ):
+            self._stream_created = result["created"]
         return result if result else None
 
-    def _accumulate_from_chunk(self, original_chunk: dict | None) -> None:
-        """Feed one canonical chunk's segments to the accumulator.
+    def _apply_obfuscation(self, result: dict[str, Any]) -> None:
+        if self._include_obfuscation is False:
+            result.pop("obfuscation", None)
+        elif "obfuscation" not in result:
+            result["obfuscation"] = _random_obfuscation()
 
-        Envelope facts and the terminal ``finish_reason`` stay here; they are
-        chunk knowledge, not assembly. The Responses bridge's top-level
-        ``encrypted_content`` feeds as a synthetic delta, held for the next
-        reasoning segment instead of opening an empty one (ADR-0031).
-        """
+    def _accumulate_from_chunk(self, original_chunk: dict | None) -> None:
+        """Feed one canonical chunk's segments to the accumulators."""
         if not original_chunk:
             return
 
-        # For the reassembled log body: the formatter reads these from
-        # provider_info, which reassembly has no response to fill, so the values
-        # seen on the chunk envelope supply them. First non-empty wins.
         fingerprint = original_chunk.get("system_fingerprint")
         if fingerprint and self._system_fingerprint is None:
             self._system_fingerprint = fingerprint
@@ -244,9 +308,6 @@ class OpenAIStreamingTransformer(StreamingTransformer):
         if service_tier and self._service_tier is None:
             self._service_tier = service_tier
 
-        # The Responses provider sends encrypted reasoning state either as a
-        # top-level field (response.completed fallback) or inside a delta; either
-        # way it must survive to the reasoning segment it belongs to.
         encrypted = original_chunk.get("encrypted_content")
         if isinstance(encrypted, str) and encrypted:
             self._segments.feed(
@@ -267,28 +328,42 @@ class OpenAIStreamingTransformer(StreamingTransformer):
 
             delta = choice.get("delta", {})
             finish_reason = choice.get("finish_reason")
-
             if not isinstance(delta, dict):
                 continue
-
-            self._segments.feed(delta)
+            raw_index = choice.get("index", 0)
+            choice_index = (
+                raw_index if isinstance(raw_index, int) and not isinstance(raw_index, bool) else 0
+            )
+            self._seen_choice_indices.add(choice_index)
+            segments = self._segments_for_index(choice_index)
+            segments.feed(delta)
 
             if finish_reason:
-                # Kept for the log body: the formatter would otherwise default to
-                # "stop" even for a truncated (``length``) stream.
+                self._choice_finish_reasons[choice_index] = finish_reason
                 self._finish_reason = finish_reason
-                self._segments.finish()
+                segments.finish()
 
     def get_accumulated_output(self) -> list[ContentBlock]:
-        """The assembled canonical blocks, from the segment engine (ADR-0031)."""
+        """The primary choice's assembled canonical blocks (ADR-0031)."""
+        if self._seen_choice_indices:
+            primary = min(self._seen_choice_indices)
+            return self._choice_segments[primary].blocks()
         return self._segments.blocks()
 
-    def supersede(self, index: int, block: ContentBlock) -> None:
-        """Replace a closed block in the engine's list (ADR-0031).
+    def get_accumulated_choices(self) -> list[ChoiceData]:
+        """Every choice's assembled blocks and terminal finish reason."""
+        indices = sorted(self._seen_choice_indices or {0})
+        return [
+            ChoiceData(
+                index=index,
+                output=self._segments_for_index(index).blocks(),
+                finish_reason=self._choice_finish_reasons.get(index),
+            )
+            for index in indices
+        ]
 
-        Used for web-search interception's ``ToolUseBlock → ServerToolUseBlock``
-        substitution.
-        """
+    def supersede(self, index: int, block: ContentBlock) -> None:
+        """Replace a closed block in the primary choice's engine list."""
         self._segments.supersede(index, block)
 
     def _normalize_choice(self, choice: dict) -> dict | None:
@@ -330,13 +405,36 @@ class OpenAIStreamingTransformer(StreamingTransformer):
                 result["tool_calls"] = normalized_tool_calls
             else:
                 del result["tool_calls"]
-        # Obfuscation mitigates timing-based inference, which only applies to
-        # content/reasoning deltas; structured fields have little variance.
-        if self._include_obfuscation and (result.get("content") or result.get("reasoning_content")):
-            length = secrets.randbelow(5) + 2  # 2..6 inclusive
-            result["obfuscation"] = "".join(
-                secrets.choice(string.ascii_letters + string.digits) for _ in range(length)
-            )
+        raw_annotations = result.get("annotations")
+        citations = result.pop("citations", None)
+        annotation_items: list[Any] = []
+        if isinstance(raw_annotations, list):
+            annotation_items.extend(raw_annotations)
+        if isinstance(citations, dict):
+            annotation_items.append(citations)
+        elif isinstance(citations, list):
+            annotation_items.extend(citations)
+        elif citations is not None:
+            annotation_items.append(citations)
+        if annotation_items:
+            normalized_annotations: list[dict[str, Any]] = []
+            links: list[str] = []
+            for annotation in annotation_items:
+                normalized = normalize_chat_annotation(annotation)
+                if normalized is not None:
+                    normalized_annotations.append(normalized)
+                else:
+                    link = annotation_visible_link(annotation)
+                    if link is not None:
+                        links.append(link)
+            if normalized_annotations:
+                result["annotations"] = normalized_annotations
+            else:
+                result.pop("annotations", None)
+            if links:
+                link_text = " ".join(links)
+                existing = result.get("content")
+                result["content"] = f"{existing} {link_text}" if existing else link_text
         return result
 
     def _normalize_media(self, result: dict) -> None:
@@ -393,7 +491,6 @@ class OpenAIStreamingTransformer(StreamingTransformer):
             tool_call["type"] = "function"
             tool_call["function"] = function
 
-        tool_type = tool_call.get("type", "function")
         result = _strip_internal_keys(tool_call)
         if isinstance(result.get("function"), dict):
             function = _strip_internal_keys(result["function"])
@@ -401,47 +498,86 @@ class OpenAIStreamingTransformer(StreamingTransformer):
                 result["function"] = function
             else:
                 del result["function"]
-
-        if tool_type == "function" and "function" not in result:
-            return None
-
         return result if result else None
 
     def _normalize_usage(self, usage: dict) -> dict:
-        """Normalize a usage object, passing unknown fields through.
+        """Normalize a usage object to the OpenAI dialect, passing unknown fields through.
 
-        Provider cost fields (OpenRouter ``cost``, NanoGPT ``nanogpt_cost``) and
-        ``server_tool_use`` flow through untouched; billing reads known keys.
+        Flat canonical cache/reasoning aliases (Anthropic/Gemini/SGLang) fold into
+        ``prompt_tokens_details``/``completion_tokens_details`` just like the
+        non-streaming formatter, so clients read the official Chat shape. Provider
+        cost fields and ``server_tool_use`` flow through untouched; billing reads
+        known keys.
         """
         result = _strip_internal_keys(usage)
-        for details_key in ("prompt_tokens_details", "completion_tokens_details"):
-            details = result.get(details_key)
-            if isinstance(details, dict):
-                normalized_details = _strip_internal_keys(details)
-                if normalized_details:
-                    result[details_key] = normalized_details
-                else:
-                    del result[details_key]
+        # Anthropic-native usage extensions consumed by the Anthropic wire do
+        # not belong on a Chat Completions client's usage object.
+        result.pop("cache_creation", None)
+        result.pop("inference_geo", None)
+        prompt_details = result.get("prompt_tokens_details")
+        prompt_details = (
+            _strip_internal_keys(prompt_details) if isinstance(prompt_details, dict) else {}
+        )
+        if prompt_details.get("cached_tokens") is None:
+            cached = result.pop("cache_read_input_tokens", None)
+            if cached is None:
+                cached = result.pop("prompt_cache_hit_tokens", None)
+            elif "prompt_cache_hit_tokens" in result:
+                result.pop("prompt_cache_hit_tokens", None)
+            if cached:
+                prompt_details["cached_tokens"] = cached
+        else:
+            result.pop("cache_read_input_tokens", None)
+            result.pop("prompt_cache_hit_tokens", None)
+        if prompt_details.get("cache_write_tokens") is None:
+            cache_write = result.pop("cache_creation_input_tokens", None)
+            if cache_write:
+                prompt_details["cache_write_tokens"] = cache_write
+        else:
+            result.pop("cache_creation_input_tokens", None)
+        if prompt_details:
+            result["prompt_tokens_details"] = prompt_details
+        else:
+            result.pop("prompt_tokens_details", None)
+
+        completion_details = result.get("completion_tokens_details")
+        completion_details = (
+            _strip_internal_keys(completion_details) if isinstance(completion_details, dict) else {}
+        )
+        if completion_details.get("reasoning_tokens") is None:
+            reasoning = result.pop("reasoning_tokens", None)
+            if reasoning:
+                completion_details["reasoning_tokens"] = reasoning
+        else:
+            result.pop("reasoning_tokens", None)
+        if completion_details:
+            result["completion_tokens_details"] = completion_details
+        else:
+            result.pop("completion_tokens_details", None)
         return result
 
     def _make_chunk(self, data: dict[str, Any]) -> str:
-        chunk = {
-            "id": self.response_id,
+        chunk: dict[str, Any] = {
+            "id": self._stream_id or self.response_id,
             "object": "chat.completion.chunk",
-            "created": time.time_ns() // 1_000_000_000,
+            "created": self._stream_created or time.time_ns() // 1_000_000_000,
             "model": self.model,
             **data,
         }
+        self._apply_obfuscation(chunk)
         return f"data: {orjson.dumps(chunk).decode()}\n\n"
 
     def finalize(self) -> str:
-        # Flush every non-empty lane, media included: gating on the text,
-        # reasoning and tool buffers alone lost image-only or audio-only turns
-        # from the reassembled log (ADR-0031).
-        self._segments.finish()
+        for segments in self._choice_segments.values():
+            segments.finish()
         chunks: list[str] = []
-        if self._pending_usage is not None and not self._emitted_usage_chunk:
+        if (
+            self._include_usage
+            and self._pending_usage is not None
+            and not self._emitted_usage_chunk
+        ):
             chunks.append(self._make_chunk({"choices": [], "usage": self._pending_usage}))
+            self._emitted_usage_chunk = True
         chunks.append("data: [DONE]\n\n")
         return "".join(chunks)
 
