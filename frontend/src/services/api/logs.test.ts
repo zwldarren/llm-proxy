@@ -63,7 +63,7 @@ describe("logsApi", () => {
       status_code_to: 499,
     });
 
-    const url = getCallUrl(http.get as Mock, 1);
+    const url = getCallUrl(http.get as Mock, 0);
     const parsed = parseUrl(url);
     expect(parsed.searchParams.get("status_code_from")).toBe("400");
     expect(parsed.searchParams.get("status_code_to")).toBe("499");
@@ -72,25 +72,25 @@ describe("logsApi", () => {
 
   it("getLogs sends had_fallback only when the operator picked a side", async () => {
     await logsApi.getLogs({ had_fallback: true });
-    const filtered = parseUrl(getCallUrl(http.get as Mock, 2));
+    const filtered = parseUrl(getCallUrl(http.get as Mock, 0));
     expect(filtered.searchParams.get("had_fallback")).toBe("true");
 
     await logsApi.getLogs({ had_fallback: false });
-    const none = parseUrl(getCallUrl(http.get as Mock, 3));
+    const none = parseUrl(getCallUrl(http.get as Mock, 1));
     expect(none.searchParams.get("had_fallback")).toBe("false");
 
     await logsApi.getLogs({});
-    const unfiltered = parseUrl(getCallUrl(http.get as Mock, 4));
+    const unfiltered = parseUrl(getCallUrl(http.get as Mock, 2));
     expect(unfiltered.searchParams.has("had_fallback")).toBe(false);
   });
 
   it("getLogs sends the trace id, and omits it when unset", async () => {
     await logsApi.getLogs({ trace_id: "4bf92f3577b34da6a3ce929d0e0e4736" });
-    const filtered = parseUrl(getCallUrl(http.get as Mock, 5));
+    const filtered = parseUrl(getCallUrl(http.get as Mock, 0));
     expect(filtered.searchParams.get("trace_id")).toBe("4bf92f3577b34da6a3ce929d0e0e4736");
 
     await logsApi.getLogs({});
-    const unfiltered = parseUrl(getCallUrl(http.get as Mock, 6));
+    const unfiltered = parseUrl(getCallUrl(http.get as Mock, 1));
     expect(unfiltered.searchParams.has("trace_id")).toBe(false);
   });
 

@@ -12,10 +12,10 @@
   },
   "type": "module",
   "devDependencies": {
-    "markdown-it": "^14.1.0",
+    "markdown-it": "^15.2.1",
     "vitepress": "^1.6.4"
   },
   "dependencies": {
-    "vitepress-openapi": "^0.2.5"
+    "vitepress-openapi": "^0.2.24"
   }
 }

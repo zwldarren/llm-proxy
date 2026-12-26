@@ -6,8 +6,8 @@
 - **Dev server**: `bun dev` (Vite hot-reload)
 - **Build**: `bun run build` (type-check + minify)
 - **Type check only**: `bun run type-check`
-- **Lint**: `bun run lint` (ESLint + auto-fix)
-- **Lint check**: `bun run lint:check` (ESLint without auto-fix)
+- **Lint**: `bun run lint` (oxlint + auto-fix)
+- **Lint check**: `bun run lint:check` (oxlint without auto-fix)
 - **Format**: `bun run format` (Prettier formatting)
 - **Format check**: `bun run format:check` (Prettier check without writing)
 - **Install shadcn-vue component**: `bunx shadcn-vue@latest add ComponentName`
@@ -18,7 +18,7 @@
 - **UI**: shadcn-vue (Radix Vue + Reka UI) + tailwindcss v4
 - **Build tool**: Vite (with Rolldown)
 - **Package manager**: Bun
-- **Linter**: ESLint
+- **Linter**: oxlint (configured in .oxlintrc.json)
 - **Formatter**: Prettier
 - **State management**: Pinia
 - **Routing**: Vue Router
@@ -26,7 +26,8 @@
 ## Code Style Guidelines
 
 - **Formatting**: Prettier with tabs (configured in .prettierrc.json)
-- **Linting**: ESLint with Vue/TypeScript support (configured in eslint.config.js)
+- **Linting**: oxlint with TypeScript and Vue script support (configured in .oxlintrc.json)
+  - Template-only rules from `eslint-plugin-vue` are not covered; oxlint lints `<script>` blocks of `.vue` files
 - **Imports**: Use `@/` alias for src/\* imports
 - **TypeScript**: Enable strict mode, use Vue 3 composition API
 - **Vue components**: Use `<script setup lang="ts">` syntax

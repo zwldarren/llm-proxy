@@ -83,7 +83,7 @@ describe("PricingTimeWindowEditor", () => {
     await wrapper.find('input[aria-label="Timezone (IANA)"]').setValue("Asia/Shanghai");
 
     const emitted = wrapper.emitted("update:modelValue")!;
-    expect((emitted.at(-1)?.[0] as PricingTimeWindow[]).map((window) => window.timezone)).toEqual([
+    expect((emitted.at(-1)![0] as PricingTimeWindow[]).map((window) => window.timezone)).toEqual([
       "Asia/Shanghai",
       "Asia/Shanghai",
     ]);
@@ -127,7 +127,7 @@ describe("PricingTimeWindowEditor", () => {
     await start.trigger("blur");
 
     const emitted = wrapper.emitted("update:modelValue")!;
-    expect((emitted.at(-1)?.[0] as PricingTimeWindow[])[0]?.start).toBe("09:30");
+    expect((emitted.at(-1)![0] as PricingTimeWindow[])[0]?.start).toBe("09:30");
   });
 
   it("reverts an unreadable clock rather than storing it", async () => {
