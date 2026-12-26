@@ -429,7 +429,9 @@ class StreamingTransformer(ABC):
 
     def _own_usage(self) -> Usage | None:
         """The record this transformer's own upstream call accumulated (ADR-0025)."""
-        return None
+        accumulator = getattr(self, "_usage", None)
+        result = getattr(accumulator, "result", None)
+        return result() if callable(result) else None
 
     def absorb_usage_record(self, other: Any) -> None:
         """Fold another transformer's usage record into this one (ADR-0007).

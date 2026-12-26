@@ -12,8 +12,7 @@ from llm_proxy.providers.nanogpt.pricing import extract_nanogpt_pricing
 from llm_proxy.serialization.openai.components.response_parser import (
     OpenAIResponseParser,
 )
-from llm_proxy.serialization.providers.base import IdentityChunkConverter, ProviderSerializer
-from llm_proxy.serialization.providers.chat_completions import OPENAI_CHAT_SUPPORTED_BLOCKS
+from llm_proxy.serialization.providers.chat_completions import ChatCompletionsProviderSerializer
 from llm_proxy.serialization.providers.field_utils import (
     extract_unknown_response_fields,
 )
@@ -21,25 +20,13 @@ from llm_proxy.serialization.providers.registry import register_provider_seriali
 
 
 @register_provider_serializer("nanogpt")
-class NanoGPTProviderSerializer(ProviderSerializer):
+class NanoGPTProviderSerializer(ChatCompletionsProviderSerializer):
     _DEFAULT_PROVIDER_NAME = "nanogpt"
-    supported_content_blocks = OPENAI_CHAT_SUPPORTED_BLOCKS
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._response_parser = OpenAIResponseParser(self.request_builder)
-
-    @property
-    def compatible_protocols(self) -> frozenset[str]:
-        return frozenset({"openai"})
-
-    def _build_provider_request(self, request: Any, context: Any) -> dict[str, Any]:
-        return self.request_builder.build(request, context)
 
     def parse_provider_response(
         self, response: dict[str, Any], model: str | None = None, **kwargs: Any
     ) -> InternalResponse:
-        result = self._response_parser.parse(response, model=model, **kwargs)
+        result = super().parse_provider_response(response, model=model, **kwargs)
 
         pricing = extract_nanogpt_pricing(response)
         if pricing:
@@ -50,7 +37,6 @@ class NanoGPTProviderSerializer(ProviderSerializer):
             if "output_tokens" in pricing:
                 result.usage.output_tokens = pricing["output_tokens"]
             result.usage.total_tokens = result.usage.input_tokens + result.usage.output_tokens
-            # Merge non-usage pricing fields into provider_info.
             for key, value in pricing.items():
                 if key in ("input_tokens", "output_tokens"):
                     continue
@@ -60,12 +46,6 @@ class NanoGPTProviderSerializer(ProviderSerializer):
         result.provider_info.update(unknown_fields)
 
         return result
-
-    def get_chunk_converter(
-        self, model: str = "", request_id: str = "", issuer: str = ""
-    ) -> IdentityChunkConverter:
-        """NanoGPT chunks are already canonical."""
-        return IdentityChunkConverter()
 
     @staticmethod
     def _known_response_fields() -> set[str]:

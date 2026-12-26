@@ -1,9 +1,10 @@
 """Provider selector for priority-based provider selection and fallback."""
 
 import hashlib
-import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+
+import orjson
 
 from llm_proxy.config.types.model import (
     DEFAULT_PROVIDER_SELECTION_STRATEGY,
@@ -79,7 +80,7 @@ def _overrides_fingerprint(overrides: dict[str, Any] | None) -> str:
     """
     if not overrides:
         return ""
-    payload = json.dumps(overrides, sort_keys=True, separators=(",", ":"), default=str)
+    payload = orjson.dumps(overrides, option=orjson.OPT_SORT_KEYS, default=str).decode()
     return hashlib.sha256(payload.encode()).hexdigest()[:8]
 
 

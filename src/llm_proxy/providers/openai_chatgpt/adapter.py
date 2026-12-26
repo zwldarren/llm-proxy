@@ -126,9 +126,6 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
                 body["prompt_cache_key"] = cache_key
         return self.native_body_hook(body)
 
-    def _build_chat_raw(self, request, context):
-        return _serializer.build_provider_request(request, context)
-
     def _responses_url(self, model: str | None = None) -> str:
         return self._resolve_endpoint_url("chat_completion", self.RESPONSES_ENDPOINT, model=model)
 

@@ -8,7 +8,6 @@ httpx2 (default) or aiohttp, selected by ``HTTP_CLIENT_BACKEND``. See
 import asyncio
 import base64
 import ipaddress
-import json as _json
 import time
 from importlib.metadata import version as _distribution_version
 from types import MappingProxyType
@@ -16,6 +15,7 @@ from typing import Any, Final
 from urllib.parse import urljoin, urlparse
 
 import httpx2
+import orjson
 
 from llm_proxy.config.settings import get_settings
 from llm_proxy.core.exceptions import ValidationError
@@ -298,9 +298,11 @@ class Response:
             return self._content.decode("utf-8", errors="replace")
 
     def json(self):
-        if not self._content_read:
-            return self._resp.json()
-        return _json.loads(self._content)
+        if self._content_read:
+            return orjson.loads(self._content)
+        if isinstance(self._resp, httpx2.Response):
+            return orjson.loads(self._resp.content)
+        return self._resp.json()
 
     def raise_for_status(self):
         self._resp.raise_for_status()

@@ -5,17 +5,12 @@ import struct
 from typing import Any
 
 from llm_proxy.core.exceptions import ProviderError
-from llm_proxy.models import InternalResponse
 from llm_proxy.models.embedding import (
     EmbeddingData,
     InternalEmbeddingResponse,
 )
 from llm_proxy.models.types import Usage
-from llm_proxy.serialization.openai.components.response_parser import (
-    OpenAIResponseParser,
-)
-from llm_proxy.serialization.providers.base import IdentityChunkConverter, ProviderSerializer
-from llm_proxy.serialization.providers.chat_completions import OPENAI_CHAT_SUPPORTED_BLOCKS
+from llm_proxy.serialization.providers.chat_completions import ChatCompletionsProviderSerializer
 from llm_proxy.serialization.providers.registry import register_provider_serializer
 
 
@@ -53,35 +48,12 @@ def _parse_embedding_item(item: dict[str, Any]) -> tuple[list[float], int]:
 
 
 @register_provider_serializer("chutes")
-class ChutesProviderSerializer(ProviderSerializer):
+class ChutesProviderSerializer(ChatCompletionsProviderSerializer):
     """Chat shares the OpenAI Chat serializer; embeddings decode Chutes'
     base64/binary payloads.
     """
 
     _DEFAULT_PROVIDER_NAME = "chutes"
-    supported_content_blocks = OPENAI_CHAT_SUPPORTED_BLOCKS
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._response_parser = OpenAIResponseParser(self.request_builder)
-
-    @property
-    def compatible_protocols(self) -> frozenset[str]:
-        return frozenset({"openai"})
-
-    def _build_provider_request(self, request: Any, context: Any) -> dict[str, Any]:
-        return self.request_builder.build(request, context)
-
-    def parse_provider_response(
-        self, response: dict[str, Any], model: str | None = None, **kwargs: Any
-    ) -> InternalResponse:
-        return self._response_parser.parse(response, model=model, **kwargs)
-
-    def get_chunk_converter(
-        self, model: str = "", request_id: str = "", issuer: str = ""
-    ) -> IdentityChunkConverter:
-        """Chutes chunks are already canonical."""
-        return IdentityChunkConverter()
 
     def parse_provider_embedding_response(
         self, response: dict[str, Any], model: str = ""

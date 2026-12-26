@@ -166,10 +166,6 @@ class CohereChunkConverter(StreamingTransformer):
             return []
         return [self._terminal_chunk({})]
 
-    def _own_usage(self):
-        """The turn's canonical usage record, as reported by ``message-end``."""
-        return self._usage.result()
-
     def _delta_chunk(self, delta: dict[str, Any]) -> dict[str, Any]:
         self._role_sent = True
         return {

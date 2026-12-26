@@ -19,6 +19,7 @@ from typing import Any
 #: The version segment of a Gemini model id: ``gemini-3.8-flash`` → 3.8,
 #: ``gemini-4-argon`` → 4.0, ``gemini-2.5-flash`` → 2.5.
 _FAMILY_RE = re.compile(r"gemini-(\d+)(?:\.(\d+))?")
+_VERSION_RE = re.compile(r"(\d+)(?:\.(\d+))?")
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,7 @@ def parse_family_version(value: str | None) -> GeminiFamilyVersion | None:
     """Parse an override value like ``"4.0"`` / ``"3"`` into a family version."""
     if not value:
         return None
-    match = re.fullmatch(r"(\d+)(?:\.(\d+))?", str(value).strip())
+    match = _VERSION_RE.fullmatch(str(value).strip())
     if match is None:
         return None
     return GeminiFamilyVersion(int(match.group(1)), int(match.group(2) or 0))

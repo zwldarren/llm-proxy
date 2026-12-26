@@ -19,6 +19,17 @@ class ContentBlock:
     """Base class for all content blocks."""
 
 
+class ThoughtSignatureMixin:
+    """Gemini ``thoughtSignature`` accessor shared by tool-call block types."""
+
+    extra: dict[str, Any]
+
+    @property
+    def thought_signature(self) -> str | None:
+        value = self.extra.get("thought_signature")
+        return value if isinstance(value, str) and value else None
+
+
 @dataclass
 class TextBlock(ContentBlock):
     """Text content block with optional raw citation dicts.
@@ -87,7 +98,7 @@ class DocumentBlock(ContentBlock):
 
 
 @dataclass
-class ToolUseBlock(ContentBlock):
+class ToolUseBlock(ContentBlock, ThoughtSignatureMixin):
     id: str
     name: str
     input: dict[str, Any]
@@ -99,12 +110,6 @@ class ToolUseBlock(ContentBlock):
     thought_signature_origin: SignatureOrigin | None = None
     #: Responses namespace grouping this call belongs to (short ``name`` + namespace).
     namespace: str | None = None
-
-    @property
-    def thought_signature(self) -> str | None:
-        """The Gemini ``thoughtSignature`` riding this call, if any."""
-        value = self.extra.get("thought_signature")
-        return value if isinstance(value, str) and value else None
 
 
 @dataclass

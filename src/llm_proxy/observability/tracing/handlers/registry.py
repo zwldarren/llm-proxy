@@ -13,7 +13,6 @@ from llm_proxy.observability.tracing.handlers.base import TracingHandler
 
 logger = get_logger(__name__)
 
-# Handler type registry for provider discovery and handler creation
 _HANDLER_TYPES: dict[str, type[TracingHandler]] = {}
 _HANDLER_TYPES_LOCK = RLock()
 

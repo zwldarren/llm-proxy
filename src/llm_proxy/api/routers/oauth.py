@@ -59,6 +59,7 @@ from llm_proxy.security.passwords import has_password_hash, hash_password
 from llm_proxy.security.tokens import hash_token
 
 public_router = APIRouter(prefix="/api/auth/oauth", tags=["authentication"])
+_USERNAME_INVALID_RE = re.compile(r"[^a-z0-9_-]")
 router = APIRouter(prefix="/api/me/oauth", tags=["Profile"])
 limiter = get_rate_limiter()
 
@@ -178,7 +179,7 @@ class _Authorization:
 
 def _username_base(email: str) -> str:
     local = email.split("@", 1)[0].lower()
-    base = re.sub(r"[^a-z0-9_-]", "-", local).strip("-")
+    base = _USERNAME_INVALID_RE.sub("-", local).strip("-")
     return (base or "user")[:48]
 
 

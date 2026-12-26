@@ -2,14 +2,15 @@
 
 The vendored temperature (``assets/calibration_params.json``) is applied to
 the ensemble's raw confidence so downstream thresholds operate on calibrated
-probabilities. ``fit_platt_from_evals`` has no production caller yet; it is
-kept for future online re-fitting and is covered by unit tests.
+probabilities. ``fit_platt_from_evals`` refits the temperature from recorded
+eval samples for the flywheel training report.
 """
 
-import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
+
+import orjson
 
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.routing.assets import asset_path
@@ -35,20 +36,20 @@ def load_calibration_temperature() -> float:
     calibration) on any failure, per the routing package's asset policy."""
     try:
         path = asset_path("calibration_params.json")
-        return float(json.loads(path.read_text())["temperature"])
+        return float(orjson.loads(path.read_text())["temperature"])
     except Exception:
         logger.warning("calibration_params.json unavailable; using temperature 1.0", exc_info=True)
         return 1.0
 
 
 def save_calibrator(calibrator: PlattCalibrator, path: Path) -> None:
-    """Persist the temperature as JSON (used by future online re-fitting)."""
-    path.write_text(json.dumps({"temperature": calibrator.temperature, "version": 1}))
+    """Persist the temperature as JSON."""
+    path.write_text(orjson.dumps({"temperature": calibrator.temperature, "version": 1}).decode())
 
 
 def load_calibrator(path: Path) -> PlattCalibrator:
-    """Load a calibrator saved by ``save_calibrator`` (tests / future tooling)."""
-    data = json.loads(path.read_text())
+    """Load a calibrator saved by ``save_calibrator``."""
+    data = orjson.loads(path.read_text())
     return PlattCalibrator(temperature=float(data["temperature"]))
 
 

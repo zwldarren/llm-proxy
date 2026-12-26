@@ -5,8 +5,10 @@ shape; signal helpers flatten content to text when they need it. Supports
 ``/v1/chat/completions`` (``messages``) and ``/v1/responses`` (``input``).
 """
 
-import json
 from typing import Any
+
+from llm_proxy.core.utils import compact_json_text
+from llm_proxy.serialization.content_parsers import agent_message_content_text
 
 
 def extract_messages_for_routing(request: Any) -> list[dict[str, Any]]:
@@ -62,7 +64,7 @@ def extract_messages_for_routing(request: Any) -> list[dict[str, Any]]:
                 content = _tool_output_like_summary(item_dict)
             elif item_type == "agent_message":
                 role = "user"
-                content = _agent_message_text(item_dict.get("content", []))
+                content = agent_message_content_text(item_dict.get("content", []))
             elif item_type in (
                 "item_reference",
                 "web_search_call",
@@ -145,21 +147,8 @@ def _tool_output_like_summary(item_dict: dict[str, Any]) -> str:
         return function_call_output_to_text(item_dict.get("output", ""))
     if item_type == "tool_search_output":
         tools = item_dict.get("tools")
-        return json.dumps(tools) if tools else ""
+        return compact_json_text(tools) if tools else ""
     return ""
-
-
-def _agent_message_text(content: Any) -> str:
-    """Extract readable text from an agent_message content array for routing."""
-    if not isinstance(content, list):
-        return ""
-    parts: list[str] = []
-    for part in content:
-        if isinstance(part, dict) and part.get("type") == "input_text":
-            text = part.get("text")
-            if isinstance(text, str):
-                parts.append(text)
-    return "\n".join(parts)
 
 
 def _get(obj: Any, key: str, default: Any) -> Any:

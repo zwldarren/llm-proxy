@@ -6,10 +6,11 @@ rehydrate its own blobs on a follow-up request; foreign (e.g. Codex) blobs keep
 passing through as opaque encrypted content.
 """
 
-import json
 import secrets
 import time
 from typing import Any
+
+import orjson
 
 from llm_proxy.core.reasoning_credentials import PROXY_ISSUER, split_credential, tag_credential
 from llm_proxy.protocols.openresponses.usage_payload import build_usage_payload
@@ -25,7 +26,7 @@ def encode_compaction_blob(items: list[dict[str, Any]]) -> str:
     (ADR-0072).
     """
     payload = {"items": items}
-    blob = _COMPACTION_MARKER + json.dumps(payload, separators=(",", ":"))
+    blob = _COMPACTION_MARKER + orjson.dumps(payload).decode()
     return tag_credential(PROXY_ISSUER, blob) or blob
 
 
@@ -35,7 +36,7 @@ def decode_compaction_blob(blob: str) -> list[dict[str, Any]] | None:
     if not isinstance(payload, str) or not payload.startswith(_COMPACTION_MARKER):
         return None
     try:
-        decoded = json.loads(payload[len(_COMPACTION_MARKER) :])
+        decoded = orjson.loads(payload[len(_COMPACTION_MARKER) :])
     except ValueError, TypeError:
         return None
     items = decoded.get("items")

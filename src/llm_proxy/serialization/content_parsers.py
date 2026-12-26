@@ -46,6 +46,19 @@ TOOL_MEDIA_IMAGE_LABEL = "Tool output image(s):"
 TOOL_MEDIA_CONTENT_LABEL = "Tool output content:"
 
 
+def agent_message_content_text(content: Any) -> str:
+    """Join an ``agent_message`` content array's text; encrypted parts are skipped."""
+    if not isinstance(content, list):
+        return ""
+    parts: list[str] = []
+    for part in content:
+        if isinstance(part, dict) and part.get("type") == "input_text":
+            text = part.get("text")
+            if isinstance(text, str):
+                parts.append(text)
+    return "\n".join(parts)
+
+
 def file_block_image_media_type(block: FileBlock) -> str | None:
     """The image media type a ``file`` block carries, or None when it is not an image.
 

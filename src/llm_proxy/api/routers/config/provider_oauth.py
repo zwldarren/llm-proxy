@@ -1,10 +1,10 @@
 import html
-import json
 import secrets
 import time
 from datetime import UTC, datetime
 from typing import Any
 
+import orjson
 from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -153,14 +153,18 @@ async def _finalize_oauth_transaction(
 def _render_callback_html(*, ok: bool, title: str, message: str, provider_name: str | None) -> str:
     safe_title = html.escape(title)
     safe_message = html.escape(message)
-    payload_json = json.dumps(
-        {
-            "type": "llm-proxy-provider-oauth",
-            "status": "success" if ok else "error",
-            "provider": provider_name,
-            "message": message,
-        }
-    ).replace("<", "\\u003c")
+    payload_json = (
+        orjson.dumps(
+            {
+                "type": "llm-proxy-provider-oauth",
+                "status": "success" if ok else "error",
+                "provider": provider_name,
+                "message": message,
+            }
+        )
+        .decode()
+        .replace("<", "\\u003c")
+    )
     status_badge = "Connected" if ok else "Authorization failed"
     return f"""<!doctype html>
 <html lang="en">

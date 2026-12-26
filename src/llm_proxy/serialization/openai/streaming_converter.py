@@ -10,7 +10,6 @@ from typing import Any
 
 import orjson
 
-from llm_proxy.models.types import Usage
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.serialization.responses_toolkit import (
     extract_summary_text,
@@ -141,15 +140,6 @@ class OpenAIResponsesChunkConverter(StreamingTransformer):
             if self._reasoning_tokens:
                 completion_details["reasoning_tokens"] = self._reasoning_tokens
         return prompt_details, completion_details
-
-    def _own_usage(self) -> Usage | None:
-        """Accumulated usage for the canonical chunks this converter emits.
-
-        The events' usage itself is extracted by the responses dialect adapter
-        (ADR-0025), which also counts ``web_search_call`` items the stream
-        announces: a native search is billable even on a no-token turn.
-        """
-        return self._usage.result()
 
     def transform(self, chunk: str | dict[str, Any]) -> str | None:  # noqa: ARG002
         """Not used on the provider side; exists to satisfy the ``StreamingTransformer`` ABC."""

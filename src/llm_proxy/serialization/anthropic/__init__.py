@@ -1,6 +1,6 @@
 """Anthropic provider-dialect knowledge: ``AnthropicContentMixin`` (shared with
 ``llm_proxy.protocols.anthropic``) and the serializer registered in ``.serializer``.
-``normalize_anthropic_messages``/``parse_usage_and_provider_extras`` are public
+``normalize_native_anthropic_body``/``parse_usage_and_provider_extras`` are public
 because native-passthrough adapters call them on raw upstream bodies.
 """
 
@@ -50,6 +50,7 @@ def normalize_service_tier_for_anthropic(value: Any) -> str | None:
 from llm_proxy.serialization.anthropic.mixin import AnthropicContentMixin  # noqa: E402
 from llm_proxy.serialization.anthropic.serializer import (  # noqa: E402
     normalize_anthropic_messages,
+    normalize_native_anthropic_body,
     parse_usage_and_provider_extras,
 )
 
@@ -57,6 +58,7 @@ __all__ = [
     "ANTHROPIC_USAGE_EXTENSION_KEYS",
     "AnthropicContentMixin",
     "normalize_anthropic_messages",
+    "normalize_native_anthropic_body",
     "normalize_service_tier_for_anthropic",
     "parse_usage_and_provider_extras",
 ]

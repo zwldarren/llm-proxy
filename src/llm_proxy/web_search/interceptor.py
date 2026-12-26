@@ -266,7 +266,6 @@ class WebSearchInterceptor:
             logger.info(f"Executing web search: query='{query}'")
             response = await self._provider.search(query, tool_config)
 
-            # Format results as Anthropic-compatible content
             content_blocks = []
             results_for_log = []
             for idx, result in enumerate(response.results):

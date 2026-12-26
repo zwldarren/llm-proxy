@@ -91,7 +91,6 @@ def do_run_migrations(connection: Connection) -> None:
 
 async def run_async_migrations() -> None:
     """Run migrations in 'online' mode with async engine."""
-    # Create async engine directly with our URL
     connectable = create_async_engine(
         get_db_url(),
         poolclass=pool.NullPool,

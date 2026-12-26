@@ -87,9 +87,7 @@ class SearXNGProvider(HttpWebSearchProvider):
                     location_parts.append(location["country"])
                 if location_parts:
                     params["location"] = ", ".join(location_parts)
-                # Set language based on timezone/locale
                 if location.get("timezone"):
-                    # Map common timezone patterns to language codes
                     tz = location["timezone"]
                     if tz.startswith("America/"):
                         params["language"] = "en"

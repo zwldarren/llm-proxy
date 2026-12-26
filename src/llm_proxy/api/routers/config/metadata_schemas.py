@@ -1,6 +1,6 @@
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
-from llm_proxy.api.schemas.models import ModelStatus, normalize_model_status
+from llm_proxy.api.schemas.models import ModelStatus, ModelStatusValidators
 
 
 class ModelMetadataOption(BaseModel):
@@ -56,7 +56,7 @@ class SyncMetadataResponse(BaseModel):
     error: str | None = Field(default=None, description="Error message if the preview failed")
 
 
-class MetadataUpdateItem(BaseModel):
+class MetadataUpdateItem(BaseModel, ModelStatusValidators):
     """Explicit metadata update for a single model.
 
     Only fields explicitly provided are written; a provided ``null`` clears the
@@ -81,12 +81,6 @@ class MetadataUpdateItem(BaseModel):
     max_output_tokens: int | None = Field(
         None, ge=0, description="Maximum output tokens in a single response"
     )
-
-    @field_validator("status", mode="before")
-    @classmethod
-    def normalize_status(cls, v: object) -> str | None:
-        """Reject a status outside the vocabulary rather than store it."""
-        return normalize_model_status(v)
 
 
 class ApplyMetadataRequest(BaseModel):

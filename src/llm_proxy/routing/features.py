@@ -234,8 +234,9 @@ def _tool_result_is_error(
         and not _NONZERO_FAILURE_SUMMARY_RE.search(text)
     ):
         summary_stripped = _SUCCESSFUL_FAILURE_SUMMARY_RE.sub(" ", text)
+        haystack = f"{command}\n{text}".lower()
         has_verification_context = any(
-            marker in f"{command}\n{text}".lower() for marker in _VERIFICATION_CONTEXT_MARKERS
+            marker in haystack for marker in _VERIFICATION_CONTEXT_MARKERS
         )
         if not (has_verification_context and _EXPLICIT_FAIL_STATUS_RE.search(summary_stripped)):
             return False

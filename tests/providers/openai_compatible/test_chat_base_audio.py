@@ -59,36 +59,36 @@ class MockStreamResponse:
 
     def aiter_bytes(self):
         class _Iter:
-            def __init__(inner_self, chunks):
-                inner_self._chunks = chunks
-                inner_self._idx = 0
+            def __init__(self, chunks):
+                self._chunks = chunks
+                self._idx = 0
 
-            def __aiter__(inner_self):
-                return inner_self
+            def __aiter__(self):
+                return self
 
-            async def __anext__(inner_self):
-                if inner_self._idx >= len(inner_self._chunks):
+            async def __anext__(self):
+                if self._idx >= len(self._chunks):
                     raise StopAsyncIteration
-                chunk = inner_self._chunks[inner_self._idx]
-                inner_self._idx += 1
+                chunk = self._chunks[self._idx]
+                self._idx += 1
                 return chunk
 
         return _Iter(self._raw_chunks)
 
     def iter_lines(self):
         class _Iter:
-            def __init__(inner_self, lines):
-                inner_self._lines = lines
-                inner_self._idx = 0
+            def __init__(self, lines):
+                self._lines = lines
+                self._idx = 0
 
-            def __aiter__(inner_self):
-                return inner_self
+            def __aiter__(self):
+                return self
 
-            async def __anext__(inner_self):
-                if inner_self._idx >= len(inner_self._lines):
+            async def __anext__(self):
+                if self._idx >= len(self._lines):
                     raise StopAsyncIteration
-                line = inner_self._lines[inner_self._idx]
-                inner_self._idx += 1
+                line = self._lines[self._idx]
+                self._idx += 1
                 return line
 
         return _Iter(self._lines)

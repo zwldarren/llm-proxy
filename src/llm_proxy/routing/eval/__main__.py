@@ -7,11 +7,12 @@ gating flags.
 
 import argparse
 import asyncio
-import json
 import random
 import sys
 from pathlib import Path
 from typing import Any
+
+import orjson
 
 from llm_proxy.routing.eval.harness import (
     BOOTSTRAP_REPEATS,
@@ -225,7 +226,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.out is not None:
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / "metrics.json").write_text(
-            json.dumps(metrics, indent=2, sort_keys=True), encoding="utf-8"
+            orjson.dumps(metrics, option=orjson.OPT_INDENT_2 | orjson.OPT_SORT_KEYS).decode(),
+            encoding="utf-8",
         )
         (args.out / "report.md").write_text(report + "\n", encoding="utf-8")
         print(f"[routing-eval] wrote {args.out / 'metrics.json'} and {args.out / 'report.md'}")

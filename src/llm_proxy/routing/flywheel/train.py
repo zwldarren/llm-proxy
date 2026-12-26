@@ -380,7 +380,11 @@ def train_and_gate(
 
     # Platt re-fit on the same holdout, for the new model and (diagnostically)
     # for the shipped one.
-    from llm_proxy.routing.decision.calibration import fit_platt_from_evals
+    from llm_proxy.routing.decision.calibration import (
+        PlattCalibrator,
+        fit_platt_from_evals,
+        save_calibrator,
+    )
 
     new_pairs = _platt_pairs(holdout, new_classifier)
     temperature_new = fit_platt_from_evals(new_pairs).temperature
@@ -396,10 +400,7 @@ def train_and_gate(
         report.model_written = str(out_model)
     if report.gate_passed and out_calibration is not None and temperature_new:
         out_calibration.parent.mkdir(parents=True, exist_ok=True)
-        out_calibration.write_text(
-            orjson.dumps({"temperature": temperature_new, "version": 1}).decode("utf-8"),
-            encoding="utf-8",
-        )
+        save_calibrator(PlattCalibrator(temperature=temperature_new), out_calibration)
         report.calibration_written = str(out_calibration)
     return report
 

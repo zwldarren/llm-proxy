@@ -4,7 +4,6 @@ Protocol-side transformer; the provider-side chunk converter lives in
 ``serialization/anthropic/streaming_converter.py``.
 """
 
-import json
 from typing import Any
 
 import orjson
@@ -16,7 +15,6 @@ from llm_proxy.models import RawBlock, RedactedThinkingBlock, ThinkingBlock
 from llm_proxy.models.content_blocks import ContentBlock
 from llm_proxy.models.finish_reasons import to_anthropic_stop_reason
 from llm_proxy.models.tools import is_web_search_tool_name
-from llm_proxy.models.types import Usage
 from llm_proxy.protocols.anthropic.usage_payload import build_usage_payload
 from llm_proxy.serialization._shared_degradation import (
     image_url_from_part,
@@ -91,7 +89,7 @@ def _validate_tool_arguments(raw: str, name: str) -> None:
     if not raw.strip():
         return
     try:
-        parsed = json.loads(raw)
+        parsed = orjson.loads(raw)
     except ValueError:
         # A partial JSON stream is allowed to be invalid until its final chunk.
         return
@@ -1525,12 +1523,3 @@ class AnthropicStreamingTransformer(PendingTerminalState, StreamingTransformer):
             message=str(exc), error_type=error_type or "api_error"
         )
         return [f"event: error\ndata: {orjson.dumps(error_data).decode()}\n\n"]
-
-    def _own_usage(self) -> Usage | None:
-        """The canonical usage record, or None when the stream reported none.
-
-        The chunks fed here carry usage in the chat dialect, which the intake
-        adapter parses (ADR-0025); ``_input_tokens``/``_output_tokens`` are
-        emission state for the client's blocks, not the billing record.
-        """
-        return self._usage.result()

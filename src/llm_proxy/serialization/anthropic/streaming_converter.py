@@ -12,7 +12,6 @@ import orjson
 
 from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.models.finish_reasons import ANTHROPIC_TO_OPENAI
-from llm_proxy.models.types import Usage
 from llm_proxy.serialization.anthropic import ANTHROPIC_USAGE_EXTENSION_KEYS
 from llm_proxy.serialization.content_parsers import REDACTED_THINKING_TEXT
 from llm_proxy.serialization.usage import UsageAccumulator
@@ -110,13 +109,6 @@ class AnthropicChunkConverter(PendingTerminalState, StreamingTransformer):
         if handler is not None:
             return handler(self, chunk)
         return None
-
-    def _own_usage(self) -> Usage | None:
-        """The turn's usage, from the anthropic dialect adapter (ADR-0025): the
-        input count includes the cache counters, and thinking tokens come through
-        ``output_tokens_details``.
-        """
-        return self._usage.result()
 
     def _handle_message_start(self, event: dict[str, Any]) -> dict[str, Any] | None:
         """message_start: extract model, usage; emit initial role chunk."""

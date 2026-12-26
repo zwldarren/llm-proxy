@@ -26,7 +26,6 @@ from llm_proxy.providers.capabilities import (
     EmbeddingCapabilityMixin,
     SystemOneCapabilityMixin,
 )
-from llm_proxy.serialization.context import BuildContext
 from llm_proxy.serialization.ollama.request_builder import (
     OLLAMA_NATIVE_OPTIONS,
     OLLAMA_NATIVE_TOP_LEVEL_KEYS,
@@ -196,9 +195,6 @@ class OllamaAdapter(
         | {OLLAMA_OPTIONS_EXTRA_KEY}
     )
 
-    def _build_chat_raw(self, request: InternalRequest, context: BuildContext) -> dict[str, Any]:
-        return _serializer.build_provider_request(request, context)
-
     def _build_request_body(self, request: InternalRequest) -> dict[str, Any]:
         outbound = self._build_outbound_body(
             request, request_type="chat", exempt_keys=self._OLLAMA_HANDLED_EXTRA_KEYS
@@ -245,13 +241,7 @@ class OllamaAdapter(
         request.stream = False
         body = self._build_request_body(request)
 
-        async def _make_request():
-            new_client = await self._get_client()
-            response = await new_client.post(url, headers=headers, json=body)
-            await self._check_response_status(response)
-            return response.json()
-
-        response_data = await self._with_retry(_make_request)
+        response_data = await self._post_json_with_retry(url, headers, body)
         result = self._parse_response(
             _serializer,
             response_data,

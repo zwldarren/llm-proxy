@@ -1,8 +1,8 @@
 """WebAuthn registration, login and credential management."""
 
-import json
 from typing import Any, NamedTuple
 
+import orjson
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -90,7 +90,7 @@ def _webauthn_module():
 
 
 def _options_dict(options: Any, options_to_json: Any) -> dict[str, Any]:
-    return json.loads(options_to_json(options))
+    return orjson.loads(options_to_json(options))
 
 
 async def _passkey_context(request: Request) -> tuple[str, str]:

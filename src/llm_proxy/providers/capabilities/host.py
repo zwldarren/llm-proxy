@@ -105,6 +105,16 @@ class CapabilityHost(Protocol):
         self, url: str, headers: dict[str, str], body: dict[str, Any]
     ) -> Any: ...
 
+    async def _post_response_with_retry(
+        self,
+        url: str,
+        headers: dict[str, str],
+        *,
+        json_body: dict[str, Any] | None = None,
+        data: dict[str, Any] | None = None,
+        files: Any = None,
+    ) -> Any: ...
+
     def _build_outbound_body(
         self,
         request: Any,

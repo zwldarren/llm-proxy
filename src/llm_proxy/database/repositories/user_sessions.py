@@ -1,4 +1,3 @@
-import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -6,19 +5,16 @@ from sqlalchemy import func, select, update
 
 from llm_proxy.database.repositories.base import BaseRepository
 from llm_proxy.database.tables import UserSessionRecord
+from llm_proxy.security.tokens import hash_token
 
 SESSION_KEY_TTL_HOURS = 24
-
-
-def _hash_token(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 def generate_session_token() -> tuple[str, str]:
     """Return ``(plaintext_token, sha256_hash)``."""
     raw = uuid.uuid4().hex + uuid.uuid4().hex  # 64 hex chars
     token = f"sk-ui-{raw}"
-    return token, _hash_token(token)
+    return token, hash_token(token)
 
 
 class UserSessionRepository(BaseRepository):
@@ -49,7 +45,7 @@ class UserSessionRepository(BaseRepository):
         return session, token
 
     async def get_session_by_token(self, token: str) -> UserSessionRecord | None:
-        token_hash = _hash_token(token)
+        token_hash = hash_token(token)
         stmt = select(UserSessionRecord).where(
             UserSessionRecord.token_hash == token_hash,
             UserSessionRecord.is_active.is_(True),

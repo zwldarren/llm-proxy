@@ -1,7 +1,7 @@
-import json
 from typing import Any
 
 import httpx2
+import orjson
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -129,7 +129,7 @@ def _service_tier_signature(pricing: Any) -> str | None:
     if not pricing:
         return None
     rows = {str(name): _rate_row(rates) for name, rates in pricing.items()}
-    return json.dumps(rows, sort_keys=True, default=str)
+    return orjson.dumps(rows, option=orjson.OPT_SORT_KEYS, default=str).decode()
 
 
 def _tier_signature(tiers: Any) -> str | None:
@@ -138,7 +138,7 @@ def _tier_signature(tiers: Any) -> str | None:
         return None
     rows = [{**_rate_row(tier), "threshold": read_field(tier, "threshold")} for tier in tiers]
     rows.sort(key=lambda row: row["threshold"] or 0)
-    return json.dumps(rows, sort_keys=True, default=str)
+    return orjson.dumps(rows, option=orjson.OPT_SORT_KEYS, default=str).decode()
 
 
 async def _fetch_models_dev_pricing(request: Request) -> dict[str, list[ModelPricingInfo]]:

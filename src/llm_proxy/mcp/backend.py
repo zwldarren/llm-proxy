@@ -78,17 +78,24 @@ class BackendConnection(ABC):
         pass
 
 
-@dataclass
-class StdioBackend(BackendConnection):
-    """Backend connection over stdio, spawning the server as a subprocess."""
+class _SessionBackendMixin:
+    """Shared timeout, recovery and MCP call wrappers for session backends."""
 
-    command: str
-    args: list[str] = field(default_factory=list)
-    env: dict[str, str] | None = None
-    timeout: float = 30.0
+    timeout: float
+    _session: _ClientSessionType | None
+    _exit_stack: AsyncExitStack | None
 
-    _session: _ClientSessionType | None = field(default=None, init=False, repr=False)
-    _exit_stack: AsyncExitStack | None = field(default=None, init=False, repr=False)
+    def _transport_label(self) -> str:
+        raise NotImplementedError
+
+    def _log_target(self) -> str:
+        raise NotImplementedError
+
+    async def connect(self) -> None:
+        raise NotImplementedError
+
+    async def disconnect(self) -> None:
+        raise NotImplementedError
 
     async def _with_timeout(self, coro: Awaitable[T]) -> T:
         """Await ``coro`` under ``self.timeout``; raises ``MCPTimeoutError``."""
@@ -107,20 +114,91 @@ class StdioBackend(BackendConnection):
         try:
             return await operation()
         except (ConnectionError, BrokenPipeError, ConnectionResetError) as e:
-            logger.warning(f"Connection lost to stdio backend {self.command}: {e}")
+            transport = self._transport_label()
+            target = self._log_target()
+            logger.warning(f"Connection lost to {transport} backend {target}: {e}")
             self._session = None
             await self.disconnect()
 
-            logger.info(f"Attempting to reconnect to stdio backend: {self.command}")
+            logger.info(f"Attempting to reconnect to {transport} backend: {target}")
             try:
                 await self.connect()
             except Exception as reconnect_error:
                 logger.error(
-                    f"Failed to reconnect to stdio backend {self.command}: {reconnect_error}"
+                    f"Failed to reconnect to {transport} backend {target}: {reconnect_error}"
                 )
                 raise
 
             return await operation()
+
+    def _ensure_connected(self) -> ClientSession:
+        if self._session is None:
+            raise MCPConnectionError(
+                message="Not connected to backend. Call connect() first.",
+                server_name=self._log_target(),
+            )
+        return self._session
+
+    async def list_tools(self) -> ListToolsResult:
+        async def _list_tools() -> ListToolsResult:
+            session = self._ensure_connected()
+            return await self._with_timeout(session.list_tools())
+
+        return await self._with_recovery(_list_tools)
+
+    async def call_tool(self, name: str, arguments: dict) -> CallToolResult:
+        async def _call_tool() -> CallToolResult:
+            session = self._ensure_connected()
+            return await self._with_timeout(session.call_tool(name, arguments=arguments))
+
+        return await self._with_recovery(_call_tool)
+
+    async def list_resources(self) -> ListResourcesResult:
+        async def _list_resources() -> ListResourcesResult:
+            session = self._ensure_connected()
+            return await self._with_timeout(session.list_resources())
+
+        return await self._with_recovery(_list_resources)
+
+    async def read_resource(self, uri: str) -> ReadResourceResult:
+        async def _read_resource() -> ReadResourceResult:
+            session = self._ensure_connected()
+            return await self._with_timeout(session.read_resource(uri))
+
+        return await self._with_recovery(_read_resource)
+
+    async def list_prompts(self) -> ListPromptsResult:
+        async def _list_prompts() -> ListPromptsResult:
+            session = self._ensure_connected()
+            return await self._with_timeout(session.list_prompts())
+
+        return await self._with_recovery(_list_prompts)
+
+    async def get_prompt(self, name: str, arguments: dict | None) -> GetPromptResult:
+        async def _get_prompt() -> GetPromptResult:
+            session = self._ensure_connected()
+            return await self._with_timeout(session.get_prompt(name, arguments=arguments))
+
+        return await self._with_recovery(_get_prompt)
+
+
+@dataclass
+class StdioBackend(_SessionBackendMixin, BackendConnection):
+    """Backend connection over stdio, spawning the server as a subprocess."""
+
+    command: str
+    args: list[str] = field(default_factory=list)
+    env: dict[str, str] | None = None
+    timeout: float = 30.0
+
+    _session: _ClientSessionType | None = field(default=None, init=False, repr=False)
+    _exit_stack: AsyncExitStack | None = field(default=None, init=False, repr=False)
+
+    def _transport_label(self) -> str:
+        return "stdio"
+
+    def _log_target(self) -> str:
+        return self.command
 
     async def connect(self) -> None:
         # Args routinely carry provider tokens (``--token=...``); log only the
@@ -158,59 +236,9 @@ class StdioBackend(BackendConnection):
 
         self._session = None
 
-    def _ensure_connected(self) -> ClientSession:
-        if self._session is None:
-            raise MCPConnectionError(
-                message="Not connected to backend. Call connect() first.",
-                server_name=self.command,
-            )
-        return self._session
-
-    async def list_tools(self) -> ListToolsResult:
-        async def _list_tools() -> ListToolsResult:
-            session = self._ensure_connected()
-            return await self._with_timeout(session.list_tools())
-
-        return await self._with_recovery(_list_tools)
-
-    async def call_tool(self, name: str, arguments: dict) -> CallToolResult:
-        async def _call_tool() -> CallToolResult:
-            session = self._ensure_connected()
-            return await self._with_timeout(session.call_tool(name, arguments=arguments))
-
-        return await self._with_recovery(_call_tool)
-
-    async def list_resources(self) -> ListResourcesResult:
-        async def _list_resources() -> ListResourcesResult:
-            session = self._ensure_connected()
-            return await self._with_timeout(session.list_resources())
-
-        return await self._with_recovery(_list_resources)
-
-    async def read_resource(self, uri: str) -> ReadResourceResult:
-        async def _read_resource() -> ReadResourceResult:
-            session = self._ensure_connected()
-            return await self._with_timeout(session.read_resource(uri))
-
-        return await self._with_recovery(_read_resource)
-
-    async def list_prompts(self) -> ListPromptsResult:
-        async def _list_prompts() -> ListPromptsResult:
-            session = self._ensure_connected()
-            return await self._with_timeout(session.list_prompts())
-
-        return await self._with_recovery(_list_prompts)
-
-    async def get_prompt(self, name: str, arguments: dict | None) -> GetPromptResult:
-        async def _get_prompt() -> GetPromptResult:
-            session = self._ensure_connected()
-            return await self._with_timeout(session.get_prompt(name, arguments=arguments))
-
-        return await self._with_recovery(_get_prompt)
-
 
 @dataclass
-class HTTPBackend(BackendConnection):
+class HTTPBackend(_SessionBackendMixin, BackendConnection):
     """Backend connection to a remote MCP server over streamable HTTP."""
 
     url: str
@@ -220,38 +248,11 @@ class HTTPBackend(BackendConnection):
     _session: _ClientSessionType | None = field(default=None, init=False, repr=False)
     _exit_stack: AsyncExitStack | None = field(default=None, init=False, repr=False)
 
-    async def _with_timeout(self, coro: Awaitable[T]) -> T:
-        """Await ``coro`` under ``self.timeout``; raises ``MCPTimeoutError``."""
-        try:
-            return await asyncio.wait_for(coro, timeout=self.timeout)
-        except TimeoutError:
-            raise MCPTimeoutError(
-                message=f"Operation timed out after {self.timeout} seconds"
-            ) from None
+    def _transport_label(self) -> str:
+        return "HTTP"
 
-    async def _with_recovery(self, operation: Callable[[], Awaitable[T]]) -> T:
-        """Run ``operation``, reconnecting once when the connection is lost.
-
-        A failed reconnection propagates.
-        """
-        try:
-            return await operation()
-        except (ConnectionError, BrokenPipeError, ConnectionResetError) as e:
-            logger.warning(f"Connection lost to HTTP backend {_safe_mcp_url(self.url)}: {e}")
-            self._session = None
-            await self.disconnect()
-
-            logger.info(f"Attempting to reconnect to HTTP backend: {_safe_mcp_url(self.url)}")
-            try:
-                await self.connect()
-            except Exception as reconnect_error:
-                logger.error(
-                    f"Failed to reconnect to HTTP backend {_safe_mcp_url(self.url)}: "
-                    f"{reconnect_error}"
-                )
-                raise
-
-            return await operation()
+    def _log_target(self) -> str:
+        return _safe_mcp_url(self.url)
 
     async def connect(self) -> None:
         logger.info(f"Connecting to HTTP backend: {_safe_mcp_url(self.url)}")
@@ -286,53 +287,3 @@ class HTTPBackend(BackendConnection):
             self._exit_stack = None
 
         self._session = None
-
-    def _ensure_connected(self) -> ClientSession:
-        if self._session is None:
-            raise MCPConnectionError(
-                message="Not connected to backend. Call connect() first.",
-                server_name=_safe_mcp_url(self.url),
-            )
-        return self._session
-
-    async def list_tools(self) -> ListToolsResult:
-        async def _list_tools() -> ListToolsResult:
-            session = self._ensure_connected()
-            return await self._with_timeout(session.list_tools())
-
-        return await self._with_recovery(_list_tools)
-
-    async def call_tool(self, name: str, arguments: dict) -> CallToolResult:
-        async def _call_tool() -> CallToolResult:
-            session = self._ensure_connected()
-            return await self._with_timeout(session.call_tool(name, arguments=arguments))
-
-        return await self._with_recovery(_call_tool)
-
-    async def list_resources(self) -> ListResourcesResult:
-        async def _list_resources() -> ListResourcesResult:
-            session = self._ensure_connected()
-            return await self._with_timeout(session.list_resources())
-
-        return await self._with_recovery(_list_resources)
-
-    async def read_resource(self, uri: str) -> ReadResourceResult:
-        async def _read_resource() -> ReadResourceResult:
-            session = self._ensure_connected()
-            return await self._with_timeout(session.read_resource(uri))
-
-        return await self._with_recovery(_read_resource)
-
-    async def list_prompts(self) -> ListPromptsResult:
-        async def _list_prompts() -> ListPromptsResult:
-            session = self._ensure_connected()
-            return await self._with_timeout(session.list_prompts())
-
-        return await self._with_recovery(_list_prompts)
-
-    async def get_prompt(self, name: str, arguments: dict | None) -> GetPromptResult:
-        async def _get_prompt() -> GetPromptResult:
-            session = self._ensure_connected()
-            return await self._with_timeout(session.get_prompt(name, arguments=arguments))
-
-        return await self._with_recovery(_get_prompt)

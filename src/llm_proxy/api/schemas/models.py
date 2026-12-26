@@ -11,10 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validat
 from llm_proxy.config.types.model import (
     SUPPORTS_SYSTEMONE_DESCRIPTION,
     PricingTimeWindowConfig,
+    PricingValidationMixin,
     TokenRateOverrides,
-    normalize_pricing_tiers,
-    normalize_pricing_time_windows,
-    normalize_service_tier_pricing,
 )
 from llm_proxy.observability.logger import get_logger
 
@@ -85,7 +83,7 @@ class ServiceTierRates(TokenRateOverrides):
     """
 
 
-class ModelProviderMapping(BaseModel, ValidatorMixin):
+class ModelProviderMapping(BaseModel, ValidatorMixin, PricingValidationMixin):
     provider_name: str = Field(..., description="Name of the provider")
     priority: int = Field(
         default=0,
@@ -205,21 +203,6 @@ class ModelProviderMapping(BaseModel, ValidatorMixin):
         description="Parameter overrides to enforce for requests via this provider",
     )
 
-    @field_validator("pricing_tiers", mode="before")
-    @classmethod
-    def validate_pricing_tiers(cls, v):
-        return normalize_pricing_tiers(v)
-
-    @field_validator("pricing_time_windows", mode="before")
-    @classmethod
-    def validate_pricing_time_windows(cls, v):
-        return normalize_pricing_time_windows(v)
-
-    @field_validator("service_tier_pricing", mode="before")
-    @classmethod
-    def validate_service_tier_pricing(cls, v):
-        return normalize_service_tier_pricing(v)
-
 
 ModelStatus = Literal["beta", "deprecated"]
 
@@ -257,6 +240,31 @@ def read_model_status(model_name: str, v: object) -> ModelStatus | None:
             status=str(v),
         )
         return None
+
+
+class ModelStatusValidators:
+    """Field validator for models that expose the models.dev lifecycle status."""
+
+    @field_validator("status", mode="before", check_fields=False)
+    @classmethod
+    def normalize_status(cls, v: object) -> str | None:
+        return normalize_model_status(v)
+
+
+class HomepageURLValidators:
+    """Reject non-http(s) homepage URLs to prevent stored XSS on read paths."""
+
+    @field_validator("homepage_url", mode="before", check_fields=False)
+    @classmethod
+    def normalize_homepage_url(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = v.strip()
+        if v == "":
+            return None
+        if not v.lower().startswith(("http://", "https://")):
+            raise ValueError("homepage_url must be an http:// or https:// URL")
+        return v
 
 
 def derive_model_capabilities(model: Any) -> list[str]:
@@ -305,7 +313,9 @@ def derive_model_capabilities(model: Any) -> list[str]:
     return capabilities
 
 
-class ModelBase(BaseModel, ValidatorMixin):
+class ModelBase(
+    BaseModel, ValidatorMixin, PricingValidationMixin, ModelStatusValidators, HomepageURLValidators
+):
     name: str = Field(
         ...,
         description="Model name used by clients to request this model (e.g., 'gpt-4', 'my-claude')",
@@ -527,50 +537,12 @@ class ModelBase(BaseModel, ValidatorMixin):
         description="Smart routing assignments (virtual model names like 'auto', 'fast', 'best')",
     )
 
-    @field_validator("pricing_tiers", mode="before")
-    @classmethod
-    def validate_pricing_tiers(cls, v):
-        return normalize_pricing_tiers(v)
-
-    @field_validator("pricing_time_windows", mode="before")
-    @classmethod
-    def validate_pricing_time_windows(cls, v):
-        return normalize_pricing_time_windows(v)
-
-    @field_validator("service_tier_pricing", mode="before")
-    @classmethod
-    def validate_service_tier_pricing(cls, v):
-        return normalize_service_tier_pricing(v)
-
-    @field_validator("status", mode="before")
-    @classmethod
-    def normalize_status(cls, v: object) -> str | None:
-        """Constrain status to the models.dev vocabulary: 'beta' or 'deprecated'."""
-        return normalize_model_status(v)
-
-    @field_validator("homepage_url", mode="before")
-    @classmethod
-    def normalize_homepage_url(cls, v: str | None) -> str | None:
-        """Reject non-http(s) URLs to prevent stored XSS via ``javascript:``/``data:``.
-
-        Empty strings collapse to ``None``. Only ``http``/``https`` schemes are accepted.
-        """
-        if v is None:
-            return None
-        v = v.strip()
-        if v == "":
-            return None
-        lowered = v.lower()
-        if not lowered.startswith(("http://", "https://")):
-            raise ValueError("homepage_url must be an http:// or https:// URL")
-        return v
-
 
 class ModelCreate(ModelBase):
     """Schema for creating a new model."""
 
 
-class ModelUpdate(BaseModel):
+class ModelUpdate(BaseModel, PricingValidationMixin, ModelStatusValidators, HomepageURLValidators):
     name: str | None = None
     # An update replaces the whole provider list, so an empty one would strip
     # every provider from the model; the create schema forbids that state.
@@ -633,41 +605,6 @@ class ModelUpdate(BaseModel):
     description: str | None = None
     homepage_url: str | None = None
     context_length: int | None = Field(None, ge=0)
-
-    @field_validator("pricing_tiers", mode="before")
-    @classmethod
-    def validate_pricing_tiers(cls, v):
-        return normalize_pricing_tiers(v)
-
-    @field_validator("pricing_time_windows", mode="before")
-    @classmethod
-    def validate_pricing_time_windows(cls, v):
-        return normalize_pricing_time_windows(v)
-
-    @field_validator("service_tier_pricing", mode="before")
-    @classmethod
-    def validate_service_tier_pricing(cls, v):
-        return normalize_service_tier_pricing(v)
-
-    @field_validator("homepage_url", mode="before")
-    @classmethod
-    def normalize_homepage_url(cls, v: str | None) -> str | None:
-        """Reject non-http(s) URLs to prevent stored XSS via ``javascript:``/``data:``."""
-        if v is None:
-            return None
-        v = v.strip()
-        if v == "":
-            return None
-        lowered = v.lower()
-        if not lowered.startswith(("http://", "https://")):
-            raise ValueError("homepage_url must be an http:// or https:// URL")
-        return v
-
-    @field_validator("status", mode="before")
-    @classmethod
-    def normalize_status(cls, v: object) -> str | None:
-        """Constrain status to the models.dev vocabulary: 'beta' or 'deprecated'."""
-        return normalize_model_status(v)
 
 
 class ModelRead(BaseModel):
@@ -1033,7 +970,7 @@ class ModelBatchProviderOperation(BaseModel):
     weight: float | None = Field(None, ge=0)
 
 
-class ModelBatchUpdateRequest(BaseModel):
+class ModelBatchUpdateRequest(BaseModel, ModelStatusValidators):
     """Partial update applied to multiple models in one transaction.
 
     Only fields explicitly passed in the JSON payload (``model_fields_set``) are modified;
@@ -1066,11 +1003,6 @@ class ModelBatchUpdateRequest(BaseModel):
     temperature: bool | None = None
     experimental: bool | None = None
     open_weights: bool | None = None
-
-    @field_validator("status", mode="before")
-    @classmethod
-    def normalize_status(cls, v: object) -> str | None:
-        return normalize_model_status(v)
 
 
 class ModelBatchUpdateResponse(BaseModel):

@@ -9,13 +9,14 @@ Two sources feed the same pipeline:
 """
 
 import hashlib
-import json
 import re
 import sqlite3
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+import orjson
 
 from llm_proxy.routing.message_extract import message_has_image, message_text
 
@@ -49,9 +50,10 @@ def _prompt_is_labelable(messages: list[dict[str, Any]], *, max_chars: int) -> b
     for message in messages:
         if not isinstance(message, dict) or message_has_image(message):
             return False
-        total += len(message_text(message))
+        text = message_text(message)
+        total += len(text)
         if message.get("role") == "user":
-            user_text = message_text(message)
+            user_text = text
     return not (total > max_chars or len(user_text.strip()) < MIN_ASK_CHARS)
 
 
@@ -73,8 +75,8 @@ def iter_corpus_prompts(path: Path) -> Iterator[PromptItem]:
             if not line:
                 continue
             try:
-                case = json.loads(line)
-            except json.JSONDecodeError:
+                case = orjson.loads(line)
+            except orjson.JSONDecodeError:
                 print(f"[corpus] skipping malformed line {line_no} of {path}")
                 continue
             messages = case.get("messages")
@@ -134,8 +136,8 @@ def iter_request_log_prompts(
         if emitted >= limit:
             return
         try:
-            body = json.loads(body_text)
-        except json.JSONDecodeError, TypeError:
+            body = orjson.loads(body_text)
+        except orjson.JSONDecodeError, TypeError:
             continue
         messages = body.get("messages")
         if not isinstance(messages, list) or not all(isinstance(m, dict) for m in messages):

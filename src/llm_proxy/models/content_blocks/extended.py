@@ -3,7 +3,11 @@
 from dataclasses import dataclass, field
 from typing import Any
 
-from llm_proxy.models.content_blocks.core import ContentBlock, SignatureOrigin
+from llm_proxy.models.content_blocks.core import (
+    ContentBlock,
+    SignatureOrigin,
+    ThoughtSignatureMixin,
+)
 
 __all__ = [
     "CustomToolUseBlock",
@@ -103,7 +107,7 @@ class CustomToolUseBlock(ContentBlock):
 
 
 @dataclass
-class ServerToolUseBlock(ContentBlock):
+class ServerToolUseBlock(ContentBlock, ThoughtSignatureMixin):
     id: str
     name: str
     input: dict[str, Any]
@@ -113,9 +117,3 @@ class ServerToolUseBlock(ContentBlock):
     #: Issuer of the ``thought_signature`` riding ``extra`` (mirrors
     #: ``ToolUseBlock.thought_signature_origin``).
     thought_signature_origin: SignatureOrigin | None = None
-
-    @property
-    def thought_signature(self) -> str | None:
-        """The Gemini ``thoughtSignature`` riding this call, if any."""
-        value = self.extra.get("thought_signature")
-        return value if isinstance(value, str) and value else None

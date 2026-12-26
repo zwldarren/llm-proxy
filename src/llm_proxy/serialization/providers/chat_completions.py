@@ -42,11 +42,8 @@ OPENAI_CHAT_SUPPORTED_BLOCKS = frozenset(
 )
 
 
-@register_provider_serializer("openrouter")
-@register_provider_serializer("deepseek")
-class OpenAIProviderSerializer(ProviderSerializer):
-    """OpenAI Chat Completions provider serializer, composing the shared request
-    builder and response parser."""
+class ChatCompletionsProviderSerializer(ProviderSerializer):
+    """Shared OpenAI Chat Completions serializer body."""
 
     _DEFAULT_PROVIDER_NAME = "openai"
     supported_content_blocks = OPENAI_CHAT_SUPPORTED_BLOCKS
@@ -86,6 +83,13 @@ class OpenAIProviderSerializer(ProviderSerializer):
         return extract_unknown_response_fields(response, self._known_response_fields())
 
 
+@register_provider_serializer("openrouter")
+@register_provider_serializer("deepseek")
+class OpenAIProviderSerializer(ChatCompletionsProviderSerializer):
+    """OpenAI Chat Completions provider serializer for OpenRouter and DeepSeek."""
+
+
 __all__ = [
+    "ChatCompletionsProviderSerializer",
     "OpenAIProviderSerializer",
 ]

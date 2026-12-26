@@ -15,11 +15,12 @@ google/boolq, stanfordnlp/coqa, NousResearch/hermes-function-calling-v1.
 """
 
 import collections
-import json
 import re
 import sys
 from pathlib import Path
 from typing import Any
+
+import orjson
 
 RAW = Path("/tmp/routing-eval/raw")
 OUT = (
@@ -31,8 +32,7 @@ OUT = (
 
 def rows(name: str) -> list[dict[str, Any]]:
     path = RAW / f"{name}.json"
-    with path.open() as handle:
-        data = json.load(handle)
+    data = orjson.loads(path.read_bytes())
     return [raw["row"] for raw in data.get("rows", [])]
 
 
@@ -292,5 +292,5 @@ print("subset × tier:", dict(collections.Counter((c["subset"], c["expected_tier
 print("total:", len(final))
 with OUT.open("w") as handle:
     for case in final:
-        handle.write(json.dumps(case, ensure_ascii=False) + "\n")
+        handle.write(orjson.dumps(case).decode() + "\n")
 print("wrote", OUT)

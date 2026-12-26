@@ -73,6 +73,7 @@ from llm_proxy.serialization._shared_degradation import (
 )
 from llm_proxy.serialization.content_parsers import (
     REDACTED_THINKING_TEXT,
+    agent_message_content_text,
     attach_prompt_cache_breakpoint,
     collapse_text_blocks,
     extract_image_reference,
@@ -814,19 +815,6 @@ def _tool_output_like_item_to_result_block(item_dict: dict[str, Any]) -> ToolRes
     return None
 
 
-def _agent_message_content_to_text(content: Any) -> str:
-    """Join an ``agent_message`` content array's text; encrypted parts are skipped."""
-    if not isinstance(content, list):
-        return ""
-    parts: list[str] = []
-    for part in content:
-        if isinstance(part, dict) and part.get("type") == "input_text":
-            text = part.get("text")
-            if isinstance(text, str):
-                parts.append(text)
-    return "\n".join(parts)
-
-
 def _flush_pending_assistant(
     pending_assistant_blocks: list[ContentBlock],
     pending_web_search_calls: list[tuple[str, str]],
@@ -1101,7 +1089,7 @@ def _process_agent_message_item(
     item_dict: dict[str, Any],
     messages: list[Message],
 ) -> None:
-    text = _agent_message_content_to_text(item_dict.get("content", []))
+    text = agent_message_content_text(item_dict.get("content", []))
     if text:
         messages.append(Message(role="user", content=[TextBlock(text=text)]))
 

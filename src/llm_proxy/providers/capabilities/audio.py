@@ -205,13 +205,7 @@ class AudioCapabilityMixin:
             raise ValueError("Expected json_body for speech request, got None")
         body = outbound.json_body
 
-        async def _make_request():
-            client = await self._get_client()
-            response = await client.post(url, headers=headers, json=body)
-            await self._check_response_status(response)
-            return response
-
-        response = await self._with_retry(_make_request)
+        response = await self._post_json_response_with_retry(url, headers, body)
         return InternalSpeechResponse(
             content=response.content,
             content_type=response.headers.get("content-type", f"audio/{request.response_format}"),
@@ -269,13 +263,7 @@ class AudioCapabilityMixin:
         outbound = self._build_outbound_body(request, request_type=request_type)
         data, files = outbound.form_data, outbound.files
 
-        async def _make_request():
-            client = await self._get_client()
-            response = await client.post(url, headers=headers, data=data, files=files)
-            await self._check_response_status(response)
-            return response
-
-        response = await self._with_retry(_make_request)
+        response = await self._post_response_with_retry(url, headers, data=data, files=files)
         if "application/json" in response.headers.get("content-type", ""):
             response_data = response.json()
         else:

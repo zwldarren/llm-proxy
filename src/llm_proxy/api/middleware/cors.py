@@ -40,6 +40,7 @@ _ALLOWED_HEADERS = [
     # ``Authorization``), so a browser client need not synthesize a Bearer header.
     "X-API-Key",
 ]
+_CANONICAL_ALLOWED_HEADERS = {name.lower(): name for name in _ALLOWED_HEADERS}
 
 # Response headers browser JS is allowed to read on cross-origin requests. Trace ids
 # correlate a client's request with the console's log detail view, and ``Retry-After`` is
@@ -85,7 +86,6 @@ def _requested_headers(request: Request) -> list[str] | None:
     if raw is None or not raw.strip():
         # An empty value is the same statement as an absent one.
         return None
-    canonical = {name.lower(): name for name in _ALLOWED_HEADERS}
     names: list[str] = []
     for candidate in raw.split(","):
         name = candidate.strip()
@@ -93,7 +93,7 @@ def _requested_headers(request: Request) -> list[str] | None:
             continue
         if _FIELD_NAME.fullmatch(name) is None:
             continue
-        names.append(canonical.get(name.lower(), name))
+        names.append(_CANONICAL_ALLOWED_HEADERS.get(name.lower(), name))
         if len(names) >= _MAX_REFLECTED_HEADERS:
             break
     return names

@@ -7,7 +7,6 @@ from orjson import JSONDecodeError
 from llm_proxy.core.reasoning_credentials import GEMINI_ISSUER
 from llm_proxy.models import TextBlock
 from llm_proxy.models.finish_reasons import map_finish_reason
-from llm_proxy.models.types import Usage
 from llm_proxy.serialization._shared_degradation import media_type_placeholder
 from llm_proxy.serialization.gemini.annotations import (
     citation_metadata_annotations,
@@ -412,10 +411,3 @@ class GeminiStreamingTransformer(StreamingTransformer):
         # A stream cut off before its terminal chunk still logs what it sent.
         self._segments.finish()
         return "data: [DONE]\n\n"
-
-    def _own_usage(self) -> Usage | None:
-        """The canonical usage record, or ``None`` when the stream reported none."""
-        # Every chunk has been observed, so the record already carries the seam's
-        # search count (distinct non-empty queries across all candidates) even if
-        # no ``usageMetadata`` chunk ever arrived.
-        return self._usage.result()

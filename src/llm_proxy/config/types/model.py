@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from llm_proxy.config.types.validation import validate_parameter_overrides
+from llm_proxy.config.types.validation import ParameterOverridesValidators
 from llm_proxy.core.exceptions import ValidationError
 from llm_proxy.core.utils import read_field
 
@@ -358,7 +358,26 @@ def normalize_pricing_tiers(tiers: Any) -> Any:
     ]
 
 
-class ModelProviderConfig(BaseModel):
+class PricingValidationMixin:
+    """Shared validators for every model shape that accepts pricing overlays."""
+
+    @field_validator("pricing_tiers", mode="before", check_fields=False)
+    @classmethod
+    def validate_pricing_tiers(cls, v):
+        return normalize_pricing_tiers(v)
+
+    @field_validator("pricing_time_windows", mode="before", check_fields=False)
+    @classmethod
+    def validate_pricing_time_windows(cls, v):
+        return normalize_pricing_time_windows(v)
+
+    @field_validator("service_tier_pricing", mode="before", check_fields=False)
+    @classmethod
+    def validate_service_tier_pricing(cls, v):
+        return normalize_service_tier_pricing(v)
+
+
+class ModelProviderConfig(BaseModel, PricingValidationMixin, ParameterOverridesValidators):
     provider: str = Field(..., description="Provider name")
     priority: int = Field(
         default=0,
@@ -473,28 +492,8 @@ class ModelProviderConfig(BaseModel):
         description="Parameter overrides to enforce for requests via this provider",
     )
 
-    @field_validator("pricing_tiers")
-    @classmethod
-    def validate_pricing_tiers(cls, v):
-        return normalize_pricing_tiers(v)
 
-    @field_validator("pricing_time_windows")
-    @classmethod
-    def validate_pricing_time_windows(cls, v):
-        return normalize_pricing_time_windows(v)
-
-    @field_validator("service_tier_pricing")
-    @classmethod
-    def validate_service_tier_pricing(cls, v):
-        return normalize_service_tier_pricing(v)
-
-    @field_validator("parameter_overrides")
-    @classmethod
-    def validate_parameter_overrides(cls, v):
-        return validate_parameter_overrides(v)
-
-
-class ModelConfig(BaseModel):
+class ModelConfig(BaseModel, PricingValidationMixin, ParameterOverridesValidators):
     providers: list[ModelProviderConfig] = Field(
         ...,
         description="List of providers with priorities for fallback support",
@@ -656,26 +655,6 @@ class ModelConfig(BaseModel):
         default_factory=dict,
         description="Additional metadata for the model",
     )
-
-    @field_validator("parameter_overrides")
-    @classmethod
-    def validate_parameter_overrides(cls, v):
-        return validate_parameter_overrides(v)
-
-    @field_validator("pricing_tiers")
-    @classmethod
-    def validate_pricing_tiers(cls, v):
-        return normalize_pricing_tiers(v)
-
-    @field_validator("pricing_time_windows")
-    @classmethod
-    def validate_pricing_time_windows(cls, v):
-        return normalize_pricing_time_windows(v)
-
-    @field_validator("service_tier_pricing")
-    @classmethod
-    def validate_service_tier_pricing(cls, v):
-        return normalize_service_tier_pricing(v)
 
     @field_validator("routing_assignments", mode="before")
     @classmethod

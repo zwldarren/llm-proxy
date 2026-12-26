@@ -128,7 +128,8 @@ def _error_strings(error: Exception) -> list[str]:
 
 
 def _matches_any(texts: list[str], patterns: list[str]) -> bool:
-    return any(pattern.lower() in text for text in texts for pattern in patterns)
+    lowered = [pattern.lower() for pattern in patterns]
+    return any(pattern in text for text in texts for pattern in lowered)
 
 
 def role_error_direction(error: Exception | None) -> RoleName | None:

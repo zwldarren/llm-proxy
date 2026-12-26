@@ -365,6 +365,7 @@ _GEMINI_MINIMAL_THINKING_MODELS: tuple[str, ...] = (
 )
 
 _GEMINI_FAMILY_RE = re.compile(r"gemini-(\d+)(?:\.(\d+))?")
+_PINNED_VERSION_RE = re.compile(r"(\d+)(?:\.(\d+))?")
 
 
 def _gemini_version(
@@ -375,7 +376,7 @@ def _gemini_version(
     if model_family_overrides:
         pinned = model_family_overrides.get(model)
         if pinned is not None:
-            match = re.fullmatch(r"(\d+)(?:\.(\d+))?", str(pinned).strip())
+            match = _PINNED_VERSION_RE.fullmatch(str(pinned).strip())
             if match is not None:
                 return (int(match.group(1)), int(match.group(2) or 0))
     match = _GEMINI_FAMILY_RE.search(model.lower())

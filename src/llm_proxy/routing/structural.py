@@ -6,11 +6,14 @@ statistics.
 
 import math
 import re
+import string
 import unicodedata
+from functools import lru_cache
 
 from llm_proxy.routing.types import DimensionScore
 
 
+@lru_cache(maxsize=4096)
 def _char_density_class(ch: str) -> str:
     """Classify character information density via Unicode category (no hardcoded
     script lists): ``Lo`` (logographic/syllabic: CJK, Kana, Hangul, Thai, ...)
@@ -30,26 +33,28 @@ def estimate_tokens(text: str) -> int:
         return 0
 
     dense = 0
-    other = 0
-
     for ch in text:
-        if _char_density_class(ch) == "dense":
+        if not ch.isascii() and _char_density_class(ch) == "dense":
             dense += 1
-        else:
-            other += 1
+    other = len(text) - dense
 
     tokens = dense / 1.5 + other / 4.0
     return max(1, math.ceil(tokens))
 
 
 _ENUM_CHARS = frozenset(",;，；、：:·•–—،؛")
+_ENUM_CHARS_NO_COMMA = _ENUM_CHARS - {",", "，"}
+_CONCEPT_SPLIT_RE = re.compile(r"[;；、。.!?！？\n]+")
+_CONCEPT_SPLIT_COMMA_RE = re.compile(r"[,;，；、。.!?！？\n]+")
+_ASCII_SYMBOLS = frozenset("$+<=>^`|~")
+_ASCII_PUNCTUATION = frozenset(string.punctuation) - _ASCII_SYMBOLS
 
 
 def _is_single_question(text: str) -> bool:
     stripped = text.strip()
     if not stripped.endswith(("?", "？")):
         return False
-    return sum(1 for ch in stripped if ch in _SENTENCE_ENDERS) <= 1
+    return sum(stripped.count(ch) for ch in _SENTENCE_ENDERS) <= 1
 
 
 def score_enumeration_density(text: str) -> DimensionScore:
@@ -57,8 +62,8 @@ def score_enumeration_density(text: str) -> DimensionScore:
     if len(text) < 5:
         return DimensionScore("enumeration_density", 0.0, None)
 
-    enum_chars = _ENUM_CHARS - {",", "，"} if _is_single_question(text) else _ENUM_CHARS
-    enum_count = sum(1 for ch in text if ch in enum_chars)
+    enum_chars = _ENUM_CHARS_NO_COMMA if _is_single_question(text) else _ENUM_CHARS
+    enum_count = sum(text.count(ch) for ch in enum_chars)
     density = enum_count / len(text)
     score = min(1.0, density * 50.0)
 
@@ -88,7 +93,7 @@ _SENTENCE_ENDERS = frozenset(".。?？!！")
 
 def score_sentence_count(text: str) -> DimensionScore:
     """Count sentences via sentence-ending punctuation."""
-    count = sum(1 for ch in text if ch in _SENTENCE_ENDERS)
+    count = sum(text.count(ch) for ch in _SENTENCE_ENDERS)
     if count <= 1:
         return DimensionScore("sentence_count", 0.0, None)
     if count == 2:
@@ -103,7 +108,7 @@ _CODE_CHARS = frozenset("{}[]();")
 
 def score_code_markers(text: str) -> DimensionScore:
     """Code presence via bracket/semicolon density + fenced blocks."""
-    char_hits = sum(1 for ch in text if ch in _CODE_CHARS)
+    char_hits = sum(text.count(ch) for ch in _CODE_CHARS)
     char_density = char_hits / max(len(text), 1)
     has_fenced_block = text.count("```") >= 2
 
@@ -124,13 +129,11 @@ def score_nesting_depth(text: str) -> DimensionScore:
     """Max nesting depth of brackets."""
     max_depth = 0
     depth = 0
-    openers = set("({[")
-    closers = set(")}]")
     for ch in text:
-        if ch in openers:
+        if ch in _OPENING_BRACKETS:
             depth += 1
             max_depth = max(max_depth, depth)
-        elif ch in closers:
+        elif ch in _CLOSING_BRACKETS:
             depth = max(0, depth - 1)
     if max_depth <= 1:
         return DimensionScore("nesting_depth", 0.0, None)
@@ -138,9 +141,14 @@ def score_nesting_depth(text: str) -> DimensionScore:
     return DimensionScore("nesting_depth", score, f"depth={max_depth}")
 
 
+_WORD_RE = re.compile(r"\w+")
+_OPENING_BRACKETS = frozenset("({[")
+_CLOSING_BRACKETS = frozenset(")}]")
+
+
 def score_vocabulary_diversity(text: str) -> DimensionScore:
     """Unique token ratio."""
-    words = re.findall(r"\w+", text.lower())
+    words = _WORD_RE.findall(text.lower())
     if len(words) < 3:
         return DimensionScore("vocabulary_diversity", 0.0, None)
     unique_ratio = len(set(words)) / len(words)
@@ -150,7 +158,7 @@ def score_vocabulary_diversity(text: str) -> DimensionScore:
 
 def score_avg_word_length(text: str) -> DimensionScore:
     """Average word length — proxy for vocabulary sophistication."""
-    words = re.findall(r"\w+", text)
+    words = _WORD_RE.findall(text)
     if len(words) < 2:
         return DimensionScore("avg_word_length", 0.0, None)
     avg = sum(len(w) for w in words) / len(words)
@@ -216,9 +224,8 @@ def score_compression_complexity(text: str) -> DimensionScore:
 
 def score_unique_concept_density(text: str) -> DimensionScore:
     """Distinct concept chunks separated by punctuation."""
-    split_re = r"[;；、。.!?！？\n]+" if _is_single_question(text) else r"[,;，；、。.!?！？\n]+"
-    chunks = re.split(split_re, text)
-    chunks = [c.strip() for c in chunks if len(c.strip()) > 3]
+    pattern = _CONCEPT_SPLIT_RE if _is_single_question(text) else _CONCEPT_SPLIT_COMMA_RE
+    chunks = [chunk.strip() for chunk in pattern.split(text) if len(chunk.strip()) > 3]
     if len(chunks) <= 1:
         return DimensionScore("unique_concept_density", 0.0, None)
     score = min(1.0, (len(chunks) - 1) * 0.18)
@@ -228,9 +235,8 @@ def score_unique_concept_density(text: str) -> DimensionScore:
 
 def score_requirement_phrases(text: str) -> DimensionScore:
     """Requirement density from chunk counting."""
-    split_re = r"[;；、。.!?！？\n]+" if _is_single_question(text) else r"[,;，；、。.!?！？\n]+"
-    chunks = re.split(split_re, text)
-    meaningful = [c.strip() for c in chunks if len(c.strip()) > 8]
+    pattern = _CONCEPT_SPLIT_RE if _is_single_question(text) else _CONCEPT_SPLIT_COMMA_RE
+    meaningful = [chunk.strip() for chunk in pattern.split(text) if len(chunk.strip()) > 8]
     if len(meaningful) <= 1:
         return DimensionScore("requirement_phrases", 0.0, None)
     score = min(1.0, (len(meaningful) - 1) * 0.20)
@@ -238,6 +244,7 @@ def score_requirement_phrases(text: str) -> DimensionScore:
     return DimensionScore("requirement_phrases", score, signal)
 
 
+@lru_cache(maxsize=4096)
 def _extract_script_name(ch: str) -> str:
     """Script family from the first word of ``unicodedata.name()``; auto-discovers
     scripts (Bengali, Tamil, Georgian, ...) without a hardcoded list."""
@@ -258,17 +265,29 @@ def extract_unicode_block_features(text: str) -> dict[str, float]:
 
     for ch in text:
         total += 1
-        cat = unicodedata.category(ch)
-        if cat.startswith("N"):
-            bucket = "digits"
-        elif cat.startswith("P"):
-            bucket = "punctuation"
-        elif cat.startswith("S"):
-            bucket = "symbols_math"
-        elif cat.startswith("L"):
-            bucket = _extract_script_name(ch)
+        if ch.isascii():
+            if ch.isdigit():
+                bucket = "digits"
+            elif ch.isalpha():
+                bucket = "latin"
+            elif ch in _ASCII_PUNCTUATION:
+                bucket = "punctuation"
+            elif ch in _ASCII_SYMBOLS:
+                bucket = "symbols_math"
+            else:
+                bucket = "other"
         else:
-            bucket = "other"
+            cat = unicodedata.category(ch)
+            if cat.startswith("N"):
+                bucket = "digits"
+            elif cat.startswith("P"):
+                bucket = "punctuation"
+            elif cat.startswith("S"):
+                bucket = "symbols_math"
+            elif cat.startswith("L"):
+                bucket = _extract_script_name(ch)
+            else:
+                bucket = "other"
         counts[bucket] = counts.get(bucket, 0) + 1
 
     if total == 0:

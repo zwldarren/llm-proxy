@@ -442,13 +442,7 @@ class OpenRouterAdapter(
             request_type=RequestType.TRANSCRIPTION,
         )
 
-        async def _make_request():
-            client = await self._get_client()
-            response = await client.post(url, headers=headers, json=body)
-            await self._check_response_status(response)
-            return response
-
-        response = await self._with_retry(_make_request)
+        response = await self._post_json_response_with_retry(url, headers, body)
         content_type = response.headers.get("content-type", "")
 
         if "application/json" in content_type:

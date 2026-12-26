@@ -8,9 +8,9 @@ value is valid JSON. The converted body is written back through the ``BodyReader
 replacement is what the downstream pydantic parser reads.
 """
 
-import json
 from urllib.parse import parse_qsl
 
+import orjson
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import Scope
@@ -43,7 +43,7 @@ _JSON_FIELDS = frozenset(
 def _coerce_form_value(key: str, value: str) -> object:
     if key in _JSON_FIELDS:
         try:
-            return json.loads(value)
+            return orjson.loads(value)
         except ValueError, TypeError:
             return value
     return value
@@ -74,7 +74,7 @@ async def _dispatch(request: Request, body: BodyReader) -> JSONResponse | None:
 
     # Replace body and content-type in place so the downstream pydantic parser sees
     # a JSON body.
-    body.replace(json.dumps(form).encode("utf-8"))
+    body.replace(orjson.dumps(form))
     request.scope["headers"] = [
         (b"content-type", b"application/json"),
         *[h for h in request.scope.get("headers", []) if h[0].lower() != b"content-type"],

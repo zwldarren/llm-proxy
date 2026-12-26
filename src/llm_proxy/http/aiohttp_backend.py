@@ -10,7 +10,6 @@ are followed manually so every ``Location`` target is SSRF-checked.
 """
 
 import asyncio
-import json as _json
 import socket
 import time
 from typing import Any
@@ -18,6 +17,7 @@ from urllib.parse import urljoin
 
 import aiohttp
 import httpx2
+import orjson
 from aiohttp.abc import AbstractResolver
 
 from llm_proxy.config.settings import get_settings
@@ -207,7 +207,7 @@ class AiohttpResponse:
         return self._decode(self._content or b"")
 
     def json(self) -> Any:
-        return _json.loads(self._content or b"")
+        return orjson.loads(self._content or b"")
 
     def _decode(self, data: bytes) -> str:
         charset = self._resp.charset or "utf-8"

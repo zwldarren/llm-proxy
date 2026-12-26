@@ -429,6 +429,7 @@ def _drop_incomplete_tool_turns(messages: list[dict[str, Any]]) -> list[dict[str
 
 
 _TOOL_ID_RE = re.compile(r"[a-zA-Z0-9_-]+$")
+_TOOL_ID_SANITIZE_RE = re.compile(r"[^a-zA-Z0-9_-]")
 _TOOL_NAME_RE = re.compile(r"[a-zA-Z0-9_-]{1,128}$")
 _TOOL_ID_BLOCK_TYPES: frozenset[str] = frozenset(
     {
@@ -491,7 +492,7 @@ def _sanitize_tool_ids(messages: list[dict[str, Any]]) -> None:
         elif _TOOL_ID_RE.prefixmatch(original):
             candidate = original
         else:
-            candidate = re.sub(r"[^a-zA-Z0-9_-]", "_", original).strip("_") or "tool"
+            candidate = _TOOL_ID_SANITIZE_RE.sub("_", original).strip("_") or "tool"
         base = candidate
         counter = 2
         while candidate in used:
@@ -565,6 +566,14 @@ def normalize_anthropic_messages(messages: list[dict[str, Any]]) -> list[dict[st
     _ensure_leading_user_message(messages)
     _sanitize_tool_ids(messages)
     return messages
+
+
+def normalize_native_anthropic_body(body: dict[str, Any]) -> dict[str, Any]:
+    """Run Anthropic structural message repairs on a native passthrough body."""
+    messages = body.get("messages")
+    if isinstance(messages, list):
+        body["messages"] = normalize_anthropic_messages(copy.deepcopy(messages))
+    return body
 
 
 def parse_usage_and_provider_extras(

@@ -379,7 +379,6 @@ class BaseAdapter(ABC):
                 status_code=502,
             )
 
-        # Parse usage if present (GPT image models)
         usage = None
         raw_usage = response.get("usage")
         if raw_usage and isinstance(raw_usage, dict):
@@ -598,7 +597,6 @@ def get_adapter(provider: str, **kwargs: Any) -> BaseAdapter:
 
     normalized_provider = provider.strip()
 
-    # Build AdapterConfig from kwargs, injecting provider_name if not present
     if "provider_name" not in kwargs:
         kwargs["provider_name"] = normalized_provider
     config = AdapterConfig.from_kwargs(**kwargs)

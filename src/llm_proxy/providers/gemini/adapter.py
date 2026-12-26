@@ -641,13 +641,7 @@ class GeminiAdapter(
         await self._prepare_input_images(outbound.json_body, client)
         body = outbound.json_body
 
-        async def _make_request():
-            new_client = await self._get_client()
-            response = await new_client.post(url, headers=headers, json=body)
-            await self._check_response_status(response)
-            return response.json()
-
-        response = await self._with_retry(_make_request)
+        response = await self._post_json_with_retry(url, headers, body)
         result = self._parse_response(
             self._serializer, response, model=request.model, request=request
         )
@@ -998,13 +992,7 @@ class GeminiAdapter(
             raise ValueError("Expected json_body for speech request, got None")
         body = outbound.json_body
 
-        async def _make_request():
-            client = await self._get_client()
-            response = await client.post(url, headers=headers, json=body)
-            await self._check_response_status(response)
-            return response.json()
-
-        response = await self._with_retry(_make_request)
+        response = await self._post_json_with_retry(url, headers, body)
 
         chunks, sample_rate, source_mime = self._extract_speech_audio(response)
         if not chunks:
@@ -1093,13 +1081,7 @@ class GeminiAdapter(
     async def _embed_single(
         self, model: str, url: str, headers: dict[str, str], body: dict[str, Any]
     ) -> dict[str, Any]:
-        async def _make_request():
-            client = await self._get_client()
-            response = await client.post(url, headers=headers, json=body)
-            await self._check_response_status(response)
-            return response.json()
-
-        return await self._with_retry(_make_request)
+        return await self._post_json_with_retry(url, headers, body)
 
     async def _embed_batch(
         self,
@@ -1119,13 +1101,7 @@ class GeminiAdapter(
                 req_item["embedContentConfig"] = {"outputDimensionality": dimensions}
             batch_requests.append(req_item)
 
-        async def _make_request():
-            client = await self._get_client()
-            response = await client.post(url, headers=headers, json={"requests": batch_requests})
-            await self._check_response_status(response)
-            return response.json()
-
-        return await self._with_retry(_make_request)
+        return await self._post_json_with_retry(url, headers, {"requests": batch_requests})
 
     async def embeddings(
         self, request: InternalEmbeddingRequest, **_kwargs: Any
@@ -1455,13 +1431,7 @@ class GeminiAdapter(
             raise ValueError("_build_outbound_body returned no json_body for image_generation")
         body = outbound.json_body
 
-        async def _make_request():
-            client = await self._get_client()
-            response = await client.post(url, headers=headers, json=body)
-            await self._check_response_status(response)
-            return response.json()
-
-        response = await self._with_retry(_make_request)
+        response = await self._post_json_with_retry(url, headers, body)
         return await self._gemini_image_response_to_internal(
             response, model=request.model, background=request.background
         )
@@ -1765,13 +1735,7 @@ class GeminiAdapter(
         body = outbound.json_body
         await self._prepare_input_images(body, client)
 
-        async def _make_request():
-            new_client = await self._get_client()
-            response = await new_client.post(url, headers=headers, json=body)
-            await self._check_response_status(response)
-            return response.json()
-
-        response = await self._with_retry(_make_request)
+        response = await self._post_json_with_retry(url, headers, body)
         return await self._gemini_image_response_to_internal(
             response, model=request.model, background=request.background
         )

@@ -1,12 +1,7 @@
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from llm_proxy.api.schemas.models import PricingTier, PricingTimeWindow, ServiceTierRates
-from llm_proxy.config.types.model import (
-    TokenRateOverrides,
-    normalize_pricing_tiers,
-    normalize_pricing_time_windows,
-    normalize_service_tier_pricing,
-)
+from llm_proxy.config.types.model import PricingValidationMixin, TokenRateOverrides
 
 # The three overlay shapes are admin schemas of the models resource, so they
 # live with it (ADR-0023). The base-rate schemas inherit ``TokenRateOverrides``
@@ -122,7 +117,7 @@ class SyncPricingResult(BaseModel):
     selected_source: str | None = Field(None, description="Which pricing source was used")
 
 
-class PricingUpdateItem(TokenRateOverrides):
+class PricingUpdateItem(TokenRateOverrides, PricingValidationMixin):
     """Explicit pricing update for a single model-provider mapping.
 
     Only fields explicitly provided are written; a provided ``null`` clears the
@@ -150,21 +145,6 @@ class PricingUpdateItem(TokenRateOverrides):
     service_tier_pricing: dict[str, ServiceTierRatesOption] | None = Field(
         None, description="Per-service-tier rate overrides (null clears them)"
     )
-
-    @field_validator("pricing_tiers")
-    @classmethod
-    def validate_pricing_tiers(cls, v):
-        return normalize_pricing_tiers(v)
-
-    @field_validator("pricing_time_windows")
-    @classmethod
-    def validate_pricing_time_windows(cls, v):
-        return normalize_pricing_time_windows(v)
-
-    @field_validator("service_tier_pricing")
-    @classmethod
-    def validate_service_tier_pricing(cls, v):
-        return normalize_service_tier_pricing(v)
 
 
 class ApplyPricingRequest(BaseModel):

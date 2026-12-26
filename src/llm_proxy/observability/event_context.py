@@ -11,12 +11,8 @@ from typing import Any
 
 from llm_proxy.core.request_type import RequestType
 from llm_proxy.models.types import Usage
+from llm_proxy.serialization.providers.field_utils import is_int as _is_count
 from llm_proxy.serialization.usage import copy_usage, merge_latest, merge_latest_anthropic
-
-
-def _is_count(value: Any) -> bool:
-    """Whether a value is a count: an ``int``, and not a ``bool`` (which is one)."""
-    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _monotonic(current: Any, incoming: Any) -> int | None:
@@ -84,7 +80,7 @@ class EventContext:
 
     start_time: float = field(default_factory=time.perf_counter)
     start_timestamp: float = field(default_factory=time.time)
-    first_chunk_time: datetime | None = None  # For TTFT calculation
+    first_chunk_time: datetime | None = None
 
     # One record for every fact a provider reported about the turn (ADR-0025).
     # ``update_usage`` is its only writer, so each fact keeps the intake seam's merge
@@ -134,15 +130,12 @@ class EventContext:
 
     metadata: dict[str, Any] = field(default_factory=dict)
 
-    # The model name actually sent to the provider API
     provider_model_name: str | None = None
 
     fallback_attempts: list[dict[str, Any]] = field(default_factory=list)
 
-    # Same-provider retry tracking
     retry_attempts: list[dict[str, Any]] = field(default_factory=list)
 
-    # Key-level failover attempts within the same provider mapping
     key_attempts: list[dict[str, Any]] = field(default_factory=list)
 
     def update_usage(self, usage: Usage | None, *, anthropic: bool = False) -> None:
@@ -237,7 +230,6 @@ class EventContext:
         """Time to first token in milliseconds, or ``None`` if nothing streamed."""
         if self.first_chunk_time is None:
             return None
-        # Calculate from start_timestamp (unix) to first_chunk_time (datetime)
         return (self.first_chunk_time.timestamp() - self.start_timestamp) * 1000
 
     @property

@@ -19,10 +19,11 @@ reads to a classifier that only sees user turns (ADR-0018).
 """
 
 import collections
-import json
 import sys
 from pathlib import Path
 from typing import Any
+
+import orjson
 
 RAW = Path("/tmp/routing-eval/raw2")
 OUT = (
@@ -33,12 +34,12 @@ OUT = (
 
 
 def rows(name: str) -> list[dict[str, Any]]:
-    return [raw["row"] for raw in json.load((RAW / f"{name}.json").open())]
+    return [raw["row"] for raw in orjson.loads((RAW / f"{name}.json").read_bytes())]
 
 
 def records(name: str) -> list[dict[str, Any]]:
     """Pre-shaped records (the LongBench-v2 fetch stores flattened rows)."""
-    return json.load((RAW / f"{name}.json").open())
+    return orjson.loads((RAW / f"{name}.json").read_bytes())
 
 
 cases: list[dict[str, Any]] = []
@@ -140,7 +141,7 @@ for record in sorted(rows("mrcr_a"), key=lambda r: r["n_chars"]):
         break
     if record["n_chars"] > 150_000:
         continue
-    conv = json.loads(record["prompt"])
+    conv = orjson.loads(record["prompt"])
     if not isinstance(conv, list):
         continue
     taken_mrcr += 1
@@ -406,5 +407,5 @@ print("subset × tier:", dict(collections.Counter((c["subset"], c["expected_tier
 print("total:", len(final))
 with OUT.open("w") as handle:
     for case in final:
-        handle.write(json.dumps(case, ensure_ascii=False) + "\n")
+        handle.write(orjson.dumps(case).decode() + "\n")
 print("wrote", OUT)

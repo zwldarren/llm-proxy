@@ -15,6 +15,7 @@ import orjson
 from llm_proxy.core.exceptions import ProviderError
 
 _SSE_LINE_PREFIXES = ("data:", "event:", "id:", "retry:", ":")
+_SSE_BLOCK_SEP = re.compile(r"\r?\n\r?\n")
 
 
 def body_looks_like_sse(text: str) -> bool:
@@ -41,7 +42,7 @@ def aggregate_sse_to_response_object(text: str) -> dict[str, Any]:
     # SSE blocks are separated by a blank line; tolerate LF and CRLF framing.
     # The event type comes from the data payload's ``type``, falling back to the
     # ``event:`` line (some upstreams omit ``type``).
-    for block in re.split(r"\r?\n\r?\n", text):
+    for block in _SSE_BLOCK_SEP.split(text):
         event_line: str | None = None
         data_lines: list[str] = []
         for line in block.splitlines():

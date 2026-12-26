@@ -6,13 +6,14 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, SecretStr, field_validator
 
-from llm_proxy.config.types.validation import validate_parameter_overrides
+from llm_proxy.config.types.validation import ParameterOverridesValidators
 from llm_proxy.core.exceptions import ValidationError
 
 #: App-attribution values are sent as raw HTTP header values, whose encoding
 #: only accepts printable ASCII. Reject control characters and non-ASCII at
 #: config time instead of letting every request fail at runtime.
 _HEADER_VALUE_UNSAFE = re.compile(r"[^\x20-\x7e]")
+_WHITESPACE_RE = re.compile(r"\s")
 
 #: OpenRouter accepts at most two marketplace categories per application.
 _MAX_ATTRIBUTION_CATEGORIES = 2
@@ -46,7 +47,7 @@ class AppAttributionValidators:
     def _validate_attribution_url(cls, v: str | None) -> str | None:
         if v is None:
             return v
-        if re.search(r"\s", v):
+        if _WHITESPACE_RE.search(v):
             raise ValidationError("App attribution URL must not contain whitespace.")
         parsed = urlparse(v)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
@@ -147,7 +148,7 @@ class ProviderApiKeyConfig(BaseModel):
         return self.api_key.get_secret_value()
 
 
-class ProviderConfig(BaseModel):
+class ProviderConfig(BaseModel, ParameterOverridesValidators):
     type: str = Field(..., description="Provider type")
     api_key: SecretStr = Field(default=SecretStr(""), description="API key for the provider.")
     api_keys: list[ProviderApiKeyConfig] = Field(
@@ -209,8 +210,3 @@ class ProviderConfig(BaseModel):
         if info.data.get("type") == "openai-compatible" and not v:
             raise ValidationError("base_url is required for openai-compatible providers")
         return v
-
-    @field_validator("parameter_overrides")
-    @classmethod
-    def validate_parameter_overrides(cls, v):
-        return validate_parameter_overrides(v)

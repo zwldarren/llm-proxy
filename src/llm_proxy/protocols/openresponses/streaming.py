@@ -560,7 +560,7 @@ class OpenResponsesStreamingTransformer(PendingTerminalState, StreamingTransform
             return False
 
         accumulated = self.get_accumulated_output()
-        # Walk backwards to find the last web search block
+        # Find the last web search block
         for i in range(len(accumulated) - 1, -1, -1):
             block = accumulated[i]
             if isinstance(block, (ToolUseBlock, ServerToolUseBlock)) and (

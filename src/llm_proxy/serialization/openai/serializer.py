@@ -291,7 +291,6 @@ class OpenAIResponsesProviderSerializer(ProviderSerializer):
         if request.tool_choice:
             body["tool_choice"] = self._build_tool_choice(request.tool_choice)
 
-        # Build reasoning dict from thinking config + extra
         reasoning = self._build_reasoning(request)
         if reasoning:
             body["reasoning"] = reasoning

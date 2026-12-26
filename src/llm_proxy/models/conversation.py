@@ -8,8 +8,16 @@ from llm_proxy.models.content_blocks import ContentBlock, TextBlock
 RoleName = Literal["system", "developer"]
 
 
+class _TextContentMixin:
+    content: list[ContentBlock]
+
+    @property
+    def text_content(self) -> str:
+        return "".join(block.text for block in self.content if isinstance(block, TextBlock))
+
+
 @dataclass
-class SystemMessage:
+class SystemMessage(_TextContentMixin):
     """System or developer message. Content is always a list of blocks for
     consistency with ``Message``; OpenAI allows ``name`` for disambiguation."""
 
@@ -30,13 +38,9 @@ class SystemMessage:
             name=name,
         )
 
-    @property
-    def text_content(self) -> str:
-        return "".join(block.text for block in self.content if isinstance(block, TextBlock))
-
 
 @dataclass
-class Message:
+class Message(_TextContentMixin):
     role: Literal["user", "assistant", "tool", "developer", "function", "system"]
     content: list[ContentBlock]
     name: str | None = None
@@ -50,10 +54,6 @@ class Message:
     # Provider-specific assistant fields that must survive a rebuild (Mistral
     # ``prefix: true``). Emitted only by dialects that document the field.
     provider_extra: dict[str, Any] | None = None
-
-    @property
-    def text_content(self) -> str:
-        return "".join(block.text for block in self.content if isinstance(block, TextBlock))
 
 
 @dataclass

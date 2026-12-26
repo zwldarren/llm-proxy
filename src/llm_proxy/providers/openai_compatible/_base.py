@@ -35,7 +35,6 @@ from llm_proxy.providers.reasoning import (
     normalize_reasoning_in_response_body,
     normalize_reasoning_in_stream_chunk,
 )
-from llm_proxy.serialization.context import BuildContext
 from llm_proxy.serialization.openai.components.request_builder import OpenAIRequestBuilder
 from llm_proxy.serialization.openai.components.response_parser import OpenAIResponseParser
 from llm_proxy.serialization.providers import get_provider_serializer
@@ -120,9 +119,6 @@ class OpenAICompatibleBase(
             serializer = get_provider_serializer("openrouter")
         self._chat_serializer = serializer
         return serializer
-
-    def _build_chat_raw(self, request: InternalRequest, context: BuildContext) -> dict[str, Any]:
-        return self._get_serializer().build_provider_request(request, context)
 
     def _build_request_body(self, request: InternalRequest) -> dict[str, Any]:
         outbound = self._build_outbound_body(request, request_type="chat")

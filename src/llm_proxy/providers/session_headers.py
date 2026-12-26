@@ -8,9 +8,11 @@ and :mod:`llm_proxy.providers.opencode.session`.
 
 import contextvars
 import hashlib
-import json
+import re
 from collections.abc import Mapping
 from typing import Any
+
+import orjson
 
 from llm_proxy.core.conversation_key import (
     MAX_SESSION_ID_LENGTH,
@@ -65,6 +67,7 @@ _CODEX_SESSION_HEADERS = ("session-id", "session_id", "thread-id", "thread_id")
 MAX_TURN_METADATA_LENGTH = 8192
 
 _KNOWN_HEADERS = frozenset(SESSION_HEADER_PRIORITY) | {TURN_METADATA_HEADER}
+_SAFE_HEADER_VALUE_RE = re.compile(r"[\x20-\x7e\t]*\Z")
 
 #: Keys inside Codex's turn-metadata JSON that carry the conversation id.
 _TURN_METADATA_KEYS = (*SESSION_ID_ALIASES, *THREAD_ID_ALIASES)
@@ -78,7 +81,7 @@ _upstream_session_headers: contextvars.ContextVar[dict[str, str] | None] = conte
 
 def _is_header_value_safe(value: str) -> bool:
     """Whether a raw header value can be reflected upstream unchanged."""
-    return all(0x20 <= ord(char) <= 0x7E or char == "\t" for char in value)
+    return _SAFE_HEADER_VALUE_RE.prefixmatch(value) is not None
 
 
 def _session_id_from_turn_metadata(raw: str) -> str | None:
@@ -86,7 +89,7 @@ def _session_id_from_turn_metadata(raw: str) -> str | None:
     if len(raw) > MAX_TURN_METADATA_LENGTH or not _is_header_value_safe(raw):
         return None
     try:
-        data = json.loads(raw)
+        data = orjson.loads(raw)
     except TypeError, ValueError:
         return None
     if not isinstance(data, dict):

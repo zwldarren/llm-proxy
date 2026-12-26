@@ -1,6 +1,5 @@
 """Anthropic provider implementation using native HTTP calls."""
 
-import copy
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -26,7 +25,7 @@ from llm_proxy.providers.anthropic.client_headers import (
 from llm_proxy.providers.base import BaseHttpProvider, extract_rate_limit_headers
 from llm_proxy.providers.capabilities import ChatCapabilityMixin
 from llm_proxy.serialization.anthropic import (
-    normalize_anthropic_messages,
+    normalize_native_anthropic_body,
     parse_usage_and_provider_extras,
 )
 from llm_proxy.serialization.providers import get_provider_serializer
@@ -72,19 +71,9 @@ class AnthropicAdapter(ChatCapabilityMixin, BaseHttpProvider):
         merge_client_headers(headers, get_client_headers())
         return headers
 
-    def _build_chat_raw(self, request, context):
-        return _serializer.build_provider_request(request, context)
-
     def native_body_hook(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Structural message repairs (cc-switch parity) for native bodies.
-
-        Mutates a deep-copied messages list: the list inside the body is shared
-        with the stashed raw protocol body, which must never be mutated in place.
-        """
-        messages = body.get("messages")
-        if isinstance(messages, list):
-            body["messages"] = normalize_anthropic_messages(copy.deepcopy(messages))
-        return body
+        """Structural message repairs (cc-switch parity) for native bodies."""
+        return normalize_native_anthropic_body(body)
 
     def _stream_body(self, request: InternalRequest) -> dict[str, Any]:
         # Bodies arrive fully prepared: the passthrough seam handles native

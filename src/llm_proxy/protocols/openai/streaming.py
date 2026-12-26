@@ -16,7 +16,6 @@ from llm_proxy.core.exceptions import ProviderError
 from llm_proxy.models.content_blocks import ContentBlock
 from llm_proxy.models.finish_reasons import to_openai_finish_reason
 from llm_proxy.models.internal import ChoiceData
-from llm_proxy.models.types import Usage
 from llm_proxy.serialization._shared_degradation import image_url_from_part
 from llm_proxy.serialization.openai.annotations import (
     annotation_visible_link,
@@ -580,14 +579,6 @@ class OpenAIStreamingTransformer(StreamingTransformer):
             self._emitted_usage_chunk = True
         chunks.append("data: [DONE]\n\n")
         return "".join(chunks)
-
-    def _own_usage(self) -> Usage | None:
-        """The turn's canonical usage record, from the shared intake accumulator.
-
-        The seam parses provider frames (ADR-0025), so the dialect decisions (cache
-        alias lift, DeepSeek fold, cost precedence) live in the chat adapter.
-        """
-        return self._usage.result()
 
     def web_search_result_block(
         self,

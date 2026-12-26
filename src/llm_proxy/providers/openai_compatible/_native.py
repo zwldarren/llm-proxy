@@ -13,7 +13,6 @@ is not natively supported. ``endpoint_base_urls`` overrides (keys
 take it, so the reasoning-echo guarantee keeps applying.
 """
 
-import copy
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -32,7 +31,7 @@ from llm_proxy.providers.openai.client_headers import (
 )
 from llm_proxy.providers.openai_compatible._base import OpenAICompatibleBase
 from llm_proxy.serialization.anthropic import (
-    normalize_anthropic_messages,
+    normalize_native_anthropic_body,
     parse_usage_and_provider_extras,
 )
 from llm_proxy.serialization.openai.serializer import parse_usage_from_response
@@ -149,16 +148,8 @@ class NativePassthroughChatBase(OpenAICompatibleBase):
         return headers
 
     def native_body_hook(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Anthropic-shaped native bodies get the structural message repairs.
-
-        Responses-shaped bodies carry ``input`` items instead of ``messages`` and
-        pass through untouched. The repairs run on a deep copy: the messages list is
-        shared with the stashed raw protocol body, which must never be mutated.
-        """
-        messages = body.get("messages")
-        if isinstance(messages, list):
-            body["messages"] = normalize_anthropic_messages(copy.deepcopy(messages))
-        return body
+        """Repair Anthropic-shaped native bodies; Responses-shaped ones pass untouched."""
+        return normalize_native_anthropic_body(body)
 
     def _native_request_parts(
         self, request: InternalRequest, *, stream: bool

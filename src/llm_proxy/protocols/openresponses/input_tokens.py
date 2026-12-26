@@ -33,7 +33,7 @@ _COUNT_FIELDS = (
 
 def _estimate_input_tokens(request: InputTokensRequest) -> int:
     """Local prompt-token estimate (o200k) — the fallback when the upstream cannot answer."""
-    import json
+    import orjson
 
     from llm_proxy.billing.tokens import count_tokens
 
@@ -60,9 +60,7 @@ def _estimate_input_tokens(request: InputTokensRequest) -> int:
                 ):
                     subtotal += count_value(item)
                 elif key in ("parameters", "schema") and isinstance(item, dict):
-                    subtotal += count_tokens(
-                        json.dumps(item, separators=(",", ":"), ensure_ascii=False)
-                    )
+                    subtotal += count_tokens(orjson.dumps(item).decode())
             return subtotal
         return 0
 

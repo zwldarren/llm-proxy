@@ -353,18 +353,36 @@ class BaseHttpProvider(BaseAdapter, ABC):
     ) -> dict[str, Any]:
         return await self._with_retry(lambda: self._post_json(url, headers, body))
 
-    async def _post_json_response_with_retry(
-        self, url: str, headers: dict[str, str], body: dict[str, Any]
+    async def _post_response_with_retry(
+        self,
+        url: str,
+        headers: dict[str, str],
+        *,
+        json_body: dict[str, Any] | None = None,
+        data: dict[str, Any] | None = None,
+        files: Any = None,
     ) -> Any:
-        """Post JSON and return the raw HTTP response so callers can read headers."""
+        """POST and check status, retrying retryable failures on a fresh client.
+
+        ``json_body`` selects JSON; otherwise ``data``/``files`` select multipart.
+        """
 
         async def _make_request():
             client = await self._get_client()
-            response = await client.post(url, headers=headers, json=body)
+            if json_body is not None:
+                response = await client.post(url, headers=headers, json=json_body)
+            else:
+                response = await client.post(url, headers=headers, data=data, files=files)
             await self._check_response_status(response)
             return response
 
         return await self._with_retry(_make_request)
+
+    async def _post_json_response_with_retry(
+        self, url: str, headers: dict[str, str], body: dict[str, Any]
+    ) -> Any:
+        """Post JSON and return the raw HTTP response so callers can read headers."""
+        return await self._post_response_with_retry(url, headers, json_body=body)
 
     async def _post_raw(self, url: str, headers: dict[str, str], body: dict[str, Any]) -> bytes:
         client = await self._get_client()

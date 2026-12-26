@@ -10,10 +10,10 @@ escape hatch, why the judge never sees assistant or tool content, and why the
 upstream ``confidence`` field is never used as a vote's confidence.
 """
 
-import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from llm_proxy.core.utils import compact_json_text
 from llm_proxy.routing.message_extract import message_has_image, message_text
 from llm_proxy.routing.signal_tuning import system_prompt_has_structured_output_constraint
 from llm_proxy.routing.structural import estimate_tokens
@@ -344,7 +344,7 @@ def parse_judge_answers(answers: Any) -> JudgeVerdict:
 
 def render_state(state: dict[str, Any]) -> str:
     """Serialise a judge state for a provider that takes a string ``state``."""
-    return json.dumps(state, ensure_ascii=False, separators=(",", ":"))
+    return compact_json_text(state)
 
 
 __all__ = [

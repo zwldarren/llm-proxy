@@ -3,7 +3,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from llm_proxy.core.utils import image_media_type_from_base64
-from llm_proxy.models.types import Usage
 from llm_proxy.serialization.ollama.metrics import extract_ollama_metrics
 from llm_proxy.serialization.ollama.tool_utils import convert_logprobs, normalize_tool_calls
 from llm_proxy.serialization.usage import UsageAccumulator
@@ -218,9 +217,6 @@ class OllamaChunkConverter(OllamaStreamingMixin, StreamingTransformer):
                 ],
             }
         ]
-
-    def _own_usage(self) -> Usage | None:
-        return self._usage.result()
 
     def transform(self, chunk: str | dict[str, Any]) -> str | None:
         """Protocol-side transform, present only to satisfy the ABC."""

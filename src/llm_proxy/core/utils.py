@@ -6,6 +6,8 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
+import orjson
+
 from llm_proxy.observability.logger import get_logger
 
 logger = get_logger(__name__)
@@ -101,7 +103,10 @@ def reported_int(value: Any) -> int | None:
 
 def compact_json_text(value: Any) -> str:
     """Serialize as compact JSON, keeping non-ASCII characters literal."""
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    try:
+        return orjson.dumps(value).decode()
+    except TypeError:
+        return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
 def coerce_float(value: Any) -> float | None:
@@ -139,6 +144,7 @@ _DATA_URI_PATTERN = re.compile(
     r"data:([^;,]*)(?:;[^;,]*)*;base64,(.+)",
     re.IGNORECASE | re.DOTALL,
 )
+_WHITESPACE_RE = re.compile(r"\s+")
 
 
 def parse_data_uri(url: str) -> tuple[str | None, str] | None:
@@ -157,7 +163,7 @@ def parse_data_uri(url: str) -> tuple[str | None, str] | None:
     media_type = match.group(1).strip().lower() or None
     if media_type == "image/jpg":
         media_type = "image/jpeg"
-    data = "".join(match.group(2).split())
+    data = _WHITESPACE_RE.sub("", match.group(2))
     if not data:
         return None
     return media_type, data
@@ -260,11 +266,12 @@ def create_image_source_from_url(url: str, _detail: str | None = None) -> Any:
 
 
 _TOOL_ID_RE = re.compile(r"[a-zA-Z0-9_-]+$")
+_TOOL_ID_SANITIZE_RE = re.compile(r"[^a-zA-Z0-9_]")
 
 
 def server_tool_id(tool_id: str) -> str:
     """A legal ``srvtoolu_`` id for a proxy-side intercepted server tool call."""
     if tool_id.startswith("srvtoolu_") and _TOOL_ID_RE.prefixmatch(tool_id):
         return tool_id
-    suffix = re.sub(r"[^a-zA-Z0-9_]", "_", tool_id).strip("_") or "call"
+    suffix = _TOOL_ID_SANITIZE_RE.sub("_", tool_id).strip("_") or "call"
     return f"srvtoolu_{suffix}"

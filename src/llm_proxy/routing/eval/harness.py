@@ -10,12 +10,13 @@ counts as an abstention, never a wrong answer: the escape hatch is a designed
 outcome, and folding it into the mismatch column would penalize it.
 """
 
-import json
 import random
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+import orjson
 
 from llm_proxy.routing.api import route
 from llm_proxy.routing.config import DEFAULT_CONFIG
@@ -118,8 +119,8 @@ def load_cases(path: Path | None = None) -> list[EvalCase]:
         if not line or line.startswith("//"):
             continue
         try:
-            raw = json.loads(line)
-        except json.JSONDecodeError as exc:
+            raw = orjson.loads(line)
+        except orjson.JSONDecodeError as exc:
             raise ValueError(f"{source}:{lineno}: invalid JSON: {exc}") from exc
         case_id = raw.get("id")
         if not isinstance(case_id, str) or not case_id:
