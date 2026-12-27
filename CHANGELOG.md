@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.7.0](https://github.com/zwldarren/llm-proxy/compare/v0.6.9...v0.7.0) (2026-12-27)
+
+
+### Features
+
+* **frontend:** add theme palette system and split oversized views ([1eae76e](https://github.com/zwldarren/llm-proxy/commit/1eae76ec9a67ee9147b6a42087ad14a1b6af2fff))
+
+
+### Bug Fixes
+
+* close wire-contract and provider audit findings ([d4fe04c](https://github.com/zwldarren/llm-proxy/commit/d4fe04cb29c7bd9b163ac8f0dea1165c22c6187d))
+* **frontend:** track components/logs after anchoring gitignore rule ([5ca4087](https://github.com/zwldarren/llm-proxy/commit/5ca40878982813c7eeba253066fd18aec9202ea7))
+* **streaming:** prefetch native streams so setup failures fall back ([0fde3a3](https://github.com/zwldarren/llm-proxy/commit/0fde3a3bc4e7e60c989414191fbcdb92f1590578))
+
 ## [0.6.9](https://github.com/zwldarren/llm-proxy/compare/v0.6.8...v0.6.9) (2026-12-21)
 
 
