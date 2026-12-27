@@ -36,6 +36,9 @@ export const STORAGE_KEYS = {
   MCP_SERVERS_VIEW_MODE: "llm-proxy:mcp-servers-view-mode",
   SIDEBAR_EXPANDED_GROUPS: "llm-proxy:sidebar-expanded-groups",
 
-  // Locale
+  // Theme & locale
   LOCALE: "locale",
+  // Owned by vueuse `useColorMode` in composables/useTheme.ts; index.html reads it pre-paint.
+  COLOR_MODE: "vueuse-color-scheme",
+  THEME_PALETTE: "llm-proxy:theme-palette",
 } as const;

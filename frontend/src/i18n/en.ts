@@ -49,8 +49,9 @@ export default {
     closeMenu: "Close menu",
     search: "Search",
     commandPalette: "Command palette",
-    commandPaletteDescription: "Search routes and recent logs, then jump to them.",
-    commandPalettePlaceholder: "Search routes or recent logs…",
+    commandPaletteDescription:
+      "Search routes, theme settings and recent logs, then jump to or apply them.",
+    commandPalettePlaceholder: "Search routes, themes or recent logs…",
     commandPaletteNav: "navigate",
     commandPaletteClose: "close",
     commandPaletteResultCount: "{count} result|{count} results",
@@ -1273,6 +1274,12 @@ export default {
     languageDescription: "Switch languages without reloading.",
     theme: "Theme",
     themeDescription: "Light, dark, or follow your device.",
+    colorMode: "Color mode",
+    colorModeDescription: "Light, dark, or follow your device.",
+    palette: "Color theme",
+    paletteDescription:
+      "Surface and accent palette. Each theme has its own tuned light and dark variants.",
+    paletteShortcutHint: "Press {shortcut} to switch color mode or theme from the command palette.",
     server: "Server Configuration",
     serverDescription: "Manage server settings and model pricing sync.",
     serverLogs: "Log Management",
@@ -1492,6 +1499,26 @@ export default {
     light: "Light",
     dark: "Dark",
     system: "System",
+    defaultBadge: "Default",
+    current: "Current",
+    palettes: {
+      flight: {
+        name: "Flight Plate",
+        description: "Indigo-slate night chart with aviation cobalt (default).",
+      },
+      ocean: {
+        name: "Ocean",
+        description: "Marine slate surfaces with a crisp cyan accent.",
+      },
+      nebula: {
+        name: "Nebula",
+        description: "Plum-violet surfaces with an amethyst accent.",
+      },
+      graphite: {
+        name: "Graphite",
+        description: "Neutral monochrome surfaces and ink accents, free of color noise.",
+      },
+    },
   },
 
   // Language

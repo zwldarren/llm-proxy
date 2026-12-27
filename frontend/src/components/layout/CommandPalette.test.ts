@@ -79,6 +79,8 @@ async function mountOpenPalette() {
 describe("CommandPalette semantics", () => {
   beforeEach(() => {
     push.mockClear();
+    window.localStorage.removeItem("llm-proxy:theme-palette");
+    document.documentElement.removeAttribute("data-theme");
   });
 
   it("exposes the search field as a combobox owning the listbox", async () => {
@@ -145,5 +147,30 @@ describe("CommandPalette semantics", () => {
 
     expect(push).toHaveBeenCalledTimes(1);
     expect(push).toHaveBeenCalledWith("/logs");
+  });
+
+  it("switches color theme from a theme command without navigating", async () => {
+    const wrapper = await mountOpenPalette();
+    const input = wrapper.get('[role="combobox"]');
+
+    await input.setValue("graphite");
+    const options = wrapper.findAll('[role="option"]');
+    expect(options.length).toBeGreaterThan(0);
+    expect(options[0]!.attributes("aria-selected")).toBe("true");
+
+    await input.trigger("keydown", { key: "Enter" });
+
+    expect(document.documentElement.getAttribute("data-theme")).toBe("graphite");
+    expect(push).not.toHaveBeenCalled();
+
+    await nextTick();
+    const paletteOptions = wrapper
+      .findAll('[role="option"]')
+      .filter((option) => option.text().includes("theme.palettes."));
+    const currentPaletteOptions = paletteOptions.filter((option) =>
+      option.text().includes("theme.current")
+    );
+    expect(currentPaletteOptions).toHaveLength(1);
+    expect(currentPaletteOptions[0]!.text()).toContain("theme.palettes.graphite.name");
   });
 });

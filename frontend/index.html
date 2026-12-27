@@ -16,6 +16,11 @@
           var prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
           var dark = stored === "light" ? false : stored === "auto" ? prefersDark : true;
           document.documentElement.classList.toggle("dark", dark);
+          // Palette preset (constants/themes.ts); ignore unknown values so <html> never holds a stale attribute.
+          var palette = localStorage.getItem("llm-proxy:theme-palette");
+          if (palette === "ocean" || palette === "nebula" || palette === "graphite") {
+            document.documentElement.setAttribute("data-theme", palette);
+          }
         } catch {
           // Storage unavailable (private mode): fall back to the dark default.
           document.documentElement.classList.add("dark");

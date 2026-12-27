@@ -1,0 +1,249 @@
+/* ========================================
+ * Alternative color palettes (`data-theme` on `<html>`)
+ * ========================================
+ * Orthogonal to `.dark`: each palette supplies a light (`:not(.dark)`) and a
+ * dark (`.dark`) block overriding only surfaces, primary accent and rail.
+ * Status, corridor-magenta, action/HTTP and JSON tokens stay shared with the
+ * default Flight Plate blocks above so semantic hues never change meaning.
+ * Default `flight` has no attribute selector — bare `:root` / `.dark` apply.
+ * Text tokens in every block below clear WCAG AA (>= 4.5:1) on page, card,
+ * muted and rail surfaces; check new values before editing lightness.
+ */
+
+/* Ocean — marine slate surfaces, cyan accent (dark-mode button ink on cyan fill) */
+:root[data-theme="ocean"]:not(.dark) {
+  --sheen-overlay: 0 18px 40px -20px hsl(206 40% 12% / 0.16);
+
+  --background: 204 30% 96.5%;
+  --foreground: 208 45% 12%;
+  --card: 0 0% 100%;
+  --card-foreground: 208 45% 12%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 208 45% 12%;
+
+  --primary: 194 90% 30%;
+  --primary-foreground: 0 0% 100%;
+  --primary-ink: 194 95% 27%;
+
+  --secondary: 200 25% 92%;
+  --secondary-foreground: 206 36% 18%;
+  --muted: 202 24% 91.5%;
+  --muted-foreground: 204 18% 36%;
+  --accent: 198 30% 88%;
+  --accent-foreground: 198 70% 22%;
+
+  --destructive-ink: 4 68% 38%;
+
+  --border: 202 22% 83%;
+  --input: 202 22% 83%;
+  --ring: 194 90% 30%;
+
+  --sidebar: 206 34% 92.5%;
+  --sidebar-foreground: 206 36% 18%;
+  --sidebar-primary: 194 90% 30%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 198 36% 87%;
+  --sidebar-accent-foreground: 196 85% 25%;
+  --sidebar-border: 202 24% 84%;
+  --sidebar-ring: 194 90% 30%;
+
+  --code-bg: 202 24% 94.5%;
+  --code-header-bg: 202 24% 91%;
+  --code-border: 202 20% 83%;
+}
+
+:root[data-theme="ocean"].dark {
+  --background: 206 42% 9%;
+  --foreground: 196 25% 94%;
+  --card: 206 36% 12.5%;
+  --card-foreground: 196 25% 94%;
+  --popover: 206 36% 12.5%;
+  --popover-foreground: 196 25% 94%;
+
+  --primary: 190 85% 52%;
+  --primary-foreground: 206 60% 8%;
+  --primary-ink: 188 85% 72%;
+
+  --secondary: 206 28% 16%;
+  --secondary-foreground: 196 22% 90%;
+  --muted: 206 26% 15%;
+  --muted-foreground: 204 16% 67%;
+  --accent: 204 30% 19%;
+  --accent-foreground: 196 25% 95%;
+
+  --border: 206 24% 21%;
+  --input: 206 24% 21%;
+  --ring: 190 85% 52%;
+
+  --sidebar: 208 48% 6.5%;
+  --sidebar-foreground: 200 22% 88%;
+  --sidebar-primary: 190 85% 52%;
+  --sidebar-primary-foreground: 206 60% 8%;
+  --sidebar-accent: 204 32% 15%;
+  --sidebar-accent-foreground: 196 30% 96%;
+  --sidebar-border: 206 26% 15%;
+  --sidebar-ring: 190 85% 52%;
+
+  --code-bg: 207 44% 7.5%;
+  --code-header-bg: 206 38% 10.5%;
+  --code-border: 206 26% 18%;
+}
+
+/* Nebula — plum-violet surfaces, amethyst accent */
+:root[data-theme="nebula"]:not(.dark) {
+  --sheen-overlay: 0 18px 40px -20px hsl(266 35% 14% / 0.16);
+
+  --background: 268 26% 97%;
+  --foreground: 266 40% 13%;
+  --card: 0 0% 100%;
+  --card-foreground: 266 40% 13%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 266 40% 13%;
+
+  --primary: 272 72% 45%;
+  --primary-foreground: 0 0% 100%;
+  --primary-ink: 272 75% 38%;
+
+  --secondary: 268 24% 93%;
+  --secondary-foreground: 266 30% 20%;
+  --muted: 268 22% 92.5%;
+  --muted-foreground: 268 15% 39%;
+  --accent: 270 32% 90%;
+  --accent-foreground: 272 60% 32%;
+
+  --destructive-ink: 4 68% 38%;
+
+  --border: 268 20% 85%;
+  --input: 268 20% 85%;
+  --ring: 272 72% 45%;
+
+  --sidebar: 268 30% 94%;
+  --sidebar-foreground: 266 30% 20%;
+  --sidebar-primary: 272 72% 45%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 270 36% 89%;
+  --sidebar-accent-foreground: 272 62% 36%;
+  --sidebar-border: 268 22% 86%;
+  --sidebar-ring: 272 72% 45%;
+
+  --code-bg: 268 24% 94.5%;
+  --code-header-bg: 268 22% 91%;
+  --code-border: 268 20% 84%;
+}
+
+:root[data-theme="nebula"].dark {
+  --background: 266 38% 10.5%;
+  --foreground: 268 25% 95%;
+  --card: 266 32% 14%;
+  --card-foreground: 268 25% 95%;
+  --popover: 266 32% 14%;
+  --popover-foreground: 268 25% 95%;
+
+  --primary: 272 72% 56%;
+  --primary-foreground: 0 0% 100%;
+  --primary-ink: 272 88% 78%;
+
+  --secondary: 266 26% 18%;
+  --secondary-foreground: 268 22% 92%;
+  --muted: 266 24% 17%;
+  --muted-foreground: 268 16% 68%;
+  --accent: 268 28% 22%;
+  --accent-foreground: 268 30% 96%;
+
+  --border: 266 22% 24%;
+  --input: 266 22% 24%;
+  --ring: 272 72% 56%;
+
+  --sidebar: 268 44% 8%;
+  --sidebar-foreground: 268 20% 88%;
+  --sidebar-primary: 272 72% 56%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 266 30% 17%;
+  --sidebar-accent-foreground: 270 32% 96%;
+  --sidebar-border: 266 26% 18%;
+  --sidebar-ring: 272 72% 56%;
+
+  --code-bg: 268 42% 8.5%;
+  --code-header-bg: 266 34% 11.5%;
+  --code-border: 266 24% 20%;
+}
+
+/* Graphite — neutral monochrome surfaces, ink primary (no chroma on controls) */
+:root[data-theme="graphite"]:not(.dark) {
+  --sheen-overlay: 0 18px 40px -20px hsl(240 10% 12% / 0.16);
+
+  --background: 240 5% 96.5%;
+  --foreground: 240 8% 10%;
+  --card: 0 0% 100%;
+  --card-foreground: 240 8% 10%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 240 8% 10%;
+
+  --primary: 240 8% 14%;
+  --primary-foreground: 0 0% 100%;
+  --primary-ink: 240 10% 12%;
+
+  --secondary: 240 4% 91%;
+  --secondary-foreground: 240 6% 16%;
+  --muted: 240 4% 90.5%;
+  --muted-foreground: 240 3% 35%;
+  --accent: 240 4% 88%;
+  --accent-foreground: 240 8% 12%;
+
+  --destructive-ink: 4 68% 38%;
+
+  --border: 240 5% 82%;
+  --input: 240 5% 82%;
+  --ring: 240 8% 20%;
+
+  --sidebar: 240 6% 92.5%;
+  --sidebar-foreground: 240 6% 16%;
+  --sidebar-primary: 240 8% 14%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 240 5% 86%;
+  --sidebar-accent-foreground: 240 10% 10%;
+  --sidebar-border: 240 5% 84%;
+  --sidebar-ring: 240 8% 20%;
+
+  --code-bg: 240 5% 94.5%;
+  --code-header-bg: 240 4% 91%;
+  --code-border: 240 5% 83%;
+}
+
+:root[data-theme="graphite"].dark {
+  --background: 240 6% 8%;
+  --foreground: 0 0% 94%;
+  --card: 240 5% 11%;
+  --card-foreground: 0 0% 94%;
+  --popover: 240 5% 12%;
+  --popover-foreground: 0 0% 94%;
+
+  /* Monochrome primary: light neutral fill with dark ink, brighter ink for text. */
+  --primary: 0 0% 92%;
+  --primary-foreground: 240 8% 8%;
+  --primary-ink: 0 0% 96%;
+
+  --secondary: 240 4% 16%;
+  --secondary-foreground: 0 0% 90%;
+  --muted: 240 4% 15%;
+  --muted-foreground: 240 3% 66%;
+  --accent: 240 4% 19%;
+  --accent-foreground: 0 0% 96%;
+
+  --border: 240 4% 21%;
+  --input: 240 4% 23%;
+  --ring: 0 0% 80%;
+
+  --sidebar: 240 7% 6%;
+  --sidebar-foreground: 0 0% 88%;
+  --sidebar-primary: 0 0% 92%;
+  --sidebar-primary-foreground: 240 8% 8%;
+  --sidebar-accent: 240 4% 14%;
+  --sidebar-accent-foreground: 0 0% 98%;
+  --sidebar-border: 240 4% 16%;
+  --sidebar-ring: 0 0% 80%;
+
+  --code-bg: 240 6% 6%;
+  --code-header-bg: 240 5% 9%;
+  --code-border: 240 4% 18%;
+}

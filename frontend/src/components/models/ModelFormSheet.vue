@@ -1,0 +1,1002 @@
+<script setup lang="ts">
+import { Box, Check, Plus, Settings, X } from "@lucide/vue";
+import { useI18n } from "vue-i18n";
+import BrandMark from "@/components/common/BrandMark.vue";
+import ProviderModelSelector from "@/components/common/ProviderModelSelector.vue";
+import ParameterOverridesBuilder from "@/components/config/ParameterOverridesBuilder.vue";
+import CapabilityToggle from "@/components/models/CapabilityToggle.vue";
+import PricingTierEditor from "@/components/models/PricingTierEditor.vue";
+import PricingTimeWindowEditor from "@/components/models/PricingTimeWindowEditor.vue";
+import ServiceTierPricingEditor from "@/components/models/ServiceTierPricingEditor.vue";
+import { filterChipClass } from "@/components/models/chipStyles";
+import {
+  BOUND_CAPABILITIES,
+  CAPABILITY_META,
+  INFO_CAPABILITIES,
+} from "@/components/plaza/capabilities";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NumberInput } from "@/components/ui/number-input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Sheet, SheetContent, SheetFooter, SheetHeader } from "@/components/ui/sheet";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import type { useModelForm } from "@/composables/useModelForm";
+import { ROUTING_MODES } from "@/constants/model";
+import { modelIcon } from "@/utils/icons";
+import type { ProviderRead } from "@/types/schemas";
+
+const props = defineProps<{
+  open: boolean;
+  isEditing: boolean;
+  isSaving: boolean;
+  isLoading: boolean;
+  providers: ProviderRead[];
+  providersReady: boolean;
+  modelForm: ReturnType<typeof useModelForm>;
+}>();
+
+const emit = defineEmits<{
+  "update:open": [value: boolean];
+  close: [];
+  save: [];
+  "go-to-providers": [];
+}>();
+
+const { t } = useI18n();
+
+const {
+  form: newModel,
+  parameterOverrides,
+  getCapability,
+  setCapability,
+  addProvider,
+  removeProvider,
+  openProviderEditDialog,
+  descriptionModel,
+  statusModel,
+  familyModel,
+  knowledgeModel,
+  releaseDateModel,
+} = props.modelForm;
+</script>
+
+<template>
+  <!-- Create/Edit Sheet (slides in from the right) -->
+  <Sheet :open="open" @update:open="emit('update:open', $event)">
+    <SheetContent side="right" size="xl">
+      <SheetHeader
+        :icon="Box"
+        :title="isEditing ? t('models.editModel') : t('models.addModel')"
+        :description="
+          isEditing ? t('models.editModelDescription') : t('models.addModelDescription')
+        "
+      />
+
+      <Tabs default-value="general" class="flex-1 flex flex-col min-h-0 w-full">
+        <div class="px-4 sm:px-6 pt-4 shrink-0">
+          <TabsList class="grid h-auto w-full grid-cols-2 gap-1 sm:grid-cols-3 lg:grid-cols-6">
+            <TabsTrigger value="general">{{ t("common.general") }}</TabsTrigger>
+            <TabsTrigger value="capabilities">{{ t("common.capabilities") }}</TabsTrigger>
+            <TabsTrigger value="pricing">{{ t("common.pricing") }}</TabsTrigger>
+            <TabsTrigger value="routing">{{ t("common.routing") }}</TabsTrigger>
+            <TabsTrigger value="overrides">{{ t("common.overrides") }}</TabsTrigger>
+            <TabsTrigger value="advanced">{{ t("common.advanced") }}</TabsTrigger>
+          </TabsList>
+        </div>
+
+        <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
+          <TabsContent value="general" class="space-y-4 mt-0">
+            <div class="grid gap-2">
+              <Label for="modelName"
+                >{{ t("models.modelName") }} <span class="text-status-error">*</span></Label
+              >
+              <Input
+                id="modelName"
+                v-model="newModel.name"
+                :placeholder="t('placeholders.modelName')"
+              />
+              <p class="text-[11px] text-muted-foreground">
+                {{ t("models.modelNameHelperText") }}
+              </p>
+            </div>
+
+            <div class="space-y-3">
+              <!-- A model without an upstream cannot route. The mapping row's
+                   provider selector used to appear empty with no explanation. -->
+              <div
+                v-if="providersReady && providers.length === 0"
+                class="flex flex-col gap-3 rounded-lg border border-border/60 bg-muted/20 p-3.5 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div class="min-w-0">
+                  <p class="text-sm font-medium text-foreground">
+                    {{ t("models.noProvidersTitle") }}
+                  </p>
+                  <p class="mt-0.5 text-xs leading-normal text-muted-foreground">
+                    {{ t("models.noProvidersHint") }}
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  class="shrink-0"
+                  @click="emit('go-to-providers')"
+                >
+                  {{ t("models.configureProvider") }}
+                </Button>
+              </div>
+
+              <div class="flex items-center justify-between">
+                <Label class="text-sm font-medium"
+                  >{{ t("models.providers") }} <span class="text-status-error">*</span></Label
+                >
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  :disabled="providers.length === 0"
+                  @click="addProvider"
+                  class="h-7 text-[11px]"
+                >
+                  <Plus class="w-3 h-3 mr-1" />
+                  {{ t("models.addProvider") }}
+                </Button>
+              </div>
+
+              <div class="flight-card overflow-hidden">
+                <div
+                  v-if="newModel.providers.length > 0"
+                  class="hidden gap-3 border-b border-border/60 bg-muted/30 px-3 py-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground sm:grid"
+                  :class="
+                    newModel.providers.length > 1
+                      ? 'sm:grid-cols-[1.5fr_2fr_72px_72px_88px]'
+                      : 'sm:grid-cols-[1.5fr_2fr_72px_88px]'
+                  "
+                >
+                  <div>{{ t("models.provider") }}</div>
+                  <div>{{ t("models.providerModelName") }}</div>
+                  <div class="text-center">{{ t("models.priority") }}</div>
+                  <div v-if="newModel.providers.length > 1" class="text-center">
+                    {{ t("models.weight") }}
+                  </div>
+                  <div class="text-right">{{ t("common.actions") }}</div>
+                </div>
+
+                <div class="divide-y divide-border/60 border-b border-border/60">
+                  <div
+                    v-for="(p, index) in newModel.providers"
+                    :key="index"
+                    class="grid grid-cols-1 items-center gap-3 px-3 py-3 transition-colors hover:bg-muted/20"
+                    :class="
+                      newModel.providers.length > 1
+                        ? 'sm:grid-cols-[1.5fr_2fr_72px_72px_88px]'
+                        : 'sm:grid-cols-[1.5fr_2fr_72px_88px]'
+                    "
+                  >
+                    <div class="space-y-1 sm:space-y-0">
+                      <span
+                        class="text-[11px] text-muted-foreground uppercase font-medium sm:hidden"
+                      >
+                        {{ t("models.provider") }}
+                      </span>
+                      <Select
+                        v-model="p.provider_name"
+                        @update:model-value="p.provider_model_name = ''"
+                      >
+                        <SelectTrigger
+                          class="h-8 text-xs bg-background"
+                          :aria-label="`${t('models.provider')} ${index + 1}`"
+                        >
+                          <SelectValue :placeholder="t('placeholders.selectProvider')" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem
+                            v-for="providerOption in providers"
+                            :key="providerOption.name"
+                            :value="providerOption.name"
+                          >
+                            {{ providerOption.name }}
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div class="space-y-1 sm:space-y-0">
+                      <span
+                        class="text-[11px] text-muted-foreground uppercase font-medium sm:hidden"
+                      >
+                        {{ t("models.providerModelName") }}
+                      </span>
+                      <ProviderModelSelector
+                        v-model="p.provider_model_name"
+                        :provider-name="p.provider_name"
+                        :placeholder="t('models.selectProviderModel')"
+                        :disabled="!p.provider_name"
+                      />
+                    </div>
+
+                    <div class="space-y-1 sm:space-y-0">
+                      <span
+                        class="text-[11px] text-muted-foreground uppercase font-medium sm:hidden block"
+                      >
+                        {{ t("models.priority") }}
+                      </span>
+                      <NumberInput
+                        v-model.number="p.priority"
+                        class="h-8 text-xs text-center"
+                        :placeholder="t('placeholders.priority')"
+                        :aria-label="`${t('models.priority')} ${index + 1}`"
+                        min="0"
+                      />
+                    </div>
+
+                    <div v-if="newModel.providers.length > 1" class="space-y-1 sm:space-y-0">
+                      <span
+                        class="text-[11px] text-muted-foreground uppercase font-medium sm:hidden block"
+                      >
+                        {{ t("models.weight") }}
+                      </span>
+                      <NumberInput
+                        v-model.number="p.weight"
+                        class="h-8 text-xs text-center"
+                        :placeholder="t('placeholders.weight')"
+                        :aria-label="t('models.weight')"
+                        min="0"
+                        step="0.5"
+                      />
+                    </div>
+
+                    <div
+                      class="flex items-center justify-end gap-1.5 pt-2 sm:pt-0 border-t sm:border-t-0 border-border/50"
+                    >
+                      <Tooltip>
+                        <TooltipTrigger as-child>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            class="h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-muted/80"
+                            :aria-label="t('models.editProvider')"
+                            @click="openProviderEditDialog(index)"
+                          >
+                            <Settings class="w-4 h-4" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{{ t("models.editProvider") }}</TooltipContent>
+                      </Tooltip>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        class="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                        :aria-label="
+                          p.provider_name
+                            ? t('models.removeMappingNamed', { name: p.provider_name })
+                            : t('models.removeMapping')
+                        "
+                        @click="removeProvider(index)"
+                      >
+                        <X class="w-4 h-4" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  v-if="newModel.providers.length === 0"
+                  class="py-8 text-center text-xs text-muted-foreground"
+                >
+                  {{ t("models.noProvidersConfigured") }}
+                </div>
+              </div>
+              <div class="space-y-1">
+                <p class="text-[11px] text-muted-foreground">
+                  {{ t("models.priorityHelp") }}
+                </p>
+                <p v-if="newModel.providers.length > 1" class="text-[11px] text-muted-foreground">
+                  {{ t("models.weightHelp") }}
+                </p>
+              </div>
+            </div>
+          </TabsContent>
+
+          <TabsContent value="capabilities" class="space-y-6 mt-0">
+            <!-- Capabilities that steer routing or endpoint access -->
+            <div class="space-y-4">
+              <div>
+                <h2 class="text-sm font-semibold text-foreground border-b border-border/60 pb-2">
+                  {{ t("models.capBoundHeader") }}
+                </h2>
+                <p class="text-[11px] text-muted-foreground leading-normal mt-1.5">
+                  {{ t("models.capBoundHint") }}
+                </p>
+              </div>
+              <div class="flight-card divide-y divide-border/60 px-4">
+                <CapabilityToggle
+                  v-for="cap in BOUND_CAPABILITIES"
+                  :key="cap"
+                  :model-value="getCapability(cap)"
+                  :label="t(CAPABILITY_META[cap].labelKey)"
+                  :icon="CAPABILITY_META[cap].icon"
+                  :help-text="t('models.capBoundHelp.' + cap)"
+                  @update:model-value="setCapability(cap, $event)"
+                />
+              </div>
+            </div>
+
+            <!-- Informational models.dev attributes: display-only -->
+            <div class="space-y-4">
+              <div>
+                <h2 class="text-sm font-semibold text-foreground border-b border-border/60 pb-2">
+                  {{ t("models.capInfoHeader") }}
+                </h2>
+                <p class="text-[11px] text-muted-foreground leading-normal mt-1.5">
+                  {{ t("models.capInfoHint") }}
+                </p>
+              </div>
+              <div class="flight-card divide-y divide-border/60 px-4">
+                <CapabilityToggle
+                  v-for="cap in INFO_CAPABILITIES"
+                  :key="cap"
+                  :model-value="getCapability(cap)"
+                  :label="t(CAPABILITY_META[cap].labelKey)"
+                  :icon="CAPABILITY_META[cap].icon"
+                  :field="cap"
+                  :help-text="t('models.capInfoHelp.' + cap)"
+                  @update:model-value="setCapability(cap, $event)"
+                />
+              </div>
+            </div>
+          </TabsContent>
+
+          <TabsContent value="pricing" class="space-y-4 mt-0">
+            <div class="mb-4 rounded-lg border border-border/60 bg-muted/25 px-3.5 py-2.5">
+              <p class="text-xs text-muted-foreground leading-relaxed">
+                {{ t("models.defaultPricingNote") }}
+              </p>
+            </div>
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div class="grid gap-2">
+                <Label for="inputCost">
+                  {{ t("models.costDimInput") }}
+                  <span class="ml-1 font-normal text-muted-foreground"
+                    >· {{ t("models.perMillionTokens") }}</span
+                  >
+                </Label>
+                <div class="relative">
+                  <div
+                    class="absolute inset-y-0 left-0 z-10 flex items-center pl-3 pointer-events-none"
+                  >
+                    <span class="text-muted-foreground sm:text-sm">$</span>
+                  </div>
+
+                  <NumberInput
+                    id="inputCost"
+                    v-model.number="newModel.input_cost_per_1m"
+                    step="0.01"
+                    placeholder="0.0"
+                    class="pl-7"
+                  />
+                </div>
+              </div>
+              <div class="grid gap-2">
+                <Label for="outputCost">
+                  {{ t("models.costDimOutput") }}
+                  <span class="ml-1 font-normal text-muted-foreground"
+                    >· {{ t("models.perMillionTokens") }}</span
+                  >
+                </Label>
+                <div class="relative">
+                  <div
+                    class="absolute inset-y-0 left-0 z-10 flex items-center pl-3 pointer-events-none"
+                  >
+                    <span class="text-muted-foreground sm:text-sm">$</span>
+                  </div>
+
+                  <NumberInput
+                    id="outputCost"
+                    v-model.number="newModel.output_cost_per_1m"
+                    step="0.01"
+                    placeholder="0.0"
+                    class="pl-7"
+                  />
+                </div>
+              </div>
+              <div class="grid gap-2">
+                <Label for="reasoningCost">
+                  {{ t("models.costDimReasoning") }}
+                  <span class="ml-1 font-normal text-muted-foreground"
+                    >· {{ t("models.perMillionTokens") }}</span
+                  >
+                </Label>
+                <div class="relative">
+                  <div
+                    class="absolute inset-y-0 left-0 z-10 flex items-center pl-3 pointer-events-none"
+                  >
+                    <span class="text-muted-foreground sm:text-sm">$</span>
+                  </div>
+
+                  <NumberInput
+                    id="reasoningCost"
+                    v-model.number="newModel.reasoning_cost_per_1m"
+                    step="0.01"
+                    placeholder="0.0"
+                    class="pl-7"
+                  />
+                </div>
+              </div>
+              <div class="grid gap-2">
+                <Label for="cachedReadCost">
+                  {{ t("models.costDimCachedRead") }}
+                  <span class="ml-1 font-normal text-muted-foreground"
+                    >· {{ t("models.perMillionTokens") }}</span
+                  >
+                </Label>
+                <div class="relative">
+                  <div
+                    class="absolute inset-y-0 left-0 z-10 flex items-center pl-3 pointer-events-none"
+                  >
+                    <span class="text-muted-foreground sm:text-sm">$</span>
+                  </div>
+
+                  <NumberInput
+                    id="cachedReadCost"
+                    v-model.number="newModel.cached_read_cost_per_1m"
+                    step="0.01"
+                    placeholder="0.0"
+                    class="pl-7"
+                  />
+                </div>
+              </div>
+              <div class="grid gap-2">
+                <Label for="cachedWriteCost">
+                  {{ t("models.costDimCachedWrite") }}
+                  <span class="ml-1 font-normal text-muted-foreground"
+                    >· {{ t("models.perMillionTokens") }}</span
+                  >
+                </Label>
+                <div class="relative">
+                  <div
+                    class="absolute inset-y-0 left-0 z-10 flex items-center pl-3 pointer-events-none"
+                  >
+                    <span class="text-muted-foreground sm:text-sm">$</span>
+                  </div>
+
+                  <NumberInput
+                    id="cachedWriteCost"
+                    v-model.number="newModel.cached_write_cost_per_1m"
+                    step="0.01"
+                    placeholder="0.0"
+                    class="pl-7"
+                  />
+                </div>
+              </div>
+              <div class="grid gap-2">
+                <Label for="cachedWriteLongCost">
+                  {{ t("models.costDimCachedWriteLong") }}
+                  <span class="ml-1 font-normal text-muted-foreground"
+                    >· {{ t("models.perMillionTokens") }}</span
+                  >
+                </Label>
+                <div class="relative">
+                  <div
+                    class="absolute inset-y-0 left-0 z-10 flex items-center pl-3 pointer-events-none"
+                  >
+                    <span class="text-muted-foreground sm:text-sm">$</span>
+                  </div>
+
+                  <NumberInput
+                    id="cachedWriteLongCost"
+                    v-model.number="newModel.cached_write_long_cost_per_1m"
+                    step="0.01"
+                    placeholder="0.0"
+                    class="pl-7"
+                  />
+                </div>
+              </div>
+              <div class="grid gap-2">
+                <Label for="audioInputCost">
+                  {{ t("models.costDimAudioInput") }}
+                  <span class="ml-1 font-normal text-muted-foreground"
+                    >· {{ t("models.perMillionTokens") }}</span
+                  >
+                </Label>
+                <div class="relative">
+                  <div
+                    class="absolute inset-y-0 left-0 z-10 flex items-center pl-3 pointer-events-none"
+                  >
+                    <span class="text-muted-foreground sm:text-sm">$</span>
+                  </div>
+
+                  <NumberInput
+                    id="audioInputCost"
+                    v-model.number="newModel.audio_input_cost_per_1m"
+                    step="0.01"
+                    placeholder="0.0"
+                    class="pl-7"
+                  />
+                </div>
+              </div>
+              <div class="grid gap-2">
+                <Label for="audioOutputCost">
+                  {{ t("models.costDimAudioOutput") }}
+                  <span class="ml-1 font-normal text-muted-foreground"
+                    >· {{ t("models.perMillionTokens") }}</span
+                  >
+                </Label>
+                <div class="relative">
+                  <div
+                    class="absolute inset-y-0 left-0 z-10 flex items-center pl-3 pointer-events-none"
+                  >
+                    <span class="text-muted-foreground sm:text-sm">$</span>
+                  </div>
+
+                  <NumberInput
+                    id="audioOutputCost"
+                    v-model.number="newModel.audio_output_cost_per_1m"
+                    step="0.01"
+                    placeholder="0.0"
+                    class="pl-7"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <PricingTierEditor v-model="newModel.pricing_tiers" />
+            <PricingTimeWindowEditor v-model="newModel.pricing_time_windows" />
+            <ServiceTierPricingEditor v-model="newModel.service_tier_pricing" />
+
+            <!-- Other pricing dimensions (non-token modalities) -->
+            <div class="border-t border-border pt-4 mt-2">
+              <div class="mb-3">
+                <p class="text-sm font-medium">
+                  {{ t("models.otherPricingDimensions") }}
+                </p>
+                <p class="text-[11px] text-muted-foreground">
+                  {{ t("models.otherPricingDimensionsHelp") }}
+                </p>
+              </div>
+              <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div class="grid gap-2">
+                  <Label for="imageInputCost">
+                    {{ t("models.costDimImageInput") }}
+                    <span class="ml-1 font-normal text-muted-foreground"
+                      >· {{ t("models.perMillionTokens") }}</span
+                    >
+                  </Label>
+                  <div class="relative">
+                    <div
+                      class="absolute inset-y-0 left-0 z-10 flex items-center pl-3 pointer-events-none"
+                    >
+                      <span class="text-muted-foreground sm:text-sm">$</span>
+                    </div>
+                    <NumberInput
+                      id="imageInputCost"
+                      v-model.number="newModel.image_input_cost_per_1m"
+                      :min="0"
+                      step="0.01"
+                      placeholder="0.0"
+                      class="pl-7"
+                    />
+                  </div>
+                </div>
+                <div class="grid gap-2">
+                  <Label for="costPerImage">
+                    {{ t("models.costDimImageGen") }}
+                    <span class="ml-1 font-normal text-muted-foreground"
+                      >· {{ t("models.perImage") }}</span
+                    >
+                  </Label>
+                  <div class="relative">
+                    <div
+                      class="absolute inset-y-0 left-0 z-10 flex items-center pl-3 pointer-events-none"
+                    >
+                      <span class="text-muted-foreground sm:text-sm">$</span>
+                    </div>
+                    <NumberInput
+                      id="costPerImage"
+                      v-model.number="newModel.cost_per_image"
+                      :min="0"
+                      step="0.01"
+                      placeholder="0.0"
+                      class="pl-7"
+                    />
+                  </div>
+                </div>
+                <div class="grid gap-2">
+                  <Label for="audioCostPerMinute">
+                    {{ t("models.costDimAudioStt") }}
+                    <span class="ml-1 font-normal text-muted-foreground"
+                      >· {{ t("models.perMinute") }}</span
+                    >
+                  </Label>
+                  <div class="relative">
+                    <div
+                      class="absolute inset-y-0 left-0 z-10 flex items-center pl-3 pointer-events-none"
+                    >
+                      <span class="text-muted-foreground sm:text-sm">$</span>
+                    </div>
+                    <NumberInput
+                      id="audioCostPerMinute"
+                      v-model.number="newModel.audio_cost_per_minute"
+                      :min="0"
+                      step="0.01"
+                      placeholder="0.0"
+                      class="pl-7"
+                    />
+                  </div>
+                </div>
+                <div class="grid gap-2">
+                  <Label for="ttsCostPer1mChars">
+                    {{ t("models.costDimTts") }}
+                    <span class="ml-1 font-normal text-muted-foreground"
+                      >· {{ t("models.perMillionChars") }}</span
+                    >
+                  </Label>
+                  <div class="relative">
+                    <div
+                      class="absolute inset-y-0 left-0 z-10 flex items-center pl-3 pointer-events-none"
+                    >
+                      <span class="text-muted-foreground sm:text-sm">$</span>
+                    </div>
+                    <NumberInput
+                      id="ttsCostPer1mChars"
+                      v-model.number="newModel.tts_cost_per_1m_chars"
+                      :min="0"
+                      step="0.01"
+                      placeholder="0.0"
+                      class="pl-7"
+                    />
+                  </div>
+                </div>
+                <div class="grid gap-2">
+                  <Label for="webSearchCostPer1k">
+                    {{ t("models.costDimWebSearch") }}
+                    <span class="ml-1 font-normal text-muted-foreground"
+                      >· {{ t("models.per1kSearches") }}</span
+                    >
+                  </Label>
+                  <div class="relative">
+                    <div
+                      class="absolute inset-y-0 left-0 z-10 flex items-center pl-3 pointer-events-none"
+                    >
+                      <span class="text-muted-foreground sm:text-sm">$</span>
+                    </div>
+                    <NumberInput
+                      id="webSearchCostPer1k"
+                      v-model.number="newModel.web_search_cost_per_1k"
+                      :min="0"
+                      step="0.01"
+                      placeholder="0.0"
+                      class="pl-7"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </TabsContent>
+
+          <TabsContent value="overrides" class="space-y-4 mt-0">
+            <div class="grid gap-2">
+              <Label class="text-sm font-medium">{{ t("models.parameterOverrides") }}</Label>
+              <p class="text-[11px] text-muted-foreground">
+                {{ t("models.parameterOverridesHelp") }}
+              </p>
+              <ParameterOverridesBuilder v-model="parameterOverrides" />
+            </div>
+          </TabsContent>
+
+          <!-- Smart Routing -->
+          <TabsContent value="routing" class="space-y-5 mt-0">
+            <p class="text-xs text-muted-foreground leading-relaxed">
+              {{ t("models.routingTabHelp") }}
+            </p>
+
+            <h2 class="text-sm font-semibold text-foreground border-b border-border/60 pb-2">
+              {{ t("models.routingEligibilityHeader") }}
+            </h2>
+
+            <!-- Auto-Eligible -->
+            <div class="flex items-start justify-between gap-4">
+              <div class="space-y-0.5">
+                <Label class="text-sm font-medium">{{ t("models.autoEligible") }}</Label>
+                <p class="text-xs text-muted-foreground leading-relaxed">
+                  {{ t("models.autoEligibleHelp") }}
+                </p>
+              </div>
+              <Switch v-model="newModel.auto_eligible" class="mt-0.5" />
+            </div>
+
+            <h2
+              class="text-sm font-semibold text-foreground border-b border-border/60 pb-2 pt-1"
+              :class="{ 'opacity-50': !newModel.auto_eligible }"
+            >
+              {{ t("models.routingProfileHeader") }}
+            </h2>
+
+            <!-- Quality Tier -->
+            <div class="grid gap-2" :class="{ 'opacity-50': !newModel.auto_eligible }">
+              <Label for="qualityTier">
+                {{ t("models.qualityTier") }}
+                <!-- A literal asterisk, as every other required field in this
+                     sheet uses; a CSS ::after is not read out at all. -->
+                <span class="text-status-error">*</span>
+              </Label>
+              <Select v-model="newModel.quality_tier" :disabled="!newModel.auto_eligible">
+                <SelectTrigger id="qualityTier" class="h-9">
+                  <SelectValue :placeholder="t('models.qualityTierSelect')" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ECONOMY">{{ t("models.qualityTierEconomy") }}</SelectItem>
+                  <SelectItem value="BALANCED">{{ t("models.qualityTierBalanced") }}</SelectItem>
+                  <SelectItem value="PREMIUM">{{ t("models.qualityTierPremium") }}</SelectItem>
+                </SelectContent>
+              </Select>
+              <p class="text-xs text-muted-foreground leading-relaxed">
+                {{ t("models.qualityTierHelp") }}
+              </p>
+            </div>
+
+            <!-- Routing Assignments -->
+            <div class="grid gap-2" :class="{ 'opacity-50': !newModel.auto_eligible }">
+              <Label id="routing-assignments-label">{{ t("models.routingAssignments") }}</Label>
+              <p class="text-xs text-muted-foreground leading-relaxed">
+                {{ t("models.routingAssignmentsHelp") }}
+              </p>
+              <div
+                class="flex flex-wrap gap-2 pt-0.5"
+                role="group"
+                aria-labelledby="routing-assignments-label"
+              >
+                <button
+                  type="button"
+                  v-for="mode in ROUTING_MODES"
+                  :key="mode"
+                  :disabled="!newModel.auto_eligible"
+                  :aria-pressed="!!newModel.routing_assignments?.includes(mode)"
+                  :class="[
+                    'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer touch-target max-sm:min-h-11 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                    filterChipClass(!!newModel.routing_assignments?.includes(mode)),
+                    !newModel.auto_eligible
+                      ? 'opacity-50 cursor-not-allowed pointer-events-none'
+                      : '',
+                  ]"
+                  @click="
+                    newModel.routing_assignments = (newModel.routing_assignments || []).includes(
+                      mode
+                    )
+                      ? (newModel.routing_assignments || []).filter((m) => m !== mode)
+                      : [...(newModel.routing_assignments || []), mode]
+                  "
+                >
+                  <Check
+                    v-if="newModel.routing_assignments?.includes(mode)"
+                    class="size-3"
+                    aria-hidden="true"
+                  />
+                  {{
+                    {
+                      fast: t("smartRouting.modeFast"),
+                      auto: t("smartRouting.modeAuto"),
+                      best: t("smartRouting.modeBest"),
+                    }[mode]
+                  }}
+                </button>
+              </div>
+            </div>
+          </TabsContent>
+
+          <TabsContent value="advanced" class="space-y-6 mt-0">
+            <!-- Section 1: Model Profile (description, links) -->
+            <div class="flight-card space-y-4 p-4">
+              <h2 class="text-sm font-semibold text-foreground border-b border-border/60 pb-2">
+                {{ t("models.tabProfileHeader") }}
+              </h2>
+
+              <!-- Description -->
+              <div class="grid gap-2">
+                <Label for="modelDescription" class="text-xs font-medium text-foreground">
+                  {{ t("models.modelDescription") }}
+                </Label>
+                <Textarea
+                  id="modelDescription"
+                  v-model="descriptionModel"
+                  :placeholder="t('models.descriptionPlaceholder')"
+                  rows="3"
+                  class="resize-y text-sm"
+                />
+                <p class="text-[11px] text-muted-foreground leading-normal">
+                  {{ t("models.descriptionHelp") }}
+                </p>
+              </div>
+
+              <!-- Homepage URL -->
+              <div class="grid gap-2">
+                <Label for="modelHomepageUrl" class="text-xs font-medium text-foreground">
+                  {{ t("models.homepageUrl") }}
+                </Label>
+                <Input
+                  id="modelHomepageUrl"
+                  v-model="newModel.homepage_url"
+                  :placeholder="t('models.homepageUrlPlaceholder')"
+                  class="h-9"
+                />
+                <p class="text-[11px] text-muted-foreground leading-normal">
+                  {{ t("models.homepageUrlHelp") }}
+                </p>
+              </div>
+            </div>
+
+            <!-- Section 2: Limits (models.dev limit.*) -->
+            <div class="flight-card space-y-4 p-4">
+              <div>
+                <h2 class="text-sm font-semibold text-foreground border-b border-border/60 pb-2">
+                  {{ t("models.limitsHeader") }}
+                </h2>
+                <p class="text-[11px] text-muted-foreground leading-normal mt-1.5">
+                  {{ t("models.limitsHint") }}
+                </p>
+              </div>
+              <div class="grid gap-4 sm:grid-cols-2 items-start">
+                <div class="grid gap-2">
+                  <Label for="modelContextLength" class="text-xs font-medium text-foreground">
+                    {{ t("models.contextLength") }}
+                  </Label>
+                  <NumberInput
+                    id="modelContextLength"
+                    v-model.number="newModel.context_length"
+                    :placeholder="t('models.contextLengthPlaceholder')"
+                    :min="0"
+                    class="h-9"
+                  />
+                  <p class="text-[11px] text-muted-foreground leading-normal">
+                    {{ t("models.contextLengthHelp") }}
+                  </p>
+                </div>
+                <div class="grid gap-2">
+                  <Label for="modelMaxOutputTokens" class="text-xs font-medium text-foreground">
+                    {{ t("models.maxOutputTokens") }}
+                  </Label>
+                  <NumberInput
+                    id="modelMaxOutputTokens"
+                    v-model.number="newModel.max_output_tokens"
+                    :placeholder="t('models.maxOutputTokensPlaceholder')"
+                    :min="0"
+                    class="h-9"
+                  />
+                  <p class="text-[11px] text-muted-foreground leading-normal">
+                    {{ t("models.maxOutputTokensHelp") }}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Section 3: Classification (models.dev metadata) -->
+            <div class="flight-card space-y-4 p-4">
+              <div>
+                <h2 class="text-sm font-semibold text-foreground border-b border-border/60 pb-2">
+                  {{ t("models.classificationHeader") }}
+                </h2>
+                <p class="text-[11px] text-muted-foreground leading-normal mt-1.5">
+                  {{ t("models.classificationHint") }}
+                </p>
+              </div>
+              <div class="grid gap-4 sm:grid-cols-2 items-start">
+                <div class="grid gap-2">
+                  <Label for="modelStatus" class="text-xs font-medium text-foreground">
+                    {{ t("models.modelStatus") }}
+                  </Label>
+                  <Select v-model="statusModel">
+                    <SelectTrigger id="modelStatus" class="h-9 bg-background">
+                      <SelectValue :placeholder="t('models.modelStatusNone')" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">{{ t("models.modelStatusNone") }}</SelectItem>
+                      <SelectItem value="beta">{{ t("models.lifecycleBeta") }}</SelectItem>
+                      <SelectItem value="deprecated">{{
+                        t("models.lifecycleDeprecated")
+                      }}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p class="text-[11px] text-muted-foreground leading-normal">
+                    {{ t("models.modelStatusHelp") }}
+                  </p>
+                </div>
+                <div class="grid gap-2">
+                  <Label for="modelFamily" class="text-xs font-medium text-foreground">
+                    {{ t("models.modelFamily") }}
+                  </Label>
+                  <Input
+                    id="modelFamily"
+                    v-model="familyModel"
+                    placeholder="claude-sonnet"
+                    class="h-9"
+                  />
+                  <p class="text-[11px] text-muted-foreground leading-normal">
+                    {{ t("models.modelFamilyHelp") }}
+                  </p>
+                </div>
+                <div class="grid gap-2">
+                  <Label for="modelKnowledge" class="text-xs font-medium text-foreground">
+                    {{ t("models.knowledgeCutoff") }}
+                  </Label>
+                  <Input id="modelKnowledge" v-model="knowledgeModel" type="date" class="h-9" />
+                  <p class="text-[11px] text-muted-foreground leading-normal">
+                    {{ t("models.knowledgeHelp") }}
+                  </p>
+                </div>
+                <div class="grid gap-2">
+                  <Label for="modelReleaseDate" class="text-xs font-medium text-foreground">
+                    {{ t("models.releaseDate") }}
+                  </Label>
+                  <Input id="modelReleaseDate" v-model="releaseDateModel" type="date" class="h-9" />
+                  <p class="text-[11px] text-muted-foreground leading-normal">
+                    {{ t("models.releaseDateHelp") }}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Section 4: Visual Settings -->
+            <div class="flight-card space-y-4 p-4">
+              <h2 class="text-sm font-semibold text-foreground border-b border-border/60 pb-2">
+                {{ t("models.tabVisualsHeader") }}
+              </h2>
+
+              <div class="flex items-start gap-4">
+                <!-- Icon Preview -->
+                <div class="flex flex-col items-center gap-1.5 shrink-0">
+                  <span class="text-xs text-muted-foreground">{{ t("models.iconPreview") }}</span>
+                  <BrandMark
+                    :icon="
+                      modelIcon({
+                        name: newModel.name,
+                        provider: newModel.providers?.[0]?.provider_name,
+                        iconUrl: newModel.icon_url,
+                      })
+                    "
+                    :label="newModel.name"
+                    size="xl"
+                    :decorative="!newModel.name"
+                  />
+                </div>
+
+                <!-- Icon URL Input -->
+                <div class="grid gap-2 flex-1">
+                  <Label for="modelIconUrl" class="text-xs font-medium text-foreground">
+                    {{ t("models.iconUrl") }}
+                  </Label>
+                  <Input
+                    id="modelIconUrl"
+                    v-model="newModel.icon_url"
+                    :placeholder="t('models.iconUrlPlaceholder')"
+                    class="h-9"
+                  />
+                  <p class="text-[11px] text-muted-foreground leading-normal">
+                    {{ t("models.iconUrlHelp") }}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </TabsContent>
+        </div>
+      </Tabs>
+
+      <SheetFooter>
+        <Button variant="outline" @click="emit('close')">{{ t("common.cancel") }}</Button>
+        <Button @click="emit('save')" :disabled="isSaving || isLoading">{{
+          t("common.save")
+        }}</Button>
+      </SheetFooter>
+    </SheetContent>
+  </Sheet>
+</template>

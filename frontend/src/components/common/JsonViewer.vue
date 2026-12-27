@@ -271,8 +271,7 @@ const copyLabel = computed(() => {
 /* Override vue-json-pretty styles to match theme */
 .vue-json-pretty {
   --vue-json-pretty-theme-background-color: transparent;
-  --vue-json-pretty-theme-font-family:
-    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --vue-json-pretty-theme-font-family: var(--font-mono);
   --vue-json-pretty-theme-font-size: 12px;
   --vue-json-pretty-theme-line-height: 1.6;
   --vue-json-pretty-theme-token-property: hsl(var(--foreground));

@@ -67,7 +67,7 @@ export const sanitizeHighlightText = (
     // Wrap matches in <mark> tags - the content is already escaped
     result = escapedText.replace(
       regex,
-      '<mark class="bg-yellow-200 dark:bg-yellow-900/60 px-0.5 rounded">$1</mark>'
+      '<mark class="bg-action-amber/25 text-foreground px-0.5 rounded">$1</mark>'
     );
   } catch {
     // If regex fails (shouldn't happen after escaping), return escaped text

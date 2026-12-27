@@ -620,7 +620,7 @@ onActivated(async () => {
                       type="button"
                       @click.stop="removeUploadedImage(img.id)"
                       :aria-label="t('images.removeImage', { name: img.file.name })"
-                      class="absolute top-1 right-1 min-w-6 min-h-6 w-6 h-6 rounded-full bg-black/60 flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 active:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                      class="absolute top-1 right-1 min-w-6 min-h-6 w-6 h-6 rounded-full bg-overlay/60 flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 active:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                     >
                       <X class="w-3.5 h-3.5 text-white" />
                     </button>
@@ -661,7 +661,7 @@ onActivated(async () => {
                     type="button"
                     @click.stop="removeMaskImage()"
                     :aria-label="t('images.removeMask')"
-                    class="absolute top-1 right-1 min-w-6 min-h-6 w-6 h-6 rounded-full bg-black/60 flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 active:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                    class="absolute top-1 right-1 min-w-6 min-h-6 w-6 h-6 rounded-full bg-overlay/60 flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 active:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                   >
                     <X class="w-3.5 h-3.5 text-white" />
                   </button>

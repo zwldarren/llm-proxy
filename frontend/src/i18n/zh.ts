@@ -50,8 +50,8 @@ export default {
     closeMenu: "关闭菜单",
     search: "搜索",
     commandPalette: "命令面板",
-    commandPaletteDescription: "搜索路由与最近日志并快速跳转。",
-    commandPalettePlaceholder: "搜索路由或最近日志…",
+    commandPaletteDescription: "搜索路由、主题设置与最近日志，快速跳转或切换。",
+    commandPalettePlaceholder: "搜索路由、主题或最近日志…",
     commandPaletteNav: "移动",
     commandPaletteClose: "关闭",
     commandPaletteResultCount: "{count} 个结果",
@@ -1222,6 +1222,11 @@ export default {
     languageDescription: "切换语言无需刷新。",
     theme: "主题",
     themeDescription: "浅色、深色或跟随系统。",
+    colorMode: "外观模式",
+    colorModeDescription: "浅色、深色，或跟随系统设备设置。",
+    palette: "配色主题",
+    paletteDescription: "界面底色与强调色搭配，每套主题均针对浅色与深色模式分别调校。",
+    paletteShortcutHint: "按 {shortcut} 打开命令面板，可随时切换外观模式或配色主题。",
     server: "服务器配置",
     serverDescription: "管理服务器设置和模型定价同步。",
     serverLogs: "日志管理",
@@ -1426,6 +1431,26 @@ export default {
     light: "浅色",
     dark: "深色",
     system: "跟随系统",
+    defaultBadge: "默认",
+    current: "当前",
+    palettes: {
+      flight: {
+        name: "Flight Plate 飞行图板",
+        description: "深邃靛蓝控制台底色与航空钴蓝强调色（默认）。",
+      },
+      ocean: {
+        name: "Ocean 深海",
+        description: "深海蓝灰界面与清亮的青蓝强调色。",
+      },
+      nebula: {
+        name: "Nebula 星云",
+        description: "暗梅紫界面与紫水晶强调色。",
+      },
+      graphite: {
+        name: "Graphite 石墨",
+        description: "纯粹中性灰阶界面与墨阶强调色，无色彩干扰。",
+      },
+    },
   },
 
   // Language

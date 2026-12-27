@@ -9,7 +9,6 @@ import {
   Loader2,
   Mail,
   Plus,
-  RotateCcw,
   ShieldCheck,
   Trash2,
   UserCheck,
@@ -28,9 +27,16 @@ import type { Invitation } from "@/types/schemas";
 import { useModelStore } from "@/stores/models";
 import { getErrorMessage } from "@/utils/error";
 import { useRequestSequence } from "@/composables/useRequestSequence";
-import { passwordRequirementsText, validatePasswordStrength } from "@/utils/password";
+import { validatePasswordStrength } from "@/utils/password";
 import AppLayout from "@/components/layout/AppLayout.vue";
-import AccessScopePicker from "@/components/common/AccessScopePicker.vue";
+import TeamBudgetSheet from "@/components/team/TeamBudgetSheet.vue";
+import TeamCreateMemberSheet from "@/components/team/TeamCreateMemberSheet.vue";
+import TeamEmailSheet from "@/components/team/TeamEmailSheet.vue";
+import TeamInviteMemberSheet from "@/components/team/TeamInviteMemberSheet.vue";
+import TeamModelsSheet from "@/components/team/TeamModelsSheet.vue";
+import TeamRateLimitSheet from "@/components/team/TeamRateLimitSheet.vue";
+import TeamRenameSheet from "@/components/team/TeamRenameSheet.vue";
+import TeamResetPasswordSheet from "@/components/team/TeamResetPasswordSheet.vue";
 import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
 import EmptyState from "@/components/common/EmptyState.vue";
 import EmptyTableRow from "@/components/common/EmptyTableRow.vue";
@@ -53,16 +59,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Sheet, SheetContent, SheetFooter, SheetHeader } from "@/components/ui/sheet";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -1337,533 +1333,97 @@ onMounted(() => {
       </template>
     </div>
 
-    <!-- Create Member Sheet (slides in from the right) -->
-    <Sheet v-model:open="showCreateDialog">
-      <SheetContent side="right" size="sm">
-        <SheetHeader
-          :icon="Users"
-          :title="t('team.createMember')"
-          :description="t('team.description')"
-        />
-        <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
-          <div class="space-y-2">
-            <Label for="create-username">{{ t("team.username") }}</Label>
-            <Input
-              id="create-username"
-              v-model="createUsername"
-              :placeholder="t('auth.username')"
-              :disabled="isCreating"
-              :aria-invalid="!!createError"
-              :aria-describedby="createError ? 'create-error' : undefined"
-              @keydown.enter="handleCreate"
-            />
-          </div>
-          <div class="space-y-2">
-            <Label for="create-password">{{ t("team.password") }}</Label>
-            <Input
-              id="create-password"
-              v-model="createPassword"
-              type="password"
-              :disabled="isCreating"
-              :aria-invalid="!!createError"
-              :aria-describedby="createError ? 'create-error' : undefined"
-              @keydown.enter="handleCreate"
-            />
-            <p v-if="createError" id="create-error" role="alert" class="text-status-error text-xs">
-              {{ createError }}
-            </p>
-            <p v-else-if="createPassword" class="text-xs text-muted-foreground">
-              {{ passwordRequirementsText() }}
-            </p>
-          </div>
-          <div class="space-y-2">
-            <Label for="create-confirm-password">{{ t("team.confirmPassword") }}</Label>
-            <Input
-              id="create-confirm-password"
-              v-model="createConfirmPassword"
-              type="password"
-              :disabled="isCreating"
-              @keydown.enter="handleCreate"
-            />
-          </div>
-          <div class="space-y-2">
-            <Label for="create-role">{{ t("team.role") }}</Label>
-            <Select v-model="createRole" :disabled="isCreating">
-              <SelectTrigger id="create-role">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem v-for="option in ROLE_OPTIONS" :key="option" :value="option">
-                  {{ roleLabel(option) }}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            <p class="text-xs text-muted-foreground">
-              {{ t(createRole === "admin" ? "team.roleHelpAdmin" : "team.roleHelpViewer") }}
-            </p>
-          </div>
-          <div class="space-y-2">
-            <Label>{{ t("team.allowedModels") }}</Label>
-            <AccessScopePicker
-              v-model="createModels"
-              :items="availableModels"
-              :all-label="t('team.allModels')"
-              :all-help-text="t('team.allowAllModelsHelp')"
-              :search-placeholder="t('team.searchModels')"
-              :empty-available-text="t('team.noModelsAvailable')"
-              :empty-search-text="t('team.noModelsFound')"
-              :empty-text="t('team.denyAllWarning')"
-              empty-meaning="deny"
-              :disabled="isCreating"
-              mono
-            />
-          </div>
-        </div>
-        <SheetFooter>
-          <Button variant="outline" :disabled="isCreating" @click="showCreateDialog = false">
-            {{ t("common.cancel") }}
-          </Button>
-          <Button :disabled="isCreating" @click="handleCreate">
-            <Loader2 v-if="isCreating" class="h-4 w-4 animate-spin" />
-            {{ t("team.addMember") }}
-          </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+    <TeamCreateMemberSheet
+      v-model:open="showCreateDialog"
+      v-model:username="createUsername"
+      v-model:password="createPassword"
+      v-model:confirm-password="createConfirmPassword"
+      v-model:role="createRole"
+      v-model:models="createModels"
+      :role-options="ROLE_OPTIONS"
+      :role-label="roleLabel"
+      :available-models="availableModels"
+      :error="createError"
+      :is-creating="isCreating"
+      @submit="handleCreate"
+    />
 
-    <!-- Invite Member Sheet -->
-    <Sheet v-model:open="showInviteDialog">
-      <SheetContent side="right" size="sm">
-        <SheetHeader
-          :icon="Mail"
-          :title="t('team.inviteMember')"
-          :description="t('team.inviteDescription')"
-        />
-        <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
-          <div class="space-y-2">
-            <Label for="invite-email">{{ t("team.inviteEmail") }}</Label>
-            <Input
-              id="invite-email"
-              v-model="inviteEmail"
-              type="email"
-              :disabled="isInviting || !!inviteUrl"
-              @keydown.enter="createInvitation"
-            />
-          </div>
-          <div class="space-y-2">
-            <Label for="invite-role">{{ t("team.role") }}</Label>
-            <Select v-model="inviteRole" :disabled="isInviting || !!inviteUrl">
-              <SelectTrigger id="invite-role">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem v-for="option in ROLE_OPTIONS" :key="option" :value="option">
-                  {{ roleLabel(option) }}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div class="space-y-2">
-            <Label>{{ t("team.allowedModels") }}</Label>
-            <AccessScopePicker
-              v-model="inviteModels"
-              :items="availableModels"
-              :all-label="t('team.allModels')"
-              :all-help-text="t('team.allowAllModelsHelp')"
-              :search-placeholder="t('team.searchModels')"
-              :empty-available-text="t('team.noModelsAvailable')"
-              :empty-search-text="t('team.noModelsFound')"
-              :empty-text="t('team.denyAllWarning')"
-              empty-meaning="deny"
-              :disabled="isInviting || !!inviteUrl"
-              mono
-            />
-          </div>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div class="space-y-2">
-              <Label for="invite-budget">{{ t("team.budget") }}</Label>
-              <Input
-                id="invite-budget"
-                v-model="inviteBudgetUsd"
-                type="number"
-                min="0"
-                step="0.01"
-                :placeholder="t('team.budgetEmptyHint')"
-                :disabled="isInviting || !!inviteUrl"
-              />
-            </div>
-            <div class="space-y-2">
-              <Label for="invite-budget-period">{{ t("team.budgetPeriod") }}</Label>
-              <Select
-                v-model="inviteBudgetPeriod"
-                :disabled="isInviting || !!inviteUrl || normalizedInviteBudget === null"
-              >
-                <SelectTrigger id="invite-budget-period">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">{{ t("apiKeys.periodNone") }}</SelectItem>
-                  <SelectItem value="daily">{{ t("apiKeys.periodDaily") }}</SelectItem>
-                  <SelectItem value="weekly">{{ t("apiKeys.periodWeekly") }}</SelectItem>
-                  <SelectItem value="monthly">{{ t("apiKeys.periodMonthly") }}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          <!-- Monthly reset day: the invite preset otherwise always resets on the 1st. -->
-          <div
-            v-if="inviteBudgetPeriod === 'monthly' && normalizedInviteBudget !== null"
-            class="flex items-center gap-2 text-xs text-muted-foreground"
-          >
-            <span>{{ t("apiKeys.resetDayPrefix") }}</span>
-            <Select v-model="inviteBudgetResetDay" :disabled="isInviting || !!inviteUrl">
-              <SelectTrigger class="w-18 h-8 text-xs" :aria-label="t('apiKeys.resetDayPrefix')">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent class="max-h-56">
-                <SelectItem v-for="day in 31" :key="day" :value="day">{{ day }}</SelectItem>
-              </SelectContent>
-            </Select>
-            <span>{{ t("apiKeys.resetDaySuffix") }}</span>
-          </div>
-          <p class="text-xs text-muted-foreground">{{ t("team.invitePresetsHelp") }}</p>
-          <p v-if="inviteError" role="alert" class="text-status-error text-xs">{{ inviteError }}</p>
-          <div v-if="inviteUrl" class="space-y-2">
-            <Label>{{ t("team.inviteLink") }}</Label>
-            <div class="flex gap-2">
-              <Input :model-value="inviteUrl" readonly class="font-mono text-xs" />
-              <Button variant="outline" class="shrink-0" @click="copyInviteUrl">
-                {{ t("team.inviteCopy") }}
-              </Button>
-            </div>
-            <p class="text-xs text-muted-foreground">{{ t("team.inviteLinkHelp") }}</p>
-          </div>
-        </div>
-        <SheetFooter>
-          <Button variant="outline" :disabled="isInviting" @click="showInviteDialog = false">
-            {{ t("common.cancel") }}
-          </Button>
-          <Button v-if="!inviteUrl" :disabled="isInviting" @click="createInvitation">
-            <Loader2 v-if="isInviting" class="h-4 w-4 animate-spin" />
-            {{ t("team.inviteCreate") }}
-          </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+    <TeamInviteMemberSheet
+      v-model:open="showInviteDialog"
+      v-model:email="inviteEmail"
+      v-model:role="inviteRole"
+      v-model:models="inviteModels"
+      v-model:budget-usd="inviteBudgetUsd"
+      v-model:budget-period="inviteBudgetPeriod"
+      v-model:budget-reset-day="inviteBudgetResetDay"
+      :role-options="ROLE_OPTIONS"
+      :role-label="roleLabel"
+      :available-models="availableModels"
+      :normalized-budget="normalizedInviteBudget"
+      :invite-url="inviteUrl"
+      :error="inviteError"
+      :is-inviting="isInviting"
+      @submit="createInvitation"
+      @copy="copyInviteUrl"
+    />
 
-    <!-- Admin-attested login email (used when SMTP verification is off) -->
-    <Sheet v-model:open="showEmailDialog">
-      <SheetContent side="right" size="sm">
-        <SheetHeader :icon="Mail" :title="t('team.setEmail')">
-          <template #description>
-            {{ t("team.setEmailDescription") }} —
-            <span class="font-medium">{{ emailMember?.username }}</span>
-          </template>
-        </SheetHeader>
-        <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
-          <div class="space-y-2">
-            <Label for="member-email">{{ t("accountSecurity.email") }}</Label>
-            <Input
-              id="member-email"
-              v-model="emailAddress"
-              type="email"
-              :disabled="isSavingEmail"
-              :aria-invalid="!!emailError"
-              :aria-describedby="emailError ? 'member-email-error' : 'member-email-help'"
-              @keydown.enter="saveMemberEmail"
-            />
-            <p
-              v-if="emailError"
-              id="member-email-error"
-              role="alert"
-              class="text-status-error text-xs"
-            >
-              {{ emailError }}
-            </p>
-            <p v-else id="member-email-help" class="text-xs text-muted-foreground">
-              {{ t("team.setEmailHelp") }}
-            </p>
-          </div>
-        </div>
-        <SheetFooter>
-          <Button variant="outline" :disabled="isSavingEmail" @click="showEmailDialog = false">
-            {{ t("common.cancel") }}
-          </Button>
-          <Button :disabled="isSavingEmail" @click="saveMemberEmail">
-            <Loader2 v-if="isSavingEmail" class="h-4 w-4 animate-spin" />
-            {{ t("common.save") }}
-          </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+    <TeamEmailSheet
+      v-model:open="showEmailDialog"
+      v-model:email="emailAddress"
+      :member="emailMember"
+      :error="emailError"
+      :is-saving="isSavingEmail"
+      @save="saveMemberEmail"
+    />
 
-    <!-- Rename Username Sheet (slides in from the right) -->
-    <Sheet v-model:open="showRenameDialog">
-      <SheetContent side="right" size="sm">
-        <SheetHeader :icon="UserPen" :title="t('team.renameUsername')">
-          <template #description>
-            {{ t("team.renameUsernameDescription") }} —
-            <span class="font-medium">{{ renamingMember?.username }}</span>
-          </template>
-        </SheetHeader>
-        <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
-          <div class="space-y-2">
-            <Label for="rename-username">{{ t("team.newUsername") }}</Label>
-            <Input
-              id="rename-username"
-              v-model="renameUsername"
-              :placeholder="renamingMember?.username ?? ''"
-              :disabled="isRenaming"
-              :aria-invalid="!!renameError"
-              :aria-describedby="renameError ? 'rename-error' : 'rename-hint'"
-              @keydown.enter="handleRename"
-            />
-            <p v-if="renameError" id="rename-error" role="alert" class="text-status-error text-xs">
-              {{ renameError }}
-            </p>
-            <p v-else id="rename-hint" class="text-xs text-muted-foreground">
-              {{ t("team.usernameFormatHint") }}
-            </p>
-          </div>
-        </div>
-        <SheetFooter>
-          <Button variant="outline" :disabled="isRenaming" @click="showRenameDialog = false">
-            {{ t("common.cancel") }}
-          </Button>
-          <Button :disabled="isRenaming" @click="handleRename">
-            <Loader2 v-if="isRenaming" class="h-4 w-4 animate-spin" />
-            {{ t("team.renameUsername") }}
-          </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+    <TeamRenameSheet
+      v-model:open="showRenameDialog"
+      v-model:username="renameUsername"
+      :member="renamingMember"
+      :error="renameError"
+      :is-saving="isRenaming"
+      @save="handleRename"
+    />
 
-    <!-- Reset Password Sheet (slides in from the right) -->
-    <Sheet v-model:open="showResetDialog">
-      <SheetContent side="right" size="sm">
-        <SheetHeader :icon="KeyRound" :title="t('team.resetPassword')">
-          <template #description>
-            {{ t("team.resetPassword") }} —
-            <span class="font-medium">{{ resettingMember?.username }}</span>
-          </template>
-        </SheetHeader>
-        <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
-          <div class="space-y-2">
-            <Label for="reset-password">{{ t("team.newPassword") }}</Label>
-            <Input
-              id="reset-password"
-              v-model="resetPassword"
-              type="password"
-              :disabled="isResetting"
-              :aria-invalid="!!resetError"
-              :aria-describedby="resetError ? 'reset-error' : undefined"
-              @keydown.enter="handleReset"
-            />
-            <p v-if="resetError" id="reset-error" role="alert" class="text-status-error text-xs">
-              {{ resetError }}
-            </p>
-            <p v-else-if="resetPassword" class="text-xs text-muted-foreground">
-              {{ passwordRequirementsText() }}
-            </p>
-          </div>
-          <div class="space-y-2">
-            <Label for="reset-confirm-password">{{ t("team.confirmPassword") }}</Label>
-            <Input
-              id="reset-confirm-password"
-              v-model="resetConfirmPassword"
-              type="password"
-              :disabled="isResetting"
-              @keydown.enter="handleReset"
-            />
-          </div>
-        </div>
-        <SheetFooter>
-          <Button variant="outline" :disabled="isResetting" @click="showResetDialog = false">
-            {{ t("common.cancel") }}
-          </Button>
-          <Button :disabled="isResetting" @click="handleReset">
-            <Loader2 v-if="isResetting" class="h-4 w-4 animate-spin" />
-            {{ t("team.resetPassword") }}
-          </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+    <TeamResetPasswordSheet
+      v-model:open="showResetDialog"
+      v-model:password="resetPassword"
+      v-model:confirm-password="resetConfirmPassword"
+      :member="resettingMember"
+      :error="resetError"
+      :is-saving="isResetting"
+      @save="handleReset"
+    />
 
-    <!-- Manage Allowed Models Sheet (slides in from the right) -->
-    <Sheet v-model:open="showModelsDialog">
-      <SheetContent side="right" size="md">
-        <SheetHeader :icon="Boxes" :title="t('team.manageModels')">
-          <template #description>
-            {{ t("team.manageModelsDescription") }} —
-            <span class="font-medium">{{ editingMember?.username }}</span>
-          </template>
-        </SheetHeader>
-        <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
-          <AccessScopePicker
-            v-model="memberModels"
-            :items="availableModels"
-            :all-label="t('team.allModels')"
-            :all-help-text="t('team.allowAllModelsHelp')"
-            :search-placeholder="t('team.searchModels')"
-            :empty-available-text="t('team.noModelsAvailable')"
-            :empty-search-text="t('team.noModelsFound')"
-            :empty-text="t('team.denyAllWarning')"
-            empty-meaning="deny"
-            mono
-          />
-        </div>
-        <SheetFooter>
-          <Button variant="outline" :disabled="isSavingModels" @click="showModelsDialog = false">
-            {{ t("common.cancel") }}
-          </Button>
-          <Button :disabled="isSavingModels" @click="saveMemberModels">
-            <Loader2 v-if="isSavingModels" class="h-4 w-4 animate-spin" />
-            {{ t("common.save") }}
-          </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+    <TeamModelsSheet
+      v-model:open="showModelsDialog"
+      v-model:models="memberModels"
+      :member="editingMember"
+      :available-models="availableModels"
+      :is-saving="isSavingModels"
+      @save="saveMemberModels"
+    />
 
-    <!-- Manage Account Budget Sheet (slides in from the right) -->
-    <Sheet v-model:open="showBudgetDialog">
-      <SheetContent side="right" size="sm">
-        <SheetHeader :icon="Wallet" :title="t('team.manageBudget')">
-          <template #description>
-            {{ t("team.manageBudgetDescription") }} —
-            <span class="font-medium">{{ budgetMember?.username }}</span>
-          </template>
-        </SheetHeader>
-        <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
-          <div class="space-y-2">
-            <Label for="member-budget-usd">{{ t("apiKeys.budget") }}</Label>
-            <div class="flex items-center gap-2">
-              <div class="relative flex-1">
-                <span
-                  class="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground pointer-events-none"
-                  aria-hidden="true"
-                  >$</span
-                >
-                <Input
-                  id="member-budget-usd"
-                  v-model.number="budgetUsd"
-                  type="number"
-                  min="0"
-                  step="any"
-                  :placeholder="t('apiKeys.budgetPlaceholder')"
-                  class="pl-7"
-                  :disabled="isSavingBudget"
-                />
-              </div>
-              <Select v-model="budgetPeriod" :disabled="normalizedBudgetUsd === null">
-                <SelectTrigger class="w-32" :aria-label="t('team.budget')">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">{{ t("apiKeys.periodNone") }}</SelectItem>
-                  <SelectItem value="daily">{{ t("apiKeys.periodDaily") }}</SelectItem>
-                  <SelectItem value="weekly">{{ t("apiKeys.periodWeekly") }}</SelectItem>
-                  <SelectItem value="monthly">{{ t("apiKeys.periodMonthly") }}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <!-- Monthly reset day -->
-            <div
-              v-if="budgetPeriod === 'monthly' && normalizedBudgetUsd !== null"
-              class="flex items-center gap-2 text-xs text-muted-foreground"
-            >
-              <span>{{ t("apiKeys.resetDayPrefix") }}</span>
-              <Select v-model="budgetResetDay">
-                <SelectTrigger class="w-18 h-8 text-xs" :aria-label="t('apiKeys.resetDayPrefix')">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent class="max-h-56">
-                  <SelectItem v-for="day in 31" :key="day" :value="day">{{ day }}</SelectItem>
-                </SelectContent>
-              </Select>
-              <span>{{ t("apiKeys.resetDaySuffix") }}</span>
-            </div>
-            <p class="text-xs text-muted-foreground">
-              {{ budgetPeriod === "none" ? t("team.budgetHelpNone") : t("team.budgetHelp") }}
-            </p>
-            <p class="text-xs text-muted-foreground">{{ t("team.budgetEmptyHint") }}</p>
-          </div>
+    <TeamBudgetSheet
+      v-model:open="showBudgetDialog"
+      v-model:budget-usd="budgetUsd"
+      v-model:budget-period="budgetPeriod"
+      v-model:budget-reset-day="budgetResetDay"
+      :member="budgetMember"
+      :normalized-budget-usd="normalizedBudgetUsd"
+      :is-saving="isSavingBudget"
+      :is-resetting="isResettingBudget"
+      @save="saveMemberBudget"
+      @reset="resetMemberBudgetWindow"
+    />
 
-          <!-- Current window spend + manual reset (only when a budget exists) -->
-          <div
-            v-if="budgetMember?.budget_usd != null"
-            class="flex items-center justify-between rounded-lg border border-border/50 bg-muted/15 px-3 py-2.5"
-          >
-            <span class="text-xs text-muted-foreground">
-              {{ t("team.currentWindowSpend") }}:
-              <span class="font-medium text-foreground">
-                {{ formatBudgetAmount(budgetMember.budget_spend_usd, locale) }}
-              </span>
-              — {{ t("team.resetSpendHint") }}
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              :disabled="isSavingBudget || isResettingBudget"
-              @click="resetMemberBudgetWindow"
-            >
-              <Loader2 v-if="isResettingBudget" class="h-3.5 w-3.5 mr-1.5 animate-spin" />
-              <RotateCcw v-else class="w-3.5 h-3.5 mr-1.5" />
-              {{ t("team.resetSpend") }}
-            </Button>
-          </div>
-        </div>
-        <SheetFooter>
-          <Button variant="outline" :disabled="isSavingBudget" @click="showBudgetDialog = false">
-            {{ t("common.cancel") }}
-          </Button>
-          <Button :disabled="isSavingBudget" @click="saveMemberBudget">
-            <Loader2 v-if="isSavingBudget" class="h-4 w-4 animate-spin" />
-            {{ t("common.save") }}
-          </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
-
-    <!-- Manage Account Rate Limit Sheet (slides in from the right) -->
-    <Sheet v-model:open="showRateLimitDialog">
-      <SheetContent side="right" size="sm">
-        <SheetHeader :icon="Gauge" :title="t('team.manageRateLimit')">
-          <template #description>
-            {{ t("team.manageRateLimitDescription") }} —
-            <span class="font-medium">{{ rateLimitMember?.username }}</span>
-          </template>
-        </SheetHeader>
-        <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
-          <div class="space-y-2">
-            <Label for="member-rate-limit">{{ t("team.rateLimit") }}</Label>
-            <Input
-              id="member-rate-limit"
-              v-model.number="rateLimitRpm"
-              type="number"
-              min="1"
-              step="1"
-              :placeholder="t('team.rateLimitPlaceholder')"
-              :disabled="isSavingRateLimit"
-            />
-            <p class="text-xs text-muted-foreground">{{ t("team.rateLimitHelp") }}</p>
-            <p class="text-xs text-muted-foreground">{{ t("team.rateLimitEmptyHint") }}</p>
-          </div>
-        </div>
-        <SheetFooter>
-          <Button
-            variant="outline"
-            :disabled="isSavingRateLimit"
-            @click="showRateLimitDialog = false"
-          >
-            {{ t("common.cancel") }}
-          </Button>
-          <Button :disabled="isSavingRateLimit" @click="saveMemberRateLimit">
-            <Loader2 v-if="isSavingRateLimit" class="h-4 w-4 animate-spin" />
-            {{ t("common.save") }}
-          </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+    <TeamRateLimitSheet
+      v-model:open="showRateLimitDialog"
+      v-model:rate-limit-rpm="rateLimitRpm"
+      :member="rateLimitMember"
+      :is-saving="isSavingRateLimit"
+      @save="saveMemberRateLimit"
+    />
 
     <!-- Delete Confirmation Dialog -->
     <ConfirmDialog

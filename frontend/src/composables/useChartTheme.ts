@@ -46,16 +46,18 @@ export interface ChartTheme {
 /**
  * Theme-reactive colors shared by every Chart.js surface on the dashboard.
  *
- * The palette hangs off `useTheme`'s reactive dark flag, so a theme toggle
- * repaints the charts without a reload.
+ * The palette hangs off `useTheme`'s reactive dark flag and color palette, so
+ * switching either repaints the charts without a reload.
  */
 export function useChartTheme() {
-  const { isDark } = useTheme();
+  const { isDark, palette } = useTheme();
 
   const themeColors = computed<ChartTheme>(() => {
-    // `isDark` is the reactive dependency: the color-mode class is already on
-    // <html> by the time it flips, so the tokens resolve to the new palette.
+    // Reactive dependencies: `useTheme` writes `.dark` and `data-theme` on
+    // `<html>` synchronously before these computeds re-evaluate, so the
+    // resolved tokens belong to the new theme even when only palette changes.
     const isDarkMode = isDark.value;
+    void palette.value;
     return {
       tooltipBg: cssColor("--popover", 0.95),
       tooltipTitle: cssColor("--popover-foreground"),

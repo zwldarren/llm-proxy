@@ -15,7 +15,7 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmente
  * Keeps selection visible while toggling scopes and never hides the list
  * behind a dismiss-on-select popover.
  */
-interface AccessScopeItem {
+export interface AccessScopeItem {
   id: string;
   name: string;
 }

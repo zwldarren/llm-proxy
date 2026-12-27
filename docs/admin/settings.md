@@ -15,8 +15,12 @@ hot-reloads the worker that handled the change. The provider/model lookup cache 
 separate optional switch (`REDIS_CACHE_ENABLED`).
 
 The screen has two tabs, **General** and **Advanced**, and is admin-only. Theme,
-language, and personal tracing live in **Account → Preferences**. The **Sections**
-menu beside the tabs jumps to a section and shows the one you are currently reading.
+language, and personal tracing live in **Account → Preferences**. Appearance
+separates **Color mode** (light, dark, or follow the device) from **Color theme**
+(four palettes: Flight Plate, the default; Ocean; Nebula; and Graphite, each with
+its own light and dark variants). Press `Ctrl K` (`⌘K` on macOS) to switch modes
+or palettes from the command palette. The **Sections** menu beside the tabs jumps
+to a section and shows the one you are currently reading.
 
 ## General tab
 

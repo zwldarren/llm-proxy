@@ -6,6 +6,7 @@ import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import {
   BarChart3,
+  Check,
   Cpu,
   Database,
   ImageIcon,
@@ -13,17 +14,23 @@ import {
   KeyRound,
   Loader2,
   MessageSquare,
+  Monitor,
+  Moon,
+  Palette,
   Search,
   ScrollText,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
+  Sun,
   UserRound,
   Users,
 } from "@lucide/vue";
 import McpIcon from "@/components/common/McpIcon.vue";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useCommandPalette } from "@/composables/useCommandPalette";
+import { useTheme, type Theme } from "@/composables/useTheme";
+import { THEME_PALETTES } from "@/constants/themes";
 import { logsApi } from "@/services/api/logs";
 import { useAuthStore } from "@/stores/auth";
 import type { LogListItem } from "@/types/schemas";
@@ -31,6 +38,7 @@ import type { LogListItem } from "@/types/schemas";
 const { t } = useI18n();
 const router = useRouter();
 const authStore = useAuthStore();
+const { theme: colorMode, setTheme, palette, setPalette } = useTheme();
 
 const { paletteOpen: open, toggleCommandPalette } = useCommandPalette();
 const query = ref("");
@@ -46,7 +54,9 @@ interface Command {
   group: string;
   hint?: string;
   icon: Component;
-  kind: "route" | "log";
+  kind: "route" | "action" | "log";
+  /** Marks the currently active option (e.g. the active theme) with a check. */
+  selected?: boolean;
   run: () => void;
 }
 
@@ -183,6 +193,35 @@ const navCommands = computed<Command[]>(() => {
   return commands;
 });
 
+// Theme commands sit after nav commands in `filtered` so the existing route
+// indices stay stable, and close the palette immediately to show the result.
+const themeCommands = computed<Command[]>(() => {
+  const modeOptions: Array<{ value: Theme; labelKey: string; icon: Component }> = [
+    { value: "light", labelKey: "theme.light", icon: Sun },
+    { value: "dark", labelKey: "theme.dark", icon: Moon },
+    { value: "system", labelKey: "theme.system", icon: Monitor },
+  ];
+  const modes = modeOptions.map((opt) => ({
+    id: `theme-mode-${opt.value}`,
+    label: `${t("settings.colorMode")}: ${t(opt.labelKey)}`,
+    group: t("settings.theme"),
+    icon: opt.icon,
+    kind: "action" as const,
+    selected: colorMode.value === opt.value,
+    run: () => setTheme(opt.value),
+  }));
+  const palettes = THEME_PALETTES.map((item) => ({
+    id: `theme-palette-${item.id}`,
+    label: `${t("settings.palette")}: ${t(item.nameKey)}`,
+    group: t("settings.theme"),
+    icon: Palette,
+    kind: "action" as const,
+    selected: palette.value === item.id,
+    run: () => setPalette(item.id),
+  }));
+  return [...modes, ...palettes];
+});
+
 // Recent logs fetched lazily when the palette opens. Bounded to a handful so the
 // palette stays a keyboard accelerator, not a data table.
 const recentLogs = shallowRef<LogListItem[]>([]);
@@ -214,7 +253,7 @@ const logCommands = computed<Command[]>(() =>
 
 const filtered = computed<Command[]>(() => {
   const q = query.value.trim().toLowerCase();
-  const all = [...navCommands.value, ...logCommands.value];
+  const all = [...navCommands.value, ...themeCommands.value, ...logCommands.value];
   if (!q) return all;
   return all.filter(
     (c) =>
@@ -224,15 +263,18 @@ const filtered = computed<Command[]>(() => {
   );
 });
 
-// The palette renders routes and recent logs as two named sections while
-// keeping one flat result index: arrow keys still walk the list in visual
-// order, and the aria-activedescendant ids stay contiguous for the combobox.
+// Sections render in the same order as `filtered` above so the flat selection
+// index (arrow keys + aria-activedescendant) stays contiguous in visual order.
 const indexedResults = computed(() => filtered.value.map((cmd, index) => ({ cmd, index })));
 const routeResults = computed(() => indexedResults.value.filter(({ cmd }) => cmd.kind === "route"));
+const themeResults = computed(() =>
+  indexedResults.value.filter(({ cmd }) => cmd.kind === "action")
+);
 const logResults = computed(() => indexedResults.value.filter(({ cmd }) => cmd.kind === "log"));
 const resultSections = computed(() =>
   [
     { key: "routes", label: t("nav.mainNavigation"), items: routeResults.value },
+    { key: "theme", label: t("settings.theme"), items: themeResults.value },
     { key: "logs", label: t("nav.logs"), items: logResults.value },
   ].filter((section) => section.items.length > 0)
 );
@@ -417,7 +459,10 @@ whenever(keys["meta_k"], toggleCommandPalette);
                 <component :is="cmd.icon" class="size-4" aria-hidden="true" />
               </span>
               <span class="min-w-0 flex-1">
-                <span class="block truncate font-medium">{{ cmd.label }}</span>
+                <span class="block truncate font-medium">
+                  {{ cmd.label }}
+                  <span v-if="cmd.selected" class="sr-only">({{ t("theme.current") }})</span>
+                </span>
                 <span
                   v-if="cmd.hint"
                   class="block truncate font-mono text-[11px] tabular-nums text-muted-foreground"
@@ -425,6 +470,11 @@ whenever(keys["meta_k"], toggleCommandPalette);
                   {{ cmd.hint }}
                 </span>
               </span>
+              <Check
+                v-if="cmd.selected"
+                class="size-4 shrink-0 text-primary-ink"
+                aria-hidden="true"
+              />
               <span
                 v-if="idx === activeIndex"
                 aria-hidden="true"

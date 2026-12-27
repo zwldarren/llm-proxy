@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-10T04:27:30Z",
+  "generatedAt": "2026-12-27T00:16:10Z",
   "title": "Design System: LLM Proxy",
   "extensions": {
     "colorMeta": {
@@ -577,7 +577,7 @@
       "overlay": {
         "role": "neutral",
         "displayName": "Scrim Black",
-        "canonical": "#000000",
+        "canonical": "hsl(0 0% 0%)",
         "tonalRamp": [
           "#292929",
           "#474747",
@@ -883,7 +883,7 @@
   ],
   "narrative": {
     "northStar": "Flight-Plate Telemetry",
-    "overview": "LLM Proxy's admin UI is a multi-provider routing switchboard modeled after an aeronautical flight-plate telemetry console — a deep night-chart indigo-slate surface an operator reads mid-incident and trusts on the first glance. It pairs editorial typography (Space Grotesk display, Manrope body, IBM Plex Mono for every number and code value) with committed color discipline: Aviation Cobalt (`--primary`) owns interactive controls and active selection, while Aviation Magenta (`--corridor-magenta`) is strictly reserved for fallback corridors and route handoffs. Translucent sticky bars (`backdrop-blur-md`), 1px specular top edges on elevated dark overlays, and a quiet cobalt/magenta horizon wash replace flat wireframe monochrome and grid-line backgrounds.\n\nDark mode is the primary night-chart experience (`#0F1624` work surface, `#0B111E` navigation rail); light mode is a crisp chart-ivory translation (`#F7F8FA` surface, `#EDEFF5` rail) with identical semantic discipline. This system rejects generic cream/sand AI templates, loud SaaS gradients, two-axis grid-line backgrounds, playful consumer affordances, and flat equal-weight KPI grids.",
+    "overview": "LLM Proxy's admin UI is a multi-provider routing switchboard modeled after an aeronautical flight-plate telemetry console — a deep night-chart indigo-slate surface an operator reads mid-incident and trusts on the first glance. It pairs editorial typography (Space Grotesk display, Manrope body, IBM Plex Mono for every number and code value) with committed color discipline: Aviation Cobalt (`--primary`) owns interactive controls and active selection, while Aviation Magenta (`--corridor-magenta`) is strictly reserved for fallback corridors and route handoffs. Translucent sticky bars (`backdrop-blur-md`), 1px specular top edges on elevated dark overlays, and a quiet cobalt/magenta horizon wash replace flat wireframe monochrome and grid-line backgrounds.\n\nDark mode is the primary night-chart experience (`#0F1524` work surface, `#0B101E` navigation rail); light mode is a crisp chart-ivory translation (`#F7F8FA` surface, `#EDEFF5` rail) with identical semantic discipline. This system rejects generic cream/sand AI templates, loud SaaS gradients, two-axis grid-line backgrounds, playful consumer affordances, and flat equal-weight KPI grids.",
     "keyCharacteristics": [
       "Dark-first night-chart indigo-slate (`hsl(222 41% 10%)`) with crisp chart-ivory light mode (`hsl(220 20% 97.5%)`).",
       "Committed action/route accents: Aviation Cobalt (`--primary`) strictly for interactive CTAs and active states; Aviation Magenta (`--corridor-magenta`) strictly for fallback corridors and route handoffs.",
@@ -1008,5 +1008,10 @@
       "Don't wrap an auth form in a card, panel, or bordered container. The vestibule has no chrome — a card there turns a threshold into an object on a page.",
       "Don't wrap a flush console table in an outer card, and don't give a stacked settings panel the console's sticky header bar. Each grammar is complete on its own."
     ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "f061aed58145d28984c7ab903b54b10626dd6ea0a406ffd6f9855e1e2a0b70dc"
   }
 }

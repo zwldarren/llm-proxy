@@ -2,18 +2,13 @@
 import {
   Activity,
   AlertTriangle,
-  ArrowDown,
-  ArrowUp,
   CornerDownRight,
-  Eye,
-  EyeOff,
   Filter,
   Globe,
   RefreshCw,
   Scale,
   ScrollText,
   Shield,
-  ThumbsUp,
   Wrench,
 } from "@lucide/vue";
 import {
@@ -39,26 +34,15 @@ import EmptyState from "@/components/common/EmptyState.vue";
 import FilterPill from "@/components/common/FilterPill.vue";
 import AppLayout from "@/components/layout/AppLayout.vue";
 import LogListItem from "@/components/common/LogListItem.vue";
+import LogsAuditTable from "@/components/logs/LogsAuditTable.vue";
+import LogsMcpTable from "@/components/logs/LogsMcpTable.vue";
+import LogsProxyTable from "@/components/logs/LogsProxyTable.vue";
+import LogsWebSearchTable from "@/components/logs/LogsWebSearchTable.vue";
 import PaginationBar from "@/components/common/PaginationBar.vue";
-import BrandMark from "@/components/common/BrandMark.vue";
 import RefreshButton from "@/components/common/RefreshButton.vue";
-import StatusBadge from "@/components/common/StatusBadge.vue";
-import TableCellActions from "@/components/common/TableCellActions.vue";
-import TableCellCode from "@/components/common/TableCellCode.vue";
-import TableCellNumeric from "@/components/common/TableCellNumeric.vue";
-import TableCellTimestamp from "@/components/common/TableCellTimestamp.vue";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import TableSkeleton from "@/components/common/TableSkeleton.vue";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAutoRefresh } from "@/composables/useAutoRefresh";
 import { useAuditLabels } from "@/composables/useAuditLabels";
@@ -67,32 +51,9 @@ import { CONSOLE_DESKTOP_QUERY } from "@/composables/useViewMode";
 import { HEADER_ACTIVE_CLASS } from "@/lib/controlMetric";
 import { useDebounceFn, useEventListener, useMediaQuery } from "@vueuse/core";
 import { logsApi } from "@/services/api/logs";
-import { meApi, type FeedbackSignal } from "@/services/api/me";
-import { HttpError } from "@/services/http";
 import type { LogFilter, LogListItem as LogListItemType, LogRead } from "@/types/schemas";
-import {
-  ABSENT_METRIC,
-  formatCost,
-  formatCostWithPrecision,
-  formatDate,
-  formatDuration,
-  formatTokens,
-  getActor,
-  getStatusType,
-  formatApiKeyName,
-} from "@/utils/format";
+import { formatDate } from "@/utils/format";
 import { auditActionLabel } from "@/utils/auditAction";
-import { sanitizeHighlightText } from "@/utils/sanitize";
-import { providerIcon } from "@/utils/icons";
-import { asString, contentScrubbed } from "@/utils/logFormat";
-import {
-  cachedTokens,
-  completionTokens,
-  costUsd,
-  promptTokens,
-  tokenBreakdown,
-  ttftMs,
-} from "@/utils/logEntryAccessors";
 
 const LogDetailsSheet = defineAsyncComponent(
   () => import("@/components/common/LogDetailsSheet.vue")
@@ -730,132 +691,6 @@ const goToPage = (page: number) => {
   fetchLogs(true);
 };
 
-const getProviderModelName = (log: LogListItemType): string | null =>
-  (log.log_metadata?.provider_model_name as string | undefined) || null;
-
-// The dedicated column survives metadata scrubbing; legacy rows only carry the
-// attempt list. Used by the table's magenta corridor marker.
-const getFallbackCount = (log: LogListItemType): number => {
-  const attempts = log.log_metadata?.fallback_attempts;
-  return log.fallback_count ?? (Array.isArray(attempts) ? attempts.length : 0);
-};
-
-// --- Smart-routing feedback ---------------------------------------------
-
-// Recorded feedback signals keyed by request_id. Rows resolved by smart
-// routing show three rating buttons until feedback is recorded, then a
-// static indicator of the recorded signal.
-const feedbackByRequestId = ref<Record<string, FeedbackSignal>>({});
-// Non-reactive bookkeeping: IDs already queried (so page refreshes don't
-// refetch) and IDs with an in-flight submission.
-const feedbackQueriedIds = new Set<string>();
-const feedbackSubmittingIds = new Set<string>();
-
-const FEEDBACK_ICONS = { ok: ThumbsUp, weak: ArrowUp, strong: ArrowDown } as const;
-const FEEDBACK_LABEL_KEYS = {
-  ok: "logs.feedbackOk",
-  weak: "logs.feedbackWeak",
-  strong: "logs.feedbackStrong",
-} as const;
-const FEEDBACK_BADGE_CLASS = {
-  ok: "text-status-success bg-status-success/15",
-  weak: "text-status-error bg-status-error/15",
-  strong: "text-status-warning bg-status-warning/15",
-} as const;
-
-const getResolvedModel = (log: LogListItemType): string | null =>
-  (log.log_metadata?.routing?.resolved_model as string | undefined) || null;
-
-// Batch-load feedback state for the routed rows of the current page.
-watch(logs, async (items) => {
-  if (activeTab.value !== "proxy") return;
-  const ids = items
-    .filter((log) => getResolvedModel(log) !== null)
-    .map((log) => log.request_id)
-    .filter((id) => !feedbackQueriedIds.has(id));
-  if (ids.length === 0) return;
-  ids.forEach((id) => feedbackQueriedIds.add(id));
-  try {
-    const recorded = await meApi.getFeedback(ids);
-    if (Object.keys(recorded).length > 0) {
-      feedbackByRequestId.value = { ...feedbackByRequestId.value, ...recorded };
-    }
-  } catch {
-    // Allow a later retry when the state fetch fails.
-    ids.forEach((id) => feedbackQueriedIds.delete(id));
-  }
-});
-
-const submitFeedback = async (log: LogListItemType, signal: FeedbackSignal) => {
-  const id = log.request_id;
-  if (feedbackByRequestId.value[id] || feedbackSubmittingIds.has(id)) return;
-  feedbackSubmittingIds.add(id);
-  try {
-    await meApi.submitFeedback(id, signal);
-    feedbackByRequestId.value = { ...feedbackByRequestId.value, [id]: signal };
-    toast.success(t("logs.feedbackRecorded"));
-  } catch (error) {
-    if (error instanceof HttpError && error.status === 409) {
-      // Already recorded (possibly by another admin); pull the stored signal.
-      try {
-        const recorded = await meApi.getFeedback([id]);
-        const stored = recorded[id];
-        if (stored) feedbackByRequestId.value = { ...feedbackByRequestId.value, [id]: stored };
-      } catch {
-        // Keep the row interactive if the state refresh fails.
-      }
-    } else {
-      toast.error(t("logs.feedbackFailed"));
-    }
-  } finally {
-    feedbackSubmittingIds.delete(id);
-  }
-};
-
-// Token helpers — value resolution lives in logEntryAccessors; only the
-// tooltip wording stays here.
-const getTokenTooltip = (log: LogListItemType): string => {
-  const tokenLabel = (value: number | null): string =>
-    value == null ? t("logs.notReported") : formatTokens(value);
-  const parts = [
-    `${t("logs.inputTokens")}: ${tokenLabel(promptTokens(log))}`,
-    `${t("logs.outputTokens")}: ${tokenLabel(completionTokens(log))}`,
-  ];
-  const cached = cachedTokens(log);
-  if (cached != null && cached > 0)
-    parts.push(`${t("logs.cachedTokens")}: ${formatTokens(cached)}`);
-  return parts.join(" | ");
-};
-
-// A 5xx row that records 0/1ms or no timing didn't really complete a round
-// trip — render "failed" instead of a misleading "0ms" / em dash.
-const isFailedRequest = (log: LogListItemType): boolean => (log.status_code ?? 0) >= 500;
-
-const formatDurationOrFailed = (log: LogListItemType, ms: number | null | undefined): string => {
-  if (isFailedRequest(log) && (ms == null || ms <= 1)) return t("logs.failed");
-  return formatDuration(ms);
-};
-
-// TTFT only exists for a streamed response. A non-streaming call has no first
-// token to time and a failed one never produced any, so the cell names the reason
-// instead of showing the same dash for a measurement and for its absence.
-const formatTTFT = (log: LogListItemType): string => {
-  const ttft = ttftMs(log);
-  if (ttft != null) return formatDurationOrFailed(log, ttft);
-  if (isFailedRequest(log)) return t("logs.failed");
-  return log.log_metadata?.streaming === false ? t("logs.notStreamed") : ABSENT_METRIC;
-};
-
-const getTimingTooltip = (log: LogListItemType): string => {
-  const ttft = ttftMs(log);
-  const duration = log.response_time_ms;
-  const isStreaming = log.log_metadata?.streaming as boolean | undefined;
-  if (isStreaming) {
-    return `TTFT: ${formatDurationOrFailed(log, ttft)} | ${t("logs.duration")}: ${formatDurationOrFailed(log, duration)}`;
-  }
-  return `${t("logs.duration")}: ${formatDurationOrFailed(log, duration)}`;
-};
-
 // TabsTrigger class for tab navigation - Flight-Plate cobalt active indicator
 const tabTriggerClass =
   "relative h-10 rounded-none border-b-2 border-transparent bg-transparent px-1 pb-3 pt-2 text-xs font-medium text-muted-foreground shadow-none transition-colors hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none dark:data-[state=active]:text-foreground gap-1.5";
@@ -881,27 +716,8 @@ const toggleFallbackQuickFilter = () => {
   filters.had_fallback = isFallbackQuickFilterActive.value ? undefined : true;
 };
 
-// MCP helpers
-const getMcpOperation = (log: LogListItemType): string =>
-  (log.log_metadata?.mcp_operation as string | undefined) || "-";
-const getMcpResourceName = (log: LogListItemType): string =>
-  (log.log_metadata?.mcp_resource_name as string | undefined) || "-";
-const getMcpServer = (log: LogListItemType): string =>
-  (log.log_metadata?.mcp_server as string | undefined) || log.model || "-";
-
-const getWebSearchQuery = (log: LogListItemType): string =>
-  asString(log.log_metadata?.web_search_query) ?? "-";
-// Content logging off replaces the query with a marker object: the row keeps its
-// count and status, so the cell explains the switch instead of showing a bare dash.
-const isWebSearchQueryScrubbed = (log: LogListItemType): boolean =>
-  contentScrubbed(log.log_metadata?.web_search_query);
-const getWebSearchResultCount = (log: LogListItemType): number =>
-  (log.log_metadata?.web_search_result_count as number | undefined) || 0;
-const getWebSearchStatus = (log: LogListItemType): string =>
-  (log.log_metadata?.web_search_status as string | undefined) || "unknown";
-
 // Audit semantic labels for the audit list/table.
-const { formatEventType, formatActionCategory, formatResourceType } = useAuditLabels();
+const { formatActionCategory, formatResourceType } = useAuditLabels();
 
 // Audit action label for the list/table. Composed by the shared helper so a row
 // and its detail panel cannot name the same event differently.
@@ -1169,497 +985,40 @@ const auditListAction = (log: LogListItemType): string =>
         <div v-else class="flex-1 overflow-hidden">
           <!-- Desktop view -->
           <template v-if="isDesktop">
-            <!-- Proxy Logs Table. The judge tab reuses it: a judge call's row
-                 is a model call with the same columns (model, provider, tokens,
-                 cost), just a different log_type. -->
-            <Table
+            <LogsProxyTable
               v-if="activeTab === 'proxy' || activeTab === 'judge'"
-              class="table-modern table-sticky-actions"
-              container-class="@container h-full border-0 bg-transparent rounded-none overflow-x-auto"
-            >
-              <TableHeader class="config-thead">
-                <TableRow class="hover:bg-transparent hover:border-l-transparent">
-                  <TableHead class="table-head-cell">{{ t("logs.timestamp") }}</TableHead>
-                  <TableHead class="text-xs hidden @min-[768px]:table-cell">{{
-                    t("logs.apiKey")
-                  }}</TableHead>
-                  <TableHead class="text-xs">{{ t("logs.model") }}</TableHead>
-                  <TableHead class="text-xs hidden @min-[1180px]:table-cell">{{
-                    t("logs.provider")
-                  }}</TableHead>
-                  <TableHead>{{ t("logs.status") }}</TableHead>
-                  <TableHead class="hidden @min-[1180px]:table-cell">{{
-                    t("logs.ttft")
-                  }}</TableHead>
-                  <TableHead>{{ t("logs.duration") }}</TableHead>
-                  <TableHead class="text-right hidden @min-[640px]:table-cell">{{
-                    t("logs.tokens")
-                  }}</TableHead>
-                  <TableHead class="text-right hidden @min-[768px]:table-cell">{{
-                    t("logs.cost")
-                  }}</TableHead>
-                  <TableHead class="w-24 text-right">{{ t("common.actions") }}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody class="row-stagger">
-                <TableRow
-                  v-for="log in logs"
-                  :key="log.request_id"
-                  :data-log-row="log.request_id"
-                  @click="handleViewDetails(log)"
-                  class="table-row-hover relative"
-                >
-                  <TableCellTimestamp>{{ formatDate(log.timestamp) }}</TableCellTimestamp>
-                  <TableCell class="text-xs hidden @min-[768px]:table-cell">
-                    <template v-if="log.auth_method === 'jwt'">
-                      <Badge
-                        variant="outline"
-                        class="font-mono max-w-32 overflow-hidden"
-                        :title="log.user_identity || t('team.admin')"
-                      >
-                        <!-- The badge is an inline-flex box: `truncate` on it
-                             clips from the left, because its text becomes an
-                             anonymous flex item. The inner span is what
-                             ellipsises. -->
-                        <span class="truncate">{{ log.user_identity || t("team.admin") }}</span>
-                      </Badge>
-                    </template>
-                    <template v-else-if="log.api_key_name">
-                      <!-- Capped: an identity badge is the widest thing in its
-                           column, and the width it took pushed the actions
-                           column past the table's container. -->
-                      <Badge
-                        variant="outline"
-                        class="font-mono max-w-32 overflow-hidden"
-                        :title="log.api_key_name"
-                      >
-                        <span class="truncate">{{ formatApiKeyName(log.api_key_name) }}</span>
-                      </Badge>
-                    </template>
-                    <template v-else>
-                      <span class="text-muted-foreground">-</span>
-                    </template>
-                  </TableCell>
-                  <TableCell class="text-xs overflow-hidden">
-                    <div class="flex flex-col gap-1 overflow-hidden">
-                      <Badge variant="secondary" class="font-mono self-start max-w-full truncate">
-                        <!-- eslint-disable-next-line vue/no-v-html -->
-                        <span
-                          v-html="sanitizeHighlightText(log.model, filters.search || '')"
-                        ></span>
-                      </Badge>
-                      <div
-                        v-if="getProviderModelName(log) && getProviderModelName(log) !== log.model"
-                        class="flex items-center gap-1 text-[11px] text-muted-foreground font-mono pl-1"
-                        :title="t('logs.providerModel')"
-                      >
-                        <CornerDownRight class="w-3 h-3 text-muted-foreground/50 shrink-0" />
-                        <span class="truncate max-w-[30%]">{{ getProviderModelName(log) }}</span>
-                      </div>
-                    </div>
-                  </TableCell>
-                  <TableCell class="text-xs hidden @min-[1180px]:table-cell">
-                    <div class="flex items-center gap-1.5">
-                      <BrandMark
-                        v-if="log.provider"
-                        size="xs"
-                        :icon="providerIcon({ type: log.provider })"
-                        :label="log.provider"
-                      />
-                      <!-- eslint-disable-next-line vue/no-v-html -->
-                      <span
-                        class="text-muted-foreground font-medium"
-                        v-html="sanitizeHighlightText(log.provider, filters.search || '')"
-                      ></span>
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <div class="flex items-center gap-1.5">
-                      <StatusBadge variant="status" :status="getStatusType(log.status_code)" mono>
-                        {{ log.status_code }}
-                      </StatusBadge>
-                      <!-- Provider handoff: magenta is the functional corridor
-                           signal, never decoration. Same-provider retries stay
-                           amber in the detail timeline. -->
-                      <span
-                        v-if="getFallbackCount(log) > 0"
-                        class="inline-flex items-center gap-0.5 rounded border border-corridor-magenta/30 bg-corridor-magenta/12 px-1 py-px font-mono text-[10px] font-medium text-corridor-magenta"
-                        :title="t('logs.fallbackAttempts')"
-                        :aria-label="`${t('logs.fallbackAttempts')}: ${getFallbackCount(log)}`"
-                      >
-                        <CornerDownRight class="size-2.5" aria-hidden="true" />
-                        {{ getFallbackCount(log) }}
-                      </span>
-                    </div>
-                  </TableCell>
-                  <TableCellCode
-                    class="hidden @min-[1180px]:table-cell"
-                    :title="getTimingTooltip(log)"
-                  >
-                    <!-- An unmeasured TTFT (non-streaming, failed) is muted so it
-                         reads as a state, not as a figure waiting to be filled. -->
-                    <span :class="{ 'text-muted-foreground/70': ttftMs(log) == null }">{{
-                      formatTTFT(log)
-                    }}</span>
-                  </TableCellCode>
-                  <TableCellCode :title="getTimingTooltip(log)">
-                    {{ formatDurationOrFailed(log, log.response_time_ms) }}
-                  </TableCellCode>
-                  <TableCellNumeric class="hidden @min-[640px]:table-cell">
-                    <div class="flex flex-col items-end gap-1">
-                      <span
-                        :title="getTokenTooltip(log)"
-                        :class="{
-                          'text-muted-foreground/70': tokenBreakdown(log) === ABSENT_METRIC,
-                        }"
-                        >{{ tokenBreakdown(log) }}</span
-                      >
-                      <!-- Cache hits are a first-class usage signal, so they are
-                           visible on the row instead of only in the detail panel. -->
-                      <span
-                        v-if="(cachedTokens(log) ?? 0) > 0"
-                        class="text-[10px] font-medium text-action-blue bg-action-blue/15 border border-action-blue/25 rounded px-1 py-px"
-                        :title="`${t('logs.cachedTokens')}: ${formatTokens(cachedTokens(log))}`"
-                      >
-                        {{ t("logs.cachedShort") }} {{ formatTokens(cachedTokens(log)) }}
-                      </span>
-                    </div>
-                  </TableCellNumeric>
-                  <TableCellNumeric class="hidden @min-[768px]:table-cell">
-                    <span
-                      :title="
-                        costUsd(log) != null ? formatCostWithPrecision(costUsd(log)!, 6) : undefined
-                      "
-                      :class="{ 'text-muted-foreground/70': costUsd(log) == null }"
-                    >
-                      {{ formatCost(costUsd(log)) }}
-                    </span>
-                  </TableCellNumeric>
-                  <TableCellActions>
-                    <div class="flex items-center justify-end gap-0.5">
-                      <!-- Smart-routing feedback: only rows resolved from a
-                           virtual model (auto/fast/best) are rateable. -->
-                      <div
-                        v-if="getResolvedModel(log)"
-                        class="flex items-center gap-0.5"
-                        role="group"
-                        :aria-label="t('logs.feedbackLabel')"
-                      >
-                        <span
-                          v-if="feedbackByRequestId[log.request_id]"
-                          class="flex h-8 w-8 items-center justify-center rounded-md"
-                          :class="FEEDBACK_BADGE_CLASS[feedbackByRequestId[log.request_id]!]"
-                          :title="t(FEEDBACK_LABEL_KEYS[feedbackByRequestId[log.request_id]!])"
-                          :aria-label="t(FEEDBACK_LABEL_KEYS[feedbackByRequestId[log.request_id]!])"
-                        >
-                          <component
-                            :is="FEEDBACK_ICONS[feedbackByRequestId[log.request_id]!]"
-                            class="size-4"
-                          />
-                        </span>
-                        <template v-else>
-                          <Tooltip
-                            v-for="signal in ['ok', 'weak', 'strong'] as const"
-                            :key="signal"
-                          >
-                            <TooltipTrigger as-child>
-                              <Button
-                                size="icon"
-                                variant="ghost"
-                                class="h-8 w-8 text-muted-foreground hover:text-foreground"
-                                :aria-label="t(FEEDBACK_LABEL_KEYS[signal])"
-                                :disabled="feedbackSubmittingIds.has(log.request_id)"
-                                @click.stop="submitFeedback(log, signal)"
-                                @keydown.stop
-                              >
-                                <component :is="FEEDBACK_ICONS[signal]" class="size-4" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>{{ t(FEEDBACK_LABEL_KEYS[signal]) }}</TooltipContent>
-                          </Tooltip>
-                        </template>
-                      </div>
-                      <!-- The row's keyboard path: a real button. Clicking the
-                           row still opens the same sheet for the mouse. -->
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        class="h-11 w-11 min-h-11 min-w-11"
-                        data-row-action
-                        :aria-label="rowActionLabel(log)"
-                        :disabled="detailLoadingId === log.request_id"
-                        @click.stop="handleViewDetails(log)"
-                      >
-                        <Eye class="size-5 text-muted-foreground" aria-hidden="true" />
-                      </Button>
-                    </div>
-                  </TableCellActions>
-                </TableRow>
-              </TableBody>
-            </Table>
-
-            <!-- Audit Logs Table -->
-            <Table
+              :logs="logs"
+              :search-query="filters.search || ''"
+              :active-tab="activeTab"
+              :detail-loading-id="detailLoadingId"
+              :row-action-label="rowActionLabel"
+              @view-details="handleViewDetails"
+            />
+            <LogsAuditTable
               v-else-if="activeTab === 'audit'"
-              class="table-modern table-sticky-actions"
-              container-class="@container h-full border-0 bg-transparent rounded-none overflow-x-auto"
-            >
-              <TableHeader class="config-thead">
-                <TableRow class="hover:bg-transparent hover:border-l-transparent">
-                  <TableHead class="table-head-cell">{{ t("logs.timestamp") }}</TableHead>
-                  <TableHead class="text-xs">{{ t("logs.action") }}</TableHead>
-                  <TableHead class="text-xs hidden @min-[640px]:table-cell">{{
-                    t("logs.actor")
-                  }}</TableHead>
-                  <TableHead class="text-xs hidden @min-[1024px]:table-cell">{{
-                    t("logs.ipAddress")
-                  }}</TableHead>
-                  <TableHead class="truncate max-w-60 hidden @min-[768px]:table-cell">{{
-                    t("logs.resource")
-                  }}</TableHead>
-                  <TableHead>{{ t("logs.result") }}</TableHead>
-                  <TableHead class="hidden @min-[768px]:table-cell">{{
-                    t("logs.latency")
-                  }}</TableHead>
-                  <TableHead class="w-16 text-right">{{ t("common.actions") }}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody class="row-stagger">
-                <TableRow
-                  v-for="log in logs"
-                  :key="log.request_id"
-                  :data-log-row="log.request_id"
-                  @click="handleViewDetails(log)"
-                  class="table-row-hover relative"
-                >
-                  <TableCellTimestamp>{{ formatDate(log.timestamp) }}</TableCellTimestamp>
-                  <TableCell>
-                    <div class="flex items-center gap-2">
-                      <StatusBadge variant="http" :http-method="log.method">{{
-                        log.method
-                      }}</StatusBadge>
-                      <span class="text-xs text-muted-foreground">{{ auditListAction(log) }}</span>
-                      <Badge
-                        v-if="log.event_type"
-                        variant="secondary"
-                        class="text-[11px] font-medium"
-                      >
-                        {{ formatEventType(log.event_type) }}
-                      </Badge>
-                    </div>
-                  </TableCell>
-                  <TableCell class="text-xs hidden @min-[640px]:table-cell">
-                    <!-- eslint-disable-next-line vue/no-v-html -->
-                    <span
-                      class="font-medium"
-                      v-html="sanitizeHighlightText(getActor(log), filters.search || '')"
-                    ></span>
-                  </TableCell>
-                  <TableCell class="text-xs hidden @min-[1024px]:table-cell">
-                    <span class="font-mono text-muted-foreground">{{ log.client_ip || "—" }}</span>
-                  </TableCell>
-                  <TableCellCode
-                    class="truncate max-w-60 hidden @min-[768px]:table-cell overflow-hidden"
-                  >
-                    <span :title="log.endpoint" class="break-all">{{ log.endpoint }}</span>
-                  </TableCellCode>
-                  <TableCell>
-                    <StatusBadge variant="status" :status="getStatusType(log.status_code)" mono>
-                      {{ log.status_code }}
-                    </StatusBadge>
-                  </TableCell>
-                  <TableCellCode class="hidden @min-[768px]:table-cell">
-                    {{ formatDurationOrFailed(log, log.response_time_ms) }}
-                  </TableCellCode>
-                  <TableCellActions>
-                    <!-- The row's keyboard path: a real button. Clicking
-                         the row still opens the same sheet for the mouse. -->
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      class="h-11 w-11 min-h-11 min-w-11"
-                      data-row-action
-                      :aria-label="rowActionLabel(log)"
-                      :disabled="detailLoadingId === log.request_id"
-                      @click.stop="handleViewDetails(log)"
-                    >
-                      <Eye class="size-5 text-muted-foreground" aria-hidden="true" />
-                    </Button>
-                  </TableCellActions>
-                </TableRow>
-              </TableBody>
-            </Table>
-
-            <!-- MCP Logs Table -->
-            <Table
+              :logs="logs"
+              :search-query="filters.search || ''"
+              :detail-loading-id="detailLoadingId"
+              :audit-list-action="auditListAction"
+              :row-action-label="rowActionLabel"
+              @view-details="handleViewDetails"
+            />
+            <LogsMcpTable
               v-else-if="activeTab === 'mcp'"
-              class="table-modern table-sticky-actions"
-              container-class="@container h-full border-0 bg-transparent rounded-none overflow-x-auto"
-            >
-              <TableHeader class="config-thead">
-                <TableRow class="hover:bg-transparent hover:border-l-transparent">
-                  <TableHead class="table-head-cell">{{ t("logs.timestamp") }}</TableHead>
-                  <TableHead class="text-xs">{{ t("logs.mcpServer") }}</TableHead>
-                  <TableHead class="text-xs hidden @min-[640px]:table-cell">{{
-                    t("logs.mcpOperation")
-                  }}</TableHead>
-                  <TableHead class="hidden @min-[768px]:table-cell">{{
-                    t("logs.mcpResource")
-                  }}</TableHead>
-                  <TableHead>{{ t("logs.status") }}</TableHead>
-                  <TableHead class="hidden @min-[768px]:table-cell">{{
-                    t("logs.duration")
-                  }}</TableHead>
-                  <TableHead class="w-16 text-right">{{ t("common.actions") }}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody class="row-stagger">
-                <TableRow
-                  v-for="log in logs"
-                  :key="log.request_id"
-                  :data-log-row="log.request_id"
-                  @click="handleViewDetails(log)"
-                  class="table-row-hover relative"
-                >
-                  <TableCellTimestamp>{{ formatDate(log.timestamp) }}</TableCellTimestamp>
-                  <TableCell class="text-xs">
-                    <Badge variant="secondary" class="font-mono">
-                      <!-- eslint-disable-next-line vue/no-v-html -->
-                      <span
-                        v-html="sanitizeHighlightText(getMcpServer(log), filters.search || '')"
-                      ></span>
-                    </Badge>
-                  </TableCell>
-                  <TableCell class="text-xs hidden @min-[640px]:table-cell">
-                    <span class="text-muted-foreground">{{ getMcpOperation(log) }}</span>
-                  </TableCell>
-                  <TableCellCode class="hidden @min-[768px]:table-cell overflow-hidden">
-                    <span :title="getMcpResourceName(log)" class="break-all">{{
-                      getMcpResourceName(log)
-                    }}</span>
-                  </TableCellCode>
-                  <TableCell>
-                    <StatusBadge variant="status" :status="getStatusType(log.status_code)" mono>
-                      {{ log.status_code }}
-                    </StatusBadge>
-                  </TableCell>
-                  <TableCellCode class="hidden @min-[768px]:table-cell">
-                    {{ formatDurationOrFailed(log, log.response_time_ms) }}
-                  </TableCellCode>
-                  <TableCellActions>
-                    <!-- The row's keyboard path: a real button. Clicking
-                         the row still opens the same sheet for the mouse. -->
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      class="h-11 w-11 min-h-11 min-w-11"
-                      data-row-action
-                      :aria-label="rowActionLabel(log)"
-                      :disabled="detailLoadingId === log.request_id"
-                      @click.stop="handleViewDetails(log)"
-                    >
-                      <Eye class="size-5 text-muted-foreground" aria-hidden="true" />
-                    </Button>
-                  </TableCellActions>
-                </TableRow>
-              </TableBody>
-            </Table>
-
-            <!-- Web Search Logs Table -->
-            <Table
+              :logs="logs"
+              :search-query="filters.search || ''"
+              :detail-loading-id="detailLoadingId"
+              :row-action-label="rowActionLabel"
+              @view-details="handleViewDetails"
+            />
+            <LogsWebSearchTable
               v-else-if="activeTab === 'websearch'"
-              class="table-modern table-sticky-actions"
-              container-class="@container h-full border-0 bg-transparent rounded-none overflow-x-auto"
-            >
-              <TableHeader class="config-thead">
-                <TableRow class="hover:bg-transparent hover:border-l-transparent">
-                  <!-- Only the query carries content, so it gets a bounded share of the
-                       width and every other column fits its widest value. The spare
-                       width goes to the trailing spacer, so a row reads as one dense
-                       cluster instead of columns floating in even whitespace. -->
-                  <TableHead class="table-head-cell w-px">{{ t("logs.timestamp") }}</TableHead>
-                  <TableHead class="text-xs w-[38%]">{{ t("logs.webSearchQuery") }}</TableHead>
-                  <TableHead class="text-xs hidden @min-[640px]:table-cell w-px">{{
-                    t("logs.webSearchProvider")
-                  }}</TableHead>
-                  <TableHead class="hidden @min-[768px]:table-cell w-px text-right">{{
-                    t("logs.webSearchCount")
-                  }}</TableHead>
-                  <TableHead class="w-px">{{ t("logs.status") }}</TableHead>
-                  <TableHead class="hidden @min-[768px]:table-cell w-px">{{
-                    t("logs.duration")
-                  }}</TableHead>
-                  <TableHead class="w-full" aria-hidden="true"></TableHead>
-                  <TableHead class="w-16 text-right">{{ t("common.actions") }}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody class="row-stagger">
-                <TableRow
-                  v-for="log in logs"
-                  :key="log.request_id"
-                  :data-log-row="log.request_id"
-                  @click="handleViewDetails(log)"
-                  class="table-row-hover relative"
-                >
-                  <TableCellTimestamp>{{ formatDate(log.timestamp) }}</TableCellTimestamp>
-                  <TableCell class="text-xs overflow-hidden whitespace-normal">
-                    <span
-                      v-if="isWebSearchQueryScrubbed(log)"
-                      class="flex items-center gap-1.5 text-[11px] text-muted-foreground"
-                      :title="t('logs.webSearchQueryNotStoredHint')"
-                    >
-                      <EyeOff class="size-3 shrink-0 opacity-60" aria-hidden="true" />
-                      <span class="min-w-0 truncate">{{ t("logs.webSearchQueryNotStored") }}</span>
-                    </span>
-                    <!-- eslint-disable-next-line vue/no-v-html -->
-                    <span
-                      v-else
-                      class="text-muted-foreground line-clamp-2 wrap-break-word"
-                      v-html="sanitizeHighlightText(getWebSearchQuery(log), filters.search || '')"
-                    ></span>
-                  </TableCell>
-                  <TableCell class="text-xs hidden @min-[640px]:table-cell">
-                    <div class="flex items-center gap-1.5">
-                      <BrandMark
-                        size="xs"
-                        :icon="providerIcon({ type: log.provider || 'searxng' })"
-                        :label="log.provider || 'searxng'"
-                      />
-                      <Badge variant="outline" class="font-mono">{{
-                        log.provider || "searxng"
-                      }}</Badge>
-                    </div>
-                  </TableCell>
-                  <TableCellNumeric class="hidden @min-[768px]:table-cell">
-                    {{ getWebSearchResultCount(log) }}
-                  </TableCellNumeric>
-                  <TableCell>
-                    <StatusBadge variant="status" :status="getStatusType(log.status_code)">
-                      {{ getWebSearchStatus(log) }}
-                    </StatusBadge>
-                  </TableCell>
-                  <TableCellCode class="hidden @min-[768px]:table-cell">
-                    {{ formatDurationOrFailed(log, log.response_time_ms) }}
-                  </TableCellCode>
-                  <TableCell class="w-full" aria-hidden="true"></TableCell>
-                  <TableCellActions>
-                    <!-- The row's keyboard path: a real button. Clicking
-                         the row still opens the same sheet for the mouse. -->
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      class="h-11 w-11 min-h-11 min-w-11"
-                      data-row-action
-                      :aria-label="rowActionLabel(log)"
-                      :disabled="detailLoadingId === log.request_id"
-                      @click.stop="handleViewDetails(log)"
-                    >
-                      <Eye class="size-5 text-muted-foreground" aria-hidden="true" />
-                    </Button>
-                  </TableCellActions>
-                </TableRow>
-              </TableBody>
-            </Table>
+              :logs="logs"
+              :search-query="filters.search || ''"
+              :detail-loading-id="detailLoadingId"
+              :row-action-label="rowActionLabel"
+              @view-details="handleViewDetails"
+            />
           </template>
 
           <!-- Mobile view -->

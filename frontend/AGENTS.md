@@ -139,6 +139,7 @@ Dark mode is the primary experience (`--background` is the night chart, `--sideb
 - **Action tints** (low saturation, differentiation only): `--action-violet`, `--action-blue`, `--action-amber`, `--action-teal`. There is no rose: it was retired.
 - **Status tints**: `--status-success/-warning/-error/-unknown`, always a `/15` tint with the token as text and a `/25-30` border, and always carrying a text label - color is redundant.
 - **HTTP Methods**: `--http-get`, `--http-post`, `--http-put`, `--http-delete` - each method reads its own token, not the action tints.
+- **Palettes vs mode**: Brightness (`light`/`dark`/`system`) lives in `useColorMode` (`.dark` class); color palette presets (`flight` default, `ocean`, `nebula`, `graphite`) live in `useTheme().palette` (`constants/themes.ts`) and set `data-theme` on `<html>`. Palette blocks in `main.css` use `:root[data-theme="…"]:not(.dark)` and `:root[data-theme="…"].dark` and override only surface/accent/rail tokens — never status, corridor-magenta, or action/HTTP tokens.
 
 ### Accessibility
 

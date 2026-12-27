@@ -9,9 +9,10 @@ import {
   XIcon,
 } from "@lucide/vue";
 import { Toaster as Sonner } from "vue-sonner";
-import { cn } from "@/lib/utils";
+import { useTheme } from "@/composables/useTheme";
 
 const props = defineProps<ToasterProps>();
+const { isDark } = useTheme();
 </script>
 
 <template>
@@ -25,6 +26,7 @@ const props = defineProps<ToasterProps>();
       cancelButton: 'group-[.toast]:bg-muted group-[.toast]:text-muted-foreground',
     }"
     v-bind="props"
+    :theme="props.theme ?? (isDark ? 'dark' : 'light')"
   >
     <template #success-icon>
       <CircleCheckIcon class="size-4" />

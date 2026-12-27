@@ -95,8 +95,8 @@ function reload(): void {
         </KeepAlive>
       </RouterView>
     </div>
-    <!-- Global Cmd/Ctrl+K command palette (routes + recent logs). Mounted here,
-         once, rather than in AppLayout: every console view renders its own
+    <!-- Global Cmd/Ctrl+K command palette (routes, theme commands, recent logs).
+         Mounted here, once, rather than in AppLayout: every console view renders its own
          AppLayout and the router keeps several of them alive (KeepAlive), so a
          per-layout copy meant one palette per live view — stacked, teleported
          panels fighting over the same open flag. -->
