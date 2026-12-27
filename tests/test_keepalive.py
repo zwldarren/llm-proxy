@@ -223,7 +223,7 @@ class TestDisconnectMonitor:
             self._checks += 1
             if self._disconnected:
                 return {"type": "http.disconnect"}
-            await asyncio.sleep(10)  # long poll past any check_client_disconnected wait
+            await asyncio.sleep(0.05)
             return {"type": "http.request"}
 
     async def test_fast_task_returns_response(self):
