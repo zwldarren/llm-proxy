@@ -326,9 +326,7 @@ const getTimingTooltip = (log: LogListItemType): string => {
         </TableCellNumeric>
         <TableCellNumeric class="hidden @min-[768px]:table-cell">
           <span
-            :title="
-              costUsd(log) != null ? formatCostWithPrecision(costUsd(log)!, 6) : undefined
-            "
+            :title="costUsd(log) != null ? formatCostWithPrecision(costUsd(log)!, 6) : undefined"
             :class="{ 'text-muted-foreground/70': costUsd(log) == null }"
           >
             {{ formatCost(costUsd(log)) }}
