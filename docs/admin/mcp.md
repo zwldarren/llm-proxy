@@ -89,13 +89,12 @@ Point the MCP client at the proxy URL with an API key:
 | Names | Only those servers |
 
 Every key owner can set this field on their own keys. Policy changes are cached for
-up to 60 seconds. Disabling **Require key MCP permissions** in **Settings → General
-→ MCP Security** turns the check off so any valid key can use any server.
+up to 60 seconds. Disabling **Require key MCP permissions** in **Settings → MCP Security** turns the check off so any valid key can use any server.
 
 ## Security policy {#security-policy}
 
 MCP servers execute processes and make outbound HTTP requests on your behalf, so the
-proxy is deny-by-default. Configure in **Settings → General → MCP Security**:
+proxy is deny-by-default. Configure in **Settings → MCP Security**:
 
 | Setting | Default | Behavior |
 | --- | --- | --- |

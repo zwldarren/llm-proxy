@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AlertCircle, RotateCcw, Shield } from "@lucide/vue";
+import { AlertCircle, RotateCcw } from "@lucide/vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { SettingsItem, SettingsSection } from "@/components/settings";
@@ -20,7 +20,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const { state, pending, error } = useAutoSaveRefs(props.autoSave);
+const { state, pending } = useAutoSaveRefs(props.autoSave);
 
 function isValidCidr(value: string): boolean {
   // IPv4 CIDR: a.b.c.d/n where n is 0-32
@@ -57,12 +57,7 @@ const envKeyOverlap = computed(() => {
 </script>
 
 <template>
-  <SettingsSection
-    :error="error"
-    :title="t('mcpSecurity.title')"
-    :icon="Shield"
-    :description="t('mcpSecurity.description')"
-  >
+  <SettingsSection :title="t('mcpSecurity.title')" :description="t('mcpSecurity.description')">
     <template #actions>
       <Button
         variant="ghost"

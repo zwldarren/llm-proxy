@@ -1,5 +1,5 @@
 import { useDebounceFn } from "@vueuse/core";
-import { ref, toRaw, watch, onUnmounted, type Ref } from "vue";
+import { computed, onUnmounted, ref, watch, type ComputedRef, type Ref } from "vue";
 import { toast } from "vue-sonner";
 import { useI18n } from "vue-i18n";
 import { getErrorMessage } from "@/utils/error";
@@ -7,6 +7,8 @@ import { getErrorMessage } from "@/utils/error";
 export interface AutoSaveState<T> {
   state: Ref<T>;
   pending: Ref<boolean>;
+  dirty: ComputedRef<boolean>;
+  restore: () => void;
   error: Ref<string | null>;
   initialize: (value: T) => void;
   save: () => Promise<boolean>;
@@ -18,26 +20,46 @@ export function useSettingAutoSave<T extends object>(
   options: { debounceMs?: number; toastThrottleMs?: number; showSuccessToast?: boolean } = {}
 ): AutoSaveState<T> {
   const { t } = useI18n();
-  const state = ref<T>(structuredClone(initialValue)) as Ref<T>;
-  const lastSaved = ref<T>(structuredClone(initialValue));
+  // Settings are JSON documents. Reading through Vue's proxies tracks nested edits
+  // and gives us an immutable snapshot even when a list contains reactive rows.
+  const lastSaved = ref(JSON.stringify(initialValue));
+  const state = ref(JSON.parse(lastSaved.value)) as Ref<T>;
+  const draft = computed(() => JSON.stringify(state.value));
+  const dirty = computed(() => draft.value !== lastSaved.value);
   const pending = ref(false);
   const error = ref<string | null>(null);
 
-  const scheduleSave = useDebounceFn(doSave, options.debounceMs ?? 300);
+  const scheduleSave = useDebounceFn(() => {
+    if (dirty.value) void save();
+  }, options.debounceMs ?? 300);
   let lastToastAt = 0;
-  let isSaving = false;
+  let generation = 0;
+  let unmounted = false;
 
-  async function doSave(): Promise<boolean> {
-    if (isSaving) return false;
-    isSaving = true;
+  async function save(): Promise<boolean> {
+    if (pending.value) return false;
+    scheduleSave.cancel();
+    const requestGeneration = generation;
+    const submitted = draft.value;
     pending.value = true;
     error.value = null;
-    const snapshot = structuredClone(toRaw(state.value) as T);
     try {
-      await saveFn(snapshot);
-      lastSaved.value = snapshot;
-      // Auto-save has no explicit submit button, so a throttled toast is the
-      // durable confirmation that the change reached the server.
+      const response = await saveFn(JSON.parse(submitted));
+      if (generation !== requestGeneration) return false;
+
+      if (response) {
+        const sent = JSON.parse(submitted);
+        lastSaved.value = JSON.stringify(reconcile(sent, response, sent));
+        const current = draft.value;
+        const updated =
+          current === submitted
+            ? lastSaved.value
+            : JSON.stringify(reconcile(sent, response, state.value));
+        if (updated !== current) state.value = JSON.parse(updated);
+      } else {
+        lastSaved.value = submitted;
+      }
+
       if (options.showSuccessToast ?? true) {
         const now = Date.now();
         if (now - lastToastAt > (options.toastThrottleMs ?? 3000)) {
@@ -47,64 +69,71 @@ export function useSettingAutoSave<T extends object>(
       }
       return true;
     } catch (e) {
-      error.value = getErrorMessage(e) || t("settings.saveFailed");
-      // Leave the draft alone. Reverting to the last saved snapshot pulled the
-      // value back out from under the cursor with no explanation, and since a
-      // section paints its shared error in every row, the repeated message read
-      // as "nothing happened" rather than "your edit was thrown away".
+      if (generation === requestGeneration) {
+        error.value = getErrorMessage(e) || t("settings.saveFailed");
+      }
       return false;
     } finally {
       pending.value = false;
-      isSaving = false;
-      // Reschedule only after a clean save: retrying here would hammer a
-      // failing endpoint for as long as the draft differs from the snapshot.
-      // The watch below picks the work up again when the operator edits.
-      if (error.value === null) scheduleSaveIfDirty();
+      // Edits made during a failed request stay local until a retry or another edit.
+      if (error.value === null && dirty.value) {
+        if (unmounted) void save();
+        else void scheduleSave();
+      }
     }
   }
 
-  function scheduleSaveIfDirty() {
-    if (snapshotChecksum(state.value) !== snapshotChecksum(lastSaved.value)) {
-      void scheduleSave();
-    }
-  }
-
+  // A queued watcher must not run after a same-tick manual save or restore.
   watch(
-    () => state.value,
+    draft,
     () => {
-      if (isSaving) return;
-      scheduleSaveIfDirty();
+      if (pending.value) return;
+      if (dirty.value) {
+        void scheduleSave();
+      } else {
+        scheduleSave.cancel();
+        error.value = null;
+      }
     },
-    { deep: true }
+    { flush: "sync" }
   );
 
   function initialize(value: T) {
-    state.value = structuredClone(toRaw(value)) as Ref<T>["value"];
-    lastSaved.value = structuredClone(toRaw(value));
+    lastSaved.value = JSON.stringify(value);
+    restore();
+  }
+
+  function restore() {
+    generation++;
+    scheduleSave.cancel();
+    state.value = JSON.parse(lastSaved.value);
+    error.value = null;
   }
 
   onUnmounted(() => {
-    if (scheduleSave.isPending.value) {
-      scheduleSave.cancel();
-      // Flush any pending save before the component is destroyed so changes
-      // made just before navigation are not silently dropped.
-      doSave().catch(() => {});
-    }
+    unmounted = true;
+    scheduleSave.flush();
   });
 
-  return {
-    state,
-    pending,
-    error,
-    initialize,
-    save: doSave,
-  };
+  return { state, pending, error, dirty, initialize, restore, save };
 }
 
-function snapshotChecksum(value: unknown): string {
-  try {
-    return JSON.stringify(toRaw(value));
-  } catch {
-    return "";
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Apply server normalization only to fields the operator hasn't edited since submission. */
+function reconcile(sent: unknown, response: unknown, current: unknown): unknown {
+  if (isRecord(sent) && isRecord(response) && isRecord(current)) {
+    const merged = { ...current };
+    for (const [key, value] of Object.entries(response)) {
+      // Tracing strips editor-only IDs and masks credentials in provider rows.
+      if (key === "providers" && Array.isArray(value)) continue;
+      merged[key] = reconcile(sent[key], value, current[key]);
+    }
+    return merged;
   }
+  // Web search returns a write-only credential placeholder, not a replacement value.
+  if (typeof response === "string" && response.includes("****")) return current;
+  return JSON.stringify(sent) === JSON.stringify(current) ? response : current;
 }

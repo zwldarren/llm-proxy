@@ -463,8 +463,7 @@ family-override row above).
 
 Two systems can answer a `web_search` tool, and one runs per request:
 
-- Proxy-side (default): with a search provider configured under **Settings → General
-  → Web search**, the proxy rewrites the hosted tool into a function tool, executes the
+- Proxy-side (default): with a search provider configured under **Settings → Web Search**, the proxy rewrites the hosted tool into a function tool, executes the
   searches itself, and injects the results. This works for every provider, including
   Chat-Completions-only upstreams. The optional providers are listed under
   [Web search](settings.md#web-search).

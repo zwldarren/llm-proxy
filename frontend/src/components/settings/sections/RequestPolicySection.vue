@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { Settings } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import { SettingsItem, SettingsSection } from "@/components/settings";
 import {
@@ -17,23 +16,26 @@ const props = defineProps<{
   autoSave: AutoSaveState<RequestPolicyConfig>;
 }>();
 
-const { state, pending, error } = useAutoSaveRefs(props.autoSave);
+const { state, pending } = useAutoSaveRefs(props.autoSave);
 
 const { t } = useI18n();
 </script>
 
 <template>
-  <SettingsSection
-    :error="error"
-    :title="t('requestPolicy.title')"
-    :icon="Settings"
-    :description="t('requestPolicy.description')"
-  >
+  <SettingsSection :title="t('requestPolicy.title')" :description="t('requestPolicy.description')">
     <SettingsItem
       :title="t('requestPolicy.unknownFieldsPolicy')"
-      :description="t('requestPolicy.unknownFieldsPolicyDescription')"
+      :description="t(`requestPolicy.unknownFieldsPolicySummary.${state.unknown_fields_policy}`)"
       :loading="pending"
     >
+      <template #details>
+        <details>
+          <summary class="cursor-pointer text-xs text-primary-ink">
+            {{ t("requestPolicy.compare") }}
+          </summary>
+          <p class="mt-1">{{ t("requestPolicy.unknownFieldsPolicyDescription") }}</p>
+        </details>
+      </template>
       <template #action>
         <Select v-model="state.unknown_fields_policy">
           <SelectTrigger class="w-44" :aria-label="t('requestPolicy.unknownFieldsPolicy')">
@@ -59,9 +61,19 @@ const { t } = useI18n();
 
     <SettingsItem
       :title="t('requestPolicy.unsupportedBlockPolicy')"
-      :description="t('requestPolicy.unsupportedBlockPolicyDescription')"
+      :description="
+        t(`requestPolicy.unsupportedBlockPolicySummary.${state.unsupported_block_policy}`)
+      "
       :loading="pending"
     >
+      <template #details>
+        <details>
+          <summary class="cursor-pointer text-xs text-primary-ink">
+            {{ t("requestPolicy.compare") }}
+          </summary>
+          <p class="mt-1">{{ t("requestPolicy.unsupportedBlockPolicyDescription") }}</p>
+        </details>
+      </template>
       <template #action>
         <Select v-model="state.unsupported_block_policy">
           <SelectTrigger class="w-44" :aria-label="t('requestPolicy.unsupportedBlockPolicy')">

@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { Globe } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import { SettingsItem, SettingsSection } from "@/components/settings";
 import { TagsInputSimple } from "@/components/ui/tags-input";
@@ -11,18 +10,13 @@ const props = defineProps<{
   autoSave: AutoSaveState<CorsConfig>;
 }>();
 
-const { state, pending, error } = useAutoSaveRefs(props.autoSave);
+const { state, pending } = useAutoSaveRefs(props.autoSave);
 
 const { t } = useI18n();
 </script>
 
 <template>
-  <SettingsSection
-    :error="error"
-    :title="t('cors.title')"
-    :icon="Globe"
-    :description="t('cors.description')"
-  >
+  <SettingsSection :title="t('cors.title')" :description="t('cors.description')">
     <SettingsItem
       :title="t('cors.allowedOrigins')"
       :description="t('cors.allowedOriginsDescription')"

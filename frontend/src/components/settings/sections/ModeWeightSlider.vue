@@ -23,7 +23,9 @@ function onChange(event: Event) {
 
 <template>
   <div
-    class="px-5 py-4 border-t border-border/40 bg-muted/5 hover:bg-muted/10 transition-colors duration-150"
+    tabindex="-1"
+    :data-setting-title="label"
+    class="py-4 border-t border-border/40 bg-muted/5 hover:bg-muted/10 transition-colors duration-150"
   >
     <div class="flex items-center justify-between gap-3">
       <Label class="text-sm font-semibold text-foreground">{{ label }}</Label>

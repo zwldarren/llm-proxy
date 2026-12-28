@@ -40,7 +40,7 @@ LLM Proxy sits between your applications and paid upstream APIs, stores provider
 | Model allowlist rejection | 403, not counted as an auth failure | The key is already authenticated, so requesting a disallowed model does not trigger IP lockout or failure delay |
 | WebSocket quotas | Budget checked before each billable turn | `/v1/responses` re-checks the key before every `response.create`; `/v1/realtime` checks before forwarding `response.create` and after each completed turn. Enforcement is best-effort because spend is cached for 15 s and usage is written asynchronously, so bursts or in-flight turns can overshoot the cap |
 | Auth failure delay | 100 ms ±10% jitter | Slows brute-force attempts; keep enabled on public instances |
-| Console auth buckets | `auth.login` 5/min, `auth.setup` 5/min | Tunable per bucket; see [Server Settings → Rate Limits](../admin/settings.md#rate-limits) |
+| Console auth buckets | `auth.login` 5/min, `auth.setup` 5/min | Tunable per bucket; see [Server Settings → Endpoint Rate Limits](../admin/settings.md#rate-limits) |
 
 ## Keys, roles, and tenants
 
@@ -113,6 +113,6 @@ Rotating `JWT_SECRET` invalidates all active console sessions. Rotating `ENCRYPT
 
 ## Related
 
-- [Server Settings](../admin/settings.md#security-rate-limiting): security and rate-limit thresholds
+- [Settings → Security Policy](../admin/settings.md#security-rate-limiting): lockout thresholds and throttling
 - [Logs, Usage & Tracing](../admin/observability.md): audit verification
 - [Upgrades & Backups](../deployment/upgrades.md#secrets-what-rotation-breaks): secret persistence

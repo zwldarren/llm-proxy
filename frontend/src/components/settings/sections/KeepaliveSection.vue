@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { HeartPulse } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import { SettingsItem, SettingsSection } from "@/components/settings";
 import NumberStepper from "@/components/settings/NumberStepper.vue";
@@ -13,18 +12,13 @@ const props = defineProps<{
   autoSave: AutoSaveState<KeepaliveConfig>;
 }>();
 
-const { state, pending, error } = useAutoSaveRefs(props.autoSave);
+const { state, pending } = useAutoSaveRefs(props.autoSave);
 
 const { t } = useI18n();
 </script>
 
 <template>
-  <SettingsSection
-    :error="error"
-    :title="t('keepalive.title')"
-    :icon="HeartPulse"
-    :description="t('keepalive.description')"
-  >
+  <SettingsSection :title="t('keepalive.title')" :description="t('keepalive.description')">
     <SettingsItem
       :title="t('keepalive.enabled')"
       :description="t('keepalive.enabledDescription')"

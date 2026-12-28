@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { Search } from "@lucide/vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { SettingsItem, SettingsSection } from "@/components/settings";
@@ -32,7 +31,7 @@ const props = defineProps<{
 
 const { t } = useI18n();
 
-const { state, pending, error } = useAutoSaveRefs(props.autoSave);
+const { state, pending } = useAutoSaveRefs(props.autoSave);
 
 type FieldTextKind = "label" | "help" | "placeholder";
 
@@ -159,9 +158,7 @@ function fieldInputId(field: WebSearchProviderField): string {
 
 <template>
   <SettingsSection
-    :error="error"
     :title="t('settings.webSearch')"
-    :icon="Search"
     :description="t('settings.webSearchDescription')"
   >
     <SettingsItem
@@ -196,6 +193,8 @@ function fieldInputId(field: WebSearchProviderField): string {
             <!-- Boolean -->
             <div
               v-if="field.type === 'boolean'"
+              tabindex="-1"
+              :data-setting-title="fieldLabel(field)"
               class="md:col-span-2 flex items-center justify-between gap-4"
             >
               <div class="space-y-0.5">
@@ -218,7 +217,12 @@ function fieldInputId(field: WebSearchProviderField): string {
             </div>
 
             <!-- Number -->
-            <div v-else-if="field.type === 'number'" class="space-y-1.5">
+            <div
+              v-else-if="field.type === 'number'"
+              tabindex="-1"
+              :data-setting-title="fieldLabel(field)"
+              class="space-y-1.5"
+            >
               <Label :for="fieldInputId(field)" class="text-xs font-semibold text-muted-foreground">
                 {{ fieldLabel(field) }}
                 <span v-if="field.required" class="text-status-error">*</span>
@@ -238,7 +242,12 @@ function fieldInputId(field: WebSearchProviderField): string {
             </div>
 
             <!-- Select -->
-            <div v-else-if="field.type === 'select'" class="md:col-span-2 space-y-1.5">
+            <div
+              v-else-if="field.type === 'select'"
+              tabindex="-1"
+              :data-setting-title="fieldLabel(field)"
+              class="md:col-span-2 space-y-1.5"
+            >
               <Label :for="fieldInputId(field)" class="text-xs font-semibold text-muted-foreground">
                 {{ fieldLabel(field) }}
               </Label>
@@ -265,7 +274,12 @@ function fieldInputId(field: WebSearchProviderField): string {
             </div>
 
             <!-- Text / password -->
-            <div v-else class="md:col-span-2 space-y-1.5">
+            <div
+              v-else
+              tabindex="-1"
+              :data-setting-title="fieldLabel(field)"
+              class="md:col-span-2 space-y-1.5"
+            >
               <Label :for="fieldInputId(field)" class="text-xs font-semibold text-muted-foreground">
                 {{ fieldLabel(field) }}
                 <span v-if="field.required" class="text-status-error">*</span>

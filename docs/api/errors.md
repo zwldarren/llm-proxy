@@ -94,13 +94,13 @@ the server-generated id.
 | `auth.login` | Client IP | 5/minute |
 | `auth.setup` | Client IP | 5/minute |
 | `auth.setup_status` | Client IP | 10/minute |
-| Other console-auth buckets: `auth.capabilities`, `auth.mfa`, `auth.step_up`, `auth.invite_accept`, `auth.invite_status`, `auth.passkey`, `auth.oauth`, `auth.email_verify`, `auth.password_reset` (5/minute), `auth.password_reset_confirm` (10/minute), `account.sensitive` | Client IP | Defaults in [Settings → Rate Limits](../admin/settings.md#rate-limits) |
+| Other console-auth buckets: `auth.capabilities`, `auth.mfa`, `auth.step_up`, `auth.invite_accept`, `auth.invite_status`, `auth.passkey`, `auth.oauth`, `auth.email_verify`, `auth.password_reset` (5/minute), `auth.password_reset_confirm` (10/minute), `account.sensitive` | Client IP | Defaults in [Settings → Endpoint Rate Limits](../admin/settings.md#rate-limits) |
 | `config.test_email` | Client IP | 5/minute |
 | Failed API-key attempts | Client IP | **Off by default.** When `api_key_lockout_enabled`: 10 failures → 300 s lockout (`too_many_auth_failures`) |
 | Failed logins | Username | Off by default; when enabled, 5 failures → 900 s lockout (`account_locked`) |
 
 Every row above is bypassed by `rate_limit_disabled`
-(Settings → Advanced → Security & Rate Limiting), which also skips the auth failure
+(Settings → Security Policy), which also skips the auth failure
 delay. Budget caps are not bypassed.
 
 Each rate-limit row is its own sliding window per client IP: polling
@@ -108,7 +108,7 @@ Each rate-limit row is its own sliding window per client IP: polling
 follows the key rather than the address it arrives from.
 
 - The auth buckets are configurable per bucket in
-  [Settings → Advanced → Rate Limits](../admin/settings.md#rate-limits) using `N/period`
+  [Settings → Endpoint Rate Limits](../admin/settings.md#rate-limits) using `N/period`
   (`5/minute`, `100/hour`).
 - Per-key limits (`rate_limit_rpm`) are set when creating/editing a key and are
   admin-only.

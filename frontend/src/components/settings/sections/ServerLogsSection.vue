@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FileText, Server, Trash2 } from "@lucide/vue";
+import { Trash2 } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import { SettingsItem, SettingsSection } from "@/components/settings";
 import NumberStepper from "@/components/settings/NumberStepper.vue";
@@ -21,28 +21,19 @@ const emit = defineEmits<{
   (e: "cleanup"): void;
 }>();
 
-const { state, pending, error } = useAutoSaveRefs(props.autoSave);
+const { state, pending } = useAutoSaveRefs(props.autoSave);
 
 const { t } = useI18n();
 </script>
 
 <template>
-  <SettingsSection
-    :error="error"
-    :title="t('settings.serverLogs')"
-    :icon="Server"
-    :description="t('settings.serverLogsDescription')"
-  >
+  <SettingsSection grouped :title="t('settings.serverLogs')">
     <section v-if="isAdmin" aria-labelledby="log-capture-heading" class="divide-y divide-border/45">
-      <h3
-        id="log-capture-heading"
-        class="px-5 pb-3 pt-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
-      >
+      <h3 id="log-capture-heading" class="pb-2.5 pt-5 text-sm font-semibold text-primary-ink">
         {{ t("settings.logCaptureGroup") }}
       </h3>
 
       <SettingsItem
-        :icon="FileText"
         :title="t('settings.logInputOutput')"
         :description="t('settings.logInputOutputDescription')"
         :loading="pending"
@@ -50,11 +41,11 @@ const { t } = useI18n();
         <template #details>
           <details class="group">
             <summary
-              class="inline-flex cursor-pointer list-none items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden"
+              class="inline-flex cursor-pointer list-none items-center gap-1 text-xs text-primary-ink transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden"
             >
               {{ t("common.behaviorDetails") }}
             </summary>
-            <p class="mt-1 max-w-[60ch] text-[11px] leading-normal text-muted-foreground">
+            <p class="mt-1 max-w-[60ch] text-xs leading-normal text-muted-foreground">
               {{ t("settings.logInputOutputDescriptionDetails") }}
             </p>
           </details>
@@ -97,17 +88,14 @@ const { t } = useI18n();
             v-model="state.sensitive_keys"
             :aria-label="t('settings.sensitiveKeys')"
             :placeholder="t('settings.sensitiveKeysPlaceholder')"
-            class="font-mono text-sm w-64 bg-background"
+            class="font-mono text-sm w-full sm:w-72 bg-background"
           />
         </template>
       </SettingsItem>
     </section>
 
     <section aria-labelledby="log-retention-heading" class="divide-y divide-border/45">
-      <h3
-        id="log-retention-heading"
-        class="px-5 pb-3 pt-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
-      >
+      <h3 id="log-retention-heading" class="pb-2.5 pt-5 text-sm font-semibold text-primary-ink">
         {{ t("settings.logRetentionGroup") }}
       </h3>
 
@@ -146,15 +134,14 @@ const { t } = useI18n();
       </SettingsItem>
 
       <SettingsItem
-        :icon="Trash2"
         :title="t('settings.cleanOldLogs')"
         :description="t('settings.cleanOldLogsDescription')"
       >
         <template #action>
           <Button
-            variant="destructive"
+            variant="outline"
             size="sm"
-            class="h-auto min-h-9 max-w-full whitespace-normal py-2 text-center max-sm:min-h-11"
+            class="border-destructive-ink/45 text-destructive-ink hover:text-destructive-ink h-auto min-h-9 max-w-full whitespace-normal py-2 text-center max-sm:min-h-11"
             @click="emit('cleanup')"
           >
             <Trash2 class="size-4" />
@@ -165,10 +152,7 @@ const { t } = useI18n();
     </section>
 
     <section v-if="isAdmin" aria-labelledby="log-audit-heading" class="divide-y divide-border/45">
-      <h3
-        id="log-audit-heading"
-        class="px-5 pb-3 pt-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
-      >
+      <h3 id="log-audit-heading" class="pb-2.5 pt-5 text-sm font-semibold text-primary-ink">
         {{ t("settings.logAuditGroup") }}
       </h3>
 

@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
-import { ArrowUpRight, Info, RefreshCw } from "@lucide/vue";
+import { ArrowUpRight, RefreshCw } from "@lucide/vue";
 import { SettingsItem, SettingsSection } from "@/components/settings";
 import StatusBadge from "@/components/common/StatusBadge.vue";
 import { Button } from "@/components/ui/button";
@@ -56,7 +56,7 @@ async function checkForUpdates() {
 </script>
 
 <template>
-  <SettingsSection :title="t('about.title')" :icon="Info" :description="t('about.description')">
+  <SettingsSection :title="t('about.title')" :description="t('about.description')">
     <SettingsItem :title="t('about.currentVersion')">
       <template #action>
         <a

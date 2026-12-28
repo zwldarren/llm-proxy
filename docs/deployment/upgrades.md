@@ -33,7 +33,7 @@ uv run llm-proxy --build-frontend
 
 ### Version awareness
 
-Admins can check for updates under **Settings → General → About** (`GET /api/system/info`). The running version is compared against the latest GitHub tag and cached for 6 hours (`?force=true` bypasses the cache at most once per minute). Set `UPDATE_CHECK__ENABLED=false` to disable outbound update checks.
+Admins can check for updates under **Settings → About** (`GET /api/system/info`). The running version is compared against the latest GitHub tag and cached for 6 hours (`?force=true` bypasses the cache at most once per minute). Set `UPDATE_CHECK__ENABLED=false` to disable outbound update checks.
 
 ## Backups
 

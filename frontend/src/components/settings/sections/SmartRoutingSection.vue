@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { Shuffle } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import { SettingsItem, SettingsSection } from "@/components/settings";
 import CollapsiblePanel from "@/components/common/CollapsiblePanel.vue";
@@ -18,8 +17,8 @@ const props = defineProps<{
 
 const { t } = useI18n();
 
-const { state, pending, error } = useAutoSaveRefs(props.autoSave);
-const { state: loggingState, pending: loggingPending, error: loggingError } = props.loggingAutoSave;
+const { state, pending } = useAutoSaveRefs(props.autoSave);
+const { state: loggingState, pending: loggingPending } = props.loggingAutoSave;
 
 type ModeKey = "fast" | "auto" | "best";
 
@@ -38,12 +37,7 @@ function setModeWeight(key: ModeKey, value: number) {
 </script>
 
 <template>
-  <SettingsSection
-    :error="error"
-    :title="t('smartRouting.title')"
-    :icon="Shuffle"
-    :description="t('smartRouting.description')"
-  >
+  <SettingsSection :title="t('smartRouting.title')" :description="t('smartRouting.description')">
     <SettingsItem
       :title="t('smartRouting.enable')"
       :description="t('smartRouting.enableDescription')"
@@ -56,7 +50,7 @@ function setModeWeight(key: ModeKey, value: number) {
 
     <CollapsiblePanel :open="state.enabled">
       <!-- Mode weights section header -->
-      <div class="px-5 pt-5 pb-2 border-t border-border/40 bg-muted/5">
+      <div class="pt-5 pb-2 border-t border-border/40 bg-muted/5">
         <div class="text-sm font-semibold text-foreground">
           {{ t("smartRouting.modeWeights") }}
         </div>
@@ -88,7 +82,6 @@ function setModeWeight(key: ModeKey, value: number) {
         :title="t('smartRouting.routingDiagnostics')"
         :description="t('smartRouting.routingDiagnosticsDescription')"
         :loading="loggingPending"
-        :error="loggingError"
       >
         <template #action>
           <Switch
@@ -102,7 +95,7 @@ function setModeWeight(key: ModeKey, value: number) {
       <RoutingJudgePanel :auto-save="autoSave" />
 
       <!-- Virtual Models -->
-      <div class="px-5 py-5 border-t border-border/40 bg-muted/5">
+      <div class="py-5 border-t border-border/40 bg-muted/5">
         <div class="text-sm font-semibold text-foreground">
           {{ t("smartRouting.virtualModels") }}
         </div>

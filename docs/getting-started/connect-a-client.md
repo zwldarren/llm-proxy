@@ -16,7 +16,7 @@ export LLM_PROXY_URL=http://localhost:8080
 ::: warning `auto` does not work on a fresh install
 Smart routing is **off by default**, so a new install rejects `auto` (and `fast`/`best`)
 with HTTP 500 `configuration_error`. To use the virtual models, enable
-**Settings → Advanced → Smart Routing** and mark at least one model
+**Settings → Smart Routing** and mark at least one model
 `auto_eligible`, or send a concrete configured model name instead.
 :::
 

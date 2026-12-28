@@ -437,7 +437,7 @@ onUnmounted(() => {
 <template>
   <AppLayout layoutMode="full">
     <template #header>
-      <header class="config-header-bar py-4">
+      <header class="config-header-bar max-md:sr-only md:py-4">
         <PageHeader
           :title="t('consoleAuth.title')"
           :description="t('consoleAuth.description')"
@@ -446,8 +446,10 @@ onUnmounted(() => {
       </header>
     </template>
 
-    <div class="config-content overflow-y-auto px-4 sm:px-6 py-6">
-      <div class="mx-auto w-full max-w-3xl">
+    <div
+      class="config-content overflow-y-auto scroll-pb-28 px-4 pt-5 sm:scroll-pb-20 sm:px-6 sm:pt-6"
+    >
+      <div class="h-full w-full max-w-5xl">
         <LoadingState v-if="loading" />
 
         <Alert v-else-if="error && !settingsLoaded" variant="destructive">
@@ -459,7 +461,7 @@ onUnmounted(() => {
 
         <form
           v-else-if="settingsLoaded"
-          class="flex flex-col gap-6"
+          class="flex min-h-full flex-col gap-8"
           :aria-busy="saving"
           novalidate
           @submit.prevent="save"
@@ -486,58 +488,76 @@ onUnmounted(() => {
             </AlertDescription>
           </Alert>
 
-          <section class="flight-card p-5 sm:p-6">
-            <h2 class="text-base font-semibold tracking-tight">
+          <section>
+            <h2 class="border-b border-border pb-3 text-sm font-semibold text-primary-ink">
               {{ t("consoleAuth.consoleAccess") }}
             </h2>
-            <p class="mt-1 max-w-[65ch] text-xs leading-relaxed text-muted-foreground">
-              {{ t("consoleAuth.publicUrlHelp") }}
-            </p>
-            <div class="mt-5 space-y-2">
-              <Label for="public-url">{{ t("consoleAuth.publicUrl") }}</Label>
-              <Input
-                id="public-url"
-                v-model="settings.public_base_url"
-                type="url"
-                inputmode="url"
-                autocomplete="url"
-                spellcheck="false"
-                placeholder="https://proxy.example.com"
-                :aria-invalid="!!fieldErrors['public-url']"
-                :aria-describedby="fieldErrors['public-url'] ? 'public-url-error' : undefined"
-                @input="clearFieldError('public-url')"
-              />
-              <p
-                v-if="fieldErrors['public-url']"
-                id="public-url-error"
-                class="text-xs text-status-error"
-              >
-                {{ fieldErrors["public-url"] }}
-              </p>
+            <div class="mt-4 grid gap-3 lg:grid-cols-[1fr_40%] lg:items-center lg:gap-6">
+              <div>
+                <Label for="public-url">{{ t("consoleAuth.publicUrl") }}</Label>
+                <p
+                  id="public-url-help"
+                  class="mt-1 max-w-[70ch] text-xs leading-relaxed text-muted-foreground"
+                >
+                  {{ t("consoleAuth.publicUrlHelp") }}
+                </p>
+              </div>
+              <div class="space-y-2">
+                <Input
+                  id="public-url"
+                  v-model="settings.public_base_url"
+                  class="font-mono"
+                  type="url"
+                  inputmode="url"
+                  autocomplete="url"
+                  spellcheck="false"
+                  placeholder="https://proxy.example.com"
+                  :aria-invalid="!!fieldErrors['public-url']"
+                  :aria-describedby="
+                    fieldErrors['public-url'] ? 'public-url-error' : 'public-url-help'
+                  "
+                  @input="clearFieldError('public-url')"
+                />
+                <p
+                  v-if="fieldErrors['public-url']"
+                  id="public-url-error"
+                  class="text-xs text-status-error"
+                >
+                  {{ fieldErrors["public-url"] }}
+                </p>
+              </div>
             </div>
             <div
-              class="mt-5 flex items-center justify-between gap-4 border-t border-border/50 pt-5"
+              class="mt-4 flex items-center justify-between gap-4 border-t border-border/50 pt-4"
             >
               <div>
                 <p class="text-sm font-medium">{{ t("consoleAuth.requireAdmin2fa") }}</p>
-                <p class="mt-0.5 text-xs text-muted-foreground">
+                <p class="mt-1 max-w-[70ch] text-xs leading-relaxed text-muted-foreground">
                   {{ t("consoleAuth.requireAdmin2faHelp") }}
                 </p>
               </div>
               <Switch
                 v-model="settings.require_2fa_for_admins"
                 :aria-label="t('consoleAuth.requireAdmin2fa')"
+                :aria-describedby="
+                  settings.require_2fa_for_admins ? 'admin-2fa-warning' : undefined
+                "
               />
             </div>
-            <p v-if="settings.require_2fa_for_admins" class="mt-3 text-xs text-status-warning">
+            <p
+              v-if="settings.require_2fa_for_admins"
+              id="admin-2fa-warning"
+              role="status"
+              class="mt-2 max-w-[70ch] text-xs leading-relaxed text-status-warning"
+            >
               {{ t("consoleAuth.requireAdmin2faWarning") }}
             </p>
             <div
-              class="mt-5 flex items-center justify-between gap-4 border-t border-border/50 pt-5"
+              class="mt-4 flex items-center justify-between gap-4 border-t border-border/50 pt-4"
             >
               <div>
                 <p class="text-sm font-medium">{{ t("consoleAuth.require2faAfterPasskey") }}</p>
-                <p class="mt-0.5 text-xs text-muted-foreground">
+                <p class="mt-1 max-w-[70ch] text-xs leading-relaxed text-muted-foreground">
                   {{ t("consoleAuth.require2faAfterPasskeyHelp") }}
                 </p>
               </div>
@@ -548,19 +568,21 @@ onUnmounted(() => {
             </div>
           </section>
 
-          <section class="flight-card p-5 sm:p-6">
-            <h2 class="text-base font-semibold tracking-tight">
-              {{ t("consoleAuth.emailDelivery") }}
-            </h2>
-            <p class="mt-1 max-w-[65ch] text-xs leading-relaxed text-muted-foreground">
-              {{ t("consoleAuth.emailDeliveryHelp") }}
-            </p>
+          <section>
+            <div class="border-b border-border pb-3">
+              <h2 class="text-sm font-semibold text-primary-ink">
+                {{ t("consoleAuth.emailDelivery") }}
+              </h2>
+              <p class="mt-1 max-w-[70ch] text-xs leading-relaxed text-muted-foreground">
+                {{ t("consoleAuth.emailDeliveryHelp") }}
+              </p>
+            </div>
 
-            <div class="mt-5 border-t border-border/50 pt-5">
+            <div class="mt-4">
               <div class="flex items-center justify-between gap-4">
                 <div>
                   <h3 class="text-sm font-medium">{{ t("consoleAuth.smtp") }}</h3>
-                  <p class="mt-0.5 text-xs text-muted-foreground">
+                  <p class="mt-1 max-w-[70ch] text-xs leading-relaxed text-muted-foreground">
                     {{ t("consoleAuth.smtpHelp") }}
                   </p>
                 </div>
@@ -570,7 +592,7 @@ onUnmounted(() => {
                   @update:model-value="clearBlockErrors('smtp')"
                 />
               </div>
-              <div v-if="settings.smtp.enabled" class="mt-5 grid gap-4 sm:grid-cols-2">
+              <div v-if="settings.smtp.enabled" class="mt-4 grid gap-4 sm:grid-cols-2">
                 <ConfigField
                   id="smtp-host"
                   v-model="settings.smtp.host"
@@ -627,11 +649,11 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <div class="mt-5 border-t border-border/50 pt-5">
+            <div class="mt-4 border-t border-border/50 pt-4">
               <div class="flex items-center justify-between gap-4">
                 <div>
                   <h3 class="text-sm font-medium">{{ t("consoleAuth.resend") }}</h3>
-                  <p class="mt-0.5 text-xs text-muted-foreground">
+                  <p class="mt-1 max-w-[70ch] text-xs leading-relaxed text-muted-foreground">
                     {{ t("consoleAuth.resendHelp") }}
                   </p>
                 </div>
@@ -641,7 +663,7 @@ onUnmounted(() => {
                   @update:model-value="clearBlockErrors('resend')"
                 />
               </div>
-              <div v-if="settings.resend.enabled" class="mt-5 grid gap-4 sm:grid-cols-2">
+              <div v-if="settings.resend.enabled" class="mt-4 grid gap-4 sm:grid-cols-2">
                 <ConfigField
                   id="resend-api-key"
                   v-model="settings.resend.api_key"
@@ -669,13 +691,13 @@ onUnmounted(() => {
 
             <div
               v-if="settings.smtp.enabled || settings.resend.enabled"
-              class="mt-5 border-t border-border/50 pt-5"
+              class="mt-4 border-t border-border/50 pt-4"
             >
               <h3 class="text-sm font-medium">{{ t("consoleAuth.testEmail") }}</h3>
-              <p class="mt-0.5 max-w-[65ch] text-xs leading-relaxed text-muted-foreground">
+              <p class="mt-1 max-w-[70ch] text-xs leading-relaxed text-muted-foreground">
                 {{ t("consoleAuth.testEmailHelp") }}
               </p>
-              <div class="mt-3 flex flex-wrap items-start gap-2">
+              <div class="mt-3 flex flex-col gap-2 sm:flex-row sm:items-start">
                 <ConfigField
                   id="test-email-to"
                   v-model="testEmailTo"
@@ -689,7 +711,7 @@ onUnmounted(() => {
                 <Button
                   type="button"
                   variant="outline"
-                  class="gap-2 max-md:h-11"
+                  class="gap-2 max-md:h-11 sm:mt-6"
                   :disabled="sendingTest || isDirty"
                   @click="sendTestEmail"
                 >
@@ -702,11 +724,13 @@ onUnmounted(() => {
             </div>
           </section>
 
-          <section class="flight-card p-5 sm:p-6">
-            <div class="flex flex-wrap items-start justify-between gap-4">
+          <section>
+            <div
+              class="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3"
+            >
               <div>
-                <h2 class="text-base font-semibold tracking-tight">{{ t("consoleAuth.oidc") }}</h2>
-                <p class="mt-1 max-w-[65ch] text-xs text-muted-foreground">
+                <h2 class="text-sm font-semibold text-primary-ink">{{ t("consoleAuth.oidc") }}</h2>
+                <p class="mt-1 max-w-[70ch] text-xs leading-relaxed text-muted-foreground">
                   {{ t("consoleAuth.oidcHelp") }}
                 </p>
               </div>
@@ -722,11 +746,11 @@ onUnmounted(() => {
               </Button>
             </div>
 
-            <div class="mt-5 divide-y divide-border/50">
+            <div class="mt-4 divide-y divide-border/50">
               <article
                 v-for="(provider, index) in settings.oidc_providers"
                 :key="index"
-                class="py-5 first:pt-0 last:pb-0"
+                class="py-4 first:pt-0 last:pb-0"
               >
                 <div
                   class="flex flex-wrap items-center justify-between gap-3"
@@ -942,22 +966,19 @@ onUnmounted(() => {
                 </div>
               </article>
 
-              <p
-                v-if="!settings.oidc_providers.length"
-                class="py-6 text-center text-sm text-muted-foreground"
-              >
+              <p v-if="!settings.oidc_providers.length" class="text-sm text-muted-foreground">
                 {{ t("consoleAuth.noProviders") }}
               </p>
             </div>
           </section>
 
           <div
-            class="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 border-t border-border/60 bg-background py-4"
+            class="sticky bottom-0 z-10 mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-border bg-background py-3"
           >
             <span class="text-xs text-muted-foreground" role="status">
               {{ isDirty ? t("consoleAuth.unsavedChanges") : t("consoleAuth.noPendingChanges") }}
             </span>
-            <div class="flex items-center gap-2">
+            <div class="ml-auto flex items-center gap-2">
               <Button
                 type="button"
                 variant="ghost"

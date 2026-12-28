@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { Gauge } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { SettingsItem, SettingsSection } from "@/components/settings";
@@ -12,7 +11,7 @@ const props = defineProps<{
   autoSave: AutoSaveState<RateLimitsConfig>;
 }>();
 
-const { state, pending, error } = useAutoSaveRefs(props.autoSave);
+const { state, pending } = useAutoSaveRefs(props.autoSave);
 
 const { t } = useI18n();
 
@@ -111,7 +110,7 @@ watch(
   (limits) => {
     drafts.value = { ...limits };
   },
-  { immediate: true, deep: true }
+  { immediate: true }
 );
 
 function onLimitInput(bucket: string, value: string | number | null) {
@@ -131,12 +130,7 @@ const invalidBuckets = computed(() =>
 </script>
 
 <template>
-  <SettingsSection
-    :error="error"
-    :title="t('rateLimits.title')"
-    :icon="Gauge"
-    :description="t('rateLimits.description')"
-  >
+  <SettingsSection :title="t('rateLimits.title')" :description="t('rateLimits.description')">
     <SettingsItem
       v-for="bucket in BUCKETS"
       :key="bucket"
@@ -150,6 +144,7 @@ const invalidBuckets = computed(() =>
           :model-value="drafts[bucket] ?? state.limits[bucket] ?? ''"
           :aria-label="t(bucketLabels[bucket].title)"
           :placeholder="t('rateLimits.placeholder')"
+          :aria-invalid="invalidBuckets.includes(bucket)"
           class="font-mono text-sm w-32 bg-background"
           @update:model-value="onLimitInput(bucket, $event)"
         />

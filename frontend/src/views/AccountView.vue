@@ -1,20 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import {
-  CalendarDays,
-  Clock,
-  IdCard,
-  KeyRound,
-  Loader2,
-  Mail,
-  ShieldCheck,
-  Wallet,
-} from "@lucide/vue";
+import { CalendarDays, Clock, IdCard, KeyRound, Loader2, Mail, ShieldCheck } from "@lucide/vue";
 import { toast } from "vue-sonner";
 import AccountShell from "@/components/layout/AccountShell.vue";
 import LoadingState from "@/components/common/LoadingState.vue";
-import PanelSection from "@/components/common/PanelSection.vue";
+import AccountSection from "@/components/account/AccountSection.vue";
 import StatusBadge from "@/components/common/StatusBadge.vue";
 import AccountBudgetBanner from "@/components/common/AccountBudgetBanner.vue";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -204,14 +195,14 @@ function authMethodLabel(method: string): string {
     <LoadingState v-if="loading" />
 
     <Alert v-else-if="loadError" variant="destructive">
-      <AlertDescription class="flex items-center justify-between gap-4">
+      <AlertDescription class="flex flex-wrap items-center justify-between gap-4">
         <span>{{ loadError }}</span>
         <Button variant="outline" size="sm" @click="load">{{ t("common.retry") }}</Button>
       </AlertDescription>
     </Alert>
 
-    <div v-else-if="profile">
-      <PanelSection id="profile" :title="t('account.profile')" :icon="IdCard">
+    <div v-else-if="profile" class="space-y-8">
+      <AccountSection id="profile" :title="t('account.profile')">
         <!-- Identity summary: the person, then the fields they can change. -->
         <div class="flex items-start gap-4">
           <div
@@ -222,7 +213,7 @@ function authMethodLabel(method: string): string {
           </div>
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2">
-              <h3 class="truncate text-lg font-semibold">{{ profile.username }}</h3>
+              <h3 class="truncate font-mono text-lg font-semibold">{{ profile.username }}</h3>
               <Badge variant="secondary">
                 {{ profile.role === "admin" ? t("team.admin") : t("team.viewer") }}
               </Badge>
@@ -246,14 +237,14 @@ function authMethodLabel(method: string): string {
           </div>
         </div>
 
-        <dl class="mt-6 divide-y divide-border/50 text-sm">
+        <dl class="mt-4 divide-y divide-border/50 border-t border-border/50 text-sm">
           <div class="flex flex-wrap items-center justify-between gap-3 py-3">
             <dt class="flex items-center gap-2 text-muted-foreground">
               <IdCard class="size-4" aria-hidden="true" />
               {{ t("account.username") }}
             </dt>
-            <dd class="flex items-center gap-2">
-              <span class="text-data text-xs">{{ profile.username }}</span>
+            <dd class="flex max-w-full items-center gap-2">
+              <span class="text-data-xs min-w-0 wrap-anywhere">{{ profile.username }}</span>
               <Button variant="outline" size="sm" @click="openUsernameDialog">
                 {{ t("account.change") }}
               </Button>
@@ -266,7 +257,7 @@ function authMethodLabel(method: string): string {
               {{ t("account.email") }}
             </dt>
             <dd class="flex max-w-full flex-wrap items-center gap-2">
-              <span v-if="profile.email" class="text-data-xs min-w-0 truncate">
+              <span v-if="profile.email" class="text-data-xs min-w-0 wrap-anywhere">
                 {{ profile.email }}
               </span>
               <span v-else class="text-xs text-muted-foreground">{{ t("account.noEmail") }}</span>
@@ -302,22 +293,20 @@ function authMethodLabel(method: string): string {
               <CalendarDays class="size-4" aria-hidden="true" />
               {{ t("account.memberSince") }}
             </dt>
-            <dd class="text-data text-xs">{{ formatDate(profile.created_at) }}</dd>
+            <dd class="text-data-xs">{{ formatDate(profile.created_at) }}</dd>
           </div>
         </dl>
-      </PanelSection>
+      </AccountSection>
 
-      <PanelSection
+      <AccountSection
         id="access"
         :title="t('account.access')"
         :description="t('account.accessDescription')"
-        :icon="Wallet"
-        class="mt-6"
       >
         <AccountBudgetBanner v-if="budget && budget.budget_usd !== null" :budget="budget" />
         <p v-else class="text-xs text-muted-foreground">{{ t("account.noBudget") }}</p>
 
-        <dl class="mt-6 divide-y divide-border/50 text-sm">
+        <dl class="mt-4 divide-y divide-border/50 border-t border-border/50 text-sm">
           <div class="flex flex-wrap items-start justify-between gap-3 py-3">
             <dt class="flex items-center gap-2 text-muted-foreground">
               <KeyRound class="size-4" aria-hidden="true" />
@@ -331,7 +320,7 @@ function authMethodLabel(method: string): string {
                 v-for="model in profile.allowed_models"
                 :key="model"
                 variant="outline"
-                class="font-mono text-[10px]"
+                class="max-w-full whitespace-normal break-all font-mono text-xs"
               >
                 {{ model }}
               </Badge>
@@ -344,7 +333,7 @@ function authMethodLabel(method: string): string {
               <Clock class="size-4" aria-hidden="true" />
               {{ t("account.lastSignIn") }}
             </dt>
-            <dd class="text-data text-xs">
+            <dd class="text-data-xs">
               {{ profile.last_login_at ? formatDateTime(profile.last_login_at) : "—" }}
             </dd>
           </div>
@@ -354,11 +343,11 @@ function authMethodLabel(method: string): string {
               <ShieldCheck class="size-4" aria-hidden="true" />
               {{ t("account.currentSession") }}
             </dt>
-            <dd class="flex flex-col items-end gap-1 text-right text-xs">
-              <span
-                >{{ authMethodLabel(profile.session.auth_method) }} ·
-                {{ profile.session.client_ip }}</span
-              >
+            <dd class="flex min-w-0 flex-col items-end gap-1 text-right text-xs">
+              <span>
+                {{ authMethodLabel(profile.session.auth_method) }} ·
+                <span class="text-data-xs wrap-anywhere">{{ profile.session.client_ip }}</span>
+              </span>
               <span class="text-muted-foreground">
                 {{
                   t("account.sessionStarted", { date: formatDateTime(profile.session.created_at) })
@@ -372,7 +361,7 @@ function authMethodLabel(method: string): string {
             </dd>
           </div>
         </dl>
-      </PanelSection>
+      </AccountSection>
     </div>
 
     <!-- Change username -->

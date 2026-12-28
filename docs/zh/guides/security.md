@@ -40,7 +40,7 @@ LLM Proxy 位于你的应用和付费上游 API 之间，保存提供商凭据�
 | 模型白名单拒绝 | 403，不计为认证失败 | 密钥已通过认证，请求未授权模型不会触发 IP 锁定或失败延迟 |
 | WebSocket 配额 | 每个可计费回合前检查预算 | `/v1/responses` 在每次 `response.create` 前重新校验密钥；`/v1/realtime` 在转发每次 `response.create` 前和回合结束后各检查一次。由于花费缓存 15 秒且用量异步写入，突发流量或进行中的回合可能略超上限 |
 | 认证失败延迟 | 100 ms ±10% 抖动 | 拖慢暴力破解，公网实例保持开启 |
-| 控制台认证桶 | `auth.login` 5/分钟，`auth.setup` 5/分钟 | 可按桶调整，完整列表见[服务器设置 → 速率限制](/zh/admin/settings#rate-limits) |
+| 控制台认证桶 | `auth.login` 5/分钟，`auth.setup` 5/分钟 | 可按桶调整，完整列表见[服务器设置 → 端点限流](/zh/admin/settings#rate-limits) |
 
 ## 密钥、角色与租户
 
@@ -113,6 +113,6 @@ MCP 服务器可以执行本地命令并访问网络，因此默认拒绝：
 
 ## 相关阅读
 
-- [服务器设置](/zh/admin/settings#security-rate-limiting)：安全与速率限制阈值
+- [设置 → 安全策略](/zh/admin/settings#security-rate-limiting)：锁定阈值和限流开关
 - [日志、用量与追踪](/zh/admin/observability)：审计校验
 - [升级与备份](/zh/deployment/upgrades#secrets-what-rotation-breaks)：密钥持久化

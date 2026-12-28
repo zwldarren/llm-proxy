@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { RefreshCw } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import { SettingsItem, SettingsSection } from "@/components/settings";
 import NumberStepper from "@/components/settings/NumberStepper.vue";
@@ -11,18 +10,13 @@ const props = defineProps<{
   autoSave: AutoSaveState<ResilienceConfig>;
 }>();
 
-const { state, pending, error } = useAutoSaveRefs(props.autoSave);
+const { state, pending } = useAutoSaveRefs(props.autoSave);
 
 const { t } = useI18n();
 </script>
 
 <template>
-  <SettingsSection
-    :error="error"
-    :title="t('resilience.title')"
-    :icon="RefreshCw"
-    :description="t('resilience.description')"
-  >
+  <SettingsSection :title="t('resilience.title')" :description="t('resilience.description')">
     <SettingsItem
       :title="t('resilience.maxRetries')"
       :description="t('resilience.maxRetriesDescription')"

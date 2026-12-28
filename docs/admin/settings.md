@@ -5,7 +5,16 @@ description: "Configure live server settings in LLM Proxy: smart routing, retrie
 # Server Settings
 
 **Settings** holds instance-wide configuration: logging, features, resilience, and
-security policy. Changes are saved and applied immediately without a restart.
+security policy. Only admins can open it.
+
+Settings shows one topic at a time. Choose a topic from the persistent grouped
+index on the right or use the compact picker on narrow screens.
+Search matches all topic names and the labels of fields currently loaded on the
+page. **General** is a group in the index. Older links such as
+`/config/settings?tab=advanced#smartRouting` still open the requested topic.
+
+Settings saves changes automatically and applies them without a restart. If a
+save fails, you can retry or restore the last saved values.
 
 With Redis enabled (`REDIS_ENABLED=true`, on by default in the shipped Compose
 setup), changes hot-reload across every worker process within about a second,
@@ -14,15 +23,13 @@ tracing, API keys, and team roles. Without Redis, a multi-worker deployment only
 hot-reloads the worker that handled the change. The provider/model lookup cache is a
 separate optional switch (`REDIS_CACHE_ENABLED`).
 
-The screen has two tabs, **General** and **Advanced**, and is admin-only. Theme,
-language, and personal tracing live in **Account → Preferences**. Appearance
+Theme, language, and personal tracing live in **Account → Preferences**. Appearance
 separates **Color mode** (light, dark, or follow the device) from **Color theme**
 (four palettes: Flight Plate, the default; Ocean; Nebula; and Graphite, each with
 its own light and dark variants). Press `Ctrl K` (`⌘K` on macOS) to switch modes
-or palettes from the command palette. The **Sections** menu beside the tabs jumps
-to a section and shows the one you are currently reading.
+or palettes from the command palette.
 
-## General tab
+## General {#general-tab}
 
 ### Log Management {#log-management}
 
@@ -75,7 +82,7 @@ URL/IP blocks. Full reference: [MCP Servers](mcp.md#security-policy).
 Shows the running version and checks GitHub tags for updates (cached 6 hours).
 Disable the outbound check with `UPDATE_CHECK__ENABLED=false`.
 
-## Advanced tab (admin only)
+## Routing & models {#advanced-tab-admin-only}
 
 ### Request Policy {#request-policy}
 
@@ -149,6 +156,8 @@ another key of the same provider without consuming `max_fallback_attempts`; prov
 errors still fall back across mappings. Cooldowns are per worker and shown on the
 provider details page. See [Providers → Multiple keys](providers.md#multiple-keys-per-provider).
 
+## Resilience & delivery
+
 ### Retry & Fallback {#retry-fallback}
 
 | Field | Default | Effect |
@@ -167,35 +176,20 @@ provider details page. See [Providers → Multiple keys](providers.md#multiple-k
 This section shows live breaker state per provider with **Reset all** and
 per-provider reset buttons. Counters are per process and reset on restart.
 
-### Instance Sign-in
+### Response Keepalive
 
-| Field | Default | Effect |
+| Field | Runtime default | Effect |
 | --- | --- | --- |
-| Public base URL | empty | External URL (`https://proxy.example.com`). Required for passkeys and OIDC. Must be HTTPS (or `http://localhost` for development). Changing it invalidates registered passkeys |
-| Require admins to use 2FA | off | Redirects admins without TOTP to **Account → Sign-in & security** until they enroll |
-| Ask for a code after a passkey sign-in | off | Also require TOTP after a passkey sign-in |
-| SMTP enabled | off | Send invitation, email-verification, and password-reset emails |
-| SMTP host / port / username / password / from address | empty / `587` / empty / empty / empty | Standard SMTP delivery; password is encrypted at rest and masked |
-| STARTTLS / TLS (SMTPS) | on / off | Transport security for SMTP |
-| Resend enabled | off | Send emails through Resend's HTTPS API. When enabled, Resend is used instead of SMTP (no automatic fallback) |
-| Resend API key / from address | empty / empty | Resend sending key and sender address; key is encrypted at rest and masked |
-| OIDC providers | empty | Named OpenID Connect providers (`id`, display name, issuer, client ID/secret, scopes). Enabled providers appear on the sign-in page |
+| **Enabled** | on | Start heartbeat mode for slow non-streaming responses |
+| **Grace period** | `60` s | How long a response may take before heartbeats begin |
+| **Interval** | `15` s | Heartbeat interval (also used for SSE `: keep-alive` comments) |
 
-Both SMTP and Resend configurations are saved independently so switching between
-them preserves credentials, though only one is active at a time. **Send test email**
-sends a test message using the saved configuration (save edits first). **Discard
-changes** restores the last saved snapshot.
+Read the caveats before changing anything here:
+[Reverse Proxy & TLS](../deployment/reverse-proxy.md#cloudflare-and-other-impatient-cdns).
 
-The SMTP password, Resend API key, and OIDC client secrets are write-only and
-displayed as `****`. Leaving the mask or a blank value keeps the stored secret; to
-rotate a secret, clear the field and enter the full new value.
+## Access & limits
 
-An OIDC provider's **id** is permanent once saved. Each **issuer** must be an HTTPS
-URL (or `http://localhost` for development). Removing a provider deletes its
-configuration and secret; existing linked identities remain on user accounts but
-cannot sign in until a provider with the same **id** is added back.
-
-### Security & Rate Limiting {#security-rate-limiting}
+### Security Policy {#security-rate-limiting}
 
 | Field | Default | Effect |
 | --- | --- | --- |
@@ -212,18 +206,7 @@ cannot sign in until a provider with the same **id** is added back.
 Lockout counters reset on restart. Rate-limit windows are in-memory unless
 Redis-backed rate limiting is enabled.
 
-### Response Keepalive
-
-| Field | Runtime default | Effect |
-| --- | --- | --- |
-| **Enabled** | on | Start heartbeat mode for slow non-streaming responses |
-| **Grace period** | `60` s | How long a response may take before heartbeats begin |
-| **Interval** | `15` s | Heartbeat interval (also used for SSE `: keep-alive` comments) |
-
-Read the caveats before changing anything here:
-[Reverse Proxy & TLS](../deployment/reverse-proxy.md#cloudflare-and-other-impatient-cdns).
-
-### Rate Limits {#rate-limits}
+### Endpoint Rate Limits {#rate-limits}
 
 Per-bucket overrides for built-in IP limits, in `N/period` form (`5/minute`,
 `100/hour`). Counts must be positive. Per-API-key limits (`rate_limit_rpm`) are set
@@ -253,6 +236,37 @@ List of origins allowed to call the API from a browser. Empty (default) disables
 CORS, which is right for same-origin deployments. See
 [Reverse Proxy & TLS](../deployment/reverse-proxy.md#cors) for how CORS interacts
 with auth failures.
+
+## Instance Sign-in
+
+**Instance Sign-in** (`/config/console-auth`) is a separate page. Use its sticky
+save bar to save changes manually.
+
+| Field | Default | Effect |
+| --- | --- | --- |
+| Public base URL | empty | External URL (`https://proxy.example.com`). Required for passkeys and OIDC. Must be HTTPS (or `http://localhost` for development). Changing it invalidates registered passkeys |
+| Require admins to use 2FA | off | Redirects admins without TOTP to **Account → Sign-in & security** until they enroll |
+| Ask for a code after a passkey sign-in | off | Also require TOTP after a passkey sign-in |
+| SMTP enabled | off | Send invitation, email-verification, and password-reset emails |
+| SMTP host / port / username / password / from address | empty / `587` / empty / empty / empty | Standard SMTP delivery; password is encrypted at rest and masked |
+| STARTTLS / TLS (SMTPS) | on / off | Transport security for SMTP |
+| Resend enabled | off | Send emails through Resend's HTTPS API. When enabled, Resend is used instead of SMTP (no automatic fallback) |
+| Resend API key / from address | empty / empty | Resend sending key and sender address; key is encrypted at rest and masked |
+| OIDC providers | empty | Named OpenID Connect providers (`id`, display name, issuer, client ID/secret, scopes). Enabled providers appear on the sign-in page |
+
+Both SMTP and Resend configurations are saved independently so switching between
+them preserves credentials, though only one is active at a time. **Send test email**
+sends a test message using the saved configuration (save edits first). **Discard
+changes** restores the last saved snapshot.
+
+The SMTP password, Resend API key, and OIDC client secrets are write-only and
+displayed as `****`. Leaving the mask or a blank value keeps the stored secret; to
+rotate a secret, clear the field and enter the full new value.
+
+An OIDC provider's **id** is permanent once saved. Each **issuer** must be an HTTPS
+URL (or `http://localhost` for development). Removing a provider deletes its
+configuration and secret; existing linked identities remain on user accounts but
+cannot sign in until a provider with the same **id** is added back.
 
 ## Related
 

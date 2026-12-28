@@ -118,7 +118,7 @@ web-aware through your own search provider.
 
 ### Enable
 
-1. Settings → General → Web Search: turn on interception and configure a search provider.
+1. Settings → Web Search: turn on interception and configure a search provider.
    The fields each provider takes are listed under [Web search](../admin/settings.md#web-search).
    Query-length limits are provider-specific: SearXNG rejects over 4000 characters,
    DeepSeek over 128, Brave over 600 characters or 75 words, and Firecrawl over 500.

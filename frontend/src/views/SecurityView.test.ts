@@ -68,9 +68,7 @@ vi.mock("@lucide/vue", () => {
     EyeOff: Stub,
     Fingerprint: Stub,
     KeyRound: Stub,
-    Link2: Stub,
     Loader2: Stub,
-    LockKeyhole: Stub,
     Pencil: Stub,
     ShieldCheck: Stub,
     Trash2: Stub,
@@ -141,6 +139,21 @@ describe("SecurityView linked providers", () => {
       last_login_at: null,
       session: null,
     });
+  });
+
+  it("keeps security deep links attached to named credential sections", async () => {
+    const wrapper = mountView([], []);
+    await flushPromises();
+
+    for (const [anchor, title] of [
+      ["passkeys", "accountSecurity.passkeys"],
+      ["linked-accounts", "accountSecurity.linkedAccounts"],
+    ]) {
+      const section = wrapper.get(`section#${anchor}`);
+      const heading = section.get("h2");
+      expect(heading.text()).toBe(title);
+      expect(section.attributes("aria-labelledby")).toBe(heading.attributes("id"));
+    }
   });
 
   it("names a linked provider by its display name and does not offer to link it again", async () => {

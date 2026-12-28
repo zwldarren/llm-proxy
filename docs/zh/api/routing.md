@@ -23,7 +23,7 @@ description: 使用 auto、fast、best 虚拟模型、本地复杂度分类、�
 
 需要同时满足两个条件：
 
-1. 在 **设置 → 高级 → 智能路由** 中开启智能路由（`server_config.smart_routing`）。
+1. 在 **设置 → 智能路由** 中开启智能路由（`server_config.smart_routing`）。
 2. 至少有一条模型记录设置了 **`auto_eligible: true`**，只有这些模型会进入候选池。
 
 用以下字段配置候选池：
@@ -78,7 +78,7 @@ description: 使用 auto、fast、best 虚拟模型、本地复杂度分类、�
   显示在日志的 **判定调用** 标签页中，不计入客户端请求数。触发请求在
   `routing.judge` 下保存结论。
 
-在 **设置 → 高级 → 智能路由 → 路由判定器**（`server_config.smart_routing.judge`）
+在 **设置 → 智能路由 → 路由判定器**（`server_config.smart_routing.judge`）
 中配置。选择器只列出标记了 **`supports_systemone`** 的模型。
 
 ## 训练数据导出
@@ -137,7 +137,7 @@ GET /api/routing/export/dataset?format=feedback|judge_shadow|all
 
 ## 诊断
 
-在 **设置 → 高级 → 智能路由** 中开启**路由诊断**后，请求日志会附带候选评分卡、
+在 **设置 → 智能路由** 中开启**路由诊断**后，请求日志会附带候选评分卡、
 信号详情、所用权重和护栏说明。每个智能路由请求都包含 `routing` 块；只要判定器运行，
 `routing.judge`（闸门、影子标志、结论、分布、延迟、输入 Token、成本、错误）无论
 是否开启诊断都会记录。参见[判定调用](/zh/admin/observability)。

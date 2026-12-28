@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { ShieldCheck } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import { SettingsItem, SettingsSection } from "@/components/settings";
 import NumberStepper from "@/components/settings/NumberStepper.vue";
@@ -14,18 +13,13 @@ const props = defineProps<{
   autoSave: AutoSaveState<SecurityConfig>;
 }>();
 
-const { state, pending, error } = useAutoSaveRefs(props.autoSave);
+const { state, pending } = useAutoSaveRefs(props.autoSave);
 
 const { t } = useI18n();
 </script>
 
 <template>
-  <SettingsSection
-    :error="error"
-    :title="t('security.title')"
-    :icon="ShieldCheck"
-    :description="t('security.description')"
-  >
+  <SettingsSection :title="t('security.title')" :description="t('security.description')">
     <SettingsItem
       :title="t('security.loginLockoutEnabled')"
       :description="t('security.loginLockoutEnabledDescription')"
@@ -194,6 +188,7 @@ const { t } = useI18n();
     >
       <template #action>
         <NumberStepper
+          class="min-w-48"
           :model-value="state.hsts_max_age"
           :min="0"
           :step="86400"

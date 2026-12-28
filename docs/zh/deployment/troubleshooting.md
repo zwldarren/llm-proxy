@@ -34,7 +34,7 @@ description: 排查 LLM Proxy 启动失败、数据库迁移、403 白名单拦�
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
 | `401 authorization header missing` / `invalid authorization header format` | 未携带密钥，或 `Authorization` 未使用 `Bearer` 格式 | 发送 `Authorization: Bearer sk-…` 或 `x-api-key: sk-…`。控制台 JWT **不能**用于 `/v1/*` |
-| `429 too_many_auth_failures`，带 `Retry-After` | 启用了 API 密钥 IP 锁定（默认关闭），且该 IP 使用无效密钥达到了 `max_failed_api_key_attempts` 次 | 等待 `Retry-After` 并修正密钥。由于按 IP 锁定，单个错误客户端会挡住同地址的所有请求（本地开发即 `127.0.0.1`）。可在 **设置 → 高级 → 安全与速率限制** 中关闭，或打开 **禁用限流**，或重启清零内存计数 |
+| `429 too_many_auth_failures`，带 `Retry-After` | 启用了 API 密钥 IP 锁定（默认关闭），且该 IP 使用无效密钥达到了 `max_failed_api_key_attempts` 次 | 等待 `Retry-After` 并修正密钥。由于按 IP 锁定，单个错误客户端会挡住同地址的所有请求（本地开发即 `127.0.0.1`）。可在 **设置 → 安全策略** 中关闭，或打开 **禁用限流**，或重启清零内存计数 |
 | `403 model_not_allowed` | 密钥或用户的模型白名单不包含该模型 | 调整白名单或改用允许的模型。白名单为空表示拒绝全部模型 |
 | `404 model_not_found` | 模型名不在模型映射中 | 添加映射或修正名称。虚拟模型需要先启用智能路由 |
 | `500 configuration_error` 并提到虚拟模型 | 智能路由**关闭**时使用了 `auto`/`fast`/`best`，或在非聊天端点上使用 | 启用智能路由，或改用具体模型名 |
@@ -50,12 +50,12 @@ description: 排查 LLM Proxy 启动失败、数据库迁移、403 白名单拦�
 | 正文日志已开启，但部分行显示 `{"_sampled_out": true}` | **正文采样率** 低于 1.0，该请求未被抽中 | 将 **正文采样率** 调为 1.0，或在需要捕获的请求中携带 `x-log-full: true` |
 | 使用统计为空，但存在日志 | 用量和日志分开写入 | 检查日期范围；用量记录会按日志保留窗口清理 |
 | Responses 端点返回 `503 redis_not_available` | 未启用 Redis，而响应存储功能依赖 Redis | 启用 Redis，或避免调用响应存储端点 |
-| MCP 服务器拒绝启动 | 默认拒绝策略拦截了不在白名单中的命令或环境变量 | 在 **设置 → 常规 → MCP 安全** 中将确切命令加入白名单（见 [MCP 服务器](/zh/admin/mcp)） |
+| MCP 服务器拒绝启动 | 默认拒绝策略拦截了不在白名单中的命令或环境变量 | 在 **设置 → MCP 安全** 中将确切命令加入白名单（见 [MCP 服务器](/zh/admin/mcp)） |
 | MCP `403 Access denied to MCP server` | 密钥的 MCP 白名单不包含该服务器 | 更新该密钥的 MCP 白名单 |
 | MCP 对已存在的服务器返回 404 | 服务器已停止、已禁用或启动时崩溃 | 在控制台检查状态，先禁用再启用以重启 |
 | MCP 修改未生效 | 更新配置不会自动重启运行中的服务器 | 先禁用该服务器，再重新启用 |
 | `web_search` 工具调用返回 `web_search_tool_result_error` | 搜索后端不可达、被限流或密钥无效 | 模型仍会继续作答；请查看网络搜索日志标签页和后端配置 |
-| 智能路由选中的模型不符合预期 | 分类器信号或模式权重配置问题 | 检查 **设置 → 高级 → 智能路由**；开启 `verbose_routing_logs` 并结合逐请求反馈排查 |
+| 智能路由选中的模型不符合预期 | 分类器信号或模式权重配置问题 | 检查 **设置 → 智能路由**；开启 `verbose_routing_logs` 并结合逐请求反馈排查 |
 | Claude Code 提示会话「isn't eligible」使用免费自动模式 | 上游不支持服务端自动模式检查 | 见下文 [Claude Code 自动模式](#claude-code-auto-mode) |
 
 ## Claude Code 自动模式 {#claude-code-auto-mode}

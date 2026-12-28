@@ -1265,6 +1265,12 @@ export default {
     title: "Settings",
     description: "Manage your instance configuration.",
     sections: "Sections",
+    search: "Find a setting",
+    autoSave: "Changes save automatically",
+    saving: "Saving…",
+    restoreSaved: "Restore saved values",
+    retrySave: "Retry save",
+    sharedRecovery: "Retry and restore apply to both {first} and {second}.",
     generalDescription: "Instance logging, web search, and version information.",
     advancedDescription: "Advanced routing, policy, and security configuration.",
     groupRouting: "Routing & models",
@@ -1304,7 +1310,7 @@ export default {
       "When disabled, log rows are still written but every content payload is replaced by a marker: request/response bodies, upstream error bodies and messages, and MCP/web-search arguments and results. Headers are kept as masked metadata, as are endpoint, routing and audit metadata. This switch wins over x-log-full: true, so bodies cannot be re-enabled for a single request.",
     logRawStream: "Log Raw Stream",
     logRawStreamDescription:
-      "Store the raw SSE text of streaming responses. Off by default: the response is reassembled into the same JSON a non-streaming call would return, which is smaller and readable without SSE parsing. Turn on to inspect the exact wire frames.",
+      "Store the original SSE frames. When off, only the reassembled JSON is stored.",
     maskSensitiveData: "Mask Sensitive Data",
     maskSensitiveDataDescription:
       "Mask sensitive fields (API keys, tokens, passwords) in stored logs.",
@@ -1374,6 +1380,20 @@ export default {
 
   // Request Policy
   requestPolicy: {
+    compare: "Compare policies",
+    unknownFieldsPolicySummary: {
+      default:
+        "Use provider defaults. Chat usually forwards unknown fields; other endpoints ignore them.",
+      passthrough: "Forward unknown top-level fields unchanged.",
+      ignore: "Remove unknown top-level fields before forwarding.",
+      error: "Reject requests with unknown top-level fields.",
+    },
+    unsupportedBlockPolicySummary: {
+      default: "Let the provider decide how to handle unsupported message blocks.",
+      drop: "Remove unsupported blocks from messages.",
+      degrade: "Replace unsupported blocks with text placeholders.",
+      error: "Reject requests containing unsupported message blocks.",
+    },
     title: "Request Policy",
     description: "Configure how the proxy handles unknown fields and unsupported content blocks.",
     unknownFieldsPolicy: "Unknown Fields Policy",
@@ -2703,7 +2723,7 @@ export default {
   },
   // MCP Security
   security: {
-    title: "Security & Rate Limiting",
+    title: "Security Policy",
     description:
       "Brute-force lockout, HSTS, request size limit, and rate-limit behavior. Changes apply immediately.",
     seconds: "s",
@@ -2761,7 +2781,7 @@ export default {
     intervalSecondsDescription: "Interval between heartbeat bytes once in heartbeat mode.",
   },
   rateLimits: {
-    title: "Rate Limits",
+    title: "Endpoint Rate Limits",
     description:
       "Per-endpoint rate limits as 'N/period' specs (e.g. 5/minute, 100/hour). Changes apply immediately.",
     placeholder: "5/minute",

@@ -33,7 +33,7 @@ uv run llm-proxy --build-frontend
 
 ### 版本检查
 
-管理员可以在 **设置 → 常规 → 关于**（`GET /api/system/info`）查看更新。服务会将当前版本与 GitHub 最新标签对比，结果缓存 6 小时（加 `?force=true` 可绕过缓存，每分钟最多一次）。设置 `UPDATE_CHECK__ENABLED=false` 可关闭外发版本检查。
+管理员可以在 **设置 → 关于**（`GET /api/system/info`）查看更新。服务会将当前版本与 GitHub 最新标签对比，结果缓存 6 小时（加 `?force=true` 可绕过缓存，每分钟最多一次）。设置 `UPDATE_CHECK__ENABLED=false` 可关闭外发版本检查。
 
 ## 备份 {#backups}
 

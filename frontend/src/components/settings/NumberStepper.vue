@@ -70,12 +70,16 @@ function onInput(value: string | number | null) {
   emit("update:modelValue", Number.isNaN(n) ? null : n);
 }
 
+// The stepper buttons and translated suffix must not consume the digits' width.
+const digits = computed(() =>
+  Math.max(4, String(props.modelValue ?? "").length, String(props.max ?? "").length)
+);
 const atMin = computed(() => props.min !== undefined && base() <= props.min);
 const atMax = computed(() => props.max !== undefined && base() >= props.max);
 </script>
 
 <template>
-  <InputGroup :class="cn('w-32', props.class)">
+  <InputGroup :class="cn('w-auto min-w-32 max-w-full', props.class)">
     <InputGroupInput
       :id="props.id"
       :aria-label="props.ariaLabel"
@@ -84,7 +88,8 @@ const atMax = computed(() => props.max !== undefined && base() >= props.max);
       :max="props.max"
       :placeholder="props.placeholder"
       :model-value="props.modelValue"
-      class="font-mono tabular-nums"
+      class="flex-auto font-mono tabular-nums"
+      :style="{ width: `calc(${digits}ch + 2rem)` }"
       @update:model-value="onInput"
     />
     <!-- The column stretches to the group's 38px inner height and the two

@@ -26,7 +26,7 @@ LLM Proxy listens on plain HTTP and relies on a reverse proxy in front of it for
 
 ## Cloudflare and other impatient CDNs
 
-Cloudflare's free and pro plans abort proxied requests that stay silent for roughly 100 seconds (error 524). Long reasoning requests can exceed that. The proxy mitigates this in two ways, both hot-reloadable under **Settings → Advanced → Response Keepalive**:
+Cloudflare's free and pro plans abort proxied requests that stay silent for roughly 100 seconds (error 524). Long reasoning requests can exceed that. The proxy mitigates this in two ways, both hot-reloadable under **Settings → Response Keepalive**:
 
 | Situation | Mechanism |
 | --- | --- |
@@ -94,7 +94,7 @@ You do not need to duplicate these headers at the reverse proxy. Adding an HTTP-
 
 ## CORS
 
-CORS is needed only when the admin UI is served from a **different origin** than the API. Allowed origins live in **Settings → Advanced → CORS Origins** and hot-reload on save; an empty list disables CORS.
+CORS is needed only when the admin UI is served from a **different origin** than the API. Allowed origins live in **Settings → CORS Origins** and hot-reload on save; an empty list disables CORS.
 
 Preflight responses dynamically echo the headers requested by the client (validated as HTTP field names, up to 64 headers) for origins on the allowlist. SDKs can send `x-api-key`, `anthropic-beta`, `x-stainless-*`, or provider identity headers without failing preflight.
 

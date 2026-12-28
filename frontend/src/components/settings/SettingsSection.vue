@@ -1,64 +1,23 @@
 <script setup lang="ts">
-import type { Component } from "vue";
-
-interface Props {
-  title: string;
-  icon?: Component;
-  description?: string;
-  /**
-   * The section's shared save error. Rendered once, as the section's only live
-   * region: the same message is painted in every row of the section, so
-   * per-row alerts would announce it once per row.
-   */
-  error?: string | null;
-}
-
-withDefaults(defineProps<Props>(), {
-  icon: undefined,
-  description: "",
-  error: null,
-});
+defineProps<{ title: string; description?: string; grouped?: boolean }>();
 </script>
 
 <template>
-  <div class="space-y-4">
-    <!-- One alert per section. Each row used to paint this same message, so a
-         save failure repeated one sentence as many times as the section had
-         rows (13 in Security, 11 in Log Management). Rows keep their own
-         errors via SettingsItem's `error` prop. -->
-    <p
-      v-if="error"
-      role="alert"
-      class="rounded-lg border border-status-error/35 bg-status-error/10 px-3 py-2 text-xs text-status-error"
-    >
-      {{ error }}
-    </p>
-    <!-- Section Header -->
-    <div class="flex flex-col gap-1.5 pb-1 px-1">
-      <div class="flex items-center justify-between">
-        <div class="flex items-center gap-2.5">
-          <div v-if="icon" class="icon-container icon-container-sm shrink-0 text-primary">
-            <component :is="icon" class="size-4" />
-          </div>
-          <h2 class="text-base font-semibold tracking-tight text-foreground">
-            {{ title }}
-          </h2>
-        </div>
-        <div class="flex items-center gap-2">
-          <slot name="actions" />
-        </div>
-      </div>
-      <p
-        v-if="description"
-        class="text-xs text-muted-foreground max-w-2xl leading-normal sm:pl-10.5"
+  <section class="@container/settings">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2
+        tabindex="-1"
+        class="brand-heading rounded-sm text-xl font-semibold focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-ring max-md:sr-only"
       >
-        {{ description }}
-      </p>
+        {{ title }}
+      </h2>
+      <slot name="actions" />
     </div>
-
-    <!-- Section Body (Card Container) -->
-    <div class="flight-card overflow-hidden divide-y divide-border/45">
+    <p v-if="description" class="mt-1 max-w-[70ch] text-sm leading-relaxed text-muted-foreground">
+      {{ description }}
+    </p>
+    <div :class="!grouped && 'mt-4 divide-y divide-border/55 border-t border-border/70'">
       <slot />
     </div>
-  </div>
+  </section>
 </template>

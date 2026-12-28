@@ -14,7 +14,7 @@ export LLM_PROXY_URL=http://localhost:8080
 
 ::: warning 全新安装时 `auto` 不可用
 智能路由**默认关闭**，所以刚装好的实例收到 `auto`（以及 `fast`/`best`）会返回 HTTP 500
-`configuration_error`。想用虚拟模型，先到 **设置 → 高级 → 智能路由** 打开开关，并至少
+`configuration_error`。想用虚拟模型，先到 **设置 → 智能路由** 打开开关，并至少
 给一个模型勾上 `auto_eligible`；否则请直接请求已经配置好的模型名。
 :::
 

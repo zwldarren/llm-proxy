@@ -21,9 +21,6 @@ vi.mock("@/utils/error", () => ({
 vi.mock("@/components/layout/AppLayout.vue", () => ({
   default: { template: '<div><slot name="header" /><slot /></div>' },
 }));
-vi.mock("@/components/common/PageHeader.vue", () => ({
-  default: { template: "<div />" },
-}));
 vi.mock("@/components/common/LoadingState.vue", () => ({
   default: { template: "<div />" },
 }));
@@ -92,6 +89,22 @@ describe("ConsoleAuthView", () => {
     api.update.mockImplementation(async (value: ConsoleAuthSettings) =>
       JSON.parse(JSON.stringify(value))
     );
+  });
+
+  it("keeps the URL and admin lockout notices with their controls", async () => {
+    const wrapper = mount(ConsoleAuthView);
+    await flushPromises();
+
+    expect(wrapper.get("header h1").text()).toBe("consoleAuth.title");
+    const urlHelp = wrapper.get("#public-url").attributes("aria-describedby");
+    expect(wrapper.get(`#${urlHelp}`).text()).toBe("consoleAuth.publicUrlHelp");
+    const policy = wrapper.get('[aria-label="consoleAuth.requireAdmin2fa"]');
+    expect(wrapper.text()).not.toContain("consoleAuth.requireAdmin2faWarning");
+    await policy.trigger("click");
+    const warning = policy.attributes("aria-describedby");
+    expect(wrapper.get(`#${warning}`).text()).toBe("consoleAuth.requireAdmin2faWarning");
+    await policy.trigger("click");
+    expect(wrapper.find(`#${warning}`).exists()).toBe(false);
   });
 
   it("tracks clean, dirty, and saved states around manual save", async () => {

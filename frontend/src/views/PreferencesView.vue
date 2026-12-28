@@ -57,7 +57,7 @@ onMounted(() => {
 
 <template>
   <AccountShell>
-    <div class="space-y-6 pb-16">
+    <div class="space-y-8">
       <AppearancePanel />
       <TracingPanel
         :auto-save="tracingAutoSave"

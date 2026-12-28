@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { Edit, Loader2, Plus, Radio, Trash2 } from "@lucide/vue";
+import { Edit, Loader2, Plus, Trash2 } from "@lucide/vue";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import PanelSection from "@/components/common/PanelSection.vue";
+import AccountSection from "@/components/account/AccountSection.vue";
 import StatusBadge from "@/components/common/StatusBadge.vue";
 import CollapsiblePanel from "@/components/common/CollapsiblePanel.vue";
 import { Button } from "@/components/ui/button";
@@ -41,12 +41,7 @@ const hasProviders = computed(() => state.value.providers.length > 0);
 <template>
   <!-- Per-user tracing: exported only for your own requests, so it is a
        personal setting (Account), never an instance-wide switch. -->
-  <PanelSection
-    id="tracing"
-    :title="t('nav.tracing')"
-    :description="t('tracing.description')"
-    :icon="Radio"
-  >
+  <AccountSection id="tracing" :title="t('nav.tracing')" :description="t('tracing.description')">
     <template #badge>
       <StatusBadge v-if="state.enabled && configuredCount > 0" variant="status" status="success">
         {{ t("tracing.status.active") }}&nbsp;·&nbsp;<span class="font-mono tabular-nums">{{
@@ -55,39 +50,43 @@ const hasProviders = computed(() => state.value.providers.length > 0);
       </StatusBadge>
     </template>
 
-    <div class="flex items-center justify-between gap-4 py-3">
+    <div class="flex items-center justify-between gap-4">
       <div class="min-w-0">
         <div class="flex items-center gap-2 text-sm font-medium text-foreground">
           {{ t("tracing.enableTracing") }}
           <Loader2 v-if="pending" class="size-3.5 animate-spin text-muted-foreground" />
         </div>
-        <p class="mt-0.5 text-xs text-muted-foreground">
+        <p class="mt-1 max-w-[70ch] text-xs leading-relaxed text-muted-foreground">
           {{ t("tracing.enableTracingDescription") }}
         </p>
-        <p v-if="error" role="alert" class="mt-1 text-xs text-status-error">{{ error }}</p>
+        <div v-if="error" class="mt-2 space-y-2">
+          <p role="alert" class="text-sm wrap-anywhere text-status-error">{{ error }}</p>
+          <div class="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" @click="autoSave.save()">{{
+              t("settings.retrySave")
+            }}</Button>
+            <Button variant="ghost" size="sm" @click="autoSave.restore()">{{
+              t("settings.restoreSaved")
+            }}</Button>
+          </div>
+        </div>
       </div>
       <Switch v-model="state.enabled" :aria-label="t('tracing.enableTracing')" class="shrink-0" />
     </div>
 
-    <CollapsiblePanel :open="state.enabled" bordered class="mt-3">
-      <div class="space-y-2 pt-4">
-        <!-- Empty state: the shared hairline row, no illustration tile. -->
-        <div
-          v-if="!hasProviders"
-          class="rounded-lg border border-border/50 bg-muted/15 px-3 py-6 text-center text-sm text-muted-foreground"
-        >
+    <CollapsiblePanel :open="state.enabled" bordered class="mt-4">
+      <div class="divide-y divide-border/50">
+        <div v-if="!hasProviders" class="py-4 text-sm text-muted-foreground">
           <p class="font-medium text-foreground">{{ t("tracing.emptyState.title") }}</p>
-          <p class="mx-auto mt-1 max-w-sm text-xs leading-relaxed">
+          <p class="mt-1 max-w-[70ch] text-xs leading-relaxed">
             {{ t("tracing.emptyState.description") }}
           </p>
         </div>
 
-        <!-- Provider rows — same hairline list-row grammar as the credential
-             panels; edit in the shared side sheet. -->
         <div
           v-for="provider in state.providers"
           :key="provider.id"
-          class="flex items-center gap-3.5 rounded-lg border border-border/50 px-3 py-2.5 transition-colors duration-200"
+          class="flex items-center gap-3 py-3 pr-1"
         >
           <div class="flex-1 min-w-0">
             <div
@@ -131,7 +130,7 @@ const hasProviders = computed(() => state.value.providers.length > 0);
         </div>
 
         <!-- Add provider (single type → direct button, multiple → menu) -->
-        <div class="flex items-center gap-3 pt-1">
+        <div class="flex items-center gap-3 pt-4 pb-1 pl-1">
           <Popover v-if="editor.providerTypes.value.length > 1" v-model:open="isAddDropdownOpen">
             <PopoverTrigger as-child>
               <Button variant="outline" size="sm">
@@ -160,5 +159,5 @@ const hasProviders = computed(() => state.value.providers.length > 0);
         </div>
       </div>
     </CollapsiblePanel>
-  </PanelSection>
+  </AccountSection>
 </template>

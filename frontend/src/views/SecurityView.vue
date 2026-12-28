@@ -8,9 +8,7 @@ import {
   Download,
   Fingerprint,
   KeyRound,
-  Link2,
   Loader2,
-  LockKeyhole,
   Pencil,
   ShieldCheck,
   Trash2,
@@ -21,7 +19,7 @@ import { useClipboard } from "@vueuse/core";
 import { toast } from "vue-sonner";
 import AccountShell from "@/components/layout/AccountShell.vue";
 import LoadingState from "@/components/common/LoadingState.vue";
-import PanelSection from "@/components/common/PanelSection.vue";
+import AccountSection from "@/components/account/AccountSection.vue";
 import StatusBadge from "@/components/common/StatusBadge.vue";
 import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
 import QrCode from "@/components/common/QrCode.vue";
@@ -426,7 +424,7 @@ function formatDate(value: string): string {
       <ShieldCheck class="size-4" />
       <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
         <span>{{ onboardingHint }}</span>
-        <span class="flex gap-2">
+        <span class="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" @click="router.push('/account')">
             {{ t("account.viewProfile") }}
           </Button>
@@ -440,7 +438,7 @@ function formatDate(value: string): string {
     <LoadingState v-if="loading" />
 
     <Alert v-else-if="loadError" variant="destructive">
-      <AlertDescription class="flex items-center justify-between gap-4">
+      <AlertDescription class="flex flex-wrap items-center justify-between gap-4">
         <span>{{ loadError }}</span>
         <Button variant="outline" size="sm" @click="load">{{ t("common.retry") }}</Button>
       </AlertDescription>
@@ -448,22 +446,21 @@ function formatDate(value: string): string {
 
     <!-- Credential panels in strength order: primary factor, fallback,
            second factor, alternative providers, then session control. -->
-    <div v-else class="space-y-6">
-      <PanelSection
+    <div v-else class="space-y-8">
+      <AccountSection
         id="passkeys"
         :title="t('accountSecurity.passkeys')"
         :description="t('accountSecurity.passkeysDescription')"
-        :icon="Fingerprint"
       >
         <template #badge>
-          <Badge variant="secondary">{{ passkeys.length }}</Badge>
+          <Badge variant="secondary" class="font-mono">{{ passkeys.length }}</Badge>
         </template>
 
-        <div class="space-y-2">
+        <div class="divide-y divide-border/50">
           <div
             v-for="passkey in passkeys"
             :key="passkey.id"
-            class="flex items-center justify-between gap-3 rounded-lg border border-border/50 px-3 py-2.5"
+            class="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
           >
             <div class="min-w-0 flex-1">
               <form
@@ -544,10 +541,7 @@ function formatDate(value: string): string {
               </Button>
             </div>
           </div>
-          <p
-            v-if="!passkeys.length"
-            class="rounded-lg border border-border/50 bg-muted/15 px-3 py-6 text-center text-sm text-muted-foreground"
-          >
+          <p v-if="!passkeys.length" class="text-sm text-muted-foreground">
             {{ t("accountSecurity.noPasskeys") }}
           </p>
         </div>
@@ -573,9 +567,9 @@ function formatDate(value: string): string {
         <p v-if="!passkeySupported" class="mt-2 text-xs text-muted-foreground">
           {{ t("accountSecurity.passkeysUnsupported") }}
         </p>
-      </PanelSection>
+      </AccountSection>
 
-      <PanelSection
+      <AccountSection
         id="password"
         :title="t('accountSecurity.password')"
         :description="
@@ -583,7 +577,6 @@ function formatDate(value: string): string {
             ? t('accountSecurity.passwordDescription')
             : t('accountSecurity.setPasswordDescription')
         "
-        :icon="LockKeyhole"
       >
         <template #badge>
           <Badge variant="secondary">
@@ -651,13 +644,12 @@ function formatDate(value: string): string {
             </Button>
           </div>
         </form>
-      </PanelSection>
+      </AccountSection>
 
-      <PanelSection
+      <AccountSection
         id="two-factor"
         :title="t('accountSecurity.twoFactor')"
         :description="t('accountSecurity.twoFactorDescription')"
-        :icon="KeyRound"
       >
         <template #badge>
           <StatusBadge variant="status" :status="twoFactor?.enabled ? 'success' : 'unknown'">
@@ -698,7 +690,7 @@ function formatDate(value: string): string {
                   <p class="text-xs text-muted-foreground">
                     {{ t("accountSecurity.totpSetupStepOne") }}
                   </p>
-                  <div class="mt-3 flex flex-wrap items-start gap-4">
+                  <div class="mt-3 flex flex-col items-start gap-4 sm:flex-row">
                     <!-- Scanning is the primary path; typing the secret is the
                          fallback for authenticators that cannot read a code
                          from the screen. The symbol needs a light quiet zone
@@ -710,7 +702,7 @@ function formatDate(value: string): string {
                         :label="t('accountSecurity.qrCodeLabel')"
                       />
                     </div>
-                    <div class="min-w-0 flex-1 space-y-2">
+                    <div class="w-full min-w-0 space-y-2 sm:flex-1">
                       <p class="text-xs text-muted-foreground">
                         {{ t("accountSecurity.totpScanHint") }}
                       </p>
@@ -776,11 +768,11 @@ function formatDate(value: string): string {
           </template>
 
           <template v-else>
-            <div class="flex flex-col gap-2 rounded-lg border border-border/50 p-3">
+            <div class="flex flex-col gap-2 border-t border-border/50 pt-4">
               <Label for="regenerate-code" class="text-xs text-muted-foreground">
                 {{ t("accountSecurity.regenerateDescription") }}
               </Label>
-              <div class="flex gap-2">
+              <div class="flex flex-col gap-2 sm:flex-row">
                 <Input
                   id="regenerate-code"
                   v-model="regenerateCode"
@@ -806,11 +798,11 @@ function formatDate(value: string): string {
             >
               {{ t("accountSecurity.twoFactorRequiredManaged") }}
             </div>
-            <div v-else class="flex flex-col gap-2 rounded-lg border border-destructive/30 p-3">
+            <div v-else class="flex flex-col gap-2 border-t border-destructive/30 pt-4">
               <Label for="disable-code" class="text-xs text-muted-foreground">
                 {{ t("accountSecurity.disableDescription") }}
               </Label>
-              <div class="flex gap-2">
+              <div class="flex flex-col gap-2 sm:flex-row">
                 <Input
                   id="disable-code"
                   v-model="disableCode"
@@ -875,21 +867,20 @@ function formatDate(value: string): string {
             </div>
           </div>
         </div>
-      </PanelSection>
+      </AccountSection>
 
-      <PanelSection
+      <AccountSection
         id="linked-accounts"
         :title="t('accountSecurity.linkedAccounts')"
         :description="t('accountSecurity.linkedAccountsDescription')"
-        :icon="Link2"
       >
-        <div class="space-y-2">
+        <div class="divide-y divide-border/50">
           <div
             v-for="identity in identities"
             :key="identity.id"
-            class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 px-3 py-2.5 text-sm"
+            class="flex flex-wrap items-center justify-between gap-2 py-3 first:pt-0 last:pb-0 text-sm"
           >
-            <span class="min-w-0 truncate">
+            <span class="min-w-0 wrap-anywhere">
               {{ providerLabel(identity.provider) }} · {{ identity.email }}
               <span
                 v-if="!isProviderConfigured(identity.provider)"
@@ -912,10 +903,7 @@ function formatDate(value: string): string {
               {{ t("accountSecurity.unlink") }}
             </Button>
           </div>
-          <p
-            v-if="!identities.length"
-            class="rounded-lg border border-border/50 bg-muted/15 px-3 py-6 text-center text-sm text-muted-foreground"
-          >
+          <p v-if="!identities.length" class="text-sm text-muted-foreground">
             {{ t("accountSecurity.noLinkedAccounts") }}
           </p>
         </div>
@@ -926,6 +914,7 @@ function formatDate(value: string): string {
             :key="provider.id"
             variant="outline"
             size="sm"
+            class="h-auto min-h-9 max-w-full whitespace-normal wrap-anywhere max-sm:h-auto max-sm:min-h-11"
             :disabled="pendingAction"
             @click="linkProvider(provider.id)"
           >
@@ -935,24 +924,23 @@ function formatDate(value: string): string {
         <p v-else-if="!providers.length" class="mt-2 text-xs text-muted-foreground">
           {{ t("accountSecurity.noProvidersAvailable") }}
         </p>
-      </PanelSection>
+      </AccountSection>
 
-      <PanelSection
+      <AccountSection
         id="session"
         :title="t('accountSecurity.session')"
         :description="t('accountSecurity.sessionDescription')"
-        :icon="ShieldCheck"
       >
         <Button variant="outline" @click="confirmSignOut = true">
           {{ t("accountSecurity.signOutCurrent") }}
         </Button>
-      </PanelSection>
+      </AccountSection>
 
       <p v-if="authStore.isAdmin" class="text-xs text-muted-foreground">
         {{ t("accountSecurity.instanceSignInHint") }}
         <RouterLink
           to="/config/console-auth"
-          class="text-foreground underline underline-offset-4 hover:no-underline"
+          class="text-primary-ink underline underline-offset-4 hover:no-underline"
         >
           {{ t("accountSecurity.manageInstanceSignIn") }}
         </RouterLink>

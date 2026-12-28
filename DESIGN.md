@@ -233,6 +233,14 @@ components:
 
 # Design System: LLM Proxy
 
+## Settings and account layout
+
+Settings, Instance Sign-in (Console Auth), and the three Account pages share the console gutter (`px-4 sm:px-6`). Align headers and forms to the same left edge. Limit form width for readability without centering the page. Use flat sections separated by hairlines instead of stacked cards.
+
+- **Settings** shows one topic at a time. Keep a grouped index visible on the right and substitute a compact picker on narrow screens. Search matches topic names and mounted field labels. General remains a group; there are no General/Advanced tabs. Honor legacy `?tab=advanced#…` links by selecting the topic named in the fragment. Changes save automatically; offer retry and restore on failure.
+- **Account** keeps the Profile, Preferences, and Sign-in & security tabs and their individual routes.
+- **Instance Sign-in** keeps its sticky manual save bar, separate from personal credentials and Settings autosave.
+
 <!-- impeccable:design-map -->
 Name: LLM Proxy
 Colors: primary: ring #3C83F6; tertiary: destructive-ink #F28F88; neutral: surface #0F1524; primary: primary #256BEF; primary: primary-foreground #FFFFFF; primary: primary-ink #79ADF6 (+37 more in the sidecar)

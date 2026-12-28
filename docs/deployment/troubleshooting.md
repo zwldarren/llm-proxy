@@ -34,7 +34,7 @@ The process exits on misconfiguration instead of starting partially configured. 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `401 authorization header missing` / `invalid authorization header format` | No key sent, or `Authorization` does not use `Bearer` | Send `Authorization: Bearer sk-…` or `x-api-key: sk-…`. Console JWTs do **not** work on `/v1/*` |
-| `429 too_many_auth_failures` with `Retry-After` | API-key IP lockout is enabled (off by default) and this IP exceeded `max_failed_api_key_attempts` invalid keys | Wait out `Retry-After` and fix the key. Because lockout is per IP, one bad client blocks all traffic from that address (such as `127.0.0.1` locally). Disable it under Settings → Advanced → Security & Rate Limiting, toggle **Disable Throttling**, or restart to clear in-process counters |
+| `429 too_many_auth_failures` with `Retry-After` | API-key IP lockout is enabled (off by default) and this IP exceeded `max_failed_api_key_attempts` invalid keys | Wait out `Retry-After` and fix the key. Because lockout is per IP, one bad client blocks all traffic from that address (such as `127.0.0.1` locally). Disable it under Settings → Security Policy, toggle **Disable Throttling**, or restart to clear in-process counters |
 | `403 model_not_allowed` | Key or user allowlist excludes the model | Update the allowlist or use an allowed model. An empty allowlist denies all models |
 | `404 model_not_found` | Model name is not in the model mappings | Add the mapping or fix the name. Virtual models require smart routing to be enabled |
 | `500 configuration_error` mentioning a virtual model | `auto`/`fast`/`best` used while smart routing is **disabled**, or on a non-chat endpoint | Enable smart routing, or use a concrete model name |
@@ -50,12 +50,12 @@ The process exits on misconfiguration instead of starting partially configured. 
 | Logs screen shows `{"_sampled_out": true}` on some rows with body logging on | **Body Sampling Rate** is below 1.0, so that request was not sampled | Set **Body Sampling Rate** to 1.0, or send `x-log-full: true` on requests you want captured |
 | Usage stats empty while logs exist | Usage and logs are recorded separately | Check the date range; usage records are pruned according to the log retention window |
 | `503 redis_not_available` on Responses endpoints | Redis is disabled, but stored responses require Redis | Enable Redis, or avoid the response-storage endpoints |
-| MCP server refuses to start | Deny-by-default policy blocks commands or env vars not on the allowlist | Allowlist the exact command in Settings → General → MCP Security (see [MCP Servers](../admin/mcp.md)) |
+| MCP server refuses to start | Deny-by-default policy blocks commands or env vars not on the allowlist | Allowlist the exact command in Settings → MCP Security (see [MCP Servers](../admin/mcp.md)) |
 | MCP `403 Access denied to MCP server` | Key allowlist excludes the server | Update the key's MCP allowlist |
 | MCP returns 404 for an existing server | Server is stopped, disabled, or crashed at startup | Check status in the console; disable and re-enable to restart |
 | MCP changes do not take effect | Updating a server does not restart a running instance | Disable and re-enable the server |
 | `web_search` tool calls return `web_search_tool_result_error` | Search backend is unreachable, rate-limited, or has an invalid key | The model still answers; check the Web Search log tab and backend configuration |
-| Smart routing picks unexpected models | Classifier signals or mode weights | Review Settings → Advanced → Smart Routing; enable `verbose_routing_logs` and check per-request feedback |
+| Smart routing picks unexpected models | Classifier signals or mode weights | Review Settings → Smart Routing; enable `verbose_routing_logs` and check per-request feedback |
 | Claude Code warns the session "isn't eligible" for no-charge auto mode | The upstream does not support server-side auto-mode checks | See [Claude Code auto mode](#claude-code-auto-mode) below |
 
 ## Claude Code auto mode

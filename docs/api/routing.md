@@ -24,7 +24,7 @@ Names are case-insensitive. `GET /v1/models` lists them with `"provider": "routi
 
 Two settings are required:
 
-1. Enable smart routing under **Settings → Advanced → Smart Routing** (`server_config.smart_routing`).
+1. Enable smart routing under **Settings → Smart Routing** (`server_config.smart_routing`).
 2. Mark at least one model with **`auto_eligible: true`** so it enters the candidate pool.
 
 Configure the candidate pool with these model fields:
@@ -88,7 +88,7 @@ Operational behavior:
   **Logs** and does not increment client request counts. The triggering request stores
   the verdict under `routing.judge`.
 
-Configure the judge under **Settings → Advanced → Smart Routing → Routing Judge**
+Configure the judge under **Settings → Smart Routing → Routing Judge**
 (`server_config.smart_routing.judge`). The picker lists models marked
 **`supports_systemone`**.
 
@@ -154,7 +154,7 @@ non-admins rating a request that is not their own.
 
 ## Diagnostics
 
-Enable **Routing Diagnostics** in **Settings → Advanced → Smart Routing** to include
+Enable **Routing Diagnostics** in **Settings → Smart Routing** to include
 candidate scorecards, signal details, weights used, and guardrail notes in request logs.
 Every smart-routed request includes the `routing` block, and `routing.judge` (gate,
 shadow flag, verdict, distribution, latency, input tokens, cost, error) is always

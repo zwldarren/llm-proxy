@@ -90,18 +90,18 @@ not_found`、`rate_limit_error → too_many_requests`、`api_error`/`provider_er
 | `auth.login` | 客户端 IP | 5 次/分钟 |
 | `auth.setup` | 客户端 IP | 5 次/分钟 |
 | `auth.setup_status` | 客户端 IP | 10 次/分钟 |
-| 其他控制台鉴权桶：`auth.capabilities`、`auth.mfa`、`auth.step_up`、`auth.invite_accept`、`auth.invite_status`、`auth.passkey`、`auth.oauth`、`auth.email_verify`、`auth.password_reset`（5 次/分钟）、`auth.password_reset_confirm`（10 次/分钟）、`account.sensitive` | 客户端 IP | 见[服务器设置 → 速率限制](/zh/admin/settings#rate-limits)中的默认值 |
+| 其他控制台鉴权桶：`auth.capabilities`、`auth.mfa`、`auth.step_up`、`auth.invite_accept`、`auth.invite_status`、`auth.passkey`、`auth.oauth`、`auth.email_verify`、`auth.password_reset`（5 次/分钟）、`auth.password_reset_confirm`（10 次/分钟）、`account.sensitive` | 客户端 IP | 见[服务器设置 → 端点限流](/zh/admin/settings#rate-limits)中的默认值 |
 | `config.test_email` | 客户端 IP | 5 次/分钟 |
 | API 密钥失败尝试 | 客户端 IP | **默认关闭。** 开启 `api_key_lockout_enabled` 后：10 次失败 → 锁定 300 秒（`too_many_auth_failures`） |
 | 登录失败 | 用户名 | 默认关闭；开启后 5 次失败 → 锁定 900 秒（`account_locked`） |
 
-以上每一行都会被 `rate_limit_disabled`（设置 → 高级 → 安全与速率限制）绕过，该开关同时跳过鉴权失败
+以上每一行都会被 `rate_limit_disabled`（设置 → 安全策略）绕过，该开关同时跳过鉴权失败
 延迟。预算上限不受影响。
 
 每个速率限制项都按客户端 IP 各自维护滑动窗口：轮询 `auth.setup_status` 不会消耗
 `auth.login` 的配额，单密钥 RPM 上限也是跟着密钥走，而不是跟着请求来源地址。
 
-- 各鉴权桶可以在[设置 → 高级 → 速率限制](/zh/admin/settings#rate-limits)里按桶
+- 各鉴权桶可以在[设置 → 端点限流](/zh/admin/settings#rate-limits)里按桶
   配置，写法为 `N/period`（`5/minute`、`100/hour`）。
 - 单密钥限制（`rate_limit_rpm`）在创建/编辑密钥时设置，仅管理员可改。
 - 启用 Redis 速率限制后，窗口在工作进程之间共享，失败模式由

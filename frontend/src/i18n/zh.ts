@@ -1213,6 +1213,12 @@ export default {
     title: "设置",
     description: "管理实例的系统配置。",
     sections: "章节",
+    search: "查找设置项",
+    autoSave: "更改自动保存",
+    saving: "正在保存…",
+    restoreSaved: "恢复已保存值",
+    retrySave: "重试保存",
+    sharedRecovery: "重试或恢复会同时影响{first}和{second}。",
     generalDescription: "实例日志、网页搜索与版本信息。",
     advancedDescription: "高级路由、策略与安全配置。",
     groupRouting: "路由与模型",
@@ -1249,8 +1255,7 @@ export default {
     logInputOutputDescriptionDetails:
       "禁用后日志行仍会写入，但所有内容都会被替换为标记：请求/响应正文、上游错误正文与消息，以及 MCP/网络搜索的参数与结果。请求头作为已脱敏的元数据保留，端点、路由与审计元数据同样保留。该开关优先级最高，x-log-full: true 也无法为单个请求重新开启正文记录。",
     logRawStream: "记录原始流",
-    logRawStreamDescription:
-      "存储流式响应的原始 SSE 文本。默认关闭：响应会被重组为与非流式调用完全相同的 JSON，体积更小且无需 SSE 解析即可阅读。需要检查原始线格式帧时再开启。",
+    logRawStreamDescription: "保留流式响应的原始 SSE 帧。关闭时仅保存重组后的 JSON。",
     maskSensitiveData: "脱敏敏感数据",
     maskSensitiveDataDescription: "在存储的日志中脱敏敏感字段（API 密钥、令牌、密码）。",
     samplingRate: "请求体采样率",
@@ -1309,6 +1314,19 @@ export default {
 
   // Request Policy
   requestPolicy: {
+    compare: "查看所有策略",
+    unknownFieldsPolicySummary: {
+      default: "由提供商决定。聊天端点通常透传未知字段，其他端点通常忽略。",
+      passthrough: "将未知的顶层字段原样转发给提供商。",
+      ignore: "转发前移除未知的顶层字段。",
+      error: "拒绝包含未知顶层字段的请求。",
+    },
+    unsupportedBlockPolicySummary: {
+      default: "由提供商决定如何处理消息中不支持的内容块。",
+      drop: "移除消息中不支持的内容块。",
+      degrade: "将不支持的内容块替换为文本占位符。",
+      error: "拒绝包含不支持的内容块的请求。",
+    },
     title: "请求策略",
     description: "配置代理如何处理未知字段和不支持的内容块。",
     unknownFieldsPolicy: "未知字段处理策略",
@@ -2577,7 +2595,7 @@ export default {
   },
   // MCP Security
   security: {
-    title: "安全与限流",
+    title: "安全策略",
     description: "暴力破解锁定、HSTS、请求体大小限制与限流行为。修改立即生效。",
     seconds: "秒",
     ms: "毫秒",
@@ -2626,7 +2644,7 @@ export default {
     intervalSecondsDescription: "进入心跳模式后，心跳字节的发送间隔。",
   },
   rateLimits: {
-    title: "限流",
+    title: "端点限流",
     description: "按端点配置限流阈值，格式为 N/周期（如 5/minute、100/hour）。修改立即生效。",
     placeholder: "5/minute",
     invalidFormat: "格式无效——请使用 N/周期，如 5/minute",

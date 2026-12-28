@@ -63,7 +63,7 @@ automatically by the browser. Client traffic uses the API keys you create in
 | **Account** (`/account`) | Your identity: username, email, role, budget, and current session |
 | **Preferences** (`/account/preferences`) | Theme and language (stored in this browser) and your own tracing backends |
 | **Sign-in & security** (`/account/security`) | Your passkeys, password, two-factor authentication, linked providers, and current session |
-| **About** (Settings → General) | Version and update check |
+| **Settings → About** | Version and update check |
 
 ![Chat playground](../screenshots/chat.png)
 

@@ -32,8 +32,6 @@ const props = defineProps<{
 }>();
 
 const { t } = useI18n();
-// The shared save error belongs to the enclosing SettingsSection, which paints
-// and announces it once; this panel's rows no longer repeat it.
 const { state, pending } = useAutoSaveRefs(props.autoSave);
 
 const JUDGE_MODES: RoutingJudgeMode[] = ["auto", "best", "fast"];
@@ -286,7 +284,7 @@ function toggleMode(mode: RoutingJudgeMode, checked: boolean) {
       :loading="pending"
     >
       <template #action>
-        <div class="flex items-center gap-2">
+        <div class="flex max-w-full items-center gap-2">
           <NumberStepper
             :model-value="judge.complexity_between?.[0] ?? 0.33"
             :min="0"
@@ -367,33 +365,42 @@ function toggleMode(mode: RoutingJudgeMode, checked: boolean) {
       :loading="pending"
     >
       <template #action>
-        <div class="flex items-center gap-2">
-          <NumberStepper
-            :model-value="judge.context_turns"
-            :min="0"
-            :max="10"
-            :suffix="t('smartRouting.judgeContextTurnsUnit')"
-            :aria-label="t('smartRouting.judgeContextTurns')"
-            @update:model-value="judge.context_turns = $event ?? 3"
-          />
-          <NumberStepper
-            :model-value="judge.context_chars"
-            :min="500"
-            :max="20000"
-            :step="500"
-            :suffix="t('smartRouting.judgeContextCharsUnit')"
-            :aria-label="t('smartRouting.judgeContextChars')"
-            @update:model-value="judge.context_chars = $event ?? 4000"
-          />
-          <NumberStepper
-            :model-value="judge.ask_chars"
-            :min="500"
-            :max="50000"
-            :step="500"
-            :suffix="t('smartRouting.judgeAskCharsUnit')"
-            :aria-label="t('smartRouting.judgeAskChars')"
-            @update:model-value="judge.ask_chars = $event ?? 8000"
-          />
+        <div class="flex flex-wrap gap-3">
+          <div class="space-y-1">
+            <p class="text-xs text-muted-foreground">{{ t("smartRouting.judgeContextTurns") }}</p>
+            <NumberStepper
+              :model-value="judge.context_turns"
+              :min="0"
+              :max="10"
+              :suffix="t('smartRouting.judgeContextTurnsUnit')"
+              :aria-label="t('smartRouting.judgeContextTurns')"
+              @update:model-value="judge.context_turns = $event ?? 3"
+            />
+          </div>
+          <div class="space-y-1">
+            <p class="text-xs text-muted-foreground">{{ t("smartRouting.judgeContextChars") }}</p>
+            <NumberStepper
+              :model-value="judge.context_chars"
+              :min="500"
+              :max="20000"
+              :step="500"
+              :suffix="t('smartRouting.judgeContextCharsUnit')"
+              :aria-label="t('smartRouting.judgeContextChars')"
+              @update:model-value="judge.context_chars = $event ?? 4000"
+            />
+          </div>
+          <div class="space-y-1">
+            <p class="text-xs text-muted-foreground">{{ t("smartRouting.judgeAskChars") }}</p>
+            <NumberStepper
+              :model-value="judge.ask_chars"
+              :min="500"
+              :max="50000"
+              :step="500"
+              :suffix="t('smartRouting.judgeAskCharsUnit')"
+              :aria-label="t('smartRouting.judgeAskChars')"
+              @update:model-value="judge.ask_chars = $event ?? 8000"
+            />
+          </div>
         </div>
       </template>
     </SettingsItem>
