@@ -21,6 +21,10 @@ from llm_proxy.models.types import (
     Usage,
 )
 from llm_proxy.observability.logger import get_logger
+from llm_proxy.serialization.content_parsers import (
+    thinking_chunk_content,
+    tool_call_thought_signature,
+)
 from llm_proxy.serialization.openai.components.request_builder import (
     OpenAIRequestBuilder,
 )
@@ -197,8 +201,24 @@ class OpenAIResponseParser:
             if isinstance(content, str):
                 output.append(TextBlock(text=content))
             elif isinstance(content, list):
-                texts = []
+                texts: list[str] = []
+
+                def flush_text() -> None:
+                    if texts:
+                        output.append(TextBlock(text=" ".join(texts)))
+                        texts.clear()
+
                 for part in content:
+                    # Mistral reasoning models return content chunks: a leading
+                    # ``thinking`` chunk (TextChunks inside) then ``text`` chunks.
+                    if isinstance(part, dict) and part.get("type") == "thinking":
+                        thinking_text, signature = thinking_chunk_content(part)
+                        if thinking_text or signature:
+                            flush_text()
+                            output.append(
+                                ThinkingBlock(thinking=thinking_text, signature=signature)
+                            )
+                        continue
                     match part:
                         case {"type": "text", "text": str(t)}:
                             texts.append(t)
@@ -212,8 +232,7 @@ class OpenAIResponseParser:
                             texts.append(str(part))
                         case _:
                             texts.append(str(part))
-                if texts:
-                    output.append(TextBlock(text=" ".join(texts)))
+                flush_text()
 
         legacy_call = message.get("function_call")
         if isinstance(legacy_call, dict):
@@ -284,8 +303,9 @@ class OpenAIResponseParser:
                     args = func.get("arguments", "{}")
                     input_dict, raw_args = parse_wire_tool_arguments(args)
                     extra: dict[str, Any] = {}
-                    if tc.get("thought_signature"):
-                        extra["thought_signature"] = tc["thought_signature"]
+                    signature, signature_origin = tool_call_thought_signature(tc)
+                    if signature:
+                        extra["thought_signature"] = signature
                     if raw_args is not None:
                         extra[RAW_ARGUMENTS_KEY] = raw_args
                     output.append(
@@ -294,6 +314,7 @@ class OpenAIResponseParser:
                             name=func.get("name", "") if func else "",
                             input=input_dict,
                             extra=extra,
+                            thought_signature_origin=signature_origin,
                         )
                     )
                 case "custom":

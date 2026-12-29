@@ -44,7 +44,15 @@ Provider-specific details:
 - Outbound on OpenAI Chat, explicit effort or `disabled`/`budget_tokens` emits
   `reasoning_effort` (alongside any provider-specific `thinking` keys such as
   `clear_thinking`); OpenRouter and NanoGPT fold it into a `reasoning` object, and bare
-  `thinking` configurations pass as `thinking`.
+  `thinking` configurations pass as `thinking`. MiniMax keeps `reasoning_content`, passes
+  its `reasoning_split` switch through, and has `reasoning_details` preserved on replay.
+- An explicit disable (`reasoning_effort: "none"` or `thinking: {"type":"disabled"}`)
+  is translated to the provider's documented switch when it has one: DeepSeek, MiniMax
+  and Kimi K2.x receive `thinking: {"type":"disabled"}`, Qwen receives
+  `enable_thinking: false`. Mistral, xAI and generic OpenAI-compatible upstreams keep
+  `reasoning_effort: "none"`, and Kimi K3 rejects the disable because it always thinks.
+- Rebuilt Anthropic requests using legacy `thinking: {"type":"enabled"}` add the
+  `interleaved-thinking-2025-05-14` beta header; adaptive thinking needs no beta.
 
 How reasoning comes back:
 
@@ -98,8 +106,13 @@ keeps working:
   and continues without it); DeepSeek and Kimi keep the block with the text and a
   stale signature stripped.
 - Plaintext reasoning is what survives a fallback. The proxy restores the
-  reasoning it has already recorded for a turn; a turn without any is forwarded
+  reasoning it has already recorded for a turn — keyed by tool-call id for tool turns
+  and by answer text for plain assistant turns — and a turn without any is forwarded
   unchanged and left for the upstream to accept or reject.
+- On the OpenAI Chat wire, Gemini thought signatures travel in both the proxy's
+  `tool_calls[].thought_signature` and Google's documented
+  `tool_calls[].extra_content.google.thought_signature`; either is accepted on input.
+  `reasoning_details` is preserved for OpenRouter, NanoGPT and MiniMax.
 - On the Responses wire the proxy writes the plaintext into both `summary` and
   `content` (a `reasoning_text` part), because OpenAI reads the first and
   DeepSeek reads only the second.

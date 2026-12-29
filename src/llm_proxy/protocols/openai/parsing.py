@@ -52,6 +52,7 @@ from llm_proxy.serialization.content_parsers import (
     parse_text_block,
     parse_video_block_anthropic,
     parse_video_block_openai,
+    tool_call_thought_signature,
     unparseable_image_placeholder,
 )
 from llm_proxy.serialization.responses_toolkit import (
@@ -347,11 +348,8 @@ class OpenAIParsingMixin:
                             func = tc.get("function") or {}
                             args_str = func.get("arguments", "{}")
                             args, raw_args = parse_wire_tool_arguments(args_str)
-                            extra = (
-                                {"thought_signature": tc["thought_signature"]}
-                                if tc.get("thought_signature")
-                                else {}
-                            )
+                            signature, signature_origin = tool_call_thought_signature(tc)
+                            extra = {"thought_signature": signature} if signature else {}
                             if raw_args is not None:
                                 extra[RAW_ARGUMENTS_KEY] = raw_args
                             tool_block = ToolUseBlock(
@@ -359,6 +357,7 @@ class OpenAIParsingMixin:
                                 name=func.get("name", ""),
                                 input=args,
                                 extra=extra,
+                                thought_signature_origin=signature_origin,
                             )
                             untag_block_credential(tool_block)
                             content_blocks.append(tool_block)

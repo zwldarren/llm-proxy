@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 import orjson
 
 from llm_proxy.core.exceptions import ProviderError
-from llm_proxy.core.reasoning_credentials import tag_credential
+from llm_proxy.core.reasoning_credentials import GEMINI_ISSUER, tag_credential
 from llm_proxy.models import (
     AudioBlock,
     ChoiceData,
@@ -347,6 +347,12 @@ class OpenAIFormattingMixin:
                             tc["thought_signature"] = tag_credential(
                                 block.thought_signature_origin, block.thought_signature
                             )
+                            if block.thought_signature_origin == GEMINI_ISSUER:
+                                # Gemini's documented OpenAI-compatible carrier; the
+                                # vendor namespace already names the issuer.
+                                tc["extra_content"] = {
+                                    "google": {"thought_signature": block.thought_signature}
+                                }
                         tool_calls.append(tc)
                 case CustomToolUseBlock():
                     tool_calls.append(

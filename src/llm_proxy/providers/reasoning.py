@@ -17,21 +17,46 @@ from llm_proxy.core.thinking import is_thinking_explicitly_disabled
 REASONING_ECHO_MODEL_MARKERS: tuple[str, ...] = ("deepseek", "kimi")
 
 
-def _restored_reasoning_for_tool_calls(msg: dict[str, Any], tenant_id: str | None) -> str | None:
-    tool_calls = msg.get("tool_calls")
-    if not isinstance(tool_calls, list):
+def _message_visible_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        texts: list[str] = []
+        for part in content:
+            if isinstance(part, dict) and part.get("type") in (None, "text"):
+                text = part.get("text")
+                if isinstance(text, str):
+                    texts.append(text)
+        return "".join(texts)
+    return ""
+
+
+def _restored_reasoning_for_message(msg: dict[str, Any], tenant_id: str | None) -> str | None:
+    """Cached reasoning for an assistant turn: by tool call id, else by its text.
+
+    DeepSeek requires every historical assistant turn's ``reasoning_content``
+    when tools are present, including turns that made no tool call; the cache
+    keys those turns by their visible answer text.
+    """
+    if not tenant_id:
         return None
     from llm_proxy.core.reasoning_cache import get as cached_reasoning
+    from llm_proxy.core.reasoning_cache import message_text_key
 
-    for tc in tool_calls:
-        if not isinstance(tc, dict):
-            continue
-        call_id = tc.get("id")
-        if call_id:
-            reasoning = cached_reasoning(str(call_id), tenant=tenant_id)
-            if reasoning:
-                return reasoning
-    return None
+    tool_calls = msg.get("tool_calls")
+    if isinstance(tool_calls, list):
+        for tc in tool_calls:
+            if not isinstance(tc, dict):
+                continue
+            call_id = tc.get("id")
+            if call_id:
+                reasoning = cached_reasoning(str(call_id), tenant=tenant_id)
+                if reasoning:
+                    return reasoning
+    key = message_text_key(_message_visible_text(msg.get("content")))
+    if key is None:
+        return None
+    return cached_reasoning(key, tenant=tenant_id)
 
 
 def ensure_reasoning_echo(body: dict[str, Any], field: str, request: Any) -> dict[str, Any]:
@@ -56,7 +81,7 @@ def ensure_reasoning_echo(body: dict[str, Any], field: str, request: Any) -> dic
             continue
         if msg.get(field):
             continue
-        restored = _restored_reasoning_for_tool_calls(msg, tenant_id)
+        restored = _restored_reasoning_for_message(msg, tenant_id)
         if restored:
             msg[field] = restored
     return body

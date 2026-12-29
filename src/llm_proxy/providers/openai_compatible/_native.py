@@ -193,11 +193,34 @@ class NativePassthroughChatBase(OpenAICompatibleBase):
         raw_body = response.json()
         result = self._build_passthrough_response(raw_body, request)
         if isinstance(raw_body, dict):
+            self._cache_native_reasoning(raw_body, request)
             result = self._post_process_chat_response(raw_body, result)
         result.provider_info["_rate_limit_headers"] = extract_rate_limit_headers(
             getattr(response, "headers", None)
         )
         return result
+
+    @staticmethod
+    def _cache_native_reasoning(raw_body: dict[str, Any], request: InternalRequest) -> None:
+        """Write the reasoning cache from a verbatim native response body.
+
+        Verbatim bodies never become internal blocks; cache the plaintext now so
+        a later DeepSeek/Kimi turn can restore a tool turn's dropped reasoning.
+        """
+        from llm_proxy.core.reasoning_cache import (
+            try_cache_reasoning_from_anthropic_body,
+            try_cache_reasoning_from_responses_output,
+        )
+
+        if request.protocol_name == "anthropic":
+            try_cache_reasoning_from_anthropic_body(raw_body, tenant=request.tenant_id)
+        elif request.protocol_name == "openresponses":
+            try_cache_reasoning_from_responses_output(
+                raw_body.get("output"),
+                raw_body.get("id", "") or "",
+                logger_prefix="NativePassthrough",
+                tenant=request.tenant_id,
+            )
 
     async def stream_chat_completion_native(
         self,

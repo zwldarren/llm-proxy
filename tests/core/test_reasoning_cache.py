@@ -13,6 +13,7 @@ import pytest
 from llm_proxy.core import reasoning_cache
 from llm_proxy.core.conversion import NativePassthroughHandler
 from llm_proxy.core.reasoning_cache import (
+    cache_reasoning_from_anthropic_body,
     cache_reasoning_from_chat_completion_body,
     cache_reasoning_from_responses_output,
 )
@@ -104,6 +105,29 @@ class TestCacheReasoningFromChatCompletionBody:
         cache_reasoning_from_chat_completion_body(body, tenant="t1")
         assert reasoning_cache.get("call_2", tenant="t1") == "raw field"
 
+    def test_thinking_content_chunks_feed_the_cache(self):
+        """Mistral reasoning models put the trace in content chunks."""
+        body = {
+            "id": "chatcmpl-1",
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": [
+                            {
+                                "type": "thinking",
+                                "thinking": [{"type": "text", "text": "trace"}],
+                            },
+                            {"type": "text", "text": "answer"},
+                        ],
+                        "tool_calls": [{"id": "call_t", "type": "function", "function": {}}],
+                    }
+                }
+            ],
+        }
+        cache_reasoning_from_chat_completion_body(body, tenant="t1")
+        assert reasoning_cache.get("call_t", tenant="t1") == "trace"
+
     def test_reasoning_without_tool_calls_not_cached(self):
         """Cache entries are keyed by call_id; bare reasoning has no key."""
         body = {
@@ -189,3 +213,16 @@ class TestTenantIsolation:
         reasoning_cache.store("resp_1", "call_1", "secret")
         assert reasoning_cache.get("call_1", tenant="tenant-a") is None
         assert reasoning_cache.get("call_1") is None
+
+
+class TestCacheReasoningFromAnthropicBody:
+    def test_thinking_pairs_with_tool_use(self):
+        body = {
+            "id": "msg_1",
+            "content": [
+                {"type": "thinking", "thinking": "chain"},
+                {"type": "tool_use", "id": "toolu_1", "name": "f", "input": {}},
+            ],
+        }
+        cache_reasoning_from_anthropic_body(body, tenant="t1")
+        assert reasoning_cache.get("toolu_1", tenant="t1") == "chain"

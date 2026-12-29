@@ -11,7 +11,11 @@ Pay-as-you-go Moonshot keys belong to the ``moonshot`` provider type.
 from typing import Any
 
 from llm_proxy.core.adapter import register_adapter
-from llm_proxy.providers.openai_compatible._kimi import apply_kimi_k3_constraints
+from llm_proxy.providers.openai_compatible._kimi import (
+    apply_kimi_k2_thinking_disable,
+    apply_kimi_k3_constraints,
+    is_anthropic_messages_body,
+)
 from llm_proxy.providers.openai_compatible._native import NativePassthroughChatBase
 
 
@@ -35,11 +39,12 @@ class KimiCodeAdapter(NativePassthroughChatBase):
 
     def _build_request_body(self, request: Any) -> dict[str, Any]:
         body = super()._build_request_body(request)
-        return apply_kimi_k3_constraints(body, request.model)
+        body = apply_kimi_k3_constraints(body, request.model)
+        return apply_kimi_k2_thinking_disable(body, request)
 
     def native_body_hook(self, body: dict[str, Any]) -> dict[str, Any]:
         body = super().native_body_hook(body)
-        return apply_kimi_k3_constraints(body)
+        return apply_kimi_k3_constraints(body, anthropic_messages=is_anthropic_messages_body(body))
 
     def _build_headers(
         self,

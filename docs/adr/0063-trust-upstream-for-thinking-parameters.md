@@ -63,3 +63,16 @@ Every provider release introduced new thinking types, effort rungs (`minimal`, `
 - New upstream model releases and thinking levels (`xhigh`, `max`, `ultra`, future `thinking.type` modes) work immediately without proxy code updates or allowlist patches.
 - Cross-protocol OpenAI `reasoning_effort` targets modern Anthropic (`adaptive` + `output_config.effort`) and Gemini 2.5 Flash without hitting invalid synthetic budgets. Legacy Claude models (< 4.6) that still require `thinking: {"type": "enabled", "budget_tokens": N}` or reject `temperature` alongside thinking will return Anthropic's own 400 error directly to the caller, as will forced `tool_choice` + thinking on models that forbid it.
 - Callers hitting strict upstreams with stray fields when using `"default"` policy will now see upstream validation errors unless the operator configures `unknown_fields_policy: "ignore"` globally or per provider.
+
+## Addendum: explicit disable toggles (2026-12)
+
+The trust rule above keeps effort levels and budgets verbatim. One narrow translation
+is kept for an explicit *disable*: `reasoning_effort: "none"` (or
+`thinking: {"type":"disabled"}`) means "turn thinking off", and the upstreams that
+document a dedicated switch for that — DeepSeek, MiniMax and Kimi K2.x via
+`thinking: {"type":"disabled"}`, Qwen via `enable_thinking: false` — receive that
+switch instead of a chat `reasoning_effort: "none"` their effort ladder does not list.
+Mistral, xAI and generic OpenAI-compatible upstreams still receive
+`reasoning_effort: "none"` verbatim; Kimi K3 always thinks and returns a 400 for the
+disable, which matches its documented behaviour. No effort level is otherwise
+rewritten.

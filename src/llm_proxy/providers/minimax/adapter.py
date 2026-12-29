@@ -15,6 +15,7 @@ from typing import Any
 
 from llm_proxy.core.adapter import register_adapter
 from llm_proxy.core.request_type import RequestType
+from llm_proxy.core.thinking import is_thinking_explicitly_disabled
 from llm_proxy.providers.minimax.errors import base_resp_error
 from llm_proxy.providers.minimax.wire import normalize_service_tier
 from llm_proxy.providers.openai_compatible._native import NativePassthroughChatBase
@@ -68,6 +69,14 @@ class MiniMaxAdapter(NativePassthroughChatBase):
 
     def _build_request_body(self, request: Any) -> dict[str, Any]:
         body = super()._build_request_body(request)
+        if is_thinking_explicitly_disabled(request):
+            # MiniMax's disable switch is ``thinking.type`` (M4 rejects it with
+            # the documented 2013 error); its reasoning_effort has no ``none``.
+            thinking = body.get("thinking")
+            merged = dict(thinking) if isinstance(thinking, dict) else {}
+            merged["type"] = "disabled"
+            body["thinking"] = merged
+            body.pop("reasoning_effort", None)
         self._apply_anthropic_service_tier(body, request)
         normalize_service_tier(body)
         return body

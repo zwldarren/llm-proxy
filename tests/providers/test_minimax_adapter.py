@@ -228,7 +228,7 @@ class TestNativeBodiesVerbatim:
 class TestChatBody:
     """The rebuilt / wire-reused chat body."""
 
-    def test_disabled_thinking_maps_to_reasoning_effort_none(self):
+    def test_disabled_thinking_uses_thinking_toggle_not_reasoning_effort(self):
         adapter = _chat_adapter()
         req = _anthropic_request(
             {
@@ -239,7 +239,8 @@ class TestChatBody:
             }
         )
         body = adapter._build_request_body(req)
-        assert body["reasoning_effort"] == "none"
+        assert body["thinking"] == {"type": "disabled"}
+        assert "reasoning_effort" not in body
 
     def test_disabled_thinking_forwarded_for_m3_1_flash(self):
         adapter = _chat_adapter()
@@ -252,7 +253,7 @@ class TestChatBody:
             }
         )
         body = adapter._build_request_body(req)
-        assert body["reasoning_effort"] == "none"
+        assert body["thinking"] == {"type": "disabled"}
 
     def test_output_config_effort_becomes_reasoning_effort(self):
         adapter = _chat_adapter()
@@ -267,7 +268,7 @@ class TestChatBody:
         body = adapter._build_request_body(req)
         assert body["reasoning_effort"] == "max"
 
-    def test_openai_wire_reuse_preserves_reasoning_effort_none(self):
+    def test_openai_wire_reuse_maps_reasoning_effort_none_to_thinking_disabled(self):
         adapter = _adapter()
         req = _openai_request(
             {
@@ -277,7 +278,8 @@ class TestChatBody:
             }
         )
         body = adapter._build_request_body(req)
-        assert body["reasoning_effort"] == "none"
+        assert body["thinking"] == {"type": "disabled"}
+        assert "reasoning_effort" not in body
 
     def test_reasoning_split_survives_the_ignore_field_policy(self):
         adapter = _adapter(unknown_fields_policy="ignore")

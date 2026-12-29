@@ -36,6 +36,31 @@ logger = get_logger(__name__)
 _serializer = get_provider_serializer("anthropic")
 
 
+#: Beta header that lets legacy extended thinking interleave between tool calls.
+_INTERLEAVED_THINKING_BETA = "interleaved-thinking-2025-05-14"
+
+
+def needs_interleaved_thinking_beta(body: dict[str, Any]) -> bool:
+    """Whether this Messages body uses legacy ``thinking.type = enabled``.
+
+    Adaptive thinking interleaves without the beta; the beta is accepted and
+    ignored where it has no effect, so only the legacy enabled form needs it.
+    """
+    thinking = body.get("thinking")
+    return isinstance(thinking, dict) and str(thinking.get("type", "")).lower() == "enabled"
+
+
+def merge_anthropic_beta(headers: dict[str, str], beta: str) -> dict[str, str]:
+    """Add ``beta`` to the ``anthropic-beta`` header list, deduplicated."""
+    key = next((name for name in headers if name.lower() == "anthropic-beta"), "anthropic-beta")
+    existing = headers.get(key) or ""
+    values = [value.strip() for value in existing.split(",") if value.strip()]
+    if beta.lower() not in {value.lower() for value in values}:
+        values.append(beta)
+    headers[key] = ",".join(values)
+    return headers
+
+
 @register_adapter("anthropic")
 class AnthropicAdapter(ChatCapabilityMixin, BaseHttpProvider):
     _DEFAULT_PROVIDER_NAME = "anthropic"
@@ -69,7 +94,18 @@ class AnthropicAdapter(ChatCapabilityMixin, BaseHttpProvider):
         """
         headers = super()._build_headers(auth_header, auth_prefix)
         merge_client_headers(headers, get_client_headers())
+        body = getattr(self, "_request_body_for_beta", None)
+        if isinstance(body, dict) and needs_interleaved_thinking_beta(body):
+            merge_anthropic_beta(headers, _INTERLEAVED_THINKING_BETA)
         return headers
+
+    def _stream_raw_sse(self, url: str, body: dict[str, Any], cancel_token=None):
+        """Build headers with the body in scope so the interleaved beta can ride."""
+        self._request_body_for_beta = body
+        try:
+            return super()._stream_raw_sse(url, body, cancel_token)
+        finally:
+            self._request_body_for_beta = None
 
     def native_body_hook(self, body: dict[str, Any]) -> dict[str, Any]:
         """Structural message repairs (cc-switch parity) for native bodies."""
@@ -85,13 +121,22 @@ class AnthropicAdapter(ChatCapabilityMixin, BaseHttpProvider):
 
     async def chat_completion(self, request: InternalRequest, **_kwargs: Any) -> InternalResponse:
         url = self._stream_url(request)
-        headers = self._build_headers()
         body = self._stream_body(request)
+        self._request_body_for_beta = body
+        try:
+            headers = self._build_headers()
+        finally:
+            self._request_body_for_beta = None
 
         response = await self._post_json_response_with_retry(url, headers, body)
         raw = response.json()
         if plan_conversion(self, request).response_mode == ConversionTier.NATIVE_PASSTHROUGH:
             result = self._build_passthrough_response(raw, request)
+            # Verbatim bodies never become blocks, so write the reasoning cache
+            # straight from the wire shape (a later Kimi/DeepSeek turn restores it).
+            from llm_proxy.core.reasoning_cache import try_cache_reasoning_from_anthropic_body
+
+            try_cache_reasoning_from_anthropic_body(raw, tenant=request.tenant_id)
         else:
             result = self._parse_response(
                 _serializer,
@@ -100,6 +145,9 @@ class AnthropicAdapter(ChatCapabilityMixin, BaseHttpProvider):
                 request_id=request.request_id,
                 request=request,
             )
+            from llm_proxy.core.reasoning_cache import try_cache_reasoning_from_response
+
+            try_cache_reasoning_from_response(result, tenant=request.tenant_id)
         result.provider_info["_rate_limit_headers"] = extract_rate_limit_headers(
             getattr(response, "headers", None)
         )
@@ -218,4 +266,8 @@ def _extract_data_from_sse_frame(frame: str) -> str | None:
     return "\n".join(parts) or None
 
 
-__all__ = ["AnthropicAdapter"]
+__all__ = [
+    "AnthropicAdapter",
+    "merge_anthropic_beta",
+    "needs_interleaved_thinking_beta",
+]

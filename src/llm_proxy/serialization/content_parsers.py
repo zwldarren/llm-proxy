@@ -4,7 +4,11 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from llm_proxy.core.reasoning_credentials import untag_block_credential, untag_block_credentials
+from llm_proxy.core.reasoning_credentials import (
+    GEMINI_ISSUER,
+    untag_block_credential,
+    untag_block_credentials,
+)
 from llm_proxy.core.utils import (
     create_image_source_from_url,
     image_media_type_from_name,
@@ -208,6 +212,46 @@ def tool_message_text(
         if degraded:
             texts.append(degraded)
     return separator.join(texts)
+
+
+def tool_call_thought_signature(tool_call: dict) -> tuple[str | None, str | None]:
+    """Return ``(value, inferred_origin)`` for a Chat Completions tool call.
+
+    The proxy's own carrier is the top-level ``thought_signature``; Google's
+    OpenAI-compatible Gemini wire puts the same credential under
+    ``extra_content.google.thought_signature`` (the namespace names the issuer).
+    """
+    value = tool_call.get("thought_signature")
+    if isinstance(value, str) and value:
+        return value, None
+    extra = tool_call.get("extra_content")
+    if isinstance(extra, dict):
+        google = extra.get("google")
+        if isinstance(google, dict):
+            for key in ("thought_signature", "thoughtSignature"):
+                google_value = google.get(key)
+                if isinstance(google_value, str) and google_value:
+                    return google_value, GEMINI_ISSUER
+    return None, None
+
+
+def thinking_chunk_content(part: dict) -> tuple[str, str | None]:
+    """Text and signature of a Mistral-style ``content`` thinking chunk.
+
+    Mistral reasoning models put ``{"type": "thinking", "thinking": [{"type":
+    "text", "text": ...}], "signature": ...}`` in the assistant's content array
+    (and in streaming deltas) instead of a flat ``reasoning_content`` field.
+    """
+    value = part.get("thinking")
+    texts: list[str] = []
+    if isinstance(value, str):
+        texts.append(value)
+    elif isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                texts.append(item["text"])
+    signature = part.get("signature")
+    return "".join(texts), signature if isinstance(signature, str) and signature else None
 
 
 def parse_reasoning_content(msg: dict) -> ThinkingBlock | RedactedThinkingBlock | None:

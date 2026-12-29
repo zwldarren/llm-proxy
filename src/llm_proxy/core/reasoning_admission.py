@@ -22,11 +22,13 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from llm_proxy.core.reasoning_cache import get as cached_reasoning
-from llm_proxy.core.reasoning_credentials import split_credential
+from llm_proxy.core.reasoning_cache import message_text_key
+from llm_proxy.core.reasoning_credentials import GEMINI_ISSUER, split_credential
 from llm_proxy.models.content_blocks import (
     ContentBlock,
     RedactedThinkingBlock,
     ServerToolUseBlock,
+    TextBlock,
     ThinkingBlock,
     ToolUseBlock,
 )
@@ -77,7 +79,8 @@ class AdmissionProfile:
     accepts_redacted: bool
     thought_signature: SignatureAdmission
     #: Whether the wire is the structured ``reasoning_details`` home (OpenRouter,
-    #: NanoGPT). Every other chat dialect is noise that leaks another vendor's blob.
+    #: NanoGPT, MiniMax). Every other chat dialect is noise that leaks another
+    #: vendor's blob.
     forwards_reasoning_details: bool
     #: ``True`` matches credentials strictly (``origin == issuer``), ``False``
     #: treats an untagged value as native. Gemini requires the strict reading.
@@ -178,7 +181,9 @@ _WIRE_PROFILES: frozendict[WireDialect, AdmissionProfile] = frozendict(
 _STRICT_ANTHROPIC_PROVIDERS = frozenset({"anthropic"})
 
 #: Chat dialects that consume their own structured ``reasoning_details``.
-_REASONING_DETAILS_PROVIDERS = frozenset({"openrouter", "nanogpt"})
+#: OpenRouter/NanoGPT standardize on the array; MiniMax M2 documents passing
+#: ``reasoning_details`` back to keep its interleaved chain of thought.
+_REASONING_DETAILS_PROVIDERS = frozenset({"openrouter", "nanogpt", "minimax"})
 
 #: Client protocol -> the wire dialect the raw body is written in.
 _PROTOCOL_WIRES: frozendict[str, WireDialect] = frozendict(
@@ -207,6 +212,15 @@ def profile_for(provider_type: str, wire: WireDialect) -> AdmissionProfile:
     return base
 
 
+#: Wires whose credentials Google mints by construction of the format, whoever
+#: serves the dialect (ADR-0072 item 2). A gateway such as OpenCode forwarding
+#: Gemini must compare against the same issuer the Gemini parsers stamp, or its
+#: own provider type would read every thoughtSignature as foreign.
+_GEMINI_WIRES: frozenset[WireDialect] = frozenset(
+    {WireDialect.GEMINI_GENERATE_CONTENT, WireDialect.GEMINI_INTERACTIONS}
+)
+
+
 def admission_for(
     wire: WireDialect,
     provider_type: str,
@@ -218,11 +232,13 @@ def admission_for(
     """Bind ``wire``'s rules to one target, defaulting to the table's row.
 
     ``profile`` carries an adapter's resolved rules (an operator override);
-    ``provider_type`` is the issuer used to compare credentials against.
+    ``provider_type`` is the issuer used to compare credentials against, except
+    on the Gemini wires where the dialect's credential issuer is ``gemini``.
     """
+    issuer = GEMINI_ISSUER if wire in _GEMINI_WIRES else provider_type
     return TargetAdmission(
         profile=profile or profile_for(provider_type, wire),
-        issuer=provider_type,
+        issuer=issuer,
         ensure_tool_turn_text=ensure_tool_turn_text,
         tenant_id=tenant_id,
     )
@@ -285,7 +301,14 @@ def _sanitize_thinking_block(
         # the text cannot ride as a thinking block here. Omission is documented
         # as accepted (the model continues without that reasoning).
         return None
-    if not block.thinking and not signature and not encrypted:
+    if (
+        not block.thinking
+        and not signature
+        and not encrypted
+        and not extra.get("reasoning_details")
+    ):
+        # A details-only block is the encrypted/summarized reasoning carrier
+        # OpenRouter and NanoGPT home; dropping it loses it on the rebuilt tier.
         return None
     if (
         signature is block.signature
@@ -321,9 +344,14 @@ def ensure_thinking_text(
     if any(isinstance(block, ThinkingBlock) for block in blocks):
         return blocks
     call_ids = [block.id for block in blocks if isinstance(block, ToolUseBlock)]
-    if not call_ids:
-        return blocks
-    text = _cached_thinking_text(call_ids, reasoning_lookup, tenant_id=admission.tenant_id)
+    text = (
+        _cached_thinking_text(call_ids, reasoning_lookup, tenant_id=admission.tenant_id)
+        if call_ids
+        else None
+    )
+    if text is None:
+        visible = "".join(block.text for block in blocks if isinstance(block, TextBlock))
+        text = _cached_message_text(visible, reasoning_lookup, tenant_id=admission.tenant_id)
     if text is None:
         return blocks
     return [ThinkingBlock(thinking=text), *blocks]
@@ -340,6 +368,21 @@ def _cached_thinking_text(
         return None
     texts = [reasoning_lookup(call_id, tenant=tenant_id) for call_id in call_ids]
     return next((text for text in texts if text), None)
+
+
+def _cached_message_text(
+    text: str,
+    reasoning_lookup: Callable[..., str | None] = cached_reasoning,
+    *,
+    tenant_id: str | None = None,
+) -> str | None:
+    """Cached plaintext for an assistant turn without tool calls; None when unknown."""
+    if not tenant_id or not text:
+        return None
+    key = message_text_key(text)
+    if key is None:
+        return None
+    return reasoning_lookup(key, tenant=tenant_id)
 
 
 def sanitize_wire_body(
@@ -468,9 +511,18 @@ def _insert_missing_thinking_blocks(messages: list, *, tenant_id: str | None = N
             for block in content
             if isinstance(block, dict) and block.get("type") == "tool_use"
         ]
-        if not tool_ids:
-            continue
-        text = _cached_thinking_text(tool_ids, tenant_id=tenant_id)
+        text = _cached_thinking_text(tool_ids, tenant_id=tenant_id) if tool_ids else None
+        if text is None:
+            visible = "".join(
+                block.get("text", "")
+                for block in content
+                if isinstance(block, dict)
+                and block.get("type") == "text"
+                and isinstance(block.get("text"), str)
+            )
+            key = message_text_key(visible)
+            if key and tenant_id:
+                text = cached_reasoning(key, tenant=tenant_id)
         if text is None:
             continue
         content.insert(0, {"type": "thinking", "thinking": text})

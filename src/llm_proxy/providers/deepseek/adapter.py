@@ -14,6 +14,7 @@ from typing import Any
 
 from llm_proxy.core.adapter import register_adapter
 from llm_proxy.core.exceptions import ValidationError
+from llm_proxy.core.thinking import is_thinking_explicitly_disabled
 from llm_proxy.models import InternalRequest
 from llm_proxy.providers.openai_compatible._native import NativePassthroughChatBase
 
@@ -53,6 +54,14 @@ class DeepSeekAdapter(NativePassthroughChatBase):
 
     def _build_request_body(self, request: Any) -> dict[str, Any]:
         body = super()._build_request_body(request)
+        if is_thinking_explicitly_disabled(request):
+            # DeepSeek's Chat disable switch is ``thinking.type``; its effort
+            # field documents only low/high/max.
+            thinking = body.get("thinking")
+            merged = dict(thinking) if isinstance(thinking, dict) else {}
+            merged["type"] = "disabled"
+            body["thinking"] = merged
+            body.pop("reasoning_effort", None)
         response_format = body.get("response_format")
         if isinstance(response_format, dict) and response_format.get("type") == "json_schema":
             raise ValidationError(

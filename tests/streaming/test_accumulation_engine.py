@@ -626,3 +626,25 @@ def test_whole_turn_policy_defers_held_blob_until_finish() -> None:
     blocks = accumulator.blocks()
     assert [type(block) for block in blocks] == [ImageBlock, ThinkingBlock, TextBlock]
     assert blocks[1].encrypted_content == "ENC"
+
+
+def test_mistral_thinking_content_chunks_assemble_into_reasoning():
+    """Mistral streams thinking as content chunks, not delta.reasoning_content."""
+    blocks = assemble(
+        [
+            {
+                "content": [
+                    {
+                        "type": "thinking",
+                        "thinking": [{"type": "text", "text": "plan"}],
+                        "signature": "sig-1",
+                    }
+                ]
+            },
+            {"content": [{"type": "text", "text": "answer"}]},
+        ]
+    )
+    assert [type(block) for block in blocks] == [ThinkingBlock, TextBlock]
+    assert blocks[0].thinking == "plan"
+    assert blocks[0].signature == "sig-1"
+    assert blocks[1].text == "answer"

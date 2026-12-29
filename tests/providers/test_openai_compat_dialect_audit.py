@@ -422,6 +422,97 @@ def test_oai11_mistral_magistral_uses_thinking_content_array():
     assert "reasoning_content" not in assistant
 
 
+def test_oai11b_mistral_reasoning_content_chunks_parse_to_thinking_block():
+    response = {
+        "id": "cmpl-1",
+        "model": "mistral-small-2603",
+        "choices": [
+            {
+                "index": 0,
+                "finish_reason": "stop",
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "thinking",
+                            "thinking": [{"type": "text", "text": "reasoning trace"}],
+                            "signature": "sig-1",
+                        },
+                        {"type": "text", "text": "final answer"},
+                    ],
+                },
+            }
+        ],
+    }
+    result = OpenAIResponseParser().parse(response, model="mistral-small-2603")
+    assert [type(block).__name__ for block in result.output] == ["ThinkingBlock", "TextBlock"]
+    assert result.output[0].thinking == "reasoning trace"
+    assert result.output[0].signature == "sig-1"
+    assert result.output[1].text == "final answer"
+
+
+def test_oai11c_mistral_reasoning_chunks_replay_with_their_signature():
+    request = AnthropicProtocolSerializer().parse_request(
+        {
+            "model": "mistral-small-2603",
+            "max_tokens": 100,
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "thinking",
+                            "thinking": "internal trace",
+                            "signature": "sig-1",
+                        },
+                        {"type": "text", "text": "answer"},
+                    ],
+                },
+                {"role": "user", "content": "next"},
+            ],
+        }
+    )
+    body = MistralAdapter(api_key="k")._build_request_body(request)
+    assistant = next(m for m in body["messages"] if m["role"] == "assistant")
+    assert assistant["content"][0] == {
+        "type": "thinking",
+        "thinking": [{"type": "text", "text": "internal trace"}],
+        "signature": "sig-1",
+    }
+    assert "reasoning_content" not in assistant
+    assert "reasoning_signature" not in assistant
+
+
+def test_oai11d_mistral_streamed_content_chunks_split_into_reasoning_and_text():
+    adapter = MistralAdapter(api_key="k")
+    chunk = {
+        "id": "cmpl-1",
+        "model": "mistral-small-2603",
+        "choices": [
+            {
+                "index": 0,
+                "delta": {
+                    "content": [
+                        {
+                            "type": "thinking",
+                            "thinking": [{"type": "text", "text": "plan"}],
+                            "signature": "sig-1",
+                        },
+                        {"type": "text", "text": "answer"},
+                    ]
+                },
+            }
+        ],
+    }
+    out = adapter._stream_transform_chunk(chunk, {"model": "mistral-small-2603"})
+    delta = out["choices"][0]["delta"]
+    assert delta["reasoning_content"] == "plan"
+    assert delta["reasoning_signature"] == "sig-1"
+    assert delta["signature_origin"] == "mistral"
+    assert delta["content"] == "answer"
+
+
 def test_oai12_mistral_assistant_prefix_survives_rebuild_and_reuse():
     raw = {
         "model": "mistral-large-latest",

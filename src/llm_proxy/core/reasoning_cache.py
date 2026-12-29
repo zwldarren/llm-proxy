@@ -8,6 +8,7 @@ A call_id is only returned when it appears in exactly one cached response, so
 stale reasoning is never used after a rewind (cc-switch style).
 """
 
+import hashlib
 from collections import OrderedDict, defaultdict
 from contextlib import suppress
 from typing import Any
@@ -21,6 +22,18 @@ _MAX_ENTRIES = 4096
 _cache: OrderedDict[tuple[str, str], dict[str, str]] = OrderedDict()
 # (tenant, call_id) -> set of response_ids (for ambiguity detection)
 _call_index: dict[tuple[str, str], set[str]] = defaultdict(set)
+
+
+def message_text_key(text: str) -> str | None:
+    """Cache key pairing reasoning with an assistant message's visible text.
+
+    Whitespace is ignored so the same turn keys identically whether the wire
+    carried it as one string or as several text blocks.
+    """
+    compact = "".join(text.split())
+    if not compact:
+        return None
+    return "msg:" + hashlib.sha256(compact.encode("utf-8")).hexdigest()
 
 
 def store(
@@ -91,7 +104,7 @@ def cache_reasoning_from_blocks(
         return
     # Lazy: serialization code imports this module, and the models layer must
     # not be imported at module scope here.
-    from llm_proxy.models.content_blocks import TOOL_CALL_BLOCK_TYPES, ThinkingBlock
+    from llm_proxy.models.content_blocks import TOOL_CALL_BLOCK_TYPES, TextBlock, ThinkingBlock
 
     thinking_idx = [
         i
@@ -110,6 +123,18 @@ def cache_reasoning_from_blocks(
         thinking = getattr(blocks[nearest], "thinking", None)
         if thinking:
             store(response_id, call_id, thinking, tenant=tenant)
+    visible = "".join(
+        getattr(block, "text", "") for block in blocks if isinstance(block, TextBlock)
+    )
+    key = message_text_key(visible)
+    if key:
+        thinking_texts = [getattr(blocks[i], "thinking", None) for i in thinking_idx]
+        store(
+            response_id,
+            key,
+            "\n".join(text for text in thinking_texts if isinstance(text, str) and text),
+            tenant=tenant,
+        )
 
 
 def cache_reasoning_from_response(response: Any, *, tenant: str | None = None) -> None:
@@ -141,6 +166,21 @@ def _extract_responses_reasoning_text(item: dict[str, Any]) -> str:
             if text:
                 return text
     return ""
+
+
+def _extract_responses_message_text(item: dict[str, Any]) -> str:
+    parts = item.get("content")
+    if not isinstance(parts, list):
+        return ""
+    texts: list[str] = []
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") in ("output_text", "text"):
+            text = part.get("text")
+            if isinstance(text, str):
+                texts.append(text)
+    return "".join(texts)
 
 
 def cache_reasoning_from_responses_output(
@@ -184,6 +224,11 @@ def cache_reasoning_from_responses_output(
                     cached_count += 1
                 else:
                     pending_calls.append(call_id)
+        elif item_type == "message" and last_reasoning:
+            key = message_text_key(_extract_responses_message_text(item))
+            if key:
+                store(response_id, key, last_reasoning, tenant=tenant)
+                cached_count += 1
 
     for cid in pending_calls:
         if last_reasoning:
@@ -224,7 +269,7 @@ def cache_reasoning_from_chat_completion_body(
     if not response_id or not isinstance(choices, list):
         return
 
-    from llm_proxy.models.content_blocks import ThinkingBlock, ToolUseBlock
+    from llm_proxy.models.content_blocks import TextBlock, ThinkingBlock, ToolUseBlock
 
     blocks: list[Any] = []
     for choice in choices:
@@ -234,8 +279,14 @@ def cache_reasoning_from_chat_completion_body(
         if not isinstance(message, dict):
             continue
         reasoning = message.get("reasoning_content") or message.get("reasoning")
+        if not (isinstance(reasoning, str) and reasoning):
+            # Mistral reasoning models carry thinking as content chunks.
+            reasoning = _thinking_text_from_content(message.get("content"))
         if isinstance(reasoning, str) and reasoning:
             blocks.append(ThinkingBlock(thinking=reasoning))
+        visible = _visible_chat_message_text(message.get("content"))
+        if visible:
+            blocks.append(TextBlock(text=visible))
         tool_calls = message.get("tool_calls")
         if isinstance(tool_calls, list):
             for tc in tool_calls:
@@ -246,6 +297,80 @@ def cache_reasoning_from_chat_completion_body(
                 if call_id:
                     blocks.append(ToolUseBlock(id=call_id, name=function.get("name", ""), input={}))
 
+    cache_reasoning_from_blocks(blocks, response_id, tenant=tenant)
+
+
+def _visible_chat_message_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    texts: list[str] = []
+    for part in content:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") in (None, "text"):
+            text = part.get("text")
+            if isinstance(text, str):
+                texts.append(text)
+    return "".join(texts)
+
+
+def _thinking_text_from_content(content: Any) -> str:
+    """Concatenated text of any ``thinking`` content chunks (Mistral shape)."""
+    if not isinstance(content, list):
+        return ""
+    texts: list[str] = []
+    for part in content:
+        if not isinstance(part, dict) or part.get("type") != "thinking":
+            continue
+        value = part.get("thinking")
+        if isinstance(value, str):
+            texts.append(value)
+        elif isinstance(value, list):
+            texts.extend(
+                item["text"]
+                for item in value
+                if isinstance(item, dict) and isinstance(item.get("text"), str)
+            )
+    return "\n".join(text for text in texts if text)
+
+
+def cache_reasoning_from_anthropic_body(body: dict[str, Any], *, tenant: str | None = None) -> None:
+    """Cache reasoning from a raw Anthropic Messages response body.
+
+    Native passthrough answers never become internal blocks, so the cache is
+    written straight from ``content`` (``thinking`` pairs with the nearest
+    ``tool_use``, the same rule :func:`cache_reasoning_from_blocks` applies).
+    """
+    if not isinstance(body, dict) or not tenant:
+        return
+    response_id = body.get("id", "") or ""
+    content = body.get("content")
+    if not response_id or not isinstance(content, list):
+        return
+
+    from llm_proxy.models.content_blocks import TextBlock, ThinkingBlock, ToolUseBlock
+
+    blocks: list[Any] = []
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        block_type = block.get("type")
+        if block_type == "thinking":
+            text = block.get("thinking")
+            if isinstance(text, str) and text:
+                blocks.append(ThinkingBlock(thinking=text))
+        elif block_type == "text":
+            text = block.get("text")
+            if isinstance(text, str) and text:
+                blocks.append(TextBlock(text=text))
+        elif block_type == "tool_use":
+            call_id = block.get("id")
+            if call_id:
+                blocks.append(
+                    ToolUseBlock(id=str(call_id), name=str(block.get("name") or ""), input={})
+                )
     cache_reasoning_from_blocks(blocks, response_id, tenant=tenant)
 
 
@@ -281,6 +406,14 @@ def try_cache_reasoning_from_chat_completion_body(
     """Best-effort variant of :func:`cache_reasoning_from_chat_completion_body`; never raises."""
     with suppress(Exception):
         cache_reasoning_from_chat_completion_body(body, tenant=tenant)
+
+
+def try_cache_reasoning_from_anthropic_body(
+    body: dict[str, Any], *, tenant: str | None = None
+) -> None:
+    """Best-effort :func:`cache_reasoning_from_anthropic_body`; never raises."""
+    with suppress(Exception):
+        cache_reasoning_from_anthropic_body(body, tenant=tenant)
 
 
 def clear() -> None:

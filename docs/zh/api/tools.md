@@ -43,7 +43,15 @@ description: 跨协议工具调用、思考/推理参数映射，以及通过 Se
 - OpenAI Chat 出站时，存在明确 effort、`disabled` 或 `budget_tokens` 时发送
   `reasoning_effort`（同时保留如 `clear_thinking` 这类提供商专属的 `thinking` 字段）；
   OpenRouter 和 NanoGPT 会将其汇总进 `reasoning` 对象；仅含 `type` 的裸 `thinking`
-  配置保留为 `thinking` 对象。
+  配置保留为 `thinking` 对象。MiniMax 保留 `reasoning_content`，透传 `reasoning_split`，
+  回放时保留 `reasoning_details`。
+- 明确关闭思考（`reasoning_effort: "none"` 或 `thinking: {"type":"disabled"}`）时，若
+  提供商有官方开关则转换为对应字段：DeepSeek、MiniMax 和 Kimi K2.x 收到
+  `thinking: {"type":"disabled"}`，Qwen 收到 `enable_thinking: false`。Mistral、xAI 和
+  通用 OpenAI 兼容上游保留 `reasoning_effort: "none"`；Kimi K3 始终开启思考，会拒绝
+  关闭请求。
+- 重建的 Anthropic 请求若使用旧式 `thinking: {"type":"enabled"}`，会补上
+  `interleaved-thinking-2025-05-14` beta 头；adaptive 思考不需要 beta。
 
 推理内容如何返回：
 
@@ -85,8 +93,12 @@ description: 跨协议工具调用、思考/推理参数映射，以及通过 Se
 
 - 不是目标提供商签发的凭据会被丢弃，绝不回放。真正的 Anthropic 会因此丢掉该轮的 thinking
   块（API 接受这种省略并继续），DeepSeek 与 Kimi 则保留该块和其中的文本、去掉过期签名。
-- 能在回退后存活的是明文推理。代理会补回它已经为该轮记录下来的推理；没有记录时按客户端
-  发来的内容原样转发，由上游决定接受还是报错。
+- 能在回退后存活的是明文推理。代理会补回它已经为该轮记录下来的推理——工具轮按
+  tool-call id 索引，普通 assistant 轮按回答文本索引；没有记录时按客户端发来的内容原样
+  转发，由上游决定接受还是报错。
+- OpenAI Chat 线上，Gemini 思考签名同时使用代理的 `tool_calls[].thought_signature`
+  和 Google 文档中的 `tool_calls[].extra_content.google.thought_signature`，输入侧两者
+  都接受。`reasoning_details` 对 OpenRouter、NanoGPT 和 MiniMax 保留。
 - Responses 线上，代理把明文同时写入 `summary` 和 `content`（`reasoning_text` 部分）：
   OpenAI 读前者，DeepSeek 只读后者。
 

@@ -26,6 +26,7 @@ import orjson
 from llm_proxy.core.adapter import register_adapter
 from llm_proxy.core.exceptions import ProviderError, ValidationError
 from llm_proxy.core.request_type import RequestType
+from llm_proxy.core.thinking import is_thinking_explicitly_disabled
 from llm_proxy.models import (
     InternalEmbeddingRequest,
     InternalEmbeddingResponse,
@@ -97,13 +98,20 @@ class QwenAdapter(NativePassthroughChatBase):
         return body
 
     #: Documented DashScope Chat Completions thinking switches; exempt from
-    #: ``unknown_fields_policy``.
+    #: ``unknown_fields_policy``. ``preserve_thinking`` replays historical
+    #: ``reasoning_content`` into the next turn's context (Qwen3.6+/3.7/3.8,
+    #: kimi-k2.7-code).
     EXEMPT_EXTRA_KEYS = {
-        RequestType.CHAT: frozenset({"enable_thinking", "thinking_budget"}),
+        RequestType.CHAT: frozenset({"enable_thinking", "thinking_budget", "preserve_thinking"}),
     }
 
     def _build_request_body(self, request: Any) -> dict[str, Any]:
         body = super()._build_request_body(request)
+        if is_thinking_explicitly_disabled(request):
+            # DashScope disables thinking through ``enable_thinking``; its
+            # reasoning_effort ladder has no ``none``.
+            body["enable_thinking"] = False
+            body.pop("reasoning_effort", None)
         if body.get("enable_thinking"):
             tool_choice = body.get("tool_choice")
             if tool_choice in ("required", "any") or isinstance(tool_choice, dict):

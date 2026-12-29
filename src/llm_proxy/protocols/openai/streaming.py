@@ -13,6 +13,7 @@ import orjson
 from orjson import JSONDecodeError
 
 from llm_proxy.core.exceptions import ProviderError
+from llm_proxy.core.reasoning_credentials import GEMINI_ISSUER, tag_credential
 from llm_proxy.models.content_blocks import ContentBlock
 from llm_proxy.models.finish_reasons import to_openai_finish_reason
 from llm_proxy.models.internal import ChoiceData
@@ -490,7 +491,14 @@ class OpenAIStreamingTransformer(StreamingTransformer):
             tool_call["type"] = "function"
             tool_call["function"] = function
 
+        origin = tool_call.get("thought_signature_origin")
+        signature = tool_call.get("thought_signature")
         result = _strip_internal_keys(tool_call)
+        result.pop("thought_signature_origin", None)
+        if isinstance(signature, str) and signature and isinstance(origin, str) and origin:
+            result["thought_signature"] = tag_credential(origin, signature)
+            if origin == GEMINI_ISSUER:
+                result["extra_content"] = {"google": {"thought_signature": signature}}
         if isinstance(result.get("function"), dict):
             function = _strip_internal_keys(result["function"])
             if function:

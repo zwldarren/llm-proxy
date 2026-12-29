@@ -647,6 +647,9 @@ class GeminiAdapter(
         )
         self._cache_thought_signatures([b for b in result.output if isinstance(b, ToolUseBlock)])
         self._cache_text_signatures(result.output)
+        from llm_proxy.core.reasoning_cache import try_cache_reasoning_from_response
+
+        try_cache_reasoning_from_response(result, tenant=request.tenant_id)
         return result
 
     async def stream_chat_completion(

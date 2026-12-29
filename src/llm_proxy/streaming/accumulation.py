@@ -29,6 +29,10 @@ from llm_proxy.models.content_blocks import (
 )
 from llm_proxy.models.content_blocks.extended import SignatureOrigin
 from llm_proxy.models.types import AudioSource
+from llm_proxy.serialization.content_parsers import (
+    thinking_chunk_content,
+    tool_call_thought_signature,
+)
 from llm_proxy.serialization.tool_arguments import RAW_ARGUMENTS_KEY
 
 #: The segment kinds the engine distinguishes. Wire-only notions (citations,
@@ -530,11 +534,24 @@ class SegmentAccumulator:
                 for part in content:
                     if not isinstance(part, dict):
                         continue
-                    if part.get("type") == "text":
+                    part_type = part.get("type")
+                    if part_type == "thinking":
+                        # Mistral reasoning models stream reasoning as content
+                        # chunks (a ThinkChunk, then text chunks).
+                        thinking_text, signature = thinking_chunk_content(part)
+                        if thinking_text or signature:
+                            fragments.append(
+                                CanonicalDelta(
+                                    kind="reasoning",
+                                    text=thinking_text,
+                                    signature=signature,
+                                )
+                            )
+                    elif part_type == "text":
                         text = part.get("text", "")
                         if text:
                             text_parts.append(text)
-                    elif part.get("type") == "image_url":
+                    elif part_type == "image_url":
                         url = part.get("image_url", {}).get("url", "")
                         if url:
                             image_parts.append(f"![image]({url})")
@@ -576,6 +593,10 @@ class SegmentAccumulator:
                 else:
                     args = ""
                 name = (custom or {}).get("name") or function.get("name") or None
+                signature, signature_origin = tool_call_thought_signature(tc)
+                explicit_origin = tc.get("thought_signature_origin")
+                if isinstance(explicit_origin, str) and explicit_origin:
+                    signature_origin = explicit_origin
                 fragments.append(
                     CanonicalDelta(
                         kind="tool",
@@ -590,13 +611,8 @@ class SegmentAccumulator:
                         if isinstance(tc.get("toolset_name"), str)
                         else None,
                         text=args,
-                        thought_signature=tc.get("thought_signature")
-                        if isinstance(tc.get("thought_signature"), str)
-                        else None,
-                        thought_signature_origin=tc.get("thought_signature_origin")
-                        if isinstance(tc.get("thought_signature_origin"), str)
-                        and tc.get("thought_signature_origin")
-                        else None,
+                        thought_signature=signature,
+                        thought_signature_origin=signature_origin,
                     )
                 )
 

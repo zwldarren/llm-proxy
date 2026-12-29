@@ -198,3 +198,29 @@ accepts a UUID signature, an Anthropic-looking base64 signature, and no signatur
 returns 422 for `redacted_thinking`, and 400 for a tool turn with no thinking
 block. Anthropic's own documentation states that a dropped thinking block is
 accepted and only a modified one is an error.
+
+## Addendum: cross-provider compatibility follow-ups (2026-12)
+
+- **Gemini on the OpenAI Chat wire.** Google's OpenAI-compatible Gemini wire carries
+  the tool-call `thoughtSignature` in `tool_calls[].extra_content.google.thought_signature`.
+  The proxy now reads that field (stamping issuer `gemini` from the vendor namespace)
+  and emits it alongside its own top-level `thought_signature` for Gemini-origin
+  signatures, non-streaming and streaming. The `extra_content` value stays untagged:
+  the namespace already names the issuer, and tagging it would alter the value Google
+  expects to see unchanged on replay.
+- **Gateway Gemini credentials.** `admission_for` now uses `gemini` as the issuer on both
+  Gemini wires for every provider type, not only the `gemini` adapter. Previously
+  OpenCode/Command Code (provider type `opencode-zen`, …) compared Google-minted
+  signatures against their own type, stripped them, and injected the dummy
+  `skip_thought_signature_validator` on every turn.
+- **`reasoning_details` homes.** MiniMax joins OpenRouter and NanoGPT:
+  `profile_for("minimax", OPENAI_CHAT).forwards_reasoning_details` is true. A
+  details-only `ThinkingBlock` (no text, only `extra["reasoning_details"]`) now survives
+  `sanitize_blocks` at those homes instead of being dropped by the empty-block check.
+- **Plain assistant turns.** The reasoning cache also stores each response's reasoning
+  under a key derived from its visible answer text, so an assistant turn without tool
+  calls whose reasoning the client dropped is restored on DeepSeek/Kimi echo turns
+  (`ensure_reasoning_echo`, `ensure_thinking_text`, and the Anthropic wire insertion).
+- **Interleaved thinking beta.** Rebuilt Anthropic Messages requests that carry legacy
+  `thinking.type == "enabled"` add `interleaved-thinking-2025-05-14` to
+  `anthropic-beta` (deduplicated with any client value); adaptive thinking needs none.

@@ -133,6 +133,7 @@ class TestAdmissionTable:
     def test_reasoning_details_belongs_to_its_two_homes(self):
         assert profile_for("openrouter", CHAT).forwards_reasoning_details is True
         assert profile_for("nanogpt", CHAT).forwards_reasoning_details is True
+        assert profile_for("minimax", CHAT).forwards_reasoning_details is True
         assert profile_for("deepseek", CHAT).forwards_reasoning_details is False
 
     def test_an_unlisted_provider_falls_back_to_strip_credentials(self):
@@ -259,6 +260,34 @@ class TestSanitizeBlocks:
         assert block.extra["reasoning_details"] == details
         kept = sanitize_blocks([block], admission_for(CHAT, "openrouter"))
         assert kept[0].extra["reasoning_details"] == details
+
+    def test_details_only_block_survives_at_a_reasoning_details_home(self):
+        """Encrypted/summarized-only reasoning has no text; the array is its payload."""
+        details = [{"type": "reasoning.encrypted", "data": "X"}]
+        block = ThinkingBlock(thinking="", extra={"reasoning_details": details})
+        kept = sanitize_blocks([block], admission_for(CHAT, "openrouter"))
+        assert kept and kept[0].extra["reasoning_details"] == details
+        assert sanitize_blocks([block], admission_for(CHAT, "deepseek")) == []
+
+    def test_a_gateway_serving_gemini_matches_the_gemini_issuer(self):
+        """A Gemini thoughtSignature is Google-minted whoever serves the dialect."""
+        admission = admission_for(GEMINI, "opencode-zen")
+        assert admission.issuer == "gemini"
+        blocks = [
+            ThinkingBlock(thinking="plan", signature="A", signature_origin="gemini"),
+            ToolUseBlock(
+                id="c1",
+                name="exec",
+                input={},
+                extra={"thought_signature": "S"},
+                thought_signature_origin="gemini",
+            ),
+            ThinkingBlock(thinking="plan", signature="B", signature_origin="anthropic"),
+        ]
+        kept = sanitize_blocks(blocks, admission)
+        assert kept[0].signature == "A"
+        assert kept[1].thought_signature == "S"
+        assert kept[2].signature is None
 
     def test_a_tool_turn_gets_a_thinking_block_where_the_wire_demands_one(self):
         """DeepSeek/Kimi answer 400 when the replayed tool turn has no block."""

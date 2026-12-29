@@ -242,8 +242,8 @@ class TestDeepSeekRequestBody:
         assert body["thinking"] == {"type": "enabled"}
         assert "reasoning_effort" not in body
 
-    def test_thinking_disabled_emits_reasoning_effort_none(self, deepseek_adapter):
-        """ThinkingConfig(type=disabled) → reasoning_effort: none."""
+    def test_thinking_disabled_uses_thinking_toggle(self, deepseek_adapter):
+        """DeepSeek's Chat disable switch is ``thinking.type``, not an effort."""
         request = InternalRequest(
             model="deepseek-v4-pro",
             conversation=ConversationContext(
@@ -252,8 +252,8 @@ class TestDeepSeekRequestBody:
             params=GenerationParams(thinking=ThinkingConfig(type="disabled")),
         )
         body = deepseek_adapter._build_request_body(request)
-        assert body["reasoning_effort"] == "none"
-        assert "thinking" not in body
+        assert body["thinking"] == {"type": "disabled"}
+        assert "reasoning_effort" not in body
 
     def test_thinking_budget_low_emits_reasoning_effort_low(self, deepseek_adapter):
         """ThinkingConfig budget_tokens=4000 → reasoning_effort: low."""
