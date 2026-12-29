@@ -33,8 +33,8 @@ from llm_proxy.models.content_blocks import (
 from llm_proxy.models.content_blocks.core import SignatureOrigin
 from llm_proxy.models.conversation import ConversationContext
 
-#: Plaintext reasoning that the client kept but the wire cannot verify.
-_PLAINTEXT_FALLBACK = "The reasoning for this turn is not available."
+#: Neutral text for a thinking block the wire demands but the proxy cannot supply.
+MISSING_REASONING_PLACEHOLDER = "The reasoning for this turn is not available."
 
 
 class WireDialect(StrEnum):
@@ -340,7 +340,7 @@ def _synthesized_thinking_text(
         texts = [reasoning_lookup(call_id, tenant=tenant_id) for call_id in call_ids]
     else:
         texts = []
-    return next((text for text in texts if text), None) or _PLAINTEXT_FALLBACK
+    return next((text for text in texts if text), None) or MISSING_REASONING_PLACEHOLDER
 
 
 def sanitize_wire_body(
@@ -677,6 +677,7 @@ def sanitize_conversation(
 
 __all__ = [
     "AdmissionProfile",
+    "MISSING_REASONING_PLACEHOLDER",
     "SignatureAdmission",
     "TargetAdmission",
     "ThinkingAdmission",

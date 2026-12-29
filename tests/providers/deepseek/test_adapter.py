@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from llm_proxy.core.adapter import get_adapter, list_providers
-from llm_proxy.core.exceptions import ValidationError
+from llm_proxy.core.reasoning_admission import MISSING_REASONING_PLACEHOLDER
 from llm_proxy.models import (
     ConversationContext,
     GenerationParams,
@@ -417,8 +417,10 @@ class TestDeepSeekRequestBody:
     # Thinking-mode reasoning_content echo (multi-provider mixing)
     # ------------------------------------------------------------------
 
-    def test_tool_call_without_reasoning_is_rejected_when_tools_present(self, deepseek_adapter):
-        """Missing historical reasoning is a clear 400, not a fabricated placeholder."""
+    def test_tool_call_without_reasoning_gets_placeholder_when_tools_present(
+        self, deepseek_adapter
+    ):
+        """Missing historical reasoning degrades to the neutral placeholder."""
         request = InternalRequest(
             model="deepseek-v4-pro",
             conversation=ConversationContext(
@@ -437,10 +439,8 @@ class TestDeepSeekRequestBody:
             ),
             tools=[FunctionTool(name="get_weather", parameters={"type": "object"})],
         )
-        with pytest.raises(ValidationError) as exc_info:
-            deepseek_adapter._build_request_body(request)
-        assert exc_info.value.status_code == 400
-        assert "reasoning_content" in exc_info.value.message
+        body = deepseek_adapter._build_request_body(request)
+        assert body["messages"][0]["reasoning_content"] == MISSING_REASONING_PLACEHOLDER
 
     def test_tool_call_without_reasoning_ignored_without_tools(self, deepseek_adapter):
         """Without ``tools`` DeepSeek ignores reasoning; nothing is fabricated."""
@@ -494,8 +494,8 @@ class TestDeepSeekRequestBody:
         finally:
             reasoning_cache.clear()
 
-    def test_all_assistant_turns_require_reasoning_when_tools_present(self, deepseek_adapter):
-        """Both tool-call and ordinary answer turns must echo the field."""
+    def test_missing_plain_answer_turn_gets_placeholder_when_tools_present(self, deepseek_adapter):
+        """Both tool-call and ordinary answer turns echo the field; a missing one degrades."""
         request = InternalRequest(
             model="deepseek-v4-pro",
             conversation=ConversationContext(
@@ -513,10 +513,9 @@ class TestDeepSeekRequestBody:
             ),
             tools=[FunctionTool(name="get_weather", parameters={"type": "object"})],
         )
-        with pytest.raises(ValidationError) as exc_info:
-            deepseek_adapter._build_request_body(request)
-        assert exc_info.value.status_code == 400
-        assert "messages[2]" in exc_info.value.message
+        body = deepseek_adapter._build_request_body(request)
+        assert body["messages"][0]["reasoning_content"] == "prior reasoning"
+        assert body["messages"][2]["reasoning_content"] == MISSING_REASONING_PLACEHOLDER
 
     def test_content_only_assistant_reasoning_preserved_when_tools_present(self, deepseek_adapter):
         request = InternalRequest(
@@ -572,8 +571,8 @@ class TestDeepSeekRequestBody:
         assistant_msg = body["messages"][0]
         assert "reasoning_content" not in assistant_msg
 
-    def test_mixed_provider_conversation_requires_real_reasoning(self, deepseek_adapter):
-        """A turn served elsewhere without real reasoning fails clearly."""
+    def test_mixed_provider_conversation_fills_missing_reasoning(self, deepseek_adapter):
+        """A turn served elsewhere keeps real reasoning where present, else the placeholder."""
         request = InternalRequest(
             model="deepseek-v4-pro",
             conversation=ConversationContext(
@@ -602,13 +601,13 @@ class TestDeepSeekRequestBody:
             ),
             tools=[FunctionTool(name="get_weather", parameters={"type": "object"})],
         )
-        with pytest.raises(ValidationError) as exc_info:
-            deepseek_adapter._build_request_body(request)
-        assert exc_info.value.status_code == 400
-        assert "messages[1]" in exc_info.value.message
+        body = deepseek_adapter._build_request_body(request)
+        assert body["messages"][0]["reasoning_content"] == "Let me check the weather."
+        assert body["messages"][1]["reasoning_content"] == MISSING_REASONING_PLACEHOLDER
+        assert body["messages"][2]["reasoning_content"] == MISSING_REASONING_PLACEHOLDER
 
-    def test_stream_body_requires_reasoning_when_tools_present(self, deepseek_adapter):
-        """The streaming body path applies the same validation."""
+    def test_stream_body_fills_missing_reasoning_when_tools_present(self, deepseek_adapter):
+        """The streaming body path applies the same placeholder."""
         request = InternalRequest(
             model="deepseek-v4-pro",
             conversation=ConversationContext(
@@ -628,8 +627,78 @@ class TestDeepSeekRequestBody:
             tools=[FunctionTool(name="get_weather", parameters={"type": "object"})],
             stream=True,
         )
-        with pytest.raises(ValidationError):
-            deepseek_adapter._stream_body(request)
+        body = deepseek_adapter._stream_body(request)
+        assert body["messages"][0]["reasoning_content"] == MISSING_REASONING_PLACEHOLDER
+
+    def test_responses_history_without_reasoning_item_gets_placeholder(self, deepseek_adapter):
+        """A Responses agent that dropped a turn's reasoning item still gets a body.
+
+        opencode-go serves DeepSeek on Chat Completions, so the rebuilt body needs
+        ``reasoning_content`` on every assistant turn; the dropped turn gets the
+        neutral placeholder instead of a proxy 400 that trips provider fallback.
+        """
+        from llm_proxy.protocols.registry import get_protocol_serializer
+
+        raw = {
+            "model": "deepseek-v4-pro",
+            "input": [
+                {"role": "user", "content": [{"type": "input_text", "text": "weather?"}]},
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "Checking."}],
+                },
+                {
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "name": "get_weather",
+                    "arguments": "{}",
+                },
+                {"type": "function_call_output", "call_id": "call_1", "output": "sunny"},
+                {"role": "user", "content": [{"type": "input_text", "text": "thanks"}]},
+            ],
+            "tools": [
+                {
+                    "type": "function",
+                    "name": "get_weather",
+                    "parameters": {"type": "object"},
+                }
+            ],
+        }
+        request = get_protocol_serializer("openresponses").parse_request(raw)
+        body = deepseek_adapter._build_request_body(request)
+        assert body["messages"][1]["reasoning_content"] == MISSING_REASONING_PLACEHOLDER
+
+    def test_responses_echoed_reasoning_item_keeps_real_reasoning(self, deepseek_adapter):
+        from llm_proxy.protocols.registry import get_protocol_serializer
+
+        raw = {
+            "model": "deepseek-v4-pro",
+            "input": [
+                {"role": "user", "content": [{"type": "input_text", "text": "weather?"}]},
+                {
+                    "type": "reasoning",
+                    "content": [{"type": "reasoning_text", "text": "Need the forecast."}],
+                    "summary": [{"type": "summary_text", "text": "Need the forecast."}],
+                },
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "Checking."}],
+                },
+                {"role": "user", "content": [{"type": "input_text", "text": "thanks"}]},
+            ],
+            "tools": [
+                {
+                    "type": "function",
+                    "name": "get_weather",
+                    "parameters": {"type": "object"},
+                }
+            ],
+        }
+        request = get_protocol_serializer("openresponses").parse_request(raw)
+        body = deepseek_adapter._build_request_body(request)
+        assert body["messages"][1]["reasoning_content"] == "Need the forecast."
 
     def test_thinking_disabled_skips_reasoning_echo(self, deepseek_adapter):
         """Thinking disabled ⇒ no validation and no injected field."""
@@ -707,10 +776,10 @@ class TestReasoningEchoAcrossAdapters:
         body = adapter._build_request_body(self._request("deepseek-v4-pro"))
         assert body["messages"][0]["reasoning_content"] == "Need weather."
 
-    def test_generic_compatible_deepseek_model_rejects_missing_reasoning(self):
+    def test_generic_compatible_deepseek_model_gets_placeholder(self):
         adapter = OpenAICompatibleBase(api_key="test-key", base_url="https://example.com/v1")
-        with pytest.raises(ValidationError):
-            adapter._build_request_body(self._request("deepseek-v4-pro", with_reasoning=False))
+        body = adapter._build_request_body(self._request("deepseek-v4-pro", with_reasoning=False))
+        assert body["messages"][0]["reasoning_content"] == MISSING_REASONING_PLACEHOLDER
 
     def test_generic_compatible_non_deepseek_model_untouched(self):
         """Non-deepseek models on the generic adapter are never injected."""

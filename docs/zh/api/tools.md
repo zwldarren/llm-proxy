@@ -85,9 +85,10 @@ description: 跨协议工具调用、思考/推理参数映射，以及通过 Se
 
 - 不是目标提供商签发的凭据会被丢弃，绝不回放。真正的 Anthropic 会因此丢掉该轮的 thinking
   块（API 接受这种省略并继续），DeepSeek 与 Kimi 则保留该块和其中的文本、去掉过期签名。
-- 能在回退后存活的是明文推理。DeepSeek 与 Kimi 要求回放的每一轮工具调用都带 thinking
-  块，代理会用为该次调用缓存的推理把它补回；在 Chat 桥接路径上仍然缺失时返回 400，
-  而不是编造推理内容；Anthropic 准入路径保留中性占位文本。
+- 能在回退后存活的是明文推理。只要请求带着 `tools`，DeepSeek 与 Kimi 就要求每条
+  assistant 历史都回传推理内容，代理会用为该轮缓存的推理补回；缓存也没有时，Chat
+  桥接路径与 Anthropic 准入路径会写入同一段中性占位文本，而不是让请求失败，避免一轮
+  缺失导致整个会话之后都回退到其他提供商。
 - Responses 线上，代理把明文同时写入 `summary` 和 `content`（`reasoning_text` 部分）：
   OpenAI 读前者，DeepSeek 只读后者。
 
