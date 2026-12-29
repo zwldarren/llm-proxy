@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.8.0](https://github.com/zwldarren/llm-proxy/compare/v0.7.0...v0.8.0) (2026-12-29)
+
+
+### Features
+
+* **frontend:** overhauled settings pages and config forms ([e0952da](https://github.com/zwldarren/llm-proxy/commit/e0952dab5d4c873575931dd405432b3a727faa77))
+* **frontend:** redesigned settings and account pages with topic directory ([164fafa](https://github.com/zwldarren/llm-proxy/commit/164fafa350703a7d7c2767de9bd34b7caa77963a))
+* **routing:** semantic Signal C, per-task selection and adaptive routing ([40c5509](https://github.com/zwldarren/llm-proxy/commit/40c55091eee8f30ec93afe62cd4c7a3e338aeced))
+
+
+### Bug Fixes
+
+* **reasoning:** aligned cross-provider thinking handling ([9c9a11b](https://github.com/zwldarren/llm-proxy/commit/9c9a11bd8f787957dcd46792dcf960e31b31a945))
+* **reasoning:** degrade missing chat reasoning echo to placeholder ([4a19f99](https://github.com/zwldarren/llm-proxy/commit/4a19f995ce602b2f474d3d0c6122abfe44b78760))
+* **reasoning:** dropped placeholder injection for missing reasoning ([0ce3a76](https://github.com/zwldarren/llm-proxy/commit/0ce3a762200f8f0a91dd9f988bbeec471acf2d82))
+
 ## [0.7.0](https://github.com/zwldarren/llm-proxy/compare/v0.6.9...v0.7.0) (2026-12-27)
 
 
