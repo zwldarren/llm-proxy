@@ -1,16 +1,21 @@
 """Routing test isolation.
 
 The classifier loader prefers the operator's hot-swap artifact
-(``model_online.json`` in the user data dir) over the packaged asset. Tests
-must measure the SHIPPED model: whatever a developer has installed locally is
-operator state, not repo behavior. The autouse fixture points the loader at a
-path that never exists so the packaged asset is always the one under test.
+(``model_online.json`` in the user data dir) over the packaged asset, and
+routing assets are deployed to the operator's data dir where a stale copy can
+shadow the shipped one. Tests must measure the SHIPPED model: whatever a
+developer has installed locally is operator state, not repo behavior. The
+autouse fixture points the loaders at paths that never exist, and pins asset
+deployment to the packaged directory, so the packaged assets are always the
+ones under test.
 """
 
 from pathlib import Path
 
 import platformdirs
 import pytest
+
+from llm_proxy.routing import assets
 
 
 @pytest.fixture(autouse=True)
@@ -35,3 +40,11 @@ def _pin_classifier_to_packaged_asset(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("llm_proxy.routing.classifier._model", None)
     monkeypatch.setattr("llm_proxy.routing.classifier._model_load_attempted", False)
     monkeypatch.setattr("llm_proxy.routing.api._calibrator", None)
+    # Deploy package assets instead of whatever sits in the user data dir, and
+    # drop the semantic signal cache so it reloads from the packaged binary.
+    monkeypatch.setattr(
+        "llm_proxy.routing.assets.ensure_assets_deployed",
+        assets._package_assets_dir,
+    )
+    monkeypatch.setattr("llm_proxy.routing.semantic_local._default_signal", None)
+    monkeypatch.setattr("llm_proxy.routing.semantic_local._default_loaded", False)
