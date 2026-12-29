@@ -1,9 +1,10 @@
-import { mount } from "@vue/test-utils";
-import { describe, expect, it, vi } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import i18n from "@/i18n";
 import { useModelForm } from "@/composables/useModelForm";
 import { Select } from "@/components/ui/select";
+import { Tabs } from "@/components/ui/tabs";
 import type { ModelRead, ModelRoutingProfileRead } from "@/types/schemas";
 
 // Sheet and Tabs render portals/conditional panes that hide the routing tab
@@ -17,7 +18,12 @@ vi.mock("@/components/ui/sheet", () => ({
 }));
 vi.mock("@/components/ui/tabs", () => ({
   __esModule: true,
-  Tabs: { inheritAttrs: false, template: "<div><slot /></div>" },
+  Tabs: {
+    inheritAttrs: false,
+    props: ["modelValue"],
+    emits: ["update:modelValue"],
+    template: '<div data-testid="tabs" :data-model-value="modelValue"><slot /></div>',
+  },
   TabsList: { inheritAttrs: false, template: "<div><slot /></div>" },
   TabsTrigger: { inheritAttrs: false, template: "<button><slot /></button>" },
   TabsContent: { inheritAttrs: false, template: "<div><slot /></div>" },
@@ -36,17 +42,29 @@ const stubs = {
   BrandMark: true,
   ProviderModelSelector: true,
   ParameterOverridesBuilder: true,
-  CapabilityToggle: true,
+  CapabilityToggle: {
+    name: "CapabilityToggle",
+    props: ["label", "field", "helpText"],
+    template: '<div class="cap-toggle" :data-cap-field="field">{{ label }}</div>',
+  },
   PricingTierEditor: true,
   PricingTimeWindowEditor: true,
   ServiceTierPricingEditor: true,
 };
+
+const mountedWrappers: Array<{ unmount: () => void }> = [];
+
+afterEach(() => {
+  for (const w of mountedWrappers.splice(0)) w.unmount();
+  document.body.innerHTML = "";
+});
 
 function mountSheet(
   modelForm = useModelForm(),
   routingProfile: ModelRoutingProfileRead | null = null
 ) {
   const wrapper = mount(ModelFormSheet, {
+    attachTo: document.body,
     props: {
       open: true,
       isEditing: false,
@@ -59,6 +77,7 @@ function mountSheet(
     },
     global: { plugins: [i18n], stubs },
   });
+  mountedWrappers.push(wrapper);
   return { wrapper, form: modelForm };
 }
 
@@ -188,13 +207,159 @@ describe("ModelFormSheet advanced routing overrides", () => {
 
     expect(wrapper.text()).toContain("Effective tier");
     expect(wrapper.text()).toContain("Balanced");
-    expect(wrapper.text()).toContain("AA benchmark");
-    expect(wrapper.text()).toContain("AA 0.40");
+    expect(wrapper.text()).not.toContain("AA benchmark");
+    expect(wrapper.text()).not.toContain("AA 0.40");
+    expect(wrapper.text()).toContain("Artificial Analysis score 0.40");
+    expect(wrapper.text()).toContain(
+      "Overall intelligence score (0–1) from the Artificial Analysis benchmark"
+    );
     expect(wrapper.text()).toContain("deepseek/deepseek-v4.1-flash-1214");
 
     await wrapper.find('[data-slot="collapsible-trigger"]').trigger("click");
     await nextTick();
 
     expect(wrapper.find("#cap-coding").attributes("placeholder")).toBe("Auto 0.43");
+  });
+});
+
+describe("ModelFormSheet validation feedback", () => {
+  it("switches to the failing field's tab, focuses it and renders an inline alert", async () => {
+    const form = useModelForm();
+    form.openForCreate();
+    const modelForm = form;
+    const { wrapper } = mountSheet(modelForm);
+
+    await wrapper.findComponent(Tabs).vm.$emit("update:modelValue", "pricing");
+    await nextTick();
+    expect(wrapper.find('[data-testid="tabs"]').attributes("data-model-value")).toBe("pricing");
+
+    const errors = form.validate();
+    await wrapper.setProps({ validationErrors: errors });
+    await flushPromises();
+
+    // Missing name owns General; provider row errors sit under General too.
+    expect(wrapper.find('[data-testid="tabs"]').attributes("data-model-value")).toBe("general");
+    const nameInput = wrapper.find("#modelName");
+    expect(nameInput.attributes("aria-invalid")).toBe("true");
+    const describedBy = nameInput.attributes("aria-describedby") ?? "";
+    expect(describedBy).toContain("model-error-name");
+    const alert = wrapper.find('[role="alert"]#model-error-name');
+    expect(alert.exists()).toBe(true);
+    expect(alert.text()).toBe("Model name is required.");
+    expect(document.activeElement).toBe(nameInput.element);
+
+    // Editing the input clears its inline error.
+    await nameInput.setValue("gpt-4o");
+    expect(wrapper.find('[role="alert"]#model-error-name').exists()).toBe(false);
+    expect(nameInput.attributes("aria-invalid")).toBeUndefined();
+  });
+
+  it("shows Pricing field errors inline on Pricing and focuses the cost input", async () => {
+    const form = useModelForm();
+    form.openForCreate();
+    form.form.value.name = "gpt-4o";
+    form.form.value.providers[0]!.provider_name = "openai";
+    form.form.value.providers[0]!.provider_model_name = "gpt-4o";
+    form.form.value.input_cost_per_1m = -2;
+
+    const wrapper = mountSheet(form).wrapper;
+    await wrapper.setProps({ validationErrors: form.validate() });
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="tabs"]').attributes("data-model-value")).toBe("pricing");
+    const cost = wrapper.find("#inputCost");
+    expect(cost.attributes("aria-invalid")).toBe("true");
+    expect(cost.attributes("aria-describedby")).toContain("model-error-input_cost_per_1m");
+    const alert = wrapper.find('[role="alert"]#model-error-input_cost_per_1m');
+    expect(alert.text()).toContain("Price cannot be negative");
+    expect(document.activeElement).toBe(cost.element);
+  });
+
+  it("marks a missing provider model name under that mapping row", async () => {
+    const form = useModelForm();
+    form.openForCreate();
+    form.form.value.name = "gpt-4o";
+    form.form.value.providers[0]!.provider_name = "openai";
+
+    const wrapper = mountSheet(form).wrapper;
+    await wrapper.setProps({ validationErrors: form.validate() });
+    await flushPromises();
+
+    const group = wrapper.find('[data-model-field="providers.0.provider_model_name"]');
+    expect(group.attributes("aria-invalid")).toBe("true");
+    const alert = wrapper.find('[role="alert"]#model-error-providers-0-provider_model_name');
+    expect(alert.exists()).toBe(true);
+    expect(alert.text()).toBe("Model name is required for each provider.");
+  });
+
+  it("marks an invalid homepage URL inline on the Catalog tab", async () => {
+    const form = useModelForm();
+    form.openForCreate();
+    form.form.value.name = "gpt-4o";
+    form.form.value.providers[0]!.provider_name = "openai";
+    form.form.value.providers[0]!.provider_model_name = "gpt-4o";
+    form.form.value.homepage_url = "not-a-url";
+
+    const wrapper = mountSheet(form).wrapper;
+    await wrapper.setProps({ validationErrors: form.validate() });
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="tabs"]').attributes("data-model-value")).toBe("advanced");
+    const input = wrapper.find("#modelHomepageUrl");
+    expect(input.attributes("aria-invalid")).toBe("true");
+    expect(wrapper.find('[role="alert"]#model-error-homepage_url').exists()).toBe(true);
+  });
+});
+
+describe("ModelFormSheet labels and grouping", () => {
+  it("labels the last tab Catalog and writes limits help in product terms", () => {
+    const form = useModelForm();
+    form.openForCreate();
+    const { wrapper } = mountSheet(form);
+
+    const tabLabels = wrapper.findAll("button").map((b) => b.text());
+    expect(tabLabels).toContain("Catalog");
+    expect(tabLabels).not.toContain("Advanced");
+    expect(wrapper.text()).toContain(
+      "Maximum context window in tokens (from the models.dev catalog)"
+    );
+    expect(wrapper.text()).not.toContain("models.dev: limit.context");
+    expect(wrapper.text()).toContain("(see Settings → Provider Selection)");
+    expect(wrapper.text()).not.toContain("Settings → Advanced");
+  });
+
+  it("splits capabilities into request-gating, catalog-only and informational groups", () => {
+    const form = useModelForm();
+    form.openForCreate();
+    const { wrapper } = mountSheet(form);
+
+    expect(wrapper.text()).toContain("Gates routing and requests");
+    expect(wrapper.text()).toContain("Marks the catalog only");
+
+    // Six request/routing-gating toggles come before the four catalog-only modality labels.
+    const toggles = wrapper.findAllComponents({ name: "CapabilityToggle" });
+    const labels = toggles.map((t) => t.props("label") as string);
+    expect(labels.slice(0, 10)).toEqual([
+      "Image input",
+      "Audio input",
+      "Video input",
+      "Rerank",
+      "Realtime",
+      "System One / Decisions",
+      "Image generation",
+      "TTS",
+      "STT",
+      "Embedding",
+    ]);
+    expect(labels[10]).toBe("Reasoning");
+  });
+
+  it("explains what 'Not set' means for reasoning effort by tier", () => {
+    const form = useModelForm();
+    form.openForCreate();
+    const { wrapper } = mountSheet(form);
+    expect(wrapper.text()).toContain(
+      "Leave a tier on 'Not set' to use the model's own default reasoning effort."
+    );
   });
 });

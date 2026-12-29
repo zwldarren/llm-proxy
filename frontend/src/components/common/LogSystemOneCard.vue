@@ -25,7 +25,7 @@ defineProps<{
       <Badge
         v-if="type"
         variant="outline"
-        class="font-mono text-[10px] uppercase font-semibold py-0 rounded-full border-action-violet/30 bg-action-violet/10 text-action-violet shrink-0"
+        class="font-mono text-[11px] uppercase font-semibold py-0 rounded-full border-action-violet/30 bg-action-violet/10 text-action-violet shrink-0"
       >
         {{ type }}
       </Badge>

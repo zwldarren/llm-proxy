@@ -36,7 +36,9 @@ const { t } = useI18n();
       </SheetHeader>
       <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
         <div class="space-y-2">
-          <Label for="reset-password">{{ t("team.newPassword") }}</Label>
+          <Label for="reset-password"
+            >{{ t("team.newPassword") }} <span class="text-status-error">*</span></Label
+          >
           <Input
             id="reset-password"
             v-model="password"
@@ -54,7 +56,9 @@ const { t } = useI18n();
           </p>
         </div>
         <div class="space-y-2">
-          <Label for="reset-confirm-password">{{ t("team.confirmPassword") }}</Label>
+          <Label for="reset-confirm-password"
+            >{{ t("team.confirmPassword") }} <span class="text-status-error">*</span></Label
+          >
           <Input
             id="reset-confirm-password"
             v-model="confirmPassword"

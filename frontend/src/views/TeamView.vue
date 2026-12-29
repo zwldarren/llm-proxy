@@ -2,6 +2,7 @@
 import {
   Boxes,
   Check,
+  ChevronDown,
   EllipsisVertical,
   Fingerprint,
   Gauge,
@@ -30,7 +31,9 @@ import { useRequestSequence } from "@/composables/useRequestSequence";
 import { validatePasswordStrength } from "@/utils/password";
 import AppLayout from "@/components/layout/AppLayout.vue";
 import TeamBudgetSheet from "@/components/team/TeamBudgetSheet.vue";
-import TeamCreateMemberSheet from "@/components/team/TeamCreateMemberSheet.vue";
+import TeamCreateMemberSheet, {
+  type CreateFieldErrors,
+} from "@/components/team/TeamCreateMemberSheet.vue";
 import TeamEmailSheet from "@/components/team/TeamEmailSheet.vue";
 import TeamInviteMemberSheet from "@/components/team/TeamInviteMemberSheet.vue";
 import TeamModelsSheet from "@/components/team/TeamModelsSheet.vue";
@@ -98,7 +101,26 @@ const createRole = ref<TeamRole>("viewer");
 // null = unrestricted (all models), [] = deny all.
 const createModels = ref<string[] | null>(null);
 const createError = ref<string | null>(null);
+const createFieldErrors = ref<CreateFieldErrors>({});
+const createBudgetUsd = ref<number | string | null>(null);
+const createBudgetPeriod = ref<BudgetPeriodChoice>("none");
+const createBudgetResetDay = ref(1);
+const createRateLimitRpm = ref<number | string | null>(null);
 const isCreating = ref(false);
+
+const normalizedCreateBudget = computed(() => {
+  const value = createBudgetUsd.value;
+  if (value === null || value === "") return null;
+  const n = typeof value === "string" ? Number(value) : value;
+  return Number.isFinite(n) ? n : null;
+});
+
+const normalizedCreateRateLimit = computed(() => {
+  const value = createRateLimitRpm.value;
+  if (value === null || value === "") return null;
+  const n = typeof value === "string" ? Number(value) : value;
+  return Number.isFinite(n) ? Math.trunc(n) : null;
+});
 
 // Invitation dialog
 const showInviteDialog = ref(false);
@@ -106,6 +128,7 @@ const inviteEmail = ref("");
 const inviteRole = ref<TeamRole>("viewer");
 const inviteUrl = ref("");
 const inviteError = ref<string | null>(null);
+const inviteEmailError = ref<string | null>(null);
 const isInviting = ref(false);
 const inviteModels = ref<string[] | null>(null);
 const inviteBudgetUsd = ref<number | string | null>(null);
@@ -343,44 +366,80 @@ function openCreateDialog() {
   createRole.value = "viewer";
   createModels.value = null;
   createError.value = null;
+  createFieldErrors.value = {};
+  createBudgetUsd.value = null;
+  createBudgetPeriod.value = "none";
+  createBudgetResetDay.value = 1;
+  createRateLimitRpm.value = null;
   if (modelStore.models.length === 0) void modelStore.fetchModels();
   showCreateDialog.value = true;
 }
 
 async function handleCreate() {
   createError.value = null;
+  const fieldErrors: CreateFieldErrors = {};
 
   const username = createUsername.value.trim();
   if (!username) {
-    createError.value = t("errors.validation.nameRequired");
-    return;
+    fieldErrors.username = t("errors.validation.nameRequired");
+  } else if (username.length > 64 || !/^[a-zA-Z0-9_-]+$/.test(username)) {
+    fieldErrors.username = t("team.usernameInvalid");
   }
-  if (username.length > 64 || !/^[a-zA-Z0-9_-]+$/.test(username)) {
-    createError.value = t("team.usernameInvalid");
-    return;
+  if (!createPassword.value) {
+    fieldErrors.password = t("team.passwordRequiredField");
+  } else if (createPassword.value.length < 8) {
+    fieldErrors.password = t("auth.passwordTooShort");
+  } else {
+    const strengthError = validatePasswordStrength(createPassword.value);
+    if (strengthError) fieldErrors.password = strengthError;
   }
-  if (createPassword.value.length < 8) {
-    createError.value = t("auth.passwordTooShort");
-    return;
+  if (!createConfirmPassword.value || createPassword.value !== createConfirmPassword.value) {
+    fieldErrors.confirm = t("team.passwordMismatch");
   }
-  if (createPassword.value !== createConfirmPassword.value) {
-    createError.value = t("team.passwordMismatch");
-    return;
+  if (normalizedCreateBudget.value !== null && normalizedCreateBudget.value <= 0) {
+    fieldErrors.budget = t("team.budgetMustBePositive");
   }
-  const strengthError = validatePasswordStrength(createPassword.value);
-  if (strengthError) {
-    createError.value = strengthError;
-    return;
+  if (normalizedCreateRateLimit.value !== null && normalizedCreateRateLimit.value <= 0) {
+    fieldErrors.rateLimit = t("team.rateLimitMustBePositive");
   }
+  createFieldErrors.value = fieldErrors;
+  if (Object.keys(fieldErrors).length > 0) return;
 
   isCreating.value = true;
   try {
-    await teamApi.createMember({
+    const created = await teamApi.createMember({
       username,
       password: createPassword.value,
       role: createRole.value,
       allowed_models: createModels.value,
     });
+    // Optional limits ride the same endpoints the per-member sheets use.
+    // A failure here leaves the account created, so warn rather than imply
+    // the whole creation failed.
+    const extras: Promise<unknown>[] = [];
+    const budget = normalizedCreateBudget.value;
+    if (budget !== null) {
+      extras.push(
+        teamApi.updateMemberBudget(created.id, {
+          budget_usd: budget,
+          budget_period: createBudgetPeriod.value === "none" ? null : createBudgetPeriod.value,
+          budget_reset_day:
+            createBudgetPeriod.value === "monthly" && createBudgetResetDay.value !== 1
+              ? createBudgetResetDay.value
+              : null,
+        })
+      );
+    }
+    const rpm = normalizedCreateRateLimit.value;
+    if (rpm !== null) {
+      extras.push(teamApi.updateMemberRateLimit(created.id, rpm));
+    }
+    if (extras.length > 0) {
+      const results = await Promise.allSettled(extras);
+      if (results.some((r) => r.status === "rejected")) {
+        toast.warning(t("team.partialLimitsWarning"));
+      }
+    }
     showCreateDialog.value = false;
     // The admin chose the initial password, so the member is flagged to
     // replace it on first login.
@@ -700,6 +759,7 @@ function openInviteDialog() {
   inviteRole.value = "viewer";
   inviteUrl.value = "";
   inviteError.value = null;
+  inviteEmailError.value = null;
   inviteModels.value = null;
   inviteBudgetUsd.value = null;
   inviteBudgetPeriod.value = "none";
@@ -709,7 +769,12 @@ function openInviteDialog() {
 }
 
 async function createInvitation() {
-  if (!inviteEmail.value.trim()) return;
+  inviteEmailError.value = null;
+  const email = inviteEmail.value.trim();
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    inviteEmailError.value = t("accountSecurity.invalidEmail");
+    return;
+  }
   const budget = normalizedInviteBudget.value;
   if (budget !== null && budget <= 0) {
     inviteError.value = t("team.budgetMustBePositive");
@@ -865,23 +930,28 @@ onMounted(() => {
       <header class="config-header-bar py-4">
         <PageHeader :title="t('team.title')" :description="t('team.description')" :icon="Users">
           <template #actions>
-            <Button size="sm" @click="openInviteDialog" :title="t('team.inviteDescription')">
-              <Mail class="h-4 w-4" />
-              {{ t("team.inviteMember") }}
-            </Button>
-            <!-- As on every console: while the collection is empty the empty
-                 state owns the one Add, so the header does not offer a second
-                 identical button and split the first step. -->
-            <Button
-              v-if="members.length > 0 || isLoading"
-              variant="outline"
-              size="sm"
-              @click="openCreateDialog"
-              :title="t('team.addMemberDescription')"
-            >
-              <Plus class="h-4 w-4" />
-              {{ t("team.addMember") }}
-            </Button>
+            <!-- One entry point for adding teammates; the two onboarding flows
+                 (email link vs password set by admin) differ by delivery, not by
+                 whether a member is added. -->
+            <DropdownMenu>
+              <DropdownMenuTrigger as-child>
+                <Button size="sm" :aria-label="t('team.addMemberMenuLabel')">
+                  <Plus class="h-4 w-4" />
+                  {{ t("team.addMemberMenuLabel") }}
+                  <ChevronDown class="h-3.5 w-3.5 opacity-80" aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" class="w-64">
+                <DropdownMenuItem class="items-center gap-2 py-2" @select="openInviteDialog">
+                  <Mail class="h-4 w-4 shrink-0 text-muted-foreground" />
+                  <span>{{ t("team.inviteByEmailAction") }}</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem class="flex items-center gap-2 py-2" @select="openCreateDialog">
+                  <KeyRound class="h-4 w-4 shrink-0 text-muted-foreground" />
+                  <span>{{ t("team.createWithPasswordAction") }}</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </template>
         </PageHeader>
       </header>
@@ -1340,10 +1410,16 @@ onMounted(() => {
       v-model:confirm-password="createConfirmPassword"
       v-model:role="createRole"
       v-model:models="createModels"
+      v-model:budget-usd="createBudgetUsd"
+      v-model:budget-period="createBudgetPeriod"
+      v-model:budget-reset-day="createBudgetResetDay"
+      v-model:rate-limit-rpm="createRateLimitRpm"
       :role-options="ROLE_OPTIONS"
       :role-label="roleLabel"
       :available-models="availableModels"
-      :error="createError"
+      :normalized-budget="normalizedCreateBudget"
+      :field-errors="createFieldErrors"
+      :server-error="createError"
       :is-creating="isCreating"
       @submit="handleCreate"
     />
@@ -1362,6 +1438,7 @@ onMounted(() => {
       :normalized-budget="normalizedInviteBudget"
       :invite-url="inviteUrl"
       :error="inviteError"
+      :email-error="inviteEmailError"
       :is-inviting="isInviting"
       @submit="createInvitation"
       @copy="copyInviteUrl"

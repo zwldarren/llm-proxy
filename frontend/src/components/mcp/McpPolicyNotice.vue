@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { AlertTriangle, CheckCircle2, Info } from "@lucide/vue";
-import { computed } from "vue";
+import { AlertTriangle, CheckCircle2, Info, X } from "@lucide/vue";
+import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
 import { Button } from "@/components/ui/button";
@@ -35,7 +35,15 @@ const props = withDefaults(
   }
 );
 
+const emit = defineEmits<{
+  navigate: [];
+}>();
+
 const { t } = useI18n();
+
+// Dismissal is local to this form mount; re-opening the form shows fresh
+// policy feedback.
+const dismissed = ref(false);
 
 const mcpSecurityLink = {
   name: "settings",
@@ -51,12 +59,26 @@ const droppedEnvKeys = computed(() => disallowedEnvKeys(props.envKeys, props.pol
 </script>
 
 <template>
-  <div v-if="showCommand || (showEnv && droppedEnvKeys.length > 0)" class="space-y-2">
+  <div
+    v-if="!dismissed && (showCommand || (showEnv && droppedEnvKeys.length > 0))"
+    class="relative space-y-2"
+  >
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      class="absolute -top-1 right-0 h-7 w-7 text-muted-foreground"
+      :aria-label="t('mcpServers.policy.dismissNotice')"
+      :title="t('mcpServers.policy.dismissNotice')"
+      @click="dismissed = true"
+    >
+      <X class="size-3.5" />
+    </Button>
     <template v-if="showCommand">
       <!-- No commands allowlisted at all -->
       <div
         v-if="!hasAllowlist"
-        class="rounded-lg border border-status-warning/30 bg-status-warning/10 px-3 py-2.5 space-y-2"
+        class="rounded-lg border border-status-warning/30 bg-status-warning/10 px-3 py-2.5 pr-10 space-y-2"
       >
         <div class="flex items-center gap-1.5 text-status-warning text-xs font-medium">
           <AlertTriangle class="size-3.5 shrink-0" />
@@ -71,7 +93,7 @@ const droppedEnvKeys = computed(() => disallowedEnvKeys(props.envKeys, props.pol
           size="sm"
           class="h-6 gap-1 text-[11px] border-status-warning/30 text-status-warning hover:bg-status-warning/10 hover:text-status-warning"
         >
-          <RouterLink :to="mcpSecurityLink">
+          <RouterLink :to="mcpSecurityLink" @click="emit('navigate')">
             {{ t("mcpServers.policy.openSettings") }}
           </RouterLink>
         </Button>
@@ -104,7 +126,7 @@ const droppedEnvKeys = computed(() => disallowedEnvKeys(props.envKeys, props.pol
         <!-- Entered command is not in the allowlist -->
         <div
           v-else-if="commandState === 'denied'"
-          class="rounded-lg border border-status-warning/30 bg-status-warning/10 px-3 py-2.5 space-y-2"
+          class="rounded-lg border border-status-warning/30 bg-status-warning/10 px-3 py-2.5 pr-10 space-y-2"
         >
           <div class="flex items-center gap-1.5 text-status-warning text-xs font-medium">
             <AlertTriangle class="size-3.5 shrink-0" />
@@ -119,7 +141,7 @@ const droppedEnvKeys = computed(() => disallowedEnvKeys(props.envKeys, props.pol
             size="sm"
             class="h-6 gap-1 text-[11px] border-status-warning/30 text-status-warning hover:bg-status-warning/10 hover:text-status-warning"
           >
-            <RouterLink :to="mcpSecurityLink">
+            <RouterLink :to="mcpSecurityLink" @click="emit('navigate')">
               {{ t("mcpServers.policy.openSettings") }}
             </RouterLink>
           </Button>
@@ -139,7 +161,7 @@ const droppedEnvKeys = computed(() => disallowedEnvKeys(props.envKeys, props.pol
     <!-- Env keys that would be silently dropped by the policy -->
     <div
       v-if="showEnv && droppedEnvKeys.length > 0"
-      class="rounded-lg border border-status-warning/30 bg-status-warning/10 px-3 py-2.5 space-y-2"
+      class="rounded-lg border border-status-warning/30 bg-status-warning/10 px-3 py-2.5 pr-10 space-y-2"
     >
       <div class="flex items-center gap-1.5 text-status-warning text-xs font-medium">
         <AlertTriangle class="size-3.5 shrink-0" />
@@ -155,7 +177,7 @@ const droppedEnvKeys = computed(() => disallowedEnvKeys(props.envKeys, props.pol
         size="sm"
         class="h-6 gap-1 text-[11px] border-status-warning/30 text-status-warning hover:bg-status-warning/10 hover:text-status-warning"
       >
-        <RouterLink :to="mcpSecurityLink">
+        <RouterLink :to="mcpSecurityLink" @click="emit('navigate')">
           {{ t("mcpServers.policy.openSettings") }}
         </RouterLink>
       </Button>

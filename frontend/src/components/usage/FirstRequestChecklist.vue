@@ -177,7 +177,7 @@ async function copyRequest() {
                     class="flex items-center justify-between border-b border-code-border bg-code-header-bg px-3 py-1.5"
                   >
                     <span
-                      class="font-mono text-[10px] uppercase tracking-wider text-muted-foreground"
+                      class="font-mono text-[11px] uppercase tracking-wider text-muted-foreground"
                       >curl</span
                     >
                     <Button

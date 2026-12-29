@@ -404,9 +404,12 @@ describe("ConsoleAuthView", () => {
     expect(sendButton().attributes("disabled")).toBeUndefined();
 
     // The endpoint reads the saved config, so unsaved edits must not look tested.
+    expect(wrapper.find("#test-email-dirty-hint").exists()).toBe(false);
     await wrapper.find("#public-url").setValue("https://proxy-next.example.com");
     expect(sendButton().attributes("disabled")).toBeDefined();
+    expect(wrapper.find("#test-email-dirty-hint").text()).toBe("consoleAuth.testEmailDirtyHint");
     await wrapper.find("#public-url").setValue("https://proxy.example.com");
+    expect(wrapper.find("#test-email-dirty-hint").exists()).toBe(false);
 
     await wrapper.find("#test-email-to").setValue("ops@example.com");
     await sendButton().trigger("click");

@@ -367,11 +367,10 @@ function toggleRecoveryMode() {
       :aria-busy="loading || passkeyLoading"
       @submit.prevent="handleLogin"
     >
-      <!-- The passkey action leads, and the hairline that follows it opens the
-           whole password path. Leaving the identifier above that hairline split
-           one form across two "or" branches and made the field look like part
-           of the passkey flow. -->
-      <template v-if="passkeySupported">
+      <!-- Only a browser that has already proven a passkey leads with it; on a
+           fresh browser the password form stays first and the passkey becomes
+           a secondary alternative below. -->
+      <template v-if="passkeySupported && passkeyPreferred">
         <Button
           type="button"
           :variant="passkeyPreferred ? 'default' : 'outline'"
@@ -475,6 +474,26 @@ function toggleRecoveryMode() {
       >
         {{ t("auth.forgotContactAdmin") }}
       </p>
+
+      <template v-if="passkeySupported && !passkeyPreferred">
+        <div class="flex items-center gap-3 py-1 text-xs text-muted-foreground">
+          <span class="h-px flex-1 bg-border" />
+          {{ t("auth.orUsePasskey") }}
+          <span class="h-px flex-1 bg-border" />
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          :disabled="loading || passkeyLoading"
+          class="btn-press h-11 w-full gap-2"
+          size="lg"
+          @click="handlePasskeyLogin"
+        >
+          <Loader2 v-if="passkeyLoading" class="size-4 animate-spin" />
+          <Fingerprint v-else class="size-4" />
+          {{ passkeyLoading ? t("auth.waitingForPasskey") : t("auth.passkeyLogin") }}
+        </Button>
+      </template>
     </form>
 
     <div v-if="!challengeToken && providers.length" class="mt-8 flex flex-col gap-2">

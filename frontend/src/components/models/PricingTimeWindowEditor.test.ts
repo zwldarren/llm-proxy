@@ -29,6 +29,22 @@ const peakRanges: PricingTimeWindow[] = [
 ];
 
 describe("PricingTimeWindowEditor", () => {
+  it("shows a one-sentence summary and keeps full band rules behind a closed disclosure", () => {
+    const wrapper = mountEditor(null);
+    const details = wrapper.find("details");
+    expect(details.exists()).toBe(true);
+    expect(details.attributes("open")).toBeUndefined();
+    expect(details.find("summary").text()).toBe("How bands are billed");
+    expect(details.text()).toContain("24-hour");
+    expect(details.text()).toContain("wraps past midnight");
+    expect(details.text()).toContain("models.dev does not publish these");
+
+    const summary = wrapper.find("details").element.parentElement?.textContent ?? "";
+    expect(summary).toContain(
+      "A request started inside a band's range bills at that band's rates for the whole request"
+    );
+  });
+
   it("renders the empty hint when no windows are configured", () => {
     const wrapper = mountEditor(null);
     expect(wrapper.text()).toContain("No bands");

@@ -102,9 +102,8 @@ describe("WebSearchSection", () => {
       "Alpha Search",
       "Beta Search",
     ]);
-    expect((fieldInput(wrapper, "alpha", "api_key").element as HTMLInputElement).type).toBe(
-      "password"
-    );
+    expect((fieldInput(wrapper, "alpha", "api_key").element as HTMLInputElement).type).toBe("text");
+    expect(fieldInput(wrapper, "alpha", "api_key").attributes("readonly")).toBeDefined();
     expect((fieldInput(wrapper, "alpha", "api_key").element as HTMLInputElement).value).toBe(
       "****"
     );
@@ -136,6 +135,38 @@ describe("WebSearchSection", () => {
     expect((fieldInput(wrapper, "beta", "base_url").element as HTMLInputElement).value).toBe(
       "https://beta.example"
     );
+  });
+
+  it("masks a stored key until Replace is clicked and keeps **** out of typed edits", async () => {
+    const { wrapper, state } = mountSection({
+      enabled: true,
+      provider: "alpha",
+      alpha: { api_key: "****" },
+    });
+
+    const storedInput = fieldInput(wrapper, "alpha", "api_key");
+    expect(storedInput.attributes("readonly")).toBeDefined();
+    expect(storedInput.attributes("type")).toBe("text");
+
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "settings.webSearchReplaceKey")!
+      .trigger("click");
+
+    const replacement = fieldInput(wrapper, "alpha", "api_key");
+    expect(replacement.attributes("type")).toBe("password");
+    expect(replacement.attributes("readonly")).toBeUndefined();
+    // Entering Replace must not immediately write an empty secret into the draft.
+    expect((state.value.alpha as Record<string, unknown>).api_key).toBe("****");
+
+    await replacement.setValue("new-secret");
+    expect((state.value.alpha as Record<string, unknown>).api_key).toBe("new-secret");
+
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "common.cancel")!
+      .trigger("click");
+    expect((state.value.alpha as Record<string, unknown>).api_key).toBe("****");
   });
 
   it("writes boolean and text edits into the selected block", async () => {

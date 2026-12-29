@@ -177,6 +177,36 @@ describe("HomeView", () => {
     expect(wrapper.find("[data-test='strip']").exists()).toBe(false);
   });
 
+  it("shows one consolidated empty state with onward actions when the range has no traffic", async () => {
+    const emptyStats = makeStats("unused");
+    emptyStats.summary.total_requests = 0;
+    emptyStats.by_model = [];
+    vi.mocked(logsApi.getUsageStats).mockResolvedValueOnce(emptyStats);
+
+    const wrapper = mount(HomeView, {
+      global: {
+        stubs: {
+          AppLayout: AppLayoutStub,
+          RouterLink: { props: ["to"], template: "<a><slot /></a>" },
+        },
+      },
+    });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("home.emptyRangeTitle");
+    expect(wrapper.find("[data-test='strip']").exists()).toBe(false);
+    expect(wrapper.find("[data-test='by-provider']").exists()).toBe(false);
+
+    const wider = wrapper
+      .findAll("button")
+      .find((button) => button.text().includes("home.showLast30Days"));
+    expect(wider).toBeDefined();
+    vi.mocked(logsApi.getUsageStats).mockClear();
+    await wider!.trigger("click");
+    await flushPromises();
+    expect(logsApi.getUsageStats).toHaveBeenCalledTimes(1);
+  });
+
   it("does not let an older range response repaint the newer range", async () => {
     vi.clearAllMocks();
 

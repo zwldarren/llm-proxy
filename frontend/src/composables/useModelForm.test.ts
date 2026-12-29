@@ -227,10 +227,14 @@ describe("useModelForm cross-field rules", () => {
 });
 
 describe("useModelForm validate", () => {
-  it("rejects a blank name first", () => {
+  it("rejects a blank name on the General tab", () => {
     const form = useModelForm();
     form.openForCreate();
-    expect(form.validate()).toBe("models.nameRequired");
+    form.form.value.providers[0]!.provider_name = "openai";
+    form.form.value.providers[0]!.provider_model_name = "gpt-4o";
+    expect(form.validate()).toEqual({
+      name: { messageKey: "models.nameRequired", tab: "general" },
+    });
   });
 
   it("rejects a draft without providers", () => {
@@ -238,25 +242,108 @@ describe("useModelForm validate", () => {
     form.openForCreate();
     form.form.value.name = "gpt-4o";
     form.removeProvider(0);
-    expect(form.validate()).toBe("models.atLeastOneProvider");
+    expect(form.validate()).toEqual({
+      providers: { messageKey: "models.atLeastOneProvider", tab: "general" },
+    });
   });
 
-  it("rejects provider rows missing a provider or model name", () => {
+  it("keys provider row errors by row index and provider field", () => {
     const form = useModelForm();
     form.openForCreate();
     form.form.value.name = "gpt-4o";
-    expect(form.validate()).toBe("models.providerNameRequired");
+    form.addProvider();
+    form.form.value.providers[1]!.provider_name = "openai";
+    form.form.value.providers[1]!.provider_model_name = "gpt-4o";
+
+    expect(form.validate()).toEqual({
+      "providers.0.provider_name": { messageKey: "models.providerNameRequired", tab: "general" },
+      "providers.0.provider_model_name": {
+        messageKey: "models.providerModelNameRequired",
+        tab: "general",
+      },
+    });
 
     form.form.value.providers[0]!.provider_name = "openai";
     form.form.value.providers[0]!.provider_model_name = "   ";
-    expect(form.validate()).toBe("models.providerModelNameRequired");
+    expect(form.validate()).toEqual({
+      "providers.0.provider_model_name": {
+        messageKey: "models.providerModelNameRequired",
+        tab: "general",
+      },
+    });
+  });
+
+  it("rejects negative costs and duplicate tiers on the Pricing tab", () => {
+    const form = validDraft();
+    form.form.value.input_cost_per_1m = -1;
+    form.form.value.pricing_tiers = [
+      { threshold: 200000, input_cost_per_1m: null },
+      { threshold: 200000, input_cost_per_1m: null },
+    ];
+
+    expect(form.validate()).toEqual({
+      input_cost_per_1m: { messageKey: "models.costNonNegative", tab: "pricing" },
+      pricing_tiers: {
+        messageKey: "models.pricingTiersDuplicate",
+        tab: "pricing",
+        params: { thresholds: "200000" },
+      },
+    });
+  });
+
+  it("rejects unknown timezones and overlapping windows on the Pricing tab", () => {
+    const form = validDraft();
+    form.form.value.pricing_time_windows = [
+      { start: "01:00", end: "04:00", timezone: "Not/AZone", days: [], input_cost_per_1m: 2 },
+    ];
+    expect(form.validate().pricing_time_windows?.messageKey).toBe(
+      "models.pricingWindowUnknownTimezone"
+    );
+
+    form.form.value.pricing_time_windows = [
+      { start: "01:00", end: "04:00", timezone: "UTC", days: [], input_cost_per_1m: 2 },
+      { start: "03:00", end: "05:00", timezone: "UTC", days: [], input_cost_per_1m: 3 },
+    ];
+    expect(form.validate().pricing_time_windows).toEqual({
+      messageKey: "models.pricingWindowsOverlap",
+      tab: "pricing",
+    });
+  });
+
+  it("rejects invalid homepage URLs and negative limits on the Advanced tab", () => {
+    const form = validDraft();
+    form.form.value.homepage_url = "javascript:alert(1)";
+    form.form.value.context_length = -5;
+    form.form.value.max_output_tokens = -1;
+
+    expect(form.validate()).toEqual({
+      homepage_url: { messageKey: "models.homepageUrlInvalid", tab: "advanced" },
+      context_length: { messageKey: "models.limitNonNegative", tab: "advanced" },
+      max_output_tokens: { messageKey: "models.limitNonNegative", tab: "advanced" },
+    });
+
+    form.form.value.homepage_url = "HTTPS://example.com";
+    expect(form.validate()).toEqual({
+      context_length: { messageKey: "models.limitNonNegative", tab: "advanced" },
+      max_output_tokens: { messageKey: "models.limitNonNegative", tab: "advanced" },
+    });
+  });
+
+  it("rejects routing priors outside [0, 1] on the Routing tab", () => {
+    const form = validDraft();
+    form.form.value.auto_eligible = true;
+    form.form.value.routing_capabilities = { coding: 1.5 };
+    expect(form.validate().routing_capabilities).toMatchObject({
+      messageKey: "models.routingPriorOutOfRange",
+      tab: "routing",
+    });
   });
 
   it("accepts an auto-eligible model without a quality tier override", () => {
     const form = validDraft();
     form.form.value.auto_eligible = true;
     expect(form.form.value.quality_tier).toBeNull();
-    expect(form.validate()).toBeNull();
+    expect(form.validate()).toEqual({});
     expect(form.buildPayload().quality_tier).toBeNull();
   });
 
@@ -264,11 +351,11 @@ describe("useModelForm validate", () => {
     const form = validDraft();
     form.form.value.auto_eligible = true;
     form.form.value.quality_tier = "BALANCED";
-    expect(form.validate()).toBeNull();
+    expect(form.validate()).toEqual({});
   });
 
   it("accepts a complete draft", () => {
-    expect(validDraft().validate()).toBeNull();
+    expect(validDraft().validate()).toEqual({});
   });
 });
 

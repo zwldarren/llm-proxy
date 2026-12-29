@@ -22,19 +22,16 @@ const { t } = useI18n();
 
 const { state, pending } = useAutoSaveRefs(props.autoSave);
 
-function isValidCidr(value: string): boolean {
-  // IPv4 CIDR: a.b.c.d/n where n is 0-32
+function validateCidr(value: string): boolean | string {
   const ipv4Cidr =
     /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\/(?:3[0-2]|[1-2]?\d)$/;
   if (ipv4Cidr.test(value)) {
     return true;
   }
-  // IPv6 CIDR: accept common compressed forms with /n (0-128)
   const ipv6Cidr = /^(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\/(?:12[0-8]|1[01]\d|[1-9]?\d)$/;
   if (ipv6Cidr.test(value)) {
     return true;
   }
-  // IPv6 compressed forms (::) - simplified check
   if (
     value.includes(":") &&
     value.includes("/") &&
@@ -42,7 +39,7 @@ function isValidCidr(value: string): boolean {
   ) {
     return true;
   }
-  return false;
+  return t("mcpSecurity.invalidCidr");
 }
 
 const commandOverlap = computed(() => {
@@ -54,6 +51,8 @@ const envKeyOverlap = computed(() => {
   const allowed = new Set(state.value.allowed_env_keys.map((k) => k.toUpperCase()));
   return state.value.blocked_env_keys.map((k) => k.toUpperCase()).filter((k) => allowed.has(k));
 });
+
+const tagListClass = "max-w-md w-full max-h-40 content-start overflow-y-auto";
 </script>
 
 <template>
@@ -70,7 +69,6 @@ const envKeyOverlap = computed(() => {
       </Button>
     </template>
 
-    <!-- Require Key MCP Permissions -->
     <SettingsItem
       :title="t('mcpSecurity.requireKeyMcpPermissions')"
       :description="t('mcpSecurity.requireKeyMcpPermissionsDescription')"
@@ -84,115 +82,127 @@ const envKeyOverlap = computed(() => {
       </template>
     </SettingsItem>
 
-    <!-- Allowed Commands -->
-    <SettingsItem
-      :title="t('mcpSecurity.allowedCommands')"
-      :description="t('mcpSecurity.allowedCommandsDescription')"
-      :loading="pending"
-    >
-      <template #action>
-        <TagsInputSimple
-          v-model="state.allowed_commands"
-          :placeholder="t('mcpSecurity.itemPlaceholder')"
-          :aria-label="t('mcpSecurity.allowedCommands')"
-          class="max-w-md"
-        />
-      </template>
-    </SettingsItem>
+    <section aria-labelledby="mcp-stdio-heading" class="divide-y divide-border/45">
+      <h3 id="mcp-stdio-heading" class="pb-2.5 pt-5 text-sm font-semibold text-primary-ink">
+        {{ t("mcpSecurity.stdioGroup") }}
+      </h3>
 
-    <!-- Blocked Commands -->
-    <SettingsItem
-      :title="t('mcpSecurity.blockedCommands')"
-      :description="t('mcpSecurity.blockedCommandsDescription')"
-      :loading="pending"
-    >
-      <template #action>
-        <TagsInputSimple
-          v-model="state.blocked_commands"
-          :placeholder="t('mcpSecurity.itemPlaceholder')"
-          :aria-label="t('mcpSecurity.blockedCommands')"
-          class="max-w-md"
-        />
-        <p
-          v-if="commandOverlap.length > 0"
-          class="text-xs text-action-amber mt-1.5 flex items-center gap-1"
-        >
-          <AlertCircle class="w-3.5 h-3.5" />
-          {{ t("mcpSecurity.overlapWarning", { items: commandOverlap.join(", ") }) }}
-        </p>
-      </template>
-    </SettingsItem>
+      <SettingsItem
+        :title="t('mcpSecurity.allowedCommands')"
+        :description="t('mcpSecurity.allowedCommandsDescription')"
+        :loading="pending"
+      >
+        <template #action>
+          <TagsInputSimple
+            v-model="state.allowed_commands"
+            :placeholder="t('mcpSecurity.itemPlaceholder')"
+            :aria-label="t('mcpSecurity.allowedCommands')"
+            :class="tagListClass"
+          />
+        </template>
+      </SettingsItem>
 
-    <!-- Allowed Env Keys -->
-    <SettingsItem
-      :title="t('mcpSecurity.allowedEnvKeys')"
-      :description="t('mcpSecurity.allowedEnvKeysDescription')"
-      :loading="pending"
-    >
-      <template #action>
-        <TagsInputSimple
-          v-model="state.allowed_env_keys"
-          :placeholder="t('mcpSecurity.itemPlaceholder')"
-          :aria-label="t('mcpSecurity.allowedEnvKeys')"
-          class="max-w-md"
-        />
-      </template>
-    </SettingsItem>
+      <SettingsItem
+        :title="t('mcpSecurity.blockedCommands')"
+        :description="t('mcpSecurity.blockedCommandsDescription')"
+        :loading="pending"
+      >
+        <template #action>
+          <TagsInputSimple
+            v-model="state.blocked_commands"
+            :placeholder="t('mcpSecurity.itemPlaceholder')"
+            :aria-label="t('mcpSecurity.blockedCommands')"
+            :class="tagListClass"
+          />
+          <p
+            v-if="commandOverlap.length > 0"
+            class="mt-1.5 flex items-center gap-1 text-xs text-action-amber"
+          >
+            <AlertCircle class="size-3.5" />
+            {{ t("mcpSecurity.overlapWarning", { items: commandOverlap.join(", ") }) }}
+          </p>
+        </template>
+      </SettingsItem>
+    </section>
 
-    <!-- Blocked Env Keys -->
-    <SettingsItem
-      :title="t('mcpSecurity.blockedEnvKeys')"
-      :description="t('mcpSecurity.blockedEnvKeysDescription')"
-      :loading="pending"
-    >
-      <template #action>
-        <TagsInputSimple
-          v-model="state.blocked_env_keys"
-          :placeholder="t('mcpSecurity.itemPlaceholder')"
-          :aria-label="t('mcpSecurity.blockedEnvKeys')"
-          class="max-w-md"
-        />
-        <p
-          v-if="envKeyOverlap.length > 0"
-          class="text-xs text-action-amber mt-1.5 flex items-center gap-1"
-        >
-          <AlertCircle class="w-3.5 h-3.5" />
-          {{ t("mcpSecurity.overlapWarning", { items: envKeyOverlap.join(", ") }) }}
-        </p>
-      </template>
-    </SettingsItem>
+    <section aria-labelledby="mcp-env-heading" class="divide-y divide-border/45">
+      <h3 id="mcp-env-heading" class="pb-2.5 pt-5 text-sm font-semibold text-primary-ink">
+        {{ t("mcpSecurity.envGroup") }}
+      </h3>
 
-    <!-- Blocked URL Hosts -->
-    <SettingsItem
-      :title="t('mcpSecurity.blockedUrlHosts')"
-      :description="t('mcpSecurity.blockedUrlHostsDescription')"
-      :loading="pending"
-    >
-      <template #action>
-        <TagsInputSimple
-          v-model="state.blocked_url_hosts"
-          :placeholder="t('mcpSecurity.itemPlaceholder')"
-          :aria-label="t('mcpSecurity.blockedUrlHosts')"
-          class="max-w-md"
-        />
-      </template>
-    </SettingsItem>
+      <SettingsItem
+        :title="t('mcpSecurity.allowedEnvKeys')"
+        :description="t('mcpSecurity.allowedEnvKeysDescription')"
+        :loading="pending"
+      >
+        <template #action>
+          <TagsInputSimple
+            v-model="state.allowed_env_keys"
+            :placeholder="t('mcpSecurity.itemPlaceholder')"
+            :aria-label="t('mcpSecurity.allowedEnvKeys')"
+            :class="tagListClass"
+          />
+        </template>
+      </SettingsItem>
 
-    <!-- Blocked URL IPs -->
-    <SettingsItem
-      :title="t('mcpSecurity.blockedUrlIps')"
-      :description="t('mcpSecurity.blockedUrlIpsDescription')"
-      :loading="pending"
-    >
-      <template #action>
-        <TagsInputSimple
-          v-model="state.blocked_url_ips"
-          :placeholder="t('mcpSecurity.itemPlaceholder')"
-          :aria-label="t('mcpSecurity.blockedUrlIps')"
-          :validate="isValidCidr"
-          class="max-w-md"
-        />
-      </template>
-    </SettingsItem>
+      <SettingsItem
+        :title="t('mcpSecurity.blockedEnvKeys')"
+        :description="t('mcpSecurity.blockedEnvKeysDescription')"
+        :loading="pending"
+      >
+        <template #action>
+          <TagsInputSimple
+            v-model="state.blocked_env_keys"
+            :placeholder="t('mcpSecurity.itemPlaceholder')"
+            :aria-label="t('mcpSecurity.blockedEnvKeys')"
+            :class="tagListClass"
+          />
+          <p
+            v-if="envKeyOverlap.length > 0"
+            class="mt-1.5 flex items-center gap-1 text-xs text-action-amber"
+          >
+            <AlertCircle class="size-3.5" />
+            {{ t("mcpSecurity.overlapWarning", { items: envKeyOverlap.join(", ") }) }}
+          </p>
+        </template>
+      </SettingsItem>
+    </section>
+
+    <section aria-labelledby="mcp-url-heading" class="divide-y divide-border/45">
+      <h3 id="mcp-url-heading" class="pb-2.5 pt-5 text-sm font-semibold text-primary-ink">
+        {{ t("mcpSecurity.remoteUrlGroup") }}
+      </h3>
+
+      <SettingsItem
+        :title="t('mcpSecurity.blockedUrlHosts')"
+        :description="t('mcpSecurity.blockedUrlHostsDescription')"
+        :loading="pending"
+      >
+        <template #action>
+          <TagsInputSimple
+            v-model="state.blocked_url_hosts"
+            :placeholder="t('mcpSecurity.itemPlaceholder')"
+            :aria-label="t('mcpSecurity.blockedUrlHosts')"
+            :class="tagListClass"
+          />
+        </template>
+      </SettingsItem>
+
+      <SettingsItem
+        :title="t('mcpSecurity.blockedUrlIps')"
+        :description="t('mcpSecurity.blockedUrlIpsDescription')"
+        :loading="pending"
+      >
+        <template #action>
+          <TagsInputSimple
+            v-model="state.blocked_url_ips"
+            :placeholder="t('mcpSecurity.itemPlaceholder')"
+            :aria-label="t('mcpSecurity.blockedUrlIps')"
+            :validate="validateCidr"
+            :class="tagListClass"
+          />
+        </template>
+      </SettingsItem>
+    </section>
   </SettingsSection>
 </template>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   Box,
+  Check,
   ChevronDown,
   ChevronRight,
   Download,
@@ -12,10 +13,11 @@ import {
   SlidersHorizontal,
   Trash2,
   UnfoldVertical,
+  X,
 } from "@lucide/vue";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { toast } from "vue-sonner";
 import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
 import BrandMark from "@/components/common/BrandMark.vue";
@@ -45,7 +47,7 @@ import ModelProviderEditSheet from "@/components/models/ModelProviderEditSheet.v
 import ModelsBatchEditDialog from "@/components/models/ModelsBatchEditDialog.vue";
 import ModelsImportDialog from "@/components/models/ModelsImportDialog.vue";
 import ModelsSyncDialog from "@/components/models/ModelsSyncDialog.vue";
-import { CAPABILITY_ORDER } from "@/components/plaza/capabilities";
+import { CAPABILITY_META, CAPABILITY_ORDER } from "@/components/plaza/capabilities";
 import CapabilityIcons from "@/components/plaza/CapabilityIcons.vue";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -65,7 +67,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useErrorHandler } from "@/composables/useErrorHandler";
-import { useModelForm } from "@/composables/useModelForm";
+import { useModelForm, type ModelFieldErrors } from "@/composables/useModelForm";
 import { useModelGroups, type ModelGroup } from "@/composables/useModelGroups";
 import { useModelSelection } from "@/composables/useModelSelection";
 import { useModelTable } from "@/composables/useModelTable";
@@ -85,6 +87,7 @@ defineOptions({ name: "ModelsAdminView" });
 
 const { t } = useI18n();
 const router = useRouter();
+const route = useRoute();
 const { handleSaveError, handleDeleteError } = useErrorHandler();
 const modelStore = useModelStore();
 const providerStore = useProviderStore();
@@ -302,7 +305,17 @@ function tableTierTooltip(model: ModelRead): string {
   return `${t("models.autoEligible")} · ${sourceLabel}`;
 }
 
+// Provider rows link here with ?provider=<name>; mirror it into the quick filter
+// so the landing list is already scoped to that provider.
+function applyProviderFromQuery() {
+  const provider = route.query.provider;
+  if (typeof provider === "string" && provider) selectedProviderFilter.value = provider;
+}
+
+watch(() => route.query.provider, applyProviderFromQuery);
+
 onMounted(() => {
+  applyProviderFromQuery();
   modelStore.fetchModels();
   providerStore.fetchProviders();
   void fetchRoutingProfiles();
@@ -359,6 +372,14 @@ const hasRoutingInfo = (model: ModelRead): boolean => Boolean(model.auto_eligibl
 const sortedCapabilities = (model: ModelRead) =>
   CAPABILITY_ORDER.filter((cap) => model.capabilities?.includes(cap));
 
+// Text equivalent for the icon-only capability rail and the routing status dot.
+const capabilitySummary = (model: ModelRead): string =>
+  t("models.capabilitiesSummary", {
+    list: sortedCapabilities(model)
+      .map((cap) => t(CAPABILITY_META[cap].labelKey))
+      .join(", "),
+  });
+
 /**
  * List-mode column header: same grammar as the table's SortableHeads, so both
  * view modes sort and scan identically. The name cell is indented by the row
@@ -393,9 +414,12 @@ const listColumns = computed<ModelListColumn[]>(() => [
   },
 ]);
 
+const modelValidationErrors = ref<ModelFieldErrors>({});
+
 const openCreateDialog = () => {
   isEditing.value = false;
   editingModelName.value = "";
+  modelValidationErrors.value = {};
   openForCreate();
   seedDraftSnapshot();
   showCreateDialog.value = true;
@@ -415,17 +439,21 @@ const goToProviders = () => {
 const openEditDialog = (model: ModelRead) => {
   isEditing.value = true;
   editingModelName.value = model.name;
+  modelValidationErrors.value = {};
   openForEdit(model);
   seedDraftSnapshot();
   showCreateDialog.value = true;
 };
 
 const saveModel = async () => {
-  const errorKey = validate();
-  if (errorKey) {
-    toast.error(t(errorKey));
+  const errors = validate();
+  if (Object.keys(errors).length > 0) {
+    // ModelFormSheet switches to the first error's tab and marks fields inline;
+    // a toast here would be the only feedback on the wrong tab and vanish.
+    modelValidationErrors.value = errors;
     return;
   }
+  modelValidationErrors.value = {};
 
   isSaving.value = true;
   try {
@@ -878,7 +906,13 @@ const confirmDelete = async () => {
                         <TooltipContent>{{ model.name }}</TooltipContent>
                       </Tooltip>
                       <ModelStatusChip v-if="model.status" :status="model.status" />
-                      <CapabilityIcons :capabilities="sortedCapabilities(model)" />
+                      <CapabilityIcons
+                        :capabilities="sortedCapabilities(model)"
+                        aria-hidden="true"
+                      />
+                      <span v-if="sortedCapabilities(model).length" class="sr-only">{{
+                        capabilitySummary(model)
+                      }}</span>
                       <!-- Smart routing: eligible marker + tier + assigned modes -->
                       <div
                         v-if="hasRoutingInfo(model)"
@@ -887,9 +921,12 @@ const confirmDelete = async () => {
                         <Tooltip>
                           <TooltipTrigger as-child>
                             <span
-                              class="inline-flex items-center justify-center size-4 rounded-full bg-status-success/15 text-status-success shrink-0"
+                              tabindex="0"
+                              role="img"
+                              :aria-label="tableTierTooltip(model)"
+                              class="inline-flex items-center justify-center size-4 rounded-full bg-status-success/15 text-status-success shrink-0 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                             >
-                              <Check class="size-2.5" />
+                              <Check class="size-2.5" aria-hidden="true" />
                             </span>
                           </TooltipTrigger>
                           <TooltipContent>{{ tableTierTooltip(model) }}</TooltipContent>
@@ -1098,6 +1135,7 @@ const confirmDelete = async () => {
       :providers="providers"
       :providers-ready="providersReady"
       :model-form="modelForm"
+      :validation-errors="modelValidationErrors"
       :routing-profile="editingRoutingProfile"
       @close="requestCloseSheet"
       @save="saveModel"

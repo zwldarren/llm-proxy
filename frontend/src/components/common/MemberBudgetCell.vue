@@ -36,7 +36,7 @@ const { isBudgetExceeded, budgetRatio, budgetPeriodLabel, spendTitle, barClass }
     </div>
     <div class="mt-1 flex items-center gap-2">
       <BudgetMeter class="w-24" :ratio="budgetRatio" :label="spendTitle" :bar-class="barClass" />
-      <span class="text-[10px] text-muted-foreground">
+      <span class="text-[11px] text-muted-foreground">
         {{ budgetPeriodLabel }}
       </span>
     </div>

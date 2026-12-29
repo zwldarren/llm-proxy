@@ -1,4 +1,6 @@
 import { computed, ref, watch } from "vue";
+import { isKnownTimezone } from "@/utils/clock";
+import { overlappingWindowIndexes } from "@/utils/pricingTiers";
 import type { ParameterOverridesConfig } from "@/types/parameterOverrides";
 import type {
   ModelCapability,
@@ -72,6 +74,53 @@ export function emptyModelForm(): ModelCreate {
     context_length: null,
   };
 }
+
+/** Tabs of the model editor sheet; validation errors carry their owning tab. */
+export type ModelFormTab =
+  "general" | "capabilities" | "pricing" | "routing" | "overrides" | "advanced";
+
+export interface ModelFieldError {
+  messageKey: string;
+  tab: ModelFormTab;
+  params?: Record<string, unknown>;
+}
+
+export type ModelFieldErrors = Record<string, ModelFieldError>;
+
+/** Capability flags that filter smart routing or gate an endpoint. */
+export const GATING_CAPABILITIES: readonly ModelCapability[] = [
+  "vision",
+  "audio_input",
+  "video_input",
+  "rerank",
+  "realtime",
+  "systemone",
+];
+
+/** Modality flags that label the catalog only; no endpoint is gated by them. */
+export const CATALOG_ONLY_CAPABILITIES: readonly ModelCapability[] = [
+  "image_generation",
+  "tts",
+  "stt",
+  "embedding",
+];
+
+/** Token/unit rate fields on the base draft that the API constrains to >= 0. */
+const NON_NEGATIVE_COST_FIELDS = [
+  "input_cost_per_1m",
+  "output_cost_per_1m",
+  "cached_read_cost_per_1m",
+  "cached_write_cost_per_1m",
+  "cached_write_long_cost_per_1m",
+  "audio_input_cost_per_1m",
+  "audio_output_cost_per_1m",
+  "image_input_cost_per_1m",
+  "reasoning_cost_per_1m",
+  "cost_per_image",
+  "audio_cost_per_minute",
+  "tts_cost_per_1m_chars",
+  "web_search_cost_per_1k",
+] as const;
 
 /** Blank provider mapping row for the draft's providers list. */
 function emptyProviderMapping(): ModelProviderMapping {
@@ -331,14 +380,99 @@ export function useModelForm() {
 
   // ---- Validation & payload ----
 
-  /** First failing rule as an i18n key, or null when the draft is submittable. */
-  function validate(): string | null {
-    if (!form.value.name.trim()) return "models.nameRequired";
-    if (form.value.providers.length === 0) return "models.atLeastOneProvider";
-    if (form.value.providers.some((p) => !p.provider_name)) return "models.providerNameRequired";
-    if (form.value.providers.some((p) => !p.provider_model_name?.trim()))
-      return "models.providerModelNameRequired";
-    return null;
+  /**
+   * Every failing rule keyed by field name, with its owning tab. Returning all
+   * failures (not just the first) lets the sheet mark each invalid input inline
+   * while still jumping to the first one.
+   */
+  function validate(): ModelFieldErrors {
+    const errors: ModelFieldErrors = {};
+    const draft = form.value;
+
+    if (!draft.name.trim()) {
+      errors.name = { messageKey: "models.nameRequired", tab: "general" };
+    }
+    if (draft.providers.length === 0) {
+      errors.providers = { messageKey: "models.atLeastOneProvider", tab: "general" };
+    }
+    draft.providers.forEach((p, index) => {
+      if (!p.provider_name) {
+        errors[`providers.${index}.provider_name`] = {
+          messageKey: "models.providerNameRequired",
+          tab: "general",
+        };
+      }
+      if (!p.provider_model_name?.trim()) {
+        errors[`providers.${index}.provider_model_name`] = {
+          messageKey: "models.providerModelNameRequired",
+          tab: "general",
+        };
+      }
+    });
+
+    for (const field of NON_NEGATIVE_COST_FIELDS) {
+      const value = draft[field];
+      if (value != null && value < 0) {
+        errors[field] = { messageKey: "models.costNonNegative", tab: "pricing" };
+      }
+    }
+
+    const tiers = draft.pricing_tiers ?? [];
+    const seenThresholds = new Set<number>();
+    const duplicateThresholds = new Set<number>();
+    for (const tier of tiers) {
+      if (seenThresholds.has(tier.threshold)) duplicateThresholds.add(tier.threshold);
+      seenThresholds.add(tier.threshold);
+    }
+    if (duplicateThresholds.size > 0) {
+      errors.pricing_tiers = {
+        messageKey: "models.pricingTiersDuplicate",
+        tab: "pricing",
+        params: { thresholds: [...duplicateThresholds].join(", ") },
+      };
+    }
+
+    const windows = draft.pricing_time_windows ?? [];
+    if (windows.length > 0) {
+      if (windows.some((w) => !isKnownTimezone(w.timezone ?? "UTC"))) {
+        errors.pricing_time_windows = {
+          messageKey: "models.pricingWindowUnknownTimezone",
+          tab: "pricing",
+        };
+      } else if (overlappingWindowIndexes(windows).size > 0) {
+        errors.pricing_time_windows = {
+          messageKey: "models.pricingWindowsOverlap",
+          tab: "pricing",
+        };
+      }
+    }
+
+    for (const [key, score] of Object.entries(draft.routing_capabilities ?? {})) {
+      if (typeof score === "number" && !(score >= 0 && score <= 1)) {
+        errors.routing_capabilities = {
+          messageKey: "models.routingPriorOutOfRange",
+          tab: "routing",
+          params: { domain: key },
+        };
+        break;
+      }
+    }
+
+    const homepage = draft.homepage_url?.trim() ?? "";
+    if (homepage && !/^https?:\/\//i.test(homepage)) {
+      errors.homepage_url = {
+        messageKey: "models.homepageUrlInvalid",
+        tab: "advanced",
+      };
+    }
+    if (draft.context_length != null && draft.context_length < 0) {
+      errors.context_length = { messageKey: "models.limitNonNegative", tab: "advanced" };
+    }
+    if (draft.max_output_tokens != null && draft.max_output_tokens < 0) {
+      errors.max_output_tokens = { messageKey: "models.limitNonNegative", tab: "advanced" };
+    }
+
+    return errors;
   }
 
   /**

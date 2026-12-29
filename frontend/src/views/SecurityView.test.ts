@@ -156,6 +156,29 @@ describe("SecurityView linked providers", () => {
     }
   });
 
+  it("reveals the passkey name field only on demand and keeps add-passkey non-primary", async () => {
+    vi.stubGlobal("PublicKeyCredential", class {});
+    Object.defineProperty(window, "isSecureContext", { configurable: true, value: true });
+    const wrapper = mountView([], []);
+    await flushPromises();
+
+    const section = wrapper.get("section#passkeys");
+    expect(section.find("#passkey-name").exists()).toBe(false);
+
+    const trigger = section
+      .findAll("button")
+      .find((button) => button.text().includes("accountSecurity.addPasskey"))!;
+    expect(trigger.attributes("data-variant")).toBe("outline");
+    await trigger.trigger("click");
+    await flushPromises();
+
+    expect(section.find("#passkey-name").exists()).toBe(true);
+    const submit = section
+      .findAll("button")
+      .find((button) => button.text().includes("accountSecurity.addPasskey"))!;
+    expect(submit.attributes("data-variant")).toBe("outline");
+  });
+
   it("names a linked provider by its display name and does not offer to link it again", async () => {
     const wrapper = mountView([CORP, GITHUB], [identity()]);
     await flushPromises();

@@ -285,7 +285,7 @@ const getTimingTooltip = (log: LogListItemType): string => {
                  amber in the detail timeline. -->
             <span
               v-if="getFallbackCount(log) > 0"
-              class="inline-flex items-center gap-0.5 rounded border border-corridor-magenta/30 bg-corridor-magenta/12 px-1 py-px font-mono text-[10px] font-medium text-corridor-magenta"
+              class="inline-flex items-center gap-0.5 rounded border border-corridor-magenta/30 bg-corridor-magenta/12 px-1 py-px font-mono text-[11px] font-medium text-corridor-magenta"
               :title="t('logs.fallbackAttempts')"
               :aria-label="`${t('logs.fallbackAttempts')}: ${getFallbackCount(log)}`"
             >
@@ -317,7 +317,7 @@ const getTimingTooltip = (log: LogListItemType): string => {
                  visible on the row instead of only in the detail panel. -->
             <span
               v-if="(cachedTokens(log) ?? 0) > 0"
-              class="text-[10px] font-medium text-action-blue bg-action-blue/15 border border-action-blue/25 rounded px-1 py-px"
+              class="text-[11px] font-medium text-action-blue bg-action-blue/15 border border-action-blue/25 rounded px-1 py-px"
               :title="`${t('logs.cachedTokens')}: ${formatTokens(cachedTokens(log))}`"
             >
               {{ t("logs.cachedShort") }} {{ formatTokens(cachedTokens(log)) }}

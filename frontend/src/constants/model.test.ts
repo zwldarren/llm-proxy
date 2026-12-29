@@ -29,8 +29,6 @@ describe("model routing constants", () => {
     expect(Object.keys(capabilities?.effort_cost_multipliers ?? {})).toEqual([
       ...ROUTING_EFFORT_KEYS,
     ]);
-    expect(Object.keys(capabilities?.effort_quality_lifts ?? {})).toEqual([
-      ...ROUTING_EFFORT_KEYS,
-    ]);
+    expect(Object.keys(capabilities?.effort_quality_lifts ?? {})).toEqual([...ROUTING_EFFORT_KEYS]);
   });
 });

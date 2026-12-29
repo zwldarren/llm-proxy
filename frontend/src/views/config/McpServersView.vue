@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Plus, Zap } from "@lucide/vue";
-import { computed, onMounted, ref } from "vue";
+import { Plus, X, Zap } from "@lucide/vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
 import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
@@ -145,6 +145,115 @@ const newServer = ref<McpServerCreate>({
 const argsList = ref<string[]>([]);
 const envJson = ref("{}");
 
+interface McpFieldErrors {
+  name?: string;
+  command?: string;
+  base_url?: string;
+  env?: string;
+}
+const fieldErrors = ref<McpFieldErrors>({});
+
+interface McpServerDraft {
+  name: string;
+  type: "stdio" | "streamableHttp";
+  command: string;
+  args: string[];
+  base_url: string;
+  envJson: string;
+  enabled: boolean;
+  serverName: string;
+}
+
+function draftStorageKey(kind: string): string {
+  return `mcp-server-draft:${kind}`;
+}
+
+function currentDraftKey(): string {
+  return draftStorageKey(isEditing.value ? `edit:${editingServerName.value}` : "create");
+}
+
+let initializingDraft = false;
+
+function saveDraftNow() {
+  if (typeof sessionStorage === "undefined") return;
+  try {
+    const draft: McpServerDraft = {
+      name: newServer.value.name ?? "",
+      type: newServer.value.type,
+      command: newServer.value.command ?? "",
+      args: [...argsList.value],
+      base_url: newServer.value.base_url ?? "",
+      envJson: envJson.value,
+      enabled: newServer.value.enabled !== false,
+      serverName: editingServerName.value,
+    };
+    sessionStorage.setItem(currentDraftKey(), JSON.stringify(draft));
+  } catch {
+    // Storage quota or privacy mode: draft persistence is best-effort.
+  }
+}
+
+function clearDraft() {
+  if (typeof sessionStorage === "undefined") return;
+  try {
+    sessionStorage.removeItem(currentDraftKey());
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function readDraft(key: string): McpServerDraft | null {
+  if (typeof sessionStorage === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<McpServerDraft>;
+    if (
+      typeof parsed.name !== "string" ||
+      (parsed.type !== "stdio" && parsed.type !== "streamableHttp")
+    ) {
+      return null;
+    }
+    return {
+      name: parsed.name,
+      type: parsed.type,
+      command: typeof parsed.command === "string" ? parsed.command : "",
+      args: Array.isArray(parsed.args) ? parsed.args.map(String) : [],
+      base_url: typeof parsed.base_url === "string" ? parsed.base_url : "",
+      envJson: typeof parsed.envJson === "string" ? parsed.envJson : "{}",
+      enabled: parsed.enabled !== false,
+      serverName: typeof parsed.serverName === "string" ? parsed.serverName : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+const draftRestored = ref(false);
+
+watch(
+  [newServer, argsList, envJson],
+  () => {
+    if (!showCreateDialog.value || initializingDraft) return;
+    saveDraftNow();
+  },
+  { deep: true }
+);
+
+function persistDraftBeforeNavigate() {
+  saveDraftNow();
+}
+
+function closeServerSheet() {
+  clearDraft();
+  showCreateDialog.value = false;
+}
+
+function onSheetOpenChange(value: boolean) {
+  if (!value) clearDraft();
+  showCreateDialog.value = value;
+}
+
 // Env keys currently typed by the operator, used to warn about keys that the
 // security policy would silently drop. Invalid JSON is reported on save.
 const envKeys = computed<string[]>(() => {
@@ -198,6 +307,7 @@ const fetchServers = async () => {
 };
 
 const openCreateDialog = () => {
+  initializingDraft = true;
   isEditing.value = false;
   editingServerName.value = "";
   newServer.value = {
@@ -211,10 +321,31 @@ const openCreateDialog = () => {
   };
   argsList.value = [];
   envJson.value = "{}";
+  fieldErrors.value = {};
+  draftRestored.value = false;
+
+  const key = draftStorageKey("create");
+  const draft = readDraft(key);
+  if (draft) {
+    newServer.value = {
+      name: draft.name,
+      type: draft.type,
+      command: draft.command,
+      args: [...draft.args],
+      base_url: draft.base_url,
+      env: {},
+      enabled: draft.enabled,
+    };
+    argsList.value = [...draft.args];
+    envJson.value = draft.envJson;
+    draftRestored.value = true;
+  }
+  initializingDraft = false;
   showCreateDialog.value = true;
 };
 
 const openEditDialog = (server: McpServerRead) => {
+  initializingDraft = true;
   isEditing.value = true;
   editingServerName.value = server.name;
   newServer.value = {
@@ -228,26 +359,43 @@ const openEditDialog = (server: McpServerRead) => {
   };
   argsList.value = [...(server.args || [])];
   envJson.value = initJsonField(server.env || {});
+  fieldErrors.value = {};
+  draftRestored.value = false;
+
+  const draft = readDraft(draftStorageKey(`edit:${server.name}`));
+  if (draft) {
+    newServer.value = {
+      name: draft.name,
+      type: draft.type,
+      command: draft.command,
+      args: [...draft.args],
+      base_url: draft.base_url,
+      env: server.env || {},
+      enabled: draft.enabled,
+    };
+    argsList.value = [...draft.args];
+    envJson.value = draft.envJson;
+    draftRestored.value = true;
+  }
+  initializingDraft = false;
   showCreateDialog.value = true;
 };
 
 const saveServer = async () => {
-  // Client-side validation
+  const nextErrors: McpFieldErrors = {};
   if (!newServer.value.name?.trim()) {
-    toast.error(t("errors.validation.nameRequired"));
-    return;
+    nextErrors.name = t("errors.validation.nameRequired");
   }
-
-  if (newServer.value.type === "stdio") {
-    const command = newServer.value.command?.trim();
-    if (!command) {
-      toast.error(t("mcpServers.commandRequired"));
-      return;
-    }
+  if (newServer.value.type === "stdio" && !newServer.value.command?.trim()) {
+    nextErrors.command = t("mcpServers.commandRequired");
   }
-
   if (newServer.value.type === "streamableHttp" && !newServer.value.base_url?.trim()) {
-    toast.error(t("mcpServers.baseUrlRequired"));
+    nextErrors.base_url = t("mcpServers.baseUrlRequired");
+  }
+  fieldErrors.value = nextErrors;
+  if (Object.keys(nextErrors).length > 0) {
+    const firstId = nextErrors.name ? "mcp-name" : nextErrors.command ? "command" : "baseurl";
+    void nextTick(() => document.getElementById(firstId)?.focus());
     return;
   }
 
@@ -264,7 +412,9 @@ const saveServer = async () => {
       errorDescription: t("mcpServers.invalidJsonDescription"),
     });
     if (parsedEnv === undefined) {
+      fieldErrors.value = { env: t("mcpServers.invalidJsonInline") };
       isSaving.value = false;
+      void nextTick(() => document.getElementById("env")?.focus());
       return;
     }
     if (parsedEnv) {
@@ -289,6 +439,7 @@ const saveServer = async () => {
       await mcpStore.createMcpServer(serverData);
     }
 
+    clearDraft();
     showCreateDialog.value = false;
     toast.success(t("common.success"), {
       description: isEditing.value ? t("mcpServers.updateSuccess") : t("mcpServers.createSuccess"),
@@ -445,7 +596,7 @@ onMounted(() => {
     />
 
     <!-- Create/Edit Sheet (slides in from the right) -->
-    <Sheet v-model:open="showCreateDialog">
+    <Sheet :open="showCreateDialog" @update:open="onSheetOpenChange">
       <SheetContent side="right" size="lg">
         <SheetHeader :icon="Zap">
           <template #title>
@@ -461,16 +612,45 @@ onMounted(() => {
         </SheetHeader>
 
         <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
+          <div
+            v-if="draftRestored"
+            class="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-xs text-muted-foreground"
+            role="status"
+          >
+            <span>{{ t("mcpServers.draftRestored") }}</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              class="h-6 w-6 shrink-0"
+              :aria-label="t('common.close')"
+              @click="draftRestored = false"
+            >
+              <X class="size-3.5" />
+            </Button>
+          </div>
+
           <div class="grid gap-2">
-            <Label for="name"
+            <Label for="mcp-name"
               >{{ t("mcpServers.name") }} <span class="text-status-error">*</span></Label
             >
             <Input
-              id="name"
+              id="mcp-name"
               v-model="newServer.name"
               :placeholder="t('placeholders.serverName')"
               :disabled="isEditing"
+              :aria-invalid="!!fieldErrors.name"
+              :aria-describedby="fieldErrors.name ? 'mcp-name-error' : undefined"
+              @update:model-value="fieldErrors.name = undefined"
             />
+            <p
+              v-if="fieldErrors.name"
+              id="mcp-name-error"
+              role="alert"
+              class="text-sm text-status-error mt-1"
+            >
+              {{ fieldErrors.name }}
+            </p>
           </div>
 
           <div class="grid gap-2">
@@ -503,14 +683,34 @@ onMounted(() => {
                 id="command"
                 v-model="newServer.command"
                 :placeholder="t('placeholders.command')"
+                :aria-invalid="!!fieldErrors.command"
+                :aria-describedby="
+                  fieldErrors.command
+                    ? 'command-error'
+                    : mcpSecurityPolicy
+                      ? undefined
+                      : 'command-help'
+                "
+                @update:model-value="fieldErrors.command = undefined"
               />
-              <p class="text-[11px] text-muted-foreground">{{ t("mcpServers.commandHelp") }}</p>
+              <p
+                v-if="fieldErrors.command"
+                id="command-error"
+                role="alert"
+                class="text-sm text-status-error mt-1"
+              >
+                {{ fieldErrors.command }}
+              </p>
+              <p v-else id="command-help" class="text-[11px] text-muted-foreground">
+                {{ t("mcpServers.commandHelp") }}
+              </p>
               <McpPolicyNotice
                 v-if="mcpSecurityPolicy"
                 :policy="mcpSecurityPolicy"
                 :command="newServer.command || ''"
                 :args="argsList"
                 :show-env="false"
+                @navigate="persistDraftBeforeNavigate"
               />
             </div>
 
@@ -543,14 +743,25 @@ onMounted(() => {
                 id="env"
                 v-model="envJson"
                 placeholder='{"KEY": "value"}'
+                :aria-invalid="!!fieldErrors.env"
+                :aria-describedby="fieldErrors.env ? 'env-error' : undefined"
                 class="min-h-24 rounded-lg border-code-border bg-code-bg font-mono text-xs"
               />
-              <p class="text-[11px] text-muted-foreground">{{ t("mcpServers.envHelp") }}</p>
+              <p
+                v-if="fieldErrors.env"
+                id="env-error"
+                role="alert"
+                class="text-sm text-status-error mt-1"
+              >
+                {{ fieldErrors.env }}
+              </p>
+              <p v-else class="text-[11px] text-muted-foreground">{{ t("mcpServers.envHelp") }}</p>
               <McpPolicyNotice
                 v-if="mcpSecurityPolicy"
                 :policy="mcpSecurityPolicy"
                 :env-keys="envKeys"
                 :show-command="false"
+                @navigate="persistDraftBeforeNavigate"
               />
             </div>
           </div>
@@ -565,8 +776,21 @@ onMounted(() => {
                 id="baseurl"
                 v-model="newServer.base_url"
                 :placeholder="t('placeholders.baseUrl')"
+                :aria-invalid="!!fieldErrors.base_url"
+                :aria-describedby="fieldErrors.base_url ? 'baseurl-error' : undefined"
+                @update:model-value="fieldErrors.base_url = undefined"
               />
-              <p class="text-[11px] text-muted-foreground">{{ t("mcpServers.baseUrlHelp") }}</p>
+              <p
+                v-if="fieldErrors.base_url"
+                id="baseurl-error"
+                role="alert"
+                class="text-sm text-status-error mt-1"
+              >
+                {{ fieldErrors.base_url }}
+              </p>
+              <p v-else class="text-[11px] text-muted-foreground">
+                {{ t("mcpServers.baseUrlHelp") }}
+              </p>
             </div>
           </div>
 
@@ -588,9 +812,7 @@ onMounted(() => {
           >
             {{ t("mcpServers.policy.saveBlockedHint") }}
           </span>
-          <Button variant="outline" @click="showCreateDialog = false">{{
-            t("common.cancel")
-          }}</Button>
+          <Button variant="outline" @click="closeServerSheet">{{ t("common.cancel") }}</Button>
           <Button @click="saveServer" :disabled="isSaving || stdioCommandUnavailable">
             {{ t("common.save") }}
           </Button>

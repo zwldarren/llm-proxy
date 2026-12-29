@@ -192,6 +192,13 @@ const hasBreakdown = computed(
     (usageStats.value?.by_model?.length ?? 0) > 0
 );
 
+// A range with zero requests and no provider/model rows would otherwise render
+// four separate empty panels with no way onward; collapse them into one state
+// that offers a wider range and the raw log history.
+const isEmptyRange = computed(
+  () => (usageStats.value?.summary.total_requests ?? 0) === 0 && !hasBreakdown.value
+);
+
 const tokenBreakdownBuckets = computed<HourlyUsageBucket[]>(() => {
   if (useHourlyGranularity.value) return hourlyBuckets.value;
   // Daily buckets feed the same chart; only the key and the granularity differ.
@@ -503,7 +510,24 @@ onMounted(() => {
              under the last row on a tall window: the metric strip and the chart
              row keep their natural height, the provider/model row absorbs the
              remainder and its lists scroll inside. -->
-        <div class="config-scroll">
+        <div v-if="isEmptyRange" class="flex h-full items-center justify-center py-16">
+          <EmptyState
+            :icon="BarChart3"
+            :text="t('home.emptyRangeTitle')"
+            :aria-label="t('home.emptyRangeTitle')"
+          >
+            <div class="mt-2 flex flex-wrap items-center justify-center gap-3">
+              <Button variant="default" size="sm" @click="selectPreset('30d')">
+                {{ t("home.showLast30Days") }}
+              </Button>
+              <Button variant="outline" size="sm" as-child>
+                <router-link :to="{ path: '/logs' }">{{ t("home.viewRequestLogs") }}</router-link>
+              </Button>
+            </div>
+          </EmptyState>
+        </div>
+
+        <div v-else class="config-scroll">
           <div class="flex min-h-full flex-col space-y-4 pb-6 stagger-fast">
             <UsageMetricStrip
               class="flex-none"

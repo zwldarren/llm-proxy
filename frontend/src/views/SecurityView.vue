@@ -54,6 +54,8 @@ const loading = ref(true);
 const loadError = ref("");
 
 const passkeyName = ref("");
+const showPasskeyForm = ref(false);
+const passkeyNameInput = ref<HTMLInputElement | { $el: HTMLInputElement } | null>(null);
 const addingPasskey = ref(false);
 const otpauthUri = ref("");
 const totpSecret = ref("");
@@ -221,6 +223,14 @@ async function run(action: () => Promise<void>) {
   }
 }
 
+async function openPasskeyForm() {
+  showPasskeyForm.value = true;
+  await nextTick();
+  const target = passkeyNameInput.value;
+  const el = target && "$el" in target ? target.$el : target;
+  el?.focus();
+}
+
 async function addPasskey() {
   if (!passkeySupported.value) {
     toast.error(t("accountSecurity.passkeysUnsupported"));
@@ -237,6 +247,7 @@ async function addPasskey() {
         passkeyName.value.trim() || t("accountSecurity.defaultPasskeyName")
       );
       passkeyName.value = "";
+      showPasskeyForm.value = false;
       rememberPasskey(authStore.username);
       toast.success(t("accountSecurity.passkeyAdded"));
       await refresh();
@@ -546,16 +557,25 @@ function formatDate(value: string): string {
           </p>
         </div>
 
-        <form class="mt-4 flex flex-col gap-2 sm:flex-row" @submit.prevent="addPasskey">
+        <!-- Progressive disclosure: the name field appears only once the
+             operator asks to add a passkey, and the submit starts as an
+             outline action so the page has one clear primary (password/2FA). -->
+        <form
+          v-if="showPasskeyForm"
+          class="mt-4 flex flex-col gap-2 sm:flex-row"
+          @submit.prevent="addPasskey"
+        >
           <Label for="passkey-name" class="sr-only">{{ t("accountSecurity.passkeyName") }}</Label>
           <Input
             id="passkey-name"
+            ref="passkeyNameInput"
             v-model="passkeyName"
             :placeholder="t('accountSecurity.passkeyName')"
             :disabled="!passkeySupported || addingPasskey"
           />
           <Button
             type="submit"
+            variant="outline"
             class="shrink-0 gap-2"
             :disabled="!passkeySupported || addingPasskey"
           >
@@ -564,6 +584,20 @@ function formatDate(value: string): string {
             {{ t("accountSecurity.addPasskey") }}
           </Button>
         </form>
+        <div v-else class="mt-4">
+          <Button
+            type="button"
+            variant="outline"
+            class="gap-2"
+            :disabled="!passkeySupported"
+            :aria-expanded="showPasskeyForm"
+            aria-controls="passkey-name"
+            @click="openPasskeyForm"
+          >
+            <Fingerprint class="size-4" />
+            {{ t("accountSecurity.addPasskey") }}
+          </Button>
+        </div>
         <p v-if="!passkeySupported" class="mt-2 text-xs text-muted-foreground">
           {{ t("accountSecurity.passkeysUnsupported") }}
         </p>

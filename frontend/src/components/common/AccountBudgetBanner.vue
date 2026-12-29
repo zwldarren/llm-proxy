@@ -46,7 +46,7 @@ const { isBudgetExceeded, budgetRatio, budgetPeriodLabel, spendTitle, barClass }
           </span>
           / {{ formatBudgetAmount(budget.budget_usd, locale) }}
         </span>
-        <span class="text-[10px] text-muted-foreground">{{ budgetPeriodLabel }}</span>
+        <span class="text-[11px] text-muted-foreground">{{ budgetPeriodLabel }}</span>
       </div>
       <BudgetMeter
         class="mt-1.5 max-w-48"

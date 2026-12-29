@@ -462,7 +462,7 @@ const close = () => emit("update:open", false);
               <span class="text-[11px] font-medium text-foreground">
                 {{ t(profile.labelKey) }}
               </span>
-              <span class="font-mono text-[10px] text-muted-foreground">{{ profile.path }}</span>
+              <span class="font-mono text-[11px] text-muted-foreground">{{ profile.path }}</span>
             </div>
             <dl class="space-y-1">
               <div
@@ -474,7 +474,7 @@ const close = () => emit("update:open", false);
                   {{ t(SETTING_LABEL_KEYS[row.id]) }}
                 </dt>
                 <dd
-                  class="text-[10px] shrink-0"
+                  class="text-[11px] shrink-0"
                   :class="row.field ? 'font-mono text-foreground/70' : 'text-status-warning'"
                 >
                   {{ row.field ?? t("chat.notSentShort") }}
@@ -509,7 +509,7 @@ const close = () => emit("update:open", false);
                 rows="3"
               />
               <p class="text-[11px] text-muted-foreground mt-1">{{ t("chat.systemPromptHelp") }}</p>
-              <p class="font-mono text-[10px] text-foreground/70 mt-0.5">
+              <p class="font-mono text-[11px] text-foreground/70 mt-0.5">
                 → {{ profile.fields.systemPrompt }}
               </p>
             </div>
@@ -598,7 +598,7 @@ const close = () => emit("update:open", false);
                 min="1"
               />
               <p class="text-[11px] text-muted-foreground mt-1">{{ t("chat.maxTokensHelp") }}</p>
-              <p class="font-mono text-[10px] text-foreground/70 mt-0.5">
+              <p class="font-mono text-[11px] text-foreground/70 mt-0.5">
                 → {{ profile.fields.maxTokens }}
               </p>
             </div>
@@ -766,7 +766,7 @@ const close = () => emit("update:open", false);
               <p class="text-[11px] text-muted-foreground mt-1">
                 {{ t(reasoningHelpKey) }}
               </p>
-              <p class="font-mono text-[10px] text-foreground/70 mt-0.5">
+              <p class="font-mono text-[11px] text-foreground/70 mt-0.5">
                 → {{ profile.fields.reasoningEffort }}
               </p>
             </div>
@@ -1220,7 +1220,7 @@ const close = () => emit("update:open", false);
               <Sparkles class="w-3 h-3" />
               <span>{{ t("chat.settingsApplyNextMessage") }}</span>
             </span>
-            <span class="font-mono text-[10px]">
+            <span class="font-mono text-[11px]">
               {{ t("chat.settingsSentCount", { count: sentEffects.length }) }}
             </span>
           </div>
@@ -1228,7 +1228,7 @@ const close = () => emit("update:open", false);
           <!-- What the next request will actually carry -->
           <div
             v-if="sentEffects.length > 0"
-            class="flex flex-wrap gap-x-3 gap-y-1 font-mono text-[10px]"
+            class="flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px]"
           >
             <span
               v-for="effect in sentEffects"

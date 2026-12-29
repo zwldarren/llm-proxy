@@ -17,7 +17,7 @@ const { t } = useI18n();
   <Tooltip>
     <TooltipTrigger as-child>
       <span
-        class="inline-flex items-center rounded-full border px-1.5 py-px text-[10px] font-medium lowercase shrink-0"
+        class="inline-flex items-center rounded-full border px-1.5 py-px text-[11px] font-medium lowercase shrink-0"
         :class="
           status === 'deprecated'
             ? 'border-status-error/30 bg-status-error/15 text-status-error'

@@ -5,11 +5,8 @@ import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
 import BrandMark from "@/components/common/BrandMark.vue";
 import { FILTER_CHIP_BASE, filterChipClass } from "@/components/models/chipStyles";
-import {
-  BOUND_CAPABILITIES,
-  CAPABILITY_META,
-  INFO_CAPABILITIES,
-} from "@/components/plaza/capabilities";
+import { CAPABILITY_META, INFO_CAPABILITIES } from "@/components/plaza/capabilities";
+import { CATALOG_ONLY_CAPABILITIES, GATING_CAPABILITIES } from "@/composables/useModelForm";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
@@ -572,16 +569,68 @@ function requestOpen(value: boolean) {
               </div>
             </div>
 
-            <!-- Capabilities that steer routing or endpoint access -->
+            <!-- Capabilities that gate routing or endpoint requests -->
             <div class="space-y-2.5">
               <p
                 class="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground"
               >
-                {{ t("models.capBoundHeader") }}
+                {{ t("models.capGatingHeader") }}
               </p>
               <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <div
-                  v-for="cap in BOUND_CAPABILITIES"
+                  v-for="cap in GATING_CAPABILITIES"
+                  :key="cap"
+                  class="flex items-center justify-between gap-2 rounded-lg border border-border/55 px-3 py-2 transition-colors"
+                  :class="
+                    capabilityStates[cap] !== 'unchanged'
+                      ? 'border-primary/45 bg-primary/15'
+                      : 'bg-muted/10'
+                  "
+                >
+                  <span class="flex min-w-0 items-center gap-2 text-xs font-medium">
+                    <component
+                      :is="CAPABILITY_META[cap].icon"
+                      class="size-3.5 shrink-0"
+                      :class="CAPABILITY_META[cap].iconClass"
+                    />
+                    <span class="truncate">{{ t(CAPABILITY_META[cap].labelKey) }}</span>
+                  </span>
+                  <SegmentedControl size="sm" class="shrink-0">
+                    <SegmentedControlItem
+                      :active="capabilityStates[cap] === 'unchanged'"
+                      :aria-label="t('models.batchEdit.unchanged')"
+                      :title="t('models.batchEdit.unchanged')"
+                      @click="capabilityStates[cap] = 'unchanged'"
+                    >
+                      —
+                    </SegmentedControlItem>
+                    <SegmentedControlItem
+                      :active="capabilityStates[cap] === 'on'"
+                      @click="capabilityStates[cap] = 'on'"
+                    >
+                      {{ t("models.batchEdit.on") }}
+                    </SegmentedControlItem>
+                    <SegmentedControlItem
+                      :active="capabilityStates[cap] === 'off'"
+                      @click="capabilityStates[cap] = 'off'"
+                    >
+                      {{ t("models.batchEdit.off") }}
+                    </SegmentedControlItem>
+                  </SegmentedControl>
+                </div>
+              </div>
+            </div>
+
+            <!-- Catalog-only modality flags: no endpoint is gated by these -->
+            <div class="space-y-2.5">
+              <p
+                class="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground"
+              >
+                {{ t("models.capCatalogOnlyHeader") }}
+              </p>
+              <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div
+                  v-for="cap in CATALOG_ONLY_CAPABILITIES"
                   :key="cap"
                   class="flex items-center justify-between gap-2 rounded-lg border border-border/55 px-3 py-2 transition-colors"
                   :class="

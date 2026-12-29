@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Eraser, Settings2 } from "@lucide/vue";
+import { Eraser, Settings2, SquarePen } from "@lucide/vue";
 import { useThrottleFn, useWindowSize } from "@vueuse/core";
 import { computed, nextTick, onActivated, onMounted, onUnmounted, ref, watch } from "vue";
 
@@ -54,6 +54,7 @@ import {
   HEADER_ICON_BUTTON_CLASS,
 } from "@/lib/controlMetric";
 import { useModelStore } from "@/stores/models";
+import { formatContextLength } from "@/utils/format";
 import { modelIcon } from "@/utils/icons";
 import { useModelCatalog } from "@/composables/useModelCatalog";
 
@@ -95,6 +96,22 @@ const modelIconFor = (modelId: string | null | undefined) => {
 const attachedFiles = ref<AttachedFile[]>([]);
 
 const { t } = useI18n();
+
+// Compact pricing/context readout for the selected model. The playground's
+// `/v1/models` entries only carry id/provider, so the numbers come from the
+// configured model store when it is loaded.
+const selectedModelMeta = computed(() => {
+  const model = modelStore.models.find((cm) => cm.name === selectedModel.value);
+  if (!model) return "";
+  const parts: string[] = [];
+  if (model.context_length) parts.push(formatContextLength(model.context_length));
+  if (typeof model.input_cost_per_1m === "number" && typeof model.output_cost_per_1m === "number") {
+    parts.push(
+      `$${model.input_cost_per_1m}/$${model.output_cost_per_1m}${t("chat.perMillionSuffix")}`
+    );
+  }
+  return parts.join(" · ");
+});
 
 // UI state
 const messagesContainer = ref<HTMLElement | null>(null);
@@ -799,9 +816,11 @@ watch(
 <template>
   <AppLayout layoutMode="full">
     <template #header>
-      <header class="config-header-bar flex items-center justify-between h-14 z-20 shrink-0">
-        <h1 class="sr-only">{{ t("nav.chat") }}</h1>
+      <header class="config-header-bar flex items-center justify-between h-14 z-20 shrink-0 gap-2">
         <div class="flex min-w-0 flex-1 items-center gap-2">
+          <h1 class="brand-heading hidden shrink-0 text-base text-foreground lg:block">
+            {{ t("chat.title") }}
+          </h1>
           <!-- Model Selector -->
           <Select v-if="models.length > 0" v-model="selectedModel">
             <SelectTrigger
@@ -858,6 +877,15 @@ watch(
             @retry="refreshModels"
           />
 
+          <!-- Selected model pricing/context readout -->
+          <span
+            v-if="selectedModelMeta"
+            data-test="model-meta"
+            class="hidden shrink-0 text-data-xs text-muted-foreground xl:inline"
+          >
+            {{ selectedModelMeta }}
+          </span>
+
           <!-- Hairline divider between the primary model picker and the secondary endpoint -->
           <div class="hidden sm:block h-4 w-px bg-border/60 shrink-0" aria-hidden="true" />
 
@@ -890,7 +918,7 @@ watch(
                   <span class="text-[12px] font-medium text-foreground truncate">
                     {{ t(endpointOption.labelKey) }}
                   </span>
-                  <span class="font-mono text-[10px] text-muted-foreground shrink-0">
+                  <span class="font-mono text-[11px] text-muted-foreground shrink-0">
                     {{ endpointOption.path }}
                   </span>
                 </div>
@@ -900,6 +928,20 @@ watch(
         </div>
 
         <div class="flex shrink-0 items-center gap-1">
+          <!-- New conversation: always reachable, even from an empty canvas where
+               the eraser icon used to hide. Goes straight through handleClearChat
+               so the existing confirmation still protects typed/loaded turns. -->
+          <Button
+            variant="outline"
+            size="sm"
+            class="h-9 gap-1.5 px-2.5 text-xs"
+            :aria-label="t('chat.newConversation')"
+            @click="handleClearChat"
+          >
+            <SquarePen class="w-3.5 h-3.5" />
+            <span class="hidden sm:inline">{{ t("chat.newConversation") }}</span>
+          </Button>
+
           <!-- Settings Toggle -->
           <Tooltip>
             <TooltipTrigger asChild>

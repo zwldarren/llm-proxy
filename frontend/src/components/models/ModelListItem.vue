@@ -3,7 +3,7 @@ import { Check, Edit, Trash2 } from "@lucide/vue";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import CapabilityIcons from "@/components/plaza/CapabilityIcons.vue";
-import { CAPABILITY_ORDER } from "@/components/plaza/capabilities";
+import { CAPABILITY_META, CAPABILITY_ORDER } from "@/components/plaza/capabilities";
 import ModelContextCell from "@/components/models/ModelContextCell.vue";
 import ModelIcon from "@/components/models/ModelIcon.vue";
 import ModelProviderList from "@/components/models/ModelProviderList.vue";
@@ -72,10 +72,16 @@ const routingBadgeTooltip = computed(() => {
 });
 // Word labels stay in the sans voice even when the surrounding meta line is mono.
 const routingBadgeClass =
-  "shrink-0 items-center gap-1 rounded-full border border-status-success/30 bg-status-success/10 px-1.5 py-px font-sans text-[10px] font-medium text-status-success";
+  "shrink-0 items-center gap-1 rounded-full border border-status-success/30 bg-status-success/10 px-1.5 py-px font-sans text-[11px] font-medium text-status-success";
 // Fixed display order so icons don't shuffle between rows.
 const capabilities = computed(() =>
   CAPABILITY_ORDER.filter((cap) => props.model.capabilities?.includes(cap))
+);
+// Spelled out once per row for screen readers; the glyph tiles are decorative.
+const capabilitySummary = computed(() =>
+  t("models.capabilitiesSummary", {
+    list: capabilities.value.map((cap) => t(CAPABILITY_META[cap].labelKey)).join(", "),
+  })
 );
 </script>
 
@@ -121,9 +127,10 @@ const capabilities = computed(() =>
           <span v-if="model.status" class="hidden sm:inline-flex">
             <ModelStatusChip :status="model.status" />
           </span>
-          <span v-if="capabilities.length" class="hidden sm:inline-flex">
+          <span v-if="capabilities.length" class="hidden sm:inline-flex" aria-hidden="true">
             <CapabilityIcons :capabilities="capabilities" />
           </span>
+          <span v-if="capabilities.length" class="sr-only">{{ capabilitySummary }}</span>
           <!-- Smart-routing chip: kept apart from the plain data, on the
                identifier line where it qualifies the model itself -->
           <template v-if="hasRoutingInfo">
@@ -165,7 +172,11 @@ const capabilities = computed(() =>
           <span v-if="model.status" class="inline-flex font-sans sm:hidden">
             <ModelStatusChip :status="model.status" />
           </span>
-          <span v-if="capabilities.length" class="inline-flex font-sans sm:hidden">
+          <span
+            v-if="capabilities.length"
+            class="inline-flex font-sans sm:hidden"
+            aria-hidden="true"
+          >
             <CapabilityIcons :capabilities="capabilities" />
           </span>
           <span

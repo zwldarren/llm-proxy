@@ -596,7 +596,7 @@ onUnmounted(() => {
                 <ConfigField
                   id="smtp-host"
                   v-model="settings.smtp.host"
-                  :label="t('consoleAuth.host')"
+                  :label="`${t('consoleAuth.host')} *`"
                   :error="fieldErrors['smtp-host']"
                   :maxlength="255"
                   @input="clearFieldError('smtp-host')"
@@ -604,7 +604,7 @@ onUnmounted(() => {
                 <ConfigField
                   id="smtp-port"
                   v-model="settings.smtp.port"
-                  :label="t('consoleAuth.port')"
+                  :label="`${t('consoleAuth.port')} *`"
                   :error="fieldErrors['smtp-port']"
                   type="number"
                   inputmode="numeric"
@@ -629,7 +629,7 @@ onUnmounted(() => {
                 <ConfigField
                   id="smtp-from"
                   v-model="settings.smtp.from_address"
-                  :label="t('consoleAuth.fromAddress')"
+                  :label="`${t('consoleAuth.fromAddress')} *`"
                   :error="fieldErrors['smtp-from']"
                   type="email"
                   :maxlength="320"
@@ -667,7 +667,7 @@ onUnmounted(() => {
                 <ConfigField
                   id="resend-api-key"
                   v-model="settings.resend.api_key"
-                  :label="t('consoleAuth.apiKey')"
+                  :label="`${t('consoleAuth.apiKey')} *`"
                   :error="fieldErrors['resend-api-key']"
                   :help="t('consoleAuth.apiKeyHelp')"
                   type="password"
@@ -679,7 +679,7 @@ onUnmounted(() => {
                 <ConfigField
                   id="resend-from"
                   v-model="settings.resend.from_address"
-                  :label="t('consoleAuth.fromAddress')"
+                  :label="`${t('consoleAuth.fromAddress')} *`"
                   :error="fieldErrors['resend-from']"
                   type="email"
                   :maxlength="320"
@@ -708,18 +708,31 @@ onUnmounted(() => {
                   cell-class="min-w-0 flex-1"
                   @input="testEmailError = ''"
                 />
-                <Button
-                  type="button"
-                  variant="outline"
-                  class="gap-2 max-md:h-11 sm:mt-6"
-                  :disabled="sendingTest || isDirty"
-                  @click="sendTestEmail"
-                >
-                  <Loader2 v-if="sendingTest" class="size-4 animate-spin" />
-                  {{
-                    sendingTest ? t("consoleAuth.testEmailSending") : t("consoleAuth.testEmailSend")
-                  }}
-                </Button>
+                <div class="flex flex-col gap-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    class="gap-2 max-md:h-11 sm:mt-6"
+                    :disabled="sendingTest || isDirty"
+                    :aria-describedby="isDirty ? 'test-email-dirty-hint' : undefined"
+                    @click="sendTestEmail"
+                  >
+                    <Loader2 v-if="sendingTest" class="size-4 animate-spin" />
+                    {{
+                      sendingTest
+                        ? t("consoleAuth.testEmailSending")
+                        : t("consoleAuth.testEmailSend")
+                    }}
+                  </Button>
+                  <p
+                    v-if="isDirty"
+                    id="test-email-dirty-hint"
+                    class="max-w-48 text-[11px] leading-snug text-status-warning"
+                    role="status"
+                  >
+                    {{ t("consoleAuth.testEmailDirtyHint") }}
+                  </p>
+                </div>
               </div>
             </div>
           </section>
@@ -809,7 +822,10 @@ onUnmounted(() => {
                   class="grid gap-4 sm:grid-cols-2"
                 >
                   <div class="space-y-2">
-                    <Label :for="`provider-${index}-id`">{{ t("consoleAuth.providerId") }}</Label>
+                    <Label :for="`provider-${index}-id`">
+                      {{ t("consoleAuth.providerId") }}
+                      <span class="text-status-error" aria-hidden="true">*</span>
+                    </Label>
                     <Input
                       :id="`provider-${index}-id`"
                       v-model="provider.id"
@@ -842,9 +858,10 @@ onUnmounted(() => {
                     </p>
                   </div>
                   <div class="space-y-2">
-                    <Label :for="`provider-${index}-name`">{{
-                      t("consoleAuth.providerName")
-                    }}</Label>
+                    <Label :for="`provider-${index}-name`">
+                      {{ t("consoleAuth.providerName") }}
+                      <span class="text-status-error" aria-hidden="true">*</span>
+                    </Label>
                     <Input
                       :id="`provider-${index}-name`"
                       v-model="provider.name"
@@ -866,7 +883,10 @@ onUnmounted(() => {
                     </p>
                   </div>
                   <div class="space-y-2 sm:col-span-2">
-                    <Label :for="`provider-${index}-issuer`">{{ t("consoleAuth.issuer") }}</Label>
+                    <Label :for="`provider-${index}-issuer`">
+                      {{ t("consoleAuth.issuer") }}
+                      <span class="text-status-error" aria-hidden="true">*</span>
+                    </Label>
                     <Input
                       :id="`provider-${index}-issuer`"
                       v-model="provider.issuer"
@@ -892,9 +912,10 @@ onUnmounted(() => {
                     </p>
                   </div>
                   <div class="space-y-2">
-                    <Label :for="`provider-${index}-client-id`">{{
-                      t("consoleAuth.clientId")
-                    }}</Label>
+                    <Label :for="`provider-${index}-client-id`">
+                      {{ t("consoleAuth.clientId") }}
+                      <span class="text-status-error" aria-hidden="true">*</span>
+                    </Label>
                     <Input
                       :id="`provider-${index}-client-id`"
                       v-model="provider.client_id"

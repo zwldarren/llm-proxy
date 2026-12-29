@@ -239,21 +239,21 @@ const hasAnyPricing = computed(
         <div v-else class="text-data text-xs leading-snug">
           <div class="flex items-baseline justify-end gap-1.5">
             <span
-              class="text-[10px] font-sans font-medium uppercase tracking-wider text-muted-foreground"
+              class="text-[11px] font-sans font-medium uppercase tracking-wider text-muted-foreground"
               >{{ t("models.inputShort") }}</span
             >
             <span class="font-medium text-foreground">{{ inputText ?? "—" }}</span>
           </div>
           <div class="flex items-baseline justify-end gap-1.5">
             <span
-              class="text-[10px] font-sans font-medium uppercase tracking-wider text-muted-foreground"
+              class="text-[11px] font-sans font-medium uppercase tracking-wider text-muted-foreground"
               >{{ t("models.outputShort") }}</span
             >
             <span class="font-medium text-foreground">{{ outputText ?? "—" }}</span>
           </div>
           <div class="flex items-baseline justify-end gap-1.5">
             <span
-              class="text-[10px] font-sans font-medium uppercase tracking-wider text-muted-foreground"
+              class="text-[11px] font-sans font-medium uppercase tracking-wider text-muted-foreground"
               >{{ t("models.cachedShort") }}</span
             >
             <span class="font-medium text-foreground">{{ cachedText ?? "—" }}</span>
@@ -261,7 +261,7 @@ const hasAnyPricing = computed(
           <Tooltip v-if="activeDims.length">
             <TooltipTrigger as-child>
               <div
-                class="mt-0.5 text-[10px] font-sans font-medium uppercase tracking-wider text-muted-foreground"
+                class="mt-0.5 text-[11px] font-sans font-medium uppercase tracking-wider text-muted-foreground"
               >
                 +{{ activeDims.length }} {{ t("models.moreDims") }}
               </div>

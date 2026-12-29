@@ -83,4 +83,34 @@ describe("SheetContent", () => {
     expect(document.querySelector('[data-slot="dialog-close"]')).toBeNull();
     withoutClose.wrapper.unmount();
   });
+
+  it("returns focus to the opening control when the sheet closes", async () => {
+    const opener = document.createElement("button");
+    opener.id = "opener";
+    document.body.append(opener);
+
+    const wrapper = mount(
+      defineComponent({
+        components: { Sheet, SheetContent },
+        data: () => ({ isOpen: false }),
+        template: `
+          <Sheet v-model:open="isOpen">
+            <SheetContent side="right">Panel</SheetContent>
+          </Sheet>
+        `,
+      }),
+      { attachTo: document.body }
+    );
+    opener.focus();
+    wrapper.vm.isOpen = true;
+    await nextTick();
+    await nextTick();
+
+    wrapper.vm.isOpen = false;
+    await nextTick();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(document.activeElement).toBe(opener);
+    wrapper.unmount();
+  });
 });

@@ -38,9 +38,10 @@ export type SettingsTopic = (typeof topicGroups)[number]["topics"][number];
 export const topics = topicGroups.flatMap<SettingsTopic>((group) => group.topics);
 
 export function resolveTopic(hash: string, tab: unknown): SettingsTopic {
-  // A bookmarked section takes precedence over the old General / Advanced switch.
+  // A fragment or explicit topic id takes precedence over the legacy General/Advanced tabs.
   return (
     topics.find((topic) => `#${topic.id}` === hash) ??
+    topics.find((topic) => topic.id === tab) ??
     (tab === "advanced" ? topicGroups[1].topics[0] : topicGroups[0].topics[0])
   );
 }

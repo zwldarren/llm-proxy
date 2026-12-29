@@ -34,12 +34,7 @@ import {
 import { buildImageEditBody, buildImageGenerationBody } from "@/utils/imageRequest";
 import type { ImageRequestSettings } from "@/utils/imageRequest";
 import { STORAGE_KEYS } from "@/constants/storageKeys";
-import {
-  HEADER_ACTIVE_CLASS,
-  HEADER_CHIP_CLASS,
-  HEADER_ICON_BUTTON_CLASS,
-  SELECTED_CLASS,
-} from "@/lib/controlMetric";
+import { HEADER_CHIP_CLASS, SELECTED_CLASS } from "@/lib/controlMetric";
 import { formatLatency, makeRunId } from "@/utils/runs";
 import { useAuthStore } from "@/stores/auth";
 import type { ImageData, UploadedImage } from "@/types/schemas";
@@ -141,16 +136,12 @@ const clearRuns = () => {
  * unconfigured format means the provider picks one, and that is what the
  * absence of a FORMAT chip says.
  */
-const setupChips = computed(() => {
-  const chips = [
-    { label: t("images.size"), value: size.value },
-    { label: t("images.numberOfImages"), value: String(numberOfImages.value) },
-  ];
-  if (outputFormat.value) {
-    chips.push({ label: t("images.outputFormat"), value: outputFormat.value.toUpperCase() });
-  }
-  return chips;
-});
+// Short readout of the next run's geometry, shown on the labelled settings
+// button next to Create so the parameters are visible without opening the sheet.
+const settingsSummary = computed(
+  () =>
+    `${t("images.size")} · ${size.value === "auto" ? t("images.sizeAuto") : size.value} · ${numberOfImages.value}`
+);
 
 const isSubmitDisabled = computed(
   () => !prompt.value.trim() || isGenerating.value || !selectedModel.value
@@ -519,25 +510,6 @@ onActivated(async () => {
         </div>
 
         <div class="flex items-center gap-1">
-          <!-- Settings Toggle -->
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                @click="showSettings = !showSettings"
-                :aria-label="t('images.settings')"
-                class="relative"
-                :class="[HEADER_ICON_BUTTON_CLASS, showSettings ? HEADER_ACTIVE_CLASS : '']"
-              >
-                <Settings2 class="w-4 h-4" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              <p>{{ t("images.settings") }}</p>
-            </TooltipContent>
-          </Tooltip>
-
           <!-- Clear Results -->
           <Tooltip v-if="currentRun">
             <TooltipTrigger asChild>
@@ -706,6 +678,18 @@ onActivated(async () => {
                 </p>
 
                 <Button
+                  variant="outline"
+                  size="sm"
+                  :aria-label="t('images.settings')"
+                  class="h-9 gap-1.5 px-3 text-xs font-normal"
+                  :class="showSettings ? 'border-primary/45 bg-primary/15' : ''"
+                  @click="showSettings = !showSettings"
+                >
+                  <Settings2 class="w-3.5 h-3.5 text-muted-foreground" />
+                  <span class="text-data">{{ settingsSummary }}</span>
+                </Button>
+
+                <Button
                   size="sm"
                   :disabled="isSubmitDisabled"
                   class="h-9 px-5 gap-1.5"
@@ -766,22 +750,6 @@ onActivated(async () => {
                 <p class="mt-1.5 max-w-sm text-xs leading-relaxed text-muted-foreground">
                   {{ t("images.startGenerating") }}
                 </p>
-                <!-- The settings the next run will use. Each chip carries its
-                     own label: `auto` and `n1` alone were three unlabelled
-                     mono tokens whose meaning depended on remembering the
-                     settings sheet. -->
-                <div class="mt-5 flex flex-wrap items-center justify-center gap-1.5">
-                  <span
-                    v-for="chip in setupChips"
-                    :key="chip.label"
-                    class="inline-flex items-center gap-1.5 rounded border border-border/60 bg-muted/20 px-2 py-0.5 text-[10px]"
-                  >
-                    <span class="font-medium uppercase tracking-wider text-muted-foreground/80">{{
-                      chip.label
-                    }}</span>
-                    <span class="text-data text-foreground">{{ chip.value }}</span>
-                  </span>
-                </div>
               </div>
 
               <template v-else-if="currentRun">

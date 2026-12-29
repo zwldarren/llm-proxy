@@ -225,6 +225,9 @@ export default {
     maxModels: "Max {n} models",
     // Empty state
     emptyStateTitle: "No usage data yet",
+    emptyRangeTitle: "No requests in the last 24 hours",
+    showLast30Days: "Show last 30 days",
+    viewRequestLogs: "View request logs",
     emptyStateDescription:
       "Usage statistics will appear here once your proxy starts processing requests. Configure a provider and make your first API call to see data.",
     emptyStateAction: "Configure Providers",
@@ -381,7 +384,7 @@ export default {
       "The response ended without any output. If web search is enabled, make sure server-side web search is configured in Settings.",
     generationFailed: "Generation failed",
     webSearchServerDisabledHelp:
-      "Server-side web search is not configured. Answers will not include search results. Enable it in Settings → Server → Web Search.",
+      "Server-side web search is not configured. Answers will not include search results. Enable it in Settings → Web Search.",
     stopGeneration: "Stop generating",
     copyFailed: "Failed to copy",
     retry: "Retry",
@@ -434,6 +437,8 @@ export default {
     variableNumberPlaceholder: "e.g. 42",
     variableValuePlaceholder: "e.g. high",
     clearChatTitle: "Clear Chat",
+    newConversation: "New conversation",
+    perMillionSuffix: "/1M tokens",
     clearChatDescription:
       "Are you sure you want to clear all messages? This action cannot be undone.",
     generatingAudio: "Generating audio",
@@ -581,8 +586,11 @@ export default {
     description: "Manage your LLM providers",
     addProvider: "Add Provider",
     editProvider: "Edit Provider",
-    addProviderDescription: "Connect an upstream API and the models it serves.",
+    addProviderDescription: "Connect an upstream API. Model mappings live on the Models page.",
     editProviderDescription: "Change the connection, credentials and model list.",
+    discardChangesTitle: "Discard unsaved changes?",
+    discardChangesConfirmation: "Close without saving? Your provider edits will be lost.",
+    discardAndClose: "Discard and close",
     name: "Name",
     type: "Type",
     nameTooLong: "Name must be 255 characters or fewer.",
@@ -592,6 +600,7 @@ export default {
     apiKeyUnknown: "Not set",
     apiKeys: "API Keys",
     multiKeyMode: "Multiple keys",
+    multiKeyModeHelp: "Route across several keys for this provider",
     multiKeyModeLocked: "Remove all but one key to switch back to single-key mode.",
     keyRingHelp:
       "Enabled keys share traffic by weight (0 = last resort); failed keys cool down and fall back.",
@@ -621,11 +630,21 @@ export default {
     keyPendingRemoval: "{name} will be removed on save.",
     keyEditHelp: "Existing keys stay unchanged unless you enter a new value.",
     keyEmpty: "No API keys configured. Requests are sent without authentication.",
+    keysCount: "{count} key | {count} keys",
+    noKey: "No key",
+    noKeyNeeded: "No key needed",
+    modelsCount: "{count} model | {count} models",
+    modelsColumn: "Models",
+    keysColumn: "API keys",
+    circuitColumn: "Circuit",
+    circuitNotTracked: "Circuit idle",
+    circuitStatusLabel: "Circuit {state}",
+    modelCountLinkLabel: "View {count} models for {name}",
     keyIdFallback: "Key #{id}",
     keyWeightInvalid: "Enter a number 0 or greater.",
     endpointEmbeddings: "Embeddings",
     endpointChatCompletion: "Chat Completion",
-    baseUrl: "Base URL (Optional)",
+    baseUrl: "Base URL",
     inactive: "Inactive",
     customHeaders: "Custom Headers",
     endpointBaseUrls: "Endpoint Base URLs",
@@ -787,6 +806,11 @@ export default {
       "The actual model name sent to this provider (e.g., gpt-4o, claude-3-opus)",
     nameRequired: "Model name is required.",
     providerModelNameRequired: "Model name is required for each provider.",
+    costNonNegative: "Price cannot be negative; enter 0 or more, or leave blank.",
+    routingPriorOutOfRange: "Domain capability scores must be between 0 and 1.",
+    homepageUrlInvalid: "Enter a full http:// or https:// URL, or leave this field blank.",
+    limitNonNegative: "Enter a token count of 0 or more, or leave blank.",
+    capabilitiesSummary: "Capabilities: {list}",
     parameterOverrides: "Parameter Overrides",
     perProviderOverridesHelp:
       "Configure custom parameters for each provider. Expand a provider to edit.",
@@ -843,7 +867,7 @@ export default {
       "A model needs an upstream to route to. Connect a provider first, then map this model to it.",
     configureProvider: "Configure a provider",
     priorityHelp:
-      "Higher priority number means higher selection priority. Providers with the same priority are picked according to the provider strategy (see Settings → Advanced).",
+      "Higher priority number means higher selection priority. Providers with the same priority are picked according to the provider strategy (see Settings → Provider Selection).",
     weightHelp:
       "Weight ranks providers of the same priority. `random` picks twice as often at 2 as at 1, `session_sticky` weights the conversation hash, and `cost_optimized` / `balanced` divide their score by it. 0 keeps a provider as a last-resort fallback; 1 (the default) is neutral.",
     addProvider: "Add mapping",
@@ -858,9 +882,12 @@ export default {
     iconUrl: "Icon URL",
     iconUrlHelp: "Optional URL to an icon image for this model",
     // Capability tab: proxy-relevant toggles (routing filters and endpoint access)
-    capBoundHeader: "Capabilities that affect proxy behaviour",
-    capBoundHint:
-      "Image, audio and video input filter smart-routing candidates. Rerank, evaluation and realtime decide whether an endpoint accepts this model. Image generation, TTS, STT and embedding only label the model in the catalog. Named after their models.dev counterparts.",
+    capGatingHeader: "Gates routing and requests",
+    capGatingHint:
+      "Image, audio and video input filter smart-routing candidates. Rerank, realtime and System One gate their endpoints, and System One also gates selection as the routing judge.",
+    capCatalogOnlyHeader: "Marks the catalog only",
+    capCatalogOnlyHint:
+      "Labels what this model can do in the model catalog and plaza. Image generation, speech and embedding endpoints are not gated by these flags.",
     capBoundHelp: {
       vision:
         "Accepts image inputs (models.dev: modalities.input · image). Smart routing filters candidates by this flag when a request carries images.",
@@ -893,37 +920,37 @@ export default {
       open_weights: "Model weights are openly available.",
       experimental: "Experimental model; behavior may change without notice.",
     },
+    catalogTab: "Catalog",
     tabVisualsHeader: "Visual Settings",
     iconPreview: "Preview",
     iconUrlPlaceholder: "https://example.com/icon.png",
     tabProfileHeader: "Model Profile",
     limitsHeader: "Limits",
     limitsHint:
-      "Token limits mirroring models.dev's limit object: limit.context (routing filters by it) and limit.output (maximum tokens per response).",
+      "Context window and output limits from the models.dev catalog. Smart routing uses the context window to filter candidate models.",
     maxOutputTokens: "Max output tokens",
     maxOutputTokensPlaceholder: "64000",
     maxOutputTokensHelp:
-      "models.dev: limit.output — maximum output tokens in a single response. Shown as a spec in the catalog.",
+      "Maximum output tokens in a single response (from the models.dev catalog). Shown as a spec in the model catalog.",
     classificationHeader: "Classification",
     classificationHint:
-      "Descriptive metadata named after models.dev fields: status, family, knowledge cutoff, release date.",
+      "Catalog metadata describing this model's lifecycle status, family, knowledge cutoff and release date.",
     modelStatus: "Status",
     modelStatusNone: "None",
     lifecycleBeta: "Beta",
     lifecycleDeprecated: "Deprecated",
     lifecycleBetaHelp:
-      "models.dev marks this model as beta: pricing and behaviour may still change.",
+      "models.dev marks this model as beta: pricing and behavior may still change.",
     lifecycleDeprecatedHelp:
       "models.dev marks this model as deprecated: the provider may stop serving it.",
     modelStatusHelp:
-      "models.dev: status — lifecycle marker. 'deprecated' is highlighted in the catalog; display-only.",
+      "Lifecycle marker. 'Deprecated' is highlighted in the model catalog; display only.",
     modelFamily: "Family",
-    modelFamilyHelp:
-      "models.dev: family — model family identifier, e.g. 'claude-sonnet'. Display-only.",
+    modelFamilyHelp: "Model family identifier, such as 'claude-sonnet'. Display only.",
     knowledgeCutoff: "Knowledge cutoff",
-    knowledgeHelp: "models.dev: knowledge — training data cutoff date. Display-only.",
+    knowledgeHelp: "Training data cutoff date. Display only.",
     releaseDate: "Release date",
-    releaseDateHelp: "models.dev: release_date — when the model was released. Display-only.",
+    releaseDateHelp: "When this model was released. Display only.",
     modelDescription: "Description",
     descriptionPlaceholder: "A short, human-readable summary shown in the model plaza.",
     descriptionHelp: "Displayed to all users in the model catalog. Leave blank to hide.",
@@ -933,7 +960,7 @@ export default {
     contextLength: "Context",
     contextLengthPlaceholder: "200000",
     contextLengthHelp:
-      "models.dev: limit.context — maximum context length in tokens. Smart routing filters candidates by context capacity — models whose context length is below the estimated input + output tokens are excluded. Leave blank to always treat this model as feasible. Also shown as a spec in the catalog.",
+      "Maximum context window in tokens (from the models.dev catalog). Smart routing excludes models whose context window is below the estimated input plus output tokens. Leave blank to always treat this model as feasible; also shown as a spec in the catalog.",
     filterByProvider: "Filter by provider",
     allProviders: "All Providers",
     sortNameAsc: "Name (A-Z)",
@@ -975,6 +1002,9 @@ export default {
     reasoningShort: "REASON",
     reasoningCost: "Reasoning cost",
     pricingWindows: "Peak / off-peak pricing",
+    pricingWindowsSummary:
+      "A request started inside a band's range bills at that band's rates for the whole request; otherwise it bills at the base price above.",
+    howBandsAreBilled: "How bands are billed",
     pricingWindowsHelp:
       "Time-of-day rate bands. A band is one timezone, the weekdays its ranges start on, and the rates they all share — add every range the band prices, so 01:00–04:00 and 06:00–10:00 sit in one band. A request that STARTED inside a range is billed at the band's rates for the whole request, otherwise at the base price above. Clocks are 24-hour, read in the band's timezone, and an end at or before the start wraps past midnight. Blank dimensions inherit the base price. models.dev does not publish these — enter them from the provider's price sheet.",
     pricingWindowsEmpty:
@@ -996,6 +1026,9 @@ export default {
       "Ranges overlap on the same real instant (timezones included). Billing would depend on list order, so the backend rejects this — split or shorten them.",
     pricingWindowsSection: "Peak / off-peak",
     serviceTiers: "Service tier pricing",
+    serviceTiersSummary:
+      "Override token rates for requests sent with a specific service_tier name such as flex or priority; unlisted tiers keep the resolved rate.",
+    howServiceTiersAreBilled: "How service tiers are billed",
     serviceTiersHelp:
       "Rate overrides per service tier (flex, priority, ...), keyed by the name a client sends as service_tier. A tier with no entry keeps the rate the earlier overlays resolved (the standard rate when no window applies); blank dimensions inherit the rate the turn would otherwise be billed at. Synced from models.dev experimental.modes where the catalog publishes one.",
     serviceTiersEmpty: "No tier overrides — every request bills at the standard rates.",
@@ -1031,10 +1064,12 @@ export default {
     advancedOverridesCustom: "Custom",
     routingDerivedTierLabel: "Effective tier",
     routingSourceManual: "Manual override",
-    routingSourceBenchmark: "AA benchmark",
+    routingSourceBenchmark: "Artificial Analysis benchmark",
     routingSourcePrice: "Price-inferred",
     routingTierAutoPrefix: "Auto",
-    routingSyncedPriorBadge: "AA {score}",
+    routingArtificialAnalysisScore: "Artificial Analysis score {score}",
+    routingArtificialAnalysisScoreHelp:
+      "Overall intelligence score (0–1) from the Artificial Analysis benchmark, synced through models.dev. Used to derive this model's effective quality tier.",
     routingSyncedPlaceholder: "Auto {score}",
     routingCapabilities: "Domain Capability Priors",
     routingCapabilitiesHelp:
@@ -1042,6 +1077,8 @@ export default {
     routingEffortByTier: "Reasoning Effort by Tier",
     routingEffortByTierHelp:
       "Optional reasoning_effort applied when smart routing serves this model at a given tier and the client did not set one.",
+    routingEffortUnsetHelp:
+      "Leave a tier on 'Not set' to use the model's own default reasoning effort.",
     effortUnset: "Not set",
     routingCapabilityLabel: {
       coding: "Coding",
@@ -1387,6 +1424,13 @@ export default {
       "This permanently deletes every request log and usage record, including today's.",
     deleteLogsOlderThan: "Delete logs older than",
     confirmCleanup: "Delete Logs",
+    confirmCleanupDays: "Delete logs older than {days} days",
+    confirmCleanupAll: "Delete all history",
+    cleanupDaysHint: "Enter 1 or more days. Logs newer than this threshold are kept.",
+    protectionWeakenedSaved: "Security setting saved",
+    tagInputHint: "Press Enter or comma to add a tag",
+    tagRejected: "{value} was not added",
+    tagRejectedWithReason: "{value} was not added: {reason}",
     logsCleaned: "Logs cleaned successfully",
     logsCleanedCount: "{logs} log row(s) and {usage} usage record(s) deleted",
     logsCleanupFailed: "Failed to cleanup logs",
@@ -1402,6 +1446,7 @@ export default {
     enableWebSearchDescription:
       "Enable web search tool interception for providers that don't natively support it.",
     searchProvider: "Search Provider",
+    webSearchReplaceKey: "Replace",
     webSearchFields: {
       api_key: { label: "API Key", placeholder: "Your API key" },
       basic_auth_username: {
@@ -1772,6 +1817,7 @@ export default {
     waitingForPasskey: "Waiting for passkey…",
     orContinueWith: "or continue with",
     orUsePassword: "or use a password",
+    orUsePasskey: "or use a passkey",
     mfaTitle: "Two-factor authentication",
     mfaDescription: "Enter the code from your authenticator app to finish signing in.",
     recoveryDescription: "Enter one of your single-use recovery codes to finish signing in.",
@@ -1902,6 +1948,7 @@ export default {
     testEmail: "Send a test email",
     testEmailHelp:
       "Uses the saved configuration, so save pending changes first. The result names the transport that delivered the message.",
+    testEmailDirtyHint: "Save your changes to send a test.",
     testEmailTo: "Recipient",
     testEmailSend: "Send test",
     testEmailSending: "Sending…",
@@ -1975,6 +2022,7 @@ export default {
     allowedModels: "Allowed models",
     allModels: "Unrestricted",
     noBudget: "No account budget is configured.",
+    budgetNotSet: "Not set",
     lastSignIn: "Last sign-in",
     currentSession: "Current session",
     sessionStarted: "Started {date}",
@@ -2100,6 +2148,11 @@ export default {
     groupAccount: "Account",
     groupSecurity: "Sign-in security",
     addMember: "Add Member",
+    addMemberMenuLabel: "Add member",
+    inviteByEmailAction: "Invite by email (sends a link)",
+    createWithPasswordAction: "Create account with a password",
+    partialLimitsWarning:
+      "Member created, but some budget or rate limit settings could not be applied.",
     addMemberDescription: "Create the account here and set its first password yourself.",
     inviteMember: "Invite Member",
     inviteDescription: "Create a single-use link for someone to join the console.",
@@ -2225,6 +2278,7 @@ export default {
     rateLimitEmptyHint: "Leave empty for no limit.",
     rateLimitMustBePositive: "Rate limit must be a positive number.",
     rateLimitSaved: "Rate limit updated for {username}",
+    passwordRequiredField: "Enter a password.",
   },
 
   // Profile
@@ -2866,6 +2920,8 @@ export default {
       "Environment variables for the server process. Keys must be allowlisted in MCP Security or they are ignored.",
     invalidJsonError: "Invalid JSON",
     invalidJsonDescription: "Please check your JSON syntax for Environment Variables",
+    invalidJsonInline: "Enter valid JSON for environment variables.",
+    draftRestored: "Restored your unsaved draft",
     loadingCapabilities: "Loading capabilities...",
     capabilitiesFailed: "Failed to load capabilities",
     unknownType: "Unknown ({type})",
@@ -2903,6 +2959,8 @@ export default {
         "these keys are not in the Allowed Environment Keys list, so they will not be passed to the server. Add them in MCP Security settings to use them.",
       openSettings: "Open MCP Security",
       saveBlockedHint: "Saving is disabled: the security policy blocks this command.",
+      draftSavedHint: "Your form draft will be saved so you can come back to it.",
+      dismissNotice: "Dismiss this notice",
     },
   },
   // MCP Security
@@ -2938,6 +2996,7 @@ export default {
       "Turn off request throttling entirely: rate-limit buckets, per-key requests/minute, both failure lockouts, and the auth failure delay. Budget caps and the request size limit still apply. Dangerous — intended for testing only.",
     rateLimitDisabledWarning:
       "Throttling is disabled. Your proxy is vulnerable to brute-force and DoS attacks.",
+    dangerZone: "Danger zone",
     redisRateLimitFailClosed: "Rate Limiter Fail-Closed",
     redisRateLimitFailClosedDescription:
       "When the Redis rate limiter errors, block the request (on) or let it through (off). Only takes effect once Redis-backed rate limiting is enabled (REDIS_RATE_LIMIT_ENABLED).",
@@ -2946,6 +3005,11 @@ export default {
       "Send the Strict-Transport-Security header. Disable only for local HTTP development.",
     hstsMaxAge: "HSTS Max-Age",
     hstsMaxAgeDescription: "How long browsers remember to use HTTPS, in seconds.",
+    hstsHumanEquivalent: "{seconds} s ≈ {duration}",
+    hstsDayCount: "{count} day | {count} days",
+    hstsHourCount: "{count} hour | {count} hours",
+    hstsMinuteCount: "{count} minute | {count} minutes",
+    hstsSecondsCount: "{count} second | {count} seconds",
     maxRequestBodySize: "Max Request Body Size",
     maxRequestBodySizeDescription:
       "Maximum accepted request body size in MB. 0 disables the limit.",
@@ -2968,7 +3032,12 @@ export default {
     title: "Endpoint Rate Limits",
     description:
       "Per-endpoint rate limits as 'N/period' specs (e.g. 5/minute, 100/hour). Changes apply immediately.",
-    placeholder: "5/minute",
+    placeholder: "N/period",
+    formatNote: "Use N/period with a positive integer, for example 5/minute or 100/hour.",
+    signInGroup: "Sign-in",
+    accountGroup: "Account",
+    consoleGroup: "Console",
+    resetDefault: "Default",
     invalidFormat: "Invalid format — use N/period, e.g. 5/minute",
     login: "Login",
     loginDescription: "Maximum login attempts per client IP.",
@@ -3033,6 +3102,10 @@ export default {
     addItem: "Add",
     removeItem: "Remove",
     itemPlaceholder: "Enter value...",
+    stdioGroup: "Stdio commands",
+    envGroup: "Environment keys",
+    remoteUrlGroup: "Remote URL policy",
+    invalidCidr: "Enter a valid IPv4 or IPv6 CIDR range",
     saveSuccess: "MCP security policy saved successfully.",
     saveError: "Failed to save MCP security policy.",
     loadError: "Failed to load MCP security policy.",
@@ -3187,6 +3260,9 @@ export default {
     status: "Status",
     updateAvailable: "Update available: v{version}",
     upToDate: "You're up to date",
+    upToDateBadge: "Up to date",
+    updateAvailableBadge: "Update available — v{version}",
+    aheadOfLatest: "Ahead of latest release",
     lastChecked: "Last Checked",
     checkForUpdates: "Check for Updates",
     checkForUpdatesDescription: "Query GitHub for the latest llm-proxy release.",

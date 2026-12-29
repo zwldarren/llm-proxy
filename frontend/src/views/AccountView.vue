@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { CalendarDays, Clock, IdCard, KeyRound, Loader2, Mail, ShieldCheck } from "@lucide/vue";
+import {
+  CalendarDays,
+  Clock,
+  IdCard,
+  KeyRound,
+  Loader2,
+  Mail,
+  ShieldCheck,
+  Wallet,
+} from "@lucide/vue";
 import { toast } from "vue-sonner";
 import AccountShell from "@/components/layout/AccountShell.vue";
 import LoadingState from "@/components/common/LoadingState.vue";
@@ -304,9 +313,18 @@ function authMethodLabel(method: string): string {
         :description="t('account.accessDescription')"
       >
         <AccountBudgetBanner v-if="budget && budget.budget_usd !== null" :budget="budget" />
-        <p v-else class="text-xs text-muted-foreground">{{ t("account.noBudget") }}</p>
 
         <dl class="mt-4 divide-y divide-border/50 border-t border-border/50 text-sm">
+          <div
+            v-if="!budget || budget.budget_usd === null"
+            class="flex flex-wrap items-center justify-between gap-3 py-3"
+          >
+            <dt class="flex items-center gap-2 text-muted-foreground">
+              <Wallet class="size-4" aria-hidden="true" />
+              {{ t("team.budget") }}
+            </dt>
+            <dd class="text-xs text-muted-foreground">{{ t("account.budgetNotSet") }}</dd>
+          </div>
           <div class="flex flex-wrap items-start justify-between gap-3 py-3">
             <dt class="flex items-center gap-2 text-muted-foreground">
               <KeyRound class="size-4" aria-hidden="true" />

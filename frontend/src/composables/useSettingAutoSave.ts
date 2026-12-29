@@ -14,10 +14,22 @@ export interface AutoSaveState<T> {
   save: () => Promise<boolean>;
 }
 
+export interface AutoSaveSavedContext<T> {
+  previous: T;
+  saved: T;
+  /** Restore the pre-save snapshot through `restore()`, then autosave it. */
+  undo: () => void;
+}
+
 export function useSettingAutoSave<T extends object>(
   initialValue: T,
   saveFn: (value: T) => Promise<T | void>,
-  options: { debounceMs?: number; toastThrottleMs?: number; showSuccessToast?: boolean } = {}
+  options: {
+    debounceMs?: number;
+    toastThrottleMs?: number;
+    showSuccessToast?: boolean;
+    onSaved?: (context: AutoSaveSavedContext<T>) => boolean | void;
+  } = {}
 ): AutoSaveState<T> {
   const { t } = useI18n();
   // Settings are JSON documents. Reading through Vue's proxies tracks nested edits
@@ -35,6 +47,7 @@ export function useSettingAutoSave<T extends object>(
   let lastToastAt = 0;
   let generation = 0;
   let unmounted = false;
+  let undoTarget: string | null = null;
 
   async function save(): Promise<boolean> {
     if (pending.value) return false;
@@ -47,6 +60,7 @@ export function useSettingAutoSave<T extends object>(
       const response = await saveFn(JSON.parse(submitted));
       if (generation !== requestGeneration) return false;
 
+      const previousJson = lastSaved.value;
       if (response) {
         const sent = JSON.parse(submitted);
         lastSaved.value = JSON.stringify(reconcile(sent, response, sent));
@@ -60,7 +74,15 @@ export function useSettingAutoSave<T extends object>(
         lastSaved.value = submitted;
       }
 
-      if (options.showSuccessToast ?? true) {
+      const handledToast = options.onSaved?.({
+        previous: JSON.parse(previousJson),
+        saved: JSON.parse(lastSaved.value),
+        undo: () => {
+          undoTarget = previousJson;
+          restore();
+        },
+      });
+      if (!handledToast && (options.showSuccessToast ?? true)) {
         const now = Date.now();
         if (now - lastToastAt > (options.toastThrottleMs ?? 3000)) {
           toast.success(t("settings.saved"));
@@ -88,6 +110,8 @@ export function useSettingAutoSave<T extends object>(
     draft,
     () => {
       if (pending.value) return;
+      // Any manual edit after the save supersedes a pending one-shot undo target.
+      undoTarget = null;
       if (dirty.value) {
         void scheduleSave();
       } else {
@@ -99,6 +123,7 @@ export function useSettingAutoSave<T extends object>(
   );
 
   function initialize(value: T) {
+    undoTarget = null;
     lastSaved.value = JSON.stringify(value);
     restore();
   }
@@ -106,7 +131,11 @@ export function useSettingAutoSave<T extends object>(
   function restore() {
     generation++;
     scheduleSave.cancel();
-    state.value = JSON.parse(lastSaved.value);
+    // A post-save undo restores into the draft so lastSaved (still the server's
+    // weakened value) differs and normal autosave persists the reversal.
+    const target = undoTarget ?? lastSaved.value;
+    undoTarget = null;
+    state.value = JSON.parse(target);
     error.value = null;
   }
 

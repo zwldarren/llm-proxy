@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetFooter, SheetHeader } from "@/components/ui/sheet";
 import type { TeamBudgetPeriod, TeamRole } from "@/services/api/team";
+import { nextTick, watch } from "vue";
 
 type BudgetPeriodChoice = TeamBudgetPeriod | "none";
 
@@ -25,13 +26,14 @@ const budgetUsd = defineModel<number | string | null>("budgetUsd", { required: t
 const budgetPeriod = defineModel<BudgetPeriodChoice>("budgetPeriod", { required: true });
 const budgetResetDay = defineModel<number>("budgetResetDay", { required: true });
 
-defineProps<{
+const props = defineProps<{
   roleOptions: readonly TeamRole[];
   roleLabel: (role: TeamRole) => string;
   availableModels: AccessScopeItem[];
   normalizedBudget: number | null;
   inviteUrl: string;
   error: string | null;
+  emailError?: string | null;
   isInviting: boolean;
 }>();
 
@@ -41,6 +43,13 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+
+watch(
+  () => props.emailError,
+  (error) => {
+    if (error) void nextTick(() => document.getElementById("invite-email")?.focus());
+  }
+);
 </script>
 
 <template>
@@ -53,17 +62,33 @@ const { t } = useI18n();
       />
       <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
         <div class="space-y-2">
-          <Label for="invite-email">{{ t("team.inviteEmail") }}</Label>
+          <Label for="invite-email"
+            >{{ t("team.inviteEmail") }} <span class="text-status-error">*</span></Label
+          >
           <Input
             id="invite-email"
             v-model="email"
             type="email"
             :disabled="isInviting || !!inviteUrl"
+            :aria-invalid="!!error || !!emailError"
+            :aria-describedby="
+              emailError ? 'invite-email-error' : error ? 'invite-server-error' : undefined
+            "
             @keydown.enter="emit('submit')"
           />
+          <p
+            v-if="emailError"
+            id="invite-email-error"
+            role="alert"
+            class="text-status-error text-xs"
+          >
+            {{ emailError }}
+          </p>
         </div>
         <div class="space-y-2">
-          <Label for="invite-role">{{ t("team.role") }}</Label>
+          <Label for="invite-role"
+            >{{ t("team.role") }} <span class="text-status-error">*</span></Label
+          >
           <Select v-model="role" :disabled="isInviting || !!inviteUrl">
             <SelectTrigger id="invite-role">
               <SelectValue />
@@ -139,7 +164,6 @@ const { t } = useI18n();
           <span>{{ t("apiKeys.resetDaySuffix") }}</span>
         </div>
         <p class="text-xs text-muted-foreground">{{ t("team.invitePresetsHelp") }}</p>
-        <p v-if="error" role="alert" class="text-status-error text-xs">{{ error }}</p>
         <div v-if="inviteUrl" class="space-y-2">
           <Label>{{ t("team.inviteLink") }}</Label>
           <div class="flex gap-2">
@@ -151,14 +175,24 @@ const { t } = useI18n();
           <p class="text-xs text-muted-foreground">{{ t("team.inviteLinkHelp") }}</p>
         </div>
       </div>
-      <SheetFooter>
-        <Button variant="outline" :disabled="isInviting" @click="open = false">
-          {{ t("common.cancel") }}
-        </Button>
-        <Button v-if="!inviteUrl" :disabled="isInviting" @click="emit('submit')">
-          <Loader2 v-if="isInviting" class="h-4 w-4 animate-spin" />
-          {{ t("team.inviteCreate") }}
-        </Button>
+      <SheetFooter class="flex-col sm:flex-col items-stretch gap-2">
+        <p
+          v-if="error && !emailError"
+          id="invite-server-error"
+          role="alert"
+          class="rounded-lg border border-status-error/30 bg-status-error/10 px-3 py-2 text-xs text-status-error"
+        >
+          {{ error }}
+        </p>
+        <div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button variant="outline" :disabled="isInviting" @click="open = false">
+            {{ t("common.cancel") }}
+          </Button>
+          <Button v-if="!inviteUrl" :disabled="isInviting" @click="emit('submit')">
+            <Loader2 v-if="isInviting" class="h-4 w-4 animate-spin" />
+            {{ t("team.inviteCreate") }}
+          </Button>
+        </div>
       </SheetFooter>
     </SheetContent>
   </Sheet>

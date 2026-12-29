@@ -224,8 +224,18 @@ function rateAriaLabel(index: number, field: RateField): string {
       <div class="min-w-0">
         <p class="text-sm font-medium">{{ t("models.pricingWindows") }}</p>
         <p class="text-[11px] text-muted-foreground leading-relaxed max-w-[70ch]">
-          {{ t("models.pricingWindowsHelp") }}
+          {{ t("models.pricingWindowsSummary") }}
         </p>
+        <details class="group mt-1">
+          <summary
+            class="inline-flex cursor-pointer list-none items-center gap-1 rounded text-xs text-primary-ink transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
+          >
+            {{ t("models.howBandsAreBilled") }}
+          </summary>
+          <p class="mt-1.5 max-w-[70ch] text-xs leading-normal text-muted-foreground">
+            {{ t("models.pricingWindowsHelp") }}
+          </p>
+        </details>
       </div>
       <Button
         type="button"

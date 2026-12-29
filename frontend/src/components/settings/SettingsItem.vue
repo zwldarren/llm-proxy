@@ -6,6 +6,7 @@ defineProps<{
   loading?: boolean;
   error?: string | null;
   errorLive?: boolean;
+  errorId?: string;
 }>();
 </script>
 
@@ -23,7 +24,12 @@ defineProps<{
       class="copy min-w-0 max-w-[65ch] space-y-1 text-[13px] leading-normal wrap-anywhere text-muted-foreground"
     >
       <p v-if="description">{{ description }}</p>
-      <p v-if="error" :role="errorLive ? 'alert' : undefined" class="text-status-error">
+      <p
+        v-if="error"
+        :id="errorId"
+        :role="errorLive ? 'alert' : undefined"
+        class="text-status-error"
+      >
         {{ error }}
       </p>
       <slot name="details" />

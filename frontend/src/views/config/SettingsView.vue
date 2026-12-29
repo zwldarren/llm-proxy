@@ -1,7 +1,14 @@
 <script setup lang="ts">
-import { AlertCircle, ChevronDown, Settings2, Trash2 } from "@lucide/vue";
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  LoaderCircle,
+  Settings2,
+  Trash2,
+} from "@lucide/vue";
 import { useElementSize } from "@vueuse/core";
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { toast } from "vue-sonner";
@@ -26,7 +33,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import SettingsDirectory from "@/components/settings/SettingsDirectory.vue";
-import { resolveTopic, type SettingsTopic } from "@/components/settings/topics";
+import { resolveTopic, topics, type SettingsTopic } from "@/components/settings/topics";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
   AlertDialog,
@@ -93,61 +100,128 @@ const workspace = ref<HTMLElement | null>(null);
 const content = ref<HTMLElement | null>(null);
 const { width } = useElementSize(workspace);
 const wide = computed(() => width.value >= 960);
-const active = computed(() => resolveTopic(route.hash, route.query.tab));
+const activeId = ref<SettingsTopic["id"]>(resolveTopic(route.hash, route.query.tab).id);
+const activeTopic = computed(
+  () => topics.find((topic) => topic.id === activeId.value) ?? topics[0]
+);
 const pickerOpen = ref(false);
 let selectedField: HTMLElement | undefined;
+let selectedPickerTopic: SettingsTopic | null = null;
 let picking = false;
 let pickerTrigger: HTMLElement | null = null;
+let internalRouteChange = false;
+let initialScrollDone = false;
+let programmaticScrollUntil = 0;
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+function scrollElementIntoView(target: HTMLElement, block: ScrollLogicalPosition) {
+  const behavior: ScrollBehavior = prefersReducedMotion() ? "auto" : "smooth";
+  try {
+    target.scrollIntoView({ behavior, block });
+  } catch {
+    // Older test DOMs expose no scrollIntoView implementation.
+  }
+}
+
+function jumpToTarget(topic: SettingsTopic, field?: HTMLElement, focus = true) {
+  const pane = content.value;
+  if (!pane) return;
+  const section = pane.querySelector<HTMLElement>(`#${topic.id}`);
+  if (!section) return;
+
+  activeId.value = topic.id;
+  programmaticScrollUntil = Date.now() + (prefersReducedMotion() ? 120 : 900);
+  let targetField = field;
+  // Never toggle a collapsed/inert feature on just because search matched inside it.
+  if (targetField && section.contains(targetField) && targetField.closest("[inert]")) {
+    const rows = Array.from(section.querySelectorAll<HTMLElement>("[data-setting-title]"));
+    targetField = rows
+      .slice(0, rows.indexOf(targetField))
+      .reverse()
+      .find((row) => !row.closest("[inert]") && row.querySelector('[role="switch"]'));
+  }
+
+  if (targetField && section.contains(targetField)) {
+    scrollElementIntoView(targetField, "center");
+    if (focus) targetField.focus({ preventScroll: true });
+    flashAnchorTarget(targetField);
+  } else {
+    scrollElementIntoView(section, "start");
+    if (focus) section.querySelector("h2")?.focus({ preventScroll: true });
+    flashAnchorTarget(section);
+  }
+}
+
+function updateActiveFromScroll() {
+  const pane = content.value;
+  if (!pane || Date.now() < programmaticScrollUntil) return;
+  const entries = topics
+    .map((topic) => ({ topic, el: pane.querySelector<HTMLElement>(`#${topic.id}`) }))
+    .filter((entry): entry is { topic: SettingsTopic; el: HTMLElement } => Boolean(entry.el));
+  if (!entries.length) return;
+
+  const tops = entries.map((entry) => entry.el.getBoundingClientRect().top);
+  // happy-dom reports identical zero rects for every block; keep the explicit selection.
+  if (tops.every((top) => top === tops[0])) return;
+
+  const anchorLine = pane.getBoundingClientRect().top + 96;
+  let current = entries[0]!.topic;
+  entries.forEach((entry, index) => {
+    if (tops[index]! <= anchorLine) current = entry.topic;
+  });
+  if (
+    pane.scrollHeight > pane.clientHeight &&
+    pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 4
+  ) {
+    current = entries[entries.length - 1]!.topic;
+  }
+  activeId.value = current.id;
+}
 
 function openPicker(event: MouseEvent) {
   pickerTrigger = event.currentTarget as HTMLElement;
   pickerOpen.value = true;
 }
 
-function focusTopic() {
-  const pane = content.value;
-  if (!pane) return;
-  const section = pane.querySelector<HTMLElement>(`#${active.value.id}`);
-  let field = selectedField;
+function finishPickerJump(attempts = 8) {
+  if (!picking || !selectedPickerTopic) return;
+  const section = content.value?.querySelector<HTMLElement>(`#${selectedPickerTopic.id}`);
+  if (section?.closest("[inert]") && attempts > 0) {
+    void nextTick(() => finishPickerJump(attempts - 1));
+    return;
+  }
+  const topic = selectedPickerTopic;
+  const field = selectedField;
+  picking = false;
+  selectedPickerTopic = null;
   selectedField = undefined;
-  pane.scrollTop = 0;
-  // Navigate to the controlling switch without enabling a feature as a side effect.
-  if (field?.closest("[inert]")) {
-    const previous = Array.from(
-      section?.querySelectorAll<HTMLElement>("[data-setting-title]") ?? []
-    );
-    field = previous
-      .slice(0, previous.indexOf(field))
-      .reverse()
-      .find((row) => !row.closest("[inert]") && row.querySelector('[role="switch"]'));
-  }
-  if (field && section?.contains(field)) {
-    field.focus({ preventScroll: true });
-    field.scrollIntoView({ block: "nearest" });
-    flashAnchorTarget(field);
-  } else {
-    section?.querySelector("h2")?.focus({ preventScroll: true });
-  }
+  pickerTrigger = null;
+  jumpToTarget(topic, field);
 }
 
-watch(
-  [active, content],
-  ([, pane], [, previousPane]) => {
-    if (pane && (previousPane || route.hash) && !picking) focusTopic();
-  },
-  { flush: "post" }
-);
-
 async function selectTopic(topic: SettingsTopic, field?: HTMLElement) {
+  activeId.value = topic.id;
   picking = true;
   selectedField = field;
-  await router.push({ hash: `#${topic.id}`, query: { ...route.query, tab: undefined } });
-  await nextTick();
+  selectedPickerTopic = topic;
+  internalRouteChange = true;
+  try {
+    await router.push({ hash: `#${topic.id}`, query: { ...route.query, tab: undefined } });
+  } finally {
+    await nextTick();
+    internalRouteChange = false;
+  }
   if (pickerOpen.value) {
     pickerOpen.value = false;
   } else {
-    picking = false;
-    focusTopic();
+    finishPickerJump();
   }
 }
 
@@ -155,12 +229,30 @@ function onPickerClose(event: Event) {
   event.preventDefault();
   // The dialog's background stays inert until Vue runs the directive's unmount hook.
   void nextTick(() => {
-    if (picking) focusTopic();
-    else pickerTrigger?.focus();
-    picking = false;
+    if (picking) {
+      finishPickerJump();
+    } else {
+      pickerTrigger?.focus();
+    }
+    selectedField = undefined;
+    selectedPickerTopic = null;
     pickerTrigger = null;
   });
 }
+
+watch(content, (pane, previousPane) => {
+  previousPane?.removeEventListener("scroll", updateActiveFromScroll);
+  pane?.addEventListener("scroll", updateActiveFromScroll, { passive: true });
+});
+
+watch(
+  () => [route.hash, route.query.tab] as const,
+  ([hash, tab]) => {
+    if (internalRouteChange || !initialScrollDone || (!hash && !tab)) return;
+    const target = resolveTopic(hash, tab);
+    void nextTick(() => jumpToTarget(target));
+  }
+);
 
 // Show loading spinner only when we have no cached data at all.
 // A failed first load gets an explicit retry state instead of a permanent spinner.
@@ -178,6 +270,18 @@ async function loadSettings() {
   }
 }
 
+function notifyProtectionWeakened(description: string, undo: () => void): boolean {
+  toast.success(t("settings.protectionWeakenedSaved"), {
+    description,
+    duration: 10000,
+    action: {
+      label: t("common.undo"),
+      onClick: () => undo(),
+    },
+  });
+  return true;
+}
+
 const webSearchAutoSave = useSettingAutoSave<WebSearchConfig>(DEFAULT_WEB_SEARCH, (val) =>
   webSearchApi.updateConfig(val).then((r) => {
     settingsStore.updateWebSearchCache(r);
@@ -185,11 +289,25 @@ const webSearchAutoSave = useSettingAutoSave<WebSearchConfig>(DEFAULT_WEB_SEARCH
   })
 );
 
-const loggingAutoSave = useSettingAutoSave<LoggingConfig>(DEFAULT_LOGGING, (val) =>
-  configApi.updateLoggingConfig(val).then((r) => {
-    settingsStore.updateLoggingCache(r);
-    return r;
-  })
+const loggingAutoSave = useSettingAutoSave<LoggingConfig>(
+  DEFAULT_LOGGING,
+  (val) =>
+    configApi.updateLoggingConfig(val).then((r) => {
+      settingsStore.updateLoggingCache(r);
+      return r;
+    }),
+  {
+    onSaved: ({ previous, saved, undo }) => {
+      const weakened: string[] = [];
+      if (!previous.log_input_output && saved.log_input_output) {
+        weakened.push(t("settings.logInputOutput"));
+      }
+      if (previous.mask_sensitive_data && !saved.mask_sensitive_data) {
+        weakened.push(t("settings.maskSensitiveData"));
+      }
+      return weakened.length ? notifyProtectionWeakened(weakened.join(", "), undo) : false;
+    },
+  }
 );
 
 const smartRoutingAutoSave = useSettingAutoSave<SmartRoutingConfig>(DEFAULT_SMART_ROUTING, (val) =>
@@ -223,7 +341,13 @@ const mcpSecurityAutoSave = useSettingAutoSave<McpSecurityPolicyConfig>(
     mcpSecurityApi.updateConfig(val).then((r) => {
       settingsStore.updateMcpSecurityCache(r);
       return r;
-    })
+    }),
+  {
+    onSaved: ({ previous, saved, undo }) =>
+      previous.require_key_mcp_permissions && !saved.require_key_mcp_permissions
+        ? notifyProtectionWeakened(t("mcpSecurity.requireKeyMcpPermissions"), undo)
+        : false,
+  }
 );
 
 const resilienceAutoSave = useSettingAutoSave<ResilienceConfig>(DEFAULT_RESILIENCE, (val) =>
@@ -233,11 +357,19 @@ const resilienceAutoSave = useSettingAutoSave<ResilienceConfig>(DEFAULT_RESILIEN
   })
 );
 
-const securityAutoSave = useSettingAutoSave<SecurityConfig>(DEFAULT_SECURITY, (val) =>
-  securityApi.updateConfig(val).then((r) => {
-    settingsStore.updateSecurityCache(r);
-    return r;
-  })
+const securityAutoSave = useSettingAutoSave<SecurityConfig>(
+  DEFAULT_SECURITY,
+  (val) =>
+    securityApi.updateConfig(val).then((r) => {
+      settingsStore.updateSecurityCache(r);
+      return r;
+    }),
+  {
+    onSaved: ({ previous, saved, undo }) =>
+      !previous.rate_limit_disabled && saved.rate_limit_disabled
+        ? notifyProtectionWeakened(t("security.rateLimitDisabled"), undo)
+        : false,
+  }
 );
 
 const keepaliveAutoSave = useSettingAutoSave<KeepaliveConfig>(DEFAULT_KEEPALIVE, (val) =>
@@ -282,6 +414,15 @@ const saves = [
 const failures = computed(() => saves.filter(({ draft }) => draft.error.value));
 const saving = computed(() =>
   saves.some(({ draft }) => draft.pending.value || (draft.dirty.value && !draft.error.value))
+);
+const saveStatusText = computed(() =>
+  t(
+    failures.value.length
+      ? "settings.saveFailed"
+      : saving.value
+        ? "settings.saving"
+        : "settings.autoSave"
+  )
 );
 const circuitStates = ref<CircuitBreakerListResponse | null>(null);
 const loadingCircuits = ref(false);
@@ -340,13 +481,13 @@ async function confirmMcpResetDefaults() {
 // ── Cleanup dialog ─────────────────────────────────────────────────
 
 const showCleanupDialog = ref(false);
-const cleanupDays = ref<number | null>(null);
+const cleanupDays = ref<number | null>(30);
 const purgeAllLogs = ref(false);
 const isCleaningLogs = ref(false);
 const cleanupResult = ref<CleanupResult | null>(null);
 
 const openCleanupDialog = () => {
-  cleanupDays.value = null;
+  cleanupDays.value = 30;
   purgeAllLogs.value = false;
   cleanupResult.value = null;
   showCleanupDialog.value = true;
@@ -355,6 +496,12 @@ const openCleanupDialog = () => {
 const canConfirmCleanup = computed(
   () => purgeAllLogs.value || (cleanupDays.value !== null && cleanupDays.value >= 1)
 );
+const cleanupConfirmLabel = computed(() => {
+  if (purgeAllLogs.value) return t("settings.confirmCleanupAll");
+  return canConfirmCleanup.value
+    ? t("settings.confirmCleanupDays", { days: cleanupDays.value })
+    : t("settings.confirmCleanup");
+});
 
 const confirmCleanupLogs = async () => {
   if (!canConfirmCleanup.value) return;
@@ -435,7 +582,7 @@ function initializeAutoSaveFromStore() {
 }
 
 watch(
-  () => active.value.id === "circuitBreaker",
+  () => activeId.value === "circuitBreaker",
   (visible, _, onCleanup) => {
     if (!visible) return;
     void loadCircuitStates();
@@ -444,6 +591,22 @@ watch(
   },
   { immediate: true }
 );
+
+watch(
+  [content, showLoadingSpinner, settingsLoadFailed],
+  ([pane, loading, failed]) => {
+    if (!pane || loading || failed || initialScrollDone) return;
+    initialScrollDone = true;
+    const target = resolveTopic(route.hash, route.query.tab);
+    activeId.value = target.id;
+    void nextTick(() => jumpToTarget(target, undefined, Boolean(route.hash || route.query.tab)));
+  },
+  { flush: "post" }
+);
+
+onUnmounted(() => {
+  content.value?.removeEventListener("scroll", updateActiveFromScroll);
+});
 
 onMounted(async () => {
   // If we have cache, initialize auto-save with cached data and skip loading spinner
@@ -477,27 +640,27 @@ onMounted(async () => {
           class="-ml-2 min-w-0 shrink px-2 md:ml-0"
           aria-haspopup="dialog"
           :aria-expanded="pickerOpen"
-          :aria-label="t('settings.sections') + ': ' + t(active.label)"
+          :aria-label="t('settings.sections') + ': ' + t(activeTopic.label)"
           @click="openPicker"
         >
-          <span class="truncate">{{ t(active.label) }}</span>
+          <span class="truncate">{{ t(activeTopic.label) }}</span>
           <ChevronDown class="size-4 shrink-0" />
         </Button>
         <span
           v-if="content"
           role="status"
-          class="ml-auto max-w-[40%] shrink-0 text-right text-xs text-muted-foreground"
+          :aria-label="saveStatusText"
+          class="ml-auto flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
           :class="failures.length > 0 && 'text-status-error'"
         >
-          {{
-            t(
-              failures.length
-                ? "settings.saveFailed"
-                : saving
-                  ? "settings.saving"
-                  : "settings.autoSave"
-            )
-          }}
+          <LoaderCircle
+            v-if="!failures.length && saving"
+            class="size-3.5 animate-spin"
+            aria-hidden="true"
+          />
+          <AlertCircle v-else-if="failures.length" class="size-3.5" aria-hidden="true" />
+          <CheckCircle2 v-else class="size-3.5" aria-hidden="true" />
+          <span class="hidden sm:inline">{{ saveStatusText }}</span>
         </span>
       </header>
       <div
@@ -536,86 +699,91 @@ onMounted(async () => {
       </div>
       <LoadingState v-else-if="showLoadingSpinner" :show-text="false" />
       <template v-else>
-        <SettingsDirectory
-          v-if="wide"
-          class="order-last my-6 w-64 shrink-0 border-l border-border/70 pl-6"
-          :active="active"
-          :content="content"
-          @select="selectTopic"
-        />
+        <aside v-if="wide" class="order-last w-64 shrink-0">
+          <div class="sticky top-0 py-4 md:py-6">
+            <SettingsDirectory
+              class="border-l border-border/70 pl-4"
+              :active="activeTopic"
+              :content="content"
+              @select="selectTopic"
+            />
+          </div>
+        </aside>
         <div ref="content" class="min-w-0 max-w-5xl flex-1 overflow-y-auto py-4 pb-16 md:pt-6">
-          <!-- Keep local drafts mounted when following a link or switching topics. -->
-          <div v-show="active.id === 'server'" id="server">
-            <ServerLogsSection
-              :auto-save="loggingAutoSave"
-              :is-admin="true"
-              @cleanup="openCleanupDialog"
-            />
-          </div>
+          <!-- All topics stay mounted so field search and deep links see one document. -->
+          <div class="space-y-10">
+            <div id="server" data-settings-topic="server" class="scroll-mt-4">
+              <ServerLogsSection
+                :auto-save="loggingAutoSave"
+                :is-admin="true"
+                @cleanup="openCleanupDialog"
+              />
+            </div>
 
-          <div v-show="active.id === 'webSearch'" id="webSearch">
-            <WebSearchSection
-              :auto-save="webSearchAutoSave"
-              :providers="settingsStore.webSearchProviders ?? []"
-            />
-          </div>
+            <div id="webSearch" data-settings-topic="webSearch" class="scroll-mt-4">
+              <WebSearchSection
+                :auto-save="webSearchAutoSave"
+                :providers="settingsStore.webSearchProviders ?? []"
+              />
+            </div>
 
-          <div v-show="active.id === 'mcpSecurity'" id="mcpSecurity">
-            <McpSecuritySection
-              :auto-save="mcpSecurityAutoSave"
-              @reset-defaults="showMcpResetDialog = true"
-            />
-          </div>
+            <div id="mcpSecurity" data-settings-topic="mcpSecurity" class="scroll-mt-4">
+              <McpSecuritySection
+                :auto-save="mcpSecurityAutoSave"
+                @reset-defaults="showMcpResetDialog = true"
+              />
+            </div>
 
-          <div v-show="active.id === 'about'" id="about">
-            <AboutSection />
-          </div>
+            <div id="about" data-settings-topic="about" class="scroll-mt-4">
+              <AboutSection />
+            </div>
 
-          <div v-show="active.id === 'requestPolicy'" id="requestPolicy">
-            <RequestPolicySection :auto-save="requestPolicyAutoSave" />
-          </div>
+            <div id="requestPolicy" data-settings-topic="requestPolicy" class="scroll-mt-4">
+              <RequestPolicySection :auto-save="requestPolicyAutoSave" />
+            </div>
 
-          <div v-show="active.id === 'smartRouting'" id="smartRouting">
-            <SmartRoutingSection
-              :auto-save="smartRoutingAutoSave"
-              :logging-auto-save="loggingAutoSave"
-            />
-          </div>
+            <div id="smartRouting" data-settings-topic="smartRouting" class="scroll-mt-4">
+              <SmartRoutingSection
+                :auto-save="smartRoutingAutoSave"
+                :logging-auto-save="loggingAutoSave"
+              />
+            </div>
 
-          <div v-show="active.id === 'providerSelection'" id="providerSelection">
-            <ProviderSelectionSection :auto-save="providerSelectionAutoSave" />
-          </div>
+            <div id="providerSelection" data-settings-topic="providerSelection" class="scroll-mt-4">
+              <ProviderSelectionSection :auto-save="providerSelectionAutoSave" />
+            </div>
 
-          <div v-show="active.id === 'retryFallback'" id="retryFallback">
-            <ResilienceSection :auto-save="resilienceAutoSave" />
-          </div>
+            <div id="retryFallback" data-settings-topic="retryFallback" class="scroll-mt-4">
+              <ResilienceSection :auto-save="resilienceAutoSave" />
+            </div>
 
-          <div v-show="active.id === 'circuitBreaker'" id="circuitBreaker">
-            <CircuitBreakerSection
-              :auto-save="resilienceAutoSave"
-              :circuit-states="circuitStates"
-              :loading="loadingCircuits"
-              :resetting="resettingCircuits"
-              @refresh="loadCircuitStates"
-              @reset-all="resetAllCircuits"
-              @reset-one="resetOneCircuit"
-            />
-          </div>
+            <div id="circuitBreaker" data-settings-topic="circuitBreaker" class="scroll-mt-4">
+              <CircuitBreakerSection
+                :auto-save="resilienceAutoSave"
+                :circuit-states="circuitStates"
+                :loading="loadingCircuits"
+                :resetting="resettingCircuits"
+                @refresh="loadCircuitStates"
+                @reset-all="resetAllCircuits"
+                @reset-one="resetOneCircuit"
+              />
+            </div>
 
-          <div v-show="active.id === 'keepalive'" id="keepalive">
-            <KeepaliveSection :auto-save="keepaliveAutoSave" />
-          </div>
+            <div id="keepalive" data-settings-topic="keepalive" class="scroll-mt-4">
+              <KeepaliveSection :auto-save="keepaliveAutoSave" />
+            </div>
 
-          <div v-show="active.id === 'security'" id="security">
-            <SecuritySection :auto-save="securityAutoSave" />
-          </div>
+            <div id="security" data-settings-topic="security" class="scroll-mt-4">
+              <SecuritySection :auto-save="securityAutoSave" />
+            </div>
 
-          <div v-show="active.id === 'rateLimits'" id="rateLimits">
-            <RateLimitsSection :auto-save="rateLimitsAutoSave" />
-          </div>
+            <div id="rateLimits" data-settings-topic="rateLimits" class="scroll-mt-4">
+              <RateLimitsSection :auto-save="rateLimitsAutoSave" />
+            </div>
 
-          <div v-show="active.id === 'cors'" id="cors">
-            <CorsSection :auto-save="corsAutoSave" />
+            <div id="cors" data-settings-topic="cors" class="scroll-mt-4">
+              <CorsSection :auto-save="corsAutoSave" />
+            </div>
           </div>
         </div>
       </template>
@@ -629,7 +797,7 @@ onMounted(async () => {
         @close-auto-focus="onPickerClose"
       >
         <DialogTitle>{{ t("settings.sections") }}</DialogTitle>
-        <SettingsDirectory :active="active" :content="content" @select="selectTopic" />
+        <SettingsDirectory :active="activeTopic" :content="content" @select="selectTopic" />
       </DialogContent>
     </Dialog>
 
@@ -695,9 +863,10 @@ onMounted(async () => {
               v-model="cleanupDays"
               :min="1"
               :suffix="t('settings.days')"
-              placeholder="30"
+              :aria-label="t('settings.deleteLogsOlderThan')"
               class="w-40"
             />
+            <p class="text-xs text-muted-foreground">{{ t("settings.cleanupDaysHint") }}</p>
           </div>
 
           <p v-if="cleanupResult !== null" class="text-sm text-status-success">
@@ -719,7 +888,7 @@ onMounted(async () => {
             @click="confirmCleanupLogs"
           >
             <Trash2 data-icon="inline-start" />
-            {{ t("settings.confirmCleanup") }}
+            {{ cleanupConfirmLabel }}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

@@ -19,6 +19,79 @@ const checkError = ref(false);
 
 const info = computed(() => systemStore.info);
 
+interface ParsedVersion {
+  core: [number, number, number];
+  prerelease: string[] | null;
+  gitCommits: number | null;
+}
+
+function parseVersion(value: string): ParsedVersion | null {
+  const match = value.trim().match(/^v?(\d+)\.(\d+)\.(\d+)(?:-([^+]+))?(?:\+.*)?$/i);
+  if (!match) return null;
+  const suffix = match[4] ?? null;
+  const gitMatch = suffix?.match(/^(\d+)-g[0-9a-f]+$/i);
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    prerelease: suffix && !gitMatch ? suffix.split(".") : null,
+    gitCommits: gitMatch ? Number(gitMatch[1]) : null,
+  };
+}
+
+/** Compare release versions plus git-describe builds (`-N-gHASH` is N commits past the tag). */
+function compareVersions(a: string, b: string): number | null {
+  const left = parseVersion(a);
+  const right = parseVersion(b);
+  if (!left || !right) return null;
+  for (let i = 0; i < 3; i++) {
+    if (left.core[i] !== right.core[i]) return left.core[i]! - right.core[i]!;
+  }
+  if (left.gitCommits !== null || right.gitCommits !== null) {
+    const delta = (left.gitCommits ?? 0) - (right.gitCommits ?? 0);
+    if (delta !== 0) return delta > 0 ? 1 : -1;
+  }
+  if (left.prerelease === null || right.prerelease === null) {
+    if (left.prerelease === right.prerelease) return 0;
+    return left.prerelease === null ? 1 : -1;
+  }
+  for (let i = 0; i < Math.max(left.prerelease.length, right.prerelease.length); i++) {
+    const l = left.prerelease[i];
+    const r = right.prerelease[i];
+    if (l === r) continue;
+    if (l === undefined) return -1;
+    if (r === undefined) return 1;
+    const ln = Number(l);
+    const rn = Number(r);
+    if (Number.isInteger(ln) && Number.isInteger(rn)) return ln - rn;
+    if (Number.isInteger(ln)) return -1;
+    if (Number.isInteger(rn)) return 1;
+    return l.localeCompare(r);
+  }
+  return 0;
+}
+
+function displayVersion(value: string): string {
+  return value.replace(/^v/i, "");
+}
+
+const updateStatus = computed(() => {
+  const current = info.value?.version;
+  const latest = info.value?.latest_version;
+  const comparison = current && latest ? compareVersions(current, latest) : null;
+  if (comparison !== null && comparison > 0) {
+    return { variant: "success" as const, label: t("about.aheadOfLatest") };
+  }
+  if (latest && (comparison === null ? info.value?.update_available : comparison < 0)) {
+    return {
+      variant: "warning" as const,
+      label: t("about.updateAvailableBadge", { version: displayVersion(latest) }),
+    };
+  }
+  return {
+    variant: (comparison === null ? "unknown" : "success") as "success" | "unknown",
+    label: t("about.upToDateBadge"),
+  };
+});
+
 const lastChecked = computed(() => {
   const checkedAt = info.value?.checked_at;
   if (!checkedAt) return null;
@@ -39,13 +112,20 @@ async function checkForUpdates() {
   checkError.value = false;
   try {
     const result = await systemStore.fetchSystemInfo(true);
+    const comparison = result.latest_version
+      ? compareVersions(result.version, result.latest_version)
+      : null;
     if (result.check_failed) {
       // The upstream check could not be performed — inline message + retry.
       checkError.value = true;
+    } else if (comparison !== null && comparison > 0) {
+      toast.success(t("about.aheadOfLatest"));
     } else if (result.update_available && result.latest_version) {
-      toast.success(t("about.updateAvailable", { version: result.latest_version }));
+      toast.success(
+        t("about.updateAvailableBadge", { version: displayVersion(result.latest_version) })
+      );
     } else {
-      toast.success(t("about.upToDate"));
+      toast.success(t("about.upToDateBadge"));
     }
   } catch {
     checkError.value = true;
@@ -67,7 +147,7 @@ async function checkForUpdates() {
           :aria-label="t('about.viewReleasesForVersion', { version: info.version })"
           class="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors duration-200 hover:text-foreground"
         >
-          <span class="text-data">v{{ info.version }}</span>
+          <span class="text-data">v{{ displayVersion(info.version) }}</span>
           <ArrowUpRight class="size-3.5" aria-hidden="true" />
         </a>
         <span v-else class="text-data text-sm">—</span>
@@ -83,17 +163,16 @@ async function checkForUpdates() {
           :aria-label="t('about.viewReleasesForVersion', { version: info.latest_version })"
           class="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors duration-200 hover:text-foreground"
         >
-          <span class="text-data">v{{ info.latest_version }}</span>
+          <span class="text-data">v{{ displayVersion(info.latest_version) }}</span>
           <ArrowUpRight class="size-3.5" aria-hidden="true" />
         </a>
       </template>
     </SettingsItem>
 
-    <SettingsItem v-if="systemStore.updateAvailable" :title="t('about.status')">
+    <SettingsItem :title="t('about.status')">
       <template #action>
-        <StatusBadge variant="status" status="warning">
-          <span class="size-1.5 rounded-full bg-status-warning" aria-hidden="true"></span>
-          {{ t("about.updateAvailable", { version: info!.latest_version }) }}
+        <StatusBadge variant="status" :status="updateStatus.variant">
+          {{ updateStatus.label }}
         </StatusBadge>
       </template>
     </SettingsItem>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Box, Check, ChevronDown, Plus, Settings, X } from "@lucide/vue";
-import { computed, ref } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import BrandMark from "@/components/common/BrandMark.vue";
 import ProviderModelSelector from "@/components/common/ProviderModelSelector.vue";
@@ -10,11 +10,7 @@ import PricingTierEditor from "@/components/models/PricingTierEditor.vue";
 import PricingTimeWindowEditor from "@/components/models/PricingTimeWindowEditor.vue";
 import ServiceTierPricingEditor from "@/components/models/ServiceTierPricingEditor.vue";
 import { filterChipClass } from "@/components/models/chipStyles";
-import {
-  BOUND_CAPABILITIES,
-  CAPABILITY_META,
-  INFO_CAPABILITIES,
-} from "@/components/plaza/capabilities";
+import { CAPABILITY_META, INFO_CAPABILITIES } from "@/components/plaza/capabilities";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -33,7 +29,13 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { useModelForm } from "@/composables/useModelForm";
+import {
+  CATALOG_ONLY_CAPABILITIES,
+  GATING_CAPABILITIES,
+  type ModelFieldErrors,
+  type ModelFormTab,
+  type useModelForm,
+} from "@/composables/useModelForm";
 import {
   ROUTING_CAPABILITY_KEYS,
   ROUTING_EFFORT_KEYS,
@@ -44,16 +46,20 @@ import { modelIcon } from "@/utils/icons";
 import { modelTierLabel } from "@/utils/modelTier";
 import type { ModelRoutingProfileRead, ProviderRead } from "@/types/schemas";
 
-const props = defineProps<{
-  open: boolean;
-  isEditing: boolean;
-  isSaving: boolean;
-  isLoading: boolean;
-  providers: ProviderRead[];
-  providersReady: boolean;
-  modelForm: ReturnType<typeof useModelForm>;
-  routingProfile?: ModelRoutingProfileRead | null;
-}>();
+const props = withDefaults(
+  defineProps<{
+    open: boolean;
+    isEditing: boolean;
+    isSaving: boolean;
+    isLoading: boolean;
+    providers: ProviderRead[];
+    providersReady: boolean;
+    modelForm: ReturnType<typeof useModelForm>;
+    routingProfile?: ModelRoutingProfileRead | null;
+    validationErrors?: ModelFieldErrors;
+  }>(),
+  { routingProfile: null, validationErrors: () => ({}) }
+);
 
 const emit = defineEmits<{
   "update:open": [value: boolean];
@@ -143,6 +149,104 @@ const hasAdvancedOverride = computed(
     Boolean(newModel.value.quality_tier) ||
     Object.keys(newModel.value.routing_capabilities ?? {}).length > 0
 );
+
+const activeTab = ref<ModelFormTab>("general");
+const fieldErrors = ref<ModelFieldErrors>({});
+const formBodyRef = ref<HTMLElement | null>(null);
+
+watch(
+  () => props.open,
+  (open) => {
+    if (open) {
+      activeTab.value = "general";
+      fieldErrors.value = { ...props.validationErrors };
+    }
+  }
+);
+
+watch(
+  () => props.validationErrors,
+  async (errors) => {
+    fieldErrors.value = { ...errors };
+    const firstEntry = Object.entries(errors)[0];
+    if (!firstEntry) return;
+    const [field, info] = firstEntry;
+    activeTab.value = info.tab;
+    if (field.startsWith("routing_")) advancedOverridesOpen.value = true;
+    await nextTick();
+    focusField(field);
+  }
+);
+
+const FOCUSABLE_SELECTOR =
+  'input:not([disabled]), button:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Focus the input itself for section-level errors, else its first editable control. */
+function focusField(field: string) {
+  const root = formBodyRef.value;
+  if (!root) return;
+  const scope = root.querySelector<HTMLElement>(`[data-model-field="${field}"]`);
+  if (!scope) return;
+  const target = scope.matches(FOCUSABLE_SELECTOR)
+    ? scope
+    : (scope.querySelector<HTMLElement>("input:not([disabled])") ??
+      scope.querySelector<HTMLElement>(FOCUSABLE_SELECTOR));
+  target?.scrollIntoView?.({ block: "center" });
+  target?.focus();
+}
+
+function fieldErrorText(field: string): string {
+  const error = fieldErrors.value[field];
+  return error ? t(error.messageKey, error.params ?? {}) : "";
+}
+
+function fieldErrorId(field: string): string {
+  return `model-error-${field.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+}
+
+/** Attrs bundle shared by field inputs: invalid flag, describedby and focus hook. */
+function fieldErrorAttrs(field: string, helpId?: string) {
+  return {
+    "data-model-field": field,
+    "aria-invalid": fieldErrors.value[field] ? true : undefined,
+    "aria-describedby":
+      [fieldErrors.value[field] ? fieldErrorId(field) : null, helpId ?? null]
+        .filter(Boolean)
+        .join(" ") || undefined,
+  };
+}
+
+function clearFieldError(field: string) {
+  if (!fieldErrors.value[field]) return;
+  const next = { ...fieldErrors.value };
+  delete next[field];
+  fieldErrors.value = next;
+}
+
+watch(
+  () => newModel.value.providers,
+  () => {
+    for (const key of Object.keys(fieldErrors.value)) {
+      if (key.startsWith("providers")) clearFieldError(key);
+    }
+  },
+  { deep: true }
+);
+watch(
+  () => newModel.value.pricing_tiers,
+  () => clearFieldError("pricing_tiers"),
+  { deep: true }
+);
+watch(
+  () => newModel.value.pricing_time_windows,
+  () => clearFieldError("pricing_time_windows"),
+  { deep: true }
+);
+watch(
+  () => newModel.value.routing_capabilities,
+  () => clearFieldError("routing_capabilities"),
+  { deep: true }
+);
 </script>
 
 <template>
@@ -157,7 +261,7 @@ const hasAdvancedOverride = computed(
         "
       />
 
-      <Tabs default-value="general" class="flex-1 flex flex-col min-h-0 w-full">
+      <Tabs v-model="activeTab" class="flex-1 flex flex-col min-h-0 w-full">
         <div class="px-4 sm:px-6 pt-4 shrink-0">
           <TabsList class="grid h-auto w-full grid-cols-2 gap-1 sm:grid-cols-3 lg:grid-cols-6">
             <TabsTrigger value="general">{{ t("common.general") }}</TabsTrigger>
@@ -165,11 +269,11 @@ const hasAdvancedOverride = computed(
             <TabsTrigger value="pricing">{{ t("common.pricing") }}</TabsTrigger>
             <TabsTrigger value="routing">{{ t("common.routing") }}</TabsTrigger>
             <TabsTrigger value="overrides">{{ t("common.overrides") }}</TabsTrigger>
-            <TabsTrigger value="advanced">{{ t("common.advanced") }}</TabsTrigger>
+            <TabsTrigger value="advanced">{{ t("models.catalogTab") }}</TabsTrigger>
           </TabsList>
         </div>
 
-        <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
+        <div ref="formBodyRef" class="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
           <TabsContent value="general" class="space-y-4 mt-0">
             <div class="grid gap-2">
               <Label for="modelName"
@@ -179,13 +283,23 @@ const hasAdvancedOverride = computed(
                 id="modelName"
                 v-model="newModel.name"
                 :placeholder="t('placeholders.modelName')"
+                v-bind="fieldErrorAttrs('name', 'modelNameHelp')"
+                @update:model-value="clearFieldError('name')"
               />
-              <p class="text-[11px] text-muted-foreground">
+              <p id="modelNameHelp" class="text-[11px] text-muted-foreground">
                 {{ t("models.modelNameHelperText") }}
+              </p>
+              <p
+                v-if="fieldErrors.name"
+                :id="fieldErrorId('name')"
+                role="alert"
+                class="text-xs text-status-error"
+              >
+                {{ fieldErrorText("name") }}
               </p>
             </div>
 
-            <div class="space-y-3">
+            <div class="space-y-3" data-model-field="providers">
               <!-- A model without an upstream cannot route. The mapping row's
                    provider selector used to appear empty with no explanation. -->
               <div
@@ -270,6 +384,7 @@ const hasAdvancedOverride = computed(
                         <SelectTrigger
                           class="h-8 text-xs bg-background"
                           :aria-label="`${t('models.provider')} ${index + 1}`"
+                          v-bind="fieldErrorAttrs(`providers.${index}.provider_name`)"
                         >
                           <SelectValue :placeholder="t('placeholders.selectProvider')" />
                         </SelectTrigger>
@@ -283,6 +398,14 @@ const hasAdvancedOverride = computed(
                           </SelectItem>
                         </SelectContent>
                       </Select>
+                      <p
+                        v-if="fieldErrors[`providers.${index}.provider_name`]"
+                        :id="fieldErrorId(`providers.${index}.provider_name`)"
+                        role="alert"
+                        class="mt-1 text-xs text-status-error"
+                      >
+                        {{ fieldErrorText(`providers.${index}.provider_name`) }}
+                      </p>
                     </div>
 
                     <div class="space-y-1 sm:space-y-0">
@@ -291,12 +414,26 @@ const hasAdvancedOverride = computed(
                       >
                         {{ t("models.providerModelName") }}
                       </span>
-                      <ProviderModelSelector
-                        v-model="p.provider_model_name"
-                        :provider-name="p.provider_name"
-                        :placeholder="t('models.selectProviderModel')"
-                        :disabled="!p.provider_name"
-                      />
+                      <div
+                        role="group"
+                        :aria-label="`${t('models.providerModelName')} ${index + 1}`"
+                        v-bind="fieldErrorAttrs(`providers.${index}.provider_model_name`)"
+                      >
+                        <ProviderModelSelector
+                          v-model="p.provider_model_name"
+                          :provider-name="p.provider_name"
+                          :placeholder="t('models.selectProviderModel')"
+                          :disabled="!p.provider_name"
+                        />
+                      </div>
+                      <p
+                        v-if="fieldErrors[`providers.${index}.provider_model_name`]"
+                        :id="fieldErrorId(`providers.${index}.provider_model_name`)"
+                        role="alert"
+                        class="mt-1 text-xs text-status-error"
+                      >
+                        {{ fieldErrorText(`providers.${index}.provider_model_name`) }}
+                      </p>
                     </div>
 
                     <div class="space-y-1 sm:space-y-0">
@@ -373,6 +510,14 @@ const hasAdvancedOverride = computed(
                   {{ t("models.noProvidersConfigured") }}
                 </div>
               </div>
+              <p
+                v-if="fieldErrors.providers"
+                :id="fieldErrorId('providers')"
+                role="alert"
+                class="text-xs text-status-error"
+              >
+                {{ fieldErrorText("providers") }}
+              </p>
               <div class="space-y-1">
                 <p class="text-[11px] text-muted-foreground">
                   {{ t("models.priorityHelp") }}
@@ -385,23 +530,47 @@ const hasAdvancedOverride = computed(
           </TabsContent>
 
           <TabsContent value="capabilities" class="space-y-6 mt-0">
-            <!-- Capabilities that steer routing or endpoint access -->
+            <!-- Capabilities that filter smart routing or gate endpoints -->
             <div class="space-y-4">
               <div>
                 <h2 class="text-sm font-semibold text-foreground border-b border-border/60 pb-2">
-                  {{ t("models.capBoundHeader") }}
+                  {{ t("models.capGatingHeader") }}
                 </h2>
                 <p class="text-[11px] text-muted-foreground leading-normal mt-1.5">
-                  {{ t("models.capBoundHint") }}
+                  {{ t("models.capGatingHint") }}
                 </p>
               </div>
               <div class="flight-card divide-y divide-border/60 px-4">
                 <CapabilityToggle
-                  v-for="cap in BOUND_CAPABILITIES"
+                  v-for="cap in GATING_CAPABILITIES"
                   :key="cap"
                   :model-value="getCapability(cap)"
                   :label="t(CAPABILITY_META[cap].labelKey)"
                   :icon="CAPABILITY_META[cap].icon"
+                  :help-text="t('models.capBoundHelp.' + cap)"
+                  @update:model-value="setCapability(cap, $event)"
+                />
+              </div>
+            </div>
+
+            <!-- Modality labels shown in the catalog but never gated -->
+            <div class="space-y-4">
+              <div>
+                <h2 class="text-sm font-semibold text-foreground border-b border-border/60 pb-2">
+                  {{ t("models.capCatalogOnlyHeader") }}
+                </h2>
+                <p class="text-[11px] text-muted-foreground leading-normal mt-1.5">
+                  {{ t("models.capCatalogOnlyHint") }}
+                </p>
+              </div>
+              <div class="flight-card divide-y divide-border/60 px-4">
+                <CapabilityToggle
+                  v-for="cap in CATALOG_ONLY_CAPABILITIES"
+                  :key="cap"
+                  :model-value="getCapability(cap)"
+                  :label="t(CAPABILITY_META[cap].labelKey)"
+                  :icon="CAPABILITY_META[cap].icon"
+                  :field="cap"
                   :help-text="t('models.capBoundHelp.' + cap)"
                   @update:model-value="setCapability(cap, $event)"
                 />
@@ -453,15 +622,24 @@ const hasAdvancedOverride = computed(
                   >
                     <span class="text-muted-foreground sm:text-sm">$</span>
                   </div>
-
                   <NumberInput
                     id="inputCost"
                     v-model.number="newModel.input_cost_per_1m"
                     step="0.01"
                     placeholder="0.0"
                     class="pl-7"
+                    v-bind="fieldErrorAttrs('input_cost_per_1m')"
+                    @update:model-value="clearFieldError('input_cost_per_1m')"
                   />
                 </div>
+                <p
+                  v-if="fieldErrors.input_cost_per_1m"
+                  :id="fieldErrorId('input_cost_per_1m')"
+                  role="alert"
+                  class="text-xs text-status-error"
+                >
+                  {{ fieldErrorText("input_cost_per_1m") }}
+                </p>
               </div>
               <div class="grid gap-2">
                 <Label for="outputCost">
@@ -476,15 +654,24 @@ const hasAdvancedOverride = computed(
                   >
                     <span class="text-muted-foreground sm:text-sm">$</span>
                   </div>
-
                   <NumberInput
                     id="outputCost"
                     v-model.number="newModel.output_cost_per_1m"
                     step="0.01"
                     placeholder="0.0"
                     class="pl-7"
+                    v-bind="fieldErrorAttrs('output_cost_per_1m')"
+                    @update:model-value="clearFieldError('output_cost_per_1m')"
                   />
                 </div>
+                <p
+                  v-if="fieldErrors.output_cost_per_1m"
+                  :id="fieldErrorId('output_cost_per_1m')"
+                  role="alert"
+                  class="text-xs text-status-error"
+                >
+                  {{ fieldErrorText("output_cost_per_1m") }}
+                </p>
               </div>
               <div class="grid gap-2">
                 <Label for="reasoningCost">
@@ -499,15 +686,24 @@ const hasAdvancedOverride = computed(
                   >
                     <span class="text-muted-foreground sm:text-sm">$</span>
                   </div>
-
                   <NumberInput
                     id="reasoningCost"
                     v-model.number="newModel.reasoning_cost_per_1m"
                     step="0.01"
                     placeholder="0.0"
                     class="pl-7"
+                    v-bind="fieldErrorAttrs('reasoning_cost_per_1m')"
+                    @update:model-value="clearFieldError('reasoning_cost_per_1m')"
                   />
                 </div>
+                <p
+                  v-if="fieldErrors.reasoning_cost_per_1m"
+                  :id="fieldErrorId('reasoning_cost_per_1m')"
+                  role="alert"
+                  class="text-xs text-status-error"
+                >
+                  {{ fieldErrorText("reasoning_cost_per_1m") }}
+                </p>
               </div>
               <div class="grid gap-2">
                 <Label for="cachedReadCost">
@@ -522,15 +718,24 @@ const hasAdvancedOverride = computed(
                   >
                     <span class="text-muted-foreground sm:text-sm">$</span>
                   </div>
-
                   <NumberInput
                     id="cachedReadCost"
                     v-model.number="newModel.cached_read_cost_per_1m"
                     step="0.01"
                     placeholder="0.0"
                     class="pl-7"
+                    v-bind="fieldErrorAttrs('cached_read_cost_per_1m')"
+                    @update:model-value="clearFieldError('cached_read_cost_per_1m')"
                   />
                 </div>
+                <p
+                  v-if="fieldErrors.cached_read_cost_per_1m"
+                  :id="fieldErrorId('cached_read_cost_per_1m')"
+                  role="alert"
+                  class="text-xs text-status-error"
+                >
+                  {{ fieldErrorText("cached_read_cost_per_1m") }}
+                </p>
               </div>
               <div class="grid gap-2">
                 <Label for="cachedWriteCost">
@@ -545,15 +750,24 @@ const hasAdvancedOverride = computed(
                   >
                     <span class="text-muted-foreground sm:text-sm">$</span>
                   </div>
-
                   <NumberInput
                     id="cachedWriteCost"
                     v-model.number="newModel.cached_write_cost_per_1m"
                     step="0.01"
                     placeholder="0.0"
                     class="pl-7"
+                    v-bind="fieldErrorAttrs('cached_write_cost_per_1m')"
+                    @update:model-value="clearFieldError('cached_write_cost_per_1m')"
                   />
                 </div>
+                <p
+                  v-if="fieldErrors.cached_write_cost_per_1m"
+                  :id="fieldErrorId('cached_write_cost_per_1m')"
+                  role="alert"
+                  class="text-xs text-status-error"
+                >
+                  {{ fieldErrorText("cached_write_cost_per_1m") }}
+                </p>
               </div>
               <div class="grid gap-2">
                 <Label for="cachedWriteLongCost">
@@ -568,15 +782,24 @@ const hasAdvancedOverride = computed(
                   >
                     <span class="text-muted-foreground sm:text-sm">$</span>
                   </div>
-
                   <NumberInput
                     id="cachedWriteLongCost"
                     v-model.number="newModel.cached_write_long_cost_per_1m"
                     step="0.01"
                     placeholder="0.0"
                     class="pl-7"
+                    v-bind="fieldErrorAttrs('cached_write_long_cost_per_1m')"
+                    @update:model-value="clearFieldError('cached_write_long_cost_per_1m')"
                   />
                 </div>
+                <p
+                  v-if="fieldErrors.cached_write_long_cost_per_1m"
+                  :id="fieldErrorId('cached_write_long_cost_per_1m')"
+                  role="alert"
+                  class="text-xs text-status-error"
+                >
+                  {{ fieldErrorText("cached_write_long_cost_per_1m") }}
+                </p>
               </div>
               <div class="grid gap-2">
                 <Label for="audioInputCost">
@@ -591,15 +814,24 @@ const hasAdvancedOverride = computed(
                   >
                     <span class="text-muted-foreground sm:text-sm">$</span>
                   </div>
-
                   <NumberInput
                     id="audioInputCost"
                     v-model.number="newModel.audio_input_cost_per_1m"
                     step="0.01"
                     placeholder="0.0"
                     class="pl-7"
+                    v-bind="fieldErrorAttrs('audio_input_cost_per_1m')"
+                    @update:model-value="clearFieldError('audio_input_cost_per_1m')"
                   />
                 </div>
+                <p
+                  v-if="fieldErrors.audio_input_cost_per_1m"
+                  :id="fieldErrorId('audio_input_cost_per_1m')"
+                  role="alert"
+                  class="text-xs text-status-error"
+                >
+                  {{ fieldErrorText("audio_input_cost_per_1m") }}
+                </p>
               </div>
               <div class="grid gap-2">
                 <Label for="audioOutputCost">
@@ -614,20 +846,49 @@ const hasAdvancedOverride = computed(
                   >
                     <span class="text-muted-foreground sm:text-sm">$</span>
                   </div>
-
                   <NumberInput
                     id="audioOutputCost"
                     v-model.number="newModel.audio_output_cost_per_1m"
                     step="0.01"
                     placeholder="0.0"
                     class="pl-7"
+                    v-bind="fieldErrorAttrs('audio_output_cost_per_1m')"
+                    @update:model-value="clearFieldError('audio_output_cost_per_1m')"
                   />
                 </div>
+                <p
+                  v-if="fieldErrors.audio_output_cost_per_1m"
+                  :id="fieldErrorId('audio_output_cost_per_1m')"
+                  role="alert"
+                  class="text-xs text-status-error"
+                >
+                  {{ fieldErrorText("audio_output_cost_per_1m") }}
+                </p>
               </div>
             </div>
 
-            <PricingTierEditor v-model="newModel.pricing_tiers" />
-            <PricingTimeWindowEditor v-model="newModel.pricing_time_windows" />
+            <div class="space-y-2" data-model-field="pricing_tiers">
+              <PricingTierEditor v-model="newModel.pricing_tiers" />
+              <p
+                v-if="fieldErrors.pricing_tiers"
+                :id="fieldErrorId('pricing_tiers')"
+                role="alert"
+                class="text-xs text-status-error"
+              >
+                {{ fieldErrorText("pricing_tiers") }}
+              </p>
+            </div>
+            <div class="space-y-2" data-model-field="pricing_time_windows">
+              <PricingTimeWindowEditor v-model="newModel.pricing_time_windows" />
+              <p
+                v-if="fieldErrors.pricing_time_windows"
+                :id="fieldErrorId('pricing_time_windows')"
+                role="alert"
+                class="text-xs text-status-error"
+              >
+                {{ fieldErrorText("pricing_time_windows") }}
+              </p>
+            </div>
             <ServiceTierPricingEditor v-model="newModel.service_tier_pricing" />
 
             <!-- Other pricing dimensions (non-token modalities) -->
@@ -661,8 +922,18 @@ const hasAdvancedOverride = computed(
                       step="0.01"
                       placeholder="0.0"
                       class="pl-7"
+                      v-bind="fieldErrorAttrs('image_input_cost_per_1m')"
+                      @update:model-value="clearFieldError('image_input_cost_per_1m')"
                     />
                   </div>
+                  <p
+                    v-if="fieldErrors.image_input_cost_per_1m"
+                    :id="fieldErrorId('image_input_cost_per_1m')"
+                    role="alert"
+                    class="text-xs text-status-error"
+                  >
+                    {{ fieldErrorText("image_input_cost_per_1m") }}
+                  </p>
                 </div>
                 <div class="grid gap-2">
                   <Label for="costPerImage">
@@ -684,8 +955,18 @@ const hasAdvancedOverride = computed(
                       step="0.01"
                       placeholder="0.0"
                       class="pl-7"
+                      v-bind="fieldErrorAttrs('cost_per_image')"
+                      @update:model-value="clearFieldError('cost_per_image')"
                     />
                   </div>
+                  <p
+                    v-if="fieldErrors.cost_per_image"
+                    :id="fieldErrorId('cost_per_image')"
+                    role="alert"
+                    class="text-xs text-status-error"
+                  >
+                    {{ fieldErrorText("cost_per_image") }}
+                  </p>
                 </div>
                 <div class="grid gap-2">
                   <Label for="audioCostPerMinute">
@@ -707,8 +988,18 @@ const hasAdvancedOverride = computed(
                       step="0.01"
                       placeholder="0.0"
                       class="pl-7"
+                      v-bind="fieldErrorAttrs('audio_cost_per_minute')"
+                      @update:model-value="clearFieldError('audio_cost_per_minute')"
                     />
                   </div>
+                  <p
+                    v-if="fieldErrors.audio_cost_per_minute"
+                    :id="fieldErrorId('audio_cost_per_minute')"
+                    role="alert"
+                    class="text-xs text-status-error"
+                  >
+                    {{ fieldErrorText("audio_cost_per_minute") }}
+                  </p>
                 </div>
                 <div class="grid gap-2">
                   <Label for="ttsCostPer1mChars">
@@ -730,8 +1021,18 @@ const hasAdvancedOverride = computed(
                       step="0.01"
                       placeholder="0.0"
                       class="pl-7"
+                      v-bind="fieldErrorAttrs('tts_cost_per_1m_chars')"
+                      @update:model-value="clearFieldError('tts_cost_per_1m_chars')"
                     />
                   </div>
+                  <p
+                    v-if="fieldErrors.tts_cost_per_1m_chars"
+                    :id="fieldErrorId('tts_cost_per_1m_chars')"
+                    role="alert"
+                    class="text-xs text-status-error"
+                  >
+                    {{ fieldErrorText("tts_cost_per_1m_chars") }}
+                  </p>
                 </div>
                 <div class="grid gap-2">
                   <Label for="webSearchCostPer1k">
@@ -753,8 +1054,18 @@ const hasAdvancedOverride = computed(
                       step="0.01"
                       placeholder="0.0"
                       class="pl-7"
+                      v-bind="fieldErrorAttrs('web_search_cost_per_1k')"
+                      @update:model-value="clearFieldError('web_search_cost_per_1k')"
                     />
                   </div>
+                  <p
+                    v-if="fieldErrors.web_search_cost_per_1k"
+                    :id="fieldErrorId('web_search_cost_per_1k')"
+                    role="alert"
+                    class="text-xs text-status-error"
+                  >
+                    {{ fieldErrorText("web_search_cost_per_1k") }}
+                  </p>
                 </div>
               </div>
             </div>
@@ -776,246 +1087,290 @@ const hasAdvancedOverride = computed(
               {{ t("models.routingTabHelp") }}
             </p>
 
-            <h2 class="text-sm font-semibold text-foreground border-b border-border/60 pb-2">
-              {{ t("models.routingEligibilityHeader") }}
-            </h2>
-
-            <!-- Auto-Eligible -->
-            <div class="flex items-start justify-between gap-4">
-              <div class="space-y-0.5">
-                <Label class="text-sm font-medium">{{ t("models.autoEligible") }}</Label>
-                <p class="text-xs text-muted-foreground leading-relaxed">
-                  {{ t("models.autoEligibleHelp") }}
-                </p>
-                <p
-                  v-if="newModel.auto_eligible"
-                  class="text-[11px] text-muted-foreground leading-relaxed"
-                >
-                  {{ t("models.autoRoutingAutoProfileHint") }}
-                </p>
-              </div>
-              <Switch v-model="newModel.auto_eligible" class="mt-0.5" />
-            </div>
-
-            <h2
-              class="text-sm font-semibold text-foreground border-b border-border/60 pb-2 pt-1"
-              :class="{ 'opacity-50': !newModel.auto_eligible }"
-            >
-              {{ t("models.routingProfileHeader") }}
-            </h2>
-
-            <!-- Routing Assignments -->
-            <div class="grid gap-2" :class="{ 'opacity-50': !newModel.auto_eligible }">
-              <Label id="routing-assignments-label">{{ t("models.routingAssignments") }}</Label>
-              <p class="text-xs text-muted-foreground leading-relaxed">
-                {{ t("models.routingAssignmentsHelp") }}
-              </p>
-              <div
-                class="flex flex-wrap gap-2 pt-0.5"
-                role="group"
-                aria-labelledby="routing-assignments-label"
+            <section aria-labelledby="routing-eligibility-heading" class="space-y-4">
+              <h2
+                id="routing-eligibility-heading"
+                class="text-sm font-semibold text-foreground border-b border-border/60 pb-2"
               >
-                <button
-                  type="button"
-                  v-for="mode in ROUTING_MODES"
-                  :key="mode"
-                  :disabled="!newModel.auto_eligible"
-                  :aria-pressed="!!newModel.routing_assignments?.includes(mode)"
-                  :class="[
-                    'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer touch-target max-sm:min-h-11 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
-                    filterChipClass(!!newModel.routing_assignments?.includes(mode)),
-                    !newModel.auto_eligible
-                      ? 'opacity-50 cursor-not-allowed pointer-events-none'
-                      : '',
-                  ]"
-                  @click="
-                    newModel.routing_assignments = (newModel.routing_assignments || []).includes(
-                      mode
-                    )
-                      ? (newModel.routing_assignments || []).filter((m) => m !== mode)
-                      : [...(newModel.routing_assignments || []), mode]
-                  "
-                >
-                  <Check
-                    v-if="newModel.routing_assignments?.includes(mode)"
-                    class="size-3"
-                    aria-hidden="true"
-                  />
-                  {{
-                    {
-                      fast: t("smartRouting.modeFast"),
-                      auto: t("smartRouting.modeAuto"),
-                      best: t("smartRouting.modeBest"),
-                    }[mode]
-                  }}
-                </button>
-              </div>
-            </div>
+                {{ t("models.routingEligibilityHeader") }}
+              </h2>
 
-            <!-- Per-tier reasoning effort mapping -->
-            <div class="grid gap-3 pt-2" :class="{ 'opacity-50': !newModel.auto_eligible }">
-              <div class="space-y-0.5">
-                <Label>{{ t("models.routingEffortByTier") }}</Label>
-                <p class="text-xs text-muted-foreground leading-relaxed">
-                  {{ t("models.routingEffortByTierHelp") }}
-                </p>
-              </div>
-              <div class="grid grid-cols-3 gap-3">
-                <div v-for="tier in ROUTING_TIER_KEYS" :key="tier" class="grid gap-1.5">
-                  <Label class="font-mono text-xs text-muted-foreground">
-                    {{ t(`models.routingTierLabel.${tier}`) }}
-                  </Label>
-                  <Select
-                    :model-value="effortValue(tier)"
-                    :disabled="!newModel.auto_eligible"
-                    @update:model-value="setEffortForTier(tier, $event)"
+              <!-- Auto-Eligible -->
+              <div class="flex items-start justify-between gap-4">
+                <div class="space-y-0.5">
+                  <Label class="text-sm font-medium">{{ t("models.autoEligible") }}</Label>
+                  <p class="text-xs text-muted-foreground leading-relaxed">
+                    {{ t("models.autoEligibleHelp") }}
+                  </p>
+                  <p
+                    v-if="newModel.auto_eligible"
+                    class="text-[11px] text-muted-foreground leading-relaxed"
                   >
-                    <SelectTrigger :aria-label="`effort-${tier}`" class="h-9">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="unset">{{ t("models.effortUnset") }}</SelectItem>
-                      <SelectItem v-for="eff in ROUTING_EFFORT_KEYS" :key="eff" :value="eff">
-                        {{ t(`models.routingEffortLabel.${eff}`) }}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
+                    {{ t("models.autoRoutingAutoProfileHint") }}
+                  </p>
+                </div>
+                <Switch v-model="newModel.auto_eligible" class="mt-0.5" />
+              </div>
+            </section>
+
+            <section aria-labelledby="routing-profile-heading" class="space-y-5">
+              <h2
+                id="routing-profile-heading"
+                class="text-sm font-semibold text-foreground border-b border-border/60 pb-2 pt-1"
+                :class="{ 'opacity-50': !newModel.auto_eligible }"
+              >
+                {{ t("models.routingProfileHeader") }}
+              </h2>
+
+              <!-- Routing Assignments -->
+              <div class="grid gap-2" :class="{ 'opacity-50': !newModel.auto_eligible }">
+                <Label id="routing-assignments-label">{{ t("models.routingAssignments") }}</Label>
+                <p class="text-xs text-muted-foreground leading-relaxed">
+                  {{ t("models.routingAssignmentsHelp") }}
+                </p>
+                <div
+                  class="flex flex-wrap gap-2 pt-0.5"
+                  role="group"
+                  aria-labelledby="routing-assignments-label"
+                >
+                  <button
+                    type="button"
+                    v-for="mode in ROUTING_MODES"
+                    :key="mode"
+                    :disabled="!newModel.auto_eligible"
+                    :aria-pressed="!!newModel.routing_assignments?.includes(mode)"
+                    :class="[
+                      'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer touch-target max-sm:min-h-11 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                      filterChipClass(!!newModel.routing_assignments?.includes(mode)),
+                      !newModel.auto_eligible
+                        ? 'opacity-50 cursor-not-allowed pointer-events-none'
+                        : '',
+                    ]"
+                    @click="
+                      newModel.routing_assignments = (newModel.routing_assignments || []).includes(
+                        mode
+                      )
+                        ? (newModel.routing_assignments || []).filter((m) => m !== mode)
+                        : [...(newModel.routing_assignments || []), mode]
+                    "
+                  >
+                    <Check
+                      v-if="newModel.routing_assignments?.includes(mode)"
+                      class="size-3"
+                      aria-hidden="true"
+                    />
+                    {{
+                      {
+                        fast: t("smartRouting.modeFast"),
+                        auto: t("smartRouting.modeAuto"),
+                        best: t("smartRouting.modeBest"),
+                      }[mode]
+                    }}
+                  </button>
                 </div>
               </div>
-            </div>
 
-            <!-- Derived runtime routing profile summary -->
-            <div
-              v-if="newModel.auto_eligible && routingProfile"
-              class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/50 px-3 py-2 text-xs"
-            >
-              <div class="flex flex-wrap items-center gap-2 min-w-0">
-                <span class="text-muted-foreground">
-                  {{ t("models.routingDerivedTierLabel") }}:
-                </span>
-                <Badge variant="outline" class="font-mono text-[11px]">
-                  {{ modelTierLabel(t, routingProfile.effective_quality_tier) }}
-                </Badge>
-                <span class="text-[11px] text-muted-foreground">
-                  {{ routingSourceLabel }}
-                </span>
-                <Badge
-                  v-if="routingProfile.synced_overall_prior != null"
-                  variant="outline"
-                  class="font-mono text-[10px] text-muted-foreground tabular-nums"
-                >
-                  {{
-                    t("models.routingSyncedPriorBadge", {
-                      score: routingProfile.synced_overall_prior.toFixed(2),
-                    })
-                  }}
-                </Badge>
-              </div>
-              <span
-                v-if="routingProfile.matched_slug"
-                class="truncate font-mono text-[11px] text-muted-foreground"
-                :title="routingProfile.matched_slug"
-              >
-                {{ routingProfile.matched_slug }}
-              </span>
-            </div>
-
-            <!-- Optional manual overrides on top of the server's automatic priors -->
-            <Collapsible
-              v-model:open="advancedOverridesOpen"
-              class="rounded-lg border border-border/60 bg-muted/20"
-              :class="{ 'opacity-50': !newModel.auto_eligible }"
-            >
-              <CollapsibleTrigger
-                class="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-              >
-                <span class="flex min-w-0 flex-col gap-0.5">
-                  <span class="flex items-center gap-2 text-xs font-medium text-foreground">
-                    {{ t("models.advancedRoutingOverrides") }}
-                    <Badge
-                      v-if="hasAdvancedOverride"
-                      variant="outline"
-                      class="h-4 rounded px-1.5 py-0 text-[10px] font-medium text-muted-foreground"
-                    >
-                      {{ t("models.advancedOverridesCustom") }}
-                    </Badge>
-                  </span>
-                  <span
-                    v-if="!hasAdvancedOverride"
-                    class="text-[11px] text-muted-foreground leading-normal"
+              <!-- Per-tier reasoning effort mapping -->
+              <div class="grid gap-3 pt-2" :class="{ 'opacity-50': !newModel.auto_eligible }">
+                <div class="space-y-0.5">
+                  <Label>{{ t("models.routingEffortByTier") }}</Label>
+                  <p id="routing-effort-help" class="text-xs text-muted-foreground leading-relaxed">
+                    {{ t("models.routingEffortByTierHelp") }}
+                  </p>
+                  <p
+                    id="routing-effort-unset-help"
+                    class="text-[11px] text-muted-foreground leading-relaxed"
                   >
-                    {{ t("models.advancedOverridesAuto") }}
-                  </span>
-                </span>
-                <ChevronDown
-                  class="size-3.5 shrink-0 text-muted-foreground transition-transform"
-                  :class="{ 'rotate-180': advancedOverridesOpen }"
-                  aria-hidden="true"
-                />
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <div class="space-y-4 border-t border-border/60 px-3 py-3">
-                  <!-- Quality Tier (optional override) -->
-                  <div class="grid gap-2">
-                    <Label for="qualityTier">
-                      {{ t("models.qualityTier") }}
+                    {{ t("models.routingEffortUnsetHelp") }}
+                  </p>
+                </div>
+                <div class="grid grid-cols-3 gap-3">
+                  <div v-for="tier in ROUTING_TIER_KEYS" :key="tier" class="grid gap-1.5">
+                    <Label class="font-mono text-xs text-muted-foreground">
+                      {{ t(`models.routingTierLabel.${tier}`) }}
                     </Label>
-                    <Select v-model="qualityTierModel" :disabled="!newModel.auto_eligible">
-                      <SelectTrigger id="qualityTier" class="h-9">
-                        <SelectValue :placeholder="t('models.qualityTierAuto')" />
+                    <Select
+                      :model-value="effortValue(tier)"
+                      :disabled="!newModel.auto_eligible"
+                      @update:model-value="setEffortForTier(tier, $event)"
+                    >
+                      <SelectTrigger
+                        :aria-label="`${t('models.routingEffortByTier')} · ${t(`models.routingTierLabel.${tier}`)}`"
+                        aria-describedby="routing-effort-help routing-effort-unset-help"
+                        class="h-9"
+                      >
+                        <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="auto">{{ t("models.qualityTierAuto") }}</SelectItem>
-                        <SelectItem value="ECONOMY">{{
-                          t("models.qualityTierEconomy")
-                        }}</SelectItem>
-                        <SelectItem value="BALANCED">{{
-                          t("models.qualityTierBalanced")
-                        }}</SelectItem>
-                        <SelectItem value="PREMIUM">{{
-                          t("models.qualityTierPremium")
-                        }}</SelectItem>
+                        <SelectItem value="unset">{{ t("models.effortUnset") }}</SelectItem>
+                        <SelectItem v-for="eff in ROUTING_EFFORT_KEYS" :key="eff" :value="eff">
+                          {{ t(`models.routingEffortLabel.${eff}`) }}
+                        </SelectItem>
                       </SelectContent>
                     </Select>
-                    <p class="text-xs text-muted-foreground leading-relaxed">
-                      {{ t("models.qualityTierHelp") }}
-                    </p>
-                  </div>
-
-                  <!-- Task capability priors (per-domain IRT priors) -->
-                  <div class="grid gap-3">
-                    <div class="space-y-0.5">
-                      <Label>{{ t("models.routingCapabilities") }}</Label>
-                      <p class="text-xs text-muted-foreground leading-relaxed">
-                        {{ t("models.routingCapabilitiesHelp") }}
-                      </p>
-                    </div>
-                    <div class="grid grid-cols-2 gap-3">
-                      <div
-                        v-for="key in ROUTING_CAPABILITY_KEYS"
-                        :key="key"
-                        class="flex items-center justify-between gap-2 rounded-md border border-border/60 px-3 py-2"
-                      >
-                        <Label :for="`cap-${key}`" class="font-mono text-xs text-muted-foreground">
-                          {{ t(`models.routingCapabilityLabel.${key}`) }}
-                        </Label>
-                        <NumberInput
-                          :id="`cap-${key}`"
-                          class="w-24"
-                          :model-value="capabilityValue(key)"
-                          :min="0"
-                          :max="1"
-                          :step="0.05"
-                          :disabled="!newModel.auto_eligible"
-                          :placeholder="capabilityPlaceholder(key)"
-                          @update:model-value="setCapabilityPrior(key, $event)"
-                        />
-                      </div>
-                    </div>
                   </div>
                 </div>
-              </CollapsibleContent>
-            </Collapsible>
+              </div>
+
+              <!-- Derived runtime routing profile summary -->
+              <div
+                v-if="newModel.auto_eligible && routingProfile"
+                class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/50 px-3 py-2 text-xs"
+              >
+                <div class="flex flex-wrap items-center gap-2 min-w-0">
+                  <span class="text-muted-foreground">
+                    {{ t("models.routingDerivedTierLabel") }}:
+                  </span>
+                  <Badge variant="outline" class="font-mono text-[11px]">
+                    {{ modelTierLabel(t, routingProfile.effective_quality_tier) }}
+                  </Badge>
+                  <span
+                    v-if="
+                      routingSourceLabel &&
+                      (routingProfile.quality_tier_source !== 'benchmark' ||
+                        routingProfile.synced_overall_prior == null)
+                    "
+                    class="text-[11px] text-muted-foreground"
+                  >
+                    {{ routingSourceLabel }}
+                  </span>
+                  <Tooltip>
+                    <TooltipTrigger as-child>
+                      <Badge
+                        v-if="routingProfile.synced_overall_prior != null"
+                        variant="outline"
+                        tabindex="0"
+                        class="cursor-default font-mono text-[11px] text-foreground tabular-nums"
+                      >
+                        {{
+                          t("models.routingArtificialAnalysisScore", {
+                            score: routingProfile.synced_overall_prior.toFixed(2),
+                          })
+                        }}
+                      </Badge>
+                    </TooltipTrigger>
+                    <TooltipContent class="max-w-xs">
+                      {{ t("models.routingArtificialAnalysisScoreHelp") }}
+                    </TooltipContent>
+                  </Tooltip>
+                </div>
+                <span
+                  v-if="routingProfile.matched_slug"
+                  class="truncate font-mono text-[11px] text-muted-foreground"
+                  :title="routingProfile.matched_slug"
+                >
+                  {{ routingProfile.matched_slug }}
+                </span>
+              </div>
+
+              <!-- Optional manual overrides on top of the server's automatic priors -->
+              <Collapsible
+                v-model:open="advancedOverridesOpen"
+                class="rounded-lg border border-border/60 bg-muted/20"
+                :class="{ 'opacity-50': !newModel.auto_eligible }"
+              >
+                <CollapsibleTrigger
+                  class="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                >
+                  <span class="flex min-w-0 flex-col gap-0.5">
+                    <span class="flex items-center gap-2 text-xs font-medium text-foreground">
+                      {{ t("models.advancedRoutingOverrides") }}
+                      <Badge
+                        v-if="hasAdvancedOverride"
+                        variant="outline"
+                        class="h-4 rounded px-1.5 py-0 text-[11px] font-medium text-muted-foreground"
+                      >
+                        {{ t("models.advancedOverridesCustom") }}
+                      </Badge>
+                    </span>
+                    <span
+                      v-if="!hasAdvancedOverride"
+                      class="text-[11px] text-muted-foreground leading-normal"
+                    >
+                      {{ t("models.advancedOverridesAuto") }}
+                    </span>
+                  </span>
+                  <ChevronDown
+                    class="size-3.5 shrink-0 text-muted-foreground transition-transform"
+                    :class="{ 'rotate-180': advancedOverridesOpen }"
+                    aria-hidden="true"
+                  />
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <div class="space-y-4 border-t border-border/60 px-3 py-3">
+                    <!-- Quality Tier (optional override) -->
+                    <div class="grid gap-2">
+                      <Label for="qualityTier">
+                        {{ t("models.qualityTier") }}
+                      </Label>
+                      <Select v-model="qualityTierModel" :disabled="!newModel.auto_eligible">
+                        <SelectTrigger id="qualityTier" class="h-9">
+                          <SelectValue :placeholder="t('models.qualityTierAuto')" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="auto">{{ t("models.qualityTierAuto") }}</SelectItem>
+                          <SelectItem value="ECONOMY">{{
+                            t("models.qualityTierEconomy")
+                          }}</SelectItem>
+                          <SelectItem value="BALANCED">{{
+                            t("models.qualityTierBalanced")
+                          }}</SelectItem>
+                          <SelectItem value="PREMIUM">{{
+                            t("models.qualityTierPremium")
+                          }}</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <p class="text-xs text-muted-foreground leading-relaxed">
+                        {{ t("models.qualityTierHelp") }}
+                      </p>
+                    </div>
+
+                    <!-- Task capability priors (per-domain IRT priors) -->
+                    <div class="grid gap-3" data-model-field="routing_capabilities">
+                      <div class="space-y-0.5">
+                        <Label>{{ t("models.routingCapabilities") }}</Label>
+                        <p class="text-xs text-muted-foreground leading-relaxed">
+                          {{ t("models.routingCapabilitiesHelp") }}
+                        </p>
+                      </div>
+                      <div class="grid grid-cols-2 gap-3">
+                        <div
+                          v-for="key in ROUTING_CAPABILITY_KEYS"
+                          :key="key"
+                          class="flex items-center justify-between gap-2 rounded-md border border-border/60 px-3 py-2"
+                        >
+                          <Label
+                            :for="`cap-${key}`"
+                            class="font-mono text-xs text-muted-foreground"
+                          >
+                            {{ t(`models.routingCapabilityLabel.${key}`) }}
+                          </Label>
+                          <NumberInput
+                            :id="`cap-${key}`"
+                            class="w-24"
+                            :model-value="capabilityValue(key)"
+                            :min="0"
+                            :max="1"
+                            :step="0.05"
+                            :disabled="!newModel.auto_eligible"
+                            :placeholder="capabilityPlaceholder(key)"
+                            @update:model-value="setCapabilityPrior(key, $event)"
+                          />
+                        </div>
+                      </div>
+                      <p
+                        v-if="fieldErrors.routing_capabilities"
+                        :id="fieldErrorId('routing_capabilities')"
+                        role="alert"
+                        class="text-xs text-status-error"
+                      >
+                        {{ fieldErrorText("routing_capabilities") }}
+                      </p>
+                    </div>
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
+            </section>
           </TabsContent>
 
           <TabsContent value="advanced" class="space-y-6 mt-0">
@@ -1052,9 +1407,19 @@ const hasAdvancedOverride = computed(
                   v-model="newModel.homepage_url"
                   :placeholder="t('models.homepageUrlPlaceholder')"
                   class="h-9"
+                  v-bind="fieldErrorAttrs('homepage_url')"
+                  @update:model-value="clearFieldError('homepage_url')"
                 />
                 <p class="text-[11px] text-muted-foreground leading-normal">
                   {{ t("models.homepageUrlHelp") }}
+                </p>
+                <p
+                  v-if="fieldErrors.homepage_url"
+                  :id="fieldErrorId('homepage_url')"
+                  role="alert"
+                  class="text-xs text-status-error"
+                >
+                  {{ fieldErrorText("homepage_url") }}
                 </p>
               </div>
             </div>
@@ -1080,9 +1445,19 @@ const hasAdvancedOverride = computed(
                     :placeholder="t('models.contextLengthPlaceholder')"
                     :min="0"
                     class="h-9"
+                    v-bind="fieldErrorAttrs('context_length')"
+                    @update:model-value="clearFieldError('context_length')"
                   />
                   <p class="text-[11px] text-muted-foreground leading-normal">
                     {{ t("models.contextLengthHelp") }}
+                  </p>
+                  <p
+                    v-if="fieldErrors.context_length"
+                    :id="fieldErrorId('context_length')"
+                    role="alert"
+                    class="text-xs text-status-error"
+                  >
+                    {{ fieldErrorText("context_length") }}
                   </p>
                 </div>
                 <div class="grid gap-2">
@@ -1095,9 +1470,19 @@ const hasAdvancedOverride = computed(
                     :placeholder="t('models.maxOutputTokensPlaceholder')"
                     :min="0"
                     class="h-9"
+                    v-bind="fieldErrorAttrs('max_output_tokens')"
+                    @update:model-value="clearFieldError('max_output_tokens')"
                   />
                   <p class="text-[11px] text-muted-foreground leading-normal">
                     {{ t("models.maxOutputTokensHelp") }}
+                  </p>
+                  <p
+                    v-if="fieldErrors.max_output_tokens"
+                    :id="fieldErrorId('max_output_tokens')"
+                    role="alert"
+                    class="text-xs text-status-error"
+                  >
+                    {{ fieldErrorText("max_output_tokens") }}
                   </p>
                 </div>
               </div>

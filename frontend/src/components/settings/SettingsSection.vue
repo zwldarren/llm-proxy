@@ -7,7 +7,7 @@ defineProps<{ title: string; description?: string; grouped?: boolean }>();
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h2
         tabindex="-1"
-        class="brand-heading rounded-sm text-xl font-semibold focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-ring max-md:sr-only"
+        class="brand-heading rounded-sm text-xl font-semibold focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-ring"
       >
         {{ title }}
       </h2>

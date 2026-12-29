@@ -360,7 +360,7 @@ const handleVersionBadgeClick = () => {
               <span>{{ t("nav.search") }}</span>
               <kbd
                 v-if="!isCollapsed"
-                class="ml-auto shrink-0 rounded border border-sidebar-border/60 bg-sidebar-accent/40 px-1.5 py-0.5 font-mono text-[10px] leading-none text-sidebar-foreground/60"
+                class="ml-auto shrink-0 rounded border border-sidebar-border/60 bg-sidebar-accent/40 px-1.5 py-0.5 font-mono text-[11px] leading-none text-sidebar-foreground/60"
                 aria-hidden="true"
               >
                 {{ COMMAND_PALETTE_KEY_HINT }}

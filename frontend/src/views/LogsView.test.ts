@@ -564,6 +564,49 @@ describe("LogsView", () => {
     }
   });
 
+  it("applies ?provider= and ?had_fallback= deep links before the first fetch and exposes clearable chips", async () => {
+    const { logsApi } = await import("@/services/api/logs");
+    vi.clearAllMocks();
+    routeQuery.provider = "openai";
+    routeQuery.had_fallback = "true";
+
+    try {
+      const wrapper = mount(LogsView, {
+        global: {
+          stubs: {
+            AppLayout: AppLayoutStub,
+            Card: CardStub,
+            Button: ButtonStub,
+            Input: InputStub,
+            Tooltip: TooltipStub,
+            TooltipTrigger: TooltipTriggerStub,
+            TooltipContent: TooltipContentStub,
+          },
+        },
+      });
+
+      await flushPromises();
+
+      const firstFilter = vi.mocked(logsApi.getLogs).mock.calls[0]?.[0];
+      expect(firstFilter?.provider).toBe("openai");
+      expect(firstFilter?.had_fallback).toBe(true);
+
+      expect(wrapper.find("[data-test='provider-filter-chip']").text()).toContain("openai");
+      expect(wrapper.find("[data-test='fallback-filter-chip']").text()).toContain(
+        "logs.fallbackHad"
+      );
+
+      const clearButtons = wrapper.find("[data-test='fallback-filter-chip']").findAll("button");
+      await clearButtons[0]!.trigger("click");
+      expect(
+        (wrapper.vm as unknown as { filters: { had_fallback?: boolean } }).filters.had_fallback
+      ).toBeUndefined();
+    } finally {
+      delete routeQuery.provider;
+      delete routeQuery.had_fallback;
+    }
+  });
+
   it("only calls getLogs once when switching tabs and does not trigger duplicate queries", async () => {
     const { logsApi } = await import("@/services/api/logs");
     vi.clearAllMocks();

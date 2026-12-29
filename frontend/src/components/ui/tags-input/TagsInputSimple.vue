@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, type HTMLAttributes } from "vue";
+import { computed, ref, type HTMLAttributes } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   TagsInput,
@@ -39,15 +39,41 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
+interface RejectedTag {
+  value: string;
+  reason?: string;
+}
+
+const rejected = ref<RejectedTag[]>([]);
+const rejectionMessage = computed(() =>
+  rejected.value
+    .map(({ value, reason }) =>
+      reason
+        ? t("settings.tagRejectedWithReason", { value, reason })
+        : t("settings.tagRejected", { value })
+    )
+    .join("; ")
+);
+
 const tags = computed({
   get: () => props.modelValue,
   set: (val) => {
-    let sanitized = [...new Set(val.map((s) => s.trim()).filter(Boolean))];
-    const validate = props.validate;
-    if (validate) {
-      sanitized = sanitized.filter((s) => validate(s) === true);
+    const candidates = [...new Set(val.map((s) => s.trim()).filter(Boolean))];
+    const accepted: string[] = [];
+    const rejectedNext: RejectedTag[] = [];
+    for (const candidate of candidates) {
+      const verdict = props.validate ? props.validate(candidate) : true;
+      if (verdict === true) {
+        accepted.push(candidate);
+      } else {
+        rejectedNext.push({
+          value: candidate,
+          reason: typeof verdict === "string" && verdict.trim() ? verdict : undefined,
+        });
+      }
     }
-    emit("update:modelValue", sanitized);
+    rejected.value = rejectedNext;
+    emit("update:modelValue", accepted);
   },
 });
 
@@ -56,37 +82,44 @@ const delimiterRegExp = /[,\n;]+/;
 </script>
 
 <template>
-  <TagsInput
-    v-model="tags"
-    :disabled="disabled"
-    :add-on-paste="true"
-    :add-on-blur="true"
-    :delimiter="delimiterRegExp"
-    :class="
-      cn(
-        'w-full border-input/80 bg-background/75 dark:bg-input/40 shadow-[inset_0_1px_0_hsl(var(--background)/0.9)] backdrop-blur-sm transition-[color,box-shadow,border-color,background-color] p-1.5 min-h-[40px]',
-        props.class
-      )
-    "
-  >
-    <TagsInputItem
-      v-for="(item, index) in tags"
-      :key="`${item}-${index}`"
-      :value="item"
-      :title="item"
-      class="font-mono text-xs border border-border/50 bg-secondary/80 hover:bg-secondary py-0.5 pl-2 pr-1 h-6 max-w-full min-w-0 rounded-md"
+  <div class="w-full space-y-1">
+    <TagsInput
+      v-model="tags"
+      :disabled="disabled"
+      :add-on-paste="true"
+      :add-on-blur="true"
+      :delimiter="delimiterRegExp"
+      :class="
+        cn(
+          'w-full border-input/80 bg-background/75 dark:bg-input/40 shadow-[inset_0_1px_0_hsl(var(--background)/0.9)] backdrop-blur-sm transition-[color,box-shadow,border-color,background-color] p-1.5 min-h-[40px]',
+          props.class
+        )
+      "
     >
-      <TagsInputItemText class="min-w-0 truncate px-0.5 text-xs text-foreground" />
-      <TagsInputItemDelete
-        :aria-label="t('common.removeItem', { name: item })"
-        class="ml-1 shrink-0 text-muted-foreground hover:text-foreground hover:bg-muted-foreground/10 rounded-sm p-0.5"
-      />
-    </TagsInputItem>
+      <TagsInputItem
+        v-for="(item, index) in tags"
+        :key="`${item}-${index}`"
+        :value="item"
+        :title="item"
+        class="font-mono text-xs border border-border/50 bg-secondary/80 hover:bg-secondary py-0.5 pl-2 pr-1 h-6 max-w-full min-w-0 rounded-md"
+      >
+        <TagsInputItemText class="min-w-0 truncate px-0.5 text-xs text-foreground" />
+        <TagsInputItemDelete
+          :aria-label="t('common.removeItem', { name: item })"
+          class="ml-1 shrink-0 text-muted-foreground hover:text-foreground hover:bg-muted-foreground/10 rounded-sm p-0.5"
+        />
+      </TagsInputItem>
 
-    <TagsInputInput
-      :placeholder="tags.length === 0 ? placeholder : ''"
-      :aria-label="props.ariaLabel"
-      class="font-mono text-xs placeholder:text-muted-foreground flex-1 min-w-[120px]"
-    />
-  </TagsInput>
+      <TagsInputInput
+        :placeholder="tags.length === 0 ? placeholder : ''"
+        :aria-label="props.ariaLabel"
+        class="font-mono text-xs placeholder:text-muted-foreground flex-1 min-w-[120px]"
+      />
+    </TagsInput>
+
+    <p class="text-xs text-muted-foreground">{{ t("settings.tagInputHint", {}) }}</p>
+    <p v-if="rejectionMessage" role="alert" class="text-xs text-status-error">
+      {{ rejectionMessage }}
+    </p>
+  </div>
 </template>

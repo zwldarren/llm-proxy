@@ -10,6 +10,7 @@ import {
   ScrollText,
   Shield,
   Wrench,
+  X,
 } from "@lucide/vue";
 import {
   type Component,
@@ -501,12 +502,39 @@ const applyTraceFromQuery = (value: unknown): boolean => {
   return true;
 };
 
+const applyProviderFromQuery = (value: unknown): boolean => {
+  if (typeof value !== "string" || !value.trim()) return false;
+  filters.provider = value.trim();
+  showFilters.value = true;
+  return true;
+};
+
+const applyFallbackFromQuery = (value: unknown): boolean => {
+  if (value === "true" || value === "1") filters.had_fallback = true;
+  else if (value === "false" || value === "0") filters.had_fallback = false;
+  else return false;
+  showFilters.value = true;
+  return true;
+};
+
+// Clearing a deep-linked filter also drops its URL parameter, so a later
+// query change (or refresh) cannot silently re-apply a filter the operator removed.
+const clearDeepLinkedFilter = (field: "provider" | "had_fallback") => {
+  if (field === "provider") filters.provider = "";
+  else filters.had_fallback = undefined;
+  const nextQuery = { ...route.query };
+  delete nextQuery[field];
+  router.replace({ query: nextQuery });
+};
+
 onMounted(() => {
   if (isComponentActive.value) {
-    // Apply a dashboard deep-link (e.g. ?status=5xx) before the first fetch so
-    // the initial result set already reflects the error filter.
+    // Apply dashboard deep-links before the first fetch so the initial result
+    // set already reflects the filter.
     applyStatusFromQuery(route.query.status);
     applyTraceFromQuery(route.query.trace_id);
+    applyProviderFromQuery(route.query.provider);
+    applyFallbackFromQuery(route.query.had_fallback);
     fetchLogs(true);
     startAutoRefresh();
   }
@@ -525,6 +553,22 @@ watch(
   () => route.query.trace_id,
   (traceId) => {
     if (traceId !== undefined) applyTraceFromQuery(traceId);
+  }
+);
+
+watch(
+  () => route.query.provider,
+  (provider) => {
+    if (!isComponentActive.value || route.name !== "logs") return;
+    if (provider !== undefined) applyProviderFromQuery(provider);
+  }
+);
+
+watch(
+  () => route.query.had_fallback,
+  (hadFallback) => {
+    if (!isComponentActive.value || route.name !== "logs") return;
+    if (hadFallback !== undefined) applyFallbackFromQuery(hadFallback);
   }
 );
 
@@ -906,6 +950,49 @@ const auditListAction = (log: LogListItemType): string =>
           :active-tab="activeTab"
           @update:filters="(newFilters) => Object.assign(filters, newFilters)"
         />
+      </div>
+
+      <!-- Deep-linked filters are also summarised above the list so an operator
+           landing from Home sees which corridor is filtered without hunting
+           through the collapsible panel. -->
+      <div
+        v-if="filters.provider?.trim() || filters.had_fallback !== undefined"
+        class="flex flex-none flex-wrap items-center gap-2 border-b border-border/55 bg-muted/5 px-4 sm:px-6 py-2 text-xs"
+      >
+        <span class="text-muted-foreground">{{ t("logs.filters") }}:</span>
+        <span
+          v-if="filters.provider?.trim()"
+          data-test="provider-filter-chip"
+          class="inline-flex items-center gap-1.5 h-8 max-w-full rounded-lg border border-border/55 bg-muted/35 pl-2.5 pr-1 font-mono text-xs text-foreground"
+        >
+          <span class="truncate">{{ t("logs.provider") }}: {{ filters.provider }}</span>
+          <button
+            type="button"
+            class="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+            :aria-label="`${t('common.clear')}: ${t('logs.provider')}`"
+            @click="clearDeepLinkedFilter('provider')"
+          >
+            <X class="size-3.5" aria-hidden="true" />
+          </button>
+        </span>
+        <span
+          v-if="filters.had_fallback !== undefined"
+          data-test="fallback-filter-chip"
+          class="inline-flex items-center gap-1.5 h-8 max-w-full rounded-lg border border-border/55 bg-muted/35 pl-2.5 pr-1 text-xs text-foreground"
+        >
+          <span class="truncate">
+            {{ t("logs.fallbackFilter") }}:
+            {{ filters.had_fallback ? t("logs.fallbackHad") : t("logs.fallbackNone") }}
+          </span>
+          <button
+            type="button"
+            class="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+            :aria-label="`${t('common.clear')}: ${t('logs.fallbackFilter')}`"
+            @click="clearDeepLinkedFilter('had_fallback')"
+          >
+            <X class="size-3.5" aria-hidden="true" />
+          </button>
+        </span>
       </div>
 
       <!-- Main Content Area: Scrollable Table Container -->

@@ -134,7 +134,7 @@ const { capabilities, safeHomepageUrl, copied, copyName } = usePlazaModelRow(() 
                   <span
                     v-for="cap in capabilities"
                     :key="cap"
-                    class="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium"
+                    class="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[11px] font-medium"
                     :class="CAPABILITY_META[cap].badgeClass"
                   >
                     <component :is="CAPABILITY_META[cap].icon" class="size-3" aria-hidden="true" />

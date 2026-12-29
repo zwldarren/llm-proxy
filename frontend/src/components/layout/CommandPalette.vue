@@ -510,7 +510,7 @@ whenever(keys["meta_k"], toggleCommandPalette);
         <span class="flex items-center gap-4">
           <span class="flex items-center gap-1.5">
             <kbd
-              class="rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] leading-none"
+              class="rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] leading-none"
             >
               ↑↓
             </kbd>
@@ -518,7 +518,7 @@ whenever(keys["meta_k"], toggleCommandPalette);
           </span>
           <span class="hidden items-center gap-1.5 sm:flex">
             <kbd
-              class="rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] leading-none"
+              class="rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] leading-none"
             >
               {{ t("common.esc") }}
             </kbd>
@@ -527,7 +527,7 @@ whenever(keys["meta_k"], toggleCommandPalette);
         </span>
         <span class="flex items-center gap-1.5">
           <kbd
-            class="rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] leading-none"
+            class="rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] leading-none"
           >
             ↵
           </kbd>

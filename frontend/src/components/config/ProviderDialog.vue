@@ -31,6 +31,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sheet, SheetContent, SheetFooter, SheetHeader } from "@/components/ui/sheet";
+import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
 import BrandMark from "@/components/common/BrandMark.vue";
 import PasswordInput from "@/components/common/PasswordInput.vue";
 import { useProviderTypes } from "@/composables/useProviderTypes";
@@ -805,6 +806,7 @@ watch(
       resetForm(); // Reset validation state
       populateForm(props.provider ?? null);
       resetOAuthState(props.provider ?? null);
+      seedDraftSnapshot();
       if (props.provider && props.provider.type === OPENAI_CHATGPT_PROVIDER_TYPE) {
         void loadOAuthStatus(props.provider.name);
       }
@@ -818,11 +820,71 @@ watch(
   }
 );
 
-const close = () => {
+// Snapshot every editable slice of the form so Esc / X / overlay / Cancel only
+// prompt when something actually changed from the values on open.
+const formSnapshot = ref<string | null>(null);
+const showDiscardConfirm = ref(false);
+
+function serializeDraft(): string {
+  return JSON.stringify({
+    name: name.value,
+    type: type.value,
+    baseUrl: baseUrl.value,
+    iconUrl: iconUrl.value,
+    nativeWebSearch: nativeWebSearchEnabled.value,
+    geminiInteractions: geminiInteractions.value,
+    multiKeyMode: multiKeyMode.value,
+    providerKeys: providerKeys.value.map((row) => ({
+      id: row.id,
+      label: row.label,
+      api_key: row.api_key,
+      weight: row.weight,
+      enabled: row.enabled,
+      editing: row.editing,
+      removed: row.removed,
+    })),
+    customHeaders: customHeaders.value,
+    endpointBaseUrls: endpointBaseUrls.value,
+    appAttributionUrl: appAttributionUrl.value,
+    appAttributionTitle: appAttributionTitle.value,
+    appAttributionCategories: appAttributionCategories.value,
+    appAttributionVisibility: appAttributionVisibility.value,
+  });
+}
+
+const isFormDirty = computed(
+  () => formSnapshot.value !== null && serializeDraft() !== formSnapshot.value
+);
+
+function seedDraftSnapshot() {
+  formSnapshot.value = serializeDraft();
+}
+
+function requestCloseSheet() {
+  if (isFormDirty.value) {
+    showDiscardConfirm.value = true;
+    return;
+  }
+  close();
+}
+
+function onSheetOpenChange(value: boolean) {
+  if (value) emit("update:open", true);
+  else requestCloseSheet();
+}
+
+function close() {
+  formSnapshot.value = null;
+  showDiscardConfirm.value = false;
   resetOAuthSession();
   resetForm();
   emit("update:open", false);
-};
+}
+
+function discardAndClose() {
+  showDiscardConfirm.value = false;
+  close();
+}
 
 /**
  * Build the endpoint_base_urls dict from the editable URL rows.
@@ -960,7 +1022,7 @@ const onSubmit = handleSubmit(async (values) => {
 </script>
 
 <template>
-  <Sheet :open="open" @update:open="(val) => emit('update:open', val)">
+  <Sheet :open="open" @update:open="onSheetOpenChange">
     <SheetContent side="right" size="lg">
       <SheetHeader :icon="Server">
         <template #title>
@@ -1089,7 +1151,7 @@ const onSubmit = handleSubmit(async (values) => {
                     </div>
                     <div class="flex items-center justify-between gap-2">
                       <span class="text-muted-foreground">{{ t("providers.oauthPlanScope") }}</span>
-                      <Badge variant="outline" class="font-mono text-[10px]">
+                      <Badge variant="outline" class="font-mono text-[11px]">
                         {{
                           oauthStatus.has_plan_usage_scope
                             ? PLAN_USAGE_SCOPE
@@ -1248,477 +1310,488 @@ const onSubmit = handleSubmit(async (values) => {
                   </div>
                 </template>
               </div>
-              <div v-else class="grid gap-2" role="group" aria-labelledby="provider-keys-label">
-                <div class="flex min-h-6 items-center justify-between gap-2">
+              <div v-else class="grid gap-3">
+                <div class="flex items-center justify-between gap-2">
+                  <div>
+                    <Label id="provider-multi-key-label" for="provider-multi-key">
+                      {{ t("providers.multiKeyMode") }}
+                    </Label>
+                    <p class="text-[11px] text-muted-foreground">
+                      {{ t("providers.multiKeyModeHelp") }}
+                    </p>
+                  </div>
+                  <Switch
+                    id="provider-multi-key"
+                    :model-value="multiKeyMode"
+                    :aria-labelledby="'provider-multi-key-label'"
+                    @update:model-value="(value: boolean) => setMultiKeyMode(value)"
+                  />
+                </div>
+                <div class="grid gap-2" role="group" aria-labelledby="provider-keys-label">
                   <Label id="provider-keys-label">
                     {{ multiKeyMode ? t("providers.apiKeys") : t("providers.apiKey") }}
                   </Label>
-                  <div class="flex items-center gap-2">
-                    <Switch
-                      id="provider-multi-key"
-                      :model-value="multiKeyMode"
-                      @update:model-value="(value: boolean) => setMultiKeyMode(value)"
-                    />
-                    <Label
-                      for="provider-multi-key"
-                      class="text-xs font-normal text-muted-foreground"
-                    >
-                      {{ t("providers.multiKeyMode") }}
-                    </Label>
-                  </div>
-                </div>
 
-                <template v-if="!multiKeyMode && singleKeyRow">
-                  <div class="grid gap-1">
-                    <div class="flex items-start gap-2">
-                      <div class="grid min-w-0 flex-1 gap-1">
-                        <Input
-                          v-if="
-                            !singleKeyRow.editing &&
-                            !singleKeyRow.revealed &&
-                            hasStoredKey(singleKeyRow)
-                          "
-                          :id="`key-value-${singleKeyRow.uid}`"
-                          :model-value="singleKeyRow.masked_api_key || t('providers.apiKeyUnknown')"
-                          :aria-label="t('providers.keyValue')"
-                          type="text"
-                          readonly
-                          class="bg-muted/50 font-mono text-xs"
-                        />
-                        <Input
-                          v-else-if="singleKeyRow.revealed && !singleKeyRow.editing"
-                          :id="`key-value-${singleKeyRow.uid}`"
-                          :model-value="singleKeyRow.api_key"
-                          :aria-label="t('providers.keyValue')"
-                          type="text"
-                          readonly
-                          class="font-mono text-xs"
-                        />
-                        <PasswordInput
-                          v-else
-                          :id="`key-value-${singleKeyRow.uid}`"
-                          :model-value="singleKeyRow.api_key"
-                          autocomplete="off"
-                          :placeholder="
-                            singleKeyRow.id !== null
-                              ? t('providers.keyReplacePlaceholder')
-                              : t('providers.keyValuePlaceholder')
-                          "
-                          :aria-label="t('providers.keyValue')"
-                          :aria-invalid="!!singleKeyRow.secretError"
-                          :aria-describedby="
-                            singleKeyRow.secretError
-                              ? `key-value-${singleKeyRow.uid}-error`
-                              : undefined
-                          "
-                          class="font-mono text-xs"
-                          @update:model-value="setSingleKeySecret"
-                        />
-                        <p
-                          v-if="singleKeyRow.secretError"
-                          :id="`key-value-${singleKeyRow.uid}-error`"
-                          role="alert"
-                          class="text-[11px] text-status-error"
-                        >
-                          {{ singleKeyRow.secretError }}
-                        </p>
-                        <p
-                          v-else-if="singleKeyRow.id !== null && singleKeyRow.editing"
-                          class="text-[11px] text-muted-foreground"
-                        >
-                          {{ t("providers.keyEditHelp") }}
-                        </p>
-                      </div>
-                      <div class="flex shrink-0 items-center gap-1">
-                        <template v-if="singleKeyRow.editing">
-                          <Button
-                            v-if="singleKeyRow.id !== null"
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            class="h-10 px-2.5 text-xs"
-                            :aria-label="
-                              t('providers.keyCancelReplaceNamed', {
-                                name: keyRowAriaName(singleKeyRow, 0),
-                              })
-                            "
-                            @click="cancelReplaceKey(singleKeyRow)"
-                          >
-                            {{ t("common.cancel") }}
-                          </Button>
-                        </template>
-                        <template v-else>
-                          <Button
-                            v-if="singleKeyRow.id !== null"
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            class="text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                            :disabled="isKeyActionPending(singleKeyRow)"
-                            :title="
-                              singleKeyRow.revealed
-                                ? t('providers.keyHide')
-                                : t('providers.keyReveal')
-                            "
-                            :aria-label="
-                              singleKeyRow.revealed
-                                ? t('providers.keyHideNamed', {
-                                    name: keyRowAriaName(singleKeyRow, 0),
-                                  })
-                                : t('providers.keyRevealNamed', {
-                                    name: keyRowAriaName(singleKeyRow, 0),
-                                  })
-                            "
-                            @click="
-                              singleKeyRow.revealed
-                                ? hideKey(singleKeyRow)
-                                : revealKey(singleKeyRow)
-                            "
-                          >
-                            <Loader2
-                              v-if="isKeyAction(singleKeyRow, 'reveal')"
-                              class="w-4 h-4 animate-spin"
-                            />
-                            <component
-                              v-else
-                              :is="singleKeyRow.revealed ? EyeOff : Eye"
-                              class="w-4 h-4"
-                            />
-                          </Button>
-                          <Button
-                            v-if="hasStoredKey(singleKeyRow)"
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            class="text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                            :disabled="isKeyActionPending(singleKeyRow)"
-                            :title="t('providers.keyRotate')"
-                            :aria-label="
-                              t('providers.keyRotateNamed', {
-                                name: keyRowAriaName(singleKeyRow, 0),
-                              })
-                            "
-                            @click="startReplaceKey(singleKeyRow)"
-                          >
-                            <Pencil class="w-4 h-4" />
-                          </Button>
-                        </template>
-                      </div>
-                    </div>
-                    <div
-                      v-if="
-                        (singleKeyRow.cooldown?.cooling && singleKeyRow.id !== null) ||
-                        !singleKeyRow.enabled
-                      "
-                      class="flex flex-wrap items-center gap-1.5"
-                    >
-                      <Badge
-                        v-if="singleKeyRow.cooldown?.cooling && singleKeyRow.id !== null"
-                        variant="warning"
-                        class="text-[10px] tabular-nums"
-                      >
-                        {{
-                          t("providers.keyCooling", {
-                            seconds: Math.ceil(singleKeyRow.cooldown.remaining_seconds),
-                          })
-                        }}
-                      </Badge>
-                      <Badge
-                        v-if="!singleKeyRow.enabled"
-                        variant="outline"
-                        class="text-[10px] text-muted-foreground"
-                      >
-                        {{ t("providers.keyDisabled") }}
-                      </Badge>
-                      <Button
-                        v-if="singleKeyRow.cooldown?.cooling && singleKeyRow.id !== null"
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        class="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
-                        :disabled="isKeyActionPending(singleKeyRow)"
-                        @click="resetKeyCooldown(singleKeyRow)"
-                      >
-                        <Loader2
-                          v-if="isKeyAction(singleKeyRow, 'reset')"
-                          class="w-3 h-3 animate-spin"
-                        />
-                        {{ t("providers.keyResetCooldown") }}
-                      </Button>
-                    </div>
-                  </div>
-                </template>
-
-                <template v-else>
-                  <p class="text-[11px] text-muted-foreground leading-normal text-pretty">
-                    {{ t("providers.keyRingHelp") }}
-                  </p>
-                  <p
-                    v-if="providerKeys.length === 0"
-                    class="rounded-md border border-dashed border-border px-3 py-2 text-[11px] text-muted-foreground"
-                  >
-                    {{ t("providers.keyEmpty") }}
-                  </p>
-                  <div v-for="(row, index) in providerKeys" :key="row.uid">
-                    <div
-                      v-if="row.removed"
-                      class="flex items-center justify-between gap-2 rounded-lg border border-dashed border-border/70 px-3 py-2"
-                    >
-                      <span class="min-w-0 truncate text-[11px] text-muted-foreground">
-                        {{ t("providers.keyPendingRemoval", { name: keyRowTitle(row, index) }) }}
-                      </span>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        class="h-7 shrink-0 px-2 text-xs"
-                        @click="restoreKeyRow(row)"
-                      >
-                        <Undo2 class="w-3.5 h-3.5" />
-                        {{ t("common.undo") }}
-                      </Button>
-                    </div>
-                    <div
-                      v-else
-                      class="space-y-2 rounded-lg border border-border/60 bg-muted/15 p-3"
-                    >
-                      <div class="flex min-h-6 items-center justify-between gap-2">
-                        <Label :for="`key-value-${row.uid}`" class="text-xs">
-                          {{ t("providers.keyValue") }}
-                        </Label>
-                        <div
-                          v-if="(row.cooldown?.cooling && row.id !== null) || !row.enabled"
-                          class="flex flex-wrap items-center justify-end gap-1.5"
-                        >
-                          <Badge
-                            v-if="row.cooldown?.cooling && row.id !== null"
-                            variant="warning"
-                            class="text-[10px] tabular-nums"
-                          >
-                            {{
-                              t("providers.keyCooling", {
-                                seconds: Math.ceil(row.cooldown.remaining_seconds),
-                              })
-                            }}
-                          </Badge>
-                          <Badge
-                            v-if="!row.enabled"
-                            variant="outline"
-                            class="text-[10px] text-muted-foreground"
-                          >
-                            {{ t("providers.keyDisabled") }}
-                          </Badge>
-                          <Button
-                            v-if="row.cooldown?.cooling && row.id !== null"
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            class="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
-                            :disabled="isKeyActionPending(row)"
-                            @click="resetKeyCooldown(row)"
-                          >
-                            <Loader2
-                              v-if="isKeyAction(row, 'reset')"
-                              class="w-3 h-3 animate-spin"
-                            />
-                            {{ t("providers.keyResetCooldown") }}
-                          </Button>
-                        </div>
-                      </div>
-                      <div class="flex flex-wrap items-start gap-2">
-                        <div class="grid min-w-0 flex-1 basis-40 gap-1">
+                  <template v-if="!multiKeyMode && singleKeyRow">
+                    <div class="grid gap-1">
+                      <div class="flex items-start gap-2">
+                        <div class="grid min-w-0 flex-1 gap-1">
                           <Input
-                            v-if="!row.editing && !row.revealed && hasStoredKey(row)"
-                            :id="`key-value-${row.uid}`"
-                            :model-value="row.masked_api_key || t('providers.apiKeyUnknown')"
+                            v-if="
+                              !singleKeyRow.editing &&
+                              !singleKeyRow.revealed &&
+                              hasStoredKey(singleKeyRow)
+                            "
+                            :id="`key-value-${singleKeyRow.uid}`"
+                            :model-value="
+                              singleKeyRow.masked_api_key || t('providers.apiKeyUnknown')
+                            "
+                            :aria-label="t('providers.keyValue')"
                             type="text"
                             readonly
-                            class="h-8 bg-muted/50 font-mono text-xs"
+                            class="bg-muted/50 font-mono text-xs"
                           />
                           <Input
-                            v-else-if="row.revealed && !row.editing"
-                            :id="`key-value-${row.uid}`"
-                            :model-value="row.api_key"
+                            v-else-if="singleKeyRow.revealed && !singleKeyRow.editing"
+                            :id="`key-value-${singleKeyRow.uid}`"
+                            :model-value="singleKeyRow.api_key"
+                            :aria-label="t('providers.keyValue')"
                             type="text"
                             readonly
-                            class="h-8 font-mono text-xs"
+                            class="font-mono text-xs"
                           />
                           <PasswordInput
                             v-else
-                            :id="`key-value-${row.uid}`"
-                            :model-value="row.api_key"
+                            :id="`key-value-${singleKeyRow.uid}`"
+                            :model-value="singleKeyRow.api_key"
                             autocomplete="off"
                             :placeholder="
-                              row.id !== null
+                              singleKeyRow.id !== null
                                 ? t('providers.keyReplacePlaceholder')
                                 : t('providers.keyValuePlaceholder')
                             "
-                            :aria-invalid="!!row.secretError"
+                            :aria-label="t('providers.keyValue')"
+                            :aria-invalid="!!singleKeyRow.secretError"
                             :aria-describedby="
-                              row.secretError ? `key-value-${row.uid}-error` : undefined
+                              singleKeyRow.secretError
+                                ? `key-value-${singleKeyRow.uid}-error`
+                                : undefined
                             "
-                            class="h-8 text-xs font-mono"
-                            @update:model-value="(value) => setKeySecret(row, value)"
+                            class="font-mono text-xs"
+                            @update:model-value="setSingleKeySecret"
                           />
                           <p
-                            v-if="row.secretError"
-                            :id="`key-value-${row.uid}-error`"
+                            v-if="singleKeyRow.secretError"
+                            :id="`key-value-${singleKeyRow.uid}-error`"
                             role="alert"
                             class="text-[11px] text-status-error"
                           >
-                            {{ row.secretError }}
+                            {{ singleKeyRow.secretError }}
                           </p>
                           <p
-                            v-else-if="row.id !== null && row.editing"
+                            v-else-if="singleKeyRow.id !== null && singleKeyRow.editing"
                             class="text-[11px] text-muted-foreground"
                           >
                             {{ t("providers.keyEditHelp") }}
                           </p>
                         </div>
                         <div class="flex shrink-0 items-center gap-1">
-                          <template v-if="row.editing">
+                          <template v-if="singleKeyRow.editing">
                             <Button
-                              v-if="row.id !== null"
+                              v-if="singleKeyRow.id !== null"
                               type="button"
                               variant="ghost"
                               size="sm"
-                              class="h-8 px-2 text-xs"
+                              class="h-10 px-2.5 text-xs"
                               :aria-label="
                                 t('providers.keyCancelReplaceNamed', {
-                                  name: keyRowAriaName(row, index),
+                                  name: keyRowAriaName(singleKeyRow, 0),
                                 })
                               "
-                              @click="cancelReplaceKey(row)"
+                              @click="cancelReplaceKey(singleKeyRow)"
                             >
                               {{ t("common.cancel") }}
                             </Button>
                           </template>
                           <template v-else>
                             <Button
-                              v-if="row.id !== null"
+                              v-if="singleKeyRow.id !== null"
                               type="button"
                               variant="ghost"
-                              size="icon-sm"
-                              class="h-8 w-8 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                              :disabled="isKeyActionPending(row)"
+                              size="icon"
+                              class="text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                              :disabled="isKeyActionPending(singleKeyRow)"
                               :title="
-                                row.revealed ? t('providers.keyHide') : t('providers.keyReveal')
+                                singleKeyRow.revealed
+                                  ? t('providers.keyHide')
+                                  : t('providers.keyReveal')
                               "
                               :aria-label="
-                                row.revealed
+                                singleKeyRow.revealed
                                   ? t('providers.keyHideNamed', {
-                                      name: keyRowAriaName(row, index),
+                                      name: keyRowAriaName(singleKeyRow, 0),
                                     })
                                   : t('providers.keyRevealNamed', {
-                                      name: keyRowAriaName(row, index),
+                                      name: keyRowAriaName(singleKeyRow, 0),
                                     })
                               "
-                              @click="row.revealed ? hideKey(row) : revealKey(row)"
+                              @click="
+                                singleKeyRow.revealed
+                                  ? hideKey(singleKeyRow)
+                                  : revealKey(singleKeyRow)
+                              "
                             >
                               <Loader2
-                                v-if="isKeyAction(row, 'reveal')"
+                                v-if="isKeyAction(singleKeyRow, 'reveal')"
                                 class="w-4 h-4 animate-spin"
                               />
-                              <component v-else :is="row.revealed ? EyeOff : Eye" class="w-4 h-4" />
+                              <component
+                                v-else
+                                :is="singleKeyRow.revealed ? EyeOff : Eye"
+                                class="w-4 h-4"
+                              />
                             </Button>
                             <Button
-                              v-if="hasStoredKey(row)"
+                              v-if="hasStoredKey(singleKeyRow)"
                               type="button"
                               variant="ghost"
-                              size="icon-sm"
-                              class="h-8 w-8 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                              :disabled="isKeyActionPending(row)"
+                              size="icon"
+                              class="text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                              :disabled="isKeyActionPending(singleKeyRow)"
                               :title="t('providers.keyRotate')"
                               :aria-label="
-                                t('providers.keyRotateNamed', { name: keyRowAriaName(row, index) })
+                                t('providers.keyRotateNamed', {
+                                  name: keyRowAriaName(singleKeyRow, 0),
+                                })
                               "
-                              @click="startReplaceKey(row)"
+                              @click="startReplaceKey(singleKeyRow)"
                             >
                               <Pencil class="w-4 h-4" />
                             </Button>
                           </template>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            class="h-8 w-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                            :title="t('providers.keyRemove')"
-                            :aria-label="
-                              t('providers.keyRemoveNamed', { name: keyRowAriaName(row, index) })
-                            "
-                            @click="removeKeyRow(row)"
-                          >
-                            <Trash2 class="w-4 h-4" />
-                          </Button>
                         </div>
                       </div>
                       <div
-                        v-if="multiKeyMode"
-                        class="grid grid-cols-2 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_92px_auto]"
+                        v-if="
+                          (singleKeyRow.cooldown?.cooling && singleKeyRow.id !== null) ||
+                          !singleKeyRow.enabled
+                        "
+                        class="flex flex-wrap items-center gap-1.5"
                       >
-                        <div class="col-span-2 grid gap-1 sm:col-span-1">
-                          <Label
-                            :for="`key-label-${row.uid}`"
-                            class="text-[11px] font-medium text-muted-foreground"
-                          >
-                            {{ t("providers.keyLabel") }}
-                          </Label>
-                          <Input
-                            :id="`key-label-${row.uid}`"
-                            v-model="row.label"
-                            :placeholder="t('providers.keyLabelPlaceholder')"
-                            maxlength="100"
-                            class="h-8 text-xs"
+                        <Badge
+                          v-if="singleKeyRow.cooldown?.cooling && singleKeyRow.id !== null"
+                          variant="warning"
+                          class="text-[11px] tabular-nums"
+                        >
+                          {{
+                            t("providers.keyCooling", {
+                              seconds: Math.ceil(singleKeyRow.cooldown.remaining_seconds),
+                            })
+                          }}
+                        </Badge>
+                        <Badge
+                          v-if="!singleKeyRow.enabled"
+                          variant="outline"
+                          class="text-[11px] text-muted-foreground"
+                        >
+                          {{ t("providers.keyDisabled") }}
+                        </Badge>
+                        <Button
+                          v-if="singleKeyRow.cooldown?.cooling && singleKeyRow.id !== null"
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          class="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                          :disabled="isKeyActionPending(singleKeyRow)"
+                          @click="resetKeyCooldown(singleKeyRow)"
+                        >
+                          <Loader2
+                            v-if="isKeyAction(singleKeyRow, 'reset')"
+                            class="w-3 h-3 animate-spin"
                           />
-                        </div>
-                        <div class="grid gap-1">
-                          <Label
-                            :for="`key-weight-${row.uid}`"
-                            class="text-[11px] font-medium text-muted-foreground"
-                          >
-                            {{ t("providers.keyWeight") }}
-                          </Label>
-                          <Input
-                            :id="`key-weight-${row.uid}`"
-                            :model-value="row.weight"
-                            type="number"
-                            inputmode="decimal"
-                            class="h-8 text-xs font-mono"
-                            :aria-invalid="!!row.weightError"
-                            :aria-describedby="
-                              row.weightError ? `key-weight-${row.uid}-error` : undefined
-                            "
-                            @update:model-value="(value) => setKeyWeight(row, value)"
-                          />
-                        </div>
-                        <div class="flex h-8 items-center gap-2 sm:justify-self-end">
-                          <Switch :id="`key-enabled-${row.uid}`" v-model="row.enabled" />
-                          <Label :for="`key-enabled-${row.uid}`" class="text-xs">
-                            {{ t("providers.keyEnabled") }}
-                          </Label>
-                        </div>
+                          {{ t("providers.keyResetCooldown") }}
+                        </Button>
                       </div>
-                      <p
-                        v-if="row.weightError"
-                        :id="`key-weight-${row.uid}-error`"
-                        role="alert"
-                        class="text-[11px] text-status-error"
-                      >
-                        {{ row.weightError }}
-                      </p>
                     </div>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    class="h-8 w-full border-dashed text-xs"
-                    @click="addKeyRow"
-                  >
-                    <Plus class="w-3 h-3" />
-                    {{ t("providers.addKey") }}
-                  </Button>
-                </template>
+                  </template>
+
+                  <template v-else>
+                    <p class="text-[11px] text-muted-foreground leading-normal text-pretty">
+                      {{ t("providers.keyRingHelp") }}
+                    </p>
+                    <p
+                      v-if="providerKeys.length === 0"
+                      class="rounded-md border border-dashed border-border px-3 py-2 text-[11px] text-muted-foreground"
+                    >
+                      {{ t("providers.keyEmpty") }}
+                    </p>
+                    <div v-for="(row, index) in providerKeys" :key="row.uid">
+                      <div
+                        v-if="row.removed"
+                        class="flex items-center justify-between gap-2 rounded-lg border border-dashed border-border/70 px-3 py-2"
+                      >
+                        <span class="min-w-0 truncate text-[11px] text-muted-foreground">
+                          {{ t("providers.keyPendingRemoval", { name: keyRowTitle(row, index) }) }}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          class="h-7 shrink-0 px-2 text-xs"
+                          @click="restoreKeyRow(row)"
+                        >
+                          <Undo2 class="w-3.5 h-3.5" />
+                          {{ t("common.undo") }}
+                        </Button>
+                      </div>
+                      <div
+                        v-else
+                        class="space-y-2 rounded-lg border border-border/60 bg-muted/15 p-3"
+                      >
+                        <div class="flex min-h-6 items-center justify-between gap-2">
+                          <Label :for="`key-value-${row.uid}`" class="text-xs">
+                            {{ t("providers.keyValue") }}
+                          </Label>
+                          <div
+                            v-if="(row.cooldown?.cooling && row.id !== null) || !row.enabled"
+                            class="flex flex-wrap items-center justify-end gap-1.5"
+                          >
+                            <Badge
+                              v-if="row.cooldown?.cooling && row.id !== null"
+                              variant="warning"
+                              class="text-[11px] tabular-nums"
+                            >
+                              {{
+                                t("providers.keyCooling", {
+                                  seconds: Math.ceil(row.cooldown.remaining_seconds),
+                                })
+                              }}
+                            </Badge>
+                            <Badge
+                              v-if="!row.enabled"
+                              variant="outline"
+                              class="text-[11px] text-muted-foreground"
+                            >
+                              {{ t("providers.keyDisabled") }}
+                            </Badge>
+                            <Button
+                              v-if="row.cooldown?.cooling && row.id !== null"
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              class="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                              :disabled="isKeyActionPending(row)"
+                              @click="resetKeyCooldown(row)"
+                            >
+                              <Loader2
+                                v-if="isKeyAction(row, 'reset')"
+                                class="w-3 h-3 animate-spin"
+                              />
+                              {{ t("providers.keyResetCooldown") }}
+                            </Button>
+                          </div>
+                        </div>
+                        <div class="flex flex-wrap items-start gap-2">
+                          <div class="grid min-w-0 flex-1 basis-40 gap-1">
+                            <Input
+                              v-if="!row.editing && !row.revealed && hasStoredKey(row)"
+                              :id="`key-value-${row.uid}`"
+                              :model-value="row.masked_api_key || t('providers.apiKeyUnknown')"
+                              type="text"
+                              readonly
+                              class="h-8 bg-muted/50 font-mono text-xs"
+                            />
+                            <Input
+                              v-else-if="row.revealed && !row.editing"
+                              :id="`key-value-${row.uid}`"
+                              :model-value="row.api_key"
+                              type="text"
+                              readonly
+                              class="h-8 font-mono text-xs"
+                            />
+                            <PasswordInput
+                              v-else
+                              :id="`key-value-${row.uid}`"
+                              :model-value="row.api_key"
+                              autocomplete="off"
+                              :placeholder="
+                                row.id !== null
+                                  ? t('providers.keyReplacePlaceholder')
+                                  : t('providers.keyValuePlaceholder')
+                              "
+                              :aria-invalid="!!row.secretError"
+                              :aria-describedby="
+                                row.secretError ? `key-value-${row.uid}-error` : undefined
+                              "
+                              class="h-8 text-xs font-mono"
+                              @update:model-value="(value) => setKeySecret(row, value)"
+                            />
+                            <p
+                              v-if="row.secretError"
+                              :id="`key-value-${row.uid}-error`"
+                              role="alert"
+                              class="text-[11px] text-status-error"
+                            >
+                              {{ row.secretError }}
+                            </p>
+                            <p
+                              v-else-if="row.id !== null && row.editing"
+                              class="text-[11px] text-muted-foreground"
+                            >
+                              {{ t("providers.keyEditHelp") }}
+                            </p>
+                          </div>
+                          <div class="flex shrink-0 items-center gap-1">
+                            <template v-if="row.editing">
+                              <Button
+                                v-if="row.id !== null"
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                class="h-8 px-2 text-xs"
+                                :aria-label="
+                                  t('providers.keyCancelReplaceNamed', {
+                                    name: keyRowAriaName(row, index),
+                                  })
+                                "
+                                @click="cancelReplaceKey(row)"
+                              >
+                                {{ t("common.cancel") }}
+                              </Button>
+                            </template>
+                            <template v-else>
+                              <Button
+                                v-if="row.id !== null"
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                class="h-8 w-8 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                                :disabled="isKeyActionPending(row)"
+                                :title="
+                                  row.revealed ? t('providers.keyHide') : t('providers.keyReveal')
+                                "
+                                :aria-label="
+                                  row.revealed
+                                    ? t('providers.keyHideNamed', {
+                                        name: keyRowAriaName(row, index),
+                                      })
+                                    : t('providers.keyRevealNamed', {
+                                        name: keyRowAriaName(row, index),
+                                      })
+                                "
+                                @click="row.revealed ? hideKey(row) : revealKey(row)"
+                              >
+                                <Loader2
+                                  v-if="isKeyAction(row, 'reveal')"
+                                  class="w-4 h-4 animate-spin"
+                                />
+                                <component
+                                  v-else
+                                  :is="row.revealed ? EyeOff : Eye"
+                                  class="w-4 h-4"
+                                />
+                              </Button>
+                              <Button
+                                v-if="hasStoredKey(row)"
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                class="h-8 w-8 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                                :disabled="isKeyActionPending(row)"
+                                :title="t('providers.keyRotate')"
+                                :aria-label="
+                                  t('providers.keyRotateNamed', {
+                                    name: keyRowAriaName(row, index),
+                                  })
+                                "
+                                @click="startReplaceKey(row)"
+                              >
+                                <Pencil class="w-4 h-4" />
+                              </Button>
+                            </template>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              class="h-8 w-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                              :title="t('providers.keyRemove')"
+                              :aria-label="
+                                t('providers.keyRemoveNamed', { name: keyRowAriaName(row, index) })
+                              "
+                              @click="removeKeyRow(row)"
+                            >
+                              <Trash2 class="w-4 h-4" />
+                            </Button>
+                          </div>
+                        </div>
+                        <div
+                          v-if="multiKeyMode"
+                          class="grid grid-cols-2 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_92px_auto]"
+                        >
+                          <div class="col-span-2 grid gap-1 sm:col-span-1">
+                            <Label
+                              :for="`key-label-${row.uid}`"
+                              class="text-[11px] font-medium text-muted-foreground"
+                            >
+                              {{ t("providers.keyLabel") }}
+                            </Label>
+                            <Input
+                              :id="`key-label-${row.uid}`"
+                              v-model="row.label"
+                              :placeholder="t('providers.keyLabelPlaceholder')"
+                              maxlength="100"
+                              class="h-8 text-xs"
+                            />
+                          </div>
+                          <div class="grid gap-1">
+                            <Label
+                              :for="`key-weight-${row.uid}`"
+                              class="text-[11px] font-medium text-muted-foreground"
+                            >
+                              {{ t("providers.keyWeight") }}
+                            </Label>
+                            <Input
+                              :id="`key-weight-${row.uid}`"
+                              :model-value="row.weight"
+                              type="number"
+                              inputmode="decimal"
+                              class="h-8 text-xs font-mono"
+                              :aria-invalid="!!row.weightError"
+                              :aria-describedby="
+                                row.weightError ? `key-weight-${row.uid}-error` : undefined
+                              "
+                              @update:model-value="(value) => setKeyWeight(row, value)"
+                            />
+                          </div>
+                          <div class="flex h-8 items-center gap-2 sm:justify-self-end">
+                            <Switch :id="`key-enabled-${row.uid}`" v-model="row.enabled" />
+                            <Label :for="`key-enabled-${row.uid}`" class="text-xs">
+                              {{ t("providers.keyEnabled") }}
+                            </Label>
+                          </div>
+                        </div>
+                        <p
+                          v-if="row.weightError"
+                          :id="`key-weight-${row.uid}-error`"
+                          role="alert"
+                          class="text-[11px] text-status-error"
+                        >
+                          {{ row.weightError }}
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      class="h-8 w-full border-dashed text-xs"
+                      @click="addKeyRow"
+                    >
+                      <Plus class="w-3 h-3" />
+                      {{ t("providers.addKey") }}
+                    </Button>
+                  </template>
+                </div>
               </div>
               <div class="grid gap-2">
                 <Label for="baseurl">{{ t("providers.baseUrl") }}</Label>
@@ -2013,10 +2086,21 @@ const onSubmit = handleSubmit(async (values) => {
         </Tabs>
 
         <SheetFooter>
-          <Button variant="outline" type="button" @click="close">{{ t("common.cancel") }}</Button>
+          <Button variant="outline" type="button" @click="requestCloseSheet">{{
+            t("common.cancel")
+          }}</Button>
           <Button type="submit" :disabled="!canSave">{{ t("common.save") }}</Button>
         </SheetFooter>
       </form>
     </SheetContent>
   </Sheet>
+
+  <ConfirmDialog
+    v-model:open="showDiscardConfirm"
+    :title="t('providers.discardChangesTitle')"
+    :description="t('providers.discardChangesConfirmation')"
+    :confirm-text="t('providers.discardAndClose')"
+    :cancel-text="t('common.stay')"
+    @confirm="discardAndClose"
+  />
 </template>

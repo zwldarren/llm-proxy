@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Edit, Plus, Server, Trash2 } from "@lucide/vue";
+import { Edit, KeyRound, Plus, Server, Trash2, TriangleAlert } from "@lucide/vue";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
@@ -14,8 +14,13 @@ import PageHeader from "@/components/common/PageHeader.vue";
 import SortableHead from "@/components/common/SortableHead.vue";
 import ProviderDialog from "@/components/config/ProviderDialog.vue";
 import ViewToggle from "@/components/common/ViewToggle.vue";
-import { ProviderListItem } from "@/components/providers";
+import { ProviderCircuitBadge, ProviderListItem } from "@/components/providers";
 import ProviderOAuthBadge from "@/components/providers/ProviderOAuthBadge.vue";
+import {
+  providerKeyCount,
+  providerRequiresKey,
+  type CircuitStateLike,
+} from "@/components/providers/providerStatus";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,6 +37,8 @@ import { useTableFilter } from "@/composables/useTableFilter";
 import { useTableSort } from "@/composables/useTableSort";
 import { useViewMode } from "@/composables/useViewMode";
 import { useProviderStore } from "@/stores/providers";
+import { useModelStore } from "@/stores/models";
+import { circuitBreakerApi } from "@/services/api/config";
 import { STORAGE_KEYS } from "@/constants/storageKeys";
 import type { ProviderRead } from "@/types/schemas";
 
@@ -40,6 +47,7 @@ defineOptions({ name: "ProvidersView" });
 const { t } = useI18n();
 const { handleDeleteError } = useErrorHandler();
 const providerStore = useProviderStore();
+const modelStore = useModelStore();
 const { typeOptions, providerMark, ensureLoaded: ensureProviderTypesLoaded } = useProviderTypes();
 
 const showCreateDialog = ref(false);
@@ -51,6 +59,27 @@ const viewMode = useViewMode(STORAGE_KEYS.PROVIDERS_VIEW_MODE);
 
 const providers = computed(() => providerStore.providers);
 const isLoading = computed(() => providerStore.loading && !providerStore.ready);
+
+// Circuit states and model mappings are operational context; load them
+// best-effort so a failed probe never blocks managing providers.
+const circuitStates = ref<CircuitStateLike[]>([]);
+const modelCounts = computed<Record<string, number>>(() => {
+  const counts: Record<string, number> = {};
+  for (const model of modelStore.models) {
+    for (const mapping of model.providers ?? []) {
+      counts[mapping.provider_name] = (counts[mapping.provider_name] ?? 0) + 1;
+    }
+  }
+  return counts;
+});
+
+async function loadOperationalStatus() {
+  const [circuits] = await Promise.all([
+    circuitBreakerApi.listStates().catch(() => null),
+    modelStore.fetchModels().catch(() => []),
+  ]);
+  if (circuits) circuitStates.value = circuits.circuits;
+}
 
 // Every type the create/edit dialog offers is filterable here too. The list used
 // to drop nanogpt, so a provider of that type appeared in the table with no chip
@@ -131,6 +160,7 @@ const confirmDelete = async () => {
 onMounted(() => {
   providerStore.fetchProviders();
   void ensureProviderTypesLoaded();
+  void loadOperationalStatus();
 });
 </script>
 
@@ -212,6 +242,9 @@ onMounted(() => {
                 @sort="onSort"
               />
               <TableHead>{{ t("providers.baseUrl") }}</TableHead>
+              <TableHead>{{ t("providers.keysColumn") }}</TableHead>
+              <TableHead>{{ t("providers.modelsColumn") }}</TableHead>
+              <TableHead>{{ t("providers.circuitColumn") }}</TableHead>
               <TableHead class="w-24 text-right">{{ t("common.actions") }}</TableHead>
             </TableRow>
           </TableHeader>
@@ -241,13 +274,62 @@ onMounted(() => {
                   <ProviderOAuthBadge :provider="provider" />
                 </div>
               </TableCell>
-              <TableCell class="max-w-[280px] overflow-hidden">
+              <TableCell>
+                <div class="max-w-[280px] overflow-hidden">
+                  <span
+                    class="font-mono text-xs text-muted-foreground truncate block break-all"
+                    :title="provider.base_url || t('labels.default')"
+                  >
+                    {{ provider.base_url || t("labels.default") }}
+                  </span>
+                </div>
+              </TableCell>
+              <TableCell>
                 <span
-                  class="font-mono text-xs text-muted-foreground truncate block break-all"
-                  :title="provider.base_url || t('labels.default')"
+                  v-if="providerKeyCount(provider) === 0"
+                  class="inline-flex items-center gap-1.5 text-xs font-medium"
+                  :class="
+                    providerRequiresKey(provider) ? 'text-status-warning' : 'text-muted-foreground'
+                  "
                 >
-                  {{ provider.base_url || t("labels.default") }}
+                  <TriangleAlert
+                    v-if="providerRequiresKey(provider)"
+                    class="size-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <KeyRound
+                    v-else
+                    class="size-3.5 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  {{
+                    t(providerRequiresKey(provider) ? "providers.noKey" : "providers.noKeyNeeded")
+                  }}
                 </span>
+                <span
+                  v-else
+                  class="inline-flex items-center gap-1.5 font-mono text-xs text-foreground"
+                >
+                  <KeyRound class="size-3.5 text-muted-foreground" aria-hidden="true" />
+                  {{ t("providers.keysCount", providerKeyCount(provider)) }}
+                </span>
+              </TableCell>
+              <TableCell>
+                <RouterLink
+                  :to="{ path: '/models', query: { provider: provider.name } }"
+                  class="inline-flex items-center rounded font-mono text-xs text-primary-ink underline decoration-border underline-offset-4 hover:decoration-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  :aria-label="
+                    t('providers.modelCountLinkLabel', {
+                      count: modelCounts[provider.name] ?? 0,
+                      name: provider.name,
+                    })
+                  "
+                >
+                  {{ modelCounts[provider.name] ?? 0 }}
+                </RouterLink>
+              </TableCell>
+              <TableCell>
+                <ProviderCircuitBadge :provider-name="provider.name" :circuits="circuitStates" />
               </TableCell>
               <TableCell class="text-right">
                 <div
@@ -276,7 +358,7 @@ onMounted(() => {
                 </div>
               </TableCell>
             </TableRow>
-            <EmptyTableRow v-if="sortedProviders.length === 0" :colspan="5" @clear="clearFilters" />
+            <EmptyTableRow v-if="sortedProviders.length === 0" :colspan="8" @clear="clearFilters" />
           </TableBody>
         </Table>
 
@@ -289,6 +371,8 @@ onMounted(() => {
               :key="provider.id"
               :provider="provider"
               :is-loading="isLoading"
+              :circuits="circuitStates"
+              :model-count="modelCounts[provider.name] ?? 0"
               @edit="openEditDialog(provider)"
               @delete="openDeleteDialog(provider.name)"
             />

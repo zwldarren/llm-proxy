@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { SettingsItem, SettingsSection } from "@/components/settings";
 import NumberStepper from "@/components/settings/NumberStepper.vue";
@@ -16,6 +17,29 @@ const props = defineProps<{
 const { state, pending } = useAutoSaveRefs(props.autoSave);
 
 const { t } = useI18n();
+
+const hstsHumanLabel = computed(() => {
+  const seconds = Number(state.value.hsts_max_age);
+  if (!Number.isFinite(seconds) || seconds < 0) return "";
+  const units = [
+    { size: 86400, key: "security.hstsDayCount" },
+    { size: 3600, key: "security.hstsHourCount" },
+    { size: 60, key: "security.hstsMinuteCount" },
+  ];
+  const unit = units.find((candidate) => seconds >= candidate.size);
+  if (!unit) {
+    return t("security.hstsSecondsCount", { count: seconds });
+  }
+  const count = Math.round((seconds / unit.size) * 10) / 10;
+  return t(unit.key, { count });
+});
+
+const hstsHumanEquivalent = computed(() =>
+  t("security.hstsHumanEquivalent", {
+    seconds: state.value.hsts_max_age,
+    duration: hstsHumanLabel.value,
+  })
+);
 </script>
 
 <template>
@@ -142,22 +166,6 @@ const { t } = useI18n();
     </SettingsItem>
 
     <SettingsItem
-      :title="t('security.rateLimitDisabled')"
-      :description="t('security.rateLimitDisabledDescription')"
-      :loading="pending"
-    >
-      <template #action>
-        <Switch v-model="state.rate_limit_disabled" :aria-label="t('security.rateLimitDisabled')" />
-      </template>
-    </SettingsItem>
-
-    <Alert v-if="state.rate_limit_disabled" variant="destructive" class="mt-2">
-      <AlertDescription>
-        {{ t("security.rateLimitDisabledWarning") }}
-      </AlertDescription>
-    </Alert>
-
-    <SettingsItem
       :title="t('security.redisRateLimitFailClosed')"
       :description="t('security.redisRateLimitFailClosedDescription')"
       :loading="pending"
@@ -187,15 +195,18 @@ const { t } = useI18n();
       :loading="pending"
     >
       <template #action>
-        <NumberStepper
-          class="min-w-48"
-          :model-value="state.hsts_max_age"
-          :min="0"
-          :step="86400"
-          :suffix="t('security.seconds')"
-          :aria-label="t('security.hstsMaxAge')"
-          @update:model-value="state.hsts_max_age = $event ?? DEFAULT_SECURITY.hsts_max_age"
-        />
+        <div class="flex flex-col gap-1">
+          <NumberStepper
+            class="min-w-48"
+            :model-value="state.hsts_max_age"
+            :min="0"
+            :step="86400"
+            :suffix="t('security.seconds')"
+            :aria-label="t('security.hstsMaxAge')"
+            @update:model-value="state.hsts_max_age = $event ?? DEFAULT_SECURITY.hsts_max_age"
+          />
+          <p class="text-data text-xs text-muted-foreground">{{ hstsHumanEquivalent }}</p>
+        </div>
       </template>
     </SettingsItem>
 
@@ -218,5 +229,31 @@ const { t } = useI18n();
         />
       </template>
     </SettingsItem>
+
+    <section
+      aria-labelledby="security-danger-zone-heading"
+      class="mt-6 rounded-lg border border-destructive-ink/35 px-4 pb-2"
+    >
+      <h3 id="security-danger-zone-heading" class="pt-4 text-sm font-semibold text-destructive-ink">
+        {{ t("security.dangerZone") }}
+      </h3>
+      <Alert v-if="state.rate_limit_disabled" variant="destructive" class="mt-3">
+        <AlertDescription>
+          {{ t("security.rateLimitDisabledWarning") }}
+        </AlertDescription>
+      </Alert>
+      <SettingsItem
+        :title="t('security.rateLimitDisabled')"
+        :description="t('security.rateLimitDisabledDescription')"
+        :loading="pending"
+      >
+        <template #action>
+          <Switch
+            v-model="state.rate_limit_disabled"
+            :aria-label="t('security.rateLimitDisabled')"
+          />
+        </template>
+      </SettingsItem>
+    </section>
   </SettingsSection>
 </template>

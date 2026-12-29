@@ -23,7 +23,7 @@ const props = withDefaults(
 );
 
 const sectionClass = computed(() => (props.dense ? "mt-2" : "mt-2.5"));
-const headingClass = computed(() => (props.dense ? "mb-1 text-[10px]" : "mb-1.5 text-[11px]"));
+const headingClass = computed(() => (props.dense ? "mb-1 text-[11px]" : "mb-1.5 text-[11px]"));
 </script>
 
 <template>

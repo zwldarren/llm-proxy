@@ -237,7 +237,7 @@ components:
 
 Settings, Instance Sign-in (Console Auth), and the three Account pages share the console gutter (`px-4 sm:px-6`). Align headers and forms to the same left edge. Limit form width for readability without centering the page. Use flat sections separated by hairlines instead of stacked cards.
 
-- **Settings** shows one topic at a time. Keep a grouped index visible on the right and substitute a compact picker on narrow screens. Search matches topic names and mounted field labels. General remains a group; there are no General/Advanced tabs. Honor legacy `?tab=advanced#…` links by selecting the topic named in the fragment. Changes save automatically; offer retry and restore on failure.
+- **Settings** shows all topics stacked in one scrollable page with a sticky right-hand grouped directory that highlights the current topic on scroll. Narrow screens replace the side directory with a compact picker and collapse save status to an icon-only indicator. Search matches topic names, group labels, topic ids, and mounted field labels; choosing a result scrolls to and focuses the matching field. General remains a group; there are no General/Advanced tabs. Legacy `?tab=` and fragment links scroll to their topic. Changes save automatically; offer retry and restore on failure.
 - **Account** keeps the Profile, Preferences, and Sign-in & security tabs and their individual routes.
 - **Instance Sign-in** keeps its sticky manual save bar, separate from personal credentials and Settings autosave.
 

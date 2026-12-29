@@ -88,6 +88,9 @@ describe("LoginView", () => {
     expect(password).toBeDefined();
     expect(passkey!.classes()).toContain("border");
     expect(password!.classes()).toContain("bg-primary");
+    expect(
+      password!.element.compareDocumentPosition(passkey!.element) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 
   it("promotes passkey sign-in after this browser has proven one", async () => {

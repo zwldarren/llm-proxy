@@ -29,7 +29,7 @@ const TIER_CHIP_CLASSES: Record<string, string> = {
 };
 
 export const TIER_CHIP_BASE =
-  "inline-flex items-center rounded-full border px-1.5 py-0 text-[10px] font-medium uppercase tracking-wide";
+  "inline-flex items-center rounded-full border px-1.5 py-0 text-[11px] font-medium uppercase tracking-wide";
 
 export function tierChipClass(tier?: string | null): string {
   const tint =

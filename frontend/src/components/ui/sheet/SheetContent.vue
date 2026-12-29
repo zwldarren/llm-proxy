@@ -2,8 +2,8 @@
 import type { DialogContentEmits, DialogContentProps } from "reka-ui";
 import type { HTMLAttributes } from "vue";
 import { reactiveOmit } from "@vueuse/core";
-import { computed } from "vue";
-import { useForwardPropsEmits } from "reka-ui";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { injectDialogRootContext, useForwardPropsEmits } from "reka-ui";
 import { cn } from "@/lib/utils";
 import DialogSurface from "../dialog/DialogSurface.vue";
 import type { SurfaceLayer } from "../dialog/layers";
@@ -40,6 +40,73 @@ const delegatedProps = reactiveOmit(
   "layer"
 );
 const forwarded = useForwardPropsEmits(delegatedProps, emits);
+
+// Sheets often open via a plain v-model button rather than DialogTrigger, so
+// reka-ui has no trigger ref and its focus-before-open record can already be
+// inside a previously open layer. Track the opener ourselves and return focus
+// to it once the exit animation has released the background inert lock.
+const rootContext = injectDialogRootContext(null);
+let openerElement: HTMLElement | null = null;
+let restoreTimer: ReturnType<typeof setTimeout> | null = null;
+
+function currentActiveElement(): Element | null {
+  return typeof document === "undefined" ? null : document.activeElement;
+}
+
+if (rootContext) {
+  if (rootContext.open.value) {
+    const active = currentActiveElement();
+    if (active instanceof HTMLElement && active !== document.body) openerElement = active;
+  }
+  watch(
+    () => rootContext.open.value,
+    (isOpen, wasOpen) => {
+      if (isOpen && !wasOpen) {
+        const active = currentActiveElement();
+        openerElement =
+          active instanceof HTMLElement &&
+          active !== document.body &&
+          active !== document.documentElement
+            ? active
+            : null;
+      }
+    },
+    { flush: "sync" }
+  );
+}
+
+function handleCloseAutoFocus(event: Event) {
+  if (event.defaultPrevented || !openerElement) return;
+  const target = openerElement;
+  if (!target.isConnected) return;
+  event.preventDefault();
+  if (restoreTimer) clearTimeout(restoreTimer);
+  restoreTimer = setTimeout(() => {
+    restoreTimer = null;
+    if (!target.isConnected) return;
+    // Another surface may have taken focus while this one was closing.
+    const active = currentActiveElement();
+    const closingContent = event.target instanceof HTMLElement ? event.target : null;
+    const focusMovedElsewhere =
+      active &&
+      active !== document.body &&
+      active !== document.documentElement &&
+      active !== target &&
+      !(closingContent && closingContent.contains(active));
+    if (focusMovedElsewhere) return;
+    target.focus({ preventScroll: true });
+    if (currentActiveElement() !== target) {
+      restoreTimer = setTimeout(() => {
+        restoreTimer = null;
+        if (target.isConnected) target.focus({ preventScroll: true });
+      }, 350);
+    }
+  }, 0);
+}
+
+onBeforeUnmount(() => {
+  if (restoreTimer) clearTimeout(restoreTimer);
+});
 
 const BASE_CLASS =
   "fixed flex flex-col gap-0 overflow-hidden border-border/80 bg-card p-0 text-card-foreground shadow-overlay transition ease-in-out pb-[env(safe-area-inset-bottom,0px)] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:duration-300 data-[state=open]:duration-500";
@@ -82,6 +149,7 @@ const classes = computed(() => {
     :content-class="classes"
     :show-close-button="showCloseButton"
     :layer="layer"
+    @close-auto-focus="handleCloseAutoFocus"
   >
     <slot />
   </DialogSurface>

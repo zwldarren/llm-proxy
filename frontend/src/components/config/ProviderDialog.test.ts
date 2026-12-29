@@ -68,6 +68,14 @@ vi.mock("@/components/ui/select", () => ({
 vi.mock("@/components/common/BrandMark.vue", () => ({
   default: { inheritAttrs: false, template: "<span />" },
 }));
+vi.mock("@/components/common/ConfirmDialog.vue", () => ({
+  default: {
+    props: ["open", "title"],
+    emits: ["update:open", "confirm"],
+    template:
+      "<div v-if='open' data-testid='discard-confirm'><button type='button' data-testid='confirm-discard' @click=\"$emit('confirm')\">OK</button></div>",
+  },
+}));
 
 const revealProviderKey = vi.fn();
 const createProvider = vi.fn();
@@ -334,5 +342,27 @@ describe("ProviderDialog API keys", () => {
     expect(payload.api_keys).toEqual([
       { id: 7, label: "primary", weight: 2, enabled: true, api_key: "sk-replacement" },
     ]);
+  });
+});
+
+describe("ProviderDialog unsaved-change guard", () => {
+  it("closes immediately when the form is untouched", async () => {
+    const wrapper = await mountDialog();
+    await buttonByText(wrapper, "common.cancel").trigger("click");
+
+    expect(wrapper.emitted("update:open")).toEqual([[false]]);
+    expect(wrapper.find('[data-testid="discard-confirm"]').exists()).toBe(false);
+  });
+
+  it("asks before discarding a modified form and closes on confirm", async () => {
+    const wrapper = await mountDialog();
+    await wrapper.find("input#name").setValue("draft-provider");
+
+    await buttonByText(wrapper, "common.cancel").trigger("click");
+    expect(wrapper.emitted("update:open")).toBeUndefined();
+    expect(wrapper.find('[data-testid="discard-confirm"]').exists()).toBe(true);
+
+    await wrapper.find('[data-testid="confirm-discard"]').trigger("click");
+    expect(wrapper.emitted("update:open")).toEqual([[false]]);
   });
 });

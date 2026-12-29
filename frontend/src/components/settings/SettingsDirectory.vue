@@ -64,7 +64,7 @@ function selectFirst() {
         @keydown.enter.prevent="!$event.isComposing && selectFirst()"
       />
     </div>
-    <div class="min-h-0 space-y-4 overflow-y-auto overscroll-contain">
+    <div class="min-h-0 max-h-[calc(100dvh-13rem)] space-y-4 overflow-y-auto overscroll-contain">
       <p v-if="!results.length" role="status" class="px-2 text-sm text-muted-foreground">
         {{ t("common.noResults") }}
       </p>

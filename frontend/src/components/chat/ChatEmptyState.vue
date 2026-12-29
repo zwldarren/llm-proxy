@@ -99,7 +99,7 @@ const templates = [
           </span>
 
           <span class="flex min-w-0 items-center gap-1.5">
-            <StatusBadge variant="http" http-method="POST" class="font-mono text-[10px]">
+            <StatusBadge variant="http" http-method="POST" class="font-mono text-[11px]">
               POST
             </StatusBadge>
             <code

@@ -734,14 +734,14 @@ defineExpose({
                           <Badge
                             v-if="score.reasoning_effort"
                             variant="outline"
-                            class="h-4 px-1 py-0 font-mono text-[10px] text-muted-foreground"
+                            class="h-4 px-1 py-0 font-mono text-[11px] text-muted-foreground"
                           >
                             {{ score.reasoning_effort }}
                           </Badge>
                           <Badge
                             v-if="isSelectedScorecard(score)"
                             variant="outline"
-                            class="h-4 px-1.5 py-0 text-[10px] border-primary/40 bg-primary/15 text-primary"
+                            class="h-4 px-1.5 py-0 text-[11px] border-primary/40 bg-primary/15 text-primary"
                           >
                             {{ t("logs.routing.selectedBadge") }}
                           </Badge>

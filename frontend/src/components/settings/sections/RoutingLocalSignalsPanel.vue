@@ -558,7 +558,7 @@ const embeddingOptions = computed(() => {
                 v-for="bucket in row.buckets"
                 :key="`${bucket.scope}:${bucket.bucket}`"
                 variant="outline"
-                class="h-4 px-1.5 py-0 font-mono text-[10px] text-muted-foreground tabular-nums"
+                class="h-4 px-1.5 py-0 font-mono text-[11px] text-muted-foreground tabular-nums"
               >
                 {{ bucket.bucket }}: {{ bucket.reward_mean.toFixed(2) }} ({{
                   bucket.quality_samples

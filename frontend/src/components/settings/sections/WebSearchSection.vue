@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { SettingsItem, SettingsSection } from "@/components/settings";
 import CollapsiblePanel from "@/components/common/CollapsiblePanel.vue";
+import PasswordInput from "@/components/common/PasswordInput.vue";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -154,6 +156,70 @@ function setNumberField(field: WebSearchProviderField, value: number | null): vo
 function fieldInputId(field: WebSearchProviderField): string {
   return `websearch-${state.value.provider}-${field.name}`;
 }
+
+const replacingSecrets = ref<Record<string, boolean>>({});
+const replacementDrafts = ref<Record<string, string>>({});
+const secretBackups = ref<Record<string, string>>({});
+
+function rawPasswordValue(field: WebSearchProviderField): string {
+  return String(providerBlock(state.value.provider)?.[field.name] ?? "");
+}
+
+function hasStoredPassword(field: WebSearchProviderField): boolean {
+  return rawPasswordValue(field).length > 0;
+}
+
+function maskedSecretLabel(field: WebSearchProviderField): string {
+  const raw = rawPasswordValue(field);
+  return raw.includes("****") ? raw : "********";
+}
+
+function isReplacingSecret(field: WebSearchProviderField): boolean {
+  return replacingSecrets.value[fieldInputId(field)] === true;
+}
+
+function startReplaceSecret(field: WebSearchProviderField) {
+  const id = fieldInputId(field);
+  secretBackups.value[id] = rawPasswordValue(field);
+  replacementDrafts.value[id] = "";
+  replacingSecrets.value[id] = true;
+}
+
+function cancelReplaceSecret(field: WebSearchProviderField) {
+  const id = fieldInputId(field);
+  if (secretBackups.value[id] !== undefined) {
+    setField(field, secretBackups.value[id]);
+  }
+  delete replacingSecrets.value[id];
+  delete replacementDrafts.value[id];
+  delete secretBackups.value[id];
+}
+
+function setReplacementSecret(field: WebSearchProviderField, value: string) {
+  replacementDrafts.value[fieldInputId(field)] = value;
+  setField(field, value);
+}
+
+watch(
+  () => state.value.provider,
+  () => {
+    replacingSecrets.value = {};
+    replacementDrafts.value = {};
+    secretBackups.value = {};
+  }
+);
+
+watch(
+  () => props.autoSave.pending.value,
+  (isPending, wasPending) => {
+    // Once the write settles, return to the masked stored-key view.
+    if (wasPending && !isPending) {
+      replacingSecrets.value = {};
+      replacementDrafts.value = {};
+      secretBackups.value = {};
+    }
+  }
+);
 </script>
 
 <template>
@@ -284,14 +350,69 @@ function fieldInputId(field: WebSearchProviderField): string {
                 {{ fieldLabel(field) }}
                 <span v-if="field.required" class="text-status-error">*</span>
               </Label>
+              <template v-if="field.type === 'password'">
+                <div
+                  v-if="hasStoredPassword(field) && !isReplacingSecret(field)"
+                  class="flex items-start gap-2"
+                >
+                  <Input
+                    :id="fieldInputId(field)"
+                    :model-value="maskedSecretLabel(field)"
+                    type="text"
+                    readonly
+                    :aria-label="fieldLabel(field)"
+                    class="w-full bg-muted/50 font-mono text-sm"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    class="shrink-0"
+                    :aria-label="`${t('settings.webSearchReplaceKey')}: ${fieldLabel(field)}`"
+                    @click="startReplaceSecret(field)"
+                  >
+                    {{ t("settings.webSearchReplaceKey") }}
+                  </Button>
+                </div>
+                <div v-else class="space-y-2">
+                  <PasswordInput
+                    :id="fieldInputId(field)"
+                    :model-value="
+                      isReplacingSecret(field)
+                        ? (replacementDrafts[fieldInputId(field)] ?? '')
+                        : String(fieldValue(field) ?? '')
+                    "
+                    :placeholder="fieldPlaceholder(field)"
+                    :aria-label="fieldLabel(field)"
+                    autocomplete="off"
+                    class="w-full bg-background font-mono text-sm"
+                    @update:model-value="
+                      isReplacingSecret(field)
+                        ? setReplacementSecret(field, String($event))
+                        : setField(field, String($event))
+                    "
+                  />
+                  <Button
+                    v-if="isReplacingSecret(field)"
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    class="text-muted-foreground"
+                    @click="cancelReplaceSecret(field)"
+                  >
+                    {{ t("common.cancel") }}
+                  </Button>
+                </div>
+              </template>
               <Input
+                v-else
                 :id="fieldInputId(field)"
                 :model-value="String(fieldValue(field) ?? '')"
-                :type="field.type === 'password' ? 'password' : 'text'"
+                type="text"
                 :placeholder="fieldPlaceholder(field)"
                 :aria-label="fieldLabel(field)"
                 autocomplete="off"
-                class="font-mono text-sm w-full bg-background"
+                class="w-full bg-background font-mono text-sm"
                 @update:model-value="setField(field, String($event))"
               />
               <p v-if="fieldHelp(field)" class="text-xs text-muted-foreground">

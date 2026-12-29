@@ -34,7 +34,9 @@ const { t } = useI18n();
       </SheetHeader>
       <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
         <div class="space-y-2">
-          <Label for="member-email">{{ t("accountSecurity.email") }}</Label>
+          <Label for="member-email"
+            >{{ t("accountSecurity.email") }} <span class="text-status-error">*</span></Label
+          >
           <Input
             id="member-email"
             v-model="email"
