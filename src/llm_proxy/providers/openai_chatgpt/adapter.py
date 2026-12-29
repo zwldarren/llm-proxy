@@ -72,6 +72,7 @@ class OpenAIChatGPTAdapter(ChatCapabilityMixin, BaseHttpProvider):
     DISPLAY_NAME_ZH = "OpenAI (ChatGPT OAuth)"
     LOBE_ICON_ID = "openai"
     LOBE_ICON_VARIANT = "mono"
+    SUPPORTS_QUOTA = True
 
     DEFAULT_BASE_URL = "https://api.openai.com/v1"
     native_protocols = frozenset({"openresponses"})

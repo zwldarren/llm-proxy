@@ -26,6 +26,7 @@ from llm_proxy.api.lifecycle import (
     startup_mcp_servers,
     startup_protocols,
     startup_provider_keys,
+    startup_provider_quota_cache,
     startup_provider_stats,
     startup_redis,
     startup_tracing,
@@ -127,6 +128,7 @@ async def lifespan(app: FastAPI):
         await startup_circuit_breaker(app)
         await startup_provider_stats(app)
         await startup_provider_keys(app)
+        await startup_provider_quota_cache(app)
         benchmark_task, benchmark_stop = await startup_benchmark_sync(app)
         yield
         # Cancel any in-flight background OpenResponses tasks (e.g. background

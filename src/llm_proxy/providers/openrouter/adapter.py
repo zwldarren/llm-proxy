@@ -61,6 +61,7 @@ class OpenRouterAdapter(
     DISPLAY_NAME_ZH = "OpenRouter"
     LOBE_ICON_ID = "openrouter"
     LOBE_ICON_VARIANT = "mono"
+    SUPPORTS_QUOTA = True
 
     DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
     _REASONING_FIELD = "reasoning"

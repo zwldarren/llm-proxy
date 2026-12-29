@@ -26,6 +26,14 @@ export const OAUTH_CALLBACK_PATH = "/api/config/providers/oauth/callback";
  */
 export const OAUTH_LOOPBACK_REDIRECT_URI = "http://127.0.0.1:1455/auth/callback";
 
+/**
+ * Redirect URI pre-registered for the Codex CLI client
+ * (`app_EMoamEEZ73f0CkXaXp7hrann`). OpenAI redirects the browser here after
+ * sign-in; the operator copies the full URL from the address bar and pastes it
+ * back into the console.
+ */
+export const CODEX_COMPANION_REDIRECT_URI = "http://localhost:1455/auth/callback";
+
 /** Plan-usage scope the granted token must carry (`PLAN_USAGE_SCOPE` upstream). */
 export const PLAN_USAGE_SCOPE = "chatgpt.tokens.use.direct";
 

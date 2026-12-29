@@ -466,6 +466,14 @@ async def startup_provider_keys(app: FastAPI) -> None:
     logger.debug("Provider key runtime initialized")
 
 
+async def startup_provider_quota_cache(app: FastAPI) -> None:
+    """Install the per-worker provider quota TTL cache."""
+    from llm_proxy.providers.quota.cache import ProviderQuotaCache
+
+    runtime_services(app).install_provider_quota_cache(ProviderQuotaCache())
+    logger.debug("Provider quota cache initialized")
+
+
 async def startup_experience_store(app: FastAPI) -> None:
     """Hydrate the routing experience store once, after migrations.
 

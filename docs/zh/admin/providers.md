@@ -111,6 +111,42 @@ thought signature 的回放规则：真正的 Anthropic 会校验签名；DeepSe
 - 令牌生命周期：访问令牌（约 1 小时）与轮换刷新令牌（约 30 天）落盘加密存储，并在临近过期或上游返回 `401` 时自动刷新。
 - 模型列表：拉取模型时携带 OAuth 访问令牌请求 `GET /v1/models`，返回当前已登录账号可见的模型目录。
 
+### 在「提供商」页面查看额度与余额
+
+支持上游查询的提供商类型（`command-code`、`opencode-go`、`openai-chatgpt`、`deepseek`、`openrouter`）会在**提供商**表格中显示**额度 / 余额**列，并在编辑侧边栏中提供**额度**标签页。列表视图同样显示紧凑摘要，点击即可打开详情弹窗，查看各窗口进度条、重置倒计时、余额明细并手动刷新。查询结果默认缓存 60 秒，修改提供商配置后会立即重新拉取。
+
+| 提供商类型 | 上游数据来源 | 显示内容 |
+| --- | --- | --- |
+| `opencode-go` | 使用提供商 API 密钥请求 `GET <base>/v1/usage`（如 `https://opencode.ai/inference/go/v1/usage`） | `rolling`（5 小时）、`weekly`、`monthly` 三个窗口的已用比例与重置时间。上游返回 `403` 时提示无有效订阅。 |
+| `command-code` | `api.commandcode.ai` 的 `GET /alpha/billing/credits` 和 `GET /alpha/billing/subscriptions` | 月度额度、额外额度、套餐名称和 5 小时 / 每周消费窗口。订阅详情接口超时或失败时仍正常显示额度和窗口。 |
+| `deepseek` | `GET /user/balance`（自动从 `base_url` 去掉末尾 `/v1`） | 按币种（`CNY`、`USD`）的可用余额、赠送与充值拆分，以及当前余额是否足够调用 API。 |
+| `openrouter` | `GET /api/v1/credits` 和 `GET /api/v1/key` | 密钥有权限时显示账户总余额（`total_credits - total_usage`）和单密钥限额。普通推理密钥访问 `/credits` 常返回 `403`，此时控制台明确提示账户余额不可见，并仅在设置了单密钥限额或预算时展示密钥限额；查看账户总余额需使用管理密钥或组织管理员密钥。 |
+| `openai-chatgpt` | 见下方说明 | 通过可选的 Codex 伴随登录读取共享套餐窗口，或跳转到 ChatGPT 设置查看。 |
+
+::: warning OpenAI（Sign in with ChatGPT）额度查询限制
+OpenAI 不允许 Sign in with ChatGPT（`chatgpt.tokens.use.direct`）令牌查询剩余套餐额度。用这类令牌请求 `chatgpt.com/backend-api/wham/usage` 会返回 `401`，`/v1/responses` 的响应也不携带套餐限额请求头。这一限制来自 OpenAI 官方策略。
+:::
+
+未做额外配置时，控制台会如实说明这一限制，并提供直达 [ChatGPT 设置 → 使用统计](https://chatgpt.com/settings/usage) 的链接。
+
+如果你希望在控制台内直接看到共享的 ChatGPT 套餐窗口（5 小时、每周以及额度余额），可以在该提供商的**额度**标签页中绑定一个**用于查询额度的 Codex 登录**：
+
+1. 点击「绑定 Codex 登录」，在打开的页面中登录**与此提供商的 ChatGPT 登录相同的 ChatGPT 账号和工作区**。
+2. 授权后浏览器会跳转到 `http://localhost:1455/auth/callback`，页面打不开属于正常现象。复制地址栏中的完整 URL。
+3. 把 URL 粘贴到回调输入框，点击「绑定」。
+
+代理如何保证数字准确：
+
+- Codex 伴随令牌仅用于向 `chatgpt.com/backend-api/wham/usage/chatpass/apps` 和 `/wham/usage` 发起只读 `GET` 请求。推理请求继续使用你的 Sign in with ChatGPT 令牌发往 `api.openai.com`，后者绝不会被发送到 `chatgpt.com`。
+- 显示数字之前，代理会在 `/chatpass/apps` 中校验是否存在且仅存在一个与当前提供商 `client_id` 匹配的注册项。匹配不到或匹配到多个（例如绑定了另一个 ChatGPT 账号的 Codex 登录）时，控制台拒绝展示其他账号的额度并给出提示。
+- Codex 伴随令牌加密存储并自动刷新，点击「解绑」即删除。在 ChatGPT 设置中为特定客户端单独设置的限额与共享套餐窗口相互独立，仍需在 ChatGPT 设置中调整。
+
+管理接口（均需管理员权限）：
+
+- `GET /api/config/providers/{name}/quota`（加 `?force=true` 跳过缓存）
+- `POST /api/config/providers/{name}/quota/refresh`
+- 伴随登录接口：`GET /api/config/providers/{name}/quota/companion/status`、`POST .../companion/start`、`POST .../companion/complete`、`DELETE .../companion`。
+
 ### OpenCode（`opencode-zen` / `opencode-go`）
 
 接入 OpenCode 网关请使用专用的 `opencode-zen` 或 `opencode-go` 类型。通用的 `openai-compatible` 提供商不会发送网关要求的身份头和会话头。

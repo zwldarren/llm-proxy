@@ -74,6 +74,10 @@ class BaseAdapter(ABC):
     #: :meth:`resolve_reasoning_wire` instead.
     REASONING_WIRE: ClassVar[WireDialect | None] = WireDialect.OPENAI_CHAT
 
+    #: Whether the admin API can read subscription quota or balance for this
+    #: upstream (``GET /api/config/providers/{name}/quota``).
+    SUPPORTS_QUOTA: ClassVar[bool] = False
+
     def __init__(self, **kwargs: Any) -> None:
         super().__init__()
 
@@ -630,6 +634,7 @@ class ProviderTypeInfo:
     name_zh: str
     icon_id: str | None = None
     icon_variant: str = "color"
+    supports_quota: bool = False
 
 
 def list_providers() -> list[str]:
@@ -653,6 +658,7 @@ def list_provider_types() -> list[ProviderTypeInfo]:
                 icon_variant=(getattr(cls, "LOBE_ICON_VARIANT", "") or "color")
                 if icon_id
                 else "color",
+                supports_quota=bool(getattr(cls, "SUPPORTS_QUOTA", False)),
             )
         )
     return sorted(types, key=lambda info: (info.name_en.casefold(), info.type))

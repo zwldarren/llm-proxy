@@ -366,6 +366,9 @@ async def update_provider(
 
     await commit_and_reload(session, request)
     get_oauth_token_manager().invalidate(name)
+    quota_cache = runtime_services(request).provider_quota_cache()
+    if quota_cache is not None:
+        quota_cache.invalidate(name)
 
     # The update path leaves the key encrypted; re-read so the response
     # carries a meaningful masked key (plaintext never leaves the server).
@@ -396,5 +399,8 @@ async def delete_provider(
 
     await commit_and_reload(session, request)
     get_oauth_token_manager().invalidate(name)
+    quota_cache = runtime_services(request).provider_quota_cache()
+    if quota_cache is not None:
+        quota_cache.invalidate(name)
 
     return {"message": f"Provider '{name}' deleted successfully"}

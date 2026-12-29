@@ -16,6 +16,8 @@ import ProviderDialog from "@/components/config/ProviderDialog.vue";
 import ViewToggle from "@/components/common/ViewToggle.vue";
 import { ProviderCircuitBadge, ProviderListItem } from "@/components/providers";
 import ProviderOAuthBadge from "@/components/providers/ProviderOAuthBadge.vue";
+import ProviderQuotaSummaryCell from "@/components/providers/ProviderQuotaSummaryCell.vue";
+import { supportsProviderQuota } from "@/components/providers/providerQuota";
 import {
   providerKeyCount,
   providerRequiresKey,
@@ -38,6 +40,8 @@ import { useTableSort } from "@/composables/useTableSort";
 import { useViewMode } from "@/composables/useViewMode";
 import { useProviderStore } from "@/stores/providers";
 import { useModelStore } from "@/stores/models";
+import { useProviderTypesStore } from "@/stores/providerTypes";
+import { useProviderQuotaStore } from "@/stores/providerQuota";
 import { circuitBreakerApi } from "@/services/api/config";
 import { STORAGE_KEYS } from "@/constants/storageKeys";
 import type { ProviderRead } from "@/types/schemas";
@@ -48,6 +52,8 @@ const { t } = useI18n();
 const { handleDeleteError } = useErrorHandler();
 const providerStore = useProviderStore();
 const modelStore = useModelStore();
+const providerTypesStore = useProviderTypesStore();
+const providerQuotaStore = useProviderQuotaStore();
 const { typeOptions, providerMark, ensureLoaded: ensureProviderTypesLoaded } = useProviderTypes();
 
 const showCreateDialog = ref(false);
@@ -85,6 +91,12 @@ async function loadOperationalStatus() {
 // to drop nanogpt, so a provider of that type appeared in the table with no chip
 // that could isolate it.
 const providerTypes = computed(() => typeOptions.value);
+
+const showQuotaColumn = computed(
+  () =>
+    isLoading.value ||
+    providers.value.some((p) => supportsProviderQuota(p.type, providerTypesStore.types))
+);
 
 const {
   searchQuery,
@@ -131,6 +143,7 @@ const openEditDialog = (provider: ProviderRead) => {
 };
 
 const onSaved = async () => {
+  providerQuotaStore.clearQuota(selectedProvider.value?.name);
   await providerStore.fetchProviders(true);
 };
 
@@ -146,6 +159,7 @@ const confirmDelete = async () => {
   isDeleting.value = true;
   try {
     await providerStore.deleteProvider(name);
+    providerQuotaStore.clearQuota(name);
     showDeleteDialog.value = false;
     toast.success(t("common.success"), {
       description: t("providers.deleteSuccess"),
@@ -244,6 +258,7 @@ onMounted(() => {
               <TableHead>{{ t("providers.baseUrl") }}</TableHead>
               <TableHead>{{ t("providers.keysColumn") }}</TableHead>
               <TableHead>{{ t("providers.modelsColumn") }}</TableHead>
+              <TableHead v-if="showQuotaColumn">{{ t("providers.quotaColumn") }}</TableHead>
               <TableHead>{{ t("providers.circuitColumn") }}</TableHead>
               <TableHead class="w-24 text-right">{{ t("common.actions") }}</TableHead>
             </TableRow>
@@ -328,6 +343,9 @@ onMounted(() => {
                   {{ modelCounts[provider.name] ?? 0 }}
                 </RouterLink>
               </TableCell>
+              <TableCell v-if="showQuotaColumn">
+                <ProviderQuotaSummaryCell :provider="provider" />
+              </TableCell>
               <TableCell>
                 <ProviderCircuitBadge :provider-name="provider.name" :circuits="circuitStates" />
               </TableCell>
@@ -358,7 +376,11 @@ onMounted(() => {
                 </div>
               </TableCell>
             </TableRow>
-            <EmptyTableRow v-if="sortedProviders.length === 0" :colspan="8" @clear="clearFilters" />
+            <EmptyTableRow
+              v-if="sortedProviders.length === 0"
+              :colspan="showQuotaColumn ? 9 : 8"
+              @clear="clearFilters"
+            />
           </TableBody>
         </Table>
 

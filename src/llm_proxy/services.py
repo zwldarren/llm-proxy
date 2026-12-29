@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from llm_proxy.database.redis_client import RedisClient
     from llm_proxy.http.client import ProviderHTTPClientManager
     from llm_proxy.mcp.manager import MCPProxyManager
+    from llm_proxy.providers.quota.cache import ProviderQuotaCache
     from llm_proxy.routing.benchmark_sync import BenchmarkPriorStore
     from llm_proxy.routing.implicit_feedback import ImplicitFeedbackTracker
     from llm_proxy.routing.model_experience import ModelExperienceStore
@@ -255,6 +256,10 @@ class RuntimeServices:
         """
         return self._read("url_validation_executor")
 
+    def provider_quota_cache(self) -> ProviderQuotaCache | None:
+        """The per-worker provider quota TTL cache, or ``None`` when not installed."""
+        return self._read("provider_quota_cache")
+
     # Installation: the only writers of these slots. Called by the lifespan,
     # except the web-search interceptor, which the runtime swaps from the request path.
     # Called by the lifespan, except ``install_web_search_interceptor``, which the
@@ -288,6 +293,10 @@ class RuntimeServices:
     def install_provider_keys(self, runtime: ProviderKeyRuntime) -> None:
         """Install the provider key cooldown/rotation runtime (``startup_provider_keys``)."""
         self._state.provider_keys = runtime
+
+    def install_provider_quota_cache(self, cache: ProviderQuotaCache) -> None:
+        """Install the provider quota TTL cache (``startup_provider_quota_cache``)."""
+        self._state.provider_quota_cache = cache
 
     def install_experience_store(self, store: ModelExperienceStore) -> None:
         """Install the routing experience store (``startup_experience_store``)."""

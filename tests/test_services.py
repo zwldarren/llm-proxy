@@ -84,6 +84,7 @@ class TestOptionalServices:
         assert services.circuit_breaker() is None
         assert services.provider_stats() is None
         assert services.provider_keys_or_none() is None
+        assert services.provider_quota_cache() is None
         assert services.batch_retention_sweeper() is None
         assert services.mcp_manager() is None
         assert services.web_search_interceptor() is None
@@ -135,6 +136,8 @@ class TestInstallers:
         services.install_circuit_breaker(MagicMock())
         services.install_provider_stats(MagicMock())
         services.install_provider_keys(MagicMock())
+        quota_cache = MagicMock()
+        services.install_provider_quota_cache(quota_cache)
         sweeper = MagicMock()
         services.install_batch_retention_sweeper(sweeper)
         services.install_mcp_manager(MagicMock())
@@ -148,6 +151,7 @@ class TestInstallers:
         assert state.circuit_breaker is not None
         assert state.provider_stats is not None
         assert state.provider_keys is not None
+        assert state.provider_quota_cache is quota_cache
         assert state.batch_retention_sweeper is sweeper
         assert state.mcp_manager is not None
         assert state.protocol_processors["openai"] is not None

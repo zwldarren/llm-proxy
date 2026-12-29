@@ -177,6 +177,65 @@ subscription (Plus, Pro, or Business) instead of a platform API key.
 - Model listing: fetching models queries `GET /v1/models` with the OAuth access
   token and returns the models visible to the signed-in account.
 
+### Quota and balance on the Providers page
+
+The Providers page shows a **Quota / Balance** column (and a **Quota** tab in the
+provider edit sheet) for provider types that expose quota or balance upstream:
+`command-code`, `opencode-go`, `openai-chatgpt`, `deepseek`, and `openrouter`.
+Both table cells and list rows link to a detail dialog with per-window progress
+bars, reset countdowns, balances, and a manual refresh button. Results are cached
+for 60 seconds and refreshed immediately after you edit a provider or change its
+credentials.
+
+| Provider type | Upstream source | What the console shows |
+| --- | --- | --- |
+| `opencode-go` | `GET <base>/v1/usage` (for example `https://opencode.ai/inference/go/v1/usage`) with the provider API key | `rolling` (5h), `weekly`, and `monthly` usage windows with percent used and reset time. Returns a "no subscription" state on HTTP `403`. |
+| `command-code` | `GET /alpha/billing/credits` and `GET /alpha/billing/subscriptions` on `api.commandcode.ai` | Monthly and extra credits, plan name, and 5-hour / weekly spend windows. If the subscription endpoint fails or is slow, credits and windows still render. |
+| `deepseek` | `GET /user/balance` (derived from `base_url` without a trailing `/v1`) | Remaining balance per currency (`CNY`, `USD`), granted vs. topped-up split, and whether the balance is sufficient for API calls. |
+| `openrouter` | `GET /api/v1/credits` and `GET /api/v1/key` | Account credits (`total_credits - total_usage`) when the key is allowed to read them, plus the per-key credit limit and remaining spend cap. Standard inference keys often get `403` on `/credits`; the console then labels account balance as unavailable and shows key-limit figures only when a per-key limit or budget is set. Use a management key or org-admin key for account totals. |
+| `openai-chatgpt` | See below | Plan windows via an optional Codex companion login, or a link to ChatGPT Settings → Usage. |
+
+::: warning OpenAI (Sign in with ChatGPT) quota
+OpenAI does not let Sign in with ChatGPT (`chatgpt.tokens.use.direct`) tokens read
+remaining plan quota. Requests with that token to `chatgpt.com/backend-api/wham/usage`
+return `401`, and `/v1/responses` responses do not carry plan-limit headers.
+OpenAI enforces this restriction on Sign in with ChatGPT tokens.
+:::
+
+Without extra setup, the console explains this limitation and links directly to
+[ChatGPT Settings → Usage](https://chatgpt.com/settings/usage).
+
+To show shared ChatGPT plan windows (5-hour and weekly, plus credits when present)
+inside the console, you can optionally link a **Codex login for quota reading** in
+the provider's **Quota** tab:
+
+1. Click **Link Codex login** and sign in to **the same ChatGPT account and
+   workspace** used for the provider's ChatGPT sign-in.
+2. After authorization, the browser redirects to `http://localhost:1455/auth/callback`.
+   The page may fail to load; copy the full URL from the browser's address bar.
+3. Paste the URL into the callback field and click **Link**.
+
+How the proxy keeps the numbers honest:
+
+- The Codex companion token is used only for read-only `GET` calls to
+  `chatgpt.com/backend-api/wham/usage/chatpass/apps` and `/wham/usage`. Inference
+  continues to use your Sign in with ChatGPT token on `api.openai.com`, and that
+  token is never sent to `chatgpt.com`.
+- Before reporting numbers, the proxy checks `/chatpass/apps` for exactly one
+  registration matching this provider's issued `client_id`. If there is no match
+  or more than one (for example, you linked a Codex login from a different ChatGPT
+  account), the console refuses to show another account's quota and explains why.
+- The Codex companion tokens are encrypted at rest and refreshed automatically.
+  Clicking **Unlink** deletes them. App-specific limits configured per client in
+  ChatGPT settings are separate from shared plan windows and can still only be
+  edited in ChatGPT settings.
+
+Admin endpoints (all require the admin role):
+
+- `GET /api/config/providers/{name}/quota` (add `?force=true` to bypass the cache)
+- `POST /api/config/providers/{name}/quota/refresh`
+- `GET` / `POST` `/api/config/providers/{name}/quota/companion/status` / `start` / `complete`, and `DELETE .../quota/companion` for the OpenAI Codex companion login.
+
 ### OpenCode (`opencode-zen` / `opencode-go`)
 
 Use the dedicated `opencode-zen` or `opencode-go` provider types for this gateway.

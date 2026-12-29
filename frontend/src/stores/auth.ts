@@ -95,6 +95,7 @@ export const useAuthStore = defineStore("auth", () => {
     // show the previous user's catalog after logout/login as someone else.
     import("@/stores/catalog").then((m) => m.useCatalogStore().reset()).catch(() => {});
     import("@/stores/providerTypes").then((m) => m.useProviderTypesStore().reset()).catch(() => {});
+    import("@/stores/providerQuota").then((m) => m.useProviderQuotaStore().reset()).catch(() => {});
     // The chat transcript persists in localStorage; drop it so the next user
     // on this browser never sees the previous user's conversation.
     import("@/stores/chat").then((m) => m.useChatStore().reset()).catch(() => {});

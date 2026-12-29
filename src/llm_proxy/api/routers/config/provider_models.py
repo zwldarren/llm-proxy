@@ -1,12 +1,10 @@
 import httpx2
 from fastapi import APIRouter, Depends, Request
-from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from llm_proxy.api.dependencies import get_async_session_dep, get_http_client, require_admin_role
-from llm_proxy.api.routers.config.helpers import get_config_repository
+from llm_proxy.api.routers.config.helpers import build_provider_key_config, get_config_repository
 from llm_proxy.api.schemas.providers import ProviderModelsResponse
-from llm_proxy.config.types.provider import ProviderApiKeyConfig, ProviderConfig
 from llm_proxy.core.adapter import get_adapter
 from llm_proxy.core.errors.classification import is_key_level_status
 from llm_proxy.core.exceptions import (
@@ -47,20 +45,7 @@ async def list_provider_models(
     base_url = provider.base_url
     runtime = runtime_services(request).provider_keys()
 
-    key_config = ProviderConfig(
-        type=provider_type,
-        api_key=SecretStr(getattr(provider, "api_key", "") or ""),
-        api_keys=[
-            ProviderApiKeyConfig(
-                id=row.id,
-                label=row.label,
-                api_key=SecretStr(row.api_key or ""),
-                weight=row.weight,
-                enabled=row.enabled,
-            )
-            for row in (getattr(provider, "api_keys", None) or [])
-        ],
-    )
+    key_config = build_provider_key_config(provider, provider_type)
     slots = key_slots_from_provider(key_config)
     requires_key = provider_requires_key(key_config)
     if provider_type not in _NO_AUTH_PROVIDERS and not slots:

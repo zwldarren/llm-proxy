@@ -33,6 +33,7 @@ class CommandCodeAdapter(OpenCodeGatewayAdapter):
     DISPLAY_NAME_ZH = "Command Code"
     LOBE_ICON_ID = "commandcode"
     LOBE_ICON_VARIANT = "mono"
+    SUPPORTS_QUOTA = True
 
     DEFAULT_BASE_URL = "https://api.commandcode.ai/provider/v1"
 

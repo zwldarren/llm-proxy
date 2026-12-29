@@ -25,6 +25,7 @@ class OpenCodeGoAdapter(OpenCodeGatewayAdapter):
     DISPLAY_NAME_ZH = "OpenCode Go"
     LOBE_ICON_ID = "opencode"
     LOBE_ICON_VARIANT = "color"
+    SUPPORTS_QUOTA = True
 
     DEFAULT_BASE_URL = "https://opencode.ai/inference/go"
 

@@ -63,6 +63,7 @@ export function useProviderTypes() {
   }
 
   return {
+    types: computed(() => store.types),
     typeOptions,
     providerMark,
     ensureLoaded: store.ensureLoaded,

@@ -5,6 +5,8 @@ import { useI18n } from "vue-i18n";
 import BrandMark from "@/components/common/BrandMark.vue";
 import ProviderCircuitBadge from "@/components/providers/ProviderCircuitBadge.vue";
 import ProviderOAuthBadge from "@/components/providers/ProviderOAuthBadge.vue";
+import ProviderQuotaSummaryCell from "@/components/providers/ProviderQuotaSummaryCell.vue";
+import { supportsProviderQuota } from "@/components/providers/providerQuota";
 import { providerKeyCount, providerRequiresKey } from "@/components/providers/providerStatus";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -120,6 +122,11 @@ const modelsCount = computed(() => props.modelCount ?? props.provider.provider_m
             {{ t("providers.modelsCount", modelsCount) }}
           </RouterLink>
           <ProviderCircuitBadge :provider-name="provider.name" :circuits="circuits" />
+          <ProviderQuotaSummaryCell
+            v-if="supportsProviderQuota(provider.type)"
+            :provider="provider"
+            layout="inline"
+          />
         </div>
       </div>
 

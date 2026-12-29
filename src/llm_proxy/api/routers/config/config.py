@@ -20,6 +20,9 @@ from llm_proxy.api.routers.config.provider_oauth import (
 from llm_proxy.api.routers.config.provider_oauth import (
     router as provider_oauth_router,
 )
+from llm_proxy.api.routers.config.provider_quota import (
+    router as provider_quota_router,
+)
 from llm_proxy.api.routers.config.providers import (
     router as providers_router,
 )
@@ -31,11 +34,13 @@ router = APIRouter(
     tags=["configuration"],
 )
 
-# More specific routes must register before greedy ones: provider_oauth and
-# provider_models paths must match before providers_router's catch-all.
+# More specific routes must register before greedy ones: provider_oauth,
+# provider_models and provider_quota paths must match before providers_router's
+# catch-all.
 router.include_router(provider_oauth_public_router)
 router.include_router(provider_oauth_router)
 router.include_router(provider_models_router)
+router.include_router(provider_quota_router)
 router.include_router(providers_router)
 router.include_router(models_router)
 router.include_router(models_public_router)

@@ -30,6 +30,9 @@ import type {
   ProviderOAuthStartRequest,
   ProviderOAuthStartResponse,
   ProviderOAuthStatus,
+  ProviderQuotaCompanionStartResponse,
+  ProviderQuotaCompanionStatus,
+  ProviderQuotaRead,
   ProviderRead,
   ProviderSelectionConfig,
   ProviderTypeInfo,
@@ -94,6 +97,37 @@ export const configApi = {
     ),
   disconnectProviderOAuth: (name: string) =>
     http.delete<{ message: string }>(`${BASE_URL}/providers/${encodeURIComponent(name)}/oauth`),
+
+  // Provider subscription quota & balance
+  getProviderQuota: (name: string, force = false) =>
+    http.get<ProviderQuotaRead>(
+      `${BASE_URL}/providers/${encodeURIComponent(name)}/quota${force ? "?force=true" : ""}`,
+      { timeoutMs: 45_000 }
+    ),
+  refreshProviderQuota: (name: string) =>
+    http.post<ProviderQuotaRead>(
+      `${BASE_URL}/providers/${encodeURIComponent(name)}/quota/refresh`,
+      {},
+      { timeoutMs: 45_000 }
+    ),
+  getProviderQuotaCompanionStatus: (name: string) =>
+    http.get<ProviderQuotaCompanionStatus>(
+      `${BASE_URL}/providers/${encodeURIComponent(name)}/quota/companion/status`
+    ),
+  startProviderQuotaCompanion: (name: string, data?: { redirect_uri?: string | null }) =>
+    http.post<ProviderQuotaCompanionStartResponse>(
+      `${BASE_URL}/providers/${encodeURIComponent(name)}/quota/companion/start`,
+      data ?? {}
+    ),
+  completeProviderQuotaCompanion: (name: string, callbackUrl: string) =>
+    http.post<ProviderQuotaCompanionStatus>(
+      `${BASE_URL}/providers/${encodeURIComponent(name)}/quota/companion/complete`,
+      { callback_url: callbackUrl }
+    ),
+  disconnectProviderQuotaCompanion: (name: string) =>
+    http.delete<{ message: string }>(
+      `${BASE_URL}/providers/${encodeURIComponent(name)}/quota/companion`
+    ),
 
   // Models
   getModels: () => http.get<ModelRead[]>(`${BASE_URL}/models`),

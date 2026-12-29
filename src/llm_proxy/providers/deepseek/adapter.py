@@ -28,6 +28,7 @@ class DeepSeekAdapter(NativePassthroughChatBase):
     DISPLAY_NAME_ZH = "DeepSeek"
     LOBE_ICON_ID = "deepseek"
     LOBE_ICON_VARIANT = "color"
+    SUPPORTS_QUOTA = True
 
     DEFAULT_BASE_URL = "https://api.deepseek.com/v1"
 

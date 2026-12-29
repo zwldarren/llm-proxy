@@ -770,6 +770,66 @@ export interface ProviderOAuthCompleteRequest {
   callback_url?: string | null;
 }
 
+export interface ProviderQuotaWindow {
+  id: string;
+  label: string;
+  used_percent?: number | null;
+  remaining_percent?: number | null;
+  resets_at?: string | null;
+  window_seconds?: number | null;
+  status?: string | null;
+  reset_interval?: string | null;
+}
+
+export interface ProviderBalanceItem {
+  id: string;
+  label: string;
+  amount?: number | null;
+  currency: string;
+  limit?: number | null;
+  used?: number | null;
+  granted?: number | null;
+  topped_up?: number | null;
+  reset_interval?: string | null;
+}
+
+export type ProviderQuotaKind = "subscription" | "balance" | "mixed" | "none";
+export type ProviderQuotaStatus =
+  "ok" | "partial" | "web_only" | "unavailable" | "not_configured" | "error";
+
+export interface ProviderQuotaRead {
+  provider_name: string;
+  provider_type: string;
+  supported: boolean;
+  kind: ProviderQuotaKind;
+  status: ProviderQuotaStatus;
+  code?: string | null;
+  message?: string | null;
+  plan_name?: string | null;
+  available?: boolean | null;
+  windows: ProviderQuotaWindow[];
+  balances: ProviderBalanceItem[];
+  management_url?: string | null;
+  companion_linked: boolean;
+  fetched_at: string;
+  cached: boolean;
+  stale: boolean;
+}
+
+export interface ProviderQuotaCompanionStatus {
+  connected: boolean;
+  account_email?: string | null;
+  expires_at?: string | null;
+  has_refresh_token: boolean;
+}
+
+export interface ProviderQuotaCompanionStartResponse {
+  authorization_url: string;
+  state: string;
+  redirect_uri: string;
+  expires_in: number;
+}
+
 export interface ProviderRead extends ProviderBase {
   id: number;
   masked_api_key?: string;
@@ -788,6 +848,7 @@ export interface ProviderTypeInfo {
   name_zh: string;
   icon_id?: string | null;
   icon_variant?: "mono" | "color";
+  supports_quota?: boolean;
 }
 
 interface TextContentPart {

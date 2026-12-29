@@ -1,7 +1,8 @@
 """Schemas for the providers resource.
 
-Serves the admin provider config (``api/routers/config/providers.py``) and the
-provider model listing (``api/routers/config/provider_models.py``).
+Serves the admin provider config (``api/routers/config/providers.py``), the provider
+model listing (``api/routers/config/provider_models.py``) and the provider quota
+reads (``api/routers/config/provider_quota.py``).
 """
 
 from datetime import datetime
@@ -12,6 +13,26 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validat
 from llm_proxy.config.types.provider import AppAttributionValidators
 from llm_proxy.core.exceptions import ValidationError
 from llm_proxy.models.provider import ProviderModelInfo
+
+# The quota schemas live in ``models.provider_quota`` (providers never import from
+# ``api``) and are re-exported here so every provider route imports one schema module.
+from llm_proxy.models.provider_quota import (
+    ProviderBalanceItem as ProviderBalanceItem,
+)
+from llm_proxy.models.provider_quota import (
+    ProviderQuotaCompanionCompleteRequest as ProviderQuotaCompanionCompleteRequest,
+)
+from llm_proxy.models.provider_quota import (
+    ProviderQuotaCompanionStartRequest as ProviderQuotaCompanionStartRequest,
+)
+from llm_proxy.models.provider_quota import (
+    ProviderQuotaCompanionStartResponse as ProviderQuotaCompanionStartResponse,
+)
+from llm_proxy.models.provider_quota import (
+    ProviderQuotaCompanionStatusRead as ProviderQuotaCompanionStatusRead,
+)
+from llm_proxy.models.provider_quota import ProviderQuotaRead as ProviderQuotaRead
+from llm_proxy.models.provider_quota import ProviderQuotaWindow as ProviderQuotaWindow
 
 from .common import ValidatorMixin
 from .models import ModelRead
@@ -327,6 +348,7 @@ class ProviderTypeRead(BaseModel):
     name_zh: str
     icon_id: str | None = None
     icon_variant: str = "color"
+    supports_quota: bool = False
 
 
 class ProviderModelsResponse(BaseModel):

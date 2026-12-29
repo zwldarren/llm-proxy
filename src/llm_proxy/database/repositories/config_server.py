@@ -29,8 +29,17 @@ class ServerConfigRepository(BaseRepository):
         await self.session.refresh(config)
         return config
 
-    async def get_server_config(self, key: str) -> ServerConfigRecord | None:
+    async def get_server_config(
+        self, key: str, *, populate_existing: bool = False
+    ) -> ServerConfigRecord | None:
+        """Fetch one config row by key.
+
+        ``populate_existing`` forces the read past the identity map, for callers
+        that re-read a row another session may have rotated (token refresh locks).
+        """
         stmt = select(ServerConfigRecord).where(ServerConfigRecord.key == key)
+        if populate_existing:
+            stmt = stmt.execution_options(populate_existing=True)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
