@@ -16,7 +16,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from llm_proxy.core.adapter import get_adapter, list_providers
-from llm_proxy.core.reasoning_admission import MISSING_REASONING_PLACEHOLDER
 from llm_proxy.models import (
     ConversationContext,
     GenerationParams,
@@ -417,10 +416,10 @@ class TestDeepSeekRequestBody:
     # Thinking-mode reasoning_content echo (multi-provider mixing)
     # ------------------------------------------------------------------
 
-    def test_tool_call_without_reasoning_gets_placeholder_when_tools_present(
+    def test_tool_call_without_reasoning_is_forwarded_unchanged_when_tools_present(
         self, deepseek_adapter
     ):
-        """Missing historical reasoning degrades to the neutral placeholder."""
+        """Missing historical reasoning passes through; upstream decides."""
         request = InternalRequest(
             model="deepseek-v4-pro",
             conversation=ConversationContext(
@@ -440,7 +439,7 @@ class TestDeepSeekRequestBody:
             tools=[FunctionTool(name="get_weather", parameters={"type": "object"})],
         )
         body = deepseek_adapter._build_request_body(request)
-        assert body["messages"][0]["reasoning_content"] == MISSING_REASONING_PLACEHOLDER
+        assert "reasoning_content" not in body["messages"][0]
 
     def test_tool_call_without_reasoning_ignored_without_tools(self, deepseek_adapter):
         """Without ``tools`` DeepSeek ignores reasoning; nothing is fabricated."""
@@ -494,8 +493,8 @@ class TestDeepSeekRequestBody:
         finally:
             reasoning_cache.clear()
 
-    def test_missing_plain_answer_turn_gets_placeholder_when_tools_present(self, deepseek_adapter):
-        """Both tool-call and ordinary answer turns echo the field; a missing one degrades."""
+    def test_missing_plain_answer_turn_is_not_filled_when_tools_present(self, deepseek_adapter):
+        """Real reasoning is echoed; a missing answer turn is left untouched."""
         request = InternalRequest(
             model="deepseek-v4-pro",
             conversation=ConversationContext(
@@ -515,7 +514,7 @@ class TestDeepSeekRequestBody:
         )
         body = deepseek_adapter._build_request_body(request)
         assert body["messages"][0]["reasoning_content"] == "prior reasoning"
-        assert body["messages"][2]["reasoning_content"] == MISSING_REASONING_PLACEHOLDER
+        assert "reasoning_content" not in body["messages"][2]
 
     def test_content_only_assistant_reasoning_preserved_when_tools_present(self, deepseek_adapter):
         request = InternalRequest(
@@ -571,8 +570,8 @@ class TestDeepSeekRequestBody:
         assistant_msg = body["messages"][0]
         assert "reasoning_content" not in assistant_msg
 
-    def test_mixed_provider_conversation_fills_missing_reasoning(self, deepseek_adapter):
-        """A turn served elsewhere keeps real reasoning where present, else the placeholder."""
+    def test_mixed_provider_conversation_preserves_only_real_reasoning(self, deepseek_adapter):
+        """A turn served elsewhere keeps real reasoning where present, else nothing."""
         request = InternalRequest(
             model="deepseek-v4-pro",
             conversation=ConversationContext(
@@ -603,11 +602,11 @@ class TestDeepSeekRequestBody:
         )
         body = deepseek_adapter._build_request_body(request)
         assert body["messages"][0]["reasoning_content"] == "Let me check the weather."
-        assert body["messages"][1]["reasoning_content"] == MISSING_REASONING_PLACEHOLDER
-        assert body["messages"][2]["reasoning_content"] == MISSING_REASONING_PLACEHOLDER
+        assert "reasoning_content" not in body["messages"][1]
+        assert "reasoning_content" not in body["messages"][2]
 
-    def test_stream_body_fills_missing_reasoning_when_tools_present(self, deepseek_adapter):
-        """The streaming body path applies the same placeholder."""
+    def test_stream_body_forwards_missing_reasoning_when_tools_present(self, deepseek_adapter):
+        """The streaming body path leaves missing reasoning untouched too."""
         request = InternalRequest(
             model="deepseek-v4-pro",
             conversation=ConversationContext(
@@ -628,14 +627,15 @@ class TestDeepSeekRequestBody:
             stream=True,
         )
         body = deepseek_adapter._stream_body(request)
-        assert body["messages"][0]["reasoning_content"] == MISSING_REASONING_PLACEHOLDER
+        assert "reasoning_content" not in body["messages"][0]
 
-    def test_responses_history_without_reasoning_item_gets_placeholder(self, deepseek_adapter):
+    def test_responses_history_without_reasoning_item_is_forwarded_unchanged(
+        self, deepseek_adapter
+    ):
         """A Responses agent that dropped a turn's reasoning item still gets a body.
 
-        opencode-go serves DeepSeek on Chat Completions, so the rebuilt body needs
-        ``reasoning_content`` on every assistant turn; the dropped turn gets the
-        neutral placeholder instead of a proxy 400 that trips provider fallback.
+        opencode-go serves DeepSeek on Chat Completions, so the rebuilt body omits
+        ``reasoning_content`` on the dropped turn and lets the upstream decide.
         """
         from llm_proxy.protocols.registry import get_protocol_serializer
 
@@ -667,7 +667,7 @@ class TestDeepSeekRequestBody:
         }
         request = get_protocol_serializer("openresponses").parse_request(raw)
         body = deepseek_adapter._build_request_body(request)
-        assert body["messages"][1]["reasoning_content"] == MISSING_REASONING_PLACEHOLDER
+        assert "reasoning_content" not in body["messages"][1]
 
     def test_responses_echoed_reasoning_item_keeps_real_reasoning(self, deepseek_adapter):
         from llm_proxy.protocols.registry import get_protocol_serializer
@@ -776,10 +776,10 @@ class TestReasoningEchoAcrossAdapters:
         body = adapter._build_request_body(self._request("deepseek-v4-pro"))
         assert body["messages"][0]["reasoning_content"] == "Need weather."
 
-    def test_generic_compatible_deepseek_model_gets_placeholder(self):
+    def test_generic_compatible_deepseek_model_passes_through_missing_reasoning(self):
         adapter = OpenAICompatibleBase(api_key="test-key", base_url="https://example.com/v1")
         body = adapter._build_request_body(self._request("deepseek-v4-pro", with_reasoning=False))
-        assert body["messages"][0]["reasoning_content"] == MISSING_REASONING_PLACEHOLDER
+        assert "reasoning_content" not in body["messages"][0]
 
     def test_generic_compatible_non_deepseek_model_untouched(self):
         """Non-deepseek models on the generic adapter are never injected."""

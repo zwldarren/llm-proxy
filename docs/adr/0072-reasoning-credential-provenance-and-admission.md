@@ -105,7 +105,7 @@ may be replayed where.**
    | Wire | Thinking block | Redacted | thoughtSignature | reasoning_details |
    |---|---|---|---|---|
    | Anthropic Messages, `anthropic` | drop if the credential is foreign | keep | drop | drop |
-   | Anthropic Messages, any other provider | keep, strip a foreign signature, synthesize a block on a tool turn if missing | drop | drop | drop |
+   | Anthropic Messages, any other provider | keep, strip a foreign signature, restore cached text on a tool turn | drop | drop | drop |
    | OpenAI Responses | keep text, strip a foreign blob | drop | same issuer | drop |
    | OpenAI Chat | keep text, strip a foreign credential | drop | same issuer | keep on OpenRouter/NanoGPT |
    | Gemini generateContent / Interactions | keep text, strict credential match | drop | strict | drop |
@@ -138,8 +138,10 @@ may be replayed where.**
 8. **A mixed history that no dialect can admit degrades, silently.** Real
    Anthropic accepts an omitted thinking block (it loses the reasoning and keeps
    the turn), so a foreign block is dropped rather than returned as a proxy 400;
-   DeepSeek/Kimi get a synthesized block so their "must be present" rule holds.
-   The behaviour is documented in `docs/api/tools.md`.
+   DeepSeek/Kimi get cached real reasoning restored on a tool turn when the
+   cache has it. A turn with no cached text is forwarded unchanged and the
+   upstream's rejection propagates. The behaviour is documented in
+   `docs/api/tools.md`.
 
 ## Consequences
 
@@ -177,22 +179,14 @@ may be replayed where.**
   provider the next request will reach, so the second carrier has to be there for
   the round trip to be survivable.
 
-## Addendum: the Chat bridge degrades like the Anthropic path (2026-12)
+## Addendum: missing reasoning passes through (2026-12)
 
-`ensure_reasoning_echo` used to raise a proxy 400 when an assistant history turn
-had no `reasoning_content` and no cached tool-call id to restore it from. The
-Chat bridge sits behind a Responses client, and clients commonly drop a turn's
-reasoning item (an empty reasoning response produces no item to echo; a fallback
-turn returns none). Once one such turn was in history, every later request to a
-DeepSeek or Kimi model on the Chat wire failed inside the proxy, so the fallback
-provider took the rest of the session. The proxy also wrapped that
-`ValidationError` as an unexpected 500, which is what put the turn into fallback.
-
-Item 8's rule applies to the Chat bridge too: a turn that cannot carry real
-reasoning gets the same neutral placeholder the Anthropic admission path already
-synthesizes (`MISSING_REASONING_PLACEHOLDER` in `core/reasoning_admission.py`),
-never a proxy-manufactured 400. Real cached reasoning is still preferred; the
-placeholder states that the reasoning is unavailable rather than inventing any.
+Clients commonly drop a turn's reasoning item. When the proxy then refused or
+substituted a placeholder, one such turn broke every later request to a
+DeepSeek or Kimi target, or left fabricated reasoning in the outbound body. The
+proxy now restores only real reasoning it has recorded; a turn with none is
+forwarded unchanged and the upstream's rejection is returned as-is. Applies to
+both the Chat bridge and the Anthropic admission path.
 
 ## Evidence
 

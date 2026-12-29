@@ -283,16 +283,14 @@ class TestSanitizeBlocks:
         # The caller's history is untouched: a fallback sanitizes it again.
         assert not any(isinstance(b, ThinkingBlock) for b in conversation.messages[1].content)
 
-    def test_a_tool_turn_without_cache_text_still_gets_a_block(self):
+    def test_a_tool_turn_without_cache_text_is_left_unchanged(self):
         conversation = ConversationContext(
             messages=[
                 Message(role="assistant", content=[ToolUseBlock(id="c_miss", name="f", input={})])
             ]
         )
         sanitized = sanitize_conversation(conversation, admission_for(ANTHROPIC, "deepseek"))
-        block = sanitized.messages[0].content[0]
-        assert isinstance(block, ThinkingBlock)
-        assert block.thinking
+        assert [type(block) for block in sanitized.messages[0].content] == [ToolUseBlock]
 
     def test_a_disabled_thinking_request_gets_no_synthesized_block(self):
         """A target rejects a thinking block it did not ask for.
@@ -417,12 +415,12 @@ class TestSanitizeAnthropicBody:
             ]
         }
         sanitize_wire_body(body, wire=ANTHROPIC, admission=admission_for(ANTHROPIC, "deepseek"))
-        # The payload is dropped; the block the wire requires is then synthesized so
-        # DeepSeek's "must be passed back" rule holds.
-        assert [b["type"] for b in body["messages"][0]["content"]] == ["thinking", "tool_use"]
+        # The payload is dropped; with no cached reasoning the turn is forwarded
+        # without a thinking block so the upstream enforces its own rule.
+        assert [b["type"] for b in body["messages"][0]["content"]] == ["tool_use"]
         assert "data" not in body["messages"][0]["content"][0]
 
-    def test_a_tool_turn_gains_the_thinking_block_the_wire_requires(self):
+    def test_a_tool_turn_without_cached_text_gains_no_thinking_block(self):
         body = {
             "messages": [
                 {
@@ -433,8 +431,7 @@ class TestSanitizeAnthropicBody:
         }
         sanitize_wire_body(body, wire=ANTHROPIC, admission=admission_for(ANTHROPIC, "deepseek"))
         content = body["messages"][0]["content"]
-        assert content[0]["type"] == "thinking"
-        assert content[0]["thinking"]
+        assert [b["type"] for b in content] == ["tool_use"]
 
 
 class TestSanitizeResponsesBody:

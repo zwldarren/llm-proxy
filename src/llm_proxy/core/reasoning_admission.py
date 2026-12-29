@@ -33,9 +33,6 @@ from llm_proxy.models.content_blocks import (
 from llm_proxy.models.content_blocks.core import SignatureOrigin
 from llm_proxy.models.conversation import ConversationContext
 
-#: Neutral text for a thinking block the wire demands but the proxy cannot supply.
-MISSING_REASONING_PLACEHOLDER = "The reasoning for this turn is not available."
-
 
 class WireDialect(StrEnum):
     """The upstream wire contract whose reasoning rules apply to a body."""
@@ -315,8 +312,9 @@ def ensure_thinking_text(
     """Guarantee a tool-call turn carries a thinking block where the wire demands one.
 
     DeepSeek and Kimi answer HTTP 400 when a replayed tool turn has no thinking
-    block, so a turn served by another vendor (or a cache miss after restart)
-    gets the cached plaintext back, or a neutral placeholder.
+    block, so the cached plaintext of a turn served by another vendor is restored
+    where one exists. A turn with no cached text is left as-is for the upstream
+    to accept or reject.
     """
     if admission.profile.thinking is not ThinkingAdmission.REQUIRE_TEXT:
         return blocks
@@ -325,22 +323,23 @@ def ensure_thinking_text(
     call_ids = [block.id for block in blocks if isinstance(block, ToolUseBlock)]
     if not call_ids:
         return blocks
-    text = _synthesized_thinking_text(call_ids, reasoning_lookup, tenant_id=admission.tenant_id)
+    text = _cached_thinking_text(call_ids, reasoning_lookup, tenant_id=admission.tenant_id)
+    if text is None:
+        return blocks
     return [ThinkingBlock(thinking=text), *blocks]
 
 
-def _synthesized_thinking_text(
+def _cached_thinking_text(
     call_ids: list[str],
     reasoning_lookup: Callable[..., str | None] = cached_reasoning,
     *,
     tenant_id: str | None = None,
-) -> str:
-    """Cached plaintext for a tool turn served elsewhere, else the placeholder."""
-    if tenant_id:
-        texts = [reasoning_lookup(call_id, tenant=tenant_id) for call_id in call_ids]
-    else:
-        texts = []
-    return next((text for text in texts if text), None) or MISSING_REASONING_PLACEHOLDER
+) -> str | None:
+    """Cached plaintext for a tool turn served elsewhere; None when unknown."""
+    if not tenant_id:
+        return None
+    texts = [reasoning_lookup(call_id, tenant=tenant_id) for call_id in call_ids]
+    return next((text for text in texts if text), None)
 
 
 def sanitize_wire_body(
@@ -452,8 +451,9 @@ def _unwrapped_copy(container: dict, key: str) -> dict:
 def _insert_missing_thinking_blocks(messages: list, *, tenant_id: str | None = None) -> None:
     """Give each tool-call assistant turn a thinking block when it has none.
 
-    The plaintext of a turn served elsewhere is unrecoverable from the wire body,
-    so the placeholder states the turn happened rather than inventing reasoning.
+    The plaintext of a turn served elsewhere is unrecoverable from the wire body;
+    when the cache has none the turn is forwarded without the block and the
+    upstream decides.
     """
     for message in messages:
         if not isinstance(message, dict) or message.get("role") != "assistant":
@@ -470,7 +470,9 @@ def _insert_missing_thinking_blocks(messages: list, *, tenant_id: str | None = N
         ]
         if not tool_ids:
             continue
-        text = _synthesized_thinking_text(tool_ids, tenant_id=tenant_id)
+        text = _cached_thinking_text(tool_ids, tenant_id=tenant_id)
+        if text is None:
+            continue
         content.insert(0, {"type": "thinking", "thinking": text})
 
 
@@ -677,7 +679,6 @@ def sanitize_conversation(
 
 __all__ = [
     "AdmissionProfile",
-    "MISSING_REASONING_PLACEHOLDER",
     "SignatureAdmission",
     "TargetAdmission",
     "ThinkingAdmission",
