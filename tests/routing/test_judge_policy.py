@@ -118,7 +118,18 @@ def test_a_follow_up_turn_is_not_judged():
         messages=[{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}],
     )
     assert plan.consult is False
-    assert plan.reason == "not-first-turn"
+    assert plan.reason == "not-human-turn"
+
+    strict_plan = _plan(
+        _judge(judge_followups=False),
+        messages=[
+            {"role": "user", "content": "a"},
+            {"role": "assistant", "content": "b"},
+            {"role": "user", "content": "new question"},
+        ],
+    )
+    assert strict_plan.consult is False
+    assert strict_plan.reason == "not-first-turn"
 
 
 def test_no_predicate_means_shadow_only_sampling():

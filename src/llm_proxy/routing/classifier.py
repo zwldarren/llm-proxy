@@ -10,14 +10,15 @@ lists.
 import math
 from pathlib import Path
 
-import platformdirs
-
 from llm_proxy.routing.assets import asset_path
 from llm_proxy.routing.learned import ScriptAgnosticClassifier
 from llm_proxy.routing.structural import (
     estimate_tokens,
     extract_structural_features,
     extract_unicode_block_features,
+)
+from llm_proxy.routing.text_context import (
+    bounded_feature_text,
 )
 from llm_proxy.routing.types import (
     ScoringConfig,
@@ -33,37 +34,13 @@ _TIER_TO_COMPLEXITY: frozendict[Tier, float] = frozendict(
     {Tier.SIMPLE: 0.0, Tier.MEDIUM: 0.40, Tier.COMPLEX: 0.90}
 )
 
-# Feature extraction is O(text length) in pure Python (char n-grams, Unicode
-# block proportions and structural scores all scan character by character,
-# synchronously on the event loop). Beyond a few thousand characters extra text
-# buys almost nothing: n-grams are a vocabulary proxy, not a content index, and
-# every length-driven score saturates long before the budget
-# (``normalized_length`` tops out at 2000 tokens ≈ 8000 alphabetic chars). So
-# the extractors see a head+tail excerpt; the length-sensitive logic around
-# them (trivial detection, token estimate, the soften guards in
-# :func:`classify`) keeps the full text. The budget mirrors the routing judge's
-# excerpt philosophy (``ask_chars``).
-_FEATURE_BUDGET_HEAD_CHARS = 6000
-_FEATURE_BUDGET_TAIL_CHARS = 2000
-
-
-def _bounded_feature_text(text: str) -> str:
-    """Head+tail excerpt within the feature-extraction budget.
-
-    The tail keeps the end-sensitive soften-guard checks ("ends with a
-    question mark", "contains a fenced code block") meaningful for
-    pasted-content asks.
-    """
-    budget = _FEATURE_BUDGET_HEAD_CHARS + _FEATURE_BUDGET_TAIL_CHARS
-    if len(text) <= budget:
-        return text
-    return text[:_FEATURE_BUDGET_HEAD_CHARS] + text[-_FEATURE_BUDGET_TAIL_CHARS:]
-
 
 def _get_online_model_path() -> Path:
-    data_dir = Path(platformdirs.user_data_dir("llm-proxy", "llm-proxy")) / "routing-assets"
-    data_dir.mkdir(parents=True, exist_ok=True)
-    return data_dir / "model_online.json"
+    from llm_proxy.routing.assets import data_dir
+
+    directory = data_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory / "model_online.json"
 
 
 def _merge_feature_text(prompt: str, system_prompt: str | None = None) -> str:
@@ -88,22 +65,30 @@ def _ensure_model_loaded() -> None:
         _model.load(default)
 
 
+def _bounded_feature_text(text: str) -> str:
+    return bounded_feature_text(text)
+
+
 def _extract_all_features(
     prompt: str,
     system_prompt: str | None = None,
     context_features: dict[str, float] | None = None,
 ) -> dict[str, float]:
-    """Complete feature vector, no keywords: structural scores detect code/math
-    via symbols and character statistics, n-grams learn vocabulary-equivalent
-    patterns, context features encode agentic steps as numbers.
-    """
+    """Complete feature vector (public entry for training/flywheel callers)."""
     feature_text = _merge_feature_text(prompt, system_prompt)
     bounded = _bounded_feature_text(feature_text)
     struct_dims = extract_structural_features(bounded)
     structural_scores = {d.name: d.score for d in struct_dims}
-
     unicode_blocks = extract_unicode_block_features(bounded)
+    return _features_from_scores(structural_scores, unicode_blocks, bounded, context_features)
 
+
+def _features_from_scores(
+    structural_scores: dict[str, float],
+    unicode_blocks: dict[str, float],
+    bounded: str,
+    context_features: dict[str, float] | None = None,
+) -> dict[str, float]:
     if _model is not None:
         return _model._build_features(
             structural_scores,
@@ -229,12 +214,19 @@ def classify(
     system_prompt: str | None = None,
     config: ScoringConfig | None = None,
     context_features: dict[str, float] | None = None,
+    *,
+    precomputed_features: dict[str, float] | None = None,
+    precomputed_tokens: int | None = None,
 ) -> ScoringResult:
     if config is None:
         config = ScoringConfig()
 
     feature_text = _merge_feature_text(prompt, system_prompt)
-    estimated_tokens = estimate_tokens(feature_text)
+    estimated_tokens = (
+        precomputed_tokens
+        if precomputed_tokens is not None and not system_prompt
+        else estimate_tokens(feature_text)
+    )
     _ensure_model_loaded()
 
     trivial = _check_trivial(feature_text, estimated_tokens)
@@ -247,14 +239,34 @@ def classify(
             complexity=trivial_complexity,
         )
 
-    all_features = _extract_all_features(
-        prompt,
-        system_prompt=system_prompt,
-        context_features=context_features,
-    )
+    if precomputed_features is not None and system_prompt is None and context_features is None:
+        all_features = precomputed_features
+        if _model is not None:
+            complexity, tier_str, confidence = _model.predict_complexity(all_features)
+        else:
+            all_features = precomputed_features
+            tier, confidence = _rule_based_classify(all_features, config)
+            complexity = _TIER_TO_COMPLEXITY.get(tier, 0.33)
+            return ScoringResult(
+                tier=tier, confidence=confidence, signals=("rule-fallback",), complexity=complexity
+            )
+    else:
+        feat_bounded = _bounded_feature_text(feature_text)
+        struct_dims = extract_structural_features(feat_bounded)
+        s_scores = {d.name: d.score for d in struct_dims}
+        u_blocks = extract_unicode_block_features(feat_bounded)
+        all_features: dict[str, float] = {}
+        if _model is not None:
+            complexity, tier_str, confidence = _model.predict_from_prepared(
+                s_scores, u_blocks, feat_bounded, context_features
+            )
+        else:
+            for k, v in s_scores.items():
+                all_features[f"s_{k}"] = v
+            for k, v in u_blocks.items():
+                all_features[f"u_{k}"] = v
 
     if _model is not None:
-        complexity, tier_str, confidence = _model.predict_complexity(all_features)
         normalized_tier = "COMPLEX" if tier_str == "REASONING" else tier_str
         tier = Tier(normalized_tier)
         tier = _soften_short_code_question(prompt, estimated_tokens, tier)
@@ -273,7 +285,7 @@ def classify(
 
     tier, confidence = _rule_based_classify(all_features, config)
     complexity = _TIER_TO_COMPLEXITY.get(tier, 0.33)
-    struct_dims = extract_structural_features(_bounded_feature_text(prompt))
+    struct_dims = extract_structural_features(bounded_feature_text(prompt))
     signals = [d.signal for d in struct_dims if d.signal is not None]
     signals.append("rule-fallback")
     signals.append(f"complexity:{complexity:.2f}")

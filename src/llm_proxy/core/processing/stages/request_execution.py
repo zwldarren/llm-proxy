@@ -36,6 +36,16 @@ from llm_proxy.observability.cost import calculate_event_cost
 from llm_proxy.observability.event_context import EventContext
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.observability.tracing.handlers import get_tracing_registry
+from llm_proxy.routing.cascade import (
+    EscalationOutcome,
+    allowed_models_for,
+    current_routing_model,
+    escalate_model,
+    inspect_response,
+    load_cascade_config,
+    plan_expected_cost_direct_strong,
+    plan_target_model,
+)
 from llm_proxy.serialization.usage import add_usage
 from llm_proxy.web_search.counter import SearchCounter
 
@@ -54,6 +64,22 @@ def _format_attempt_summary(attempt: dict, last_error: ProviderError) -> str:
     return f"{label} ({error_type}: {attempt.get('error_message', '')})"
 
 
+def _apply_attempt_state(
+    state: PipelineState,
+    adapter: Any,
+    request: Any,
+    selection: Any = None,
+) -> None:
+    """Keep PipelineState on the live attempt, including its raw wire body."""
+    state.adapter = adapter
+    state.unified_request = request
+    if selection is not None:
+        state.selection = selection
+    raw_fn = getattr(request, "raw_protocol_data", None)
+    current_raw = raw_fn() if callable(raw_fn) else None
+    state.raw_data = current_raw if current_raw is not None else state.fallback_raw_data
+
+
 class RetryExecutor:
     """Retry/fallback loop around one strategy execution.
 
@@ -63,6 +89,52 @@ class RetryExecutor:
 
     def __init__(self, param_override_service: ParameterOverrideService) -> None:
         self._param_override_service = param_override_service
+
+    async def _direct_strong_override(
+        self, state: PipelineState, context: RequestContext
+    ) -> tuple[EscalationOutcome, str] | None:
+        """Skip the weak attempt when expected-cost analysis favors direct strong."""
+        loaded = await load_cascade_config(context)
+        if loaded is None:
+            return None
+        config, cfg = loaded
+        decision = getattr(context, "routing_decision", None)
+        if decision is None:
+            return None
+        current_model = current_routing_model(decision, state.event_context, state.unified_request)
+        if current_model is None:
+            return None
+        req = getattr(state, "req", None)
+        circuit_breaker = getattr(getattr(context, "orchestrator", None), "circuit_breaker", None)
+        target = plan_expected_cost_direct_strong(
+            cfg=cfg,
+            decision=decision,
+            request=state.unified_request,
+            requested_model=getattr(context, "requested_model", None),
+            allowed_models=allowed_models_for(context, req, decision),
+            config=config,
+            current_model=current_model,
+            circuit_breaker=circuit_breaker,
+        )
+        if target is None:
+            return None
+        outcome = await escalate_model(
+            target_model=target,
+            reason="expected_cost",
+            context=context,
+            req=req,
+            exit_stack=state.exit_stack,
+            current_adapter=state.adapter,
+            current_request=state.unified_request,
+            raw_request_data=state.fallback_raw_data,
+            param_override_service=self._param_override_service,
+            event_context=state.event_context,
+            config=config,
+            record_source_failure=False,
+        )
+        if outcome is None:
+            return None
+        return outcome, current_model
 
     async def execute(
         self,
@@ -75,6 +147,17 @@ class RetryExecutor:
         """
         current_adapter = state.adapter
         current_request = state.unified_request
+        cascade_tried: set[str] = set()
+        cascade_escalations = 0
+
+        direct_strong = await self._direct_strong_override(state, context)
+        if direct_strong is not None:
+            outcome, weak_model = direct_strong
+            current_adapter = outcome.adapter
+            current_request = outcome.request
+            cascade_tried = {weak_model, outcome.model}
+            cascade_escalations = 1
+            _apply_attempt_state(state, current_adapter, current_request, outcome.selection)
 
         while True:
             try:
@@ -118,6 +201,26 @@ class RetryExecutor:
                             state=state,
                             counter=counter,
                         )
+
+                # A deterministic cascade escalates a defective response from an
+                # under-tiered routed model to the next served-quality tier.
+                cascade = await self._try_cascade(
+                    state=state,
+                    context=context,
+                    result=result,
+                    current_adapter=current_adapter,
+                    current_request=current_request,
+                    tried_models=cascade_tried,
+                    escalations=cascade_escalations,
+                )
+                if cascade is not None:
+                    outcome, tried = cascade
+                    cascade_tried = tried
+                    cascade_escalations += 1
+                    current_adapter = outcome.adapter
+                    current_request = outcome.request
+                    _apply_attempt_state(state, current_adapter, current_request, outcome.selection)
+                    continue
 
                 # A streaming marker only announces that the stream path owns the
                 # attempt; its lifecycle settles latency and breaker success once
@@ -182,19 +285,91 @@ class RetryExecutor:
                     # Keep the pipeline state on the live attempt so downstream
                     # consumers (echo, tracing, response store) see the provider
                     # that actually served the request.
-                    state.adapter = current_adapter
-                    state.unified_request = current_request
-                    # raw_data follows the live attempt too; a request rebuilt by
-                    # the process_request middleware carries no raw protocol data,
-                    # so fall back to the pristine body rather than the failed
-                    # provider's override-modified body.
-                    current_raw = getattr(current_request, "_raw_protocol_data", None)
-                    state.raw_data = (
-                        current_raw if current_raw is not None else state.fallback_raw_data
-                    )
+                    _apply_attempt_state(state, current_adapter, current_request)
                     continue
 
                 return None, decision.error
+
+    async def _try_cascade(
+        self,
+        *,
+        state: PipelineState,
+        context: RequestContext,
+        result: Any,
+        current_adapter: Any,
+        current_request: Any,
+        tried_models: set[str],
+        escalations: int,
+    ) -> tuple[EscalationOutcome, set[str]] | None:
+        """Inspect a non-streaming response and escalate once if defective."""
+        if not isinstance(result, InternalResponse):
+            return None
+        loaded = await load_cascade_config(context)
+        if loaded is None:
+            return None
+        config, cfg = loaded
+        decision = getattr(context, "routing_decision", None)
+        if decision is None:
+            return None
+
+        current_model = current_routing_model(decision, state.event_context, current_request)
+        if current_model is None:
+            return None
+
+        reason = inspect_response(result, request=current_request, cfg=cfg, decision=decision)
+        if reason is None:
+            return None
+
+        tried = set(tried_models)
+        tried.add(current_model)
+        req = getattr(state, "req", None)
+        allowed_models = allowed_models_for(context, req, decision)
+        circuit_breaker = getattr(getattr(context, "orchestrator", None), "circuit_breaker", None)
+        raw_request_data = state.fallback_raw_data
+
+        target = plan_target_model(
+            cfg=cfg,
+            decision=decision,
+            request=current_request,
+            requested_model=getattr(context, "requested_model", None),
+            allowed_models=allowed_models,
+            config=config,
+            current_model=current_model,
+            tried_models=tried,
+            escalations=escalations,
+            circuit_breaker=circuit_breaker,
+        )
+        while target is not None:
+            outcome = await escalate_model(
+                target_model=target,
+                reason=reason,
+                context=context,
+                req=req,
+                exit_stack=state.exit_stack,
+                current_adapter=current_adapter,
+                current_request=current_request,
+                raw_request_data=raw_request_data,
+                param_override_service=self._param_override_service,
+                event_context=state.event_context,
+                config=config,
+            )
+            if outcome is not None:
+                tried.add(target)
+                return outcome, tried
+            tried.add(target)
+            target = plan_target_model(
+                cfg=cfg,
+                decision=decision,
+                request=current_request,
+                requested_model=getattr(context, "requested_model", None),
+                allowed_models=allowed_models,
+                config=config,
+                current_model=current_model,
+                tried_models=tried,
+                escalations=escalations,
+                circuit_breaker=circuit_breaker,
+            )
+        return None
 
     async def _continue_web_search(
         self,

@@ -80,11 +80,36 @@ MCP 服务器的默认拒绝策略：允许/禁止的命令、环境变量过滤
 | --- | --- | --- |
 | **启用** | 关 | 启用虚拟模型 `auto`、`fast`、`best` |
 | **模式权重** | `fast 0.35`、`auto 0.65`、`best 1.0` | 各虚拟模型在质量与成本之间的偏重 |
-| **路由判定器** | 关 | 在含糊的首轮请求上咨询 System One 模型；见[路由判定器](/zh/api/routing#routing-judge) |
+| **路由判定器** | 关 | 在人类轮次上咨询 System One 模型（默认 `judge_followups` 开启，包含后续追问）；见[路由判定器](/zh/api/routing#routing-judge) |
 | **路由诊断** | 关 | 在智能路由日志元数据中记录完整路由决策详情 |
 | **优雅降级** | 关 | 无法满足偏好时降级服务而不是直接拒绝；见[虚拟模型与路由](/zh/api/routing) |
+| **本地语义信号** | 开 | 零依赖折叠 Model2Vec Signal C（`semantic_signal.weight` 0.08、`min_confidence` 0.30、`max_chars` 16000） |
+| **远端 Embedding 信号** | 关 | 可选 API Embedding Signal C（`embedding_signal`、`deadline_s` 0.25、`weight` 0.35、`min_confidence` 0.45） |
+| **按任务领域选模** | 开 | 领域能力先验、分桶经验与模型/推理强度联合候选（`capabilities`） |
+| **隐式质量反馈** | 开 | 从会话重试、纠错与工具失败中提取质量信号（`implicit_feedback`） |
+| **缓存感知粘性** | 开 | 按上下文缩放的粘性加成、缓存写入溢价与长会话棘轮（`cache_stickiness`） |
+| **隐私合规条件路由** | 关 | 将含个人信息/密钥的请求限制在私有提供商（`privacy`，各检测器默认开启） |
+| **确定性输出兜底升级** | 关 | 对缺陷响应升级到更强模型重试（`cascade`、`max_escalations` 1、`streaming` 开） |
 
-可选的路由判定器是智能路由中唯一会发起额外上游调用的部分。每次判定调用都会记录在 **日志 → 判定调用** 中，归属到触发它的请求并计入花费和预算。你可以在日志详情页提交单次请求反馈。
+`smart_routing.capabilities` 下还有以下选项（同样可在 **设置 → 智能路由** 中调整）：
+`soft_lanes`（默认开启）在 `auto` 模式下允许各档位候选共同参与评分，把档位对齐作为
+评分偏好（`soft_lane_alignment_scale` 默认 `0.35`，`soft_lane_cost_gamma` 默认 `1.0`）；
+设为 `false` 恢复硬性档位过滤。`marginal_gain_prior`（默认开启，`marginal_gain_scale`
+默认 `1.7`）在未手动设置分任务能力先验时，为短上下文事实查询提升高档位先验。
+`auto_sync_benchmarks`（默认开启）会运行后台任务，启动时先拉取一次，之后按
+`benchmark_refresh_interval_s`（默认 `21600` 秒，即 6 小时；范围 `60`–`604800`）周期刷新；
+任务通过 OpenRouter 的 `/api/v1/models` 元数据获取公开的 Artificial Analysis 基准测试分数，
+为 `auto_eligible` 模型填入质量先验与各任务能力先验。该功能不需要 Artificial Analysis
+API 密钥；实例需能通过 HTTPS 访问 OpenRouter，可用 `benchmark_url`（默认
+`https://openrouter.ai/api/v1/models`）替换目录接口。拉取或解析失败不会中断服务，会保留
+上一份先验并按指数退避重试；运行期新增的模型会立刻与本地缓存目录重新匹配，也可以在
+**设置 → 智能路由** 中手动触发立即同步或重置在线路由学习经验。关闭
+`auto_sync_benchmarks` 会立即停用并清空已同步先验。手动设置的模型级
+`routing_capabilities` 与 `quality_tier` 优先于同步先验。
+
+路由判定器、Cascade 重试与可选的 API Embedding 信号都可能发起额外上游调用；Cascade
+与 Embedding 信号默认关闭，需显式开启。每次判定调用都会记录在 **日志 → 判定调用** 中，
+归属到触发它的请求并计入花费和预算。你可以在日志详情页提交单次请求反馈。
 
 见[虚拟模型与路由](/zh/api/routing)。
 

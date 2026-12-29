@@ -127,6 +127,47 @@ export const useSettingsStore = defineStore("settings", () => {
       mode_weights: weights ? { ...weights } : { ...DEFAULT_SMART_ROUTING.mode_weights },
       // The judge block is newer than the stored rows: fill every field from the
       // defaults so a section rendered from an old row still has all its inputs.
+      graceful_degradation: data?.graceful_degradation ?? false,
+      embedding_signal: {
+        ...DEFAULT_SMART_ROUTING.embedding_signal!,
+        ...data?.embedding_signal,
+      },
+      semantic_signal: {
+        ...DEFAULT_SMART_ROUTING.semantic_signal!,
+        ...data?.semantic_signal,
+      },
+      cascade: {
+        ...DEFAULT_SMART_ROUTING.cascade!,
+        ...data?.cascade,
+      },
+      capabilities: {
+        ...DEFAULT_SMART_ROUTING.capabilities!,
+        ...data?.capabilities,
+      },
+      implicit_feedback: {
+        enabled:
+          typeof data?.implicit_feedback === "boolean"
+            ? data.implicit_feedback
+            : (data?.implicit_feedback?.enabled ??
+              DEFAULT_SMART_ROUTING.implicit_feedback!.enabled),
+      },
+      cache_stickiness: {
+        ...DEFAULT_SMART_ROUTING.cache_stickiness!,
+        ...data?.cache_stickiness,
+      },
+      privacy: {
+        ...DEFAULT_SMART_ROUTING.privacy!,
+        ...data?.privacy,
+        private_providers: [
+          ...(data?.privacy?.private_providers ?? DEFAULT_SMART_ROUTING.privacy!.private_providers),
+        ],
+        private_models: [
+          ...(data?.privacy?.private_models ?? DEFAULT_SMART_ROUTING.privacy!.private_models),
+        ],
+        custom_patterns: [
+          ...(data?.privacy?.custom_patterns ?? DEFAULT_SMART_ROUTING.privacy!.custom_patterns),
+        ],
+      },
       judge: {
         ...judgeDefaults,
         ...judge,

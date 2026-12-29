@@ -12,6 +12,7 @@ from llm_proxy.config.types.model import (
     SUPPORTS_SYSTEMONE_DESCRIPTION,
     PricingTimeWindowConfig,
     PricingValidationMixin,
+    RoutingProfileValidators,
     TokenRateOverrides,
 )
 from llm_proxy.observability.logger import get_logger
@@ -314,7 +315,12 @@ def derive_model_capabilities(model: Any) -> list[str]:
 
 
 class ModelBase(
-    BaseModel, ValidatorMixin, PricingValidationMixin, ModelStatusValidators, HomepageURLValidators
+    BaseModel,
+    ValidatorMixin,
+    PricingValidationMixin,
+    ModelStatusValidators,
+    HomepageURLValidators,
+    RoutingProfileValidators,
 ):
     name: str = Field(
         ...,
@@ -440,6 +446,10 @@ class ModelBase(
         default=False,
         description="Whether this model accepts video input",
     )
+    supports_tools: bool | None = Field(
+        default=None,
+        description="Explicit tool-calling override for smart routing",
+    )
     supports_image_generation: bool = Field(
         default=False,
         description="Whether this is an image generation model",
@@ -536,13 +546,29 @@ class ModelBase(
         None,
         description="Smart routing assignments (virtual model names like 'auto', 'fast', 'best')",
     )
+    routing_effort_by_tier: dict[str, str] | None = Field(
+        None,
+        description=(
+            "Optional per-tier reasoning_effort map for smart routing (simple/medium/complex)"
+        ),
+    )
+    routing_capabilities: dict[str, float] | None = Field(
+        None,
+        description="Per-task capability priors in [0, 1] for smart routing",
+    )
 
 
 class ModelCreate(ModelBase):
     """Schema for creating a new model."""
 
 
-class ModelUpdate(BaseModel, PricingValidationMixin, ModelStatusValidators, HomepageURLValidators):
+class ModelUpdate(
+    BaseModel,
+    PricingValidationMixin,
+    ModelStatusValidators,
+    HomepageURLValidators,
+    RoutingProfileValidators,
+):
     name: str | None = None
     # An update replaces the whole provider list, so an empty one would strip
     # every provider from the model; the create schema forbids that state.
@@ -579,6 +605,7 @@ class ModelUpdate(BaseModel, PricingValidationMixin, ModelStatusValidators, Home
     supports_images: bool | None = None
     supports_audio_input: bool | None = None
     supports_video_input: bool | None = None
+    supports_tools: bool | None = None
     supports_image_generation: bool | None = None
     supports_tts: bool | None = None
     supports_stt: bool | None = None
@@ -601,6 +628,8 @@ class ModelUpdate(BaseModel, PricingValidationMixin, ModelStatusValidators, Home
     auto_eligible: bool | None = None
     quality_tier: str | None = None
     routing_assignments: list[str] | None = None
+    routing_effort_by_tier: dict[str, str] | None = None
+    routing_capabilities: dict[str, float] | None = None
     icon_url: str | None = None
     description: str | None = None
     homepage_url: str | None = None
@@ -710,6 +739,16 @@ class ModelRead(BaseModel):
             "Null means all modes."
         ),
     )
+    routing_effort_by_tier: dict[str, str] | None = Field(
+        default=None,
+        description=(
+            "Optional per-tier reasoning_effort map for smart routing (simple/medium/complex)"
+        ),
+    )
+    routing_capabilities: dict[str, float] | None = Field(
+        None,
+        description="Per-task capability priors in [0, 1] for smart routing",
+    )
     icon_url: str | None = Field(
         None,
         description="Optional URL to an icon image for this model",
@@ -725,6 +764,10 @@ class ModelRead(BaseModel):
     supports_video_input: bool = Field(
         default=False,
         description="Whether this model accepts video input",
+    )
+    supports_tools: bool | None = Field(
+        default=None,
+        description="Explicit tool-calling override for smart routing",
     )
     supports_image_generation: bool = Field(
         default=False,

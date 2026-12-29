@@ -167,6 +167,17 @@ def test_provider_mapping_carries_time_windows() -> None:
     assert window.reasoning_cost_per_1m == 1.0
 
 
+def test_model_create_rejects_invalid_routing_profile() -> None:
+    with pytest.raises(ValidationError):
+        ModelCreate(
+            name="m",
+            providers=[ModelProviderMapping(provider_name="p", provider_model_name="up")],
+            routing_capabilities={"routng": 0.8},
+        )
+    with pytest.raises(ValidationError):
+        ModelUpdate(routing_effort_by_tier={"simple": "extreme"})
+
+
 def test_provider_mapping_rejects_overlapping_time_windows() -> None:
     with pytest.raises(ValidationError, match="must not overlap"):
         ModelProviderMapping(

@@ -106,18 +106,70 @@ class ParameterOverrideService:
         return modified_data, new_request
 
 
+def _client_specified_thinking(raw_data: dict[str, Any]) -> bool:
+    """True when the client body explicitly sets a thinking/reasoning parameter."""
+    if raw_data.get("reasoning_effort") is not None:
+        return True
+    if raw_data.get("thinking") is not None:
+        return True
+    if raw_data.get("reasoning") is not None:
+        return True
+    output_config = raw_data.get("output_config")
+    return isinstance(output_config, dict) and output_config.get("effort") is not None
+
+
+def merge_routing_effort_override(
+    parameter_overrides: dict[str, Any] | None,
+    routing_decision: Any,
+    raw_data: dict[str, Any] | None,
+    protocol_name: str | None = None,
+    *,
+    fallback_effort: str | None = None,
+) -> dict[str, Any]:
+    """Inject a smart-routed ``reasoning_effort`` unless the client or config set one.
+
+    Precedence: an explicit client thinking/reasoning parameter always wins, then
+    explicit parameter overrides, then the joint-routed ``decision.reasoning_effort``,
+    then ``fallback_effort`` (the model's tier-effort lookup). OpenResponses
+    spells effort as ``reasoning.effort``; Chat Completions, Anthropic Messages
+    and Gemini normalize top-level ``reasoning_effort``.
+    """
+    overrides = dict(parameter_overrides or {})
+    if raw_data is not None and _client_specified_thinking(raw_data):
+        return overrides
+    if any(k in overrides for k in ("reasoning_effort", "thinking", "reasoning")):
+        return overrides
+    effort = getattr(routing_decision, "reasoning_effort", None) if routing_decision else None
+    if not isinstance(effort, str) or not effort.strip():
+        effort = fallback_effort
+    if not isinstance(effort, str) or not effort.strip():
+        return overrides
+    normalized = effort.strip().lower()
+    if protocol_name == "openresponses":
+        overrides["reasoning"] = {"effort": normalized}
+    else:
+        overrides["reasoning_effort"] = normalized
+    return overrides
+
+
 class ParameterOverrideStage(PipelineStage):
     def __init__(self, service: ParameterOverrideService):
         self._service = service
 
     async def process(self, state: PipelineState, context: RequestContext) -> None:
-        if not state.selection.parameter_overrides:
+        effective_overrides = merge_routing_effort_override(
+            state.selection.parameter_overrides,
+            context.routing_decision,
+            state.original_raw_data,
+            protocol_name=getattr(state.unified_request.metadata, "protocol_name", None),
+        )
+        if not effective_overrides:
             return
 
         state.raw_data, state.unified_request = self._service.apply(
             raw_data=state.raw_data,
             unified_request=state.unified_request,
-            parameter_overrides=state.selection.parameter_overrides,
+            parameter_overrides=effective_overrides,
             provider_model_name=state.selection.provider_model_name,
             request_id=facts_for(state.req).request_id,
         )

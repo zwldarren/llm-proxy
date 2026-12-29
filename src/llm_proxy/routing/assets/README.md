@@ -20,6 +20,11 @@ operation, not edited by hand.
 |------|------|--------|---------|
 | `model.json` | ~824 KB | JSON | Perceptron weights for the script-agnostic structural classifier |
 | `calibration_params.json` | 35 B | JSON | Ensemble sampling-temperature calibration |
+| `semantic_head.bin` | ~816 KB | binary `LM2V` v1 (int16) | Folded Model2Vec linear head: local semantic Signal C (`semantic_local.py`), ADR-0074 |
+
+The old ONNX/XGBoost embedding-signal assets were removed (ADR-0027). Signal C
+returns in ADR-0074 as `semantic_head.bin`: a pure-Python static-vector linear
+head with no ONNX, numpy or model-download dependency at runtime.
 
 The embedding-signal assets (`seed_embeddings.npy`, `seed_labels.json`,
 `embedding_classifier.ubj`, `meta_scaler.pkl`) were removed together with the
@@ -70,6 +75,33 @@ upstream UncommonRoute project). What the in-repo code does provide:
 To inspect/verify the committed artifacts without regenerating them, load each
 asset directly (e.g. ``orjson.loads``) and check its schema — useful for
 confirming an asset is not corrupted after a checkout or vendor bump.
+
+### `semantic_head.bin` — folded Model2Vec linear head (in-repo distillation)
+
+- **Producer (in-repo, offline only):**
+  `llm_proxy.routing.flywheel.distill_semantic`. Run offline with heavy packages
+  injected ad hoc (never add them to `pyproject.toml` runtime dependencies):
+
+  ```bash
+  uv run --with numpy --with model2vec --with scikit-learn \
+    python -m llm_proxy.routing.flywheel.distill_semantic
+  ```
+
+  Training text rows are fetched from the HuggingFace datasets-server `/rows` API
+  and cached under the user cache dir (`--cache-dir` overrides); `--no-network`
+  retrains from cache only. Every eval dataset/split used by the eval corpora is
+  excluded and normalized prompt-prefix overlap is filtered out. `numpy`,
+  `model2vec` and `scikit-learn` are imported inside functions only.
+- **Format:** header `<4sHHI` (`LM2V`, version `1`, `k=10`, `vocab_size`), then
+  `k` float32 bias values, `k` float32 int16 scales, then `(u16 len, utf-8 token,
+  k × int16 row)` per vocabulary key. Each row is `W @ e_t` (bias stored once in
+  the header; linearity of mean pooling means online inference averages the
+  stored rows and adds the bias).
+- **Logits layout:** `[tier_simple, tier_medium, tier_complex, escalation_logit,
+  task_coding, task_math, task_factual_qa, task_writing, task_extraction, task_general]`.
+- **Loader:** `llm_proxy.routing.semantic_local.get_default_semantic_signal()`.
+  Operators can hot-swap by placing a custom file at `asset_path("semantic_head.bin")`
+  or pointing `smart_routing.semantic_signal.asset_path` at a custom file.
 
 ## Git LFS
 

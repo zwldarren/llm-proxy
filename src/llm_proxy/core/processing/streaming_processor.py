@@ -60,6 +60,14 @@ from llm_proxy.models import (
 )
 from llm_proxy.observability.event_context import EventContext
 from llm_proxy.observability.logger import get_logger
+from llm_proxy.routing.cascade import (
+    allowed_models_for,
+    current_routing_model,
+    escalate_model,
+    inspect_stream_chunks,
+    load_cascade_config,
+    plan_target_model,
+)
 from llm_proxy.streaming.handler import StreamingHandler
 
 logger = get_logger(__name__)
@@ -139,6 +147,161 @@ class StreamingProcessor:
         )
         self._native_passthrough_handler = NativePassthroughHandler()
 
+    async def _maybe_cascade_stream(
+        self,
+        *,
+        context: RequestContext,
+        req: Request,
+        event_context: EventContext | None,
+        unified_request: Any,
+        current_adapter: BaseAdapter,
+        stream: Any,
+        prefetch: Any,
+        cascade_config: Any,
+        cascade_cfg: Any,
+        cascade_tried: set[str],
+        cascade_escalations: int,
+        exit_stack: AsyncExitStack,
+        raw_request_data: dict[str, Any],
+    ) -> tuple[bool, Any, Any, set[str], int, Exception | None, Response | None]:
+        """Inspect the prefetched stream and escalate once if it is defective.
+
+        Returns ``(retry, adapter, request, tried, escalations, error, response)``.
+        ``retry`` re-enters the stream attempt loop on a new provider attempt;
+        a 502 ``response`` is produced only when an escalation was attempted and
+        the stream had already started.
+        """
+        decision = getattr(context, "routing_decision", None)
+        current_model = current_routing_model(decision, event_context, unified_request)
+        if decision is None or cascade_cfg is None or current_model is None:
+            return (
+                False,
+                current_adapter,
+                unified_request,
+                cascade_tried,
+                cascade_escalations,
+                None,
+                None,
+            )
+        cascade_reason = inspect_stream_chunks(
+            prefetch.first_chunks,
+            self._chunk_parser,
+            unified_request,
+            cascade_cfg,
+            stream_started=prefetch.stream_started,
+            decision=decision,
+        )
+        if cascade_reason is None:
+            return (
+                False,
+                current_adapter,
+                unified_request,
+                cascade_tried,
+                cascade_escalations,
+                None,
+                None,
+            )
+        tried = set(cascade_tried)
+        tried.add(current_model)
+        circuit_breaker = getattr(context.orchestrator, "circuit_breaker", None)
+        target = plan_target_model(
+            cfg=cascade_cfg,
+            decision=decision,
+            request=unified_request,
+            requested_model=getattr(context, "requested_model", None),
+            allowed_models=allowed_models_for(context, req, decision),
+            config=cascade_config,
+            current_model=current_model,
+            tried_models=tried,
+            escalations=cascade_escalations,
+            circuit_breaker=circuit_breaker,
+        )
+        outcome = None
+        attempted_escalation = False
+        while target is not None:
+            attempted_escalation = True
+            await close_stream_quietly(stream)
+            stream = None
+            try:
+                outcome = await escalate_model(
+                    target_model=target,
+                    reason=cascade_reason,
+                    context=context,
+                    req=req,
+                    exit_stack=exit_stack,
+                    current_adapter=current_adapter,
+                    current_request=unified_request,
+                    raw_request_data=raw_request_data,
+                    param_override_service=self._param_override_service,
+                    event_context=event_context,
+                    config=cascade_config,
+                )
+            except Exception as exc:  # noqa: BLE001 - keep stream state clean
+                logger.debug("Cascade escalation attempt raised", exc_info=True)
+                outcome = None
+                escalation_error = exc
+            else:
+                escalation_error = None
+            if outcome is not None:
+                current_adapter = outcome.adapter
+                unified_request = outcome.request
+                cascade_tried = tried
+                cascade_tried.add(target)
+                cascade_escalations += 1
+                context.orchestrator.reset_stream_state()
+                return (
+                    True,
+                    current_adapter,
+                    unified_request,
+                    cascade_tried,
+                    cascade_escalations,
+                    None,
+                    None,
+                )
+            if escalation_error is not None:
+                break
+            tried.add(target)
+            target = plan_target_model(
+                cfg=cascade_cfg,
+                decision=decision,
+                request=unified_request,
+                requested_model=getattr(context, "requested_model", None),
+                allowed_models=allowed_models_for(context, req, decision),
+                config=cascade_config,
+                current_model=current_model,
+                tried_models=tried,
+                escalations=cascade_escalations,
+                circuit_breaker=circuit_breaker,
+            )
+        if attempted_escalation and prefetch.stream_started:
+            final_error = ProviderError(
+                message="Cascade escalation failed",
+                error_type="api_error",
+                status_code=502,
+                provider_name=current_adapter.provider_name,
+            )
+            response = self._error_handler.format_response(
+                final_error, protocol=self._error_protocol
+            )
+            return (
+                False,
+                current_adapter,
+                unified_request,
+                cascade_tried,
+                cascade_escalations,
+                final_error,
+                response,
+            )
+        return (
+            False,
+            current_adapter,
+            unified_request,
+            cascade_tried,
+            cascade_escalations,
+            None,
+            None,
+        )
+
     async def process(
         self,
         streaming_marker: StreamingResponseMarker,
@@ -189,6 +352,15 @@ class StreamingProcessor:
         stream = None
         should_clean_stream = True
         should_clean_exit_stack = True
+
+        cascade_loaded = await load_cascade_config(context)
+        cascade_config = cascade_loaded[0] if cascade_loaded is not None else None
+        cascade_cfg = cascade_loaded[1] if cascade_loaded is not None else None
+        cascade_streaming = cascade_cfg is not None and bool(
+            getattr(cascade_cfg, "streaming", True)
+        )
+        cascade_tried: set[str] = set()
+        cascade_escalations = 0
 
         try:
             while True:
@@ -292,6 +464,38 @@ class StreamingProcessor:
                     context_exceeded = prefetch.context_exceeded
                     context_exceeded_reason = prefetch.context_exceeded_reason
                     retryable_stream_finish_reason = prefetch.retryable_stream_finish_reason
+
+                    if cascade_streaming and cascade_cfg is not None:
+                        (
+                            cascade_retry,
+                            current_adapter,
+                            unified_request,
+                            cascade_tried,
+                            cascade_escalations,
+                            cascade_error,
+                            cascade_response,
+                        ) = await self._maybe_cascade_stream(
+                            context=context,
+                            req=req,
+                            event_context=event_context,
+                            unified_request=unified_request,
+                            current_adapter=current_adapter,
+                            stream=stream,
+                            prefetch=prefetch,
+                            cascade_config=cascade_config,
+                            cascade_cfg=cascade_cfg,
+                            cascade_tried=cascade_tried,
+                            cascade_escalations=cascade_escalations,
+                            exit_stack=_exit_stack,
+                            raw_request_data=raw_request_data,
+                        )
+                        if cascade_retry:
+                            stream = None
+                            continue
+                        if cascade_error is not None and cascade_response is not None:
+                            final_error = cascade_error
+                            result_response = cascade_response
+                            break
 
                     if context_exceeded and context_exceeded_reason:
                         await close_stream_quietly(stream)

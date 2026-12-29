@@ -1,5 +1,7 @@
 """Tests for routing.pool — build candidate pool from ProxyConfig."""
 
+import pytest
+
 from llm_proxy.config.types.auth import ProxyAuthConfig
 from llm_proxy.config.types.main import ProxyConfig, ServerParams
 from llm_proxy.config.types.model import ModelConfig, ModelProviderConfig
@@ -158,3 +160,39 @@ def test_pricing_uses_available_mapping_when_primary_group_is_open():
     assert "good" in pool.available_models
     assert pool.pricing["good"].input_price == 5.0
     assert pool.pricing["good"].output_price == 10.0
+
+
+def test_pricing_computes_weighted_cached_read_price():
+    cfg = _proxy_config()
+    cfg.models["good"].providers = [
+        ModelProviderConfig(
+            provider="p1",
+            priority=10,
+            weight=1,
+            input_cost_per_1m=2.0,
+            output_cost_per_1m=8.0,
+            cached_read_cost_per_1m=0.0,
+        ),
+        ModelProviderConfig(
+            provider="p2",
+            priority=10,
+            weight=3,
+            input_cost_per_1m=2.0,
+            output_cost_per_1m=8.0,
+            cached_read_cost_per_1m=0.4,
+        ),
+    ]
+
+    pool = build_candidate_pool(cfg)
+    assert pool.pricing["good"].cached_read_price == pytest.approx(0.3)
+
+
+def test_pricing_preserves_zero_cached_read_price_and_none_when_unset():
+    cfg = _proxy_config()
+    cfg.models["good"].cached_read_cost_per_1m = 0.0
+    cfg.models["other"].auto_eligible = True
+    cfg.models["other"].cached_read_cost_per_1m = None
+
+    pool = build_candidate_pool(cfg)
+    assert pool.pricing["good"].cached_read_price == 0.0
+    assert pool.pricing["other"].cached_read_price is None

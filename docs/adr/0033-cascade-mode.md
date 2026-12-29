@@ -2,7 +2,11 @@
 
 ## Status
 
-Proposed (2026-10).
+Superseded (2026-12) by [ADR-0074](0074-semantic-signal-and-adaptive-routing.md)
+for the `smart_routing.cascade` configuration key: shipped cascade uses
+deterministic response checks (empty output, malformed tool JSON arguments,
+JSON Schema violations) and never calls an LLM scorer. The LLM-scored `fast`
+scorer described below remains unimplemented.
 
 ## Context
 

@@ -70,13 +70,14 @@ import { useModelGroups, type ModelGroup } from "@/composables/useModelGroups";
 import { useModelSelection } from "@/composables/useModelSelection";
 import { useModelTable } from "@/composables/useModelTable";
 import { useViewMode } from "@/composables/useViewMode";
+import { smartRoutingApi } from "@/services/api/config";
 import { useModelStore } from "@/stores/models";
 import { useProviderStore } from "@/stores/providers";
 import { STORAGE_KEYS } from "@/constants/storageKeys";
 
 import { providerIcon } from "@/utils/icons";
 
-import type { ModelRead } from "@/types/schemas";
+import type { ModelRead, ModelRoutingProfileRead } from "@/types/schemas";
 
 // Rendered inside views/ModelsView.vue (the role dispatcher), which owns the
 // "ModelsView" name that App.vue's KeepAlive include list matches on.
@@ -269,9 +270,42 @@ const {
   buildPayload,
 } = modelForm;
 
+const routingProfiles = ref<Record<string, ModelRoutingProfileRead>>({});
+
+async function fetchRoutingProfiles() {
+  try {
+    const status = await smartRoutingApi.getStatus();
+    routingProfiles.value = status.profiles ?? {};
+  } catch {
+    // Non-blocking: list and editor work without derived profiles.
+  }
+}
+
+const editingRoutingProfile = computed(() =>
+  isEditing.value && editingModelName.value
+    ? (routingProfiles.value[editingModelName.value] ?? null)
+    : null
+);
+
+function tableTierTooltip(model: ModelRead): string {
+  const profile = routingProfiles.value[model.name];
+  if (!profile) return t("models.autoEligible");
+  const sourceLabel =
+    profile.quality_tier_source === "manual"
+      ? t("models.routingSourceManual")
+      : profile.quality_tier_source === "benchmark"
+        ? t("models.routingSourceBenchmark")
+        : t("models.routingSourcePrice");
+  if (profile.synced_overall_prior != null) {
+    return `${t("models.autoEligible")} · ${sourceLabel} (${profile.synced_overall_prior.toFixed(2)})`;
+  }
+  return `${t("models.autoEligible")} · ${sourceLabel}`;
+}
+
 onMounted(() => {
   modelStore.fetchModels();
   providerStore.fetchProviders();
+  void fetchRoutingProfiles();
 });
 
 /**
@@ -404,6 +438,7 @@ const saveModel = async () => {
 
     showCreateDialog.value = false;
     formSnapshot.value = null;
+    void fetchRoutingProfiles();
     toast.success(t("common.success"), {
       description: isEditing.value ? t("models.updateSuccess") : t("models.createSuccess"),
     });
@@ -857,9 +892,19 @@ const confirmDelete = async () => {
                               <Check class="size-2.5" />
                             </span>
                           </TooltipTrigger>
-                          <TooltipContent>{{ t("models.autoEligible") }}</TooltipContent>
+                          <TooltipContent>{{ tableTierTooltip(model) }}</TooltipContent>
                         </Tooltip>
-                        <ModelTierChip v-if="model.quality_tier" :tier="model.quality_tier" />
+                        <ModelTierChip
+                          v-if="
+                            model.quality_tier ||
+                            routingProfiles[model.name]?.effective_quality_tier
+                          "
+                          :tier="
+                            model.quality_tier ||
+                            routingProfiles[model.name]?.effective_quality_tier
+                          "
+                          :auto="!model.quality_tier"
+                        />
                         <span
                           v-if="model.routing_assignments?.length"
                           class="font-mono text-[11px] text-muted-foreground"
@@ -966,6 +1011,7 @@ const confirmDelete = async () => {
                     v-for="model in section.models"
                     :key="`${section.key}:${model.id}`"
                     :model="model"
+                    :routing-profile="routingProfiles[model.name] ?? null"
                     :is-loading="isLoading"
                     selectable
                     :selected="isSelected(model.name)"
@@ -1029,11 +1075,20 @@ const confirmDelete = async () => {
     <ModelsBatchEditDialog
       v-model:open="showBatchEditDialog"
       :selected-models="selectedModelObjects"
-      @applied="clearSelection()"
+      @applied="
+        clearSelection();
+        void fetchRoutingProfiles();
+      "
     />
 
     <!-- Sync dialog (models.dev: pricing + capabilities) -->
-    <ModelsSyncDialog v-model:open="showSyncDialog" @applied="modelStore.fetchModels()" />
+    <ModelsSyncDialog
+      v-model:open="showSyncDialog"
+      @applied="
+        modelStore.fetchModels();
+        void fetchRoutingProfiles();
+      "
+    />
 
     <ModelFormSheet
       v-model:open="sheetOpen"
@@ -1043,6 +1098,7 @@ const confirmDelete = async () => {
       :providers="providers"
       :providers-ready="providersReady"
       :model-form="modelForm"
+      :routing-profile="editingRoutingProfile"
       @close="requestCloseSheet"
       @save="saveModel"
       @go-to-providers="goToProviders"

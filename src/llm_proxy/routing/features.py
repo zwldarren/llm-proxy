@@ -32,7 +32,7 @@ _EXPLICIT_FAIL_STATUS_RE = re.compile(
     r"(?:^|\n)\s*(?:[\w./:= -]+\s*[:=]\s*)?FAIL(?:\s|$)",
     re.IGNORECASE,
 )
-_SUCCESSFUL_FAILURE_SUMMARY_RE = re.compile(
+SUCCESSFUL_FAILURE_SUMMARY_RE = re.compile(
     r"\b(?:0\s+(?:failed|failures?|errors?)|(?:failed|failures?|errors?)\s*[:=]\s*0|no\s+(?:failed|failures?|errors?))\b",
     re.IGNORECASE,
 )
@@ -219,7 +219,7 @@ def _command_is_read_only_observation(command: str) -> bool:
     return bool(_READ_ONLY_COMMAND_RE.search(command or ""))
 
 
-def _tool_result_is_error(
+def tool_result_is_error(
     message: dict[str, Any] | None,
     text: str,
     command: str = "",
@@ -233,7 +233,7 @@ def _tool_result_is_error(
         and _command_is_read_only_observation(command)
         and not _NONZERO_FAILURE_SUMMARY_RE.search(text)
     ):
-        summary_stripped = _SUCCESSFUL_FAILURE_SUMMARY_RE.sub(" ", text)
+        summary_stripped = SUCCESSFUL_FAILURE_SUMMARY_RE.sub(" ", text)
         haystack = f"{command}\n{text}".lower()
         has_verification_context = any(
             marker in haystack for marker in _VERIFICATION_CONTEXT_MARKERS
@@ -258,7 +258,7 @@ def _tool_result_is_verification_failure(text: str) -> bool:
         return True
     if any(marker in lowered for marker in _VERIFICATION_FAILURE_MARKERS):
         return True
-    summary_stripped = _SUCCESSFUL_FAILURE_SUMMARY_RE.sub(" ", text)
+    summary_stripped = SUCCESSFUL_FAILURE_SUMMARY_RE.sub(" ", text)
     has_verification_context = any(marker in lowered for marker in _VERIFICATION_CONTEXT_MARKERS)
     return bool(has_verification_context and _EXPLICIT_FAIL_STATUS_RE.search(summary_stripped))
 
@@ -280,7 +280,7 @@ def _tool_result_failure_kind(text: str, command: str = "") -> str:
         return "invocation"
     if _tool_result_is_verification_failure(text):
         return "semantic"
-    return "unknown" if _tool_result_is_error({"role": "tool"}, text, command) else ""
+    return "unknown" if tool_result_is_error({"role": "tool"}, text, command) else ""
 
 
 def _agent_state_pressure(
@@ -310,7 +310,7 @@ def _agent_state_pressure(
         if is_tool_result:
             tool_result_steps += 1
             text = _message_text(message.get("content"))
-            if _tool_result_is_error(message, text):
+            if tool_result_is_error(message, text):
                 failure_steps += 1
 
     tool_steps = max(tool_call_steps, tool_result_steps)
@@ -348,7 +348,7 @@ def _infer_routing_features_from_messages(
     if step_type == "tool-result-followup":
         failure_kind = _tool_result_failure_kind(tool_text, tool_command)
         verification_failed = failure_kind == "semantic"
-        if _tool_result_is_error(tool_message, tool_text, tool_command):
+        if tool_result_is_error(tool_message, tool_text, tool_command):
             step_risk = "high"
         elif tool_text and len(tool_text) <= 800:
             step_risk = "low"

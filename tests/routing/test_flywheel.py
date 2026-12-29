@@ -38,7 +38,7 @@ def test_pairwise_questions_shape():
     questions = build_pairwise_questions()
     assert set(questions) == {"better"}
     assert questions["better"]["type"] == "choice"
-    assert set(questions["better"]["criteria"]) == {"a", "b", "tie", "ambiguous"}
+    assert set(questions["better"]["criteria"]) == {"a", "b", "tie", "both_wrong", "ambiguous"}
 
 
 def test_build_pairwise_state_bounces_answers():

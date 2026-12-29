@@ -80,6 +80,7 @@ async def label_one(
     efforts: dict[str, str],
     upstream_slots: asyncio.Semaphore,
     judge_slots: asyncio.Semaphore,
+    prob_margin: float = 0.15,
 ) -> LabelRecord:
     """Label one prompt end to end; never raises.
 
@@ -173,7 +174,7 @@ async def label_one(
             record.errors.append(f"judge/{pair}: {first.error}")
         elif second.error:
             record.errors.append(f"judge/{pair}: {second.error}")
-        resolved[pair] = resolve_pair(first, second)
+        resolved[pair] = resolve_pair(first, second, prob_margin=prob_margin)
     tier, chain = resolve_verdict(resolved)
     record.verdict_tier = tier
     record.verdict_chain = chain
@@ -200,6 +201,7 @@ async def run_labeling(
     generation_timeout: float = 120.0,
     concurrency: int = 4,
     judge_concurrency: int = 2,
+    prob_margin: float = 0.15,
     out_path,
     resume: bool = True,
     progress_every: int = 10,
@@ -235,6 +237,7 @@ async def run_labeling(
                     efforts=efforts,
                     upstream_slots=upstream_slots,
                     judge_slots=judge_slots,
+                    prob_margin=prob_margin,
                 )
             )
             for item in pending

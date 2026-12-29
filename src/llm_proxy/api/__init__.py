@@ -13,8 +13,10 @@ from starlette.types import Scope
 from llm_proxy import providers  # noqa: F401
 from llm_proxy.api.fast_path import FastPathEntry, install_protocol_fast_path
 from llm_proxy.api.lifecycle import (
+    shutdown_benchmark_sync,
     shutdown_services,
     startup_background_services,
+    startup_benchmark_sync,
     startup_circuit_breaker,
     startup_config,
     startup_database,
@@ -125,6 +127,7 @@ async def lifespan(app: FastAPI):
         await startup_circuit_breaker(app)
         await startup_provider_stats(app)
         await startup_provider_keys(app)
+        benchmark_task, benchmark_stop = await startup_benchmark_sync(app)
         yield
         # Cancel any in-flight background OpenResponses tasks (e.g. background
         # mode responses) so they do not outlive the event loop.
@@ -132,6 +135,7 @@ async def lifespan(app: FastAPI):
         for task in list(background_tasks):
             task.cancel()
         await asyncio.gather(*background_tasks, return_exceptions=True)
+        await shutdown_benchmark_sync(benchmark_task, benchmark_stop)
         await shutdown_services(app)
     finally:
         restore_loop_handler()

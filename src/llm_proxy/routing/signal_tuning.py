@@ -8,9 +8,15 @@ task domain.
 
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass
+from functools import lru_cache
 
-from llm_proxy.routing.structural import estimate_tokens, extract_structural_features
+from llm_proxy.routing.structural import (
+    DimensionScore,
+    estimate_tokens,
+    extract_structural_features,
+)
 from llm_proxy.routing.types import Tier
 
 
@@ -40,6 +46,13 @@ class RoutingSignalTuning:
     closed_form_ask_max_share: float = 0.50
     #: How far back from the end a closed-form anchor may sit.
     closed_form_ask_window_chars: int = 2000
+    #: Reference corpora larger than this token count (e.g. LongBench multi-doc
+    #: synthesis) keep their context for classification instead of being
+    #: reduced to a bare multiple-choice tail.
+    closed_form_max_context_tokens: int = 8000
+    #: Above this context size a closed-form ask must also carry multi-hop /
+    #: synthesis / computation cues before context stripping applies.
+    closed_form_strict_context_tokens: int = 2000
 
 
 DEFAULT_SIGNAL_TUNING = RoutingSignalTuning()
@@ -72,29 +85,47 @@ def strip_client_wrapper_blocks(text: str) -> str:
     return " ".join(_CLIENT_WRAPPER_BLOCK_RE.sub(" ", str(text or "")).split())
 
 
-def text_substance_score(text: str) -> float:
-    """Return a language-agnostic prompt-substance score in [0, 1].
+@lru_cache(maxsize=4096)
+def _is_punct_char(ch: str) -> bool:
+    return unicodedata.category(ch).startswith("P")
 
-    The score is intentionally based on morphology and structure: length,
-    long-token density, compound identifiers, acronyms, digits, punctuation,
-    and the existing structural dimensions. It avoids domain words such as
-    product names, legal terms, algorithms, or task labels.
-    """
-    text = str(text or "")
-    if not text.strip():
-        return 0.0
 
+def _is_cjk_like(ch: str) -> bool:
+    return unicodedata.category(ch) == "Lo"
+
+
+def _substance_inputs(text: str) -> tuple[int, float, int, int]:
     tokens = _TOKEN_RE.findall(text)
     token_count = max(len(tokens), 1)
     long_token_ratio = sum(1 for token in tokens if len(token) >= 8) / token_count
     compound_count = sum(1 for token in tokens if "-" in token or "/" in token or "_" in token)
     acronym_count = sum(1 for token in tokens if len(token) >= 2 and token.isupper())
-    digit_count = sum(1 for ch in text if ch.isdigit())
-    punctuation_count = sum(1 for ch in text if unicodedata.category(ch).startswith("P"))
-    punctuation_density = punctuation_count / max(len(text), 1)
+    return token_count, long_token_ratio, compound_count, acronym_count
 
-    dims = {dim.name: dim.score for dim in extract_structural_features(text)}
-    structural_score = max(
+
+def substance_scores_from_features(
+    text: str,
+    dims_list: list[DimensionScore],
+    token_est: int,
+) -> tuple[float, float]:
+    text = str(text or "")
+    if not text.strip():
+        return 0.0, 0.0
+    counts = Counter(text)
+    token_count, long_token_ratio, compound_count, acronym_count = _substance_inputs(text)
+    digit_count = sum(n for ch, n in counts.items() if ch.isdigit())
+    punctuation_count = sum(n for ch, n in counts.items() if _is_punct_char(ch))
+    punctuation_density = punctuation_count / max(len(text), 1)
+    dims = {dim.name: dim.score for dim in dims_list}
+
+    token_score = _clamp01((token_est - 8) / 34)
+    long_token_score = _clamp01((long_token_ratio - 0.08) / 0.35)
+    compound_score = _clamp01(compound_count / 2)
+    acronym_score = _clamp01(acronym_count / 2)
+    digit_score = _clamp01(digit_count / 4)
+    punctuation_score = _clamp01((punctuation_density - 0.04) / 0.08)
+
+    sub_struct = max(
         dims.get("enumeration_density", 0.0),
         dims.get("requirement_phrases", 0.0),
         dims.get("unique_concept_density", 0.0),
@@ -102,69 +133,54 @@ def text_substance_score(text: str) -> float:
         dims.get("math_symbols", 0.0),
         dims.get("nesting_depth", 0.0),
     )
-
-    token_score = _clamp01((estimate_tokens(text) - 8) / 34)
-    long_token_score = _clamp01((long_token_ratio - 0.08) / 0.35)
-    compound_score = _clamp01(compound_count / 2)
-    acronym_score = _clamp01(acronym_count / 2)
-    digit_score = _clamp01(digit_count / 4)
-    punctuation_score = _clamp01((punctuation_density - 0.04) / 0.08)
-
-    return _clamp01(
+    sub = _clamp01(
         0.28 * token_score
         + 0.25 * long_token_score
         + 0.14 * compound_score
         + 0.08 * acronym_score
         + 0.08 * digit_score
         + 0.07 * punctuation_score
-        + 0.10 * structural_score
+        + 0.10 * sub_struct
     )
 
-
-def text_high_substance_score(text: str) -> float:
-    """Stricter score for allowing public COMPLEX floors.
-
-    Requires dense long-token usage, compound identifiers, acronyms and enough
-    length, so ordinary comma-separated chores do not become premium merely for
-    listing several steps.
-    """
-    text = str(text or "")
-    if not text.strip():
-        return 0.0
-
-    tokens = _TOKEN_RE.findall(text)
-    token_count = max(len(tokens), 1)
-    long_token_ratio = sum(1 for token in tokens if len(token) >= 8) / token_count
-    compound_count = sum(1 for token in tokens if "-" in token or "/" in token or "_" in token)
-    acronym_count = sum(1 for token in tokens if len(token) >= 2 and token.isupper())
-    dense_char_count = sum(1 for ch in text if unicodedata.category(ch) == "Lo")
-    dims = {dim.name: dim.score for dim in extract_structural_features(text)}
-    structural_score = max(
+    hi_struct = max(
         dims.get("code_markers", 0.0),
         dims.get("math_symbols", 0.0),
         dims.get("nesting_depth", 0.0),
         dims.get("unique_concept_density", 0.0),
         dims.get("requirement_phrases", 0.0),
     )
-
-    token_score = _clamp01((estimate_tokens(text) - 8) / 34)
-    long_token_score = _clamp01((long_token_ratio - 0.08) / 0.35)
-    compound_score = _clamp01(compound_count / 2)
-    acronym_score = _clamp01(acronym_count / 2)
-
     base_score = _clamp01(
         0.30 * token_score
         + 0.35 * long_token_score
         + 0.20 * compound_score
         + 0.10 * acronym_score
-        + 0.05 * structural_score
+        + 0.05 * hi_struct
     )
+    dense_char_count = sum(n for ch, n in counts.items() if not ch.isascii() and _is_cjk_like(ch))
     dense_script_score = 0.0
     if dense_char_count >= 12:
         dense_script_score = _clamp01(
-            0.22 + 0.55 * _clamp01((dense_char_count - 12) / 40) + 0.15 * structural_score
+            0.22 + 0.55 * _clamp01((dense_char_count - 12) / 40) + 0.15 * hi_struct
         )
-    return max(base_score, dense_script_score)
+    return sub, max(base_score, dense_script_score)
+
+
+@lru_cache(maxsize=2048)
+def _cached_substance(text: str) -> tuple[float, float]:
+    dims = extract_structural_features(text)
+    tok = estimate_tokens(text)
+    return substance_scores_from_features(text, dims, tok)
+
+
+def text_substance_score(text: str) -> float:
+    """Language-agnostic prompt-substance score in [0, 1]."""
+    return _cached_substance(str(text or ""))[0]
+
+
+def text_high_substance_score(text: str) -> float:
+    """Stricter score for allowing public COMPLEX floors."""
+    return _cached_substance(str(text or ""))[1]
 
 
 def system_prompt_has_structured_output_constraint(system_prompt: str) -> bool:
@@ -342,6 +358,7 @@ def _last_mc_option_run(text: str) -> tuple[int, int] | None:
     return run[0][0], run[-1][0]
 
 
+@lru_cache(maxsize=2048)
 def is_closed_form_ask(text: str) -> bool:
     """Whether *text* is a bounded selection question.
 
@@ -351,7 +368,7 @@ def is_closed_form_ask(text: str) -> bool:
     construction, so the material it cites is reference, not difficulty.
     """
     text = str(text or "")
-    if not text.strip():
+    if not text.strip() or len(text) > 4096:
         return False
     if _YES_NO_RE.search(text) or _WHICH_FOLLOWING_RE.search(text):
         return True
@@ -363,6 +380,15 @@ def extract_closed_form_ask(
     *,
     tuning: RoutingSignalTuning = DEFAULT_SIGNAL_TUNING,
 ) -> str | None:
+    return _extract_closed_form_cached(str(text or ""), tuning)
+
+
+@lru_cache(maxsize=2048)
+def _extract_closed_form_cached(text: str, tuning: RoutingSignalTuning) -> str | None:
+    return _extract_closed_form_impl(text, tuning)
+
+
+def _extract_closed_form_impl(text: str, tuning: RoutingSignalTuning) -> str | None:
     """Return the terminal closed-form ask of a long message, else ``None``.
 
     ``None`` means "classify the message whole" — the short-message case, and
@@ -406,4 +432,26 @@ def extract_closed_form_ask(
         return None
     if len(ask) >= len(text) * tuning.closed_form_ask_max_share:
         return None
+    # Huge reference corpora (LongBench multi-doc QA, book-length inputs) often
+    # end in ``A. ... B. ...`` for answer-formatting convenience only; stripping
+    # 50k tokens of reasoning context down to the options misreads them as BoolQ.
+    context_tokens = estimate_tokens(text)
+    if context_tokens > tuning.closed_form_max_context_tokens:
+        return None
+    if context_tokens > tuning.closed_form_strict_context_tokens and not _has_synthesis_cues(
+        text[: len(text) - len(ask)]
+    ):
+        return None
     return ask
+
+
+_SYNTHESIS_CUES_RE = re.compile(
+    r"\b(?:compare|contrast|synthesize|synthesise|multi-hop|multihop|combine|derive|calculate|"
+    r"compute|prove|contradict|inconsisten|across (?:the )?documents|all documents|reasoning|"
+    r"step-by-step|justify|chain)\b|综合|推理|计算|比较|证明|矛盾|多步|推导",
+    re.IGNORECASE,
+)
+
+
+def _has_synthesis_cues(text: str) -> bool:
+    return bool(_SYNTHESIS_CUES_RE.search(text))

@@ -8,7 +8,7 @@ with the size of a pasted document (:func:`llm_proxy.routing.classifier
 
 import time
 
-from llm_proxy.routing import classifier
+from llm_proxy.routing import classifier, text_context
 
 
 def _long_prompt(chars: int) -> str:
@@ -23,7 +23,7 @@ def test_short_text_passes_through_unbounded():
 def test_long_text_is_reduced_to_head_plus_tail():
     text = _long_prompt(100_000)
     bounded = classifier._bounded_feature_text(text)
-    budget = classifier._FEATURE_BUDGET_HEAD_CHARS + classifier._FEATURE_BUDGET_TAIL_CHARS
+    budget = text_context._FEATURE_BUDGET_HEAD_CHARS + text_context._FEATURE_BUDGET_TAIL_CHARS
     assert len(bounded) == budget
     # Head and tail preserved, middle dropped.
     assert bounded.startswith(text[:100])
@@ -40,7 +40,7 @@ def test_feature_extraction_receives_bounded_text():
     finally:
         classifier.extract_structural_features = original
     assert seen, "structural extraction never ran"
-    budget = classifier._FEATURE_BUDGET_HEAD_CHARS + classifier._FEATURE_BUDGET_TAIL_CHARS
+    budget = text_context._FEATURE_BUDGET_HEAD_CHARS + text_context._FEATURE_BUDGET_TAIL_CHARS
     assert all(len(text) <= budget for text in seen)
 
 

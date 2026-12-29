@@ -121,3 +121,76 @@ class WebSearchProvidersResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     providers: list[WebSearchProviderDetails] = Field(default_factory=list)
+
+
+class BenchmarkSyncStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    url: str
+    refresh_interval_s: int
+    last_synced_at: float | None = None
+    last_error: str | None = None
+    catalog_size: int = 0
+    matched_count: int = 0
+    total_auto_eligible: int = 0
+
+
+class ModelRoutingProfileRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    effective_quality_tier: Literal["ECONOMY", "BALANCED", "PREMIUM"]
+    quality_tier_source: Literal["manual", "benchmark", "price"]
+    effective_overall_prior: float | None = None
+    synced_overall_prior: float | None = None
+    synced_task_capabilities: dict[str, float] = Field(default_factory=dict)
+    effective_task_capabilities: dict[str, float] = Field(default_factory=dict)
+    has_manual_overrides: bool = False
+    matched_slug: str | None = None
+
+
+class ModelExperienceBucketRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scope: str
+    bucket: str
+    samples: int
+    quality_samples: int
+    reward_mean: float
+    reliability: float
+    updated_at: float
+
+
+class ModelExperienceSummaryRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model: str
+    samples: int
+    quality_samples: int
+    reward_mean: float
+    reliability: float
+    latency: float
+    cache_affinity: float
+    feedback: float
+    buckets: list[ModelExperienceBucketRead] = Field(default_factory=list)
+
+
+class SmartRoutingStatusResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    benchmarks: BenchmarkSyncStatus
+    profiles: dict[str, ModelRoutingProfileRead] = Field(default_factory=dict)
+    experience: list[ModelExperienceSummaryRead] = Field(default_factory=list)
+
+
+class ExperienceResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model: str | None = None
+
+
+class ExperienceResetResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    cleared: int
+    model: str | None = None

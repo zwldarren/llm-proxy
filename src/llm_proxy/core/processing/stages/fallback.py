@@ -16,6 +16,7 @@ from fastapi import Request
 from llm_proxy.core.errors.classification import is_key_level_status
 from llm_proxy.core.exceptions import LLMProxyError, ProviderError
 from llm_proxy.core.processing.stages.composition import rerun_per_provider_stages
+from llm_proxy.core.processing.stages.parameter_override import merge_routing_effort_override
 from llm_proxy.core.request_facts import facts_for
 from llm_proxy.observability.event_context import EventContext
 from llm_proxy.observability.logger import get_logger
@@ -254,10 +255,16 @@ def _rebuild_fallback_request(
     Always re-parses, even with no overrides, so the failed provider's overridden
     values are shed from the request object.
     """
+    effective_overrides = merge_routing_effort_override(
+        selection.parameter_overrides,
+        context.routing_decision,
+        raw_request_data,
+        protocol_name=getattr(unified_request.metadata, "protocol_name", None),
+    )
     new_raw_data, new_request = param_override_service.apply(
         raw_data=raw_request_data,
         unified_request=unified_request,
-        parameter_overrides=selection.parameter_overrides or {},
+        parameter_overrides=effective_overrides,
         provider_model_name=selection.provider_model_name,
         request_id=facts_for(req).request_id,
     )

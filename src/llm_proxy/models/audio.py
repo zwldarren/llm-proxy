@@ -27,6 +27,9 @@ class InternalSpeechRequest:
     metadata: RequestMetadata = field(default_factory=RequestMetadata)
     _raw_protocol_data: dict[str, Any] = field(default_factory=dict, repr=False)
 
+    def raw_protocol_data(self) -> dict[str, Any]:
+        return self._raw_protocol_data
+
 
 @dataclass
 class InternalSpeechResponse:
@@ -61,6 +64,9 @@ class InternalTranscriptionRequest:
     metadata: RequestMetadata = field(default_factory=RequestMetadata)
     _raw_protocol_data: dict[str, Any] = field(default_factory=dict, repr=False)
 
+    def raw_protocol_data(self) -> dict[str, Any]:
+        return self._raw_protocol_data
+
 
 @dataclass
 class InternalTranscriptionResponse:
@@ -94,6 +100,9 @@ class InternalTranslationRequest:
     metadata: RequestMetadata = field(default_factory=RequestMetadata)
     stream: bool = False
     _raw_protocol_data: dict[str, Any] = field(default_factory=dict, repr=False)
+
+    def raw_protocol_data(self) -> dict[str, Any]:
+        return self._raw_protocol_data
 
 
 @dataclass

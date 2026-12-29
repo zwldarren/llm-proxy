@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Box, Check, Plus, Settings, X } from "@lucide/vue";
+import { Box, Check, ChevronDown, Plus, Settings, X } from "@lucide/vue";
+import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import BrandMark from "@/components/common/BrandMark.vue";
 import ProviderModelSelector from "@/components/common/ProviderModelSelector.vue";
@@ -14,7 +15,9 @@ import {
   CAPABILITY_META,
   INFO_CAPABILITIES,
 } from "@/components/plaza/capabilities";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NumberInput } from "@/components/ui/number-input";
@@ -31,9 +34,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { useModelForm } from "@/composables/useModelForm";
-import { ROUTING_MODES } from "@/constants/model";
+import {
+  ROUTING_CAPABILITY_KEYS,
+  ROUTING_EFFORT_KEYS,
+  ROUTING_MODES,
+  ROUTING_TIER_KEYS,
+} from "@/constants/model";
 import { modelIcon } from "@/utils/icons";
-import type { ProviderRead } from "@/types/schemas";
+import { modelTierLabel } from "@/utils/modelTier";
+import type { ModelRoutingProfileRead, ProviderRead } from "@/types/schemas";
 
 const props = defineProps<{
   open: boolean;
@@ -43,6 +52,7 @@ const props = defineProps<{
   providers: ProviderRead[];
   providersReady: boolean;
   modelForm: ReturnType<typeof useModelForm>;
+  routingProfile?: ModelRoutingProfileRead | null;
 }>();
 
 const emit = defineEmits<{
@@ -53,6 +63,51 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+
+function capabilityValue(key: string): number | null {
+  const v = newModel.value.routing_capabilities?.[key];
+  return typeof v === "number" ? v : null;
+}
+
+function capabilityPlaceholder(key: string): string {
+  const synced = props.routingProfile?.synced_task_capabilities?.[key];
+  if (typeof synced === "number") {
+    return t("models.routingSyncedPlaceholder", { score: synced.toFixed(2) });
+  }
+  return "—";
+}
+
+const routingSourceLabel = computed(() => {
+  const source = props.routingProfile?.quality_tier_source;
+  if (source === "manual") return t("models.routingSourceManual");
+  if (source === "benchmark") return t("models.routingSourceBenchmark");
+  if (source === "price") return t("models.routingSourcePrice");
+  return "";
+});
+
+function setCapabilityPrior(key: string, value: number | null) {
+  const next = { ...(newModel.value.routing_capabilities ?? {}) };
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    delete next[key];
+  } else {
+    next[key] = Math.max(0, Math.min(1, value));
+  }
+  newModel.value.routing_capabilities = Object.keys(next).length > 0 ? next : null;
+}
+
+function effortValue(tier: string): string {
+  return newModel.value.routing_effort_by_tier?.[tier] ?? "unset";
+}
+
+function setEffortForTier(tier: string, value: unknown) {
+  const next = { ...(newModel.value.routing_effort_by_tier ?? {}) };
+  if (!value || value === "unset") {
+    delete next[tier];
+  } else {
+    next[tier] = String(value);
+  }
+  newModel.value.routing_effort_by_tier = Object.keys(next).length > 0 ? next : null;
+}
 
 const {
   form: newModel,
@@ -68,6 +123,26 @@ const {
   knowledgeModel,
   releaseDateModel,
 } = props.modelForm;
+
+const AUTO_QUALITY_TIER = "auto";
+
+const advancedOverridesOpen = ref(false);
+
+// Select has no null-valued item, so the "auto" sentinel maps to a null
+// quality_tier override and the server derives the tier from price and benchmarks.
+const qualityTierModel = computed({
+  get: () => newModel.value.quality_tier || AUTO_QUALITY_TIER,
+  set: (value: string) => {
+    newModel.value.quality_tier =
+      !value || value === AUTO_QUALITY_TIER ? null : (value as "ECONOMY" | "BALANCED" | "PREMIUM");
+  },
+});
+
+const hasAdvancedOverride = computed(
+  () =>
+    Boolean(newModel.value.quality_tier) ||
+    Object.keys(newModel.value.routing_capabilities ?? {}).length > 0
+);
 </script>
 
 <template>
@@ -712,6 +787,12 @@ const {
                 <p class="text-xs text-muted-foreground leading-relaxed">
                   {{ t("models.autoEligibleHelp") }}
                 </p>
+                <p
+                  v-if="newModel.auto_eligible"
+                  class="text-[11px] text-muted-foreground leading-relaxed"
+                >
+                  {{ t("models.autoRoutingAutoProfileHint") }}
+                </p>
               </div>
               <Switch v-model="newModel.auto_eligible" class="mt-0.5" />
             </div>
@@ -722,29 +803,6 @@ const {
             >
               {{ t("models.routingProfileHeader") }}
             </h2>
-
-            <!-- Quality Tier -->
-            <div class="grid gap-2" :class="{ 'opacity-50': !newModel.auto_eligible }">
-              <Label for="qualityTier">
-                {{ t("models.qualityTier") }}
-                <!-- A literal asterisk, as every other required field in this
-                     sheet uses; a CSS ::after is not read out at all. -->
-                <span class="text-status-error">*</span>
-              </Label>
-              <Select v-model="newModel.quality_tier" :disabled="!newModel.auto_eligible">
-                <SelectTrigger id="qualityTier" class="h-9">
-                  <SelectValue :placeholder="t('models.qualityTierSelect')" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="ECONOMY">{{ t("models.qualityTierEconomy") }}</SelectItem>
-                  <SelectItem value="BALANCED">{{ t("models.qualityTierBalanced") }}</SelectItem>
-                  <SelectItem value="PREMIUM">{{ t("models.qualityTierPremium") }}</SelectItem>
-                </SelectContent>
-              </Select>
-              <p class="text-xs text-muted-foreground leading-relaxed">
-                {{ t("models.qualityTierHelp") }}
-              </p>
-            </div>
 
             <!-- Routing Assignments -->
             <div class="grid gap-2" :class="{ 'opacity-50': !newModel.auto_eligible }">
@@ -793,6 +851,171 @@ const {
                 </button>
               </div>
             </div>
+
+            <!-- Per-tier reasoning effort mapping -->
+            <div class="grid gap-3 pt-2" :class="{ 'opacity-50': !newModel.auto_eligible }">
+              <div class="space-y-0.5">
+                <Label>{{ t("models.routingEffortByTier") }}</Label>
+                <p class="text-xs text-muted-foreground leading-relaxed">
+                  {{ t("models.routingEffortByTierHelp") }}
+                </p>
+              </div>
+              <div class="grid grid-cols-3 gap-3">
+                <div v-for="tier in ROUTING_TIER_KEYS" :key="tier" class="grid gap-1.5">
+                  <Label class="font-mono text-xs text-muted-foreground">
+                    {{ t(`models.routingTierLabel.${tier}`) }}
+                  </Label>
+                  <Select
+                    :model-value="effortValue(tier)"
+                    :disabled="!newModel.auto_eligible"
+                    @update:model-value="setEffortForTier(tier, $event)"
+                  >
+                    <SelectTrigger :aria-label="`effort-${tier}`" class="h-9">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="unset">{{ t("models.effortUnset") }}</SelectItem>
+                      <SelectItem v-for="eff in ROUTING_EFFORT_KEYS" :key="eff" :value="eff">
+                        {{ t(`models.routingEffortLabel.${eff}`) }}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </div>
+
+            <!-- Derived runtime routing profile summary -->
+            <div
+              v-if="newModel.auto_eligible && routingProfile"
+              class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/50 px-3 py-2 text-xs"
+            >
+              <div class="flex flex-wrap items-center gap-2 min-w-0">
+                <span class="text-muted-foreground">
+                  {{ t("models.routingDerivedTierLabel") }}:
+                </span>
+                <Badge variant="outline" class="font-mono text-[11px]">
+                  {{ modelTierLabel(t, routingProfile.effective_quality_tier) }}
+                </Badge>
+                <span class="text-[11px] text-muted-foreground">
+                  {{ routingSourceLabel }}
+                </span>
+                <Badge
+                  v-if="routingProfile.synced_overall_prior != null"
+                  variant="outline"
+                  class="font-mono text-[10px] text-muted-foreground tabular-nums"
+                >
+                  {{
+                    t("models.routingSyncedPriorBadge", {
+                      score: routingProfile.synced_overall_prior.toFixed(2),
+                    })
+                  }}
+                </Badge>
+              </div>
+              <span
+                v-if="routingProfile.matched_slug"
+                class="truncate font-mono text-[11px] text-muted-foreground"
+                :title="routingProfile.matched_slug"
+              >
+                {{ routingProfile.matched_slug }}
+              </span>
+            </div>
+
+            <!-- Optional manual overrides on top of the server's automatic priors -->
+            <Collapsible
+              v-model:open="advancedOverridesOpen"
+              class="rounded-lg border border-border/60 bg-muted/20"
+              :class="{ 'opacity-50': !newModel.auto_eligible }"
+            >
+              <CollapsibleTrigger
+                class="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <span class="flex min-w-0 flex-col gap-0.5">
+                  <span class="flex items-center gap-2 text-xs font-medium text-foreground">
+                    {{ t("models.advancedRoutingOverrides") }}
+                    <Badge
+                      v-if="hasAdvancedOverride"
+                      variant="outline"
+                      class="h-4 rounded px-1.5 py-0 text-[10px] font-medium text-muted-foreground"
+                    >
+                      {{ t("models.advancedOverridesCustom") }}
+                    </Badge>
+                  </span>
+                  <span
+                    v-if="!hasAdvancedOverride"
+                    class="text-[11px] text-muted-foreground leading-normal"
+                  >
+                    {{ t("models.advancedOverridesAuto") }}
+                  </span>
+                </span>
+                <ChevronDown
+                  class="size-3.5 shrink-0 text-muted-foreground transition-transform"
+                  :class="{ 'rotate-180': advancedOverridesOpen }"
+                  aria-hidden="true"
+                />
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <div class="space-y-4 border-t border-border/60 px-3 py-3">
+                  <!-- Quality Tier (optional override) -->
+                  <div class="grid gap-2">
+                    <Label for="qualityTier">
+                      {{ t("models.qualityTier") }}
+                    </Label>
+                    <Select v-model="qualityTierModel" :disabled="!newModel.auto_eligible">
+                      <SelectTrigger id="qualityTier" class="h-9">
+                        <SelectValue :placeholder="t('models.qualityTierAuto')" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="auto">{{ t("models.qualityTierAuto") }}</SelectItem>
+                        <SelectItem value="ECONOMY">{{
+                          t("models.qualityTierEconomy")
+                        }}</SelectItem>
+                        <SelectItem value="BALANCED">{{
+                          t("models.qualityTierBalanced")
+                        }}</SelectItem>
+                        <SelectItem value="PREMIUM">{{
+                          t("models.qualityTierPremium")
+                        }}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <p class="text-xs text-muted-foreground leading-relaxed">
+                      {{ t("models.qualityTierHelp") }}
+                    </p>
+                  </div>
+
+                  <!-- Task capability priors (per-domain IRT priors) -->
+                  <div class="grid gap-3">
+                    <div class="space-y-0.5">
+                      <Label>{{ t("models.routingCapabilities") }}</Label>
+                      <p class="text-xs text-muted-foreground leading-relaxed">
+                        {{ t("models.routingCapabilitiesHelp") }}
+                      </p>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                      <div
+                        v-for="key in ROUTING_CAPABILITY_KEYS"
+                        :key="key"
+                        class="flex items-center justify-between gap-2 rounded-md border border-border/60 px-3 py-2"
+                      >
+                        <Label :for="`cap-${key}`" class="font-mono text-xs text-muted-foreground">
+                          {{ t(`models.routingCapabilityLabel.${key}`) }}
+                        </Label>
+                        <NumberInput
+                          :id="`cap-${key}`"
+                          class="w-24"
+                          :model-value="capabilityValue(key)"
+                          :min="0"
+                          :max="1"
+                          :step="0.05"
+                          :disabled="!newModel.auto_eligible"
+                          :placeholder="capabilityPlaceholder(key)"
+                          @update:model-value="setCapabilityPrior(key, $event)"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
           </TabsContent>
 
           <TabsContent value="advanced" class="space-y-6 mt-0">

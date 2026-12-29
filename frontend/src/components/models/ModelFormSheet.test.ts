@@ -1,0 +1,200 @@
+import { mount } from "@vue/test-utils";
+import { describe, expect, it, vi } from "vitest";
+import { nextTick } from "vue";
+import i18n from "@/i18n";
+import { useModelForm } from "@/composables/useModelForm";
+import { Select } from "@/components/ui/select";
+import type { ModelRead, ModelRoutingProfileRead } from "@/types/schemas";
+
+// Sheet and Tabs render portals/conditional panes that hide the routing tab
+// from the assertion surface; keep the slot structure and test the routing form.
+vi.mock("@/components/ui/sheet", () => ({
+  __esModule: true,
+  Sheet: { inheritAttrs: false, template: "<div><slot /></div>" },
+  SheetContent: { inheritAttrs: false, template: "<div><slot /></div>" },
+  SheetHeader: { inheritAttrs: false, template: "<div><slot /></div>" },
+  SheetFooter: { inheritAttrs: false, template: "<div><slot /></div>" },
+}));
+vi.mock("@/components/ui/tabs", () => ({
+  __esModule: true,
+  Tabs: { inheritAttrs: false, template: "<div><slot /></div>" },
+  TabsList: { inheritAttrs: false, template: "<div><slot /></div>" },
+  TabsTrigger: { inheritAttrs: false, template: "<button><slot /></button>" },
+  TabsContent: { inheritAttrs: false, template: "<div><slot /></div>" },
+}));
+// The app mounts TooltipProvider globally; tooltips are not under test here.
+vi.mock("@/components/ui/tooltip", () => ({
+  __esModule: true,
+  Tooltip: { inheritAttrs: false, template: "<div><slot /></div>" },
+  TooltipTrigger: { inheritAttrs: false, template: "<div><slot /></div>" },
+  TooltipContent: { inheritAttrs: false, template: "<div><slot /></div>" },
+}));
+
+import ModelFormSheet from "./ModelFormSheet.vue";
+
+const stubs = {
+  BrandMark: true,
+  ProviderModelSelector: true,
+  ParameterOverridesBuilder: true,
+  CapabilityToggle: true,
+  PricingTierEditor: true,
+  PricingTimeWindowEditor: true,
+  ServiceTierPricingEditor: true,
+};
+
+function mountSheet(
+  modelForm = useModelForm(),
+  routingProfile: ModelRoutingProfileRead | null = null
+) {
+  const wrapper = mount(ModelFormSheet, {
+    props: {
+      open: true,
+      isEditing: false,
+      isSaving: false,
+      isLoading: false,
+      providers: [],
+      providersReady: true,
+      modelForm,
+      routingProfile,
+    },
+    global: { plugins: [i18n], stubs },
+  });
+  return { wrapper, form: modelForm };
+}
+
+function savedModel(overrides: Partial<ModelRead> = {}): ModelRead {
+  return {
+    id: 1,
+    name: "gpt-4o",
+    providers: [{ provider_name: "openai", provider_model_name: "gpt-4o" }],
+    ...overrides,
+  };
+}
+
+describe("ModelFormSheet advanced routing overrides", () => {
+  it("keeps quality tier and task priors collapsed by default", async () => {
+    const form = useModelForm();
+    form.openForCreate();
+    const { wrapper } = mountSheet(form);
+
+    const trigger = wrapper.find('[data-slot="collapsible-trigger"]');
+    expect(trigger.exists()).toBe(true);
+    expect(trigger.text()).toContain("Advanced routing overrides");
+    expect(trigger.text()).toContain("Auto (recommended)");
+    expect(trigger.text()).not.toContain("Custom");
+
+    const closedContent = wrapper.find('[data-slot="collapsible-content"]');
+    expect(closedContent.attributes("data-state")).toBe("closed");
+    expect(closedContent.attributes("hidden")).toBeDefined();
+    expect(wrapper.find("#qualityTier").exists()).toBe(false);
+    expect(wrapper.find("#cap-coding").exists()).toBe(false);
+
+    await trigger.trigger("click");
+    await nextTick();
+
+    const openContent = wrapper.find('[data-slot="collapsible-content"]');
+    expect(openContent.attributes("data-state")).toBe("open");
+    expect(openContent.attributes("hidden")).toBeUndefined();
+    expect(wrapper.find("#qualityTier").exists()).toBe(true);
+    expect(wrapper.find("#cap-coding").exists()).toBe(true);
+  });
+
+  it("shows the automatic profile hint only when auto-eligible is on", async () => {
+    const form = useModelForm();
+    form.openForCreate();
+    const { wrapper } = mountSheet(form);
+
+    expect(wrapper.text()).not.toContain("Quality tier and task priors are filled automatically");
+
+    form.form.value.auto_eligible = true;
+    await nextTick();
+
+    expect(wrapper.text()).toContain("Quality tier and task priors are filled automatically");
+  });
+
+  it("maps the Automatic option to a null override and a manual tier back", async () => {
+    const form = useModelForm();
+    form.openForCreate();
+    form.form.value.auto_eligible = true;
+    const { wrapper } = mountSheet(form);
+    await wrapper.find('[data-slot="collapsible-trigger"]').trigger("click");
+    await nextTick();
+
+    const qualitySelect = wrapper
+      .findAllComponents(Select)
+      .find((component) => component.props("modelValue") === "auto");
+    expect(qualitySelect).toBeTruthy();
+
+    await qualitySelect!.vm.$emit("update:modelValue", "BALANCED");
+    await nextTick();
+    expect(form.form.value.quality_tier).toBe("BALANCED");
+    const trigger = wrapper.find('[data-slot="collapsible-trigger"]');
+    expect(trigger.text()).toContain("Custom");
+    expect(trigger.text()).not.toContain("Auto (recommended)");
+
+    await qualitySelect!.vm.$emit("update:modelValue", "auto");
+    await nextTick();
+    expect(form.form.value.quality_tier).toBeNull();
+    expect(trigger.text()).toContain("Auto (recommended)");
+  });
+
+  it("preserves stored overrides on edit and keeps Custom while task priors remain", async () => {
+    const form = useModelForm();
+    form.openForEdit(
+      savedModel({
+        auto_eligible: true,
+        quality_tier: "PREMIUM",
+        routing_capabilities: { coding: 0.8 },
+      })
+    );
+    const { wrapper } = mountSheet(form);
+
+    const trigger = wrapper.find('[data-slot="collapsible-trigger"]');
+    expect(trigger.text()).toContain("Custom");
+    expect(trigger.text()).not.toContain("Auto (recommended)");
+
+    await trigger.trigger("click");
+    await nextTick();
+
+    const qualitySelect = wrapper
+      .findAllComponents(Select)
+      .find((component) => component.props("modelValue") === "PREMIUM");
+    expect(qualitySelect).toBeTruthy();
+
+    await qualitySelect!.vm.$emit("update:modelValue", "auto");
+    await nextTick();
+    expect(form.form.value.quality_tier).toBeNull();
+    expect(trigger.text()).toContain("Custom");
+
+    form.form.value.routing_capabilities = null;
+    await nextTick();
+    expect(trigger.text()).toContain("Auto (recommended)");
+    expect(trigger.text()).not.toContain("Custom");
+  });
+
+  it("displays derived routing profile and synced capability placeholders", async () => {
+    const form = useModelForm();
+    form.openForEdit(savedModel({ auto_eligible: true }));
+    const { wrapper } = mountSheet(form, {
+      effective_quality_tier: "BALANCED",
+      quality_tier_source: "benchmark",
+      effective_overall_prior: 0.4,
+      synced_overall_prior: 0.4,
+      synced_task_capabilities: { coding: 0.434 },
+      effective_task_capabilities: { coding: 0.434 },
+      has_manual_overrides: false,
+      matched_slug: "deepseek/deepseek-v4.1-flash-1214",
+    });
+
+    expect(wrapper.text()).toContain("Effective tier");
+    expect(wrapper.text()).toContain("Balanced");
+    expect(wrapper.text()).toContain("AA benchmark");
+    expect(wrapper.text()).toContain("AA 0.40");
+    expect(wrapper.text()).toContain("deepseek/deepseek-v4.1-flash-1214");
+
+    await wrapper.find('[data-slot="collapsible-trigger"]').trigger("click");
+    await nextTick();
+
+    expect(wrapper.find("#cap-coding").attributes("placeholder")).toBe("Auto 0.43");
+  });
+});

@@ -34,6 +34,18 @@ class ServedQuality(StrEnum):
     PREMIUM = "premium"
 
 
+#: Canonical task-domain labels shared by local semantic signal, judge, and
+#: per-(model, task) capability priors.
+TASK_TYPES: tuple[str, ...] = (
+    "coding",
+    "math_reasoning",
+    "factual_qa",
+    "writing_translation",
+    "extraction_format",
+    "general",
+)
+
+
 class RoutingMode(StrEnum):
     AUTO = "auto"
     FAST = "fast"
@@ -112,6 +124,7 @@ class ModelPricing:
 
     input_price: float
     output_price: float
+    cached_read_price: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -306,7 +319,9 @@ class CandidateScorecard:
     exploration_bonus: float
     samples: int
     served_quality: str
+    quality_samples: int = 0
     feedback_preference: float = 0.0
+    reasoning_effort: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -324,8 +339,10 @@ class CandidateScorecard:
             "bandit_mean": self.bandit_mean,
             "exploration_bonus": self.exploration_bonus,
             "samples": self.samples,
+            "quality_samples": self.quality_samples,
             "served_quality": self.served_quality,
             "feedback_preference": self.feedback_preference,
+            "reasoning_effort": self.reasoning_effort,
         }
 
 
@@ -355,6 +372,40 @@ class RoutingDecision:
     #: computable from the request log. Set by the application layer, not by
     #: ``route()``. See ADR-0018.
     conversation_key: str | None = None
+    #: reasoning_effort co-selected for ``model`` by joint (model, effort)
+    #: routing, or the model's ``routing_effort_by_tier`` fallback when the
+    #: client did not send an explicit thinking/reasoning setting.
+    reasoning_effort: str | None = None
+    #: Optional continuous P(strong model beats weak model | prompt) in [0, 1].
+    escalation_prob: float | None = None
+    #: Optional domain label (one of ``TASK_TYPES``) for capability-aware selection.
+    task_type: str | None = None
+    #: Hard selection constraints applied to this decision (e.g. privacy subset).
+    constraints: RoutingConstraints | None = None
+
+    def append_guardrail_note(self, note: str) -> None:
+        """Add a guardrail/cascade note to both guardrail notes and reasoning."""
+        self.guardrail_notes.append(note)
+        reasoning = self.reasoning
+        if isinstance(reasoning, dict):
+            parts = reasoning.get("parts")
+            reasoning["parts"] = (
+                (*parts, note)
+                if isinstance(parts, tuple)
+                else [
+                    *(parts if isinstance(parts, list) else ()),
+                    note,
+                ]
+            )
+            text = reasoning.get("text")
+            reasoning["text"] = f"{text} | {note}" if isinstance(text, str) and text else note
+        elif isinstance(reasoning, str):
+            self.reasoning = {
+                "text": f"{reasoning} | {note}" if reasoning else note,
+                "parts": (note,),
+            }
+        else:
+            self.reasoning = {"text": note, "parts": (note,)}
 
 
 @dataclass(frozen=True)
@@ -390,7 +441,18 @@ class CandidatePool:
     routing_assignments: dict[str, list[str]]
     #: Model -> the input modalities it declares (``image``/``audio``/``video``).
     media_inputs: dict[str, frozenset[str]] = field(default_factory=dict)
+    #: Model -> explicit tool-calling support (absent means unspecified/allowed).
+    tool_support: dict[str, bool] = field(default_factory=dict)
+    #: Model -> per-tier reasoning_effort mapping (keys: simple/medium/complex).
+    effort_by_tier: dict[str, dict[str, str]] = field(default_factory=dict)
     context_lengths: dict[str, int | None] = field(default_factory=dict)
+    #: Model -> {task_type: quality prior in [0, 1]}.
+    task_capabilities: dict[str, dict[str, float]] = field(default_factory=dict)
+    #: Model -> top-level quality prior in [0, 1].
+    quality_priors: dict[str, float] = field(default_factory=dict)
+    #: Canonical provider mapping keys per model (highest priority first), used
+    #: to read live TTFT/TOTAL latencies from ``ProviderStatsStore``.
+    provider_mapping_keys: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -411,7 +473,14 @@ class CandidateScore:
     bandit_mean: float = 0.5
     exploration_bonus: float = 0.0
     samples: int = 0
+    quality_samples: int = 0
     feedback_preference: float = 0.0
+    reasoning_effort: str | None = None
+
+    @property
+    def score_key(self) -> str:
+        """Unique candidate key: model name, or ``model@effort`` for an effort arm."""
+        return f"{self.model}@{self.reasoning_effort}" if self.reasoning_effort else self.model
 
 
 @dataclass(frozen=True, slots=True)
@@ -459,13 +528,19 @@ class ModelExperience:
     """
 
     name: str
+    #: Request observations (transport reliability/latency/cache affinity).
     samples: int = 0
+    #: Quality signals only (explicit feedback, implicit outcomes, cascade
+    #: penalties). Reward shrinkage divides by this, never by HTTP samples.
+    quality_samples: int = 0
     reward_mean: float = 0.5
     latency: float = 0.0
     reliability: float = 1.0
     cache_affinity: float = 0.0
     preference_ewma: float = 0.0
     feedback: float = 0.5
+    #: Output-quality reward separate from HTTP reliability.
+    quality_reward: float = 0.5
 
 
 @dataclass(frozen=True, slots=True)

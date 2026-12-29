@@ -64,6 +64,7 @@ describe("settings store: smart routing judge", () => {
     expect(config.judge.modes).toEqual(DEFAULT_SMART_ROUTING.judge.modes);
     expect(config.judge.shadow).toBe(true);
     expect(config.judge.confidence_below).toBeNull();
+    expect(config.judge.judge_followups).toBe(true);
   });
 
   it("preserves a stored judge block, gate and all", async () => {
@@ -95,6 +96,7 @@ describe("settings store: smart routing judge", () => {
       enabled: true,
       model: "tev1:0.8b",
       modes: ["auto"],
+      judge_followups: true,
       deadline_s: 0.4,
       confidence_below: 0.6,
       complexity_between: null,
@@ -136,6 +138,41 @@ describe("settings store: smart routing judge", () => {
     // Empty is a meaningful choice (no virtual model is ever judged) and must
     // not be replaced by the defaults on the next load.
     expect(config.judge.modes).toEqual([]);
+  });
+
+  it("keeps implicit feedback settings from object and legacy boolean rows", async () => {
+    const store = useSettingsStore();
+    vi.mocked(smartRoutingApi.getConfig).mockResolvedValueOnce({
+      enabled: true,
+      mode_weights: { fast: 0.35, auto: 0.65, best: 1.0 },
+      implicit_feedback: { enabled: false },
+    } as never);
+    expect((await store.fetchSmartRouting()).implicit_feedback).toEqual({ enabled: false });
+
+    vi.mocked(smartRoutingApi.getConfig).mockResolvedValueOnce({
+      enabled: true,
+      mode_weights: { fast: 0.35, auto: 0.65, best: 1.0 },
+      implicit_feedback: false,
+    } as never);
+    expect((await store.fetchSmartRouting()).implicit_feedback).toEqual({ enabled: false });
+  });
+
+  it("preserves cache_stickiness and privacy blocks from stored rows", async () => {
+    const storedPrivacyProviders = ["ollama"];
+    vi.mocked(smartRoutingApi.getConfig).mockResolvedValueOnce({
+      enabled: true,
+      mode_weights: { fast: 0.35, auto: 0.65, best: 1.0 },
+      cache_stickiness: { enabled: false, ratchet_min_tokens: 50000 },
+      privacy: { enabled: true, private_providers: storedPrivacyProviders },
+    } as never);
+
+    const config = await useSettingsStore().fetchSmartRouting();
+
+    expect(config.cache_stickiness?.enabled).toBe(false);
+    expect(config.cache_stickiness?.ratchet_min_tokens).toBe(50000);
+    expect(config.privacy?.enabled).toBe(true);
+    expect(config.privacy?.private_providers).toEqual(["ollama"]);
+    expect(config.privacy?.private_providers).not.toBe(storedPrivacyProviders);
   });
 });
 

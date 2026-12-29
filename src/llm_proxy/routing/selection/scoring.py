@@ -8,10 +8,11 @@ import logging
 import math
 from typing import Any
 
-from llm_proxy.routing.model_experience import CandidateExperience
+from llm_proxy.config.types.smart_routing import RoutingCapabilityConfig
+from llm_proxy.routing.model_experience import CandidateExperience, candidate_experience_from_model
+from llm_proxy.routing.quality import quality_rank
 from llm_proxy.routing.types import (
     BanditConfig,
-    ModelExperience,
     RoutingFeatures,
     RoutingMode,
     ServedQuality,
@@ -21,41 +22,48 @@ from llm_proxy.routing.types import (
 logger = logging.getLogger("llm-proxy.routing.scoring")
 
 
-def _candidate_experience_from_model(exp: ModelExperience) -> CandidateExperience:
-    """Flat per-model ``ModelExperience`` to ``CandidateExperience``.
-
-    The store tracks no per-mode/tier breakdown and no cost multiplier, so the
-    overlapping fields map through and ``input_cost_multiplier`` defaults to 1.0.
-    """
-    if exp.samples == 0:
-        # preference_ewma is feedback-driven and independent of request
-        # observations, so it is kept even with zero samples.
-        return CandidateExperience(preference_ewma=exp.preference_ewma)
-    return CandidateExperience(
-        reliability=exp.reliability,
-        latency=exp.latency,
-        cache_affinity=exp.cache_affinity,
-        input_cost_multiplier=1.0,
-        reward_mean=exp.reward_mean,
-        samples=exp.samples,
-        preference_ewma=exp.preference_ewma,
-    )
-
-
 def _experience_snapshot(
     store: Any,
     model: str,
     mode: RoutingMode,
     tier: Tier,
+    task_type: str | None = None,
 ) -> CandidateExperience:
     if store is None:
         return CandidateExperience()
+    # Scoped lookup first when the store supports it: its tier/task buckets
+    # already blend per-(model, tier, task_type) observations.
+    if hasattr(store, "get_experience"):
+        tier_key = tier.value.lower() if hasattr(tier, "value") else str(tier).lower()
+        try:
+            scoped = store.get_experience(model, tier=tier_key, task_type=task_type)
+        except TypeError:
+            try:
+                scoped = store.get_experience(model)
+            except Exception as exc:
+                logger.warning(
+                    "Experience store get_experience(%r) failed; using neutral default: %s",
+                    model,
+                    exc,
+                )
+                scoped = None
+        except Exception as exc:
+            logger.warning(
+                "Experience store get_experience(%r) failed; using neutral default: %s",
+                model,
+                exc,
+            )
+            scoped = None
+        if isinstance(scoped, CandidateExperience):
+            return scoped
+        if scoped is not None and hasattr(scoped, "reward_mean"):
+            return candidate_experience_from_model(scoped)
     # ``get(name)`` first: the process-lifetime store serves warm per-model
     # entries straight from memory, and calling ``snapshot()`` per candidate
     # would copy the whole cache once per candidate per request.
     if hasattr(store, "get"):
         try:
-            return _candidate_experience_from_model(store.get(model))
+            return candidate_experience_from_model(store.get(model))
         except Exception as exc:
             # Real reliability/latency/cost signals are discarded here; a
             # degraded provider could win if this fires silently, so log it.
@@ -82,20 +90,286 @@ def _experience_snapshot(
         if isinstance(snapshot, CandidateExperience):
             return snapshot
         if isinstance(snapshot, dict) and model in snapshot:
-            return _candidate_experience_from_model(snapshot[model])
+            return candidate_experience_from_model(snapshot[model])
     return CandidateExperience()
+
+
+#: Default weight of the task-specific capability prior when blending with the
+#: base model prior (aligned with ``RoutingCapabilityConfig.task_weight``).
+TASK_QUALITY_WEIGHT = RoutingCapabilityConfig.model_fields["task_weight"].default
+
+
+#: Knowledge-need cues: short context-free asks (factual lookups) benefit most
+#: from a stronger served lane, while long self-contained specs (code fences,
+#: multi-line problem statements) do not.
+_KNOWLEDGE_SHORT_CHARS = 180.0
+_KNOWLEDGE_LONG_CHARS = 360.0
+_MARGINAL_GAIN_MAX_POSITIVE = 0.5
+_MARGINAL_GAIN_MAX_NEGATIVE = 0.25
+_MARGINAL_GAIN_RANK_EXPONENT = 4.0
+
+
+def _clamp01(value: float) -> float:
+    return max(0.0, min(1.0, value))
+
+
+def _is_cjk_char(ch: str) -> bool:
+    code = ord(ch)
+    return (
+        0x4E00 <= code <= 0x9FFF
+        or 0x3400 <= code <= 0x4DBF
+        or 0x3040 <= code <= 0x30FF
+        or 0xAC00 <= code <= 0xD7AF
+    )
+
+
+def _effective_prompt_chars(text: str) -> float:
+    """Character length weighted for CJK semantic density (~2.5 Latin chars per CJK char)."""
+    cjk = sum(1 for ch in text if _is_cjk_char(ch))
+    return float(len(text)) + 1.5 * float(cjk)
+
+
+def _prompt_knowledge_components(prompt: str) -> tuple[float, float]:
+    """Return (length_need, specness) for a prompt, both in [0, 1]."""
+    text = (prompt or "").strip()
+    if not text:
+        return 0.0, 0.0
+    chars = _effective_prompt_chars(text)
+    length_need = _clamp01(
+        (_KNOWLEDGE_LONG_CHARS - chars) / (_KNOWLEDGE_LONG_CHARS - _KNOWLEDGE_SHORT_CHARS)
+    )
+    lines = [line for line in text.splitlines() if line.strip()]
+    bullet_lines = sum(
+        1
+        for line in lines
+        if line.lstrip().startswith(("- ", "* ", "• "))
+        or (
+            len(line.lstrip()) > 2
+            and line.lstrip()[0].isdigit()
+            and line.lstrip()[1:3] in {". ", ") "}
+        )
+    )
+    specness = 0.0
+    if "```" in text or text.count("~~~") >= 2:
+        specness = 1.0
+    if len(lines) >= 3 and chars >= 300:
+        specness = 1.0
+    else:
+        specness = max(specness, _clamp01((len(lines) - 2) / 2.0))
+    specness = max(specness, _clamp01((bullet_lines - 2) / 4.0))
+    specness = max(specness, _clamp01((chars - 400) / 600.0))
+    return length_need, specness
+
+
+def _knowledge_need(
+    prompt: str,
+    *,
+    task_type: str | None,
+    complexity: float,
+    confidence: float,
+    escalation_prob: float | None,
+    is_followup: bool = False,
+) -> float:
+    """Estimate how much a prompt leans on parametric knowledge lookup.
+
+    High for short context-free questions, low for long self-contained specs
+    and ongoing multi-turn follow-ups. ``escalation_prob`` is deliberately
+    ignored: positive escalation predicts mutual failure or a base-lane win,
+    never a premium-lane marginal gain.
+    """
+    text = (prompt or "").strip()
+    if not text:
+        return 0.0
+    length_need, specness = _prompt_knowledge_components(text)
+    need = max(0.0, min(length_need, 1.0 - specness))
+
+    has_question_mark = "?" in text or "？" in text
+    if is_followup:
+        # Short follow-ups in an active conversation ("continue", "make point 2
+        # shorter") lean on conversation context, not parametric world knowledge.
+        if not has_question_mark or _effective_prompt_chars(text) < 40.0:
+            return 0.0
+        need *= 0.25
+
+    cue_multiplier = 1.0
+    if has_question_mark:
+        cue_multiplier += 0.08
+    if any(ch.isdigit() for ch in text):
+        cue_multiplier += 0.04
+    task_factor = 1.0
+    normalized_task = (task_type or "").strip().lower()
+    if normalized_task in {"factual_qa", "general", "writing_translation"}:
+        cue_multiplier += 0.05
+    elif normalized_task in {"math_reasoning", "coding"}:
+        cue_multiplier -= 0.05
+    elif not normalized_task:
+        task_factor = 0.25
+    need *= max(0.0, cue_multiplier) * task_factor
+
+    try:
+        complexity_value = _clamp01(float(complexity))
+    except TypeError, ValueError:
+        complexity_value = 0.5
+    need *= max(0.5, 1.0 - 0.3 * complexity_value)
+    try:
+        confidence_value = _clamp01(float(confidence))
+    except TypeError, ValueError:
+        confidence_value = 0.5
+    need *= _clamp01((confidence_value - 0.65) / 0.25)
+    return _clamp01(need)
+
+
+def _marginal_gain_lifts(
+    models: list[str],
+    quality_by_model: dict[str, ServedQuality] | None,
+    *,
+    prompt: str,
+    task_type: str | None,
+    complexity: float,
+    confidence: float,
+    escalation_prob: float | None,
+    is_followup: bool = False,
+) -> dict[str, float]:
+    """Per-model quality-prior adjustments for cross-lane marginal gain.
+
+    Higher served lanes receive a positive lift on high knowledge-need prompts,
+    scaled by their rank advantage over the pool's cheapest lane. Long
+    self-contained low/medium-complexity specs apply a small negative lift to
+    PREMIUM (rank 2) because its heavy truncation loses value on specs the base
+    lane can already solve; genuinely complex specs (``complexity >= 0.9``)
+    taper that penalty down to zero. Output is clamped to [-0.25, +0.5].
+    """
+    if not models:
+        return {}
+    quality_by_model = quality_by_model or {}
+    ranks = {model: quality_rank(quality_by_model.get(model)) for model in models}
+    min_rank = min(ranks.values())
+    max_advantage = max(rank - min_rank for rank in ranks.values())
+    need = _knowledge_need(
+        prompt,
+        task_type=task_type,
+        complexity=complexity,
+        confidence=confidence,
+        escalation_prob=escalation_prob,
+        is_followup=is_followup,
+    )
+    _, specness = _prompt_knowledge_components(prompt)
+    lifts: dict[str, float] = {}
+    for model in models:
+        rank = ranks[model]
+        advantage = rank - min_rank
+        fraction = (advantage / max_advantage) if max_advantage > 0 else 0.0
+        positive = _MARGINAL_GAIN_MAX_POSITIVE * need * (fraction**_MARGINAL_GAIN_RANK_EXPONENT)
+        negative = 0.0
+        if rank == 2 and max_advantage > 0:
+            negative = -_MARGINAL_GAIN_MAX_NEGATIVE * specness
+        lifts[model] = max(
+            -_MARGINAL_GAIN_MAX_NEGATIVE,
+            min(_MARGINAL_GAIN_MAX_POSITIVE, positive + negative),
+        )
+    return lifts
 
 
 def _quality_prior_scores(
     models: list[str],
     benchmark_quality: dict[str, float] | None = None,
+    *,
+    task_capabilities: dict[str, dict[str, float]] | None = None,
+    task_type: str | None = None,
+    base_quality_priors: dict[str, float] | None = None,
+    task_weight: float = TASK_QUALITY_WEIGHT,
 ) -> dict[str, float]:
-    """Quality prior from benchmark data.  Returns 0.5 (neutral) for
-    unknown models — the experience system learns actual quality over time.
+    """Quality prior from benchmark/config data, optionally task-specialized.
+
+    Returns 0.5 (neutral) for unknown models — the experience system learns
+    actual quality over time. When ``task_type`` matches a model's
+    ``task_capabilities`` entry, that score is blended into an explicit base
+    prior with ``task_weight``. A model without an explicit base prior uses
+    the task score without dilution by the neutral 0.5 placeholder (scaled by
+    ``task_weight`` relative to its default so ``task_weight=0`` still turns
+    task specialization off); models without that task fall back to the base
+    prior.
     """
-    if benchmark_quality:
-        return {m: benchmark_quality.get(m, 0.5) for m in models}
-    return {m: 0.5 for m in models}
+    explicit_base: set[str] = set()
+    if base_quality_priors:
+        priors = {m: float(base_quality_priors.get(m, 0.5)) for m in models}
+        explicit_base = {m for m in models if m in base_quality_priors}
+    elif benchmark_quality:
+        priors = {m: float(benchmark_quality.get(m, 0.5)) for m in models}
+        explicit_base = {m for m in models if m in benchmark_quality}
+    else:
+        priors = {m: 0.5 for m in models}
+    if not task_type or not task_capabilities:
+        return priors
+    weight = max(0.0, min(1.0, float(task_weight)))
+    default_weight = max(TASK_QUALITY_WEIGHT, 1e-9)
+    blended: dict[str, float] = {}
+    for m in models:
+        prior = priors[m]
+        caps = task_capabilities.get(m)
+        if caps and task_type in caps:
+            raw_score = caps[task_type]
+            try:
+                task_score = float(raw_score)
+            except TypeError, ValueError:
+                task_score = math.nan
+            if math.isfinite(task_score):
+                task_score = max(0.0, min(1.0, task_score))
+                effective_weight = (
+                    weight if m in explicit_base else min(1.0, weight / default_weight)
+                )
+                prior = (1.0 - effective_weight) * prior + effective_weight * task_score
+        blended[m] = prior
+    return blended
+
+
+def _resolve_live_latency_norm(
+    models: list[str],
+    provider_stats: Any,
+    provider_mapping_keys: dict[str, tuple[str, ...]] | None,
+    *,
+    stream: bool = False,
+) -> dict[str, float]:
+    """Normalize live provider latencies to [0, 1] per candidate model.
+
+    Streaming reads the TTFT bucket and scales at 2000ms; non-streaming reads
+    TOTAL and scales at 8000ms. Mapping keys are ordered by priority, so the
+    first measured key for a model wins; unmeasured models are omitted and keep
+    their experience-derived latency.
+    """
+    if provider_stats is None or not provider_mapping_keys:
+        return {}
+    from llm_proxy.core.provider_stats import LatencyKind
+
+    kind = LatencyKind.TTFT if stream else LatencyKind.TOTAL
+    scale_ms = 2000.0 if stream else 8000.0
+    resolved: dict[str, float] = {}
+    for model in models:
+        keys = provider_mapping_keys.get(model) or ()
+        latency_ms: float | None = None
+        for key in keys:
+            try:
+                value = provider_stats.get(key, kind)
+            except TypeError:
+                try:
+                    value = provider_stats.get(key)
+                except Exception:
+                    value = None
+            except Exception:
+                value = None
+            if value is None:
+                continue
+            try:
+                candidate = float(value)
+            except TypeError, ValueError:
+                continue
+            if math.isfinite(candidate) and candidate >= 0.0:
+                latency_ms = candidate
+                break
+        if latency_ms is None:
+            continue
+        resolved[model] = min(1.0, latency_ms / scale_ms)
+    return resolved
 
 
 def _quality_prior_evidence_strength(

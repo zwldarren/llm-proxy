@@ -252,11 +252,17 @@ describe("useModelForm validate", () => {
     expect(form.validate()).toBe("models.providerModelNameRequired");
   });
 
-  it("requires a quality tier for auto-eligible models", () => {
+  it("accepts an auto-eligible model without a quality tier override", () => {
     const form = validDraft();
     form.form.value.auto_eligible = true;
-    expect(form.validate()).toBe("models.qualityTierRequired");
+    expect(form.form.value.quality_tier).toBeNull();
+    expect(form.validate()).toBeNull();
+    expect(form.buildPayload().quality_tier).toBeNull();
+  });
 
+  it("accepts an auto-eligible model with an explicit quality tier override", () => {
+    const form = validDraft();
+    form.form.value.auto_eligible = true;
     form.form.value.quality_tier = "BALANCED";
     expect(form.validate()).toBeNull();
   });
@@ -271,6 +277,14 @@ describe("useModelForm buildPayload", () => {
     const form = validDraft();
     form.form.value.name = "  gpt-4o  ";
     expect(form.buildPayload().name).toBe("gpt-4o");
+  });
+
+  it("sends an explicit quality tier override when auto-eligible", () => {
+    const form = validDraft();
+    form.form.value.auto_eligible = true;
+    form.form.value.quality_tier = "PREMIUM";
+
+    expect(form.buildPayload().quality_tier).toBe("PREMIUM");
   });
 
   it("clears the routing profile when the draft is not auto-eligible", () => {

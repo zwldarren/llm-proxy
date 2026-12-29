@@ -26,7 +26,12 @@ def _pin_classifier_to_packaged_asset(monkeypatch: pytest.MonkeyPatch):
         "llm_proxy.routing.classifier._get_online_model_path",
         lambda: never,
     )
-    # A model may already be cached in the module global from an earlier test;
-    # reset both flags so the loader re-resolves with the pinned path.
+    monkeypatch.setattr(
+        "llm_proxy.routing.decision.calibration._get_online_calibration_path",
+        lambda: never,
+    )
+    # A model or calibrator may already be cached in the module global from an
+    # earlier test; reset them so the loader re-resolves with the pinned path.
     monkeypatch.setattr("llm_proxy.routing.classifier._model", None)
     monkeypatch.setattr("llm_proxy.routing.classifier._model_load_attempted", False)
+    monkeypatch.setattr("llm_proxy.routing.api._calibrator", None)

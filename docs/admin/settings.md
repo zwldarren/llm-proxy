@@ -111,14 +111,40 @@ rejects the request.
 | --- | --- | --- |
 | **Enabled** | off | Enables the virtual models `auto`, `fast`, `best` |
 | **Mode weights** | `fast 0.35`, `auto 0.65`, `best 1.0` | Quality-vs-cost bias per virtual model |
-| **Routing Judge** | off | Consults a System One model on ambiguous first turns; see [Routing Judge](../api/routing.md#routing-judge) |
+| **Routing Judge** | off | Consults a System One model on human turns (follow-ups included when `judge_followups` is on, the default); see [Routing Judge](../api/routing.md#routing-judge) |
 | **Routing Diagnostics** | off | Adds full routing decision details to smart-routing log metadata |
 | **Graceful Degradation** | off | Serves a degraded candidate instead of refusing when a preference cannot be met; see [Virtual Models & Routing](../api/routing.md) |
+| **Local Semantic Signal** | on | Zero-dependency folded Model2Vec Signal C (`semantic_signal.weight` 0.08, `min_confidence` 0.30, `max_chars` 16000) |
+| **Remote Embedding Signal** | off | Optional API-backed Signal C (`embedding_signal`, `deadline_s` 0.25, `weight` 0.35, `min_confidence` 0.45) |
+| **Task-Specialized Selection** | on | Per-domain capability priors, bucket experience and joint model/effort arms (`capabilities`) |
+| **Implicit Quality Feedback** | on | Conversation-level retry, correction and tool-failure quality signals (`implicit_feedback`) |
+| **Cache-Aware Stickiness** | on | Context-scaled incumbency bonus, cache-write premium and long-session ratchet (`cache_stickiness`) |
+| **Privacy-Constrained Routing** | off | Keep PII/secret-bearing turns on private providers (`privacy`, all detectors on by default) |
+| **Deterministic Response Cascade** | off | Re-serve defective responses on a stronger model (`cascade`, `max_escalations` 1, `streaming` on) |
 
-The optional routing judge is the only part of smart routing that makes an extra
-upstream call. Each judge call is logged in **Logs → Judge Calls**, attributed to
-the request that triggered it, and counted toward spend and budgets. You can submit
-per-request feedback from the log detail view.
+Additional `smart_routing.capabilities` keys (also configurable under **Settings → Smart Routing**):
+`soft_lanes` (default `true`) lets candidates from every lane compete in `auto` mode,
+scoring lane alignment as a preference (`soft_lane_alignment_scale` 0.35,
+`soft_lane_cost_gamma` 1.0); set it to `false` for hard lane filtering.
+`marginal_gain_prior` (default `true`, scale `marginal_gain_scale` 1.7) boosts higher-tier
+models on short context-free lookups when no explicit per-task capability is set.
+`auto_sync_benchmarks` (default `true`) runs a background job that fetches public
+Artificial Analysis benchmark scores from OpenRouter's `/api/v1/models` metadata at
+startup and every `benchmark_refresh_interval_s` seconds (default `21600`, six hours;
+range `60`–`604800`), filling quality and per-task capability priors for `auto_eligible`
+models. No Artificial Analysis API key is required; the instance needs outbound HTTPS
+access to OpenRouter, and `benchmark_url` (default `https://openrouter.ai/api/v1/models`)
+overrides the catalog endpoint. Failed fetches retry with exponential backoff and keep the
+previous snapshot; newly added models match immediately against the cached catalog, and
+you can trigger a manual sync or reset learned routing experience from **Settings → Smart
+Routing**. Disabling `auto_sync_benchmarks` immediately ignores and clears synced priors.
+Manual per-model `routing_capabilities` values and `quality_tier` override synced priors.
+
+The routing judge, cascade re-serves, and the optional API embedding signal can each
+make an extra upstream call; cascade and the embedding signal stay off until enabled.
+Each judge call is logged in **Logs → Judge Calls**, attributed to the request that
+triggered it, and counted toward spend and budgets. You can submit per-request
+feedback from the log detail view.
 
 See [Virtual Models & Routing](../api/routing.md).
 

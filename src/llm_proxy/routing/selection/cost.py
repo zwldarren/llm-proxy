@@ -42,12 +42,16 @@ def _calc_cost(
     pricing: dict[str, ModelPricing],
     *,
     input_cost_multiplier: float = 1.0,
+    output_cost_multiplier: float = 1.0,
 ) -> float:
     mp = _pricing_for_model(model, pricing)
     effective_multiplier = max(0.1, min(2.0, input_cost_multiplier))
+    output_multiplier = float(output_cost_multiplier)
+    if not math.isfinite(output_multiplier) or output_multiplier <= 0.0:
+        output_multiplier = 1.0
     return (input_tokens / 1_000_000) * mp.input_price * effective_multiplier + (
         output_tokens / 1_000_000
-    ) * mp.output_price
+    ) * mp.output_price * output_multiplier
 
 
 def _apply_cost_sanity_guard(
@@ -96,14 +100,14 @@ def _apply_cost_sanity_guard(
             score.total,
         ),
     )
-    if replacement.model == selected.model:
+    if replacement.score_key == selected.score_key:
         return ranked, ""
 
     reordered = [replacement]
-    reordered.extend(score for score in ranked if score.model != replacement.model)
+    reordered.extend(score for score in ranked if score.score_key != replacement.score_key)
     note = (
         "cost-sanity="
-        f"{selected.model}->{replacement.model}"
+        f"{selected.score_key}->{replacement.score_key}"
         f"({selected_cost:.6f}->{replacement.predicted_cost:.6f})"
     )
     return reordered, note
@@ -181,7 +185,9 @@ def _apply_premium_cost_benefit_guard(
         if quality_gap > max_quality_gap:
             continue
         has_quality_basis = (
-            score.editorial >= 0.60 or score.quality_prior_confidence >= 0.30 or score.samples > 0
+            score.editorial >= 0.60
+            or score.quality_prior_confidence >= 0.30
+            or score.quality_samples > 0
         )
         if not has_quality_basis:
             continue
@@ -204,14 +210,14 @@ def _apply_premium_cost_benefit_guard(
             score.total,
         ),
     )
-    if replacement.model == selected.model:
+    if replacement.score_key == selected.score_key:
         return ranked, ""
 
     reordered = [replacement]
-    reordered.extend(score for score in ranked if score.model != replacement.model)
+    reordered.extend(score for score in ranked if score.score_key != replacement.score_key)
     note = (
         "premium-cost-benefit="
-        f"{selected.model}->{replacement.model}"
+        f"{selected.score_key}->{replacement.score_key}"
         f"(q={selected.predicted_quality:.3f}->{replacement.predicted_quality:.3f},"
         f" cost={selected_cost:.6f}->{replacement.predicted_cost:.6f})"
     )
@@ -266,14 +272,14 @@ def _apply_routine_premium_guard(
             score.total,
         ),
     )
-    if replacement.model == selected.model:
+    if replacement.score_key == selected.score_key:
         return ranked, ""
 
     reordered = [replacement]
-    reordered.extend(score for score in ranked if score.model != replacement.model)
+    reordered.extend(score for score in ranked if score.score_key != replacement.score_key)
     note = (
         "routine-premium-guard="
-        f"{selected.model}->{replacement.model}"
+        f"{selected.score_key}->{replacement.score_key}"
         f"(q={selected.predicted_quality:.3f}->{replacement.predicted_quality:.3f},"
         f" cost={selected_cost:.6f}->{replacement.predicted_cost:.6f})"
     )

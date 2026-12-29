@@ -133,10 +133,12 @@ exclude = [
   "tests",
 ]
 
-# onnxruntime stays behind `python_version < '3.15'` until cp315 wheels ship,
-# so under a 3.15 environment the guarded import in the embedding signal is
-# expected (and caught by the surrounding try/except ImportError at runtime).
+# The offline distillation script's numpy/model2vec/scikit-learn imports live
+# inside functions and are installed ad hoc via `uv run --with`; they are not
+# project dependencies, so ty tolerates those optional imports there.
 [[tool.ty.overrides]]
-include = ["src/llm_proxy/routing/signals/embedding.py"]
+include = [
+  "src/llm_proxy/routing/flywheel/distill_semantic.py",
+]
 [tool.ty.overrides.rules]
 import-not-found = "ignore"

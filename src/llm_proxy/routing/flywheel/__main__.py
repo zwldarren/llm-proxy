@@ -59,6 +59,7 @@ def cmd_sample(args: argparse.Namespace) -> int:
                 limit=args.limit,
                 max_prompt_chars=args.max_prompt_chars,
                 since_days=args.since_days,
+                prioritize_hard=args.prioritize_hard,
             )
         )
         print(f"[sample] request_logs {db_path}: {len(log_items)} prompts")
@@ -104,6 +105,7 @@ def cmd_label(args: argparse.Namespace) -> int:
             generation_timeout=args.generation_timeout,
             concurrency=args.concurrency,
             judge_concurrency=args.judge_concurrency,
+            prob_margin=args.prob_margin,
             out_path=args.out,
             resume=not args.no_resume,
         )
@@ -124,7 +126,11 @@ def cmd_train(args: argparse.Namespace) -> int:
         holdout_fraction=args.holdout,
         seed=args.seed,
         epochs=args.epochs,
-        warm_start=not args.fresh,
+        warm_start=args.warm_start,
+        under_tier_penalty=args.under_tier_penalty,
+        class_balanced=not args.no_class_balance,
+        trainer_kind=args.trainer,
+        min_tier_support=args.min_tier_support,
         out_model=Path(args.out_model) if args.out_model else None,
         out_calibration=Path(args.out_calibration) if args.out_calibration else None,
     )
@@ -146,6 +152,11 @@ def build_parser() -> argparse.ArgumentParser:
     sample.add_argument("--limit", type=int, default=1000, help="max prompts from request_logs")
     sample.add_argument("--since-days", type=int, help="only logs from the last N days")
     sample.add_argument("--max-prompt-chars", type=int, default=200_000)
+    sample.add_argument(
+        "--prioritize-hard",
+        action="store_true",
+        help="actively prioritize high-escalation / held / complex log prompts",
+    )
     sample.add_argument("--out", required=True, help="prompts JSONL output path")
     sample.set_defaults(func=cmd_sample)
 
@@ -168,6 +179,12 @@ def build_parser() -> argparse.ArgumentParser:
     label.add_argument("--generation-timeout", type=float, default=120.0)
     label.add_argument("--concurrency", type=int, default=4, help="concurrent generation calls")
     label.add_argument("--judge-concurrency", type=int, default=2, help="concurrent judge calls")
+    label.add_argument(
+        "--prob-margin",
+        type=float,
+        default=0.15,
+        help="position-averaged probability margin to break swap disagreements (0 = strict)",
+    )
     label.add_argument("--limit", type=int, help="cap the number of prompts labeled")
     label.add_argument("--no-resume", action="store_true", help="relabel even if already present")
     label.add_argument("--out", required=True, help="labels JSONL output path")
@@ -178,7 +195,35 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--holdout", type=float, default=0.2)
     train.add_argument("--seed", type=int, default=20261014)
     train.add_argument("--epochs", type=int, default=15)
-    train.add_argument("--fresh", action="store_true", help="train from zero, not warm start")
+    train.add_argument(
+        "--warm-start",
+        action="store_true",
+        help="initialize from the shipped model (default trains fresh, per ADR-0036)",
+    )
+    train.add_argument(
+        "--under-tier-penalty",
+        type=float,
+        default=2.0,
+        help="asymmetric update multiplier when a mistake under-tiers (default 2.0)",
+    )
+    train.add_argument(
+        "--no-class-balance",
+        action="store_true",
+        help="disable inverse-frequency class weighting",
+    )
+    train.add_argument(
+        "--trainer",
+        choices=("auto", "softmax_lr", "perceptron"),
+        default="auto",
+        help="trainer to fit: auto runs softmax logistic regression and the "
+        "averaged perceptron and keeps the better APGR-aligned validation score",
+    )
+    train.add_argument(
+        "--min-tier-support",
+        type=int,
+        default=0,
+        help="fail the install gate if any tier has fewer than N usable labels",
+    )
     train.add_argument("--out-model", help="model.json path to write when the gate passes")
     train.add_argument(
         "--out-calibration", help="calibration JSON path to write when the gate passes"

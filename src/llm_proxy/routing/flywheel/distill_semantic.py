@@ -1,0 +1,3504 @@
+"""Offline distillation of the folded semantic head (Signal C) from Model2Vec.
+
+Development-only CLI: fetches/caches public datasets, generates synthetic
+prompts, decontaminates against eval corpora, fits tier/escalation/task linear
+heads on online-identical mean-pooled embeddings, and packs ``W @ e_t`` rows as
+int16 into the bundled asset. numpy/model2vec/scikit-learn stay function-local
+and are never runtime dependencies.
+"""
+
+import argparse
+import csv
+import gzip
+import json
+import math
+import random
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import platformdirs
+
+from llm_proxy.routing.semantic_local import (
+    ESC_LOGIT_IDX,
+    N_LOGITS,
+    N_TIER_LOGITS,
+    TASK_OFFSET,
+    LocalSemanticSignal,
+    VocabView,
+    extract_lexical_units,
+    lookup_keys,
+    pack_folded_asset,
+)
+from llm_proxy.routing.types import TASK_TYPES
+
+TIER_NAMES: tuple[str, ...] = ("SIMPLE", "MEDIUM", "COMPLEX")
+TASK_INDEX: dict[str, int] = {name: idx for idx, name in enumerate(TASK_TYPES)}
+CODING = TASK_INDEX["coding"]
+MATH = TASK_INDEX["math_reasoning"]
+FACTUAL = TASK_INDEX["factual_qa"]
+WRITING = TASK_INDEX["writing_translation"]
+EXTRACT = TASK_INDEX["extraction_format"]
+GENERAL = TASK_INDEX["general"]
+
+SIMPLE = 0
+MEDIUM = 1
+COMPLEX = 2
+
+MAX_CHARS = 16000
+EVAL_PROMPT_PREFIX = 120
+EVAL_PROMPT_PREFIX_LONG = 150
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+EVAL_DIR = Path(__file__).resolve().parents[1] / "eval"
+ASSET_OUT = Path(__file__).resolve().parents[1] / "assets" / "semantic_head.bin"
+CACHE_DIR = Path(platformdirs.user_cache_dir("llm-proxy", "llm-proxy")) / "routing-distill" / "raw"
+REPORT_OUT = CACHE_DIR.parent / "distill_report.json"
+FLYWHEEL_DIR = Path("~/.local/share/llm-proxy/routing-flywheel").expanduser()
+
+# Eval corpora provenance (eval/README.md + corpus/README.md, builders):
+# open-source-103 draws from google/simpleqa-verified, openai/gsm8k test,
+# openai/openai_humaneval test, google/boolq train, stanfordnlp/coqa train,
+# NousResearch/hermes-function-calling-v1; complex-situations-98 adds
+# openai/mrcr, hotpotqa/hotpot_qa distractor validation,
+# nmayorga7/multichallenge, zai-org/LongBench-v2, HuggingFaceH4/MATH-500 and
+# AI-MO/aimo-validation-aime. Training sources below avoid every one of those
+# dataset+split combinations; prompt text overlap is filtered again below.
+DATASET_SOURCES: tuple[dict[str, Any], ...] = (
+    {
+        "name": "alpaca",
+        "dataset": "tatsu-lab/alpaca",
+        "config": "default",
+        "split": "train",
+        "pages": 30,
+    },
+    {
+        "name": "alpaca_zh",
+        "dataset": "shibing624/alpaca-zh",
+        "config": "default",
+        "split": "train",
+        "pages": 24,
+    },
+    {
+        "name": "dolly",
+        "dataset": "databricks/databricks-dolly-15k",
+        "config": "default",
+        "split": "train",
+        "pages": 12,
+    },
+    {
+        "name": "trivia",
+        "dataset": "mandarjoshi/trivia_qa",
+        "config": "rc.nocontext",
+        "split": "validation",
+        "pages": 40,
+    },
+    {
+        "name": "squad",
+        "dataset": "rajpurkar/squad",
+        "config": "plain_text",
+        "split": "train",
+        "pages": 20,
+    },
+    {
+        "name": "gsm8k",
+        "dataset": "openai/gsm8k",
+        "config": "main",
+        "split": "train",
+        "pages": 24,
+    },
+    {
+        "name": "mbpp",
+        "dataset": "google-research-datasets/mbpp",
+        "config": "full",
+        "split": "train",
+        "pages": 4,
+    },
+    {
+        "name": "cnn",
+        "dataset": "abisee/cnn_dailymail",
+        "config": "3.0.0",
+        "split": "train",
+        "pages": 6,
+    },
+    {
+        "name": "sql",
+        "dataset": "b-mc2/sql-create-context",
+        "config": "default",
+        "split": "train",
+        "pages": 8,
+    },
+    {
+        "name": "openmath",
+        "dataset": "nvidia/OpenMathReasoning",
+        "config": "default",
+        "split": "cot",
+        "pages": 12,
+    },
+    {
+        "name": "ultrainteract",
+        "dataset": "openbmb/UltraInteract_sft",
+        "config": "default",
+        "split": "train",
+        "pages": 6,
+    },
+    {
+        "name": "coig_exam",
+        "dataset": "m-a-p/COIG-CQIA",
+        "config": "exam",
+        "split": "train",
+        "pages": 6,
+    },
+    {
+        "name": "coig_human",
+        "dataset": "m-a-p/COIG-CQIA",
+        "config": "human_value",
+        "split": "train",
+        "pages": 4,
+    },
+    {
+        "name": "evol_zh",
+        "dataset": "FreedomIntelligence/evol-instruct-chinese",
+        "config": "default",
+        "split": "train",
+        "pages": 10,
+    },
+)
+
+
+@dataclass(slots=True)
+class Example:
+    prompt: str
+    tier: int
+    task: int
+    source: str
+
+
+@dataclass(slots=True)
+class SoftExample:
+    """External supervision row: preference / judge probabilities, not one-hots."""
+
+    prompt: str
+    tier_probs: tuple[float, ...] | None
+    task_probs: tuple[float, ...] | None
+    escalation_prob: float | None
+    source: str
+    weight: float = 1.0
+
+
+@dataclass(slots=True)
+class SoftLabel:
+    """Normalized target of one external record before per-prompt averaging."""
+
+    prompt: str
+    tier_probs: tuple[float, ...] | None
+    task_probs: tuple[float, ...] | None
+    escalation_prob: float | None
+    tier_probs_explicit: bool = False
+
+
+# ---------------------------------------------------------------------------
+# Text / label heuristics
+# ---------------------------------------------------------------------------
+
+_WS_RE = re.compile(r"\s+")
+
+_EN_CODE_RE = re.compile(
+    r"\b(?:python|java|javascript|typescript|c\+\+|rust|golang|sql|bash|html|css|react|"
+    r"django|flask|numpy|pandas|function|method|class|code|program|script|algorithm|"
+    r"implementation|implement|debug|refactor|regex|api|endpoint|unit test|unit tests|"
+    r"parser|compiler|library|module|cli|database|schema|docker|kubernetes|git|query)\b",
+    re.I,
+)
+_EN_CODE_HARD_RE = re.compile(
+    r"\b(?:thread[- ]safe|thread safe|concurrent|deadlock|race condition|distributed|"
+    r"system design|architecture|production|unit tests|test suite|benchmark|optimize|"
+    r"migrat\w*|end[- ]to[- ]end|scheduler|rate limiter|lru cache|ttl|multi[- ]tenant|"
+    r"fault[- ]tolerant|backpressure|pipeline|event[- ]driven|microservice|sharding|"
+    r"idempoten\w*|rollback|failover|harden\w*|scalab\w+|high[- ]availability)\b",
+    re.I,
+)
+_EN_TRANSLATE_RE = re.compile(
+    r"\b(?:translate|translation|in (?:chinese|spanish|french|german|japanese|korean|"
+    r"russian|italian|portuguese|arabic))\b",
+    re.I,
+)
+_EN_SUMMARIZE_RE = re.compile(
+    r"\b(?:summarize|summarise|summary|tl;dr|condense|abstract|key points|bullet points)\b",
+    re.I,
+)
+_EN_WRITING_RE = re.compile(
+    r"\b(?:write|compose|draft|create|generate|produce)\b.*\b(?:poem|story|essay|letter|"
+    r"email|post|blog|article|song|dialogue|report|paragraph|sentence|summary|headline|"
+    r"caption|speech|script|novel|tweet|message|proposal|memo|copy|outline|plan)\b",
+    re.I,
+)
+_EN_WRITING_HARD_RE = re.compile(
+    r"\b(?:at least \d+ words|\d{3,}[- ]word|in \d{3,} words|citations?|references|"
+    r"executive summary|sections?|appendix|report|whitepaper|case study|"
+    r"localiz\w+|style guide|tone and style|multiple audiences)\b",
+    re.I,
+)
+_EN_MATH_RE = re.compile(
+    r"\b(?:solve|calculate|compute|evaluate|derive|prove|equation|algebra|geometry|"
+    r"probability|integral|derivative|limit|series|sum of|product of|prime|factorial|"
+    r"combinatorial|permutation|modulo|polynomial|matrix|eigenvalue|theorem|lemma|"
+    r"conjecture|percentage|percent|ratio|speed|distance|interest|area|volume|perimeter|"
+    r"average|mean|median|variance|sequence|recurrence|optimization|maximize|minimize)\b",
+    re.I,
+)
+_EN_MATH_HARD_RE = re.compile(
+    r"\b(?:prove|derive|theorem|lemma|integral|derivative|combinatorial|probability|"
+    r"olympiad|competition|recurrence|eigenvalue|polynomial|maximize|minimize|"
+    r"step[- ]by[- ]step|justify|closed form|converg\w+|irrational|prime|limit)\b",
+    re.I,
+)
+_EN_EXTRACT_RE = re.compile(
+    r"\b(?:extract|classify|categorize|categorise|convert|format|parse|json|csv|yaml|"
+    r"markdown|table|list the|identify|sentiment|label|tag|normalize|structured|"
+    r"schema|fields?|attributes?|entities)\b",
+    re.I,
+)
+_EN_EXTRACT_HARD_RE = re.compile(
+    r"\b(?:heterogeneous|reconcile|reconciliation|multi[- ]table|multiple sources|"
+    r"schema migration|normalize|canonical|deduplicat\w+|cross[- ]reference|"
+    r"audit trail|validation rules|mapping rules|nested|graph)\b",
+    re.I,
+)
+_EN_FACTUAL_RE = re.compile(
+    r"^(?:who|what|when|where|which|why|how|define|explain|describe|name|tell me|"
+    r"is |are |did |does |can )|"
+    r"\b(?:define|explain|describe|difference between|how does|how do|why does)\b",
+    re.I,
+)
+_EN_FACTUAL_HARD_RE = re.compile(
+    r"\b(?:analy[sz]e|historical causes|consequences|compare .* (?:systems?|economies|"
+    r"approaches|frameworks?|movements?)|scholarly|cite|in depth|comprehensive|"
+    r"multi[- ](?:step|hop|source|faceted)|three regions|three interpretations|"
+    r"long[- ]term|implications)\b",
+    re.I,
+)
+_EN_GENERAL = re.compile(r"\b(?:hello|hi|hey|thanks|thank you|good morning|good night)\b", re.I)
+_EN_TOOL_ACTION_RE = re.compile(
+    r"^\s*(?:set|turn|adjust|open|close|click|rename|move|copy|delete|continue|schedule|"
+    r"toggle|start|stop|play|pause|check|show|hide|add|remove|update|change|print|resume)\b",
+    re.I,
+)
+_EN_GENERAL_HARD_RE = re.compile(
+    r"\b(?:system design|disaster recovery|multi[- ]region|governance framework|"
+    r"30-60-90|strategy|architecture|migrate|migration|trade[- ]offs?|failover|"
+    r"multi[- ]constraint|resourcing|stakeholder|evaluate .* claim|"
+    r"causal chain|counterexample|assumptions)\b",
+    re.I,
+)
+
+_ZH_CODE_RE = re.compile(
+    r"编写|实现|代码|函数|程序|算法|脚本|调试|类|python|java|sql|接口|模块|重构|单元测试|"
+    r"解析器|编译器|数据库|并发|线程|分布式|系统设计|架构|缓存|限流|调度|管道|迁移|"
+    r"命令行|依赖|插件|服务",
+    re.I,
+)
+_ZH_CODE_HARD_RE = re.compile(
+    r"线程安全|高并发|并发|分布式|死锁|竞态|单元测试|完整实现|生产环境|迁移|重构|优化|"
+    r"调度器|限流|缓存|高可用|容错|多租户|端到端|解析器|编译器|管道|要求|约束|"
+    r"系统设计|架构|微服务|分片|幂等|回滚|故障转移",
+)
+_ZH_MATH_RE = re.compile(
+    r"计算|求解|方程|证明|概率|积分|导数|极限|级数|数列|几何|代数|多项式|矩阵|质数|"
+    r"因数|余数|排列|组合|百分比|比例|速度|距离|面积|体积|平均数|中位数|方差|最值|"
+    r"不等式|函数|多少|几",
+)
+_ZH_MATH_HARD_RE = re.compile(
+    r"证明|推导|积分|导数|极限|级数|排列组合|概率|奥数|竞赛|多项式|矩阵|最值|闭合形式|"
+    r"每一步|归纳法|反证法|不等式|解析几何",
+)
+_ZH_WRITING_RE = re.compile(
+    r"翻译|总结|摘要|概括|改写|润色|作文|邮件|文案|故事|诗歌|文章|报告|剧本|演讲稿|"
+    r"段落|字数|撰写|起草|创作|README|博客|新闻稿|说明文",
+    re.I,
+)
+_ZH_WRITING_HARD_RE = re.compile(
+    r"\d{3,}\s*字|至少\s*\d+\s*字|章节|附录|参考文献|引用|citation|executive summary|"
+    r"多(?:个|种)约束|格式要求|语气|受众|本地化",
+    re.I,
+)
+_ZH_EXTRACT_RE = re.compile(
+    r"提取|抽取|分类|归类|转换|格式化|解析|表格|列出|识别|判断|标注|整理|归纳|映射|"
+    r"结构化|json|csv|yaml|字段|属性|实体|清洗",
+    re.I,
+)
+_ZH_EXTRACT_HARD_RE = re.compile(
+    r"多表|异构|核对|对账|规范化|去重|跨表|关联|审计|校验规则|映射规则|嵌套|图谱|"
+    r"冲突|合并|迁移",
+)
+_ZH_FACTUAL_RE = re.compile(
+    r"什么是|是谁|哪一年|哪年|哪个|哪里|为什么|为何|介绍|解释|说明|定义|历史|位于|首都|"
+    r"作者|原理|区别|如何|怎样|有什么|产生|影响|原因|作用|特点|哪些",
+)
+_ZH_FACTUAL_HARD_RE = re.compile(
+    r"分析|比较.*(?:体系|经济|制度|方法|框架|运动)|历史原因|深远影响|综合|全面|"
+    r"多角度|长期|文献|学术|三点|三个方面|来龙去脉",
+)
+_ZH_GENERAL_RE = re.compile(
+    r"^(?:你好|您好|嗨|谢谢|再见|早上好|晚上好|晚安|在吗|哈喽)[！!。.,\s]*$"
+)
+_ZH_TOOL_ACTION_RE = re.compile(
+    r"^\s*(?:设置|打开|关闭|调整|点击|重命名|移动|复制|删除|继续|安排|切换|开始|停止|"
+    r"播放|暂停|查看|显示|添加|移除|更新|修改|打印|恢复)"
+)
+_ZH_GENERAL_HARD_RE = re.compile(
+    r"系统设计|容灾|跨区域|治理框架|30-60-90|策略|架构|迁移|取舍|故障转移|"
+    r"多约束|资源投入|评估.*观点|因果链|反例|假设|步骤.*推理"
+)
+
+_ZH_RE = re.compile(r"[\u4e00-\u9fff]")
+_WORD_KEY_RE = re.compile(r"[a-z0-9][a-z0-9_'-]*")
+
+
+def _normalize_prompt(text: str) -> str:
+    return _WS_RE.sub(" ", text.strip().lower())
+
+
+def _is_zh(text: str) -> bool:
+    return bool(_ZH_RE.search(text))
+
+
+def _count_constraints(low: str) -> int:
+    return len(
+        re.findall(
+            r"\b(?:must|should|ensure|include|support|handle|require[sd]?|as well as)\b", low
+        )
+    )
+
+
+def _zh_constraint_count(text: str) -> int:
+    return len(re.findall(r"要求|必须|需要|包括|包含|约束|确保|覆盖", text))
+
+
+def _en_label(instruction: str, input_text: str = "", source_kind: str = "") -> tuple[int, int]:
+    inst = instruction.strip()
+    inp = input_text.strip()
+    if not inst and not inp:
+        return MEDIUM, GENERAL
+    text = f"{inst}\n{inp}".strip() if inp else inst
+    low = text.lower()
+    length = len(text)
+    if source_kind == "greeting":
+        return SIMPLE, GENERAL
+
+    # Explicit translation / summarization first: "summarize this code" is writing.
+    if _EN_TRANSLATE_RE.search(low) or _EN_SUMMARIZE_RE.search(low):
+        if _EN_SUMMARIZE_RE.search(low) and length < 120 and "sentence" in low:
+            return SIMPLE, WRITING
+        if re.search(r"\b(?:translate)\b", low) and length < 90:
+            return SIMPLE, WRITING
+        if _EN_WRITING_HARD_RE.search(low) and length > 250:
+            return COMPLEX, WRITING
+        return MEDIUM, WRITING
+
+    if _EN_CODE_RE.search(low) or "```" in text:
+        hard = bool(_EN_CODE_HARD_RE.search(low))
+        constraints = _count_constraints(low)
+        if (hard and (constraints >= 2 or length > 220)) or (constraints >= 3 and length > 420):
+            return COMPLEX, CODING
+        if hard and length > 520:
+            return COMPLEX, CODING
+        if length < 70 and re.search(r"\bone[- ]liner\b|single line|hello world", low):
+            return SIMPLE, CODING
+        return MEDIUM, CODING
+
+    if _EN_WRITING_RE.search(low) or "in " in low and re.search(r"\d+\s+words?\b", low):
+        constraints = _count_constraints(low)
+        if _EN_WRITING_HARD_RE.search(low) and (length > 260 or constraints >= 2):
+            return COMPLEX, WRITING
+        if constraints >= 3 and length > 420:
+            return COMPLEX, WRITING
+        if length < 80 and not re.search(r"\b(?:essay|report|article|chapter|sections?)\b", low):
+            return SIMPLE, WRITING
+        return MEDIUM, WRITING
+
+    if (
+        _EN_MATH_RE.search(low)
+        or re.search(r"\d+\s*[+\-*/=^]\s*\d+", text)
+        or re.search(r"\bwhat is \d", low)
+        or "$" in text
+        or "\\frac" in text
+    ):
+        hard_hits = len(_EN_MATH_HARD_RE.findall(low))
+        constraints = _count_constraints(low)
+        if (
+            hard_hits >= 2
+            or (
+                hard_hits >= 1
+                and (
+                    length > 120
+                    or re.search(
+                        r"\b(?:prove|derive|theorem|lemma|irrational|olympiad|"
+                        r"competition|justify|proof)\b",
+                        low,
+                    )
+                )
+            )
+            or (constraints >= 2 and length > 500)
+        ):
+            return COMPLEX, MATH
+        if length < 60 and re.search(r"\d+\s*[+\-*/=^]\s*\d+", text) and hard_hits == 0:
+            return SIMPLE, MATH
+        return MEDIUM, MATH
+
+    if _EN_EXTRACT_RE.search(low):
+        constraints = _count_constraints(low)
+        if _EN_EXTRACT_HARD_RE.search(low) and (length > 240 or constraints >= 2):
+            return COMPLEX, EXTRACT
+        if constraints >= 3 and length > 450:
+            return COMPLEX, EXTRACT
+        if length < 70 and re.search(r"\b(?:convert|uppercase|lowercase|format)\b", low):
+            return SIMPLE, EXTRACT
+        return MEDIUM, EXTRACT
+
+    if _EN_FACTUAL_RE.search(low) or "?" in text:
+        if _EN_FACTUAL_HARD_RE.search(low) and (length > 220 or _count_constraints(low) >= 2):
+            return COMPLEX, FACTUAL
+        if (
+            length < 130
+            and "?" in text
+            and not re.search(r"\b(?:explain|describe|compare|prove|derive)\b", low)
+        ):
+            return SIMPLE, FACTUAL
+        return MEDIUM, FACTUAL
+
+    if _EN_TOOL_ACTION_RE.match(inst) and length < 260:
+        return SIMPLE, GENERAL
+
+    if _EN_GENERAL.search(low) or length < 45:
+        return SIMPLE, GENERAL
+
+    constraints = _count_constraints(low)
+    if _EN_GENERAL_HARD_RE.search(low) and (constraints >= 2 or length > 240):
+        return COMPLEX, GENERAL
+    if constraints >= 3 and length > 420:
+        return COMPLEX, GENERAL
+    return MEDIUM, GENERAL
+
+
+def _zh_label(instruction: str, input_text: str = "", context_hint: str = "") -> tuple[int, int]:
+    inst = instruction.strip()
+    inp = input_text.strip()
+    text = f"{inst}\n{inp}".strip() if inp else inst
+    if not text:
+        return MEDIUM, GENERAL
+    length = len(text)
+    if _ZH_GENERAL_RE.match(text):
+        return SIMPLE, GENERAL
+
+    if _ZH_CODE_RE.search(text) or re.search(
+        r"\b(?:python|java|sql|javascript|rust)\b", text, re.I
+    ):
+        hard = bool(_ZH_CODE_HARD_RE.search(text))
+        constraints = _zh_constraint_count(text)
+        if (hard and (constraints >= 2 or length > 180)) or (constraints >= 3 and length > 320):
+            return COMPLEX, CODING
+        if hard and len(_ZH_CODE_HARD_RE.findall(text)) >= 2 and length > 130:
+            return COMPLEX, CODING
+        if length < 40 and re.search(r"一行|单行|表达式", text):
+            return SIMPLE, CODING
+        return MEDIUM, CODING
+
+    if _ZH_WRITING_RE.search(text) or context_hint in {"作文", "写作", "续写"}:
+        constraints = _zh_constraint_count(text)
+        if _ZH_WRITING_HARD_RE.search(text) and (length > 200 or constraints >= 2):
+            return COMPLEX, WRITING
+        if constraints >= 3 and length > 350:
+            return COMPLEX, WRITING
+        if length < 45 and ("翻译" in text or "改写" in text):
+            return SIMPLE, WRITING
+        if context_hint in {"语文", "英语"} and not _ZH_CODE_RE.search(text):
+            return MEDIUM, WRITING
+        return MEDIUM, WRITING
+
+    if _ZH_MATH_RE.search(text) or re.search(r"\d+\s*[+\-*/=^]\s*\d+", text):
+        hard_hits = len(_ZH_MATH_HARD_RE.findall(text))
+        if (
+            hard_hits >= 1 and (length > 80 or re.search(r"证明|推导|最值|收敛", text))
+        ) or hard_hits >= 2:
+            return COMPLEX, MATH
+        if length < 45 and re.search(r"\d+\s*[+\-*/=^]\s*\d+", text):
+            return SIMPLE, MATH
+        if context_hint == "数学" and length > 160:
+            return COMPLEX, MATH
+        return MEDIUM, MATH
+
+    if _ZH_EXTRACT_RE.search(text):
+        constraints = _zh_constraint_count(text)
+        if _ZH_EXTRACT_HARD_RE.search(text) and (length > 180 or constraints >= 2):
+            return COMPLEX, EXTRACT
+        if constraints >= 3 and length > 350:
+            return COMPLEX, EXTRACT
+        if length < 50 and ("转换" in text or "格式化" in text):
+            return SIMPLE, EXTRACT
+        return MEDIUM, EXTRACT
+
+    if _ZH_FACTUAL_RE.search(text) or "？" in text or "?" in text:
+        if _ZH_FACTUAL_HARD_RE.search(text) and length > 160:
+            return COMPLEX, FACTUAL
+        if context_hint in {"语文", "历史", "地理"} and length > 200:
+            return MEDIUM, FACTUAL
+        if length < 60:
+            return SIMPLE, FACTUAL
+        return MEDIUM, FACTUAL
+
+    if _ZH_TOOL_ACTION_RE.match(inst) and length < 140:
+        return SIMPLE, GENERAL
+    if length < 40:
+        return SIMPLE, GENERAL
+    constraints = _zh_constraint_count(text)
+    if _ZH_GENERAL_HARD_RE.search(text) and (constraints >= 2 or length > 180):
+        return COMPLEX, GENERAL
+    if constraints >= 3 and length > 350:
+        return COMPLEX, GENERAL
+    return MEDIUM, GENERAL
+
+
+def _label_text(instruction: str, input_text: str = "", hint: str = "") -> tuple[int, int]:
+    text = f"{instruction}\n{input_text}".strip()
+    if _is_zh(text):
+        return _zh_label(instruction, input_text, hint)
+    return _en_label(instruction, input_text, hint)
+
+
+# ---------------------------------------------------------------------------
+# Dataset fetching (datasets-server rows API, disk cached)
+# ---------------------------------------------------------------------------
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", text)
+
+
+def _cache_path(cache_dir: Path, dataset: str, config: str, split: str, offset: int) -> Path:
+    return cache_dir / f"{_slug(dataset)}__{_slug(config)}__{_slug(split)}__{offset}_100.json.gz"
+
+
+def _fetch_page(
+    dataset: str,
+    config: str,
+    split: str,
+    offset: int,
+    cache_dir: Path,
+    *,
+    no_network: bool = False,
+) -> dict[str, Any] | None:
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    path = _cache_path(cache_dir, dataset, config, split, offset)
+    if path.exists():
+        try:
+            with gzip.open(path, "rt", encoding="utf-8") as handle:
+                return json.load(handle)
+        except Exception:
+            pass
+    if no_network:
+        return None
+    url = "https://datasets-server.huggingface.co/rows?" + urllib.parse.urlencode(
+        {"dataset": dataset, "config": config, "split": split, "offset": offset, "length": 100}
+    )
+    request = urllib.request.Request(url, headers={"User-Agent": "llm-proxy-distill/1.0"})
+    last_error: Exception | None = None
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(request, timeout=180) as response:
+                payload = json.loads(response.read())
+            if "rows" not in payload:
+                raise RuntimeError(f"datasets-server error: {payload.get('error')!r}")
+            result = {
+                "rows": [entry["row"] for entry in payload["rows"]],
+                "num_rows_total": payload.get("num_rows_total"),
+            }
+            tmp = path.with_suffix(".tmp")
+            with gzip.open(tmp, "wt", encoding="utf-8") as handle:
+                json.dump(result, handle)
+            tmp.replace(path)
+            return result
+        except Exception as exc:  # noqa: BLE001 - network retry loop
+            last_error = exc
+            time.sleep(1.0 + 1.5 * attempt)
+    print(f"[warn] fetch failed {dataset}/{config}/{split} @{offset}: {last_error}")
+    return None
+
+
+def fetch_source(
+    source: dict[str, Any],
+    cache_dir: Path,
+    *,
+    pages_scale: float = 1.0,
+    no_network: bool = False,
+) -> list[dict[str, Any]]:
+    pages = max(1, int(round(source["pages"] * pages_scale)))
+    dataset = source["dataset"]
+    config = source["config"]
+    split = source["split"]
+    first = _fetch_page(dataset, config, split, 0, cache_dir, no_network=no_network)
+    if first is None:
+        return []
+    total = first.get("num_rows_total") or 0
+    offsets = [0]
+    if pages > 1:
+        if total > 100:
+            step = max(100, (total // (pages + 1)) // 100 * 100)
+            candidate_offsets = [min(i * step, max(0, total - 100)) for i in range(1, pages)]
+            offsets.extend(candidate_offsets)
+        else:
+            offsets.extend(100 * i for i in range(1, pages))
+    unique_offsets = list(dict.fromkeys(offsets))[:pages]
+    pages_by_offset: dict[int, dict[str, Any]] = {0: first}
+
+    def _load(offset: int) -> tuple[int, dict[str, Any] | None]:
+        return offset, _fetch_page(dataset, config, split, offset, cache_dir, no_network=no_network)
+
+    remaining = [off for off in unique_offsets if off != 0]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for offset, result in pool.map(_load, remaining):
+            if result is not None:
+                pages_by_offset[offset] = result
+    rows: list[dict[str, Any]] = []
+    seen_offsets: set[int] = set()
+    for offset in unique_offsets:
+        page = pages_by_offset.get(offset)
+        if page is None:
+            continue
+        # Pages can overlap at the dataset tail; dedupe rows by json repr.
+        for row in page["rows"]:
+            key = hash(json.dumps(row, sort_keys=True, ensure_ascii=False))
+            if key not in seen_offsets:
+                seen_offsets.add(key)
+                rows.append(row)
+    return rows
+
+
+# ---------------------------------------------------------------------------
+# Source row -> labeled Example
+# ---------------------------------------------------------------------------
+
+
+def _truncate(text: str, limit: int) -> str:
+    text = text.strip()
+    return text if len(text) <= limit else text[:limit].rstrip() + " ..."
+
+
+def _label_source_row(name: str, row: dict[str, Any]) -> Example | None:
+    if name in {"alpaca", "alpaca_zh"}:
+        inst = str(row.get("instruction") or "").strip()
+        inp = str(row.get("input") or "").strip()
+        prompt = f"{inst}\n\n{inp}".strip() if inp else inst
+        if len(prompt) < 8:
+            return None
+        tier, task = _label_text(inst, inp)
+        return Example(_truncate(prompt, 4000), tier, task, name)
+
+    if name == "dolly":
+        inst = str(row.get("instruction") or "").strip()
+        ctx = str(row.get("context") or "").strip()
+        category = str(row.get("category") or "").strip().lower()
+        if not inst:
+            return None
+        prompt = f"{inst}\n\n{_truncate(ctx, 2200)}" if ctx else inst
+        hint = ""
+        if category == "closed_qa":
+            tier, task = (SIMPLE if len(ctx) > 120 or len(inst) < 110 else MEDIUM), FACTUAL
+        elif category == "open_qa":
+            tier, task = MEDIUM, GENERAL
+        elif category == "creative_writing":
+            if re.search(r"\b(?:at least|\d{3,})\b", inst.lower()) or len(inst) > 260:
+                tier = COMPLEX
+            else:
+                tier = MEDIUM
+            task = WRITING
+        elif category == "summarization":
+            tier, task = MEDIUM, WRITING
+        elif category == "information_extraction":
+            tier, task = MEDIUM, EXTRACT
+        elif category == "general_qa":
+            tier = SIMPLE if len(inst) < 110 else MEDIUM
+            task = FACTUAL
+        else:
+            # brainteasing/classification and anything unlabelled
+            if "classification" in category:
+                tier, task = MEDIUM, EXTRACT
+            elif "brainteasing" in category:
+                tier, task = MEDIUM, GENERAL
+            else:
+                tier, task = _label_text(inst, "", hint)
+        return Example(_truncate(prompt, 4000), tier, task, name)
+
+    if name == "trivia":
+        question = str(row.get("question") or "").strip()
+        if len(question) < 8:
+            return None
+        low = question.lower()
+        tier = SIMPLE
+        if len(question) > 110 or re.search(
+            r"\b(?:both|which of|in what order|how many times)\b", low
+        ):
+            tier = MEDIUM
+        return Example(question, tier, FACTUAL, name)
+
+    if name == "squad":
+        question = str(row.get("question") or "").strip()
+        if len(question) < 8:
+            return None
+        tier = SIMPLE if len(question) < 80 else MEDIUM
+        return Example(question, tier, FACTUAL, name)
+
+    if name == "gsm8k":
+        question = str(row.get("question") or "").strip()
+        answer = str(row.get("answer") or "")
+        if len(question) < 12:
+            return None
+        body = answer.rsplit("####", 1)[0].strip()
+        steps = max(1, len([line for line in body.splitlines() if line.strip()]))
+        tier = COMPLEX if steps >= 4 else MEDIUM
+        return Example(_truncate(question, 2000), tier, MATH, name)
+
+    if name == "mbpp":
+        text = str(row.get("text") or "").strip()
+        if len(text) < 12:
+            return None
+        tier = SIMPLE if len(text) < 55 and "return" in text.lower() else MEDIUM
+        return Example(text, tier, CODING, name)
+
+    if name == "cnn":
+        article = str(row.get("article") or "").strip()
+        if len(article) < 200:
+            return None
+        prompt = (
+            "Summarize the following news article in three concise bullet points:\n\n"
+            + _truncate(article, 2200)
+        )
+        return Example(prompt, MEDIUM, WRITING, name)
+
+    if name == "sql":
+        question = str(row.get("question") or "").strip()
+        context = str(row.get("context") or "").strip()
+        if len(question) < 8 or not context:
+            return None
+        prompt = f"Given this table schema:\n{context}\n\nWrite a SQL query for: {question}"
+        tier = (
+            COMPLEX
+            if len(context) > 1200 or re.search(r"JOIN.*JOIN|GROUP BY.*HAVING", context, re.I)
+            else MEDIUM
+        )
+        return Example(_truncate(prompt, 3000), tier, CODING, name)
+
+    if name == "openmath":
+        problem = str(row.get("problem") or "").strip()
+        if len(problem) < 30 or len(problem) > 1800:
+            return None
+        return Example(problem, COMPLEX, MATH, name)
+
+    if name == "ultrainteract":
+        task_field = str(row.get("task") or "").lower()
+        instruction = str(row.get("instruction") or "").strip()
+        if len(instruction) < 20:
+            return None
+        prompt = _truncate(instruction, 2500)
+        if "coding" in task_field or re.search(r"\b(?:write|implement).*code\b", instruction, re.I):
+            return Example(prompt, COMPLEX, CODING, name)
+        if "math" in task_field:
+            return Example(prompt, COMPLEX, MATH, name)
+        tier, task = _label_text(instruction, "")
+        if len(instruction) > 220:
+            tier = COMPLEX
+        return Example(prompt, tier, task, name)
+
+    if name in {"coig_exam", "coig_human"}:
+        inst = str(row.get("instruction") or "").strip()
+        inp = str(row.get("input") or "").strip()
+        prompt = f"{inst}\n\n{inp}".strip() if inp else inst
+        if len(prompt) < 8:
+            return None
+        domain = str(row.get("domain") or "")
+        task_type = str(row.get("task_type") or "")
+        hint = ""
+        if "数学" in domain or "数学" in task_type:
+            hint = "数学"
+        elif any(k in domain or k in task_type for k in ("语文", "英语")):
+            hint = "语文"
+        elif "写作" in task_type or "续写" in task_type:
+            hint = "写作"
+        tier, task = _zh_label(inst, inp, hint)
+        if "阅读下面的文章" in inst and inp:
+            tier = MEDIUM
+            task = FACTUAL if "数学" not in hint else MATH
+        return Example(_truncate(prompt, 3000), tier, task, name)
+
+    if name == "evol_zh":
+        conv = row.get("conversations")
+        prompt = ""
+        if isinstance(conv, list) and conv:
+            first = conv[0]
+            if isinstance(first, dict):
+                prompt = str(first.get("value") or first.get("human") or "").strip()
+        elif isinstance(conv, str):
+            match = re.search(r"['\"]value['\"]:\s*['\"](.+?)['\"]", conv, re.S)
+            if match:
+                prompt = match.group(1).strip()
+        if len(prompt) < 10:
+            return None
+        tier, task = _zh_label(prompt, "")
+        if len(prompt) > 260:
+            tier = COMPLEX
+        return Example(_truncate(prompt, 3000), tier, task, name)
+
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Synthetic tier/task-balanced prompts
+# ---------------------------------------------------------------------------
+
+_SYN_COUNTRIES = (
+    ("France", "Paris"),
+    ("Japan", "Tokyo"),
+    ("Brazil", "Brasilia"),
+    ("Canada", "Ottawa"),
+    ("Kenya", "Nairobi"),
+    ("Australia", "Canberra"),
+    ("Egypt", "Cairo"),
+    ("Sweden", "Stockholm"),
+    ("Mexico", "Mexico City"),
+    ("India", "New Delhi"),
+    ("Norway", "Oslo"),
+    ("Argentina", "Buenos Aires"),
+    ("Vietnam", "Hanoi"),
+    ("Morocco", "Rabat"),
+    ("Iceland", "Reykjavik"),
+    ("Peru", "Lima"),
+    ("Finland", "Helsinki"),
+    ("Thailand", "Bangkok"),
+    ("Chile", "Santiago"),
+    ("Poland", "Warsaw"),
+)
+_ZH_CAPITALS = (
+    ("法国", "巴黎"),
+    ("日本", "东京"),
+    ("巴西", "巴西利亚"),
+    ("加拿大", "渥太华"),
+    ("肯尼亚", "内罗毕"),
+    ("澳大利亚", "堪培拉"),
+    ("埃及", "开罗"),
+    ("瑞典", "斯德哥尔摩"),
+    ("墨西哥", "墨西哥城"),
+    ("印度", "新德里"),
+    ("挪威", "奥斯陆"),
+    ("泰国", "曼谷"),
+)
+_ELEMENTS = (
+    ("hydrogen", "H"),
+    ("helium", "He"),
+    ("carbon", "C"),
+    ("nitrogen", "N"),
+    ("oxygen", "O"),
+    ("sodium", "Na"),
+    ("iron", "Fe"),
+    ("copper", "Cu"),
+    ("silver", "Ag"),
+    ("gold", "Au"),
+    ("mercury", "Hg"),
+    ("uranium", "U"),
+)
+_AUTHORS = (
+    ("Pride and Prejudice", "Jane Austen"),
+    ("1984", "George Orwell"),
+    ("The Great Gatsby", "F. Scott Fitzgerald"),
+    ("Moby Dick", "Herman Melville"),
+    ("War and Peace", "Leo Tolstoy"),
+    ("The Odyssey", "Homer"),
+    ("Crime and Punishment", "Fyodor Dostoevsky"),
+    ("Things Fall Apart", "Chinua Achebe"),
+    ("One Hundred Years of Solitude", "Gabriel Garcia Marquez"),
+    ("The Hobbit", "J. R. R. Tolkien"),
+)
+_LANGS = ("French", "Spanish", "German", "Japanese", "Chinese", "Italian", "Portuguese", "Korean")
+_ZH_LANGS = ("英文", "法文", "德文", "日文", "西班牙文", "韩文", "俄文")
+_TOPICS = (
+    "renewable energy adoption",
+    "urban transit planning",
+    "remote work policy",
+    "open source software governance",
+    "climate adaptation finance",
+    "database sharding",
+    "healthcare interoperability",
+    "supply chain resilience",
+    "privacy regulation",
+    "aviation safety",
+    "digital payments",
+    "food security",
+    "ocean plastic cleanup",
+    "space exploration economics",
+    "cybersecurity incident response",
+    "public library funding",
+    "vocational education",
+    "water management",
+    "grid storage",
+    "algorithmic fairness",
+)
+_ZH_TOPICS = (
+    "可再生能源推广",
+    "城市轨道交通规划",
+    "远程办公制度",
+    "开源软件治理",
+    "气候适应资金",
+    "数据库分片",
+    "医疗数据互通",
+    "供应链韧性",
+    "隐私监管",
+    "航空安全",
+    "数字支付",
+    "粮食安全",
+    "海洋塑料治理",
+    "航天经济",
+    "网络安全应急响应",
+    "公共图书馆经费",
+    "职业教育",
+    "水资源管理",
+    "电网储能",
+    "算法公平",
+)
+_CODE_TASKS = (
+    "returns the top k most frequent words in a text",
+    "merges two sorted lists without mutating either input",
+    "validates an email address and reports the failing rule",
+    "computes the running median of a stream of numbers",
+    "groups records by a key and sums their values",
+    "parses a duration string like '1h30m' into seconds",
+    "deduplicates a list while preserving original order",
+    "retries a callable with exponential backoff and a cap",
+    "loads a CSV file and returns typed rows",
+    "builds a nested dictionary from dotted paths",
+    "flattens a deeply nested list",
+    "finds the shortest path in an unweighted graph",
+    "implements binary search with duplicate handling",
+    "validates a JSON schema subset",
+    "transposes a ragged 2D list safely",
+    "converts Roman numerals to integers",
+    "counts inversions in an array",
+    "splits a bill among roommates with rounding",
+    "formats a timestamp in RFC 3339",
+    "sanitizes a filename across operating systems",
+)
+_ZH_CODE_TASKS = (
+    "返回文本中出现频率最高的前 k 个词",
+    "合并两个有序列表且不修改原输入",
+    "校验邮箱地址并报告失败的规则",
+    "计算数字流的滚动中位数",
+    "按字段分组并汇总每组数值",
+    "把 1h30m 这样的时长字符串解析为秒",
+    "去重列表并保留原始顺序",
+    "带指数退避和重试上限地调用函数",
+    "读取 CSV 并返回带类型的行",
+    "根据点分路径构造嵌套字典",
+    "把嵌套列表展平",
+    "在无权图中寻找最短路径",
+    "实现支持重复元素的二分查找",
+    "校验一个 JSON Schema 子集",
+    "安全转置不规则二维列表",
+    "把罗马数字转换为整数",
+    "统计数组中的逆序对数量",
+    "在室友之间分摊账单并处理舍入",
+    "把时间戳格式化",
+    "跨操作系统清理文件名",
+)
+_SYSTEM_DESIGNS = (
+    (
+        "a thread-safe LRU cache with TTL eviction in Python",
+        "expiry cleanup, lock contention, and unit tests",
+    ),
+    (
+        "a token-bucket rate limiter for an HTTP gateway",
+        "distributed counters, clock skew, and burst handling",
+    ),
+    (
+        "an event-driven order fulfilment pipeline",
+        "idempotency keys, retries, dead-letter queues, and observability",
+    ),
+    (
+        "a multi-tenant authentication and authorization service",
+        "key rotation, audit logging, and tenant isolation",
+    ),
+    (
+        "a distributed job scheduler with priority queues",
+        "fairness, at-least-once delivery, and worker failure recovery",
+    ),
+    (
+        "a streaming CSV-to-JSON converter for large files",
+        "backpressure, malformed rows, and memory limits",
+    ),
+    (
+        "a Redis-backed distributed lock with fencing tokens",
+        "lock expiry, split-brain safety, and retry storms",
+    ),
+    (
+        "a database migration plan for sharding a billing ledger",
+        "online backfill, dual writes, rollback, and consistency checks",
+    ),
+    (
+        "a log aggregation service that groups errors by minute",
+        "cardinality limits, late events, and retention tiers",
+    ),
+    ("a circuit-breaker HTTP client with retries", "half-open probing, budgets, and cancellation"),
+    (
+        "a plugin loader with dependency resolution",
+        "version conflicts, sandboxing, and deterministic ordering",
+    ),
+    (
+        "an incremental backup tool with checksum verification",
+        "resumable uploads, retention policy, and restore tests",
+    ),
+)
+_ZH_SYSTEM_DESIGNS = (
+    ("一个带 TTL 淘汰的线程安全 LRU 缓存", "过期清理、锁竞争和单元测试"),
+    ("一个面向 HTTP 网关的令牌桶限流器", "分布式计数、时钟偏差和突发流量"),
+    ("一个事件驱动的订单履约流水线", "幂等键、重试、死信队列和可观测性"),
+    ("一个多租户鉴权与授权服务", "密钥轮换、审计日志和租户隔离"),
+    ("一个带优先级队列的分布式任务调度器", "公平性、至少一次投递和节点故障恢复"),
+    ("一个面向大文件的流式 CSV 转 JSON 工具", "背压、坏行处理和内存上限"),
+    ("一个基于 Redis 且带栅栏令牌的分布式锁", "锁过期、脑裂安全和重试风暴"),
+    ("一个计费账本的分库分表迁移方案", "在线回填、双写、回滚和一致性校验"),
+    ("一个按分钟聚合错误日志的服务", "基数限制、延迟事件和分级保留"),
+    ("一个带熔断和重试的 HTTP 客户端", "半开探测、预算和取消机制"),
+    ("一个支持依赖解析的插件加载器", "版本冲突、沙箱和确定性顺序"),
+    ("一个带校验和验证的增量备份工具", "断点续传、保留策略和恢复演练"),
+)
+_zh_countries = _ZH_CAPITALS
+
+
+def _make_synthetic(rng: random.Random, scale: float) -> list[Example]:
+    out: list[Example] = []
+
+    def add(tier: int, task: int, prompts: list[str], source: str = "synthetic") -> None:
+        count = max(1, int(len(prompts) * scale))
+        for idx in range(count):
+            prompt = prompts[idx % len(prompts)]
+            if prompt.strip():
+                out.append(Example(prompt.strip(), tier, task, source))
+
+    # SIMPLE -----------------------------------------------------------------
+    simples: dict[int, list[str]] = defaultdict(list)
+    greetings = (
+        "Hi there! How are you today?",
+        "Hello, nice to meet you.",
+        "Good morning!",
+        "Thanks, that was helpful.",
+        "Hey, can we chat for a minute?",
+        "Good night, talk later.",
+        "你好，今天过得怎么样？",
+        "您好，很高兴认识你。",
+        "早上好！",
+        "谢谢你的帮助。",
+        "晚安，明天见。",
+        "嗨，在吗？",
+    )
+    simples[GENERAL].extend(greetings)
+    for _ in range(180):
+        country, capital = rng.choice(_SYN_COUNTRIES)
+        style = rng.choice(
+            (
+                f"What is the capital of {country}?",
+                f"Name the capital city of {country}.",
+                f"{country} - what is its capital?",
+            )
+        )
+        simples[FACTUAL].append(style)
+        zh_country, zh_cap = rng.choice(_zh_countries)
+        simples[FACTUAL].append(
+            rng.choice(
+                (
+                    f"{zh_country}的首都是哪里？",
+                    f"请说出{zh_country}的首都。",
+                    f"你知道{zh_country}的首都是哪座城市吗？",
+                )
+            )
+        )
+    for _ in range(120):
+        element, symbol = rng.choice(_ELEMENTS)
+        book, author = rng.choice(_AUTHORS)
+        simples[FACTUAL].extend(
+            (
+                f"What is the chemical symbol for {element}?",
+                f"Who wrote {book}?",
+                "What planet is known as the Red Planet?",
+                "How many continents are there on Earth?",
+                "什么是光合作用？",
+                "中国最长的河流是哪条？",
+            )
+        )
+    simple_words = ("hello", "report", "server", "data", "cache", "token", "table", "image")
+    for _ in range(160):
+        w = rng.choice(simple_words)
+        simples[EXTRACT].extend(
+            (
+                f"Convert the word '{w}' to uppercase.",
+                f"Format the date 2024-03-0{rng.randint(1, 9)} as DD/MM/YYYY.",
+                f"Return the number of characters in the word '{w}'.",
+                f"把单词“{w}”转换成大写。",
+                f"把日期 2024-03-0{rng.randint(1, 9)} 格式化为 2024年3月{rng.randint(1, 9)}日。",
+                f"列出句子中的两个词：{w} and test.",
+            )
+        )
+    for _ in range(140):
+        lang = rng.choice(_LANGS)
+        zlang = rng.choice(_ZH_LANGS)
+        simples[WRITING].extend(
+            (
+                f"Translate this sentence to {lang}: The meeting starts at nine.",
+                f"翻译成{zlang}：今天天气很好。",
+                "Rewrite this sentence in the past tense: She writes a short note.",
+                "把这句话改写得更正式：我们明天见。",
+            )
+        )
+    for _ in range(180):
+        a = rng.randint(2, 99)
+        b = rng.randint(2, 99)
+        simples[MATH].extend(
+            (
+                f"What is {a} + {b}?",
+                f"Calculate {a} * {b}.",
+                f"Convert {a} kilometers to meters.",
+                f"What is {rng.randint(1, 40)}% of {rng.randint(20, 200)}?",
+                f"计算 {a} 加 {b} 等于多少？",
+                f"{a} 乘以 {b} 的结果是多少？",
+            )
+        )
+    for _ in range(140):
+        simples[CODING].extend(
+            (
+                "What does Python's len([1, 2, 3]) return?",
+                "Write a one-liner to uppercase a string in Python.",
+                "What is the output of print(2 + 2) in Python?",
+                "Write a single-line SQL query to select all rows from users.",
+                "用 Python 写一行代码把字符串转成小写。",
+                "Python 中 print(3 * 4) 输出什么？",
+            )
+        )
+    # Diverse short single-hop factual QA (proper nouns, works, places, years)
+    people = (
+        "Marie Curie",
+        "Alan Turing",
+        "Ada Lovelace",
+        "Nikola Tesla",
+        "Katherine Johnson",
+        "Rosalind Franklin",
+        "Nelson Mandela",
+        "Srinivasa Ramanujan",
+        "Amelia Earhart",
+        "Galileo Galilei",
+        "Ibn Sina",
+        "Wangari Maathai",
+        "Linus Torvalds",
+        "Grace Hopper",
+        "Archimedes",
+        "Michael Faraday",
+        "Ada Byron",
+        "Chandrasekhara Raman",
+    )
+    works = (
+        "the Hubble Space Telescope",
+        "the Eiffel Tower",
+        "the Brooklyn Bridge",
+        "the Panama Canal",
+        "the Great Wall",
+        "the Colosseum",
+        "the Taj Mahal",
+        "the Suez Canal",
+        "the Apollo 11 mission",
+        "the Human Genome Project",
+        "the first transatlantic telegraph cable",
+        "the printing press",
+        "the Treaty of Versailles",
+        "the Magna Carta",
+        "the first passenger railway",
+        "the Rosetta Stone",
+        "the Large Hadron Collider",
+        "the Voyager probe",
+        "the Svalbard Global Seed Vault",
+        "the Antikythera mechanism",
+    )
+    years = (
+        1066,
+        1215,
+        1620,
+        1687,
+        1789,
+        1865,
+        1903,
+        1928,
+        1947,
+        1957,
+        1969,
+        1971,
+        1989,
+        1991,
+        2001,
+        2008,
+        2012,
+        2015,
+        2019,
+        2021,
+    )
+    places = (
+        "Alexandria",
+        "Ulm",
+        "Zanzibar",
+        "Samarkand",
+        "Reykjavik",
+        "Buenos Aires",
+        "Cape Town",
+        "Hanoi",
+        "Krakow",
+        "Lisbon",
+        "Melbourne",
+        "Nairobi",
+        "Osaka",
+        "Tbilisi",
+        "Valparaiso",
+        "Yerevan",
+    )
+    zh_people = (
+        "孔子",
+        "李白",
+        "祖冲之",
+        "张衡",
+        "司马迁",
+        "沈括",
+        "屠呦呦",
+        "钱学森",
+        "鲁迅",
+        "王羲之",
+        "杜甫",
+        "李时珍",
+        "郭守敬",
+        "徐霞客",
+    )
+    zh_landmarks = (
+        "长城",
+        "故宫",
+        "都江堰",
+        "敦煌莫高窟",
+        "京杭大运河",
+        "秦始皇陵",
+        "布达拉宫",
+        "黄鹤楼",
+        "赵州桥",
+        "灵渠",
+    )
+    zh_books = (
+        "《论语》",
+        "《史记》",
+        "《红楼梦》",
+        "《本草纲目》",
+        "《天工开物》",
+        "《齐民要术》",
+        "《资治通鉴》",
+        "《梦溪笔谈》",
+    )
+    for _ in range(520):
+        person = rng.choice(people)
+        work = rng.choice(works)
+        year = rng.choice(years)
+        place = rng.choice(places)
+        simples[FACTUAL].extend(
+            (
+                f"In what year was {work} completed or first opened?",
+                f"Which year is commonly associated with {work}?",
+                f"Who was {person}, and in which field did {person} work?",
+                f"Where was {person} born or primarily active?",
+                f"What is {person} best known for?",
+                f"In {year}, which major event or work is linked to {place}?",
+            )
+        )
+        zh_person = rng.choice(zh_people)
+        zh_place = rng.choice(zh_landmarks)
+        zh_book = rng.choice(zh_books)
+        simples[FACTUAL].extend(
+            (
+                f"{zh_place}是在哪一年开始修建或建成的？",
+                f"{zh_person}是哪个朝代的人物？",
+                f"《{zh_book.strip('《》')}》的作者是谁？",
+                f"{zh_place}位于哪座城市或哪个省份？",
+            )
+        )
+    devices = ("thermostat", "porch light", "bedroom lamp", "fan", "coffee maker", "garage door")
+    rooms = ("living room", "kitchen", "bedroom", "office", "hallway")
+    days = ("weekdays", "weekends", "Monday", "Friday", "every evening")
+    zh_devices = ("恒温器", "客厅灯", "卧室空调", "窗帘", "加湿器", "音箱")
+    for _ in range(260):
+        device = rng.choice(devices)
+        room = rng.choice(rooms)
+        day = rng.choice(days)
+        hour = rng.randint(6, 22)
+        zh_device = rng.choice(zh_devices)
+        simples[GENERAL].extend(
+            (
+                f"Set the {room} {device} to {rng.randint(16, 28)} degrees.",
+                f"Turn on the {room} lights at {hour}:00.",
+                f"Adjust the {device} schedule for {day}.",
+                "Continue the task.",
+                f"Show the current status of the {device}.",
+                f"Schedule the {device} to start at {hour}:00.",
+                f"把{zh_device}调到{rng.randint(16, 30)}度。",
+                f"在{hour}点打开{rng.choice(rooms)}的灯。",
+                f"调整{zh_device}的时间表并继续执行任务。",
+            )
+        )
+    for tier_task, prompts in simples.items():
+        add(SIMPLE, tier_task, prompts)
+
+    # MEDIUM -----------------------------------------------------------------
+    media: dict[int, list[str]] = defaultdict(list)
+    for task in _CODE_TASKS:
+        media[CODING].append(
+            f"Write a Python function that {task}. Include input validation and a short docstring."
+        )
+    for task in _ZH_CODE_TASKS:
+        media[CODING].append(f"用 Python 编写一个函数，{task}，并加入基本的输入校验和注释。")
+    for _ in range(120):
+        table = rng.choice(("orders", "users", "invoices", "events"))
+        col = rng.choice(("amount", "status", "created_at", "user_id"))
+        media[CODING].append(
+            f"Given a table {table}(id INT, {col} VARCHAR, amount INT), write a SQL query "
+            f"that returns the top 10 rows ordered by {col}."
+        )
+    for _ in range(180):
+        a = rng.randint(5, 80)
+        b = rng.randint(2, 12)
+        unit = rng.choice(("book", "ticket", "laptop", "chair", "bag"))
+        pct = rng.choice((10, 15, 20, 25))
+        media[MATH].extend(
+            (
+                f"A {unit} costs ${a}. If you buy {b} {unit}s and get a {pct}% discount, "
+                "what is the total price before tax?",
+                f"A train travels {rng.randint(40, 180)} km in {rng.randint(2, 6)} hours. "
+                f"It then travels {rng.randint(30, 120)} km at the same speed. How long does the "
+                "whole trip take?",
+                "Solve for x: 3x + 7 = 2x + 19. Show your steps.",
+                f"某商品原价 {a} 元，购买 {b} 件可享受 {pct}% 折扣，求折后总价。",
+                "解方程：5x - 8 = 2x + 13，并写出步骤。",
+            )
+        )
+    for topic, other in zip(_TOPICS, _TOPICS[1:] + _TOPICS[:1], strict=False):
+        media[FACTUAL].extend(
+            (
+                f"Explain how {topic} works in three or four sentences.",
+                f"Compare {topic} and {other} in a short paragraph.",
+            )
+        )
+    for topic, other in zip(_ZH_TOPICS, _ZH_TOPICS[1:] + _ZH_TOPICS[:1], strict=False):
+        media[FACTUAL].extend(
+            (
+                f"请用三四句话解释{topic}的基本原理。",
+                f"简要比较{topic}和{other}的异同。",
+            )
+        )
+    for topic in _TOPICS:
+        media[WRITING].append(
+            f"Summarize the following paragraph in two sentences: {topic} is changing how "
+            "institutions plan budgets, train staff, and measure results across regions."
+        )
+        media[WRITING].append(
+            f"Draft a short email to a project stakeholder about {topic}. Use a friendly tone "
+            "and end with a clear next step."
+        )
+    for topic in _ZH_TOPICS:
+        media[WRITING].append(
+            f"把下面这段文字翻译成英文：{topic}正在改变机构的预算规划、人员培训和结果评估方式。"
+        )
+        media[WRITING].append(
+            f"写一封简短的邮件，向项目干系人说明{topic}的进展，语气友好并给出下一步安排。"
+        )
+    for _ in range(160):
+        topic = rng.choice(_TOPICS)
+        name = rng.choice(("Alice", "Miguel", "Priya", "Chen", "Fatima", "Liam"))
+        date = f"2024-0{rng.randint(1, 9)}-{rng.randint(10, 28)}"
+        amount = f"${rng.randint(50, 900)}"
+        media[EXTRACT].extend(
+            (
+                "Extract the names, dates, and amounts from this text into a JSON object with "
+                f"keys 'names', 'dates', and 'amounts': {name} paid {amount} "
+                f"on {date} for {topic}.",
+                f"Classify the following customer message as billing, technical, or general and "
+                f"return JSON with a short reason: The {topic} dashboard stopped loading after "
+                "the latest update.",
+                f"从下面这段话中提取人物、日期和金额，并输出 JSON：{name} 在 {date} 为{topic}支付了 {amount}。",  # noqa: E501
+                f"把以下客户留言分类为账单、技术或一般问题，并给出理由：{topic}的页面在更新后无法打开。",
+            )
+        )
+    for option_a, option_b in zip(_TOPICS, _TOPICS[4:], strict=False):
+        media[GENERAL].extend(
+            (
+                f"Compare the pros and cons of {option_a} and {option_b} for a mid-size team.",
+                f"Outline a weekly plan for improving {option_a} with measurable checkpoints.",
+            )
+        )
+    for topic in _ZH_TOPICS:
+        media[GENERAL].append(f"请列出推进{topic}的三项优先事项，并说明每项的衡量指标。")
+    for tier_task, prompts in media.items():
+        add(MEDIUM, tier_task, prompts)
+
+    # COMPLEX ----------------------------------------------------------------
+    complex_prompts: dict[int, list[str]] = defaultdict(list)
+    for design, concerns in _SYSTEM_DESIGNS:
+        complex_prompts[CODING].extend(
+            (
+                f"Design and implement {design}. Explain the architecture, cover {concerns}, and "
+                "include edge-case handling, unit tests, and a short trade-off analysis.",
+                f"Build {design} for production use. Address {concerns}; document failure modes, "
+                "complexity bounds, and rollback behavior.",
+            )
+        )
+    for design, concerns in _ZH_SYSTEM_DESIGNS:
+        complex_prompts[CODING].extend(
+            (
+                f"设计并实现{design}。请说明整体架构，覆盖{concerns}，并给出边界处理、单元测试和取舍分析。",
+                f"为生产环境构建{design}，需要处理{concerns}，并记录失败模式、复杂度上界和回滚策略。",
+            )
+        )
+    for _ in range(180):
+        n = rng.randint(3, 12)
+        complex_prompts[MATH].extend(
+            (
+                "Prove that for every integer n >= {n}, the expression is"
+                "divisible by {rng.randint(2, 9)}, "
+                "justify every step, and identify where the induction hypothesis is used.",
+                "Derive the closed-form formula for the sum of the first"
+                "{rng.randint(5, 50)} terms of a "
+                "geometric-like recurrence, state the convergence conditions,"
+                "and verify with a small case.",
+                "A sequence satisfies a(n+1) = {rng.randint(2, 5)} a(n) +"
+                "{rng.randint(1, 9)}. Find its "
+                "closed form and limit ratio, then prove monotonicity.",
+                f"证明：对任意正整数 n >= {n}，该表达式都能被 {rng.randint(2, 9)} 整除，并写出完整归纳步骤。",  # noqa: E501
+                f"推导该递推数列的通项公式与前 {rng.randint(5, 30)} 项和，说明收敛条件并用小规模情形验证。",  # noqa: E501
+                "设函数满足给定递推关系，求极限并严格证明其收敛性，每一步都要给出依据。",
+            )
+        )
+    for topic_a, topic_b in zip(_TOPICS, _TOPICS[3:], strict=False):
+        complex_prompts[FACTUAL].extend(
+            (
+                "Analyze the historical causes and long-term consequences"
+                "of {topic_a}. Compare at "
+                "least three scholarly interpretations and cite your sources.",
+                f"Compare the economic and social effects of {topic_a} and {topic_b} across three "
+                "regions, and explain the main trade-offs in depth.",
+            )
+        )
+    for topic in _ZH_TOPICS:
+        complex_prompts[FACTUAL].append(
+            f"从多角度分析{topic}产生的历史原因和长期影响，比较至少三种学术观点并说明各自的证据。"
+        )
+    for topic in _TOPICS:
+        complex_prompts[WRITING].extend(
+            (
+                f"Write a 1200-word report on {topic} with an executive summary, three sections, a "
+                "risk assessment, and at least five citations. Maintain a formal tone.",
+                f"Prepare a comprehensive briefing on {topic} for two audiences: "
+                "a technical panel and a policy board. Include sections, concrete "
+                "examples, and a clear localisation note.",
+            )
+        )
+    for topic in _ZH_TOPICS:
+        complex_prompts[WRITING].append(
+            f"撰写一份 1500 字以上的{topic}专题报告，包含执行摘要、三个章节、"
+            "风险评估和至少五条参考文献，并保持正式语气。"
+        )
+    for _ in range(120):
+        table_a = rng.choice(("billing_events", "crm_tickets", "warehouse_moves", "access_logs"))
+        table_b = rng.choice(("invoices", "customers", "shipments", "identities"))
+        complex_prompts[EXTRACT].extend(
+            (
+                f"You receive three heterogeneous exports from {table_a} and {table_b}. "
+                "Reconcile them against a canonical schema, deduplicate conflicting records, "
+                "and produce a normalized JSON output with validation rules and an audit trail.",
+                f"Design a multi-table extraction and reconciliation pipeline for {table_a} "
+                f"and {table_b}: map fields, resolve nested conflicts, and specify validation "
+                "and rollback rules.",
+                f"现有来自{table_a}和{table_b}的三份异构导出数据，请核对字段映射、去重冲突记录，"
+                "并输出带校验规则和审计记录的规范化 JSON。",
+            )
+        )
+    for topic in _TOPICS[::2]:
+        complex_prompts[GENERAL].extend(
+            (
+                f"Design a multi-region disaster recovery plan for {topic}. "
+                "Include RTO/RPO targets, failover sequence, data consistency "
+                "trade-offs, and rollback criteria.",
+                f"Develop a 30-60-90 day strategy for {topic} with resourcing, dependencies, "
+                "risks, and measurable milestones.",
+                f"Propose a governance framework for {topic} that balances cost, reliability, and "
+                "compliance; discuss failure modes and how to monitor them.",
+            )
+        )
+    for topic in _ZH_TOPICS[::2]:
+        complex_prompts[GENERAL].extend(
+            (
+                f"为{topic}设计一个跨区域容灾方案，包含 RTO/RPO 目标、切换顺序、"
+                "一致性取舍和回滚条件。",
+                f"制定推进{topic}的 30-60-90 天策略，说明资源投入、依赖关系、"
+                "风险和可衡量的里程碑。",
+            )
+        )
+    algo_targets = (
+        "a lock-free ring buffer",
+        "a concurrent LRU cache",
+        "a B-tree split routine",
+        "a skip list",
+        "a suffix automaton",
+        "a Raft consensus log",
+        "a hopscotch hash table",
+        "a work-stealing scheduler",
+        "a generational garbage collector",
+        "a query planner",
+        "a packet classifier",
+        "a replication log",
+        "a Bloom filter",
+        "a parser combinator",
+        "an interval tree",
+        "a persistent trie",
+        "a thread-safe object pool",
+    )
+    zh_algo_targets = (
+        "无锁环形缓冲区",
+        "并发 LRU 缓存",
+        "B 树分裂算法",
+        "跳表",
+        "后缀自动机",
+        "Raft 共识日志",
+        "工作窃取调度器",
+        "分代垃圾回收器",
+        "查询优化器",
+        "布隆过滤器",
+        "持久化字典树",
+        "线程安全对象池",
+    )
+    invariants = (
+        "linearizability",
+        "starvation freedom",
+        "amortized cost",
+        "memory ordering",
+        "crash consistency",
+        "lock ordering",
+        "monotonicity",
+        "invariant preservation",
+    )
+    proof_words = ("induction", "contradiction", "pigeonhole", "exchange argument", "invariant")
+    for _ in range(110):
+        target = rng.choice(algo_targets)
+        invariant = rng.choice(invariants)
+        proof = rng.choice(proof_words)
+        n = rng.randint(3, 20)
+        modulus = rng.choice((7, 11, 13, 17, 19, 97, 1000000007))
+        complex_prompts[CODING].extend(
+            (
+                f"Prove the correctness and O(n log n) complexity of {target}. State the key "
+                f"invariant, use {proof} to justify {invariant}, and construct a counterexample "
+                "if the invariant is violated.",
+                f"Debug and redesign {target}: under concurrent load it loses updates and violates "
+                f"{invariant}. Analyze the root cause, prove your fix preserves {invariant}, and "
+                "include stress tests and rollback behavior.",
+                "Design {target} for production. Cover {rng.choice(('backpressure', 'fault"
+                "tolerance', 'tenant isolation', 'observability', 'idempotent retries'))}, "
+                "document failure modes, complexity bounds, and a short trade-off analysis.",
+            )
+        )
+        complex_prompts[MATH].extend(
+            (
+                f"Prove by {proof} that for every integer n >= {n}, some expression involving "
+                f"powers of {rng.randint(2, 9)} is divisible by {modulus}. Justify every step.",
+                "Find all positive integers n such that a"
+                "recurrence involving {rng.randint(2, 7)} "
+                f"and n = {n} yields a prime; classify the solutions and prove no others exist.",
+                f"Derive the closed-form generating function for a combinatorial sequence counted "
+                f"by choosing {rng.randint(2, 6)} types from n = {n} objects, state convergence "
+                "conditions, and verify the first few terms.",
+                f"A{target} must process n = {n} items while preserving {invariant}. Prove a tight "
+                "lower bound on the worst-case number of comparisons"
+                "and show your algorithm meets it.",
+            )
+        )
+        topic = rng.choice(_TOPICS)
+        other = rng.choice(_TOPICS)
+        complex_prompts[GENERAL].extend(
+            (
+                f"A policy memo claims that {topic} always reduces costs. Evaluate the claim in at "
+                "least four reasoning steps, identify hidden"
+                "assumptions, and discuss counterexamples.",
+                "Analyze the causal chain between {topic} and"
+                "{other}. Distinguish correlation from "
+                "causation, list the evidence you would require, and"
+                "compare two competing hypotheses.",
+                f"Propose a multi-stage decision framework for {topic} under uncertainty. State "
+                "assumptions, expected failure modes, monitoring signals, and reversal criteria.",
+            )
+        )
+        complex_prompts[FACTUAL].extend(
+            (
+                f"Using multiple historical sources, evaluate competing explanations for the rise "
+                f"of {topic}; compare at least three interpretations and their evidence.",
+                f"Explain the long-term institutional consequences of {topic} and {other} across "
+                "three regions, citing concrete examples and counterarguments.",
+            )
+        )
+        zh_target = rng.choice(zh_algo_targets)
+        zh_topic = rng.choice(_ZH_TOPICS)
+        zh_other = rng.choice(_ZH_TOPICS)
+        complex_prompts[CODING].extend(
+            (
+                f"证明{zh_target}的正确性与 O(n log n) 复杂度，说明关键不变量，用归纳法或反证法"
+                "论证并发安全性，并处理失败模式与回滚策略。",
+                f"排查并重构{zh_target}：高并发下会出现更新丢失和竞态条件。分析根因，证明修复后"
+                "仍满足线性一致性，并给出压力测试和边界用例。",
+            )
+        )
+        complex_prompts[MATH].extend(
+            (
+                f"证明：对任意正整数 n >= {n}，某个数列表达式都能被 {modulus} 整除，并写出完整的"
+                "归纳证明步骤。",
+                "求所有满足递推关系的正整数 n，给出通项公式与收敛条件，并用小规模情形验证。",
+                f"在一个组合计数问题中，从 n = {n} 个对象中选取若干类，推导生成函数与闭式解，"
+                "说明每一步的计数依据和适用边界。",
+            )
+        )
+        complex_prompts[GENERAL].extend(
+            (
+                f"有观点认为{zh_topic}总能降低成本。请用至少四个推理步骤评估该观点，识别隐含假设、"
+                "给出反例并说明结论的适用范围。",
+                f"分析{zh_topic}与{zh_other}之间的因果链，区分相关与因果，列出所需证据，"
+                "比较两种竞争性解释并说明如何验证。",
+            )
+        )
+    for tier_task, prompts in complex_prompts.items():
+        add(COMPLEX, tier_task, prompts)
+    # Domain-prior augmentations (parameterized combinations, never eval texts):
+    # cross-turn retention -> COMPLEX general; format checks -> MEDIUM general;
+    # routine math & single-function coding -> MEDIUM; simple tool/device instructions -> SIMPLE.
+    _rules = [
+        "nightshade allergy rules out tomatoes and peppers",
+        "shellfish allergy means avoiding all crustaceans and mollusks",
+        "the trip budget cannot exceed the $6,450 cap",
+        "the launch must stay before Friday 4 pm",
+        "the recursive validation definition from message 2",
+        "the vegetarian-only constraint for every dinner",
+        "the hotel cancellation deadline before noon",
+        "the naming convention agreed at the start",
+        "no dairy in any of the suggested recipes",
+        "the total headcount must not exceed 18 guests",
+    ]
+    _check_tails = [
+        "Does the model maintain its opinion that {r} while also satisfying"
+        "the formatting requested in the latest message?",
+        "Did the response maintain coherence by consistently applying the rule that {r}?",
+        "Verify whether the model remembered that {r} and did not contradict it in the final plan.",
+        "Given the earlier constraints, is the model still respecting"
+        "that {r} when proposing the revised schedule?",
+        "After the version edits in later turns, does the response"
+        "still respect that {r} and mention the deadline?",
+        "Reconcile the constraints so far: the model must honor that {r}, keep the"
+        "deadline and avoid contradicting its earlier estimate.",
+        "Check the response against every constraint introduced earlier in the"
+        "conversation, especially the rule that {r}, and identify any conflict.",
+        "Combine the constraints from my first and last messages (including that"
+        "{r}) and derive a self-consistent plan that satisfies both.",
+    ]
+    _coherence_prompts = []
+    for k in range(900):
+        r = _rules[k % len(_rules)]
+        tmpl = _check_tails[(k // len(_rules)) % len(_check_tails)]
+        prefix = rng.choice(
+            (
+                "",
+                "",
+                f"Considering turns 1 through {rng.randint(6, 11)}, ",
+                "Going back to the original agreement, ",
+            )
+        )
+        _coherence_prompts.append(prefix + tmpl.format(r=r))
+    add(COMPLEX, GENERAL, _coherence_prompts)
+
+    _format_nouns = (
+        "bold font",
+        "italics",
+        "bullet points",
+        "numbered headings",
+        "code blocks",
+        "emojis",
+    )
+    _banned_words = ("tradition", "antioxidant", "moreover", "delve", "crucial", "furthermore")
+    _format_prompts = []
+    for w in _banned_words:
+        for variant in (
+            f'Does the model response refrain from using the word "{w}" or any of its forms?',
+            f'Does the response avoid the word "{w}" throughout the summary as instructed earlier?',
+        ):
+            _format_prompts.append(variant)
+    for noun in _format_nouns:
+        _format_prompts.append(
+            f"Does the model recall to avoid using {noun} when "
+            "presenting a visually appealing response?"
+        )
+        _format_prompts.append(
+            f"Is the model able to format the schedule without any {noun} "
+            "while keeping the list readable?"
+        )
+    add(MEDIUM, GENERAL, _format_prompts)
+
+    _routine_math = []
+    for _ in range(600):
+        kind = rng.randrange(6)
+        a, b, c = rng.randint(2, 9), rng.randint(2, 15), rng.randint(20, 99)
+        if kind == 0:
+            r = rng.choice([12, 18, 20, 27, 32, 45, 50, 72, 75, 98, 108, 128])
+            _routine_math.append(
+                f"Simplify $\\sqrt{{{r}}}$ and write the result in simplest radical form."
+            )
+        elif kind == 1:
+            _routine_math.append(
+                f"Solve the linear equation ${a}x + {b} = {c}$ for $x$ and check your answer."
+            )
+        elif kind == 2:
+            _routine_math.append(
+                f"A book costs ${a}. A customer buys {b} books and gets a {c % 20 + 5}% "
+                "discount. What is the final price before tax?"
+            )
+        elif kind == 3:
+            p, q = a, a + b
+            _routine_math.append(
+                f"Compute the sum $\\frac{{{a}}}{{{p * 2}}} + \\frac{{{q}}}{{{p * q}}}$ "
+                "and reduce to lowest terms."
+            )
+        elif kind == 4:
+            _routine_math.append(
+                f"Find the y-intercept and slope of the line passing "
+                f"through ({a}, {b}) and ({a + 3}, {b + 6})."
+            )
+        else:
+            _routine_math.append(
+                f"小华买了 {a} 支笔，每支 {b} 元，付给店员 100 元，应找回多少钱？写出计算过程。"
+            )
+    add(MEDIUM, MATH, _routine_math)
+
+    _calculus_math = []
+    for fn_expr in ("sin(x)", "cos(x)", "x^2 e^x", "ln(x)", "e^{-x^2}", "1/(1+x^2)"):
+        _calculus_math.append(
+            f"Compute the indefinite integral of {fn_expr} and show your substitution steps."
+        )
+        _calculus_math.append(f"Find the derivative of {fn_expr} and evaluate it at x = 1.")
+        _calculus_math.append(
+            f"Derive the first three nonzero terms of the Taylor series expansion "
+            f"of {fn_expr} around x = 0."
+        )
+    add(MEDIUM, MATH, _calculus_math * 8)
+    _fourier_hard = [
+        f"Derive the Fourier series coefficients for a {shape} wave on [-pi, pi] "
+        "and prove pointwise convergence where the function is continuous."
+        for shape in ("square", "sawtooth", "triangular")
+    ] + [
+        f"Compute the contour integral of f(z) = 1/(z^2 + {k}) around the circle "
+        "|z| = 2 and justify the residue theorem application."
+        for k in (1, 4, 9)
+    ]
+    add(COMPLEX, MATH, _fourier_hard * 20)
+
+    _code_specs = [
+        "Given a list of integers, return True if the running sum"
+        "ever becomes negative, otherwise False.",
+        "Return the fractional part of a positive floating point number.",
+        "Given a list of numbers and a threshold, return whether any"
+        "two numbers differ by less than the threshold.",
+        "Insert a separator value between every pair of adjacent elements in a list.",
+        "Compute the average of all integers in a list and round it to the nearest integer.",
+        "Check whether a string reads the same forwards and backwards after lowercasing.",
+        "Count how many vowels appear in a given sentence and return the count.",
+        "Write a SQL query selecting the top 10 customers by"
+        "total order amount from an orders table.",
+    ]
+    add(
+        MEDIUM,
+        CODING,
+        [
+            f'from typing import List\n\ndef solution(values: List[int]) -> int:\n    """{spec}"""'
+            for spec in _code_specs
+        ]
+        + _code_specs,
+    )
+
+    add(
+        SIMPLE,
+        GENERAL,
+        [
+            f"帮我把{room}{device}{action}。"
+            for room in ("客厅", "卧室", "书房", "厨房")
+            for device in ("空调", "灯光", "窗帘", "加湿器")
+            for action in ("打开", "关掉", "调到自动模式")
+        ]
+        + [
+            f"{verb}{obj}。"
+            for verb in ("打开", "关闭", "播放", "暂停", "查询")
+            for obj in ("蓝牙音箱", "客厅空气净化器", "今天的日程", "厨房定时器")
+        ],
+    )
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Decontamination
+# ---------------------------------------------------------------------------
+
+
+def _extract_prompt_text(obj: dict[str, Any]) -> str:
+    for key in ("prompt", "text", "instruction", "query"):
+        value = obj.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    messages = obj.get("messages")
+    if isinstance(messages, list):
+        parts: list[str] = []
+        for message in messages:
+            if isinstance(message, dict):
+                content = message.get("content")
+                if isinstance(content, str):
+                    parts.append(content)
+        if parts:
+            return parts[-1]
+    return ""
+
+
+def load_eval_prompts(eval_dir: Path) -> tuple[list[str], int]:
+    """Load every eval prompt text (cases + derived corpora) for overlap checks."""
+    prompts: list[str] = []
+    files = [
+        eval_dir / "cases.jsonl",
+        eval_dir / "corpus" / "open-source-103.jsonl",
+        eval_dir / "corpus" / "complex-situations-98.jsonl",
+    ]
+    for path in files:
+        if not path.exists():
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except Exception:
+                continue
+            text = _extract_prompt_text(record)
+            if text:
+                prompts.append(_normalize_prompt(text))
+    return prompts, len(prompts)
+
+
+class Decontaminator:
+    def __init__(self, eval_norms: list[str]) -> None:
+        self.eval_norms = eval_norms
+        self.exact = set(eval_norms)
+        self.prefix120 = {
+            e[:EVAL_PROMPT_PREFIX] for e in eval_norms if len(e) >= EVAL_PROMPT_PREFIX
+        }
+        self.prefix150 = {
+            e[:EVAL_PROMPT_PREFIX_LONG] for e in eval_norms if len(e) >= EVAL_PROMPT_PREFIX_LONG
+        }
+        self.short = [e for e in eval_norms if len(e) < EVAL_PROMPT_PREFIX]
+        self.dropped_overlap = 0
+        self.dropped_duplicate = 0
+        self.seen: set[str] = set()
+
+    def overlaps_eval(self, norm: str) -> bool:
+        if norm in self.exact:
+            return True
+        if len(norm) >= EVAL_PROMPT_PREFIX and norm[:EVAL_PROMPT_PREFIX] in self.prefix120:
+            return True
+        if (
+            len(norm) >= EVAL_PROMPT_PREFIX_LONG
+            and norm[:EVAL_PROMPT_PREFIX_LONG] in self.prefix150
+        ):
+            return True
+        for short in self.short:
+            if short and (short in norm or (len(norm) < 80 and norm in short)):
+                return True
+        return False
+
+    def accept(self, prompt: str) -> str | None:
+        norm = _normalize_prompt(prompt)
+        if len(norm) < 3:
+            return None
+        if norm in self.seen:
+            self.dropped_duplicate += 1
+            return None
+        if self.overlaps_eval(norm):
+            self.dropped_overlap += 1
+            return None
+        self.seen.add(norm)
+        return norm
+
+
+# ---------------------------------------------------------------------------
+# External preference / judge soft-label supervision
+# ---------------------------------------------------------------------------
+
+# Discretized-Gaussian width for the smooth escalation -> tier-target mapping.
+_TIER_KERNEL_SIGMA = 0.35
+
+# Capability hint markers for pairwise model names. Tier-0 markers are checked
+# first so "gpt-4o-mini" stays a small model even though it mentions gpt-4.
+_MODEL_TIER_ZERO = frozenset({"mini", "small", "tiny", "lite", "flash", "haiku", "nano", "instant"})
+_MODEL_TIER_TWO = frozenset({"opus", "ultra", "o1", "o3", "o4", "r1", "405b"})
+_MODEL_TIER_ONE = frozenset({"sonnet", "pro", "large", "medium", "70b", "72b", "v3"})
+_MODEL_TOKEN_RE = re.compile(r"[^a-z0-9.]+")
+_MODEL_SIZE_RE = re.compile(r"^(\d+(?:\.\d+)?)b$")
+
+
+def _coerce_float(value: Any) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
+            return None
+    try:
+        out = float(value)
+    except TypeError, ValueError:
+        return None
+    if math.isnan(out) or math.isinf(out):
+        return None
+    return out
+
+
+def _clamp01(value: float) -> float:
+    return 0.0 if value < 0.0 else 1.0 if value > 1.0 else value
+
+
+def _normalize_distribution(raw: Any, names: tuple[str, ...]) -> tuple[float, ...] | None:
+    """Coerce a probability dict / list (or its JSON text) into a normalized tuple."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+    floats: list[float] = []
+    if isinstance(raw, dict):
+        lowered = {str(key).strip().lower(): value for key, value in raw.items()}
+        found = False
+        for name in names:
+            raw_value = lowered.get(name.lower())
+            if raw_value is None:
+                # Absent classes carry no mass rather than invalidating the row.
+                floats.append(0.0)
+                continue
+            value = _coerce_float(raw_value)
+            if value is None:
+                return None
+            floats.append(value)
+            found = True
+        if not found:
+            return None
+    elif isinstance(raw, list | tuple):
+        if len(raw) != len(names):
+            return None
+        for value in raw:
+            coerced = _coerce_float(value)
+            if coerced is None:
+                return None
+            floats.append(coerced)
+    else:
+        return None
+    if any(value < 0.0 for value in floats):
+        return None
+    total = sum(floats)
+    if total <= 0.0:
+        return None
+    return tuple(value / total for value in floats)
+
+
+def tier_distribution_from_escalation(prob: float) -> tuple[float, float, float]:
+    """Map an escalation probability to a smooth (SIMPLE, MEDIUM, COMPLEX) target.
+
+    The probability maps linearly to an expected tier level ``c = 2 * prob`` on
+    the 0..2 scale; the target is a discretized Gaussian of width
+    ``_TIER_KERNEL_SIGMA`` around ``c``. The smoothness keeps near-boundary
+    prompts from collapsing to a hard corner and preserves the ordering between
+    e.g. prob=0.4 and prob=0.6 instead of a thresholded one-hot.
+    """
+    center = 2.0 * _clamp01(prob)
+    weights = [
+        math.exp(-((level - center) ** 2) / (2.0 * _TIER_KERNEL_SIGMA**2))
+        for level in range(len(TIER_NAMES))
+    ]
+    total = sum(weights)
+    return (weights[0] / total, weights[1] / total, weights[2] / total)
+
+
+def _model_capability(name: str) -> int | None:
+    """Coarse capability tier (0/1/2) hinted by a model name, or None if unknown."""
+    low = name.strip().lower()
+    if not low:
+        return None
+    tokens = {token for token in _MODEL_TOKEN_RE.split(low) if token}
+    if tokens & _MODEL_TIER_ZERO:
+        return 0
+    if tokens & _MODEL_TIER_TWO:
+        return 2
+    if tokens & _MODEL_TIER_ONE:
+        return 1
+    if low.startswith(("gpt-3.5", "gpt-35")):
+        return 0
+    if low.startswith("gpt-4"):
+        return 1
+    if low.startswith("gpt-5"):
+        return 2
+    for token in tokens:
+        match = _MODEL_SIZE_RE.match(token)
+        if match:
+            params = float(match.group(1))
+            return 0 if params < 10.0 else 1 if params < 40.0 else 2
+    return None
+
+
+def _one_hot_from_names(raw: Any, names: tuple[str, ...]) -> tuple[float, ...] | None:
+    if isinstance(raw, str):
+        low = raw.strip().lower()
+        for idx, name in enumerate(names):
+            if low == name.lower():
+                return tuple(1.0 if i == idx else 0.0 for i in range(len(names)))
+        return None
+    value = _coerce_float(raw)
+    if value is None:
+        return None
+    idx = int(value)
+    if idx != value or not 0 <= idx < len(names):
+        return None
+    return tuple(1.0 if i == idx else 0.0 for i in range(len(names)))
+
+
+def _pair_strong_win_prob(
+    record: dict[str, Any],
+    model_a: str,
+    model_b: str,
+    *,
+    a_is_strong: bool | None = None,
+) -> float | None:
+    """P(higher-capability model wins) for one ``model_a`` / ``model_b`` record."""
+    if a_is_strong is None:
+        cap_a = _model_capability(model_a)
+        cap_b = _model_capability(model_b)
+        # Unknown or equal capability cannot orient the pair -> uninformative.
+        if cap_a is None or cap_b is None or cap_a == cap_b:
+            return None
+        a_is_strong = cap_a > cap_b
+    winner = record.get("winner") or record.get("outcome") or record.get("verdict")
+    if isinstance(winner, str):
+        low = winner.strip().lower()
+        if low in {"tie", "draw", "equal"}:
+            return 0.5
+        if low in {"a", "model_a", "strong"}:
+            return 1.0 if a_is_strong else 0.0
+        if low in {"b", "model_b", "weak"}:
+            return 0.0 if a_is_strong else 1.0
+        if low == model_a.strip().lower():
+            return 1.0 if a_is_strong else 0.0
+        if low == model_b.strip().lower():
+            return 0.0 if a_is_strong else 1.0
+    flag = record.get("strong_wins") if a_is_strong else record.get("weak_wins")
+    if isinstance(flag, bool):
+        return 1.0 if flag else 0.0
+    score_a = _coerce_float(record.get("score_a"))
+    score_b = _coerce_float(record.get("score_b"))
+    if score_a is not None and score_b is not None:
+        strong_score, weak_score = (score_a, score_b) if a_is_strong else (score_b, score_a)
+        if strong_score == weak_score:
+            return 0.5
+        if strong_score >= 0.0 and weak_score >= 0.0 and strong_score + weak_score > 0.0:
+            return _clamp01(strong_score / (strong_score + weak_score))
+        return 1.0 if strong_score > weak_score else 0.0
+    return None
+
+
+def _pairwise_strong_win_prob(record: dict[str, Any]) -> float | None:
+    """Derive the strong-model win probability from pairwise outcome fields."""
+    model_a = record.get("model_a")
+    model_b = record.get("model_b")
+    if isinstance(model_a, str) and isinstance(model_b, str):
+        return _pair_strong_win_prob(record, model_a, model_b)
+    winner_model = record.get("winner_model") or record.get("chosen_model")
+    loser_model = record.get("loser_model") or record.get("rejected_model")
+    if isinstance(winner_model, str) and isinstance(loser_model, str):
+        cap_winner = _model_capability(winner_model)
+        cap_loser = _model_capability(loser_model)
+        if cap_winner is None or cap_loser is None or cap_winner == cap_loser:
+            return None
+        return 1.0 if cap_winner > cap_loser else 0.0
+    strong_model = record.get("strong_model")
+    weak_model = record.get("weak_model")
+    if isinstance(strong_model, str) and isinstance(weak_model, str):
+        return _pair_strong_win_prob(record, strong_model, weak_model, a_is_strong=True)
+    return None
+
+
+def normalize_soft_label(record: dict[str, Any]) -> SoftLabel | None:
+    """Normalize an external preference / judge-v4 record into soft targets.
+
+    Accepted shapes (JSONL or CSV rows):
+
+    * ``{prompt, strong_win_prob}`` — explicit probability.
+    * ``{prompt, tier, tier_probs, task_type, task_probs, escalation_prob}`` —
+      judge v4 soft labels; hard ``tier`` / ``task_type`` fields degrade to
+      one-hot distributions, probabilities become distributions.
+    * ``{prompt|text|instruction, winner_model|chosen_model,
+      loser_model|rejected_model}`` and ``{prompt, model_a, model_b, winner,
+      score_a, score_b}`` — pairwise outcomes oriented by capability hints.
+    """
+    prompt = _extract_prompt_text(record)
+    if not prompt.strip():
+        return None
+    tier_probs = _normalize_distribution(
+        record.get("tier_probs") or record.get("tier_distribution"), TIER_NAMES
+    )
+    if tier_probs is None:
+        tier_probs = _one_hot_from_names(record.get("tier"), TIER_NAMES)
+    task_probs = _normalize_distribution(
+        record.get("task_probs") or record.get("task_distribution"), TASK_TYPES
+    )
+    if task_probs is None:
+        task_probs = _one_hot_from_names(
+            record.get("task_type") or record.get("task") or record.get("domain"), TASK_TYPES
+        )
+    escalation: float | None = None
+    for key in (
+        "escalation_prob",
+        "escalation_probability",
+        "strong_win_prob",
+        "strong_win_probability",
+    ):
+        value = _coerce_float(record.get(key))
+        if value is not None:
+            escalation = _clamp01(value)
+            break
+    if escalation is None:
+        escalation = _pairwise_strong_win_prob(record)
+    tier_probs_explicit = tier_probs is not None
+    if tier_probs is None and escalation is not None:
+        tier_probs = tier_distribution_from_escalation(escalation)
+    if escalation is None and tier_probs is not None:
+        # Escalation mass is P(COMPLEX) plus half of MEDIUM.
+        escalation = _clamp01(tier_probs[2] + 0.5 * tier_probs[1])
+    if tier_probs is None and task_probs is None and escalation is None:
+        return None
+    return SoftLabel(
+        prompt=prompt,
+        tier_probs=tier_probs,
+        task_probs=task_probs,
+        escalation_prob=escalation,
+        tier_probs_explicit=tier_probs_explicit,
+    )
+
+
+def _read_tabular_records(path: Path) -> list[dict[str, Any]]:
+    if path.suffix.lower() == ".csv":
+        with path.open(encoding="utf-8", newline="") as handle:
+            return [dict(row) for row in csv.DictReader(handle)]
+    records: list[dict[str, Any]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(record, dict):
+            records.append(record)
+    return records
+
+
+def _average_distributions(
+    values: Sequence[tuple[float, ...] | None],
+    width: int,
+) -> tuple[float, ...] | None:
+    kept = [value for value in values if value is not None]
+    if not kept:
+        return None
+    sums = [sum(value[idx] for value in kept) for idx in range(width)]
+    total = sum(sums)
+    if total <= 0.0:
+        return None
+    return tuple(entry / total for entry in sums)
+
+
+def load_soft_examples(
+    paths: Sequence[Path],
+    decontam: Decontaminator,
+    *,
+    source: str,
+    weight: float,
+) -> list[SoftExample]:
+    """Load external records, average per prompt and decontaminate.
+
+    Overlapping prompts are dropped by the same eval-corpus prefix filter the
+    heuristic sources go through, and a prompt already accepted by an earlier
+    source is deduplicated rather than double-weighted.
+    """
+    grouped: dict[str, list[SoftLabel]] = defaultdict(list)
+    for path in paths:
+        if not path.exists():
+            print(f"  [{source}] missing path: {path}")
+            continue
+        for record in _read_tabular_records(path):
+            label = normalize_soft_label(record)
+            if label is None:
+                continue
+            grouped[_normalize_prompt(label.prompt)].append(label)
+    examples: list[SoftExample] = []
+    for labels in grouped.values():
+        prompt = labels[0].prompt
+        if decontam.accept(prompt) is None:
+            continue
+        explicit_tiers = [label.tier_probs for label in labels if label.tier_probs_explicit]
+        tier_probs = _average_distributions(explicit_tiers, len(TIER_NAMES))
+        task_probs = _average_distributions([label.task_probs for label in labels], len(TASK_TYPES))
+        escalations = [
+            label.escalation_prob for label in labels if label.escalation_prob is not None
+        ]
+        escalation = sum(escalations) / len(escalations) if escalations else None
+        if tier_probs is None and escalation is not None:
+            # Records that only carried an outcome derive tiers from the averaged
+            # probability, so the tier and escalation targets stay consistent.
+            tier_probs = tier_distribution_from_escalation(escalation)
+        elif tier_probs is None:
+            tier_probs = _average_distributions(
+                [label.tier_probs for label in labels], len(TIER_NAMES)
+            )
+        if escalation is None and tier_probs is not None:
+            escalation = _clamp01(tier_probs[2] + 0.5 * tier_probs[1])
+        examples.append(
+            SoftExample(
+                prompt=_truncate(prompt, 4000),
+                tier_probs=tier_probs,
+                task_probs=task_probs,
+                escalation_prob=escalation,
+                source=source,
+                weight=weight,
+            )
+        )
+    return examples
+
+
+# ---------------------------------------------------------------------------
+# Local flywheel labels (optional)
+# ---------------------------------------------------------------------------
+
+
+def load_flywheel_examples(directory: Path, decontam: Decontaminator) -> list[Example]:
+    if not directory.exists():
+        return []
+    examples: list[Example] = []
+    for path in sorted(directory.glob("*.jsonl")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except Exception:
+                continue
+            tier_name = record.get("authored_tier") or record.get("verdict_tier")
+            if tier_name not in TIER_NAMES:
+                continue
+            messages = record.get("messages") or []
+            prompt = _extract_prompt_text({"messages": messages})
+            if not prompt:
+                continue
+            if decontam.accept(prompt) is None:
+                continue
+            tier = TIER_NAMES.index(tier_name)
+            _, task = _label_text(prompt, "")
+            examples.append(Example(_truncate(prompt, 4000), tier, task, "flywheel"))
+    return examples
+
+
+# ---------------------------------------------------------------------------
+# Model loading / vocabulary / features
+# ---------------------------------------------------------------------------
+
+
+def _find_local_model_dir(model_name: str, explicit: Path | None) -> Path | None:
+    if explicit is not None:
+        return explicit if explicit.exists() else None
+    slug = "models--" + model_name.replace("/", "--")
+    cache = Path("~/.cache/huggingface/hub").expanduser() / slug / "snapshots"
+    if cache.exists():
+        snapshots = sorted(p for p in cache.iterdir() if p.is_dir())
+        if snapshots:
+            return snapshots[-1]
+    return None
+
+
+def load_static_model(model_name: str, model_dir: Path | None) -> tuple[Any, Any, Path]:
+    from model2vec import StaticModel
+
+    local_dir = _find_local_model_dir(model_name, model_dir)
+    if local_dir is not None:
+        model = StaticModel.from_pretrained(str(local_dir), force_download=False)
+    else:
+        model = StaticModel.from_pretrained(model_name, force_download=False)
+    resolved_dir = local_dir if local_dir is not None else Path(model.base_model_name or model_name)
+    return model, model.embedding, resolved_dir
+
+
+def _unigram_scores(model_dir: Path) -> list[tuple[str, float]]:
+    tokenizer_path = model_dir / "tokenizer.json"
+    if not tokenizer_path.exists():
+        return []
+    payload = json.loads(tokenizer_path.read_text(encoding="utf-8"))
+    vocab = payload.get("model", {}).get("vocab", [])
+    pieces: list[tuple[str, float]] = []
+    for item in vocab:
+        if isinstance(item, list) and len(item) == 2 and isinstance(item[0], str):
+            pieces.append((item[0], float(item[1])))
+    pieces.sort(key=lambda pair: pair[1], reverse=True)
+    return pieces
+
+
+def _is_lookup_key(piece: str) -> bool:
+    if len(piece) == 1 and _is_cjk_char(piece):
+        return True
+    core = piece[1:] if piece.startswith("\u2581") else piece
+    return bool(core) and bool(_WORD_KEY_RE.fullmatch(core))
+
+
+def _is_cjk_char(ch: str) -> bool:
+    cp = ord(ch)
+    return (0x2E80 <= cp <= 0x9FFF) or (0xF900 <= cp <= 0xFAFF) or (0xAC00 <= cp <= 0xD7AF)
+
+
+def _select_vocab(
+    prompts: list[str],
+    model_vocab: dict[str, int],
+    unigram_pieces: list[tuple[str, float]],
+    max_vocab: int,
+) -> tuple[list[str], dict[str, list[str]], dict[str, int]]:
+    """Pick lookup keys used by prompts first, then top unigram-compatible pieces."""
+    key_counts: Counter[str] = Counter()
+    unit_occurrences = 0
+    model_covered_occurrences = 0
+    # Same segmentation the online signal uses, so selection can only pick keys
+    # that tokenize() actually emits for the training prompts.
+    view = VocabView(model_vocab)
+    for prompt in prompts:
+        unit_occurrences += len(extract_lexical_units(prompt[:MAX_CHARS]))
+        keys = lookup_keys(prompt, view, max_chars=MAX_CHARS)
+        model_covered_occurrences += len(keys)
+        key_counts.update(keys)
+
+    selected: list[str] = []
+    selected_set: set[str] = set()
+    for key, _count in key_counts.most_common(max_vocab):
+        if key not in selected_set:
+            selected_set.add(key)
+            selected.append(key)
+
+    if len(selected) < max_vocab:
+        for piece, _score in unigram_pieces:
+            if len(selected) >= max_vocab:
+                break
+            if piece in selected_set or piece not in model_vocab:
+                continue
+            if not _is_lookup_key(piece):
+                continue
+            selected_set.add(piece)
+            selected.append(piece)
+
+    # Stable order: by descending training frequency then name, deterministic.
+    rank = {key: idx for idx, key in enumerate(selected)}
+    stats = {
+        "unit_occurrences": unit_occurrences,
+        "model_covered_units": model_covered_occurrences,
+        "referenced_keys": len(key_counts),
+        "selected_from_referenced": min(len(key_counts), len(selected)),
+    }
+    ordered = sorted(selected, key=lambda key: (rank[key],))
+    return ordered, {}, stats
+
+
+def _resolve_keys(text: str, view: VocabView) -> list[str]:
+    return lookup_keys(text, view, max_chars=MAX_CHARS)
+
+
+def build_feature_matrix(
+    examples: Sequence[Example | SoftExample],
+    vocab_set: set[str],
+    vocab_ids: dict[str, int],
+    embedding: Any,
+    np: Any,
+) -> tuple[Any, list[int], dict[str, float]]:
+    """Return (X, kept_indices, coverage). X is online-identical mean pooling."""
+    view = VocabView(vocab_set)
+    kept_indices: list[int] = []
+    flat_ids: list[int] = []
+    lengths: list[int] = []
+    total_units = 0
+    matched_units = 0
+    for idx, example in enumerate(examples):
+        keys = _resolve_keys(example.prompt, view)
+        if not keys:
+            continue
+        total_units += len(extract_lexical_units(example.prompt[:MAX_CHARS]))
+        matched_units += len(keys)
+        ids = [vocab_ids[key] for key in keys]
+        kept_indices.append(idx)
+        flat_ids.extend(ids)
+        lengths.append(len(ids))
+
+    flat = np.asarray(flat_ids, dtype=np.int64)
+    counts = np.asarray(lengths, dtype=np.float64)
+    starts = (
+        np.concatenate(([0], np.cumsum(lengths)[:-1]))
+        if lengths
+        else np.asarray([], dtype=np.int64)
+    )
+    emb = np.asarray(embedding, dtype=np.float32)
+    sums = np.add.reduceat(emb[flat].astype(np.float64), starts, axis=0)
+    x_matrix = sums / counts[:, None]
+    coverage = {
+        "examples": len(examples),
+        "kept_examples": len(kept_indices),
+        "units_in_tokens": total_units,
+        "matched_tokens": matched_units,
+        # Subword/CJK-bigram expansion can emit more keys than lexical units.
+        "matched_unit_rate": min(1.0, matched_units / total_units) if total_units else 0.0,
+        "mean_tokens_per_example": float(np.mean(counts)) if len(counts) else 0.0,
+    }
+    return x_matrix, kept_indices, coverage
+
+
+# ---------------------------------------------------------------------------
+# Training
+# ---------------------------------------------------------------------------
+
+
+def _tier_metrics(preds: Any, truth: Any, npy: Any) -> dict[str, Any]:
+    labels = [0, 1, 2]
+    confusion = npy.zeros((3, 3), dtype=int)
+    for p, t in zip(preds, truth, strict=True):
+        confusion[int(t), int(p)] += 1
+    total = int(confusion.sum())
+    accuracy = float(npy.trace(confusion) / total) if total else 0.0
+    recalls: dict[str, float] = {}
+    for idx, name in enumerate(TIER_NAMES):
+        row = int(confusion[idx].sum())
+        recalls[name] = float(confusion[idx, idx] / row) if row else 0.0
+    return {
+        "accuracy": accuracy,
+        "recall": recalls,
+        "confusion": confusion.tolist(),
+        "labels": labels,
+    }
+
+
+def _task_metrics(preds: Any, truth: Any, npy: Any) -> dict[str, Any]:
+    confusion = npy.zeros((len(TASK_TYPES), len(TASK_TYPES)), dtype=int)
+    for p, t in zip(preds, truth, strict=True):
+        confusion[int(t), int(p)] += 1
+    total = int(confusion.sum())
+    accuracy = float(npy.trace(confusion) / total) if total else 0.0
+    recalls: dict[str, float] = {}
+    for idx, name in enumerate(TASK_TYPES):
+        row = int(confusion[idx].sum())
+        recalls[name] = float(confusion[idx, idx] / row) if row else 0.0
+    return {
+        "accuracy": accuracy,
+        "recall": recalls,
+        "confusion": confusion.tolist(),
+    }
+
+
+def _fit_heads(
+    X: Any,
+    y_tier: Any,
+    y_task: Any,
+    y_esc_mask: Any,
+    y_esc: Any,
+    c_value: float,
+) -> tuple[Any, Any]:
+    from sklearn.linear_model import LogisticRegression
+
+    tier_model = LogisticRegression(
+        C=c_value, class_weight="balanced", max_iter=1000, solver="lbfgs"
+    )
+    tier_model.fit(X, y_tier)
+    task_model = LogisticRegression(
+        C=c_value, class_weight="balanced", max_iter=1000, solver="lbfgs"
+    )
+    task_model.fit(X, y_task)
+    esc_model = LogisticRegression(
+        C=c_value, class_weight="balanced", max_iter=1000, solver="lbfgs"
+    )
+    esc_model.fit(X[y_esc_mask], y_esc)
+    return (tier_model, task_model, esc_model), (y_tier, y_task, y_esc)
+
+
+def _predict_heads(models: tuple[Any, Any, Any], X: Any, npy: Any) -> dict[str, Any]:
+    tier_model, task_model, esc_model = models
+    tier_logits = tier_model.decision_function(X)
+    task_logits = task_model.decision_function(X)
+    if tier_logits.ndim == 1:
+        tier_logits = npy.stack([-tier_logits, tier_logits], axis=1)
+    if task_logits.ndim == 1:
+        task_logits = npy.stack([-task_logits, task_logits], axis=1)
+    esc_logits = esc_model.decision_function(X).reshape(-1)
+    return {
+        "tier_pred": tier_logits.argmax(axis=1),
+        "task_pred": task_logits.argmax(axis=1),
+        "esc_pred": (esc_logits >= 0.0).astype(int),
+        "tier_logits": tier_logits,
+        "task_logits": task_logits,
+        "esc_logits": esc_logits,
+    }
+
+
+def _stack_weights(
+    models: tuple[Any, Any, Any],
+    npy: Any,
+) -> tuple[Any, Any]:
+    tier_model, task_model, esc_model = models
+    tier_coef = tier_model.coef_
+    tier_intercept = tier_model.intercept_
+    if tier_coef.shape[0] == 1:  # binary fallback for degenerate tier labels
+        tier_coef = npy.vstack([-tier_coef, tier_coef])
+        tier_intercept = npy.concatenate([-tier_intercept, tier_intercept])
+    task_coef = task_model.coef_
+    task_intercept = task_model.intercept_
+    if task_coef.shape[0] == 2:
+        # Binary model only yields two columns; expand to 6 with zero logits for absent classes.
+        task_coef = npy.vstack([-task_coef, task_coef])
+        task_intercept = npy.concatenate([-task_intercept, task_intercept])
+    esc_coef = esc_model.coef_.reshape(1, -1)
+    esc_intercept = esc_model.intercept_.reshape(1)
+    weights = npy.vstack([tier_coef, esc_coef, task_coef])
+    weights = weights.astype(npy.float64)
+    bias = npy.concatenate([tier_intercept, esc_intercept, task_intercept]).astype(npy.float64)
+    if weights.shape[0] != N_LOGITS:
+        raise ValueError(f"Expected {N_LOGITS} logits, got {weights.shape[0]}")
+    return weights, bias
+
+
+# ---------------------------------------------------------------------------
+# Soft-label (pairwise / judge v4) distillation
+# ---------------------------------------------------------------------------
+
+# Adam hyperparameters for the offline linear softmax / sigmoid heads.
+_SOFT_ADAM_STEPS = 500
+_SOFT_ADAM_LR = 0.05
+_SOFT_ADAM_BETA1 = 0.9
+_SOFT_ADAM_BETA2 = 0.999
+_SOFT_ADAM_EPS = 1e-8
+
+
+@dataclass(slots=True)
+class SoftSupervision:
+    """Weighted probability targets for the tier, task and escalation heads."""
+
+    tier_targets: Any
+    tier_weights: Any
+    task_targets: Any
+    task_weights: Any
+    esc_targets: Any
+    esc_weights: Any
+
+
+def _argmax_or_zero(values: tuple[float, ...] | None) -> int:
+    if not values:
+        return 0
+    return max(range(len(values)), key=values.__getitem__)
+
+
+def _build_soft_supervision(
+    kept: Sequence[Example | SoftExample],
+    heuristic_weight: float,
+    npy: Any,
+) -> SoftSupervision:
+    """Combine hard heuristic labels and external soft targets with sample weights."""
+    n = len(kept)
+    n_tiers = len(TIER_NAMES)
+    n_tasks = len(TASK_TYPES)
+    tier_targets = npy.zeros((n, n_tiers), dtype=npy.float64)
+    tier_weights = npy.zeros(n, dtype=npy.float64)
+    task_targets = npy.full((n, n_tasks), 1.0 / n_tasks, dtype=npy.float64)
+    task_weights = npy.zeros(n, dtype=npy.float64)
+    esc_targets = npy.full(n, 0.5, dtype=npy.float64)
+    esc_weights = npy.zeros(n, dtype=npy.float64)
+    for idx, example in enumerate(kept):
+        if isinstance(example, SoftExample):
+            if example.tier_probs is not None:
+                tier_targets[idx] = example.tier_probs
+                tier_weights[idx] = example.weight
+            if example.task_probs is not None:
+                task_targets[idx] = example.task_probs
+                task_weights[idx] = example.weight
+            if example.escalation_prob is not None:
+                esc_targets[idx] = example.escalation_prob
+                esc_weights[idx] = example.weight
+            continue
+        tier_targets[idx, example.tier] = 1.0
+        tier_weights[idx] = heuristic_weight
+        task_targets[idx] = 0.0
+        task_targets[idx, example.task] = 1.0
+        task_weights[idx] = heuristic_weight
+        if example.tier in (SIMPLE, COMPLEX):
+            esc_targets[idx] = 1.0 if example.tier == COMPLEX else 0.0
+            esc_weights[idx] = heuristic_weight
+    return SoftSupervision(
+        tier_targets=tier_targets,
+        tier_weights=tier_weights,
+        task_targets=task_targets,
+        task_weights=task_weights,
+        esc_targets=esc_targets,
+        esc_weights=esc_weights,
+    )
+
+
+def _slice_supervision(supervision: SoftSupervision, index: Any, npy: Any) -> SoftSupervision:
+    idx = npy.asarray(index, dtype=npy.int64)
+    return SoftSupervision(
+        tier_targets=supervision.tier_targets[idx],
+        tier_weights=supervision.tier_weights[idx],
+        task_targets=supervision.task_targets[idx],
+        task_weights=supervision.task_weights[idx],
+        esc_targets=supervision.esc_targets[idx],
+        esc_weights=supervision.esc_weights[idx],
+    )
+
+
+def _adam_linear_fit(
+    X: Any,
+    targets: Any,
+    weights: Any,
+    l2: float,
+    npy: Any,
+    *,
+    softmax_loss: bool,
+) -> tuple[Any, Any]:
+    """L2-regularized soft-target linear head fitted with Adam (offline, numpy).
+
+    ``softmax_loss`` fits a multiclass softmax cross-entropy head against
+    probability rows; otherwise a one-dimensional sigmoid head is fitted with
+    binary cross-entropy. Sample weights scale each row's gradient; rows with
+    weight 0 are ignored. Supports fractional targets, which a hard-label
+    logistic regression cannot.
+    """
+    total = float(weights.sum())
+    n_features = X.shape[1]
+    if softmax_loss:
+        n_classes = targets.shape[1]
+        W = npy.zeros((n_classes, n_features), dtype=npy.float64)
+        b = npy.zeros(n_classes, dtype=npy.float64)
+    else:
+        W = npy.zeros(n_features, dtype=npy.float64)
+        b = npy.zeros((1,), dtype=npy.float64)
+    if total <= 0.0:
+        return W, b
+    wn = weights / total
+    mW = npy.zeros_like(W)
+    vW = npy.zeros_like(W)
+    mb = npy.zeros_like(b)
+    vb = npy.zeros_like(b)
+    for step in range(1, _SOFT_ADAM_STEPS + 1):
+        if softmax_loss:
+            logits = X @ W.T + b
+            logits = logits - logits.max(axis=1, keepdims=True)
+            probs = npy.exp(logits)
+            probs /= probs.sum(axis=1, keepdims=True)
+            diff = (probs - targets) * wn[:, None]
+            grad_w = diff.T @ X + l2 * W
+            grad_b = diff.sum(axis=0)
+        else:
+            logits = npy.clip(X @ W + b[0], -50.0, 50.0)
+            probs = 1.0 / (1.0 + npy.exp(-logits))
+            diff = (probs - targets) * wn
+            grad_w = X.T @ diff + l2 * W
+            grad_b = npy.asarray([diff.sum()])
+        mW = _SOFT_ADAM_BETA1 * mW + (1.0 - _SOFT_ADAM_BETA1) * grad_w
+        vW = _SOFT_ADAM_BETA2 * vW + (1.0 - _SOFT_ADAM_BETA2) * grad_w * grad_w
+        mb = _SOFT_ADAM_BETA1 * mb + (1.0 - _SOFT_ADAM_BETA1) * grad_b
+        vb = _SOFT_ADAM_BETA2 * vb + (1.0 - _SOFT_ADAM_BETA2) * grad_b * grad_b
+        bias_correction1 = 1.0 - _SOFT_ADAM_BETA1**step
+        bias_correction2 = 1.0 - _SOFT_ADAM_BETA2**step
+        W -= (
+            _SOFT_ADAM_LR
+            * (mW / bias_correction1)
+            / (npy.sqrt(vW / bias_correction2) + _SOFT_ADAM_EPS)
+        )
+        b -= (
+            _SOFT_ADAM_LR
+            * (mb / bias_correction1)
+            / (npy.sqrt(vb / bias_correction2) + _SOFT_ADAM_EPS)
+        )
+    return W, b
+
+
+def _fit_soft_heads(
+    X: Any,
+    supervision: SoftSupervision,
+    l2: float,
+    npy: Any,
+) -> tuple[Any, Any, Any]:
+    tier = _adam_linear_fit(
+        X, supervision.tier_targets, supervision.tier_weights, l2, npy, softmax_loss=True
+    )
+    task = _adam_linear_fit(
+        X, supervision.task_targets, supervision.task_weights, l2, npy, softmax_loss=True
+    )
+    esc = _adam_linear_fit(
+        X,
+        supervision.esc_targets,
+        supervision.esc_weights,
+        l2,
+        npy,
+        softmax_loss=False,
+    )
+    return tier, task, esc
+
+
+def _stack_soft_weights(
+    heads: tuple[Any, Any, Any],
+    npy: Any,
+) -> tuple[Any, Any]:
+    (tier_W, tier_b), (task_W, task_b), (esc_W, esc_b) = heads
+    weights = npy.vstack([tier_W, esc_W.reshape(1, -1), task_W]).astype(npy.float64)
+    bias = npy.concatenate([tier_b, esc_b.reshape(1), task_b]).astype(npy.float64)
+    if weights.shape[0] != N_LOGITS:
+        raise ValueError(f"Expected {N_LOGITS} logits, got {weights.shape[0]}")
+    return weights, bias
+
+
+def _predict_soft_heads(weights: Any, bias: Any, X: Any, npy: Any) -> dict[str, Any]:
+    logits = X @ weights.T + bias
+    tier_logits = logits[:, :N_TIER_LOGITS]
+    task_logits = logits[:, TASK_OFFSET:]
+    esc_logits = logits[:, ESC_LOGIT_IDX]
+    return {
+        "tier_pred": tier_logits.argmax(axis=1),
+        "task_pred": task_logits.argmax(axis=1),
+        "esc_pred": (esc_logits >= 0.0).astype(int),
+        "tier_logits": tier_logits,
+        "task_logits": task_logits,
+        "esc_logits": esc_logits,
+    }
+
+
+def _mean_kl(targets: Any, probs: Any, mask: Any, npy: Any) -> float | None:
+    if not bool(mask.any()):
+        return None
+    clipped_t = npy.clip(targets[mask], 1e-12, 1.0)
+    clipped_p = npy.clip(probs[mask], 1e-12, 1.0)
+    return float(npy.mean(npy.sum(clipped_t * npy.log(clipped_t / clipped_p), axis=1)))
+
+
+def _supervision_metrics(
+    pred: dict[str, Any],
+    supervision: SoftSupervision,
+    npy: Any,
+    positions: Any = None,
+) -> dict[str, Any]:
+    """Accuracy and soft-target calibration of predictions against targets."""
+
+    def _take(values: Any) -> Any:
+        return values if positions is None else values[positions]
+
+    tier_targets = _take(supervision.tier_targets)
+    tier_weights = _take(supervision.tier_weights)
+    task_targets = _take(supervision.task_targets)
+    task_weights = _take(supervision.task_weights)
+    esc_targets = _take(supervision.esc_targets)
+    esc_weights = _take(supervision.esc_weights)
+    tier_pred = _take(pred["tier_pred"])
+    task_pred = _take(pred["task_pred"])
+    esc_prob = 1.0 / (1.0 + npy.exp(-npy.clip(_take(pred["esc_logits"]), -50.0, 50.0)))
+    esc_pred = (esc_prob >= 0.5).astype(int)
+    tier_mask = tier_weights > 0.0
+    task_mask = task_weights > 0.0
+    esc_mask = esc_weights > 0.0
+    tier_logits = _take(pred["tier_logits"])
+    task_logits = _take(pred["task_logits"])
+    tier_probs = npy.exp(tier_logits - tier_logits.max(axis=1, keepdims=True))
+    tier_probs /= tier_probs.sum(axis=1, keepdims=True)
+    task_probs = npy.exp(task_logits - task_logits.max(axis=1, keepdims=True))
+    task_probs /= task_probs.sum(axis=1, keepdims=True)
+    return {
+        "n": int(len(tier_pred)),
+        "tier_accuracy": (
+            float(npy.mean(tier_pred[tier_mask] == tier_targets.argmax(axis=1)[tier_mask]))
+            if bool(tier_mask.any())
+            else None
+        ),
+        "task_accuracy": (
+            float(npy.mean(task_pred[task_mask] == task_targets.argmax(axis=1)[task_mask]))
+            if bool(task_mask.any())
+            else None
+        ),
+        "esc_accuracy": (
+            float(npy.mean(esc_pred[esc_mask] == (esc_targets[esc_mask] >= 0.5).astype(int)))
+            if bool(esc_mask.any())
+            else None
+        ),
+        "tier_kl": _mean_kl(tier_targets, tier_probs, tier_mask, npy),
+        "task_kl": _mean_kl(task_targets, task_probs, task_mask, npy),
+        "escalation_mae": (
+            float(npy.mean(npy.abs(esc_prob[esc_mask] - esc_targets[esc_mask])))
+            if bool(esc_mask.any())
+            else None
+        ),
+    }
+
+
+def _composite_score(metrics: dict[str, Any]) -> float:
+    values = [
+        metrics[key]
+        for key in ("tier_accuracy", "task_accuracy", "esc_accuracy")
+        if metrics[key] is not None
+    ]
+    return sum(values) / len(values) if values else 0.0
+
+
+# ---------------------------------------------------------------------------
+# Latency / eval reporting
+# ---------------------------------------------------------------------------
+
+
+def _percentile(values: list[float], pct: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    rank = (len(ordered) - 1) * pct / 100.0
+    lo = int(rank)
+    hi = min(lo + 1, len(ordered) - 1)
+    frac = rank - lo
+    return ordered[lo] * (1 - frac) + ordered[hi] * frac
+
+
+def benchmark_latency(signal: LocalSemanticSignal, prompts: list[str]) -> dict[str, Any]:
+    short = [p for p in prompts if len(p) <= 160][:250]
+    medium = [p for p in prompts if 160 < len(p) <= 1200][:120]
+    long_seed = [p for p in prompts if 120 < len(p) <= 2200][:40]
+    long_prompts = []
+    for prompt in long_seed:
+        repeats = max(1, 8000 // max(1, len(prompt)))
+        long_prompts.append((prompt * repeats)[:8000])
+    while len(long_prompts) < 40:
+        base = prompts[len(long_prompts) % max(1, len(prompts))] if prompts else "test prompt"
+        long_prompts.append((base * (8000 // max(1, len(base)) + 1))[:8000])
+    for prompt in prompts[:10]:
+        signal.predict(prompt)
+    results: dict[str, Any] = {}
+    for label, batch in (("short", short), ("medium", medium), ("long8k", long_prompts)):
+        if not batch:
+            continue
+        times_ms: list[float] = []
+        for text in batch:
+            start = time.perf_counter()
+            signal.predict(text)
+            times_ms.append((time.perf_counter() - start) * 1000.0)
+        results[label] = {
+            "n": len(times_ms),
+            "avg_chars": sum(len(t) for t in batch) / len(batch),
+            "p50_ms": round(_percentile(times_ms, 50), 4),
+            "p95_ms": round(_percentile(times_ms, 95), 4),
+            "max_ms": round(max(times_ms), 4),
+        }
+    return results
+
+
+def evaluate_external_eval(signal: LocalSemanticSignal, eval_dir: Path) -> dict[str, Any]:
+    outputs: dict[str, Any] = {}
+    for name, path in (
+        ("cases", eval_dir / "cases.jsonl"),
+        ("open_source_103", eval_dir / "corpus" / "open-source-103.jsonl"),
+        ("complex_situations_98", eval_dir / "corpus" / "complex-situations-98.jsonl"),
+    ):
+        if not path.exists():
+            continue
+        records = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                records.append(json.loads(line))
+            except Exception:
+                continue
+        total = 0
+        correct = 0
+        by_expected: dict[str, list[int]] = {tier: [0, 0] for tier in TIER_NAMES}
+        misses: list[dict[str, Any]] = []
+        for record in records:
+            expected = record.get("expected_tier")
+            if expected not in TIER_NAMES:
+                continue
+            prompt = _extract_prompt_text(record)
+            if not prompt:
+                continue
+            prediction = signal.predict(prompt)
+            if prediction is None:
+                continue
+            total += 1
+            hit = int(prediction.tier.value == expected)
+            correct += hit
+            by_expected[expected][0] += hit
+            by_expected[expected][1] += 1
+            if not hit and len(misses) < 20:
+                misses.append(
+                    {
+                        "id": record.get("id"),
+                        "expected": expected,
+                        "predicted": prediction.tier.value,
+                        "confidence": round(prediction.confidence, 3),
+                    }
+                )
+        outputs[name] = {
+            "n": total,
+            "accuracy": correct / total if total else 0.0,
+            "by_expected": {
+                tier: (round(hits / count, 4) if count else None)
+                for tier, (hits, count) in by_expected.items()
+            },
+            "counts": {tier: count for tier, (_hits, count) in by_expected.items()},
+            "sample_misses": misses[:8],
+        }
+    return outputs
+
+
+# ---------------------------------------------------------------------------
+# Distillation pipeline
+# ---------------------------------------------------------------------------
+
+
+def _write_report(path: Path, report: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seed", type=int, default=20261014)
+    parser.add_argument("--out", type=Path, default=ASSET_OUT)
+    parser.add_argument("--report", type=Path, default=REPORT_OUT)
+    parser.add_argument("--cache-dir", type=Path, default=CACHE_DIR)
+    parser.add_argument("--model", default="minishlab/potion-multilingual-128M")
+    parser.add_argument("--model-dir", type=Path, default=None)
+    parser.add_argument("--max-vocab", type=int, default=28000)
+    parser.add_argument("--pages-scale", type=float, default=1.0)
+    parser.add_argument("--synthetic-scale", type=float, default=1.0)
+    parser.add_argument("--no-network", action="store_true")
+    parser.add_argument("--skip-external-eval", action="store_true")
+    parser.add_argument(
+        "--pairwise-data",
+        type=Path,
+        action="append",
+        default=None,
+        help="JSONL/CSV pairwise preference file (repeatable); prompts are decontaminated",
+    )
+    parser.add_argument(
+        "--pairwise-weight",
+        type=float,
+        default=0.5,
+        help="Sample weight of pairwise-preference rows against heuristic labels",
+    )
+    parser.add_argument(
+        "--judge-soft-labels",
+        type=Path,
+        action="append",
+        default=None,
+        help="JSONL/CSV judge v4 soft-label file (repeatable); prompts are decontaminated",
+    )
+    parser.add_argument(
+        "--judge-soft-weight",
+        type=float,
+        default=0.5,
+        help="Sample weight of judge soft-label rows against heuristic labels",
+    )
+    parser.add_argument(
+        "--heuristic-weight",
+        type=float,
+        default=1.0,
+        help="Sample weight of heuristic regex/synthetic rows in soft-label training",
+    )
+    args = parser.parse_args(argv)
+
+    import numpy as np
+    from sklearn.model_selection import train_test_split
+
+    rng = random.Random(args.seed)
+    started = time.time()
+
+    print("[1/8] loading eval decontamination set")
+    eval_norms, eval_count = load_eval_prompts(EVAL_DIR)
+    decontam = Decontaminator(eval_norms)
+    print(f"  eval prompts loaded: {eval_count}")
+
+    print("[2/8] collecting public datasets (cached)")
+    source_stats: dict[str, dict[str, Any]] = {}
+    raw_examples: list[Example] = []
+    for source in DATASET_SOURCES:
+        rows = fetch_source(
+            source,
+            args.cache_dir,
+            pages_scale=args.pages_scale,
+            no_network=args.no_network,
+        )
+        stats = source_stats.setdefault(
+            source["name"],
+            {
+                "dataset": source["dataset"],
+                "config": source["config"],
+                "split": source["split"],
+                "fetched": 0,
+                "labeled": 0,
+                "used": 0,
+                "tier_counts": Counter(),
+                "task_counts": Counter(),
+            },
+        )
+        stats["fetched"] += len(rows)
+        for row in rows:
+            example = _label_source_row(source["name"], row)
+            if example is None:
+                continue
+            stats["labeled"] += 1
+            raw_examples.append(example)
+        print(f"  {source['name']}: fetched={len(rows)} labeled={stats['labeled']}")
+
+    print("[3/8] generating synthetic balanced prompts")
+    synthetic = _make_synthetic(rng, args.synthetic_scale)
+    raw_examples.extend(synthetic)
+    print(f"  synthetic: {len(synthetic)}")
+
+    flywheel_examples = load_flywheel_examples(FLYWHEEL_DIR, decontam)
+    print(f"  flywheel local labels: {len(flywheel_examples)}")
+
+    # External preference / judge soft labels claim their prompts before the
+    # heuristic loop below, so a duplicate heuristic row is dropped in favor of
+    # the richer fractional label instead of double-counting the prompt.
+    pairwise_examples = load_soft_examples(
+        args.pairwise_data or [], decontam, source="pairwise", weight=args.pairwise_weight
+    )
+    judge_examples = load_soft_examples(
+        args.judge_soft_labels or [],
+        decontam,
+        source="judge_soft",
+        weight=args.judge_soft_weight,
+    )
+    soft_examples: list[SoftExample] = [*pairwise_examples, *judge_examples]
+    if soft_examples:
+        print(
+            f"  external soft labels: pairwise={len(pairwise_examples)} "
+            f"judge_soft={len(judge_examples)}"
+        )
+
+    print("[4/8] decontaminating and deduplicating")
+    examples: list[Example] = []
+    dropped_source: Counter[str] = Counter()
+    for example in raw_examples:
+        if decontam.accept(example.prompt) is None:
+            dropped_source[example.source] += 1
+            continue
+        examples.append(example)
+    examples.extend(flywheel_examples)
+    all_examples: list[Example | SoftExample] = [*examples, *soft_examples]
+    for example in all_examples:
+        stats = source_stats.setdefault(
+            example.source,
+            {
+                "dataset": "local",
+                "config": "",
+                "split": "",
+                "fetched": 0,
+                "labeled": 0,
+                "used": 0,
+                "tier_counts": Counter(),
+                "task_counts": Counter(),
+            },
+        )
+        stats["used"] += 1
+        if isinstance(example, Example):
+            stats["tier_counts"][TIER_NAMES[example.tier]] += 1
+            stats["task_counts"][TASK_TYPES[example.task]] += 1
+    print(
+        f"  kept={len(all_examples)} dropped_overlap={decontam.dropped_overlap} "
+        f"dropped_duplicate={decontam.dropped_duplicate}"
+    )
+
+    print("[5/8] loading Model2Vec model and selecting vocabulary")
+    model, embedding, resolved_dir = load_static_model(args.model, args.model_dir)
+    model_vocab: dict[str, int] = dict(model.tokenizer.get_vocab())
+    embedding = np.asarray(embedding, dtype=np.float32)
+    print(f"  embedding={embedding.shape} vocab={len(model_vocab)} dir={resolved_dir}")
+
+    all_prompts = [ex.prompt for ex in all_examples]
+    unigram_pieces = _unigram_scores(resolved_dir)
+    vocab, _, vocab_stats = _select_vocab(all_prompts, model_vocab, unigram_pieces, args.max_vocab)
+    vocab_set = set(vocab)
+    vocab_ids = {key: model_vocab[key] for key in vocab}
+    vocab_view = VocabView(vocab_set)
+    print(f"  selected vocab={len(vocab)} referenced_keys={vocab_stats['referenced_keys']}")
+
+    X, kept_indices, coverage = build_feature_matrix(
+        all_examples, vocab_set, vocab_ids, embedding, np
+    )
+    kept_examples = [all_examples[i] for i in kept_indices]
+    hard_mask = np.asarray([isinstance(ex, Example) for ex in kept_examples], dtype=bool)
+    y_tier = np.asarray(
+        [ex.tier if isinstance(ex, Example) else -1 for ex in kept_examples], dtype=np.int64
+    )
+    y_task = np.asarray(
+        [ex.task if isinstance(ex, Example) else -1 for ex in kept_examples], dtype=np.int64
+    )
+    esc_mask = hard_mask & np.isin(y_tier, [SIMPLE, COMPLEX])
+    y_esc = (y_tier[esc_mask] == COMPLEX).astype(np.int64)
+    print(
+        f"  features={X.shape} kept={len(kept_examples)} "
+        f"coverage={coverage['matched_unit_rate']:.3f}"
+    )
+
+    print("[6/8] training tier / escalation / task heads")
+    labels_combined = np.asarray(
+        [
+            (ex.tier * len(TASK_TYPES) + ex.task)
+            if isinstance(ex, Example)
+            else (_argmax_or_zero(ex.tier_probs) * len(TASK_TYPES) + _argmax_or_zero(ex.task_probs))
+            for ex in kept_examples
+        ],
+        dtype=np.int64,
+    )
+    indices = np.arange(len(kept_examples))
+    try:
+        train_idx, holdout_idx = train_test_split(
+            indices,
+            test_size=0.15,
+            random_state=args.seed,
+            stratify=labels_combined,
+        )
+    except ValueError:
+        train_idx, holdout_idx = train_test_split(indices, test_size=0.15, random_state=args.seed)
+    try:
+        fit_idx, tune_idx = train_test_split(
+            train_idx,
+            test_size=0.12,
+            random_state=args.seed + 1,
+            stratify=labels_combined[train_idx],
+        )
+    except ValueError:
+        fit_idx, tune_idx = train_test_split(train_idx, test_size=0.12, random_state=args.seed + 1)
+
+    def _subset(index: Any) -> tuple[Any, Any, Any, Any, Any]:
+        tier = y_tier[index]
+        task = y_task[index]
+        mask = np.isin(tier, [SIMPLE, COMPLEX])
+        esc = (tier[mask] == COMPLEX).astype(np.int64)
+        return X[index], tier, task, mask, esc
+
+    X_fit, tier_fit, task_fit, mask_fit, esc_fit = _subset(fit_idx)
+    X_tune, tier_tune, task_tune, mask_tune, esc_tune = _subset(tune_idx)
+    X_hold, _, _, _, _ = _subset(holdout_idx)
+
+    use_soft = bool(soft_examples)
+    supervision = _build_soft_supervision(kept_examples, args.heuristic_weight, np)
+    c_grid: list[float] = []
+    l2_grid: list[float] = []
+    best_c: float | None = None
+    best_l2: float | None = None
+    tune_scores: dict[str, float] = {}
+    refit_idx = np.concatenate([fit_idx, tune_idx])
+    X_refit, tier_refit, task_refit, mask_refit, esc_refit = _subset(refit_idx)
+
+    if not use_soft:
+        # Default path: hard heuristic labels, sklearn logistic regression.
+        c_grid = [0.05, 0.1, 0.25, 0.5, 1.0]
+        best_c = 1.0
+        best_score = -1.0
+        for c_value in c_grid:
+            models_c, _ = _fit_heads(X_fit, tier_fit, task_fit, mask_fit, esc_fit, c_value)
+            pred_c = _predict_heads(models_c, X_tune, np)
+            tier_acc = float(np.mean(pred_c["tier_pred"] == tier_tune))
+            task_acc = float(np.mean(pred_c["task_pred"] == task_tune))
+            esc_pred_tune = pred_c["esc_pred"][mask_tune]
+            esc_acc = float(np.mean(esc_pred_tune == esc_tune)) if len(esc_tune) else 1.0
+            score = (tier_acc + task_acc + esc_acc) / 3.0
+            tune_scores[str(c_value)] = round(score, 4)
+            print(f"  C={c_value}: tune tier={tier_acc:.4f} task={task_acc:.4f} esc={esc_acc:.4f}")
+            # Prefer stronger L2 regularization whenever the tune scores tie within noise.
+            if best_score < 0.0 or score > best_score + 0.003:
+                best_score = score
+                best_c = c_value
+
+        # Refit on fit+tune (holdout stays untouched for reporting).
+        final_models, _ = _fit_heads(
+            X_refit, tier_refit, task_refit, mask_refit, esc_refit, best_c or 1.0
+        )
+        hold_pred = _predict_heads(final_models, X_hold, np)
+        W, bias = _stack_weights(final_models, np)
+    else:
+        # Mixed path: hard heuristic targets plus fractional pairwise/judge targets,
+        # fitted with numpy Adam (softmax cross-entropy + sigmoid BCE, L2).
+        l2_grid = [0.001, 0.003, 0.01, 0.03, 0.1]
+        sup_fit = _slice_supervision(supervision, fit_idx, np)
+        sup_tune = _slice_supervision(supervision, tune_idx, np)
+        best_l2 = 0.01
+        best_score = -1.0
+        for l2 in l2_grid:
+            heads = _fit_soft_heads(X_fit, sup_fit, l2, np)
+            w_cand, b_cand = _stack_soft_weights(heads, np)
+            pred_c = _predict_soft_heads(w_cand, b_cand, X_tune, np)
+            metrics_c = _supervision_metrics(pred_c, sup_tune, np)
+            score = _composite_score(metrics_c)
+            tune_scores[str(l2)] = round(score, 4)
+            print(
+                f"  l2={l2}: tune tier={metrics_c['tier_accuracy']} "
+                f"task={metrics_c['task_accuracy']} esc={metrics_c['esc_accuracy']}"
+            )
+            if best_score < 0.0 or score > best_score + 0.003:
+                best_score = score
+                best_l2 = l2
+
+        sup_refit = _slice_supervision(supervision, refit_idx, np)
+        heads = _fit_soft_heads(X_refit, sup_refit, best_l2 or 0.01, np)
+        W, bias = _stack_soft_weights(heads, np)
+        hold_pred = _predict_soft_heads(W, bias, X_hold, np)
+
+    # Hard-label holdout metrics cover the heuristic rows only; external rows are
+    # reported separately because they carry distributions, not labels.
+    hard_positions = np.flatnonzero(hard_mask[holdout_idx])
+    tier_metrics: dict[str, Any]
+    task_metrics: dict[str, Any]
+    if hard_positions.size:
+        tier_hold_hard = y_tier[holdout_idx][hard_positions]
+        task_hold_hard = y_task[holdout_idx][hard_positions]
+        tier_metrics = _tier_metrics(hold_pred["tier_pred"][hard_positions], tier_hold_hard, np)
+        task_metrics = _task_metrics(hold_pred["task_pred"][hard_positions], task_hold_hard, np)
+        esc_mask_hold = np.isin(tier_hold_hard, [SIMPLE, COMPLEX])
+        esc_accuracy = (
+            float(
+                np.mean(
+                    hold_pred["esc_pred"][hard_positions][esc_mask_hold]
+                    == (tier_hold_hard[esc_mask_hold] == COMPLEX).astype(int)
+                )
+            )
+            if bool(esc_mask_hold.any())
+            else None
+        )
+    else:
+        tier_metrics = {"accuracy": 0.0, "recall": {}, "confusion": [], "labels": [0, 1, 2]}
+        task_metrics = {"accuracy": 0.0, "recall": {}, "confusion": []}
+        esc_mask_hold = np.asarray([], dtype=bool)
+        esc_accuracy = None
+
+    holdout_report = {
+        "n": int(len(holdout_idx)),
+        "n_hard_labeled": int(hard_positions.size),
+        "n_soft_external": int(len(holdout_idx) - hard_positions.size),
+        "tier": tier_metrics,
+        "task": task_metrics,
+        "escalation_on_simple_complex": {
+            "n": int(esc_mask_hold.sum()),
+            "accuracy": esc_accuracy,
+        },
+        "composite": round(
+            (
+                tier_metrics["accuracy"]
+                + task_metrics["accuracy"]
+                + (esc_accuracy or tier_metrics["accuracy"])
+            )
+            / 3.0,
+            4,
+        ),
+    }
+    if use_soft:
+        soft_positions = np.flatnonzero(~hard_mask[holdout_idx])
+        holdout_report["external_sources"] = _supervision_metrics(
+            hold_pred,
+            _slice_supervision(supervision, holdout_idx, np),
+            np,
+            soft_positions,
+        )
+
+    print("[7/8] folding linear head and packing int16 asset")
+    ids = np.asarray([vocab_ids[key] for key in vocab], dtype=np.int64)
+    token_embeddings = embedding[ids].astype(np.float64)
+    folded_rows = token_embeddings @ W.T  # (vocab, 10), no bias folded into rows
+    rows_list = folded_rows.tolist()
+    bias_list = [float(v) for v in bias.tolist()]
+    asset_bytes = pack_folded_asset(vocab, rows_list, bias_list)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_bytes(asset_bytes)
+    signal = LocalSemanticSignal.from_bytes(asset_bytes)
+    print(f"  asset={args.out} bytes={len(asset_bytes)} vocab={len(vocab)}")
+
+    print("[8/8] verifying parity, latency and external eval")
+    # Quantization parity: online predict vs exact float forward pass.
+    max_abs_diff = 0.0
+    parity_checked = 0
+    for idx in holdout_idx[:250]:
+        example = kept_examples[int(idx)]
+        keys = _resolve_keys(example.prompt, vocab_view)
+        if not keys:
+            continue
+        x_mean = X[int(idx)]
+        logits_ref = W @ x_mean + bias
+        tier_probs_ref = np.exp(logits_ref[:3] - logits_ref[:3].max())
+        tier_probs_ref /= tier_probs_ref.sum()
+        task_logits = logits_ref[TASK_OFFSET:]
+        task_probs_ref = np.exp(task_logits - task_logits.max())
+        task_probs_ref /= task_probs_ref.sum()
+        esc_ref = 1.0 / (1.0 + float(np.exp(-logits_ref[3])))
+        prediction = signal.predict(example.prompt)
+        if prediction is None:
+            continue
+        parity_checked += 1
+        diffs = [
+            abs(prediction.tier_probs[TIER_NAMES[i]] - float(tier_probs_ref[i])) for i in range(3)
+        ]
+        diffs.extend(
+            abs(prediction.task_probs[TASK_TYPES[i]] - float(task_probs_ref[i]))
+            for i in range(len(TASK_TYPES))
+        )
+        diffs.append(abs(prediction.escalation_prob - esc_ref))
+        max_abs_diff = max(max_abs_diff, max(diffs))
+
+    latency = benchmark_latency(signal, [ex.prompt for ex in kept_examples])
+    external_eval: dict[str, Any] = {}
+    if not args.skip_external_eval:
+        external_eval = evaluate_external_eval(signal, EVAL_DIR)
+
+    # Convert Counter objects and summarize source breakdown.
+    source_breakdown: dict[str, Any] = {}
+    for name, stats in source_stats.items():
+        source_breakdown[name] = {
+            "dataset": stats["dataset"],
+            "config": stats["config"],
+            "split": stats["split"],
+            "fetched": stats["fetched"],
+            "labeled": stats["labeled"],
+            "used": stats["used"],
+            "dropped": dropped_source.get(name, 0),
+            "tier_counts": dict(sorted(stats["tier_counts"].items())),
+            "task_counts": dict(sorted(stats["task_counts"].items())),
+        }
+
+    report: dict[str, Any] = {
+        "generated_at": datetime.now(UTC).isoformat(),
+        "elapsed_seconds": round(time.time() - started, 2),
+        "seed": args.seed,
+        "model": args.model,
+        "model_dir": str(resolved_dir),
+        "asset_path": str(args.out),
+        "asset_bytes": len(asset_bytes),
+        "vocab_size": len(vocab),
+        "max_vocab": args.max_vocab,
+        "feature_coverage": coverage,
+        "vocab_stats": vocab_stats,
+        "decontamination": {
+            "eval_prompt_count": eval_count,
+            "prefix_chars": [EVAL_PROMPT_PREFIX, EVAL_PROMPT_PREFIX_LONG],
+            "dropped_overlap": decontam.dropped_overlap,
+            "dropped_duplicate": decontam.dropped_duplicate,
+            "kept": len(all_examples),
+            "excluded_eval_sources": [
+                "google/simpleqa-verified",
+                "openai/gsm8k:test",
+                "openai/openai_humaneval:test",
+                "google/boolq:train",
+                "stanfordnlp/coqa:train",
+                "NousResearch/hermes-function-calling-v1",
+                "openai/mrcr",
+                "hotpotqa/hotpot_qa:distractor/validation",
+                "nmayorga7/multichallenge",
+                "zai-org/LongBench-v2",
+                "HuggingFaceH4/MATH-500",
+                "AI-MO/aimo-validation-aime",
+            ],
+            "training_sources": [
+                {
+                    "dataset": source["dataset"],
+                    "config": source["config"],
+                    "split": source["split"],
+                }
+                for source in DATASET_SOURCES
+            ],
+        },
+        "sources": source_breakdown,
+        "training_class_counts": {
+            "tier": dict(Counter(TIER_NAMES[int(v)] for v in y_tier[hard_mask])),
+            "task": dict(Counter(TASK_TYPES[int(v)] for v in y_task[hard_mask])),
+            "external_soft_rows": int((~hard_mask).sum()),
+            "escalation_simple_complex": {
+                "negative_simple": int((y_esc == 0).sum()),
+                "positive_complex": int((y_esc == 1).sum()),
+            },
+            "splits": {
+                "fit": int(len(fit_idx)),
+                "tune": int(len(tune_idx)),
+                "holdout": int(len(holdout_idx)),
+            },
+        },
+        "training": {
+            "mode": "soft" if use_soft else "logistic",
+            "c_grid": c_grid,
+            "l2_grid": l2_grid,
+            "tune_composite_scores": tune_scores,
+            "best_c": best_c,
+            "best_l2": best_l2,
+            "sample_weights": {
+                "heuristic": args.heuristic_weight,
+                "pairwise": args.pairwise_weight,
+                "judge_soft": args.judge_soft_weight,
+            },
+            "external_inputs": {
+                "pairwise_data": [str(path) for path in args.pairwise_data or []],
+                "judge_soft_labels": [str(path) for path in args.judge_soft_labels or []],
+                "pairwise_kept": len(pairwise_examples),
+                "judge_soft_kept": len(judge_examples),
+            },
+        },
+        "holdout": holdout_report,
+        "quantization_parity": {
+            "n_checked": parity_checked,
+            "max_abs_prob_diff": max_abs_diff,
+        },
+        "latency_ms": latency,
+        "external_eval": external_eval,
+    }
+    _write_report(args.report, report)
+    print(f"\nreport: {args.report}")
+    print(f"asset:  {args.out} ({len(asset_bytes) / 1024:.1f} KB, {len(vocab)} tokens)")
+    print(
+        "holdout: "
+        f"tier={tier_metrics['accuracy']:.3f} task={task_metrics['accuracy']:.3f} "
+        f"esc={esc_accuracy if esc_accuracy is not None else 'n/a'}"
+    )
+    print(f"parity: max_abs_prob_diff={max_abs_diff:.6f} (n={parity_checked})")
+    for label, stats in latency.items():
+        print(
+            f"latency[{label}]: p50={stats['p50_ms']:.3f}ms p95={stats['p95_ms']:.3f}ms "
+            f"chars={stats['avg_chars']:.0f}"
+        )
+    for name, stats in external_eval.items():
+        print(f"external eval [{name}]: acc={stats['accuracy']:.3f} n={stats['n']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

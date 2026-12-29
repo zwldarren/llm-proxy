@@ -1,9 +1,9 @@
 from llm_proxy.routing.features import (
     _agent_state_pressure,
     _tool_result_failure_kind,
-    _tool_result_is_error,
     extract_routing_features,
     messages_contextual_followup_floor,
+    tool_result_is_error,
 )
 from llm_proxy.routing.signal_tuning import text_substance_score
 from llm_proxy.routing.types import Tier
@@ -35,7 +35,7 @@ def test_features_with_tool_failure():
 
     tool_msg = next(m for m in msgs if m["role"] == "tool")
     text = tool_msg["content"]
-    assert _tool_result_is_error(tool_msg, text) is True
+    assert tool_result_is_error(tool_msg, text) is True
     assert _tool_result_failure_kind(text) == "environment"
 
 

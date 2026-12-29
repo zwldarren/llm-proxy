@@ -28,6 +28,7 @@ from llm_proxy.api.schemas.models import (
     ModelUpdate,
     read_model_status,
 )
+from llm_proxy.config.types.model import MODEL_METADATA_FIELDS
 from llm_proxy.core.exceptions import ConflictError, NotFoundError, ValidationError
 from llm_proxy.core.request_facts import get_request_identity
 from llm_proxy.database import UserRepository
@@ -101,7 +102,9 @@ def model_record_to_read(model) -> ModelRead:
     ]
     providers_list.sort(key=lambda p: p.priority, reverse=True)
 
-    remaining, extracted = _extract_metadata_fields(model.model_metadata, ["parameter_overrides"])
+    remaining, extracted = _extract_metadata_fields(
+        model.model_metadata, list(MODEL_METADATA_FIELDS)
+    )
 
     return ModelRead(
         id=model.id,
@@ -131,9 +134,12 @@ def model_record_to_read(model) -> ModelRead:
         auto_eligible=model.auto_eligible,
         quality_tier=model.quality_tier,
         routing_assignments=model.routing_assignments,
+        routing_effort_by_tier=extracted.get("routing_effort_by_tier"),
+        routing_capabilities=extracted.get("routing_capabilities"),
         supports_images=model.supports_images,
         supports_audio_input=model.supports_audio_input,
         supports_video_input=model.supports_video_input,
+        supports_tools=extracted.get("supports_tools"),
         supports_image_generation=model.supports_image_generation,
         supports_tts=model.supports_tts,
         supports_stt=model.supports_stt,

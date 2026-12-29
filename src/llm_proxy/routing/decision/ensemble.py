@@ -23,10 +23,46 @@ class Ensemble:
         risk_tolerance: float = 0.5,
         direct_threshold: float = 0.55,
         calibrator: _Calibrator | None = None,
+        *,
+        confidence_exponent: float = 2.0,
     ):
         self._weights = weights
         self._threshold = direct_threshold + (0.5 - risk_tolerance) * 0.3
         self._calibrator = calibrator
+        # Confidence² amplification is the tuned default; 1.0 gives linear
+        # (non-c²) weighting for callers that want it.
+        self._confidence_exponent = confidence_exponent
+
+    def continuous_score(
+        self,
+        votes: list[TierVote],
+        continuous_scores: list[float | None],
+    ) -> float | None:
+        """Blend per-signal continuous difficulty (0..3+) alongside tier votes.
+
+        Returns a weight-and-confidence blended difficulty score, or ``None``
+        when no signal contributed a finite score or all abstained. Kept
+        separate from :meth:`decide` so ``EnsembleResult`` (a frozen, slotted
+        record) stays backward compatible; callers that blend continuously can
+        read both the tier verdict and this score.
+        """
+        if len(votes) != len(self._weights) or len(continuous_scores) != len(self._weights):
+            raise ValueError(
+                f"Expected {len(self._weights)} votes/scores, got "
+                f"{len(votes)}/{len(continuous_scores)}"
+            )
+        total_weight = 0.0
+        total = 0.0
+        for vote, weight, score in zip(votes, self._weights, continuous_scores, strict=True):
+            if vote.tier_id is None or score is None:
+                continue
+            confidence = max(0.0, min(1.0, vote.confidence))
+            w = confidence**self._confidence_exponent * weight
+            total += w * float(score)
+            total_weight += w
+        if total_weight <= 0:
+            return None
+        return total / total_weight
 
     def decide(self, votes: list[TierVote]) -> EnsembleResult:
         if len(votes) != len(self._weights):
@@ -41,7 +77,8 @@ class Ensemble:
                 continue
             # Adaptive weighting: confidence² amplifies high-confidence signals
             # A signal at 0.9 confidence gets 0.81 weight vs 0.49 at 0.7 (LENS 2025)
-            w = vote.confidence * vote.confidence * weight
+            confidence = max(0.0, min(1.0, vote.confidence))
+            w = confidence**self._confidence_exponent * weight
             tier_scores[vote.tier_id] += w
             total_weight += w
             confidence_weighted_sum += vote.confidence * weight

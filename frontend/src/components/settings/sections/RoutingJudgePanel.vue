@@ -211,6 +211,17 @@ function toggleMode(mode: RoutingJudgeMode, checked: boolean) {
     <!-- Which virtual models may be judged -->
     <SettingsItem
       variant="nested"
+      :title="t('smartRouting.judgeFollowups')"
+      :description="t('smartRouting.judgeFollowupsDescription')"
+      :loading="pending"
+    >
+      <template #action>
+        <Switch v-model="judge.judge_followups" :aria-label="t('smartRouting.judgeFollowups')" />
+      </template>
+    </SettingsItem>
+
+    <SettingsItem
+      variant="nested"
       :title="t('smartRouting.judgeModes')"
       :description="t('smartRouting.judgeModesDescription')"
       :loading="pending"

@@ -14,16 +14,18 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import ModelPricingCell from "@/components/models/ModelPricingCell.vue";
 import { formatContextLength } from "@/utils/format";
 import { modelTierLabel } from "@/utils/modelTier";
-import type { ModelRead } from "@/types/schemas";
+import type { ModelRead, ModelRoutingProfileRead } from "@/types/schemas";
 
 interface Props {
   model: ModelRead;
+  routingProfile?: ModelRoutingProfileRead | null;
   isLoading?: boolean;
   selectable?: boolean;
   selected?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
+  routingProfile: null,
   isLoading: false,
   selectable: false,
   selected: false,
@@ -47,6 +49,27 @@ function handleCheckboxChange() {
 
 const providers = computed(() => props.model.providers ?? []);
 const hasRoutingInfo = computed(() => Boolean(props.model.auto_eligible));
+const effectiveTier = computed(
+  () => props.model.quality_tier || props.routingProfile?.effective_quality_tier || null
+);
+const isAutoDerivedTier = computed(
+  () => !props.model.quality_tier && Boolean(props.routingProfile?.effective_quality_tier)
+);
+const routingBadgeTooltip = computed(() => {
+  const profile = props.routingProfile;
+  if (!profile) return t("models.autoEligible");
+  const sourceLabel =
+    profile.quality_tier_source === "manual"
+      ? t("models.routingSourceManual")
+      : profile.quality_tier_source === "benchmark"
+        ? t("models.routingSourceBenchmark")
+        : t("models.routingSourcePrice");
+  if (profile.synced_overall_prior != null) {
+    const score = profile.synced_overall_prior.toFixed(2);
+    return `${t("models.autoEligible")} · ${sourceLabel} (${score})`;
+  }
+  return `${t("models.autoEligible")} · ${sourceLabel}`;
+});
 // Word labels stay in the sans voice even when the surrounding meta line is mono.
 const routingBadgeClass =
   "shrink-0 items-center gap-1 rounded-full border border-status-success/30 bg-status-success/10 px-1.5 py-px font-sans text-[10px] font-medium text-status-success";
@@ -106,15 +129,23 @@ const capabilities = computed(() =>
           <template v-if="hasRoutingInfo">
             <Tooltip>
               <TooltipTrigger as-child>
-                <span :class="['hidden sm:inline-flex', routingBadgeClass]">
+                <span
+                  :class="[
+                    'hidden sm:inline-flex',
+                    routingBadgeClass,
+                    isAutoDerivedTier ? 'border-dashed' : '',
+                  ]"
+                >
                   <Check class="size-2.5" aria-hidden="true" />
-                  <span v-if="model.quality_tier">
-                    {{ modelTierLabel(t, model.quality_tier) }}
+                  <span v-if="effectiveTier">
+                    <template v-if="isAutoDerivedTier"
+                      >{{ t("models.routingTierAutoPrefix") }} · </template
+                    >{{ modelTierLabel(t, effectiveTier) }}
                   </span>
                   <span v-else>{{ t("common.routing") }}</span>
                 </span>
               </TooltipTrigger>
-              <TooltipContent>{{ t("models.autoEligible") }}</TooltipContent>
+              <TooltipContent>{{ routingBadgeTooltip }}</TooltipContent>
             </Tooltip>
             <span
               v-if="model.routing_assignments?.length"
@@ -137,9 +168,21 @@ const capabilities = computed(() =>
           <span v-if="capabilities.length" class="inline-flex font-sans sm:hidden">
             <CapabilityIcons :capabilities="capabilities" />
           </span>
-          <span v-if="hasRoutingInfo" :class="['inline-flex sm:hidden', routingBadgeClass]">
+          <span
+            v-if="hasRoutingInfo"
+            :class="[
+              'inline-flex sm:hidden',
+              routingBadgeClass,
+              isAutoDerivedTier ? 'border-dashed' : '',
+            ]"
+          >
             <Check class="size-2.5" aria-hidden="true" />
-            {{ model.quality_tier ? modelTierLabel(t, model.quality_tier) : t("common.routing") }}
+            <template v-if="effectiveTier">
+              <template v-if="isAutoDerivedTier"
+                >{{ t("models.routingTierAutoPrefix") }} · </template
+              >{{ modelTierLabel(t, effectiveTier) }}
+            </template>
+            <template v-else>{{ t("common.routing") }}</template>
           </span>
           <!-- Providers keep their natural width; the description absorbs the shrink. -->
           <div class="shrink-0 overflow-hidden">

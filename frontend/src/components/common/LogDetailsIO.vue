@@ -99,6 +99,10 @@ const validFallbackAttempts = computed<FallbackAttempt[]>(() => {
 // Routing metadata helpers
 interface RoutingScorecard {
   model: string;
+  served_quality?: string | null;
+  reasoning_effort?: string | null;
+  editorial?: number;
+  predicted_cost?: number;
   total?: number;
   cost?: number;
   latency?: number;
@@ -145,6 +149,24 @@ const routingScorecards = computed(() => {
   const value = routingMeta.value?.candidate_scorecards;
   return Array.isArray(value) ? (value as unknown as RoutingScorecard[]) : undefined;
 });
+
+const routingCascadeNotes = computed<string[]>(() => {
+  const value = routingMeta.value?.cascade;
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string" && item.length > 0);
+});
+
+const formatUsdEstimate = (value: unknown): string => {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "\u2014";
+  if (value === 0) return "$0";
+  if (value < 0.0001) return `$${value.toExponential(2)}`;
+  return `$${value.toFixed(6).replace(/0+$/, "").replace(/\.$/, "")}`;
+};
+
+const isSelectedScorecard = (score: RoutingScorecard): boolean => {
+  const resolved = routingMeta.value?.resolved_model;
+  return typeof resolved === "string" && resolved === score.model;
+};
 // The judge consultation is recorded whether or not diagnostics are on — it is
 // how a shadow rollout is reviewed — so it renders outside the diagnostics gate.
 // It lives in two places: nested under `routing.judge` on the request the judge
@@ -525,6 +547,27 @@ defineExpose({
           </div>
         </div>
 
+        <!-- Cascade Escalation Corridor (magenta reserves route handoffs per DESIGN.md) -->
+        <div
+          v-if="routingCascadeNotes.length > 0"
+          class="rounded-lg border border-corridor-magenta/30 bg-corridor-magenta/10 px-3.5 py-2.5 space-y-1.5"
+        >
+          <div class="flex items-center gap-2 text-xs font-semibold text-corridor-magenta">
+            <RotateCcw class="size-3.5 shrink-0" aria-hidden="true" />
+            <span>{{ t("logs.routing.cascadeTitle") }}</span>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            <Badge
+              v-for="(step, idx) in routingCascadeNotes"
+              :key="idx"
+              variant="outline"
+              class="font-mono text-[11px] border-corridor-magenta/35 bg-background/60 text-foreground"
+            >
+              {{ step }}
+            </Badge>
+          </div>
+        </div>
+
         <!-- Decision Parameters (Parsed Reasoning) -->
         <div v-if="parsedReasoning && parsedReasoning.length > 0" class="space-y-2.5">
           <span class="text-xs text-muted-foreground uppercase tracking-wider font-semibold block">
@@ -655,8 +698,18 @@ defineExpose({
                   <TableHeader>
                     <TableRow>
                       <TableHead class="text-xs">{{ t("logs.routing.model") }}</TableHead>
+                      <TableHead class="text-xs">{{ t("logs.routing.servedQuality") }}</TableHead>
                       <TableHead class="text-xs text-right">{{
                         t("logs.routing.total")
+                      }}</TableHead>
+                      <TableHead class="text-xs text-right">{{
+                        t("logs.routing.prior")
+                      }}</TableHead>
+                      <TableHead class="text-xs text-right">{{
+                        t("logs.routing.quality")
+                      }}</TableHead>
+                      <TableHead class="text-xs text-right">{{
+                        t("logs.routing.estCost")
                       }}</TableHead>
                       <TableHead class="text-xs text-right">{{ t("logs.routing.cost") }}</TableHead>
                       <TableHead class="text-xs text-right">{{
@@ -665,29 +718,59 @@ defineExpose({
                       <TableHead class="text-xs text-right">{{
                         t("logs.routing.reliability")
                       }}</TableHead>
-                      <TableHead class="text-xs text-right">{{
-                        t("logs.routing.quality")
-                      }}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    <TableRow v-for="score in routingScorecards" :key="score.model">
-                      <TableCell class="font-mono text-xs">{{ score.model }}</TableCell>
-                      <TableCell class="text-xs font-mono text-right">{{
+                    <TableRow
+                      v-for="score in routingScorecards"
+                      :key="`${score.model}:${score.reasoning_effort ?? ''}`"
+                      :class="isSelectedScorecard(score) ? 'bg-primary/10' : ''"
+                    >
+                      <TableCell class="font-mono text-xs">
+                        <div class="flex items-center gap-1.5">
+                          <span :class="isSelectedScorecard(score) ? 'font-semibold' : ''">
+                            {{ score.model }}
+                          </span>
+                          <Badge
+                            v-if="score.reasoning_effort"
+                            variant="outline"
+                            class="h-4 px-1 py-0 font-mono text-[10px] text-muted-foreground"
+                          >
+                            {{ score.reasoning_effort }}
+                          </Badge>
+                          <Badge
+                            v-if="isSelectedScorecard(score)"
+                            variant="outline"
+                            class="h-4 px-1.5 py-0 text-[10px] border-primary/40 bg-primary/15 text-primary"
+                          >
+                            {{ t("logs.routing.selectedBadge") }}
+                          </Badge>
+                        </div>
+                      </TableCell>
+                      <TableCell class="font-mono text-[11px] uppercase text-muted-foreground">
+                        {{ score.served_quality || "\u2014" }}
+                      </TableCell>
+                      <TableCell class="text-xs font-mono text-right tabular-nums">{{
                         formatRoutingValue(score.total)
                       }}</TableCell>
-                      <TableCell class="text-xs font-mono text-right">{{
-                        formatRoutingValue(score.cost)
+                      <TableCell class="text-xs font-mono text-right tabular-nums">{{
+                        formatRoutingValue(score.editorial)
                       }}</TableCell>
-                      <TableCell class="text-xs font-mono text-right">{{
-                        formatRoutingValue(score.latency)
-                      }}</TableCell>
-                      <TableCell class="text-xs font-mono text-right">{{
-                        formatRoutingValue(score.reliability)
-                      }}</TableCell>
-                      <TableCell class="text-xs font-mono text-right">
+                      <TableCell class="text-xs font-mono text-right tabular-nums">
                         {{ formatRoutingValue(score.predicted_quality ?? score.quality_alignment) }}
                       </TableCell>
+                      <TableCell class="text-xs font-mono text-right tabular-nums">{{
+                        formatUsdEstimate(score.predicted_cost)
+                      }}</TableCell>
+                      <TableCell class="text-xs font-mono text-right tabular-nums">{{
+                        formatRoutingValue(score.cost)
+                      }}</TableCell>
+                      <TableCell class="text-xs font-mono text-right tabular-nums">{{
+                        formatRoutingValue(score.latency)
+                      }}</TableCell>
+                      <TableCell class="text-xs font-mono text-right tabular-nums">{{
+                        formatRoutingValue(score.reliability)
+                      }}</TableCell>
                     </TableRow>
                   </TableBody>
                 </Table>

@@ -2,3 +2,25 @@
 // Keep in sync with backend routing mode enum.
 
 export const ROUTING_MODES = ["fast", "auto", "best"] as const;
+
+// Mirrors ModelConfig routing-profile whitelists in config/types/model.py.
+export const ROUTING_CAPABILITY_KEYS = [
+  "coding",
+  "math_reasoning",
+  "factual_qa",
+  "writing_translation",
+  "extraction_format",
+  "general",
+] as const;
+
+export const ROUTING_TIER_KEYS = ["simple", "medium", "complex"] as const;
+
+export const ROUTING_EFFORT_KEYS = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;

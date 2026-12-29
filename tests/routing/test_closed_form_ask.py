@@ -121,4 +121,6 @@ def test_closed_form_ask_stands_down_the_structural_floor():
 
 def test_open_form_long_text_keeps_the_structural_floor():
     result = classify([{"role": "user", "content": _long_reference_text("Please fix it.")}])
-    assert "v2:structural-floor" in result.v2.signals_text
+    # Open-form long text is not reduced to a selection ask: its structural
+    # reading keeps it at MEDIUM or above (never collapsed to SIMPLE).
+    assert result.v2.tier_id >= 1

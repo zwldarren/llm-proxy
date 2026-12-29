@@ -4,6 +4,15 @@ Development-only harness for measuring **routing tier accuracy** — how often t
 router's tier matches an authored one — for the ensemble, for a routing judge, and
 for the gated combination the judge ships behind (see [ADR-0018](../../../../../docs/adr/0018-routing-judge-owns-ambiguous-band.md)).
 
+Two additional offline modes move past classification accuracy:
+
+- `pareto` — **realized cost-quality simulation** over a concrete candidate pool,
+  comparing the real router (with/without cascade), fixed-model baselines, a
+  two-model threshold sweep, and a per-turn oracle on the same simulated turns.
+- `offpolicy` — **counterfactual policy evaluation** from bandit
+  (selected-action-only) logs using IPS, SNIPS, doubly robust and direct-method
+  estimators.
+
 It is not a product surface: no API route, no console script, no documented
 behavior. It lives inside the package so `ty` type-checks it and `pytest` covers it.
 
@@ -218,3 +227,142 @@ half.
 
 The readout needs label variety: a corpus with a single authored tier has no
 gap and reports `None` everywhere.
+
+## Offline mode: realized cost-quality Pareto (`pareto`)
+
+Instead of guessing quality from a tier label, each case carries **empirical
+per-model outcomes** (a probe/eval score for this prompt on this model). The
+simulator runs the real routing policy over a real `CandidatePool` built from
+the pool file, bills every attempt, and reports the cost-quality frontier.
+
+### Inputs
+
+Pool JSON (`pool.json`):
+
+```json
+{"models": [
+  {"name": "small", "input_price": 0.15, "output_price": 0.6, "quality_tier": "economy"},
+  {"name": "large", "input_price": 5.0, "output_price": 25.0, "quality_tier": "premium"}
+]}
+```
+
+Prices are dollars per 1M tokens. `cached_input_price` defaults to `0.1 * input_price`;
+`cache_write_price` defaults to `input_price`. `quality_tier` accepts
+`economy`/`balanced`/`premium` (or `SIMPLE`/`MEDIUM`/`COMPLEX`).
+
+Cases JSONL (`cases.jsonl`):
+
+```json
+{"id": "t1", "prompt": "What is the capital of France?", "target_quality": 0.8,
+ "input_tokens": 1200, "output_tokens": 150, "cacheable_input_tokens": 900,
+ "session_id": "s1",
+ "model_outcomes": {
+   "small": {"quality": 0.92},
+   "large": {"quality": 0.97, "input_tokens": 1200}
+ }}
+```
+
+- `prompt` or `messages`; `target_quality` or `target_tier`
+  (`SIMPLE`/`MEDIUM`/`COMPLEX`); `model_outcomes` (alias `outcomes`).
+- Each outcome carries `quality` in [0, 1] and optional `input_tokens` /
+  `output_tokens` / `cacheable_input_tokens` overriding the case defaults, plus
+  `defective` (alias `fails_check`) for a deterministic empty/schema failure.
+- `session_id` stitches consecutive turns into one simulated conversation.
+
+### Cost and cascade assumptions
+
+- Cacheable input tokens bill at `cached_input_price` when the turn's initial
+  model matches the session's previous final model (prompt-cache hit), and at
+  `cache_write_price` otherwise. Non-cacheable input always bills as fresh input.
+- With cascade enabled, a defective initial response still pays its own turn
+  cost, then escalates through the real `plan_target_model` guard/target selector
+  (respecting `max_escalations`, `max_initial_tier`, and a simulated allowlist,
+  which cascade never relaxes). The target attempt bills as a fresh cache miss
+  on the new model, and its realized quality is final. Clean responses pay one
+  attempt only.
+- Router policies use a fresh seeded RNG and experience store per policy pass.
+  Baselines (fixed, threshold, oracle) are single-attempt, cascade-free.
+
+### Policies compared
+
+| policy | behavior |
+| --- | --- |
+| `routing:<mode>` | real `route()` over the simulated pool (`auto`/`fast`/`best`) |
+| `routing:<mode>+cascade` | same, with cascade after a defective response |
+| `fixed:<model>` | always that pool model |
+| `threshold:<weak>:<strong>:<tau>` | weak if case `escalation_prob` (or classifier probability) < tau, else strong; tau swept over 0.1..0.9 |
+| `oracle` | per turn, enumerate allowed pool models (no cascade), pick maximum realized quality, tie-break lowest billed cost then model name — the maximal-quality endpoint of the true per-turn realized (cost, quality) envelope |
+
+### Metrics and frontier
+
+For each policy: `mean_quality`, `mean_cost` per request, `total_cost`,
+`mean_billed_calls`, `failure_rate` / `pass_rate` (a turn passes when realized
+quality >= `target_quality`, or the final model's served lane is >= `target_tier`,
+else quality >= 0.5), `escalation_rate`, `cache_hit_rate`. The Pareto frontier
+minimizes cost and maximizes quality; a point is dominated when another has cost
+<= and quality >= with one strict inequality (exact duplicates keep the first).
+`pareto_frontier(points)` returns the frontier, and
+`quality_at_cost_budget(points, max_cost)` / `cost_at_quality_target(points, min_quality)`
+answer the two one-dimensional summaries. Results are deterministic for a seed.
+
+### Running `pareto`
+
+```bash
+# Built-in synthetic pool + cases, no external files needed
+uv run python -m llm_proxy.routing.eval pareto --demo --output report.json
+
+# Real files, auto mode with cascade variant, selection weights and allowlist
+uv run python -m llm_proxy.routing.eval pareto \
+  --pool pool.json --cases cases.jsonl --output report.json \
+  --mode auto --cascade --weights 'cost=0.3,editorial=0.4' \
+  --allowed-models small,large --max-escalations 1
+```
+
+`--no-cascade` drops the cascade variant; omitting `--pool`/`--cases` runs the
+demo. The command prints a compact table (cost/request, quality, pass rate,
+mean billed calls, cache-hit rate, frontier membership) and writes JSON with
+`--output`.
+
+## Offline mode: counterfactual bandit evaluation (`offpolicy`)
+
+Estimates a target policy's expected reward from logs that only contain the
+action the logging policy happened to choose. Each JSONL record:
+
+```json
+{"chosen": "small", "propensity": 0.95, "reward": 0.32,
+ "predicted_rewards": {"small": 0.3, "large": 0.8}}
+```
+
+- `propensity` is the logging policy probability of `chosen`, validated as finite
+  with `0 < p <= 1` (zero/negative/NaN/inf/>1 raise `ValueError`). Logs must be
+  non-empty; a target-action sequence must match record length.
+- `predicted_rewards` holds per-arm `q_hat(context, action)` baselines for DR/DM.
+  DR requires entries for both the target and logged action.
+
+Given per-record target actions (`Sequence[str]` or a callable over the record):
+
+| estimator | formula |
+| --- | --- |
+| `inverse_propensity_score` | `mean(1[a_logged == a_target] * r / p)` |
+| `self_normalized_ips` | `sum(w r) / sum(w)`, `w = 1[a_logged == a_target] / p`; `None` when total weight is 0 |
+| `doubly_robust` | `mean(q_hat(a_target) + w * (r - q_hat(a_logged)))` |
+| `direct_method` | `mean(q_hat(a_target))` |
+
+`weight_clip` caps the importance weight `w = 1 / p` (never the reward) and is
+applied consistently to IPS, SNIPS and DR. `evaluate_estimators` returns all
+four plus `observed_mean_reward` and the sample count, which is what the CLI
+prints. Raw logged means are biased toward the behavior policy; IPS, SNIPS and
+DR correct that bias, and DR trades a bit of model dependence for lower variance.
+
+```bash
+# Synthetic 95%-biased log: raw mean ~0.32, target strong arm = 0.8
+uv run python -m llm_proxy.routing.eval offpolicy --demo --output offpolicy.json
+
+# Real log with a constant target action, optional clipping
+uv run python -m llm_proxy.routing.eval offpolicy \
+  --logs logs.jsonl --target large --weight-clip 50 --output offpolicy.json
+
+# Per-record target actions from a field
+uv run python -m llm_proxy.routing.eval offpolicy \
+  --logs logs.jsonl --target-field target_action --output offpolicy.json
+```

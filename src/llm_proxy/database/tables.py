@@ -898,15 +898,35 @@ class ModelExperienceRecord(Base):
         ForeignKey("models.name", ondelete="CASCADE", onupdate="CASCADE"), primary_key=True
     )
     samples: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    quality_samples: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     reward_mean: Mapped[float] = mapped_column(Float, default=0.5, nullable=False)
     latency: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     reliability: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
     feedback: Mapped[float] = mapped_column(Float, default=0.5, nullable=False)
     cache_affinity: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    quality_reward: Mapped[float] = mapped_column(Float, default=0.5, nullable=False)
     updated_at: Mapped[float] = mapped_column(Float, nullable=False, default=_time.time)
 
     def __repr__(self) -> str:
         return f"<ModelExperienceRecord(name='{self.name}', samples={self.samples})>"
+
+
+class ModelExperienceBucketRecord(Base):
+    """Per-(model, scope, bucket) EWMA for tier- or task-specialized routing."""
+
+    __tablename__ = "model_experience_buckets"
+
+    name: Mapped[str] = mapped_column(
+        ForeignKey("models.name", ondelete="CASCADE", onupdate="CASCADE"), primary_key=True
+    )
+    scope: Mapped[str] = mapped_column(String(32), primary_key=True)
+    bucket: Mapped[str] = mapped_column(String(32), primary_key=True)
+    samples: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    quality_samples: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    reward_mean: Mapped[float] = mapped_column(Float, default=0.5, nullable=False)
+    quality_reward: Mapped[float] = mapped_column(Float, default=0.5, nullable=False)
+    reliability: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
+    updated_at: Mapped[float] = mapped_column(Float, default=_time.time, nullable=False)
 
 
 class FeedbackRecord(Base):

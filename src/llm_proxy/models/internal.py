@@ -110,6 +110,10 @@ class InternalRequest:
     # stamped by the two response chokepoints.
     response_tier: ConversionTier | None = field(default=None, repr=False)
 
+    def raw_protocol_data(self) -> dict[str, Any] | None:
+        """The parsed wire body this request came from, when available."""
+        return self._raw_protocol_data
+
     @property
     def request_id(self) -> str | None:
         return self.metadata.request_id

@@ -193,6 +193,9 @@ interface ModelBase {
   quality_tier?: "ECONOMY" | "BALANCED" | "PREMIUM" | "" | null;
   /** Smart routing: explicit assignment to virtual models (fast, auto, best) */
   routing_assignments?: string[] | null;
+  routing_effort_by_tier?: Record<string, string> | null;
+  supports_tools?: boolean | null;
+  routing_capabilities?: Record<string, number> | null;
   /** Whether this model supports image input */
   supports_images?: boolean;
   /** Whether this model accepts audio input */
@@ -250,6 +253,9 @@ export interface ModelCreate extends ModelBase {}
 export interface ModelUpdate {
   name?: string | null;
   providers?: ModelProviderMapping[] | null;
+  routing_effort_by_tier?: Record<string, string> | null;
+  supports_tools?: boolean | null;
+  routing_capabilities?: Record<string, number> | null;
   timeout?: number | null;
   max_retries?: number | null;
   model_metadata?: Record<string, unknown> | null;
@@ -400,6 +406,9 @@ export interface ModelBatchUpdateRequest {
   auto_eligible?: boolean | null;
   quality_tier?: string | null;
   routing_assignments?: string[] | null;
+  routing_effort_by_tier?: Record<string, string> | null;
+  supports_tools?: boolean | null;
+  routing_capabilities?: Record<string, number> | null;
   status?: ModelStatus | null;
   family?: string | null;
   supports_images?: boolean | null;
@@ -965,6 +974,8 @@ export interface LogRoutingMetadata {
   conversation_key?: string | null;
   /** The judge consultation, when there was one. Recorded whether or not diagnostics are on. */
   judge?: RoutingJudgeMetadata | null;
+  /** Cascade escalation steps taken after initial selection (e.g. truncated_response->model). */
+  cascade?: string[] | null;
   candidate_scorecards?: Array<Record<string, unknown>> | null;
   weights_used?: Record<string, number> | null;
   guardrail_notes?: string[] | null;
@@ -1520,6 +1531,8 @@ export interface RoutingJudgeConfig {
   model: string;
   /** Virtual models whose first turns may be judged. */
   modes: RoutingJudgeMode[];
+  /** Consult on multi-turn human follow-ups too (not tool-loop steps). */
+  judge_followups: boolean;
   /** Hard ceiling for one judge call, in seconds. */
   deadline_s: number;
   /** Gate: judge when ensemble confidence is below this. Null = not used. */
@@ -1548,10 +1561,163 @@ export interface RoutingJudgeConfig {
   apply_min_escalation: number | null;
 }
 
+export interface RoutingEmbeddingSignalConfig {
+  enabled: boolean;
+  model: string;
+  deadline_s: number;
+  weight: number;
+  min_confidence: number;
+  cache_size: number;
+  probe_path?: string | null;
+}
+
+export interface RoutingLocalSemanticConfig {
+  enabled: boolean;
+  asset_path?: string | null;
+  weight: number;
+  min_confidence: number;
+  max_chars: number;
+}
+
+export interface RoutingCascadeConfig {
+  enabled: boolean;
+  streaming: boolean;
+  max_escalations: number;
+  max_initial_tier: "SIMPLE" | "MEDIUM";
+  on_empty: boolean;
+  on_invalid_tool_args: boolean;
+  on_schema_violation: boolean;
+  on_refusal: boolean;
+  on_truncation: boolean;
+  escalate_on_plain_text_length: boolean;
+  on_repetition: boolean;
+  min_repetition_tokens: number;
+  repetition_ngram: number;
+  repetition_distinct_ratio: number;
+  repetition_loop_count: number;
+  on_low_confidence: boolean;
+  max_mean_nll: number | null;
+  min_logprob_tokens: number;
+  expected_cost_gate: boolean;
+  expected_cost_min_savings: number;
+  conformal_alpha: number | null;
+  conformal_calibration_scores: number[];
+}
+
+export interface RoutingCapabilityConfig {
+  enabled: boolean;
+  soft_lanes: boolean;
+  soft_lane_alignment_scale?: number;
+  soft_lane_cost_gamma?: number;
+  marginal_gain_prior: boolean;
+  marginal_gain_scale?: number;
+  task_weight: number;
+  use_escalation_prob: boolean;
+  joint_effort: boolean;
+  effort_cost_multipliers: Record<string, number>;
+  effort_quality_lifts: Record<string, number>;
+  auto_sync_benchmarks: boolean;
+  benchmark_refresh_interval_s: number;
+  benchmark_url: string;
+}
+
+export interface BenchmarkSyncStatus {
+  enabled: boolean;
+  url: string;
+  refresh_interval_s: number;
+  last_synced_at: number | null;
+  last_error: string | null;
+  catalog_size: number;
+  matched_count: number;
+  total_auto_eligible: number;
+}
+
+export interface ModelRoutingProfileRead {
+  effective_quality_tier: "ECONOMY" | "BALANCED" | "PREMIUM";
+  quality_tier_source: "manual" | "benchmark" | "price";
+  effective_overall_prior: number | null;
+  synced_overall_prior: number | null;
+  synced_task_capabilities: Record<string, number>;
+  effective_task_capabilities: Record<string, number>;
+  has_manual_overrides: boolean;
+  matched_slug: string | null;
+}
+
+export interface ModelExperienceBucketRead {
+  scope: string;
+  bucket: string;
+  samples: number;
+  quality_samples: number;
+  reward_mean: number;
+  reliability: number;
+  updated_at: number;
+}
+
+export interface ModelExperienceSummaryRead {
+  model: string;
+  samples: number;
+  quality_samples: number;
+  reward_mean: number;
+  reliability: number;
+  latency: number;
+  cache_affinity: number;
+  feedback: number;
+  buckets: ModelExperienceBucketRead[];
+}
+
+export interface SmartRoutingStatusResponse {
+  benchmarks: BenchmarkSyncStatus;
+  profiles: Record<string, ModelRoutingProfileRead>;
+  experience: ModelExperienceSummaryRead[];
+}
+
+export interface ExperienceResetResponse {
+  cleared: number;
+  model: string | null;
+}
+
+export interface RoutingImplicitFeedbackConfig {
+  enabled: boolean;
+}
+
+export interface RoutingCacheStickinessConfig {
+  enabled: boolean;
+  base_stickiness: number;
+  span_stickiness: number;
+  scale_tokens: number;
+  max_stickiness: number;
+  cache_write_premium_ratio: number;
+  ratchet_enabled: boolean;
+  ratchet_min_tokens: number;
+}
+
+export interface RoutingPrivacyConfig {
+  enabled: boolean;
+  detect_email: boolean;
+  detect_phone: boolean;
+  detect_cn_id_card: boolean;
+  detect_api_key: boolean;
+  detect_private_ip: boolean;
+  detect_credit_card: boolean;
+  private_providers: string[];
+  private_models: string[];
+  custom_patterns: string[];
+  scan_all_user_turns: boolean;
+  max_scan_chars: number;
+}
+
 export interface SmartRoutingConfig {
   enabled: boolean;
   mode_weights: Record<"fast" | "auto" | "best", number>;
+  graceful_degradation?: boolean;
   judge: RoutingJudgeConfig;
+  embedding_signal?: RoutingEmbeddingSignalConfig;
+  semantic_signal?: RoutingLocalSemanticConfig;
+  cascade?: RoutingCascadeConfig;
+  capabilities?: RoutingCapabilityConfig;
+  implicit_feedback?: RoutingImplicitFeedbackConfig;
+  cache_stickiness?: RoutingCacheStickinessConfig;
+  privacy?: RoutingPrivacyConfig;
 }
 
 export type ProviderSelectionStrategy = "random" | "session_sticky" | "cost_optimized" | "balanced";

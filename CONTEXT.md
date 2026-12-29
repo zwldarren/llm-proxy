@@ -208,8 +208,24 @@ The band a request's routing complexity falls into — `SIMPLE`, `MEDIUM` or `CO
 _Avoid_: tier (unqualified), model tier, quality tier
 
 **Routing signal**:
-One independent in-process vote on the routing tier: metadata (A) or structural (B). The embedding signal (C) was removed with its heavy ML stack (ADR-0027). The ensemble combines the signals that did not abstain; a judge verdict is not a signal. See ADR-0018.
+One independent in-process vote on the routing tier: metadata (A), structural (B), local folded semantic Signal C (bundled Model2Vec head, ADR-0074; restored without ADR-0027's heavy ML stack), optional API embedding Signal C, and optional judge-corroborating votes. The ensemble combines the signals that did not abstain; a judge verdict is not a signal. See ADR-0018 and ADR-0074.
 _Avoid_: classifier (that is signal B), heuristic, score
+
+**Task type**:
+The domain label (`coding`, `math_reasoning`, `factual_qa`, `writing_translation`, `extraction_format`, `general`) used to blend per-model capability priors and bucket experience; emitted by the local semantic head and judge. See ADR-0074.
+_Avoid_: category, intent
+
+**Escalation probability**:
+A continuous estimate in `[0, 1]` of whether a stronger model would measurably improve the answer, produced by the semantic head or judge. Drives the expected-cost gate and interpolates selection weights. See ADR-0074.
+_Avoid_: confidence score
+
+**Quality sample**:
+A count of quality evidence (explicit feedback, implicit quality signals, cascade penalties) on a model or tier/task bucket, kept separate from transport request samples so HTTP 200s cannot dilute priors. See ADR-0074.
+_Avoid_: sample count (unqualified)
+
+**Capability prior**:
+A per-(model, `task_type`) quality estimate in `[0, 1]` from `routing_capabilities` (plus an optional `overall` or metadata `quality_prior`), blended with measured experience by `capabilities.task_weight`. See ADR-0074.
+_Avoid_: benchmark score
 
 **Routing judge**:
 A System One decision model the router consults when the signals are not confident. It answers typed questions about the request and returns calibrated probabilities, never text. Inert until an operator points it at a model marked as a System One model. Every consulted call is also logged as a row of its own (log type `judge`), attributed to the request it served. See ADR-0018.
@@ -220,7 +236,7 @@ The judge's typed answers for one request: a tier choice with its distribution, 
 _Avoid_: judge output, prediction
 
 **Judge gate**:
-The configured predicate that decides whether an eligible turn is worth asking the judge about: ensemble confidence below a threshold, complexity inside a half-open band, the shipped default `not_low_anchor` — any non-trivial placement, i.e. complexity away from the SIMPLE anchor 0.0 (ADR-0028) — or no predicate at all, which asks about every eligible turn. Eligibility itself is narrower: a first human turn, in a mode where the judge is enabled. The gate is the knob that sizes the judge's added latency and cost.
+The configured predicate that decides whether an eligible turn is worth asking the judge about: ensemble confidence below a threshold, complexity inside a half-open band, the shipped default `not_low_anchor` — any non-trivial placement, i.e. complexity away from the SIMPLE anchor 0.0 (ADR-0028) — or no predicate at all, which asks about every eligible turn. Eligibility itself is narrower: a human turn (follow-ups included when `judge_followups` is on, the default; tool-loop and assistant-trailing turns excluded), in a mode where the judge is enabled. The gate is the knob that sizes the judge's added latency and cost.
 _Avoid_: trigger, threshold
 
 **Judge abstention**:
@@ -230,6 +246,10 @@ _Avoid_: fallback model, failure
 **Judge shadow**:
 Running the judge and recording its verdict without letting that verdict own the tier — the state a judge ships in first, so agreement with the ensemble can be measured on live traffic before anything depends on it. A shadow window also samples a small share of turns the gate did *not* fire, because agreement measured only inside the gate cannot show whether the gate itself is leaking ambiguous turns.
 _Avoid_: dry run, test mode, canary
+
+**Implicit feedback**:
+Conversation-level quality signals derived at routing time (rapid resend, user correction, tool verification cascade, clean verification pass, manual switch after auto), applied to the experience store's quality channel with cooldowns. See ADR-0074.
+_Avoid_: user feedback (that is explicit `ok`/`weak`/`strong`)
 
 **Judge context**:
 The bounded excerpt of the request the judge receives as its `state`: the current ask, a capped number of prior user turns, and structured capability flags. Its content is data, never instruction.
@@ -244,8 +264,12 @@ The opt-in relaxation of two routing *preferences* — a virtual-model assignmen
 _Avoid_: fallback model (that is provider failover), loose routing
 
 **Cascade (routing)**:
-The proposed post-hoc escalation lane for `fast`: serve the cheap draft, score the `(ask, draft answer)` pair with a System One model, and re-serve from a stronger candidate only when the score says the draft is inadequate. Fail-open, shadow-first, latency-budget-decayed; both calls bill. See ADR-0033 (proposed).
-_Avoid_: retry, failover, judge (it uses one, but the mechanism is the escalation lane)
+The opt-in execution-time escalation for `auto`/`fast`: when a routed model returns a deterministically defective response (empty, malformed tool JSON, schema violation, truncation, repetition, refusal, low logprob confidence), re-serve the same turn on the next served-quality tier, bounded by `max_escalations`. It makes no scoring call. Disabled by default because each escalation bills another upstream call. Supersedes the ADR-0033 scorer proposal for the `cascade` config key (ADR-0074).
+_Avoid_: retry, failover, judge (it uses none)
+
+**Privacy-constrained routing**:
+The opt-in routing mode (`smart_routing.privacy`) that detects PII/secrets and restricts matching turns to private providers/models; the intersection with API-key allowlists is a hard `model-subset` constraint that neither graceful degradation nor cascade relaxes. See ADR-0074.
+_Avoid_: redaction (nothing is redacted)
 
 ### OpenResponses protocol module
 

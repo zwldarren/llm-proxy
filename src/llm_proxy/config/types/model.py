@@ -493,7 +493,81 @@ class ModelProviderConfig(BaseModel, PricingValidationMixin, ParameterOverridesV
     )
 
 
-class ModelConfig(BaseModel, PricingValidationMixin, ParameterOverridesValidators):
+#: Model fields stored in ``model_metadata`` rather than a column; persisted and
+#: projected by the repository, the mapper, the admin router and the schemas.
+MODEL_METADATA_FIELDS: tuple[str, ...] = (
+    "parameter_overrides",
+    "supports_tools",
+    "routing_effort_by_tier",
+    "routing_capabilities",
+)
+
+
+class RoutingProfileValidators:
+    """Shared validators for the routing-profile fields on config and admin schemas."""
+
+    @field_validator("routing_effort_by_tier", mode="before", check_fields=False)
+    @classmethod
+    def _validate_routing_effort_by_tier(cls, v: Any) -> dict[str, str] | None:
+        if v is None or v == {}:
+            return None
+        if not isinstance(v, dict):
+            raise ValidationError("routing_effort_by_tier must be an object mapping tier to effort")
+        valid_tiers = {"simple", "medium", "complex"}
+        valid_efforts = {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+        normalized: dict[str, str] = {}
+        for raw_tier, raw_effort in v.items():
+            tier = str(raw_tier).strip().lower()
+            if tier not in valid_tiers:
+                raise ValidationError(
+                    f"routing_effort_by_tier key {raw_tier!r} must be one of {sorted(valid_tiers)}"
+                )
+            if raw_effort is None or not str(raw_effort).strip():
+                continue
+            effort = str(raw_effort).strip().lower()
+            if effort not in valid_efforts:
+                raise ValidationError(
+                    f"routing_effort_by_tier[{tier!r}] value {raw_effort!r} must be one of "
+                    f"{sorted(valid_efforts)}"
+                )
+            normalized[tier] = effort
+        return normalized or None
+
+    @field_validator("routing_capabilities", mode="before", check_fields=False)
+    @classmethod
+    def _validate_routing_capabilities(cls, v: Any) -> dict[str, float] | None:
+        if v is None or v == {}:
+            return None
+        if not isinstance(v, dict):
+            raise ValidationError("routing_capabilities must be an object mapping task to score")
+        valid_keys = {
+            "coding",
+            "math_reasoning",
+            "factual_qa",
+            "writing_translation",
+            "extraction_format",
+            "general",
+            "overall",
+        }
+        normalized: dict[str, float] = {}
+        for raw_key, raw_val in v.items():
+            key = str(raw_key).strip().lower()
+            if key not in valid_keys:
+                raise ValidationError(
+                    f"routing_capabilities key {raw_key!r} must be one of {sorted(valid_keys)}"
+                )
+            score = float(raw_val)
+            if not 0.0 <= score <= 1.0:
+                raise ValidationError(
+                    f"routing_capabilities[{key!r}] must be in [0, 1], got {score}"
+                )
+            normalized[key] = score
+        return normalized or None
+
+
+class ModelConfig(
+    BaseModel, PricingValidationMixin, ParameterOverridesValidators, RoutingProfileValidators
+):
     providers: list[ModelProviderConfig] = Field(
         ...,
         description="List of providers with priorities for fallback support",
@@ -604,6 +678,21 @@ class ModelConfig(BaseModel, PricingValidationMixin, ParameterOverridesValidator
             "Null means all modes."
         ),
     )
+    routing_effort_by_tier: dict[str, str] | None = Field(
+        default=None,
+        description=(
+            "Optional per-tier reasoning_effort map for smart routing "
+            "(keys: simple, medium, complex; values: none, minimal, low, medium, high, xhigh, max)"
+        ),
+    )
+    routing_capabilities: dict[str, float] | None = Field(
+        default=None,
+        description=(
+            "Per-task capability priors in [0, 1] for smart routing (keys: coding, "
+            "math_reasoning, factual_qa, writing_translation, extraction_format, general, "
+            "plus optional 'overall' override)"
+        ),
+    )
     supports_images: bool = Field(
         default=False,
         description="Whether this model supports image input",
@@ -615,6 +704,13 @@ class ModelConfig(BaseModel, PricingValidationMixin, ParameterOverridesValidator
     supports_video_input: bool = Field(
         default=False,
         description="Whether this model accepts video input (smart-routing filter)",
+    )
+    supports_tools: bool | None = Field(
+        default=None,
+        description=(
+            "Explicit tool-calling capability override for smart routing; "
+            "null treats the model as tool-capable, false excludes it from tool requests"
+        ),
     )
     supports_image_generation: bool = Field(
         default=False,

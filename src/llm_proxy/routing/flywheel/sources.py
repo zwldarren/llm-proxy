@@ -92,12 +92,68 @@ def iter_corpus_prompts(path: Path) -> Iterator[PromptItem]:
             )
 
 
+def _messages_have_verification_failure(messages: list[dict[str, Any]]) -> bool:
+    from llm_proxy.routing.features import extract_routing_features
+
+    try:
+        return bool(extract_routing_features(messages).verification_failed)
+    except Exception:  # noqa: BLE001 - priority scoring tolerates malformed rows
+        return False
+
+
+def _active_priority_score(
+    messages: list[dict[str, Any]],
+    metadata_text: str | None,
+) -> float:
+    """Prioritize informative hard/boundary traffic for active flywheel sampling.
+
+    High escalation probability, held judge verdicts, COMPLEX decisions, and
+    multi-turn/long asks yield far higher COMPLEX label density than random
+    chronological sampling (ADR-0036).
+    """
+    score = 0.0
+    if metadata_text:
+        try:
+            meta = orjson.loads(metadata_text)
+        except orjson.JSONDecodeError, TypeError:
+            meta = None
+        if isinstance(meta, dict):
+            routing = meta.get("routing")
+            if isinstance(routing, dict):
+                tier = str(routing.get("tier") or "").upper()
+                if tier == "COMPLEX":
+                    score += 3.0
+                elif tier == "MEDIUM":
+                    score += 1.0
+                judge = routing.get("judge")
+                if isinstance(judge, dict):
+                    judge_held = (
+                        judge.get("answered") is True
+                        and judge.get("shadow") is not True
+                        and judge.get("owns_tier") is not True
+                    )
+                    if judge_held:
+                        score += 2.5
+                    esc = judge.get("escalation_probability")
+                    if isinstance(esc, (int, float)) and not isinstance(esc, bool):
+                        score += 4.0 * max(0.0, min(1.0, float(esc)))
+    if _messages_have_verification_failure(messages):
+        score += 2.5
+    total_chars = sum(len(message_text(m)) for m in messages)
+    if total_chars >= 4000:
+        score += 1.0
+    if len(messages) >= 5:
+        score += 0.5
+    return score
+
+
 def iter_request_log_prompts(
     db_path: Path,
     *,
     limit: int = 1000,
     max_prompt_chars: int = DEFAULT_MAX_PROMPT_CHARS,
     since_days: int | None = None,
+    prioritize_hard: bool = False,
 ) -> Iterator[PromptItem]:
     """Sample labelable chat requests from ``request_logs``, newest first.
 
@@ -105,7 +161,8 @@ def iter_request_log_prompts(
     filtered to completed text chat completions with bodies logged (the
     ``log_input_output`` switch replaces bodies with a marker when off), then
     deduplicated on user-turn content so one prompt answered many times labels
-    once.
+    once. With ``prioritize_hard=True``, deduplicated rows are sorted by active
+    sampling priority (escalation probability, held verdicts, complex/long asks).
     """
     uri = f"file:{Path(db_path).resolve()}?mode=ro"
     connection = sqlite3.connect(uri, uri=True)
@@ -115,9 +172,19 @@ def iter_request_log_prompts(
         if since_days is not None:
             since_clause = "AND timestamp >= strftime('%s','now', ?)"
             params.append(f"-{since_days} days")
-        params.append(limit * 4)  # overfetch: filters and dedupe drop rows
+        fetch_cap = limit * 8 if prioritize_hard else limit * 4
+        params.append(fetch_cap)  # overfetch: filters and dedupe drop rows
+        has_metadata = any(
+            row[1] == "log_metadata"
+            for row in connection.execute("PRAGMA table_info(request_logs)").fetchall()
+        )
+        select_cols = (
+            "request_id, request_body, log_metadata"
+            if has_metadata
+            else "request_id, request_body, NULL"
+        )
         rows = connection.execute(
-            "SELECT request_id, request_body FROM request_logs "
+            f"SELECT {select_cols} FROM request_logs "
             "WHERE endpoint = '/v1/chat/completions' "
             "AND status_code BETWEEN 200 AND 299 "
             "AND request_body IS NOT NULL "
@@ -131,10 +198,10 @@ def iter_request_log_prompts(
         connection.close()
 
     seen: set[str] = set()
-    emitted = 0
-    for request_id, body_text in rows:
-        if emitted >= limit:
-            return
+    candidates: list[tuple[float, PromptItem]] = []
+    for request_id, body_text, metadata_text in rows:
+        if not prioritize_hard and len(candidates) >= limit:
+            break
         try:
             body = orjson.loads(body_text)
         except orjson.JSONDecodeError, TypeError:
@@ -148,9 +215,15 @@ def iter_request_log_prompts(
         if key in seen:
             continue
         seen.add(key)
-        emitted += 1
-        yield PromptItem(
+        item = PromptItem(
             source="request_logs",
             source_id=str(request_id),
             messages=messages,
         )
+        priority = _active_priority_score(messages, metadata_text) if prioritize_hard else 0.0
+        candidates.append((priority, item))
+
+    if prioritize_hard:
+        candidates.sort(key=lambda pair: pair[0], reverse=True)
+    for _, item in candidates[:limit]:
+        yield item

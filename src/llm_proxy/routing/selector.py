@@ -14,15 +14,21 @@ import logging
 import math
 import random
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from llm_proxy.routing.model_experience import CandidateExperience
+from llm_proxy.config.types.smart_routing import (
+    DEFAULT_EFFORT_COST_MULTIPLIERS,
+    DEFAULT_EFFORT_QUALITY_LIFTS,
+    RoutingCacheStickinessConfig,
+)
+from llm_proxy.routing.model_experience import BUCKET_PRIOR_N, CandidateExperience
 from llm_proxy.routing.quality import (
     QualityGuardResult,
     apply_quality_guards,
     continuity_alignment_score,
     quality_alignment_score,
+    quality_rank,
     scoring_served_quality_target,
 )
 from llm_proxy.routing.selection.constraints import (
@@ -38,11 +44,14 @@ from llm_proxy.routing.selection.cost import (
     _calc_cost,
 )
 from llm_proxy.routing.selection.scoring import (
+    TASK_QUALITY_WEIGHT,
     _dynamic_quality_alignment_weight,
     _dynamic_quality_cost_weight,
     _experience_snapshot,
+    _marginal_gain_lifts,
     _quality_prior_evidence_strength,
     _quality_prior_scores,
+    _resolve_live_latency_norm,
     _should_disable_routine_auto_exploration,
     _should_sample_candidate_quality,
 )
@@ -85,9 +94,22 @@ _MEDIA_REFUSALS: frozendict[str, str] = frozendict(
     }
 )
 
+#: Soft-lane AUTO tuning: served-quality alignment is a gentle preference and
+#: cost is normalized on a log ratio to the cheapest candidate so cross-lane
+#: price differences stay visible.
+SOFT_LANE_ALIGNMENT_SCALE = 0.35
+SOFT_LANE_COST_GAMMA = 1.0
+#: Multiplier on the pure marginal-gain lift before it is added to the benchmark
+#: prior for soft-lane AUTO candidates.
+MARGINAL_GAIN_SCALE = 1.7
+
 _rng = random.Random()
 
 __all__ = [
+    "MARGINAL_GAIN_SCALE",
+    "SOFT_LANE_ALIGNMENT_SCALE",
+    "SOFT_LANE_COST_GAMMA",
+    "TASK_QUALITY_WEIGHT",
     "select_from_pool",
 ]
 
@@ -114,8 +136,10 @@ def _candidate_scorecard(score: CandidateScore) -> CandidateScorecard:
         bandit_mean=score.bandit_mean,
         exploration_bonus=score.exploration_bonus,
         samples=score.samples,
+        quality_samples=score.quality_samples,
         served_quality=score.served_quality,
         feedback_preference=score.feedback_preference,
+        reasoning_effort=score.reasoning_effort,
     )
 
 
@@ -202,6 +226,8 @@ def _filter_available_models(
     routing_assignments: dict[str, list[str]] | None,
     media_inputs: dict[str, frozenset[str]] | None = None,
     media_demand: MediaDemand | None = None,
+    tool_support: dict[str, bool] | None = None,
+    requires_tools: bool = False,
     context_lengths: dict[str, int | None] | None = None,
     estimated_input_tokens: int,
     max_output_tokens: int,
@@ -284,6 +310,14 @@ def _filter_available_models(
                 f"No single model declares every media input this request carries "
                 f"({', '.join(ordered)}). Enable the missing combination on one model, "
                 "or split the request."
+            )
+
+    if requires_tools and tool_support:
+        available_models = [m for m in available_models if tool_support.get(m, True)]
+        if not available_models:
+            _refuse(
+                "No routed model supports tool calling. "
+                "Enable tool calling on at least one routed model."
             )
 
     if context_lengths:
@@ -377,20 +411,135 @@ def _estimate_effective_output(prompt: str, tier: Tier, max_output_tokens: int) 
 CACHE_READ_PRICE_RATIO = 0.5
 
 
+def _cache_read_price_ratio(model_pricing: ModelPricing | None) -> float:
+    """Cache-read price as a fraction of full input price, falling back to 0.5."""
+    if (
+        model_pricing is None
+        or model_pricing.cached_read_price is None
+        or not math.isfinite(model_pricing.cached_read_price)
+        or model_pricing.cached_read_price < 0
+        or not math.isfinite(model_pricing.input_price)
+        or model_pricing.input_price <= 0
+    ):
+        return CACHE_READ_PRICE_RATIO
+    return min(1.0, model_pricing.cached_read_price / model_pricing.input_price)
+
+
+#: Cache-write price of a fresh prefix relative to a full-price input token
+#: (Anthropic bills 1.25x for 5-minute cache writes).
+CACHE_WRITE_PREMIUM_RATIO = 1.25
+
+#: Flat incumbency score bonus used when context scaling is disabled.
+LEGACY_MODEL_STICKINESS = 0.06
+
+
+def _bounded_write_premium(ratio: float) -> float:
+    """Clamp the configured cache-write multiplier to [1.0, 2.0]."""
+    if not math.isfinite(ratio):
+        return 1.0
+    return max(1.0, min(2.0, ratio))
+
+
+def _bills_cache_writes(model_pricing: ModelPricing | None) -> bool:
+    """True when the model publishes cache pricing, so a fresh write is billed."""
+    if model_pricing is None or model_pricing.cached_read_price is None:
+        return False
+    return math.isfinite(model_pricing.cached_read_price) and model_pricing.cached_read_price >= 0.0
+
+
+def cache_stickiness_bonus(
+    config: RoutingCacheStickinessConfig,
+    context_tokens: int,
+) -> float:
+    """Incumbency score bonus scaled by the conversation's context length.
+
+    A long session loses a larger warm prefix cache on a switch, so the bonus
+    follows ``base + span * (1 - exp(-tokens / scale))`` capped at
+    ``max_stickiness``. ``enabled=False`` restores the flat legacy 0.06.
+    """
+    if not config.enabled:
+        return LEGACY_MODEL_STICKINESS
+    base = max(0.0, config.base_stickiness)
+    span = max(0.0, config.span_stickiness)
+    cap = max(0.0, config.max_stickiness)
+    if config.scale_tokens <= 0:
+        return min(cap, base + span)
+    curve = base + span * (1.0 - math.exp(-max(0, context_tokens) / config.scale_tokens))
+    return max(0.0, min(cap, curve))
+
+
 def _cache_retention_input_factor(
     previous_model: str | None,
     model: str,
     prev_cache_affinity: float,
+    model_pricing: ModelPricing | None = None,
+    cache_write_premium_ratio: float = CACHE_WRITE_PREMIUM_RATIO,
 ) -> float:
-    """Input-token multiplier pricing the prefix cache the incumbent retains.
+    """Input-token multiplier pricing the prefix cache a switch creates or keeps.
 
     Staying on the previous model bills the cached share at the cache-read
-    ratio; switching (or no previous model / no observed affinity) keeps the
-    full-price baseline untouched, which is the switch's cost.
+    ratio. Switching destroys that cache, so the model a switch lands on pays
+    its cache-write premium on the cacheable share when it publishes cache
+    pricing; a model without published cache pricing keeps the full-price
+    baseline, which is the switch's cost.
     """
-    if not previous_model or model != previous_model or prev_cache_affinity <= 0.0:
+    if prev_cache_affinity <= 0.0:
         return 1.0
-    return 1.0 - (1.0 - CACHE_READ_PRICE_RATIO) * min(1.0, prev_cache_affinity)
+    affinity = min(1.0, prev_cache_affinity)
+    if previous_model and model == previous_model:
+        ratio = _cache_read_price_ratio(model_pricing)
+        return 1.0 - (1.0 - ratio) * affinity
+    if previous_model is None or not _bills_cache_writes(model_pricing):
+        return 1.0
+    premium = _bounded_write_premium(cache_write_premium_ratio)
+    return min(2.0, 1.0 + (premium - 1.0) * affinity)
+
+
+def _apply_cache_ratchet(
+    candidates: list[str],
+    feasible_models: list[str],
+    *,
+    previous_model: str | None,
+    incumbent_quality: ServedQuality | None,
+    quality_by_model: dict[str, ServedQuality],
+    context_tokens: int,
+    cache_warm: bool,
+    config: RoutingCacheStickinessConfig,
+) -> tuple[list[str], str]:
+    """Upward-only served-quality ratchet for long sessions with a warm incumbent.
+
+    Above ``ratchet_min_tokens`` the router may not drop below the incumbent's
+    served-quality lane merely because the newest turn looks simple; same-lane
+    and higher-lane models stay eligible. ``cache_warm`` requires proven cache
+    observations: without them there is no warm prefix to protect and the
+    ordinary tier guards apply. ``feasible_models`` is the post-constraint pool,
+    so allowlists and capability/media/context filters still win, and an empty
+    ratcheted set falls back to ``candidates`` so the ratchet can never render
+    routing infeasible.
+    """
+    if (
+        not config.ratchet_enabled
+        or config.ratchet_min_tokens <= 0
+        or not previous_model
+        or incumbent_quality is None
+        or not cache_warm
+        or context_tokens < config.ratchet_min_tokens
+    ):
+        return candidates, ""
+
+    incumbent_rank = quality_rank(incumbent_quality)
+
+    def _lane(model: str) -> int:
+        quality = quality_by_model.get(model)
+        return quality_rank(quality) if quality is not None else -1
+
+    # Draw from hard-feasible ``feasible_models`` rather than ``candidates``:
+    # simple-turn quality guards may have dropped the incumbent lane, and
+    # upward ratchet explicitly overrides that drop (never allowlist/budget).
+    ratcheted = [model for model in feasible_models if _lane(model) >= incumbent_rank]
+    if not ratcheted or set(ratcheted) == set(candidates):
+        return candidates, ""
+    return ratcheted, f"cache-ratchet={previous_model}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -410,6 +559,8 @@ def _apply_quality_guards_and_target(
     features: RoutingFeatures,
     complexity: float,
     confidence: float,
+    cache_incumbent: str | None = None,
+    soft_lanes: bool = False,
 ) -> tuple[list[str], _QualityState]:
     quality_guard = apply_quality_guards(
         candidates,
@@ -421,6 +572,8 @@ def _apply_quality_guards_and_target(
         agent_pressure=features.agent_pressure,
         is_agentic=features.is_agentic,
         has_tool_results=features.has_tool_results,
+        cache_incumbent=cache_incumbent,
+        soft_lanes=soft_lanes,
     )
     alignment_target = scoring_served_quality_target(
         mode,
@@ -437,6 +590,7 @@ def _apply_quality_guards_and_target(
         agent_step_count=features.agent_step_count,
         agent_pressure=features.agent_pressure,
         verification_failed=features.verification_failed,
+        soft_lanes=soft_lanes,
     )
     return quality_guard.allowed_models, _QualityState(
         guard=quality_guard,
@@ -449,36 +603,204 @@ def _collect_experience(
     model_experience: object | None,
     mode: RoutingMode,
     tier: Tier,
+    task_type: str | None = None,
 ) -> dict[str, CandidateExperience]:
     """Snapshot per-model experience, falling back to the best-known tier."""
     experience: dict[str, CandidateExperience] = {}
     for m in candidates:
-        exp_snapshot = _experience_snapshot(model_experience, m, mode, tier)
-        if exp_snapshot.samples == 0:
+        exp_snapshot = _experience_snapshot(model_experience, m, mode, tier, task_type=task_type)
+        if exp_snapshot.samples == 0 and exp_snapshot.quality_samples == 0:
             best_alt = exp_snapshot
             for alt_tier in (Tier.SIMPLE, Tier.MEDIUM, Tier.COMPLEX):
-                alt = _experience_snapshot(model_experience, m, mode, alt_tier)
-                if alt.samples > best_alt.samples:
+                alt = _experience_snapshot(model_experience, m, mode, alt_tier, task_type=task_type)
+                if alt.samples > best_alt.samples or (
+                    alt.samples == best_alt.samples
+                    and alt.quality_samples > best_alt.quality_samples
+                ):
                     best_alt = alt
             exp_snapshot = best_alt
         experience[m] = exp_snapshot
     return experience
 
 
+#: Effort ordering for deterministic arm generation and exact-tie breaking.
+_EFFORT_ORDER: frozendict[str, int] = frozendict(
+    {
+        "none": 0,
+        "minimal": 1,
+        "low": 2,
+        "medium": 3,
+        "high": 4,
+        "xhigh": 5,
+        "max": 6,
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _Arm:
+    """One selectable (model, reasoning_effort) candidate arm."""
+
+    key: str
+    model: str
+    effort: str | None
+    output_cost_multiplier: float = 1.0
+    quality_lift: float = 0.0
+
+
+def _effort_order(effort: str | None) -> int:
+    if not effort:
+        return -1
+    return _EFFORT_ORDER.get(effort.strip().lower(), len(_EFFORT_ORDER))
+
+
+def _effort_sort_key(effort: str) -> tuple[int, str]:
+    return (_effort_order(effort), effort)
+
+
+def _effort_value_table(
+    overrides: dict[str, float] | None,
+    defaults: frozendict[str, float],
+    *,
+    lower: float,
+    upper: float | None = None,
+) -> dict[str, float]:
+    table = dict(defaults)
+    for raw_key, raw_value in (overrides or {}).items():
+        key = str(raw_key).strip().lower()
+        if not key or isinstance(raw_value, bool):
+            continue
+        try:
+            value = float(raw_value)
+        except TypeError, ValueError:
+            continue
+        if not math.isfinite(value) or value < lower:
+            continue
+        if upper is not None:
+            value = min(upper, value)
+        table[key] = value
+    return table
+
+
+def _build_arms(
+    candidates: list[str],
+    *,
+    effort_by_tier: dict[str, dict[str, str]] | None,
+    joint_effort: bool,
+    cost_multipliers: dict[str, float] | None,
+    quality_lifts: dict[str, float] | None,
+) -> list[_Arm]:
+    """Expand filtered models into (model, reasoning_effort) competition arms.
+
+    A model expands only when its ``effort_by_tier`` mapping names at least two
+    distinct efforts; single-effort and unconfigured models keep one baseline
+    arm so their selection behavior (and route()'s tier-effort fallback) stays
+    unchanged. Arms share the model's experience bucket; the quality lift stands
+    in for the expected marginal reasoning benefit without inventing per-effort
+    sample counts.
+    """
+    multiplier_table = _effort_value_table(
+        cost_multipliers,
+        DEFAULT_EFFORT_COST_MULTIPLIERS,
+        lower=0.05,
+    )
+    lift_table = _effort_value_table(
+        quality_lifts,
+        DEFAULT_EFFORT_QUALITY_LIFTS,
+        lower=0.0,
+        upper=1.0,
+    )
+    arms: list[_Arm] = []
+    for model in candidates:
+        mapping = effort_by_tier.get(model) if isinstance(effort_by_tier, dict) else None
+        efforts = (
+            sorted(
+                {
+                    str(value).strip().lower()
+                    for value in mapping.values()
+                    if isinstance(value, str) and value.strip()
+                },
+                key=_effort_sort_key,
+            )
+            if isinstance(mapping, dict)
+            else []
+        )
+        if not joint_effort or len(efforts) < 2:
+            arms.append(_Arm(key=model, model=model, effort=None))
+            continue
+        for effort in efforts:
+            arms.append(
+                _Arm(
+                    key=f"{model}@{effort}",
+                    model=model,
+                    effort=effort,
+                    output_cost_multiplier=multiplier_table.get(effort, 1.0),
+                    quality_lift=lift_table.get(effort, 0.0),
+                )
+            )
+    return arms
+
+
 @dataclass(frozen=True, slots=True)
 class _CostModel:
-    """Per-candidate dollar costs plus the max-cost-filtered candidate set."""
+    """Per-arm dollar costs plus the max-cost-filtered candidate set."""
 
-    candidates: list[str]
+    arms: list[_Arm]
     quality_priors: dict[str, float]
     experience: dict[str, CandidateExperience]
     dollar_costs: dict[str, float]
     cheapest_cost: float
     actual_cost_norm: dict[str, float]
+    live_latency: dict[str, float] = field(default_factory=dict)
+    task_capabilities: dict[str, dict[str, float]] = field(default_factory=dict)
+    task_type: str | None = None
+
+
+def _normalized_costs(
+    dollar_costs: dict[str, float],
+    cheapest_cost: float,
+    *,
+    soft_lanes: bool,
+    gamma: float,
+) -> dict[str, float]:
+    """Map arm dollar costs to [0, 1].
+
+    Legacy scoring uses ``log1p(cost * 1000)`` min-max, which compresses every
+    cheap candidate near zero once one candidate is an order of magnitude
+    pricier. Soft lanes instead normalize ``log1p(cost / cheapest)`` so a
+    $0.30/1k model and a $1.50/1k model receive visibly different cost scores.
+    ``gamma`` > 1 sharpens the curve, < 1 flattens it.
+    """
+    if not dollar_costs:
+        return {}
+    if soft_lanes:
+        if cheapest_cost > 0.0:
+            reference = cheapest_cost
+        else:
+            # Mixed pool with $0 local/free models: anchor paid models against
+            # the cheapest paid model so free=0 while paid price ratios stay intact.
+            positive_costs = [c for c in dollar_costs.values() if c > 0.0]
+            reference = min(positive_costs) if positive_costs else 1.0
+        scaled = {k: math.log1p(max(0.0, c) / reference) for k, c in dollar_costs.items()}
+        try:
+            exponent = float(gamma)
+        except TypeError, ValueError:
+            exponent = 1.0
+        if not math.isfinite(exponent) or exponent <= 0.0:
+            exponent = 1.0
+    else:
+        scaled = {k: math.log1p(c * 1000) for k, c in dollar_costs.items()}
+        exponent = 1.0
+    max_scaled = max(scaled.values())
+    min_scaled = min(scaled.values())
+    span = max_scaled - min_scaled
+    if span <= 0:
+        return {k: 0.5 for k in dollar_costs}
+    return {k: ((v - min_scaled) / span) ** exponent for k, v in scaled.items()}
 
 
 def _build_cost_model(
-    candidates: list[str],
+    arms: list[_Arm],
     model_experience: object | None,
     mode: RoutingMode,
     tier: Tier,
@@ -490,64 +812,107 @@ def _build_cost_model(
     available_models: list[str],
     previous_model: str | None = None,
     prev_cache_affinity: float = 0.0,
+    cache_write_premium_ratio: float = CACHE_WRITE_PREMIUM_RATIO,
+    task_capabilities: dict[str, dict[str, float]] | None = None,
+    task_type: str | None = None,
+    quality_priors: dict[str, float] | None = None,
+    provider_stats: Any = None,
+    provider_mapping_keys: dict[str, tuple[str, ...]] | None = None,
+    stream: bool = False,
+    live_latency_norm: dict[str, float] | None = None,
+    task_weight: float = TASK_QUALITY_WEIGHT,
+    soft_lanes: bool = False,
+    soft_lane_cost_gamma: float = SOFT_LANE_COST_GAMMA,
 ) -> _CostModel:
-    """Compute per-candidate dollar costs and apply the max_cost constraint.
+    """Compute per-arm dollar costs and apply the max_cost constraint.
 
-    Raises ``RoutingInfeasibleError`` (budget) when no candidate fits
-    ``max_cost``. The candidate matching the conversation's previous model
-    keeps the provider-side prefix cache: the cached share of its input bills
-    at the cache-read ratio, estimated by the previous model's observed
-    cache-affinity EWMA; every other candidate pays the full-price baseline.
+    Raises ``RoutingInfeasibleError`` (budget) when no arm fits ``max_cost``.
+    The arm matching the conversation's previous model keeps the provider-side
+    prefix cache: the cached share of its input bills at the cache-read ratio,
+    estimated by the previous model's observed cache-affinity EWMA; every other
+    arm pays the full-price baseline. Effort multiplies only output tokens.
     """
-    quality_priors = _quality_prior_scores(candidates)
-    experience = _collect_experience(candidates, model_experience, mode, tier)
+    base_models = list(dict.fromkeys(arm.model for arm in arms))
+    resolved_priors = _quality_prior_scores(
+        base_models,
+        task_capabilities=task_capabilities,
+        task_type=task_type,
+        base_quality_priors=quality_priors,
+        task_weight=task_weight,
+    )
+    experience = _collect_experience(base_models, model_experience, mode, tier, task_type=task_type)
+    if live_latency_norm is not None:
+        live_latency = {m: v for m, v in live_latency_norm.items() if m in base_models}
+    else:
+        live_latency = _resolve_live_latency_norm(
+            base_models,
+            provider_stats,
+            provider_mapping_keys,
+            stream=stream,
+        )
     dollar_costs = {
-        m: _calc_cost(
-            m,
+        arm.key: _calc_cost(
+            arm.model,
             round(
                 estimated_input_tokens
-                * _cache_retention_input_factor(previous_model, m, prev_cache_affinity)
+                * _cache_retention_input_factor(
+                    previous_model,
+                    arm.model,
+                    prev_cache_affinity,
+                    pricing.get(arm.model),
+                    cache_write_premium_ratio,
+                )
             ),
             effective_output,
             pricing,
-            input_cost_multiplier=experience[m].input_cost_multiplier,
+            input_cost_multiplier=experience[arm.model].input_cost_multiplier,
+            output_cost_multiplier=arm.output_cost_multiplier,
         )
-        for m in candidates
+        for arm in arms
     }
     cheapest_cost = min(dollar_costs.values()) if dollar_costs else 0.0
-    log_dollar_costs = {m: math.log1p(c * 1000) for m, c in dollar_costs.items()}
-    max_log_dc = max(log_dollar_costs.values()) if log_dollar_costs else 1.0
-    min_log_dc = min(log_dollar_costs.values()) if log_dollar_costs else 0.0
-    span_dc = max_log_dc - min_log_dc
-    actual_cost_norm = {
-        m: (log_dollar_costs[m] - min_log_dc) / span_dc if span_dc > 0 else 0.5
-        for m in dollar_costs
-    }
+    cost_curve_soft = soft_lanes and mode is RoutingMode.AUTO
+    actual_cost_norm = _normalized_costs(
+        dollar_costs,
+        cheapest_cost,
+        soft_lanes=cost_curve_soft,
+        gamma=soft_lane_cost_gamma,
+    )
     if hard_constraints.max_cost is not None:
-        affordable = [
-            model for model in candidates if dollar_costs[model] <= hard_constraints.max_cost
-        ]
+        affordable = [arm for arm in arms if dollar_costs[arm.key] <= hard_constraints.max_cost]
         if affordable:
-            candidates = affordable
-            quality_priors = _quality_prior_scores(candidates)
-            experience = {m: experience[m] for m in candidates}
-            dollar_costs = {m: dollar_costs[m] for m in candidates}
+            arms = affordable
+            base_models = list(dict.fromkeys(arm.model for arm in arms))
+            resolved_priors = {m: resolved_priors[m] for m in base_models}
+            experience = {m: experience[m] for m in base_models}
+            dollar_costs = {arm.key: dollar_costs[arm.key] for arm in arms}
+            live_latency = {m: live_latency[m] for m in base_models if m in live_latency}
             cheapest_cost = min(dollar_costs.values()) if dollar_costs else 0.0
+            if cost_curve_soft:
+                actual_cost_norm = _normalized_costs(
+                    dollar_costs,
+                    cheapest_cost,
+                    soft_lanes=True,
+                    gamma=soft_lane_cost_gamma,
+                )
         else:
             _raise_budget_infeasible(
                 available_models=available_models,
-                candidate_count=len(candidates),
+                candidate_count=len(base_models),
                 constraints=hard_constraints,
                 max_cost=hard_constraints.max_cost,
                 cheapest_cost=cheapest_cost if dollar_costs else None,
             )
     return _CostModel(
-        candidates=candidates,
-        quality_priors=quality_priors,
+        arms=arms,
+        quality_priors=resolved_priors,
         experience=experience,
         dollar_costs=dollar_costs,
         cheapest_cost=cheapest_cost,
         actual_cost_norm=actual_cost_norm,
+        live_latency=live_latency,
+        task_capabilities=task_capabilities or {},
+        task_type=task_type,
     )
 
 
@@ -603,14 +968,28 @@ def _compute_weights(
     weights: SelectionWeights,
     tier: Tier,
     features: RoutingFeatures,
+    escalation_prob: float | None = None,
+    soft_lanes: bool = False,
+    soft_lane_alignment_scale: float = SOFT_LANE_ALIGNMENT_SCALE,
 ) -> _ResolvedWeights:
     """Resolve quality-vs-cost weights and the relative quality gate.
 
     Mode controls the preference: FAST strongly prefers cheap, AUTO balances
     best-quality-per-dollar, BEST prefers quality and largely ignores cost.
     ``mode_weights`` (admin UI ``SmartRoutingConfig``) overrides the defaults.
+    In AUTO, a judge escalation probability smooths the weight interpolation
+    continuously between tiers; the discrete public tier stays complexity-based.
     """
     mu = complexity
+    if mode is RoutingMode.AUTO and escalation_prob is not None:
+        try:
+            ep = float(escalation_prob)
+        except TypeError, ValueError:
+            ep = math.nan
+        if math.isfinite(ep):
+            ep = max(0.0, min(1.0, ep))
+            escalation_mu = 0.68 * ep + 0.15
+            mu = max(0.0, min(1.0, 0.5 * complexity + 0.5 * escalation_mu))
     _default_mode_weights = {
         RoutingMode.FAST: 0.35,
         RoutingMode.AUTO: 0.65,
@@ -646,6 +1025,14 @@ def _compute_weights(
         step_risk=features.step_risk,
         agent_pressure=features.agent_pressure,
     )
+    if soft_lanes and mode is RoutingMode.AUTO:
+        try:
+            alignment_scale = float(soft_lane_alignment_scale)
+        except TypeError, ValueError:
+            alignment_scale = SOFT_LANE_ALIGNMENT_SCALE
+        if not math.isfinite(alignment_scale):
+            alignment_scale = SOFT_LANE_ALIGNMENT_SCALE
+        quality_alignment_weight *= max(0.0, min(1.0, alignment_scale))
 
     mode_gate_fraction = {
         RoutingMode.FAST: 0.50,
@@ -673,20 +1060,74 @@ def _score_candidates(
     weights: SelectionWeights,
     resolved_weights: _ResolvedWeights,
     rng: random.Random,
-) -> tuple[list[CandidateScore], dict[str, float], int]:
+    stickiness_bonus: float = LEGACY_MODEL_STICKINESS,
+    prompt: str = "",
+    task_type: str | None = None,
+    confidence: float = 0.5,
+    escalation_prob: float | None = None,
+    soft_lanes: bool = False,
+    marginal_gain_prior: bool = True,
+    marginal_gain_scale: float = MARGINAL_GAIN_SCALE,
+) -> tuple[list[CandidateScore], dict[str, float], int, dict[str, float]]:
     """Score every candidate; return (ranked, qualities, premium blocked)."""
     mu = complexity
     ranked: list[CandidateScore] = []
     all_predicted_qualities: dict[str, float] = {}
     premium_exploration_blocked = 0
 
-    for model in cost_model.candidates:
+    marginal_gain_lifts: dict[str, float] = {}
+    if marginal_gain_prior and soft_lanes and mode is RoutingMode.AUTO:
+        try:
+            lift_scale = float(marginal_gain_scale)
+        except TypeError, ValueError:
+            lift_scale = MARGINAL_GAIN_SCALE
+        if not math.isfinite(lift_scale):
+            lift_scale = MARGINAL_GAIN_SCALE
+        base_models = list(dict.fromkeys(arm.model for arm in cost_model.arms))
+        effective_task_type = task_type or cost_model.task_type
+        is_followup = bool(
+            features.session_present
+            or features.previous_model
+            or features.has_tool_results
+            or features.agent_step_count > 0
+        )
+        pure_lifts = _marginal_gain_lifts(
+            base_models,
+            quality_state.guard.quality_by_model,
+            prompt=prompt,
+            task_type=effective_task_type,
+            complexity=complexity,
+            confidence=confidence,
+            escalation_prob=escalation_prob,
+            is_followup=is_followup,
+        )
+        capabilities = cost_model.task_capabilities or {}
+        for model, lift in pure_lifts.items():
+            model_caps = capabilities.get(model) or {}
+            if effective_task_type and effective_task_type in model_caps:
+                continue
+            marginal_gain_lifts[model] = lift * lift_scale
+
+    for arm in cost_model.arms:
+        model = arm.model
+        arm_key = arm.key
         exp = cost_model.experience[model]
-        benchmark_q = cost_model.quality_priors.get(model, 0.5)
+        # Effort lift adjusts the quality prior; the arm shares the model's
+        # experience bucket, so shrinkage still uses the real quality_samples.
+        benchmark_q = max(
+            0.0,
+            min(
+                1.0,
+                cost_model.quality_priors.get(model, 0.5)
+                + arm.quality_lift
+                + marginal_gain_lifts.get(model, 0.0),
+            ),
+        )
+        effective_latency = cost_model.live_latency.get(model, exp.latency)
         # Benchmark quality-estimate cache intentionally not ported (see module
         # docstring): "benchmark unavailable" means a None estimate here.
         quality_estimate = None
-        cost_norm = cost_model.actual_cost_norm.get(model, 0.5)
+        cost_norm = cost_model.actual_cost_norm.get(arm_key, 0.5)
         candidate_quality = quality_state.guard.quality_by_model.get(
             model, quality_state.guard.floor
         )
@@ -697,13 +1138,35 @@ def _score_candidates(
             candidate_quality, features.previous_served_quality
         )
         model_stickiness = (
-            0.06 if features.previous_model and model == features.previous_model else 0.0
+            stickiness_bonus
+            if features.previous_model and model == features.previous_model
+            else 0.0
         )
 
         evidence_prior_n = _quality_prior_evidence_strength(quality_estimate, bandit_state.prior_n)
-        base_quality = (evidence_prior_n * benchmark_q + exp.samples * exp.reward_mean) / (
-            evidence_prior_n + exp.samples
-        )
+        # Shrinkage uses real quality signals only: HTTP request volume must
+        # never dilute a model's quality prior or wash out penalties.
+        quality_samples = exp.quality_samples
+        concentration = evidence_prior_n + quality_samples
+        bucket_reward = exp.bucket_reward_mean
+        if soft_lanes and mode is RoutingMode.AUTO and bucket_reward is not None:
+            # One hierarchical blend of the static prior, the model EWMA and the
+            # bucket EWMA; weighting the already-shrunk bucket estimate by its
+            # sample count again would shrink the same observations twice.
+            bucket_samples = exp.bucket_quality_samples
+            model_reward = (
+                exp.model_reward_mean if exp.model_reward_mean is not None else exp.reward_mean
+            )
+            concentration = evidence_prior_n + BUCKET_PRIOR_N + bucket_samples
+            base_quality = (
+                evidence_prior_n * benchmark_q
+                + BUCKET_PRIOR_N * model_reward
+                + bucket_samples * bucket_reward
+            ) / concentration
+        else:
+            base_quality = (evidence_prior_n * benchmark_q + quality_samples * exp.reward_mean) / (
+                evidence_prior_n + quality_samples
+            )
 
         predicted_quality = base_quality
 
@@ -711,7 +1174,7 @@ def _score_candidates(
         # must not turn reliable priors into high-variance draws just because
         # they are hard.
         exploration_scale = max(3.0, 4.0 + mu * 6.0)
-        ts_concentration = max(exploration_scale, evidence_prior_n + exp.samples)
+        ts_concentration = max(exploration_scale, concentration)
         ts_alpha = max(0.5, ts_concentration * base_quality)
         ts_beta = max(0.5, ts_concentration * (1.0 - base_quality))
         should_sample = _should_sample_candidate_quality(
@@ -719,7 +1182,7 @@ def _score_candidates(
             mode=mode,
             tier=tier,
             candidate_quality=candidate_quality,
-            candidate_cost=cost_model.dollar_costs[model],
+            candidate_cost=cost_model.dollar_costs[arm_key],
             cheapest_cost=cost_model.cheapest_cost,
             bandit_config=bandit_state.config,
             features=features,
@@ -729,10 +1192,11 @@ def _score_candidates(
         elif bandit_state.active and candidate_quality is ServedQuality.PREMIUM:
             premium_exploration_blocked += 1
         exploration_bonus = 0.0
-        all_predicted_qualities[model] = predicted_quality
+        all_predicted_qualities[arm_key] = predicted_quality
 
+        # effective_latency is normalized elapsed time (higher = slower), so subtract it.
         auxiliary = (
-            weights.latency * exp.latency
+            -weights.latency * effective_latency
             + weights.reliability * exp.reliability
             + weights.cache_affinity * exp.cache_affinity
             + resolved_weights.quality_alignment_weight * quality_alignment
@@ -742,20 +1206,21 @@ def _score_candidates(
         )
         total = (
             resolved_weights.q_weight * predicted_quality
-            - (1.0 - resolved_weights.q_weight) * cost_model.actual_cost_norm[model]
+            - (1.0 - resolved_weights.q_weight) * cost_model.actual_cost_norm[arm_key]
             + auxiliary
         )
 
         ranked.append(
             CandidateScore(
                 model=model,
+                reasoning_effort=arm.effort,
                 total=total,
-                predicted_cost=cost_model.dollar_costs[model],
+                predicted_cost=cost_model.dollar_costs[arm_key],
                 predicted_quality=predicted_quality,
                 editorial=benchmark_q,
                 quality_prior_confidence=float(getattr(quality_estimate, "confidence", 0.0)),
                 cost=cost_norm,
-                latency=exp.latency,
+                latency=effective_latency,
                 reliability=exp.reliability,
                 cache_affinity=exp.cache_affinity,
                 quality_alignment=quality_alignment,
@@ -764,10 +1229,11 @@ def _score_candidates(
                 bandit_mean=exp.reward_mean,
                 exploration_bonus=exploration_bonus,
                 samples=exp.samples,
+                quality_samples=exp.quality_samples,
                 feedback_preference=exp.preference_ewma,
             )
         )
-    return ranked, all_predicted_qualities, premium_exploration_blocked
+    return ranked, all_predicted_qualities, premium_exploration_blocked, marginal_gain_lifts
 
 
 @dataclass(frozen=True, slots=True)
@@ -795,14 +1261,19 @@ def _rank_and_apply_guards(
     best_quality = max(all_predicted_qualities.values()) if all_predicted_qualities else 0.5
     quality_gate = best_quality * gate_fraction
 
+    def rank_key(score: CandidateScore) -> tuple[float, int]:
+        # Higher total wins; on an exact tie lower reasoning effort (and thus
+        # lower expected cost) wins, with stable order breaking remaining ties.
+        return (-score.total, _effort_order(score.reasoning_effort))
+
     gated = [s for s in ranked if s.predicted_quality >= quality_gate]
     if gated:
-        gated.sort(key=lambda s: s.total, reverse=True)
+        gated.sort(key=rank_key)
         below = [s for s in ranked if s.predicted_quality < quality_gate]
-        below.sort(key=lambda s: s.total, reverse=True)
+        below.sort(key=rank_key)
         ranked = gated + below
     else:
-        ranked.sort(key=lambda s: s.predicted_quality, reverse=True)
+        ranked.sort(key=lambda s: (-s.predicted_quality, _effort_order(s.reasoning_effort)))
 
     ranked, cost_guard_note = _apply_cost_sanity_guard(
         ranked,
@@ -859,6 +1330,9 @@ def _build_reasoning_parts(
     bandit_state: _BanditState,
     premium_exploration_blocked: int,
     cache_loss_priced: bool = False,
+    task_type: str | None = None,
+    escalation_prob: float | None = None,
+    marginal_gain_lifts: dict[str, float] | None = None,
 ) -> list[str]:
     """Assemble the human-readable reasoning trail for the decision."""
     reasoning_parts = [
@@ -866,6 +1340,10 @@ def _build_reasoning_parts(
         f"chooser=pool(complexity={complexity:.2f})",
         f"mode={mode.value}",
     ]
+    if task_type:
+        reasoning_parts.append(f"task-type={task_type}")
+    if escalation_prob is not None:
+        reasoning_parts.append(f"escalation-prob={escalation_prob:.2f}")
 
     if constraint_tags:
         reasoning_parts.append(f"constraints={','.join(constraint_tags)}")
@@ -877,6 +1355,11 @@ def _build_reasoning_parts(
         reasoning_parts.append(f"model-switch={features.previous_model}->{selected.model}")
         if cache_loss_priced:
             reasoning_parts.append("cache-loss-priced=switch")
+    if selected.reasoning_effort:
+        reasoning_parts.append(f"reasoning-effort={selected.reasoning_effort}")
+    selected_lift = (marginal_gain_lifts or {}).get(selected.model, 0.0)
+    if abs(selected_lift) >= 0.01:
+        reasoning_parts.append(f"marginal-gain={selected.model}({selected_lift:+.2f})")
     if abs(selected.feedback_preference) >= 0.05:
         reasoning_parts.append(f"feedback-preference={selected.feedback_preference:+.2f}")
     if pressure_rescue_note:
@@ -917,6 +1400,8 @@ def _build_decision(
     ranked: list[CandidateScore],
     weights: SelectionWeights,
     signal_votes: dict[str, Any] | None,
+    task_type: str | None = None,
+    escalation_prob: float | None = None,
 ) -> RoutingDecision:
     """Assemble the final RoutingDecision from the ranked candidates."""
     scorecards = [_candidate_scorecard(s).as_dict() for s in ranked]
@@ -932,11 +1417,14 @@ def _build_decision(
         },
         cost_estimate=selected.predicted_cost,
         savings=savings,
-        candidate_scores={s.model: s.total for s in ranked},
+        candidate_scores={s.score_key: s.total for s in ranked},
         candidate_scorecards=scorecards,
         weights_used=_weights_dict(weights),
         guardrail_notes=list(reasoning_parts),
         signal_votes=signal_votes or {},
+        reasoning_effort=selected.reasoning_effort,
+        escalation_prob=escalation_prob,
+        task_type=task_type,
     )
 
 
@@ -962,20 +1450,47 @@ def select_from_pool(
     served_qualities: dict[str, ServedQuality] | None = None,
     media_inputs: dict[str, frozenset[str]] | None = None,
     media_demand: MediaDemand | None = None,
+    tool_support: dict[str, bool] | None = None,
+    requires_tools: bool = False,
     context_lengths: dict[str, int | None] | None = None,
     signal_votes: dict[str, Any] | None = None,
     degrade: bool = False,
+    task_capabilities: dict[str, dict[str, float]] | None = None,
+    task_type: str | None = None,
+    quality_priors: dict[str, float] | None = None,
+    provider_stats: Any = None,
+    provider_mapping_keys: dict[str, tuple[str, ...]] | None = None,
+    stream: bool = False,
+    live_latency_norm: dict[str, float] | None = None,
+    escalation_prob: float | None = None,
+    task_weight: float = TASK_QUALITY_WEIGHT,
+    effort_by_tier: dict[str, dict[str, str]] | None = None,
+    joint_effort: bool = True,
+    effort_cost_multipliers: dict[str, float] | None = None,
+    effort_quality_lifts: dict[str, float] | None = None,
+    cache_stickiness: RoutingCacheStickinessConfig | None = None,
+    soft_lanes: bool = True,
+    soft_lane_alignment_scale: float = SOFT_LANE_ALIGNMENT_SCALE,
+    soft_lane_cost_gamma: float = SOFT_LANE_COST_GAMMA,
+    marginal_gain_prior: bool = True,
+    marginal_gain_scale: float = MARGINAL_GAIN_SCALE,
 ) -> RoutingDecision:
     """Select the best model from the full candidate pool.
 
     All available models compete; ``complexity`` drives the cost-vs-quality
-    trade-off via weight interpolation. ``degrade`` enables the graceful
-    degradation ladder (mode assignment, output half of the context window)
-    instead of refusing; the allowlist and explicit budget cap are never
-    relaxed.
+    trade-off via weight interpolation. Models whose ``effort_by_tier``
+    mapping exposes at least two efforts expand into (model, effort) arms when
+    ``joint_effort`` is enabled; arms share the filtered base candidates, so
+    constraints and allowlists apply identically. ``degrade`` enables the
+    graceful degradation ladder (mode assignment, output half of the context
+    window) instead of refusing; the allowlist and explicit budget cap are never
+    relaxed. In AUTO, ``soft_lanes`` keeps only genuine hard quality floors
+    (high step risk and continuity) and lets candidates compete across lanes
+    with a gentle alignment preference; BEST and FAST keep hard lane matching.
     """
     effective_rng = rng if rng is not None else _rng
     weights = selection_weights or SelectionWeights()
+    stickiness_config = cache_stickiness or RoutingCacheStickinessConfig()
     bc = bandit_config or BanditConfig()
     hard_constraints = constraints or RoutingConstraints()
     tier = _derive_tier(complexity)
@@ -990,6 +1505,8 @@ def select_from_pool(
         routing_assignments=routing_assignments,
         media_inputs=media_inputs,
         media_demand=media_demand,
+        tool_support=tool_support,
+        requires_tools=requires_tools,
         context_lengths=context_lengths,
         estimated_input_tokens=estimated_input_tokens,
         max_output_tokens=max_output_tokens,
@@ -1004,18 +1521,14 @@ def select_from_pool(
         raise _annotate_with_degradation_notes(exc, degradation_notes) from exc
     effective_output = _estimate_effective_output(prompt, tier, max_output_tokens)
 
-    candidates, quality_state = _apply_quality_guards_and_target(
-        candidates,
-        mode=mode,
-        tier=tier,
-        served_qualities=served_qualities,
-        features=effective_features,
-        complexity=complexity,
-        confidence=confidence,
-    )
-
     prev_snapshot = (
-        _experience_snapshot(model_experience, effective_features.previous_model, mode, tier)
+        _experience_snapshot(
+            model_experience,
+            effective_features.previous_model,
+            mode,
+            tier,
+            task_type=task_type,
+        )
         if effective_features.previous_model
         else None
     )
@@ -1028,24 +1541,84 @@ def select_from_pool(
         if prev_snapshot is not None and prev_snapshot.samples > 0
         else 0.0
     )
-    try:
-        cost_model = _build_cost_model(
-            candidates,
-            model_experience,
-            mode,
-            tier,
-            estimated_input_tokens=estimated_input_tokens,
-            effective_output=effective_output,
-            pricing=pricing,
-            hard_constraints=hard_constraints,
-            available_models=available_models,
-            previous_model=effective_features.previous_model,
-            prev_cache_affinity=prev_cache_affinity,
+    cache_incumbent = (
+        effective_features.previous_model
+        if effective_features.previous_model and prev_cache_affinity > 0.0
+        else None
+    )
+
+    feasible_models = candidates
+    guard_candidates, quality_state = _apply_quality_guards_and_target(
+        candidates,
+        mode=mode,
+        tier=tier,
+        served_qualities=served_qualities,
+        features=effective_features,
+        complexity=complexity,
+        confidence=confidence,
+        cache_incumbent=cache_incumbent,
+        soft_lanes=soft_lanes,
+    )
+    incumbent_quality = (served_qualities or {}).get(
+        effective_features.previous_model or ""
+    ) or effective_features.previous_served_quality
+    candidates, ratchet_note = _apply_cache_ratchet(
+        guard_candidates,
+        feasible_models,
+        previous_model=effective_features.previous_model,
+        incumbent_quality=incumbent_quality,
+        quality_by_model=quality_state.guard.quality_by_model,
+        context_tokens=estimated_input_tokens,
+        cache_warm=prev_cache_affinity > 0.0,
+        config=stickiness_config,
+    )
+
+    def _cost_model_for(candidate_models: list[str]) -> _CostModel:
+        arms = _build_arms(
+            candidate_models,
+            effort_by_tier=effort_by_tier,
+            joint_effort=joint_effort,
+            cost_multipliers=effort_cost_multipliers,
+            quality_lifts=effort_quality_lifts,
         )
-    except RoutingInfeasibleError as exc:
-        if not degradation_notes:
+        try:
+            return _build_cost_model(
+                arms,
+                model_experience,
+                mode,
+                tier,
+                estimated_input_tokens=estimated_input_tokens,
+                effective_output=effective_output,
+                pricing=pricing,
+                hard_constraints=hard_constraints,
+                available_models=available_models,
+                previous_model=effective_features.previous_model,
+                prev_cache_affinity=prev_cache_affinity,
+                cache_write_premium_ratio=stickiness_config.cache_write_premium_ratio,
+                task_capabilities=task_capabilities,
+                task_type=task_type,
+                quality_priors=quality_priors,
+                provider_stats=provider_stats,
+                provider_mapping_keys=provider_mapping_keys,
+                stream=stream,
+                live_latency_norm=live_latency_norm,
+                task_weight=task_weight,
+                soft_lanes=soft_lanes,
+                soft_lane_cost_gamma=soft_lane_cost_gamma,
+            )
+        except RoutingInfeasibleError as exc:
+            if not degradation_notes:
+                raise
+            raise _annotate_with_degradation_notes(exc, degradation_notes) from exc
+
+    try:
+        cost_model = _cost_model_for(candidates)
+    except RoutingInfeasibleError:
+        if not ratchet_note:
             raise
-        raise _annotate_with_degradation_notes(exc, degradation_notes) from exc
+        # The explicit budget cap outranks the ratchet; retry the wider lanes.
+        ratchet_note = f"cache-ratchet-skipped=budget({effective_features.previous_model})"
+        cost_model = _cost_model_for(guard_candidates)
 
     bandit_state = _resolve_bandit_state(bc, tier, mode, effective_features)
     resolved_weights = _compute_weights(
@@ -1057,19 +1630,32 @@ def select_from_pool(
         weights=weights,
         tier=tier,
         features=effective_features,
+        escalation_prob=escalation_prob,
+        soft_lanes=soft_lanes,
+        soft_lane_alignment_scale=soft_lane_alignment_scale,
     )
 
-    ranked, all_predicted_qualities, premium_exploration_blocked = _score_candidates(
-        cost_model,
-        quality_state=quality_state,
-        features=effective_features,
-        bandit_state=bandit_state,
-        mode=mode,
-        tier=tier,
-        complexity=complexity,
-        weights=weights,
-        resolved_weights=resolved_weights,
-        rng=effective_rng,
+    ranked, all_predicted_qualities, premium_exploration_blocked, marginal_gain_lifts = (
+        _score_candidates(
+            cost_model,
+            quality_state=quality_state,
+            features=effective_features,
+            bandit_state=bandit_state,
+            mode=mode,
+            tier=tier,
+            complexity=complexity,
+            weights=weights,
+            resolved_weights=resolved_weights,
+            rng=effective_rng,
+            stickiness_bonus=cache_stickiness_bonus(stickiness_config, estimated_input_tokens),
+            prompt=prompt,
+            task_type=task_type,
+            confidence=confidence,
+            escalation_prob=escalation_prob,
+            soft_lanes=soft_lanes,
+            marginal_gain_prior=marginal_gain_prior,
+            marginal_gain_scale=marginal_gain_scale,
+        )
     )
 
     ranked, guard_notes = _rank_and_apply_guards(
@@ -1112,8 +1698,13 @@ def select_from_pool(
             and selected.model != effective_features.previous_model
             and prev_cache_affinity > 0.0
         ),
+        task_type=task_type,
+        escalation_prob=escalation_prob,
+        marginal_gain_lifts=marginal_gain_lifts,
     )
     reasoning_parts.extend(degradation_notes)
+    if ratchet_note:
+        reasoning_parts.append(ratchet_note)
 
     return _build_decision(
         selected=selected,
@@ -1125,4 +1716,6 @@ def select_from_pool(
         ranked=ranked,
         weights=weights,
         signal_votes=signal_votes,
+        task_type=task_type,
+        escalation_prob=escalation_prob,
     )

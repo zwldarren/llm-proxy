@@ -1,9 +1,11 @@
 """One typed view over the process-lifetime services stored on ``app.state``.
 
 Every subsystem that outlives a request (config manager, pooled HTTP client,
-Redis, circuit breaker, provider stats, MCP manager, batch retention, protocol
-processors, web-search runtime) is read through this view instead of probing
-``app.state`` by attribute name. Required services raise
+Redis, circuit breaker, provider stats, experience store, MCP manager, batch
+retention, protocol processors, web-search runtime, and the routing process
+caches: conversation session, implicit-feedback tracker, static pool, embedding
+signal) is read through this view instead of probing ``app.state`` by attribute
+name. Required services raise
 :class:`~llm_proxy.core.exceptions.ConfigurationError` when the lifespan did not
 install them; optional ones return ``None`` and say so in the name. The
 production carrier is FastAPI's ``app.state``; ``RuntimeServices(State())`` is
@@ -32,7 +34,12 @@ if TYPE_CHECKING:
     from llm_proxy.database.redis_client import RedisClient
     from llm_proxy.http.client import ProviderHTTPClientManager
     from llm_proxy.mcp.manager import MCPProxyManager
+    from llm_proxy.routing.benchmark_sync import BenchmarkPriorStore
+    from llm_proxy.routing.implicit_feedback import ImplicitFeedbackTracker
     from llm_proxy.routing.model_experience import ModelExperienceStore
+    from llm_proxy.routing.orchestrator import ConversationSessionCache
+    from llm_proxy.routing.pool import StaticPoolCache
+    from llm_proxy.routing.signals.embedding_api import EmbeddingSignalCache
     from llm_proxy.web_search.interceptor import WebSearchInterceptor
 
 
@@ -134,6 +141,60 @@ class RuntimeServices:
         """
         return self._read("experience_store")
 
+    def routing_session_cache(self) -> ConversationSessionCache:
+        """The process-local conversation model-continuity cache.
+
+        Created on first use (same mutable-slot pattern as ``background_tasks``)
+        so both the router and the cascade path share one bounded cache.
+        """
+        from llm_proxy.routing.orchestrator import ConversationSessionCache
+
+        cache = self._read("routing_session_cache")
+        if not isinstance(cache, ConversationSessionCache):
+            cache = ConversationSessionCache()
+            self._state.routing_session_cache = cache
+        return cache
+
+    def implicit_feedback_tracker(self) -> ImplicitFeedbackTracker:
+        """The process-local implicit-feedback conversation tracker."""
+        from llm_proxy.routing.implicit_feedback import ImplicitFeedbackTracker
+
+        tracker = self._read("implicit_feedback_tracker")
+        if not isinstance(tracker, ImplicitFeedbackTracker):
+            tracker = ImplicitFeedbackTracker()
+            self._state.implicit_feedback_tracker = tracker
+        return tracker
+
+    def benchmark_store(self) -> BenchmarkPriorStore:
+        """The process-level benchmark-prior store (ADR-0021)."""
+        from llm_proxy.routing.benchmark_sync import BenchmarkPriorStore, get_benchmark_store
+
+        store = self._read("benchmark_store")
+        if not isinstance(store, BenchmarkPriorStore):
+            store = get_benchmark_store()
+            self._state.benchmark_store = store
+        return store
+
+    def static_pool_cache(self) -> StaticPoolCache:
+        """The bounded static candidate-pool cache keyed by ``config.models``."""
+        from llm_proxy.routing.pool import StaticPoolCache
+
+        cache = self._read("static_pool_cache")
+        if not isinstance(cache, StaticPoolCache):
+            cache = StaticPoolCache()
+            self._state.static_pool_cache = cache
+        return cache
+
+    def embedding_signal_cache(self) -> EmbeddingSignalCache:
+        """The in-memory embedding-vector and probe cache for remote Signal C."""
+        from llm_proxy.routing.signals.embedding_api import EmbeddingSignalCache
+
+        cache = self._read("embedding_signal_cache")
+        if not isinstance(cache, EmbeddingSignalCache):
+            cache = EmbeddingSignalCache()
+            self._state.embedding_signal_cache = cache
+        return cache
+
     def batch_retention_sweeper(self) -> BatchRetentionSweeper | None:
         """The process-lifetime batch-retention sweeper, or ``None`` when uninstalled."""
         return self._read("batch_retention_sweeper")
@@ -231,6 +292,10 @@ class RuntimeServices:
     def install_experience_store(self, store: ModelExperienceStore) -> None:
         """Install the routing experience store (``startup_experience_store``)."""
         self._state.experience_store = store
+
+    def install_benchmark_store(self, store: BenchmarkPriorStore) -> None:
+        """Install the benchmark-prior store (``startup_benchmark_sync``)."""
+        self._state.benchmark_store = store
 
     def install_batch_retention_sweeper(self, sweeper: BatchRetentionSweeper | None) -> None:
         """Install (or clear) the batch-retention sweeper (``startup_background_services``)."""

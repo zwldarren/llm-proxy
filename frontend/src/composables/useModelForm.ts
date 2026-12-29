@@ -42,6 +42,9 @@ export function emptyModelForm(): ModelCreate {
     auto_eligible: false,
     quality_tier: null,
     routing_assignments: null,
+    routing_effort_by_tier: null,
+    supports_tools: null,
+    routing_capabilities: null,
     supports_images: false,
     supports_audio_input: false,
     supports_video_input: false,
@@ -180,6 +183,8 @@ export function useModelForm() {
   const clearRoutingProfile = () => {
     form.value.quality_tier = null;
     form.value.routing_assignments = null;
+    form.value.routing_effort_by_tier = null;
+    form.value.routing_capabilities = null;
   };
 
   watch(
@@ -291,6 +296,9 @@ export function useModelForm() {
       auto_eligible: model.auto_eligible ?? false,
       // Seeded normalized: see clearRoutingProfile.
       quality_tier: model.auto_eligible ? (model.quality_tier ?? null) : null,
+      routing_effort_by_tier: model.auto_eligible ? (model.routing_effort_by_tier ?? null) : null,
+      routing_capabilities: model.auto_eligible ? (model.routing_capabilities ?? null) : null,
+      supports_tools: model.supports_tools ?? null,
       supports_images: model.supports_images ?? false,
       supports_audio_input: model.supports_audio_input ?? false,
       supports_video_input: model.supports_video_input ?? false,
@@ -330,7 +338,6 @@ export function useModelForm() {
     if (form.value.providers.some((p) => !p.provider_name)) return "models.providerNameRequired";
     if (form.value.providers.some((p) => !p.provider_model_name?.trim()))
       return "models.providerModelNameRequired";
-    if (form.value.auto_eligible && !form.value.quality_tier) return "models.qualityTierRequired";
     return null;
   }
 
@@ -344,6 +351,8 @@ export function useModelForm() {
     if (!data.auto_eligible) {
       data.quality_tier = null;
       data.routing_assignments = null;
+      data.routing_effort_by_tier = null;
+      data.routing_capabilities = null;
     }
     return {
       ...data,

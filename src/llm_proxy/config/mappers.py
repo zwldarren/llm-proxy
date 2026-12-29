@@ -16,6 +16,7 @@ from llm_proxy.config.types import (
     ProviderApiKeyConfig,
     ProviderConfig,
 )
+from llm_proxy.config.types.model import MODEL_METADATA_FIELDS
 from llm_proxy.core.exceptions import ConfigurationError
 
 if TYPE_CHECKING:
@@ -109,7 +110,11 @@ def map_model_record(record: ModelRecord) -> ModelConfig | None:
     """Map a :class:`ModelRecord` to a :class:`ModelConfig`; returns ``None``
     when the model has no provider mappings."""
     metadata = record.model_metadata.copy() if record.model_metadata else {}
-    parameter_overrides = metadata.pop("parameter_overrides", {})
+    extracted = {field: metadata.pop(field, None) for field in MODEL_METADATA_FIELDS}
+    parameter_overrides = extracted["parameter_overrides"] or {}
+    supports_tools = extracted["supports_tools"]
+    routing_effort_by_tier = extracted["routing_effort_by_tier"]
+    routing_capabilities = extracted["routing_capabilities"]
 
     providers_list: list[ModelProviderConfig] = []
     for mapping in record.provider_mappings:
@@ -143,9 +148,12 @@ def map_model_record(record: ModelRecord) -> ModelConfig | None:
         auto_eligible=record.auto_eligible,
         quality_tier=record.quality_tier,
         routing_assignments=record.routing_assignments,
+        routing_effort_by_tier=routing_effort_by_tier,
+        routing_capabilities=routing_capabilities,
         supports_images=record.supports_images,
         supports_audio_input=record.supports_audio_input,
         supports_video_input=record.supports_video_input,
+        supports_tools=supports_tools,
         supports_image_generation=record.supports_image_generation,
         supports_tts=record.supports_tts,
         supports_stt=record.supports_stt,

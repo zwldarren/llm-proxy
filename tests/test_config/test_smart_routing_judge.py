@@ -13,7 +13,7 @@ def test_the_judge_is_off_and_shadowed_by_default():
     assert judge.is_configured is False
     assert judge.shadow is True
     assert judge.modes == ["auto", "best"]
-    assert judge.deadline_s == 0.5
+    assert judge.deadline_s == 2.0
     assert judge.context_turns == 3
     assert judge.gate_is_open is False  # shadow-only sampling by default (ADR-0029)
     assert judge.not_low_anchor is False

@@ -20,16 +20,32 @@ or more providers with capability flags, context size, and prices.
 | **Pricing** | Model-level rates, optionally overridden per mapping (see below) |
 | **Parameter overrides** | Extra parameters injected by provider config → model → mapping (most specific wins) |
 | **Retry/timeout** | `max_retries` overrides the global default for this model |
-| **Smart routing fields** | `auto_eligible`, `quality_tier` (`economy`/`balanced`/`premium`), `routing_assignments`, used only when [smart routing](../api/routing.md) is on |
+| **Smart routing fields** | `auto_eligible`, `quality_tier` (optional override: `economy`/`balanced`/`premium`), `routing_assignments`, `routing_effort_by_tier`, `routing_capabilities` (optional per-task priors), `supports_tools`, used only when [smart routing](../api/routing.md) is on |
 
 Not every flag is enforced on the request path: `supports_images`,
 `supports_audio_input` and `supports_video_input` (together with `context_length`)
-filter smart-routing candidates, `supports_realtime` is enforced on the Realtime
+filter smart-routing candidates, `supports_tools: false` excludes a model from tool
+requests (`null` treats it as tool-capable), `supports_realtime` is enforced on the Realtime
 WebSocket, `supports_rerank` gates `/v1/rerank` (a model without it is rejected with
 `400`), and `supports_systemone` gates `/v1/systemone` and `/v1/decisions`. The
 remaining flags (`supports_image_generation`, `supports_tts`, `supports_stt`,
 `supports_embedding`) are catalog and display metadata; the corresponding audio and
 image endpoints are not gated by them.
+
+Marking a model `auto_eligible` is enough to put it in the smart-routing pool; no other
+routing field is required. The **Routing** tab of the model form keeps `quality_tier` and
+`routing_capabilities` in a collapsed **Advanced routing overrides** section. Leave
+`quality_tier` unset (Automatic in the form) and the router infers the lane from each
+model's benchmark overall score, using a manual `routing_capabilities.overall` when
+present and the synced Artificial Analysis Intelligence Index otherwise, ranked within
+the `auto_eligible` pool. Models without an overall prior are imputed from their price
+rank among untagged peers, and a pool with no overall prior uses price bands only: one
+untagged model is `economy`, two split `economy`/`premium`, and three or more fill the
+`economy`/`balanced`/`premium` thirds. An explicit `quality_tier` overrides the inferred
+lane and still drives `fast`/`best` lane guards, the cascade upgrade ladder
+(`served_qualities`), and escalation ranking. `routing_capabilities` entries override
+synced task priors only for the tasks you set; `overall` overrides the synced overall
+score used for ranking.
 
 ## Provider priority, weight and fallback {#provider-priority-and-fallback}
 

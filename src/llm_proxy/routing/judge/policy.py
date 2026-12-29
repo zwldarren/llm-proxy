@@ -73,6 +73,35 @@ def verdict_consumable(
     )
 
 
+def _message_contains_tool_result(message: dict[str, Any]) -> bool:
+    """True when a message carries an inline tool-result block (Anthropic/Responses)."""
+    if message.get("type") == "function_call_output":
+        return True
+    content = message.get("content")
+    if isinstance(content, list):
+        return any(
+            isinstance(part, dict) and part.get("type") in {"tool_result", "function_call_output"}
+            for part in content
+        )
+    return False
+
+
+def is_human_turn_start(messages: list[dict[str, Any]] | None) -> bool:
+    """True when the conversation ends with a new human message (not a tool step).
+
+    Allows both turn one and multi-turn human follow-ups while skipping
+    assistant-trailing turns and tool-loop steps (OpenAI ``role='tool'``,
+    Anthropic ``tool_result`` blocks, Responses ``function_call_output``).
+    """
+    rows = [m for m in (messages or []) if isinstance(m, dict)]
+    if not rows:
+        return False
+    last = rows[-1]
+    if last.get("role") != "user":
+        return False
+    return not _message_contains_tool_result(last)
+
+
 def is_first_turn(messages: list[dict[str, Any]] | None) -> bool:
     """True when this request opens a conversation rather than continuing one.
 
@@ -133,7 +162,18 @@ def plan_judge_consult(
         return JudgeConsultPlan(consult=False, reason=f"mode-not-judged({mode.value})")
     if is_background:
         return JudgeConsultPlan(consult=False, reason="background-call")
-    if not is_first_turn(messages):
+    if judge.judge_followups:
+        if not is_human_turn_start(messages):
+            rows = [m for m in (messages or []) if isinstance(m, dict)]
+            last = rows[-1] if rows else None
+            is_tool_step = last is not None and (
+                last.get("role") == "tool"
+                or bool(last.get("tool_calls"))
+                or _message_contains_tool_result(last)
+            )
+            reason = "tool-loop-step" if is_tool_step else "not-human-turn"
+            return JudgeConsultPlan(consult=False, reason=reason)
+    elif not is_first_turn(messages):
         return JudgeConsultPlan(consult=False, reason="not-first-turn")
 
     if judge.confidence_below is not None and confidence < judge.confidence_below:
@@ -255,6 +295,7 @@ class JudgeConsultation:
                 if verdict is not None and verdict.escalation_probability is not None
                 else None
             ),
+            "task_type": verdict.task_type if verdict is not None else None,
             "upstream_confidence": (
                 round(verdict.upstream_confidence, 4)
                 if verdict is not None and verdict.upstream_confidence is not None
@@ -277,8 +318,9 @@ __all__ = [
     "JudgeConsultPlan",
     "JudgeConsultation",
     "complexity_band_fires",
-    "not_low_anchor_fires",
     "is_first_turn",
+    "is_human_turn_start",
+    "not_low_anchor_fires",
     "plan_judge_consult",
     "verdict_consumable",
 ]

@@ -18,6 +18,12 @@ from llm_proxy.routing.assets import asset_path
 logger = get_logger(__name__)
 
 
+def _get_online_calibration_path() -> Path:
+    from llm_proxy.routing.assets import data_dir
+
+    return data_dir() / "calibration_params_online.json"
+
+
 @dataclass
 class PlattCalibrator:
     """Temperature-scaling calibrator matching the ``_Calibrator`` protocol."""
@@ -32,10 +38,11 @@ class PlattCalibrator:
 
 
 def load_calibration_temperature() -> float:
-    """Load the vendored Platt temperature; degrade gracefully to 1.0 (identity
-    calibration) on any failure, per the routing package's asset policy."""
+    """Load the online hot-swap Platt temperature when present, else the
+    vendored asset; degrade gracefully to 1.0 on any failure."""
     try:
-        path = asset_path("calibration_params.json")
+        online = _get_online_calibration_path()
+        path = online if online.exists() else asset_path("calibration_params.json")
         return float(orjson.loads(path.read_text())["temperature"])
     except Exception:
         logger.warning("calibration_params.json unavailable; using temperature 1.0", exc_info=True)

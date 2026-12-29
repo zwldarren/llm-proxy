@@ -1010,14 +1010,15 @@ export default {
     autoEligible: "Auto-Eligible",
     autoEligibleHelp:
       "When enabled, this model can be automatically selected by smart routing for virtual models (auto/fast/best).",
+    autoRoutingAutoProfileHint:
+      "Quality tier and task priors are filled automatically from benchmark data, pricing and live feedback — you can leave advanced overrides blank.",
     qualityTier: "Quality Tier",
     qualityTierHelp:
-      "Required when auto-eligible is enabled. The served quality tier for this model. Used by smart routing to match requests to appropriate models.",
+      "Optional manual override on top of the automatic tier. Leave it on Automatic to let the server derive the tier from benchmark scores and price.",
+    qualityTierAuto: "Automatic (inferred from benchmarks & price)",
     qualityTierEconomy: "Economy",
     qualityTierBalanced: "Balanced",
     qualityTierPremium: "Premium",
-    qualityTierSelect: "Select a tier",
-    qualityTierRequired: "Quality tier is required when auto-eligible is enabled.",
     routingAssignments: "Routing Assignments",
     routingAssignmentsHelp:
       "Assign this model to one or more virtual models for smart routing. When set, the model will only be considered for the selected modes.",
@@ -1025,6 +1026,45 @@ export default {
       "Configure how this model participates in smart routing. Eligibility and routing profile control which virtual models (auto/fast/best) can select it and how it ranks against peers.",
     routingEligibilityHeader: "Eligibility",
     routingProfileHeader: "Routing Profile",
+    advancedRoutingOverrides: "Advanced routing overrides",
+    advancedOverridesAuto: "Auto (recommended)",
+    advancedOverridesCustom: "Custom",
+    routingDerivedTierLabel: "Effective tier",
+    routingSourceManual: "Manual override",
+    routingSourceBenchmark: "AA benchmark",
+    routingSourcePrice: "Price-inferred",
+    routingTierAutoPrefix: "Auto",
+    routingSyncedPriorBadge: "AA {score}",
+    routingSyncedPlaceholder: "Auto {score}",
+    routingCapabilities: "Domain Capability Priors",
+    routingCapabilitiesHelp:
+      "Optional manual overrides on top of the automatic priors (0-1 per task domain: coding, math_reasoning, factual_qa, writing_translation, extraction_format, general). Leave all blank to let the server fill priors from benchmark data and live feedback; a value lets a model win its specialty at lower cost.",
+    routingEffortByTier: "Reasoning Effort by Tier",
+    routingEffortByTierHelp:
+      "Optional reasoning_effort applied when smart routing serves this model at a given tier and the client did not set one.",
+    effortUnset: "Not set",
+    routingCapabilityLabel: {
+      coding: "Coding",
+      math_reasoning: "Math reasoning",
+      factual_qa: "Factual Q&A",
+      writing_translation: "Writing & translation",
+      extraction_format: "Extraction & formatting",
+      general: "General",
+    },
+    routingTierLabel: {
+      simple: "Simple",
+      medium: "Medium",
+      complex: "Complex",
+    },
+    routingEffortLabel: {
+      none: "None",
+      minimal: "Minimal",
+      low: "Low",
+      medium: "Medium",
+      high: "High",
+      xhigh: "Extra high",
+      max: "Max",
+    },
     pricingSync: {
       fetching: "Fetching pricing…",
       fetchFailed: "Failed to fetch pricing.",
@@ -1213,6 +1253,8 @@ export default {
       unchanged: "Unchanged",
       setValue: "Set",
       clearValue: "Clear",
+      qualityTierAutoClear: "Automatic (clear override)",
+      qualityTierHint: "Leave automatic to derive tiers from benchmarks and pricing.",
       on: "On",
       off: "Off",
       providerActionLabel: "Provider mapping action",
@@ -1432,6 +1474,140 @@ export default {
     help: "The strategy only orders providers within the highest available priority group — higher-priority providers are always tried first. Per-request fallback walks the same ordering.",
   },
   smartRouting: {
+    localSignalsTitle: "Local Semantic Signals & Model Specialization",
+    localSignalsDescription:
+      "Zero-dependency local semantic classification plus per-domain capability priors and execution-time safety nets.",
+    semanticEnable: "Local Semantic Signal (Model2Vec)",
+    semanticEnableDescription:
+      "Use the bundled distilled semantic classifier (no network call, <0.1ms CPU) alongside structural signals to recognize task type and complexity.",
+    semanticWeight: "Semantic Signal Weight",
+    semanticWeightDescription: "Relative ensemble weight of the local semantic signal.",
+    semanticMinConfidence: "Semantic Minimum Confidence",
+    semanticMinConfidenceDescription:
+      "Minimum semantic probability to treat the semantic vote as decisive for task capability selection.",
+    embeddingEnable: "Remote Embedding Signal",
+    embeddingEnableDescription:
+      "Supplement local signals with an embedding API probe on ambiguous, non-trivial turns only. Skipped on simple or already-confident requests.",
+    embeddingModel: "Embedding Model",
+    embeddingModelDescription:
+      "Model marked as supporting embeddings. Vectors are cached in memory and failures fall back to local routing.",
+    capabilitiesEnable: "Task-Specialized Model Selection",
+    capabilitiesEnableDescription:
+      "Match task domains (coding, math, factual QA, writing, extraction) against per-model capability priors and bucketed experience.",
+    taskWeight: "Domain Prior Blend",
+    taskWeightDescription:
+      "How strongly per-(model, task) capability priors weigh against generic quality priors.",
+    useEscalationProb: "Continuous Escalation Probability",
+    useEscalationProbDescription:
+      "Use the semantic classifier's continuous escalation probability for smooth cost-quality trade-offs instead of discrete anchors only.",
+    jointEffort: "Joint Model & Reasoning Effort Routing",
+    jointEffortDescription:
+      "Compete (model, reasoning_effort) pairs together in one cost-quality ranking when a model configures multiple effort levels.",
+    softLanes: "Cross-Lane Soft Scoring (AUTO)",
+    softLanesDescription:
+      "Let all feasible lanes compete on quality and log-ratio cost in AUTO mode instead of hard-filtering by tier.",
+    marginalGainPrior: "Marginal-Gain Knowledge Prior",
+    marginalGainPriorDescription:
+      "Boost higher-tier models on short context-free factual lookups when no manual per-task capability prior is set.",
+    autoSyncBenchmarks: "Auto-Sync Benchmark Priors",
+    autoSyncBenchmarksDescription:
+      "Fetch public Artificial Analysis scores from OpenRouter's model catalog to infer tiers and baseline priors automatically.",
+    benchmarkRefreshInterval: "Benchmark Refresh Interval (s)",
+    benchmarkRefreshIntervalDescription:
+      "How often the background task refreshes benchmark priors (60s – 604800s; default 21600s / 6h).",
+    benchmarkUrl: "Benchmark Catalog URL",
+    benchmarkUrlDescription:
+      "OpenRouter-compatible model metadata endpoint. Override if your deployment routes through a mirror or internal proxy.",
+    benchmarkStatusLabel: "Benchmark Sync Status",
+    benchmarkSyncNow: "Sync now",
+    benchmarkSyncing: "Syncing…",
+    benchmarkSyncSuccess: "Synced benchmarks for {matched}/{total} auto-eligible models",
+    benchmarkSyncFailed: "Benchmark sync failed",
+    benchmarkNeverSynced: "Not synced yet",
+    benchmarkMatchedCount: "{matched}/{total} auto-eligible matched",
+    benchmarkLastSynced: "Last synced {time}",
+    experienceTitle: "Online Routing Experience",
+    experienceDescription:
+      "Learned per-model and per-task quality EWMAs from implicit feedback and cascades. Stale buckets decay automatically over time.",
+    experienceEmpty: "No routing experience recorded yet.",
+    experienceResetAll: "Reset all",
+    experienceResetModel: "Reset",
+    experienceResetSuccess: "Cleared learned routing experience",
+    experienceResetFailed: "Failed to reset routing experience",
+    experienceQualitySamples: "{n} quality signals",
+    experienceReward: "reward {score}",
+    privacyEnable: "Privacy-Constrained Routing",
+    privacyEnableDescription:
+      "Keep requests containing PII, API keys, or private IPs on private/local providers (default: ollama, vllm, sglang). Requests fail closed when no private model is available.",
+    implicitFeedbackEnable: "Implicit Quality Feedback",
+    implicitFeedbackEnableDescription:
+      "Learn from rapid retries, explicit user corrections, and consecutive tool verification failures to adjust per-model and per-task quality estimates.",
+    cascadeEnable: "Deterministic Response Cascade",
+    cascadeEnableDescription:
+      "When an auto-routed model returns an empty answer, malformed tool arguments, or schema-violating JSON, automatically retry once on a stronger model.",
+    cascadeStreaming: "Cascade on Streaming Prefetch",
+    cascadeStreamingDescription:
+      "Apply cascade checks within the streaming prefetch window where deterministically detectable.",
+    cascadeMaxEscalations: "Maximum Escalations",
+    cascadeMaxEscalationsDescription: "Maximum number of quality-lane upgrades per request.",
+    cascadeOnEmpty: "Retry Empty Responses",
+    cascadeOnEmptyDescription: "Escalate when the model returns no text and no tool calls.",
+    cascadeOnInvalidToolArgs: "Retry Malformed Tool Arguments",
+    cascadeOnInvalidToolArgsDescription:
+      "Escalate when a tool call's arguments are not valid JSON.",
+    cascadeOnSchemaViolation: "Retry Schema Violations",
+    cascadeOnSchemaViolationDescription:
+      "Escalate when a JSON Schema-constrained response fails to parse or violates the requested schema.",
+    cascadeOnTruncation: "Retry Truncated Responses",
+    cascadeOnTruncationDescription:
+      "Escalate when a structured or tool-call response stops at max tokens.",
+    cascadeEscalateOnPlainTextLength: "Retry Truncated Plain Text",
+    cascadeEscalateOnPlainTextLengthDescription:
+      "Also escalate plain-text responses cut off by a length limit (off by default because it may be a user-set budget).",
+    cascadeOnRepetition: "Retry Repetition Loops",
+    cascadeOnRepetitionDescription:
+      "Escalate when the response repeats the same n-gram or block pathologically.",
+    cascadeOnRefusal: "Retry Template Refusals",
+    cascadeOnRefusalDescription:
+      "Escalate short boilerplate refusals that often indicate an under-tiered model.",
+    cascadeExpectedCostGate: "Expected-Cost Direct Strong",
+    cascadeExpectedCostGateDescription:
+      "Skip the cheap attempt and serve directly on the stronger model when expected cost is lower.",
+    cascadeOnLowConfidence: "Retry Low-Confidence Logprobs",
+    cascadeOnLowConfidenceDescription:
+      "Escalate when returned token logprobs indicate low confidence and a threshold is set below.",
+    cascadeMaxMeanNll: "Mean NLL Threshold",
+    cascadeMaxMeanNllDescription:
+      "Mean negative log-likelihood above which a logprob-carrying response escalates. Empty disables it.",
+    cascadeConformalAlpha: "Conformal Risk Alpha",
+    cascadeConformalAlphaDescription:
+      "Split-conformal false-escalation budget for content/uncertainty triggers. Empty disables the gate.",
+    cacheStickinessEnable: "Cache-Aware Stickiness",
+    cacheStickinessEnableDescription:
+      "Scale the conversation incumbency bonus with context length and price prompt-cache write costs when switching.",
+    cacheStickinessWritePremium: "Cache-Write Premium Ratio",
+    cacheStickinessWritePremiumDescription:
+      "Cost of a cache-write token relative to a fresh input token on the model a switch lands on (1.0 disables it).",
+    cacheStickinessRatchet: "Long-Session Quality Ratchet",
+    cacheStickinessRatchetDescription:
+      "Do not downgrade below the incumbent quality lane on long warm sessions.",
+    privacyDetectEmail: "Detect Email Addresses",
+    privacyDetectEmailDescription: "Match email-shaped text before routing.",
+    privacyDetectPhone: "Detect Phone Numbers",
+    privacyDetectPhoneDescription: "Match CN mobile and international phone numbers.",
+    privacyDetectCnIdCard: "Detect CN ID Cards",
+    privacyDetectCnIdCardDescription: "Match valid 18-character CN ID card numbers.",
+    privacyDetectApiKey: "Detect API Keys & Secrets",
+    privacyDetectApiKeyDescription:
+      "Match common API key prefixes, PEM private-key headers, and bearer tokens.",
+    privacyDetectPrivateIp: "Detect Private IPs",
+    privacyDetectPrivateIpDescription: "Match RFC1918 IPv4 and IPv6 ULA addresses.",
+    privacyDetectCreditCard: "Detect Credit Cards",
+    privacyDetectCreditCardDescription: "Match Luhn-valid card numbers.",
+    privacyPrivateModels: "Private Models",
+    privacyPrivateModelsDescription:
+      "Comma-separated model names allowed for sensitive requests (combined with private providers).",
+    privacyPrivateModelsPlaceholder: "local-model, another-local-model",
     title: "Smart Routing",
     description: "Configure intelligent model routing with virtual models (auto/fast/best).",
     enable: "Enable Smart Routing",
@@ -1464,12 +1640,15 @@ export default {
     judgeModelNone:
       "No System One model is configured. Mark a model as a System One model in Models first.",
     judgeModelPlaceholder: "Select a model",
+    judgeFollowups: "Judge Follow-up Turns",
+    judgeFollowupsDescription:
+      "Also consult the judge on later human turns (tool-loop steps and assistant-trailing turns are never judged). Turn off to judge first turns only.",
     judgeModes: "Judged Modes",
     judgeModesDescription:
       "Virtual models whose turns may be judged. 'fast' is usually left out: cheap model choice is its purpose, and a judge call works against it.",
     judgeGate: "When to Ask",
     judgeGateDescription:
-      "The judge is only consulted on the first turn of a conversation. This decides which of those turns are worth asking about. ShadowOnly keeps asking to the sample rate below, which is the measured posture.",
+      "By default the judge is consulted on human turns (including follow-ups when enabled above). This decides which of those turns are worth asking about. ShadowOnly keeps asking to the sample rate below, which is the measured posture.",
     judgeGateShadowOnly: "Shadow sampling only",
     judgeGateAlways: "Every eligible turn",
     judgeGateAnchor: "When the ask isn't trivial",
@@ -2503,11 +2682,16 @@ export default {
       guardrails: "Guardrails",
       candidateScores: "Candidate Scorecards",
       model: "Model",
+      servedQuality: "Tier",
+      prior: "Prior",
+      estCost: "Est. Cost",
       total: "Total",
       cost: "Cost",
       latency: "Latency",
       reliability: "Reliability",
       quality: "Quality",
+      cascadeTitle: "Cascade Escalation",
+      selectedBadge: "Selected",
       judge: "Routing Judge",
       judgeVerdict: "Verdict",
       judgeAbstained: "abstained",

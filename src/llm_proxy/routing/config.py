@@ -16,6 +16,36 @@ VIRTUAL_MODEL_IDS: frozendict[RoutingMode, str] = frozendict(
 )
 
 
+def bool_setting(cfg: object, name: str, default: bool) -> bool:
+    value = getattr(cfg, name, default) if cfg is not None else default
+    return value if isinstance(value, bool) else default
+
+
+def int_setting(cfg: object, name: str, default: int) -> int:
+    value = getattr(cfg, name, default) if cfg is not None else default
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    return value
+
+
+def float_setting(cfg: object, name: str, default: float) -> float:
+    value = getattr(cfg, name, default) if cfg is not None else default
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return default
+    return float(value)
+
+
+def mapping_setting(cfg: object, name: str) -> dict[str, float] | None:
+    value = getattr(cfg, name, None) if cfg is not None else None
+    if not isinstance(value, dict):
+        return None
+    return {
+        str(key): float(item)
+        for key, item in value.items()
+        if isinstance(item, int | float) and not isinstance(item, bool)
+    }
+
+
 def routing_mode_from_model(model_id: str) -> RoutingMode | None:
     """Resolve a model ID string to a RoutingMode, or None if not a virtual model."""
     normalized = (model_id or "").strip().lower()

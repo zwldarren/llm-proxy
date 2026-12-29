@@ -21,6 +21,12 @@ from llm_proxy.api.routers.config.helpers import (
 )
 from llm_proxy.api.schemas.common import validate_email
 from llm_proxy.api.schemas.server_config import (
+    BenchmarkSyncStatus,
+    ExperienceResetRequest,
+    ExperienceResetResponse,
+    ModelExperienceSummaryRead,
+    ModelRoutingProfileRead,
+    SmartRoutingStatusResponse,
     WebSearchProviderDetails,
     WebSearchProvidersResponse,
 )
@@ -33,7 +39,15 @@ from llm_proxy.config.server_settings import (
 )
 from llm_proxy.config.types.web_search import WEB_SEARCH_PROVIDERS
 from llm_proxy.core.exceptions import ValidationError
+from llm_proxy.http.client import ProviderHTTPClientManager
 from llm_proxy.notifications.email import send_email
+from llm_proxy.routing.benchmark_sync import (
+    DEFAULT_BENCHMARK_URL,
+    DEFAULT_FETCH_TIMEOUT_S,
+    sync_benchmark_priors,
+)
+from llm_proxy.routing.pool import describe_pool_routing_profiles
+from llm_proxy.services import runtime_services
 
 router = APIRouter(
     prefix="/server", tags=["configuration"], dependencies=[Depends(require_admin_role)]
@@ -181,3 +195,91 @@ async def send_console_auth_test_email(payload: TestEmailRequest, request: Reque
             },
         )
     return {"sent": True, "transport": transport.kind}
+
+
+def _build_smart_routing_status(request: Request, config) -> SmartRoutingStatusResponse:
+    services = runtime_services(request)
+    store = services.benchmark_store()
+    profiles_raw = describe_pool_routing_profiles(config, store=store)
+    bench_status = store.status_snapshot()
+    cap_cfg = config.smart_routing.capabilities
+    auto_eligible_names = {
+        name for name, model in config.models.items() if getattr(model, "auto_eligible", False)
+    }
+    matched_auto = sum(1 for name in auto_eligible_names if name in bench_status["priors"])
+    experience_store = services.experience_store()
+    experience_rows = experience_store.summary() if experience_store is not None else []
+    return SmartRoutingStatusResponse(
+        benchmarks=BenchmarkSyncStatus(
+            enabled=bool(cap_cfg.auto_sync_benchmarks),
+            url=cap_cfg.benchmark_url,
+            refresh_interval_s=cap_cfg.benchmark_refresh_interval_s,
+            last_synced_at=bench_status["last_synced_at"],
+            last_error=bench_status["last_error"],
+            catalog_size=bench_status["catalog_size"],
+            matched_count=matched_auto,
+            total_auto_eligible=len(auto_eligible_names),
+        ),
+        profiles={name: ModelRoutingProfileRead(**data) for name, data in profiles_raw.items()},
+        experience=[ModelExperienceSummaryRead(**row) for row in experience_rows],
+    )
+
+
+@router.get("/smart-routing/status", response_model=SmartRoutingStatusResponse)
+async def get_smart_routing_status(request: Request) -> SmartRoutingStatusResponse:
+    """Return live AA benchmark sync telemetry, inferred model tiers and online experience."""
+    config = await get_config_from_state(request)
+    return _build_smart_routing_status(request, config)
+
+
+@router.post("/smart-routing/benchmarks/sync", response_model=SmartRoutingStatusResponse)
+async def trigger_benchmark_sync(request: Request) -> SmartRoutingStatusResponse:
+    """Trigger an immediate Artificial Analysis benchmark sync from the configured URL."""
+    config = await get_config_from_state(request)
+    services = runtime_services(request)
+    http_manager = services.http_client_or_none()
+    if http_manager is None:
+        raise HTTPException(
+            status_code=503,
+            detail={"message": "HTTP client is not initialized", "code": "http_unavailable"},
+        )
+    client = (
+        await http_manager.get_client("benchmark-sync")
+        if isinstance(http_manager, ProviderHTTPClientManager)
+        else http_manager.client
+    )
+    cap_cfg = config.smart_routing.capabilities
+    url = (cap_cfg.benchmark_url or "").strip() or DEFAULT_BENCHMARK_URL
+    try:
+        await sync_benchmark_priors(
+            config,
+            client,
+            url=url,
+            timeout=DEFAULT_FETCH_TIMEOUT_S,
+            store=services.benchmark_store(),
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "message": f"Benchmark sync failed: {exc}",
+                "code": "benchmark_sync_failed",
+            },
+        ) from exc
+    return _build_smart_routing_status(request, config)
+
+
+@router.post("/smart-routing/experience/reset", response_model=ExperienceResetResponse)
+async def reset_smart_routing_experience(
+    payload: ExperienceResetRequest,
+    request: Request,
+    session: AsyncSession = get_async_session_dep,
+) -> ExperienceResetResponse:
+    """Clear learned online routing experience for one model or all models."""
+    services = runtime_services(request)
+    store = services.experience_store()
+    if store is None:
+        return ExperienceResetResponse(cleared=0, model=payload.model)
+    cleared = await store.reset(payload.model, session=session)
+    await session.commit()
+    return ExperienceResetResponse(cleared=cleared, model=payload.model)

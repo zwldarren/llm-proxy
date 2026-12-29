@@ -1,3 +1,4 @@
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -432,3 +433,188 @@ async def test_resolution_reads_the_shared_experience_store(monkeypatch):
     await _resolve(_judge_ready_config(RoutingJudgeConfig(enabled=False)), services_override=store)
 
     assert captured["experience_store"] is store
+
+
+@pytest.mark.asyncio
+async def test_orchestrate_uses_sticky_header_session_id(monkeypatch):
+    from types import SimpleNamespace
+
+    from starlette.datastructures import State
+
+    from llm_proxy.config.types.smart_routing import RoutingJudgeConfig
+    from llm_proxy.core.request_type import RequestType
+    from llm_proxy.routing import orchestrator as orch
+    from llm_proxy.routing.types import RoutingDecision, RoutingMode, Tier
+    from llm_proxy.services import RuntimeServices
+
+    captured: dict = {}
+
+    async def fake_resolve(**kwargs):
+        captured.update(kwargs)
+        return RoutingDecision(
+            model="m1",
+            tier=Tier.MEDIUM,
+            complexity=0.4,
+            confidence=0.8,
+            reasoning={"text": "ok"},
+            cost_estimate=0.0,
+            savings=0.0,
+            conversation_key=kwargs["conversation_key"],
+        )
+
+    class _FakeConfigManager:
+        async def get_smart_routing_config(self):
+            return SimpleNamespace(enabled=True, mode_weights={"auto": 0.65})
+
+    class _FakeRedis:
+        def __init__(self):
+            self.gets: list[str] = []
+            self.sets: list[tuple[str, int, str]] = []
+
+        async def get(self, key: str):
+            self.gets.append(key)
+            return b"prev-model"
+
+        async def setex(self, key: str, ttl: int, value: str):
+            self.sets.append((key, ttl, value))
+
+    monkeypatch.setattr(orch, "resolve_virtual_model", fake_resolve)
+    monkeypatch.setattr(
+        orch, "extract_messages_for_routing", lambda _req: [{"role": "user", "content": "hi"}]
+    )
+
+    services = RuntimeServices(State())
+    redis = _FakeRedis()
+    result = await orch.orchestrate_smart_routing(
+        model_name=RoutingMode.AUTO.value,
+        request=SimpleNamespace(),
+        request_type=RequestType.CHAT,
+        config=_judge_ready_config(RoutingJudgeConfig(enabled=False)),
+        config_manager=_FakeConfigManager(),  # type: ignore[arg-type]
+        services=services,
+        request_id="req-1",
+        session_id="proxy-sess",
+        redis=redis,
+        header_session_id="client-hdr-sess",
+    )
+    await asyncio.gather(*services.background_tasks())
+
+    assert result is not None
+    assert captured["conversation_key"] == "client-hdr-sess"
+    assert captured["previous_model"] == "prev-model"
+    assert redis.gets == ["routing:conv:client-hdr-sess:last_model"]
+    assert redis.sets == [("routing:conv:client-hdr-sess:last_model", 1800, "m1")]
+
+
+@pytest.mark.asyncio
+async def test_resolver_threads_capability_and_semantic_config(monkeypatch):
+    from llm_proxy.config.types.smart_routing import (
+        RoutingCapabilityConfig,
+        RoutingJudgeConfig,
+        RoutingLocalSemanticConfig,
+        SmartRoutingConfig,
+    )
+    from llm_proxy.routing import api as routing_api
+
+    config = _judge_ready_config(RoutingJudgeConfig())
+    config.smart_routing = SmartRoutingConfig(
+        enabled=True,
+        capabilities=RoutingCapabilityConfig(task_weight=0.8),
+        semantic_signal=RoutingLocalSemanticConfig(min_confidence=0.42, max_chars=1234),
+    )
+    captured: dict = {}
+    orig_classify = routing_api.classify
+    classify_kwargs: dict = {}
+
+    def spy_classify(messages, features=None, **kwargs):
+        classify_kwargs.update(kwargs)
+        return orig_classify(messages, features, **kwargs)
+
+    monkeypatch.setattr(routing_api, "classify", spy_classify)
+    _stub_route(monkeypatch, captured)
+    await _resolve(config)
+    assert classify_kwargs["semantic_min_confidence"] == 0.42
+    assert classify_kwargs["semantic_max_chars"] == 1234
+    assert captured["task_weight"] == 0.8
+
+
+@pytest.mark.asyncio
+async def test_embedding_extra_vote_merges_without_recomputing_signals(monkeypatch):
+    from llm_proxy.config.types.smart_routing import (
+        RoutingEmbeddingSignalConfig,
+        RoutingJudgeConfig,
+        SmartRoutingConfig,
+    )
+    from llm_proxy.routing import api as routing_api
+    from llm_proxy.routing import resolver
+    from llm_proxy.routing.types import TierVote
+
+    config = _judge_ready_config(RoutingJudgeConfig())
+    config.smart_routing = SmartRoutingConfig(
+        enabled=True,
+        embedding_signal=RoutingEmbeddingSignalConfig(enabled=True, model="embed", weight=0.4),
+    )
+    captured: dict = {}
+    _stub_route(monkeypatch, captured)
+    extra_vote = TierVote(0, 0.9)
+
+    async def fake_embed(messages, **kwargs):
+        return extra_vote
+
+    monkeypatch.setattr(resolver, "predict_embedding_vote", fake_embed)
+    monkeypatch.setattr(resolver, "_embedding_signal_warranted", lambda m, c: True)
+
+    calls = {"prepare": 0, "features": 0, "sig_b": 0, "local": 0}
+    orig_prepare = routing_api._v2_prepare
+
+    def spy_prepare(*args, **kwargs):
+        calls["prepare"] += 1
+        return orig_prepare(*args, **kwargs)
+
+    orig_features = routing_api.extract_routing_features
+
+    def spy_features(*args, **kwargs):
+        calls["features"] += 1
+        return orig_features(*args, **kwargs)
+
+    orig_sig_b = routing_api._get_sig_b
+
+    def spy_sig_b():
+        calls["sig_b"] += 1
+        return orig_sig_b()
+
+    orig_local = routing_api._local_semantic_predict
+
+    def spy_local(*args, **kwargs):
+        calls["local"] += 1
+        return orig_local(*args, **kwargs)
+
+    monkeypatch.setattr(routing_api, "_v2_prepare", spy_prepare)
+    monkeypatch.setattr(routing_api, "extract_routing_features", spy_features)
+    monkeypatch.setattr(routing_api, "_get_sig_b", spy_sig_b)
+    monkeypatch.setattr(routing_api, "_local_semantic_predict", spy_local)
+
+    messages = [
+        {"role": "user", "content": "Explain the trade-offs of Paxos versus Raft consensus."}
+    ]
+    await _resolve(config, messages=messages)
+    assert calls == {"prepare": 1, "features": 1, "sig_b": 1, "local": 1}
+    assert captured["classification"].v2.vote_c == extra_vote
+
+
+@pytest.mark.asyncio
+async def test_resolve_threads_cache_stickiness_config(monkeypatch):
+    from llm_proxy.config.types.smart_routing import (
+        RoutingCacheStickinessConfig,
+        RoutingJudgeConfig,
+    )
+
+    config = _judge_ready_config(RoutingJudgeConfig(enabled=False))
+    stickiness = RoutingCacheStickinessConfig(enabled=False, base_stickiness=0.31)
+    config.smart_routing.cache_stickiness = stickiness
+    captured: dict = {}
+    _stub_route(monkeypatch, captured)
+
+    await _resolve(config)
+
+    assert captured["cache_stickiness"] is stickiness

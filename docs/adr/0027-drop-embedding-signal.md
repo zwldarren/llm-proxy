@@ -2,7 +2,13 @@
 
 ## Status
 
-Accepted (2026-10).
+Accepted (2026-10). Superseded in part by
+[ADR-0074](0074-semantic-signal-and-adaptive-routing.md) (2026-12), which adds a
+pure-Python folded Model2Vec Signal C with no ML runtime dependencies; the
+removal of ONNX/XGBoost and the optional `smart-routing` ML extra stands. The
+`smart_routing.embedding_signal` configuration key returned in ADR-0074 with
+different semantics (an optional API-backed embedding probe, not the removed
+local BGE ONNX/XGBoost signal).
 
 ## Context
 

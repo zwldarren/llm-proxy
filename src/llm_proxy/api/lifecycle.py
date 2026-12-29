@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 
@@ -474,9 +476,9 @@ async def startup_experience_store(app: FastAPI) -> None:
     from llm_proxy.routing.model_experience import ModelExperienceStore
 
     store = ModelExperienceStore()
-    try:
-        from llm_proxy.database import get_async_session_context
+    from llm_proxy.database import get_async_session_context
 
+    try:
         async with get_async_session_context() as session:
             hydrated = await store.hydrate(session)
     except Exception:  # noqa: BLE001 - a cold cache must not block startup
@@ -484,6 +486,58 @@ async def startup_experience_store(app: FastAPI) -> None:
     else:
         logger.debug(f"Experience store hydrated: {hydrated} models")
     runtime_services(app).install_experience_store(store)
+    store.start_background_flusher(get_async_session_context, interval_s=5.0)
+
+
+async def startup_benchmark_sync(
+    app: FastAPI,
+) -> tuple[asyncio.Task[None], asyncio.Event]:
+    """Launch the benchmark-prior refresh loop without blocking startup.
+
+    The loop re-reads the config each tick, so operator changes (enabled flag,
+    interval, URL) apply without a restart. Fetch errors stay contained so a
+    benchmark outage can never fail the lifespan.
+    """
+    from llm_proxy.routing.benchmark_sync import benchmark_sync_loop, get_benchmark_store
+
+    services = runtime_services(app)
+    services.install_benchmark_store(get_benchmark_store())
+    config_manager = services.config_manager()
+
+    async def _http_client_getter():
+        # Resolve per tick so the loop always uses the live shared pool.
+        manager = runtime_services(app).http_client()
+        if isinstance(manager, ProviderHTTPClientManager):
+            return await manager.get_client("benchmark-sync")
+        return manager.client
+
+    stop_event = asyncio.Event()
+
+    async def _run() -> None:
+        try:
+            await benchmark_sync_loop(config_manager, _http_client_getter, stop_event)
+        except Exception as exc:  # noqa: BLE001 - background task must never fail lifespan
+            logger.warning(f"Benchmark sync task stopped unexpectedly: {exc}")
+
+    task = asyncio.create_task(_run(), name="benchmark-sync")
+    return task, stop_event
+
+
+async def shutdown_benchmark_sync(
+    task: asyncio.Task[None] | None,
+    stop_event: asyncio.Event | None,
+) -> None:
+    """Signal the sync loop to stop, waiting briefly before cancelling it."""
+    if stop_event is not None:
+        stop_event.set()
+    if task is None:
+        return
+    try:
+        await asyncio.wait_for(task, timeout=5)
+    except TimeoutError, asyncio.CancelledError:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
 
 async def shutdown_services(app: FastAPI) -> None:
@@ -527,6 +581,9 @@ async def shutdown_services(app: FastAPI) -> None:
     if web_search_interceptor := services.web_search_interceptor():
         await web_search_interceptor.close()
         logger.info("Web search interceptor closed")
+
+    if experience_store := services.experience_store():
+        await experience_store.stop_background_flusher()
 
     # MCP shutdown needs database sessions (McpServerRepository), so it must run before
     # the engine is disposed. close_db() stays last: any component that lazily recreates

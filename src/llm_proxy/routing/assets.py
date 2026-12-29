@@ -13,6 +13,7 @@ import platformdirs
 _ASSET_NAMES = (
     "model.json",
     "calibration_params.json",
+    "semantic_head.bin",
 )
 
 
@@ -24,15 +25,21 @@ def _data_dir() -> Path:
     return Path(platformdirs.user_data_dir("llm-proxy", "llm-proxy")) / "routing-assets"
 
 
+def data_dir() -> Path:
+    """The routing-assets data directory (tests patch ``_data_dir``)."""
+    return _data_dir()
+
+
 def ensure_assets_deployed() -> Path:
     """Copy packaged assets to the data dir if missing; return that dir."""
-    target = _data_dir()
+    target = data_dir()
     target.mkdir(parents=True, exist_ok=True)
     src = _package_assets_dir()
     for name in _ASSET_NAMES:
         t = target / name
-        if not t.exists():
-            shutil.copy2(src / name, t)
+        src_file = src / name
+        if not t.exists() and src_file.exists():
+            shutil.copy2(src_file, t)
     return target
 
 

@@ -3,7 +3,9 @@
 ## Status
 
 Accepted (2026-10). Amends ADR-0028 (shipped gate default) and refines ADR-0027's
-resulting ensemble (A+B only) — it does not overturn either's decision basis.
+resulting ensemble (A+B only) — it does not overturn either's decision basis. The
+structural corroboration cap and discrete ensemble anchors were subsequently
+amended by [ADR-0074](0074-semantic-signal-and-adaptive-routing.md) (2026-12).
 Covers the ensemble's over-tier fixes, the gate posture they produced, and the
 follow-up measurement round that turned the judge from "consulted or not" into
 "consulted, then obeyed or held" (all measured on the same two recorded corpora

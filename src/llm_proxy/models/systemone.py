@@ -48,6 +48,9 @@ class InternalSystemOneRequest:
     _raw_protocol_data: dict[str, Any] | None = field(default=None, repr=False)
     user_facing_model: str | None = field(default=None, repr=False)
 
+    def raw_protocol_data(self) -> dict[str, Any] | None:
+        return self._raw_protocol_data
+
 
 @dataclass
 class InternalSystemOneResponse:

@@ -10,7 +10,9 @@ attempt, no retry), and these helpers never record a circuit-breaker failure.
 
 import asyncio
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Any
 
 from llm_proxy.config.types.model import ModelConfig, ProviderSelectionStrategy
 from llm_proxy.config.types.provider import ProviderConfig
@@ -27,6 +29,7 @@ from llm_proxy.core.provider_keys import ProviderKeyRuntime
 from llm_proxy.core.provider_selector import ProviderSelectionResult, create_provider_selector
 from llm_proxy.core.provider_stats import ProviderStatsStore
 from llm_proxy.http.client import AsyncSession, ProviderHTTPClientManager
+from llm_proxy.models.embedding import InternalEmbeddingRequest, InternalEmbeddingResponse
 from llm_proxy.models.systemone import InternalSystemOneRequest, InternalSystemOneResponse
 from llm_proxy.observability.logger import get_logger
 
@@ -60,6 +63,21 @@ class InternalCallOutcome:
     @property
     def ok(self) -> bool:
         """True when a response came back."""
+        return self.response is not None
+
+
+@dataclass(frozen=True)
+class InternalEmbeddingOutcome:
+    """Result of one out-of-band embedding call (fail-open on any error)."""
+
+    response: InternalEmbeddingResponse | None = None
+    error: str | None = None
+    latency_ms: float = 0.0
+    provider_name: str | None = None
+    provider_model_name: str | None = None
+
+    @property
+    def ok(self) -> bool:
         return self.response is not None
 
 
@@ -150,28 +168,28 @@ def select_internal_provider(
     return selector.select_next_provider(acquire_probe=False)
 
 
-async def call_systemone(
-    request: InternalSystemOneRequest,
+async def _run_internal_call(
+    call: Callable[[BaseAdapter, ProviderSelectionResult], Awaitable[Any]],
     *,
     model_config: ModelConfig | None,
     provider_configs: dict[str, ProviderConfig],
-    http_client: AsyncSession | None = None,
-    http_client_manager: ProviderHTTPClientManager | None = None,
-    circuit_breaker: CircuitBreakerStore | None = None,
-    stats_store: ProviderStatsStore | None = None,
-    key_runtime: ProviderKeyRuntime | None = None,
-    unknown_fields_policy: str | None = None,
-    unsupported_block_policy: str | None = None,
-    deadline_s: float = DEFAULT_INTERNAL_DEADLINE_S,
-) -> InternalCallOutcome:
-    """Evaluate a System One request inside a hard deadline, never raising.
+    http_client: AsyncSession | None,
+    http_client_manager: ProviderHTTPClientManager | None,
+    circuit_breaker: CircuitBreakerStore | None,
+    stats_store: ProviderStatsStore | None,
+    key_runtime: ProviderKeyRuntime | None,
+    unknown_fields_policy: str | None,
+    unsupported_block_policy: str | None,
+    deadline_s: float,
+) -> tuple[Any | None, str | None, float, str | None, str | None]:
+    """One deadline-bounded internal provider call with key rotation on key errors.
 
-    A key-level failure may rotate to the next key of the same provider within the
-    same deadline; provider-level failures are not retried (ADR-0018).
+    Returns ``(response, error, latency_ms, provider_name, provider_model_name)``.
+    Provider-level failures are not retried (ADR-0018).
     """
     started = time.perf_counter()
     if model_config is None:
-        return InternalCallOutcome(error="unknown model", latency_ms=0.0)
+        return None, "unknown model", 0.0, None, None
 
     selector = create_provider_selector(
         model_config=model_config,
@@ -184,16 +202,13 @@ async def call_systemone(
     )
     selection = selector.select_next_provider(acquire_probe=False)
     if selection is None:
-        return InternalCallOutcome(
-            error="no available provider",
-            latency_ms=(time.perf_counter() - started) * 1000.0,
-        )
+        return None, "no available provider", (time.perf_counter() - started) * 1000.0, None, None
 
     # An adapter built without a client opens and owns one; resolve the pooled
     # session first so it does not leak a client of its own.
     owns_client = http_client is None
     http_client_resolved = http_client
-    response: InternalSystemOneResponse | None = None
+    response: Any | None = None
     failure: Exception | None = None
     try:
         if http_client_resolved is None and http_client_manager is not None:
@@ -214,7 +229,7 @@ async def call_systemone(
                     api_key=selection.api_key,
                 )
                 try:
-                    response = await adapter.systemone(request)
+                    response = await call(adapter, selection)
                     break
                 except Exception as exc:  # noqa: BLE001 - classify and maybe rotate key
                     status = getattr(exc, "status_code", None)
@@ -238,33 +253,111 @@ async def call_systemone(
                             logger.debug("internal call client close failed", exc_info=True)
     except TimeoutError:
         # The caller's deadline, not the transport's minutes-long read timeout.
-        return InternalCallOutcome(
-            error=f"deadline exceeded ({deadline_s:g}s)",
-            latency_ms=(time.perf_counter() - started) * 1000.0,
-            provider_name=selection.provider_name,
-            provider_model_name=selection.provider_model_name,
+        return (
+            None,
+            f"deadline exceeded ({deadline_s:g}s)",
+            (time.perf_counter() - started) * 1000.0,
+            selection.provider_name,
+            selection.provider_model_name,
         )
     except Exception as exc:  # noqa: BLE001 - an internal failure is an abstention
         failure = exc
 
+    latency_ms = (time.perf_counter() - started) * 1000.0
     if failure is not None or response is None:
         detail = str(failure).strip() if failure is not None else ""
-        return InternalCallOutcome(
-            error=(
-                f"{failure.__class__.__name__}: {detail}"
-                if failure is not None and detail
-                else (failure.__class__.__name__ if failure is not None else "empty response")
-            ),
-            latency_ms=(time.perf_counter() - started) * 1000.0,
-            provider_name=selection.provider_name,
-            provider_model_name=selection.provider_model_name,
+        error = (
+            f"{failure.__class__.__name__}: {detail}"
+            if failure is not None and detail
+            else (failure.__class__.__name__ if failure is not None else "empty response")
         )
+        return None, error, latency_ms, selection.provider_name, selection.provider_model_name
+    return response, None, latency_ms, selection.provider_name, selection.provider_model_name
 
+
+async def call_systemone(
+    request: InternalSystemOneRequest,
+    *,
+    model_config: ModelConfig | None,
+    provider_configs: dict[str, ProviderConfig],
+    http_client: AsyncSession | None = None,
+    http_client_manager: ProviderHTTPClientManager | None = None,
+    circuit_breaker: CircuitBreakerStore | None = None,
+    stats_store: ProviderStatsStore | None = None,
+    key_runtime: ProviderKeyRuntime | None = None,
+    unknown_fields_policy: str | None = None,
+    unsupported_block_policy: str | None = None,
+    deadline_s: float = DEFAULT_INTERNAL_DEADLINE_S,
+) -> InternalCallOutcome:
+    """Evaluate a System One request inside a hard deadline, never raising."""
+    response, error, latency_ms, provider_name, provider_model_name = await _run_internal_call(
+        lambda adapter, _selection: adapter.systemone(request),
+        model_config=model_config,
+        provider_configs=provider_configs,
+        http_client=http_client,
+        http_client_manager=http_client_manager,
+        circuit_breaker=circuit_breaker,
+        stats_store=stats_store,
+        key_runtime=key_runtime,
+        unknown_fields_policy=unknown_fields_policy,
+        unsupported_block_policy=unsupported_block_policy,
+        deadline_s=deadline_s,
+    )
     return InternalCallOutcome(
         response=response,
-        latency_ms=(time.perf_counter() - started) * 1000.0,
-        provider_name=selection.provider_name,
-        provider_model_name=selection.provider_model_name,
+        error=error,
+        latency_ms=latency_ms,
+        provider_name=provider_name,
+        provider_model_name=provider_model_name,
+    )
+
+
+async def call_embedding(
+    request: InternalEmbeddingRequest,
+    *,
+    model_config: ModelConfig | None,
+    provider_configs: dict[str, ProviderConfig],
+    http_client: AsyncSession | None = None,
+    http_client_manager: ProviderHTTPClientManager | None = None,
+    circuit_breaker: CircuitBreakerStore | None = None,
+    stats_store: ProviderStatsStore | None = None,
+    key_runtime: ProviderKeyRuntime | None = None,
+    unknown_fields_policy: str | None = None,
+    unsupported_block_policy: str | None = None,
+    deadline_s: float = DEFAULT_INTERNAL_DEADLINE_S,
+) -> InternalEmbeddingOutcome:
+    """Call an embedding upstream inside a hard deadline, never raising."""
+
+    async def _call_adapter(adapter: BaseAdapter, selection: ProviderSelectionResult) -> Any:
+        effective_req = request
+        if selection.provider_model_name:
+            effective_req = InternalEmbeddingRequest(
+                model=selection.provider_model_name,
+                input=request.input,
+                encoding_format=request.encoding_format,
+                dimensions=request.dimensions,
+            )
+        return await adapter.embeddings(effective_req)
+
+    response, error, latency_ms, provider_name, provider_model_name = await _run_internal_call(
+        _call_adapter,
+        model_config=model_config,
+        provider_configs=provider_configs,
+        http_client=http_client,
+        http_client_manager=http_client_manager,
+        circuit_breaker=circuit_breaker,
+        stats_store=stats_store,
+        key_runtime=key_runtime,
+        unknown_fields_policy=unknown_fields_policy,
+        unsupported_block_policy=unsupported_block_policy,
+        deadline_s=deadline_s,
+    )
+    return InternalEmbeddingOutcome(
+        response=response,
+        error=error,
+        latency_ms=latency_ms,
+        provider_name=provider_name,
+        provider_model_name=provider_model_name,
     )
 
 
@@ -273,7 +366,9 @@ __all__ = [
     "INTERNAL_CALL_ATTEMPTS",
     "INTERNAL_CLOSE_TIMEOUT_S",
     "InternalCallOutcome",
+    "InternalEmbeddingOutcome",
     "build_provider_adapter",
+    "call_embedding",
     "call_systemone",
     "select_internal_provider",
 ]

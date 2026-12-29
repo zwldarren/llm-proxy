@@ -246,6 +246,37 @@ class TestCacheLossPricing:
         decision = self._select(store, routing_features=None)
         assert not any("cache-loss-priced" in p for p in decision.reasoning["parts"])
 
+    def test_per_model_cached_read_price_overrides_default_ratio(self):
+        """Anthropic-style 0.1x cache read discounts more than the 0.5x fallback."""
+        store = self._store_with_affinity(0.8)
+        pricing = {
+            "m/prev": ModelPricing(1.0, 4.0, cached_read_price=0.1),
+            "m/other": ModelPricing(1.0, 4.0),
+        }
+        decision = self._select(
+            store,
+            routing_features=RoutingFeatures(previous_model="m/prev"),
+            pricing=pricing,
+        )
+        cards = {c["model"]: c for c in decision.candidate_scorecards}
+        # m/prev: 100k * (1 - (1 - 0.1) * 0.8) = 28k full-price-equivalent input + 100 output.
+        assert cards["m/prev"]["predicted_cost"] == pytest.approx(0.0284)
+
+    def test_zero_cached_read_price_is_honored(self):
+        store = self._store_with_affinity(0.5)
+        pricing = {
+            "m/prev": ModelPricing(1.0, 4.0, cached_read_price=0.0),
+            "m/other": ModelPricing(1.0, 4.0),
+        }
+        decision = self._select(
+            store,
+            routing_features=RoutingFeatures(previous_model="m/prev"),
+            pricing=pricing,
+        )
+        cards = {c["model"]: c for c in decision.candidate_scorecards}
+        # m/prev: 100k * (1 - 1.0 * 0.5) = 50k input + 100 output.
+        assert cards["m/prev"]["predicted_cost"] == pytest.approx(0.0504)
+
 
 class TestRefusalsStayDiagnosable:
     """A relaxation that fired before a refusal is part of the refusal's story."""

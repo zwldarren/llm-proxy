@@ -71,6 +71,8 @@ class ProviderSelectionStage(PipelineStage):
                 # Kept with the decision it may have changed, not in a separate row.
                 "judge": getattr(decision, "judge", None),
             }
+            if getattr(decision, "reasoning_effort", None):
+                routing_meta["reasoning_effort"] = decision.reasoning_effort
             if context.verbose_routing_logs:
                 routing_meta.update(
                     {

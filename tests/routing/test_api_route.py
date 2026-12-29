@@ -1,6 +1,9 @@
 """Tests for the route() orchestration entry point (ported from UncommonRoute)."""
 
+import random
+
 import orjson
+import pytest
 
 from llm_proxy.routing.api import route
 from llm_proxy.routing.config import DEFAULT_CONFIG
@@ -310,7 +313,6 @@ def test_substance_structural_high_floor_vanishes_through_capped_vote(monkeypatc
     # at cap-eligible confidence (>= 0.95) -> the cap holds B at MEDIUM.
     monkeypatch.setattr(routing_api, "_get_sig_a", lambda: _FixedVoteSignal(1, 0.60))
     monkeypatch.setattr(routing_api, "_get_sig_b", lambda: _FixedVoteSignal(3, 0.96))
-    monkeypatch.setattr(routing_api, "_latest_user_has_high_substance", lambda row: True)
 
     result = routing_api._v2_classify(
         [{"role": "user", "content": "Design a distributed rate limiter with sliding windows."}],
@@ -321,3 +323,90 @@ def test_substance_structural_high_floor_vanishes_through_capped_vote(monkeypatc
     assert "v2:structural-high-cap=1" in result.signals_text
     assert "v2:substance-structural-high-floor" not in result.signals_text
     assert "v2:substance-complexity-floor" not in result.signals_text
+
+
+# ─── Judge v4 task type and escalation probability wiring ───
+
+
+def test_judge_v4_task_type_and_escalation_probability_reach_selection():
+    from llm_proxy.routing.judge.policy import JudgeConsultation, JudgeConsultPlan
+    from llm_proxy.routing.judge.rubric import JudgeVerdict
+
+    messages = [
+        {
+            "role": "user",
+            "content": "Implement a thread-safe ring buffer in Python with unit tests.",
+        }
+    ]
+    baseline = route(
+        messages=messages,
+        features=None,
+        pool=_pool(),
+        mode=RoutingMode.AUTO,
+        config=DEFAULT_CONFIG,
+        experience_store=ModelExperienceStore(),
+        rng=random.Random(3),
+    )
+    consultation = JudgeConsultation(
+        plan=JudgeConsultPlan(consult=True, reason="gate:open"),
+        model="judge",
+        verdict=JudgeVerdict(
+            tier=Tier.SIMPLE,
+            probabilities={"simple": 0.9},
+            task_type="coding",
+            escalation_probability=0.77,
+        ),
+    )
+    dec = route(
+        messages=messages,
+        features=None,
+        pool=_pool(),
+        mode=RoutingMode.AUTO,
+        config=DEFAULT_CONFIG,
+        experience_store=ModelExperienceStore(),
+        judge=consultation,
+        rng=random.Random(3),
+    )
+    assert baseline.task_type == "coding"
+    assert dec.task_type == "coding"
+    assert dec.escalation_prob == pytest.approx(0.77)
+    assert dec.signal_votes["task_type"] == "coding"
+    assert dec.signal_votes["escalation_prob"] == round(0.77, 4)
+    assert any("task-type=coding" in part for part in dec.reasoning["parts"])
+
+    general = JudgeConsultation(
+        plan=JudgeConsultPlan(consult=True, reason="gate:open"),
+        model="judge",
+        verdict=JudgeVerdict(
+            tier=Tier.SIMPLE,
+            probabilities={"simple": 0.9},
+            task_type="general",
+            escalation_probability=None,
+        ),
+    )
+    kept = route(
+        messages=messages,
+        features=None,
+        pool=_pool(),
+        mode=RoutingMode.AUTO,
+        config=DEFAULT_CONFIG,
+        experience_store=ModelExperienceStore(),
+        judge=general,
+        rng=random.Random(3),
+    )
+    assert kept.task_type == "coding"
+    assert kept.escalation_prob == pytest.approx(baseline.escalation_prob)
+
+
+def test_empty_user_content_classifies_without_recursion():
+    from llm_proxy.routing import api as routing_api
+
+    result = routing_api.classify([{"role": "user", "content": ""}])
+    assert result.v2.tier_id in {0, 1, 2, 3}
+
+
+def test_smart_routing_safety_defaults():
+    from llm_proxy.config.types.smart_routing import RoutingCascadeConfig, RoutingJudgeConfig
+
+    assert RoutingCascadeConfig().enabled is False
+    assert RoutingJudgeConfig().judge_followups is True

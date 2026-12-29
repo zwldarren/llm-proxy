@@ -223,6 +223,7 @@ declare module 'vue' {
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     RoutingJudgePanel: typeof import('./src/components/settings/sections/RoutingJudgePanel.vue')['default']
+    RoutingLocalSignalsPanel: typeof import('./src/components/settings/sections/RoutingLocalSignalsPanel.vue')['default']
     RunInspector: typeof import('./src/components/playground/RunInspector.vue')['default']
     ScrollArea: typeof import('./src/components/ui/scroll-area/ScrollArea.vue')['default']
     ScrollBar: typeof import('./src/components/ui/scroll-area/ScrollBar.vue')['default']

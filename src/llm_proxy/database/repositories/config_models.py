@@ -4,6 +4,7 @@ from sqlalchemy import delete
 from sqlalchemy.orm import selectinload
 from sqlalchemy.sql import select
 
+from llm_proxy.config.types.model import MODEL_METADATA_FIELDS
 from llm_proxy.database.repositories.base import BaseRepository
 from llm_proxy.database.repositories.config_providers import ProviderRepository
 from llm_proxy.database.tables import ModelProviderRecord, ModelRecord
@@ -33,14 +34,22 @@ class ModelRepository(BaseRepository):
         self._provider_repo = ProviderRepository(session)
 
     def _prepare_model_data(self, **kwargs: Any) -> dict[str, Any]:
-        """Moves parameter_overrides into model_metadata, stripping fields stored
-        on provider mappings instead."""
-        return self._prepare_metadata_data(
+        """Moves metadata-backed routing/override fields into model_metadata."""
+        metadata_fields = {
+            field: kwargs.pop(field, None)
+            for field in MODEL_METADATA_FIELDS
+            if field != "parameter_overrides"
+        }
+        prepared = self._prepare_metadata_data(
             kwargs,
             parameter_overrides_key="parameter_overrides",
             metadata_key="model_metadata",
             keys_to_remove=["input_cost_per_1m", "output_cost_per_1m"],
         )
+        for field, value in metadata_fields.items():
+            if value is not None:
+                prepared["model_metadata"][field] = value
+        return prepared
 
     async def _create_provider_mappings(
         self,
@@ -177,9 +186,11 @@ class ModelRepository(BaseRepository):
         if new_name is not None and new_name != name:
             model.name = new_name
 
-        metadata_updates = {}
-        if "parameter_overrides" in kwargs:
-            metadata_updates["parameter_overrides"] = kwargs.pop("parameter_overrides")
+        metadata_updates = {
+            meta_key: kwargs.pop(meta_key)
+            for meta_key in MODEL_METADATA_FIELDS
+            if meta_key in kwargs
+        }
 
         if metadata_updates:
             metadata = model.model_metadata.copy() if model.model_metadata else {}

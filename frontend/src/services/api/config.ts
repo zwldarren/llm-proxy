@@ -38,7 +38,9 @@ import type {
   RateLimitsConfig,
   ResilienceConfig,
   SecurityConfig,
+  ExperienceResetResponse,
   SmartRoutingConfig,
+  SmartRoutingStatusResponse,
   SyncMetadataResponse,
   SyncPricingResponse,
   TracingConfig,
@@ -147,6 +149,13 @@ export const smartRoutingApi = {
   getConfig: () => http.get<SmartRoutingConfig>(`${BASE_URL}/server/smart-routing`),
   updateConfig: (data: Partial<SmartRoutingConfig>) =>
     http.put<SmartRoutingConfig>(`${BASE_URL}/server/smart-routing`, data),
+  getStatus: () => http.get<SmartRoutingStatusResponse>(`${BASE_URL}/server/smart-routing/status`),
+  syncBenchmarks: () =>
+    http.post<SmartRoutingStatusResponse>(`${BASE_URL}/server/smart-routing/benchmarks/sync`, {}),
+  resetExperience: (model?: string | null) =>
+    http.post<ExperienceResetResponse>(`${BASE_URL}/server/smart-routing/experience/reset`, {
+      model: model ?? null,
+    }),
 };
 
 export const providerSelectionApi = {

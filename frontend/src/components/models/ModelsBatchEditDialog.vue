@@ -712,12 +712,17 @@ function requestOpen(value: boolean) {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="unchanged">{{ t("models.batchEdit.unchanged") }}</SelectItem>
-                    <SelectItem value="clear">{{ t("models.batchEdit.clearValue") }}</SelectItem>
+                    <SelectItem value="clear">{{
+                      t("models.batchEdit.qualityTierAutoClear")
+                    }}</SelectItem>
                     <SelectItem value="ECONOMY">{{ modelTierLabel(t, "ECONOMY") }}</SelectItem>
                     <SelectItem value="BALANCED">{{ modelTierLabel(t, "BALANCED") }}</SelectItem>
                     <SelectItem value="PREMIUM">{{ modelTierLabel(t, "PREMIUM") }}</SelectItem>
                   </SelectContent>
                 </Select>
+                <p class="text-[11px] text-muted-foreground leading-normal">
+                  {{ t("models.batchEdit.qualityTierHint") }}
+                </p>
               </div>
             </div>
 

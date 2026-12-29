@@ -166,6 +166,10 @@ async def _build_request_context(
     request_id = facts.request_id
     facts.session_id = session_id
 
+    from llm_proxy.providers.session_headers import get_client_upstream_session_id
+
+    header_session_id = get_client_upstream_session_id()
+
     routing_decision = None
     requested_model = None
     routing_result = await orchestrate_smart_routing(
@@ -178,6 +182,8 @@ async def _build_request_context(
         request_id=request_id,
         session_id=session_id,
         redis=redis,
+        header_session_id=header_session_id,
+        allowed_models=facts.allowed_models,
     )
     if routing_result is not None:
         routing_decision = routing_result.routing_decision
@@ -258,13 +264,12 @@ async def _build_request_context(
     # provider strategy itself only reads it for ``session_sticky``. It prefers the
     # client's own session header (ADR-0052) over a hash of the first user message.
     strategy = config.provider_selection.strategy
-    from llm_proxy.providers.session_headers import get_client_upstream_session_id
     from llm_proxy.routing.message_extract import extract_messages_for_routing
 
     conv_key = sticky_conversation_key(
         request,
         extract_messages_for_routing(request),
-        header_session_id=get_client_upstream_session_id(),
+        header_session_id=header_session_id,
         proxy_session_id=session_id,
     )
 
@@ -325,9 +330,21 @@ async def _build_request_context(
         )
 
         experience_store = services.experience_store() or ModelExperienceStore()
-        ctx.on_request_completed = lambda event_context, success: observe_model_experience(
-            experience_store, event_context, ctx, success=success
-        )
+        provider_stats = services.provider_stats()
+
+        async def _observe_completion(event_context: Any, success: bool) -> None:
+            state = orchestrator.state
+            mapping_key = state.last_selected_key or state.current_mapping_key
+            await observe_model_experience(
+                experience_store,
+                event_context,
+                ctx,
+                success=success,
+                stats_store=provider_stats,
+                mapping_key=mapping_key,
+            )
+
+        ctx.on_request_completed = _observe_completion
     if requested_model is not None:
         ctx.requested_model = requested_model
         # Preserve the user-facing virtual model so early-failure error logs record

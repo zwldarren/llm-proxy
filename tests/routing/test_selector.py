@@ -304,3 +304,29 @@ def test_feedback_preference_visible_in_scorecards():
     cards = {c["model"]: c for c in dec.candidate_scorecards}
     assert cards["m/a"]["feedback_preference"] == pytest.approx(-0.22)
     assert cards["m/b"]["feedback_preference"] == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("mode", [RoutingMode.FAST, RoutingMode.AUTO])
+def test_lower_latency_scores_higher_than_slower_model(mode):
+    store = ModelExperienceStore()
+    store._cache = {
+        "m/slow": ModelExperience(name="m/slow", samples=50, reward_mean=0.8, latency=0.9),
+        "m/fast": ModelExperience(name="m/fast", samples=50, reward_mean=0.8, latency=0.1),
+    }
+    pricing = {"m/slow": ModelPricing(1.0, 2.0), "m/fast": ModelPricing(1.0, 2.0)}
+    dec = select_from_pool(
+        complexity=0.5,
+        mode=mode,
+        confidence=0.9,
+        reasoning_text="latency direction test",
+        available_models=["m/slow", "m/fast"],
+        estimated_input_tokens=100,
+        max_output_tokens=100,
+        prompt="write a small helper function",
+        pricing=pricing,
+        model_experience=store,
+        bandit_config=BanditConfig(enabled=False),
+        served_qualities={"m/slow": ServedQuality.BALANCED, "m/fast": ServedQuality.BALANCED},
+    )
+    assert dec.model == "m/fast"
+    assert dec.candidate_scores["m/fast"] > dec.candidate_scores["m/slow"]

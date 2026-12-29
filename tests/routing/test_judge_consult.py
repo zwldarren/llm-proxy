@@ -15,7 +15,7 @@ from llm_proxy.core.internal_call import InternalCallOutcome
 from llm_proxy.models.systemone import InternalSystemOneResponse
 from llm_proxy.routing.judge.consult import consult_judge
 from llm_proxy.routing.judge.policy import JudgeConsultPlan
-from llm_proxy.routing.judge.rubric import ESCALATION_QUESTION, TIER_QUESTION
+from llm_proxy.routing.judge.rubric import ESCALATION_QUESTION, TASK_TYPE_QUESTION, TIER_QUESTION
 from llm_proxy.routing.types import Tier
 
 MESSAGES = [{"role": "user", "content": "Summarise this PR."}]
@@ -90,7 +90,7 @@ async def test_a_verdict_is_parsed_and_the_call_is_configured(monkeypatch):
     request = captured["request"]
     assert request.model == "judge"
     assert request.state["current_request"] == "Summarise this PR."
-    assert set(request.questions) == {TIER_QUESTION, ESCALATION_QUESTION}
+    assert set(request.questions) == {TIER_QUESTION, ESCALATION_QUESTION, TASK_TYPE_QUESTION}
     # The deadline is the caller's, and there is exactly one attempt.
     assert captured["deadline_s"] == 0.4
     # No consumption bar configured: every non-abstaining verdict owns the tier.
