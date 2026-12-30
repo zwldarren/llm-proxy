@@ -56,6 +56,72 @@ def _get_model(request: Any) -> str:
     return getattr(request, "model", "")
 
 
+def _prompt_excerpt(request: Any, event_context: Any) -> str:
+    """Latest user-turn text for the async auditor, preferring raw wire messages."""
+    from llm_proxy.routing.message_extract import (
+        extract_messages_for_routing,
+        message_text,
+    )
+
+    body = getattr(event_context, "request_body", None)
+    raw_messages = body.get("messages") if isinstance(body, dict) else None
+    candidates: list[Any] = raw_messages if isinstance(raw_messages, list) else []
+    for item in reversed(candidates):
+        if isinstance(item, dict) and item.get("role") == "user":
+            text = message_text(item).strip()
+            if text:
+                return text
+    for item in reversed(extract_messages_for_routing(request)):
+        if item.get("role") == "user":
+            text = message_text(item).strip()
+            if text:
+                return text
+    return ""
+
+
+def _content_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            block["text"]
+            for block in content
+            if isinstance(block, dict) and isinstance(block.get("text"), str)
+        )
+    return ""
+
+
+def _response_excerpt(event_context: Any) -> str:
+    """Best-effort assistant text from captured response shapes (never raises)."""
+    direct = getattr(event_context, "response_text", None)
+    if isinstance(direct, str) and direct.strip():
+        return direct
+    for body in (
+        getattr(event_context, "assembled_response_body", None),
+        getattr(event_context, "response_body", None),
+    ):
+        if not isinstance(body, dict):
+            continue
+        choices = body.get("choices")
+        if isinstance(choices, list):
+            parts = []
+            for choice in choices:
+                if not isinstance(choice, dict):
+                    continue
+                message = (
+                    choice.get("message") if isinstance(choice.get("message"), dict) else choice
+                )
+                text = _content_text(message.get("content"))
+                if text:
+                    parts.append(text)
+            if parts:
+                return "\n".join(parts)
+        content = _content_text(body.get("content"))
+        if content:
+            return content
+    return ""
+
+
 def _optional_number(value: Any) -> float | None:
     """Return ``value`` as a float, or None when it is not a real number.
 
@@ -343,6 +409,49 @@ async def _build_request_context(
                 stats_store=provider_stats,
                 mapping_key=mapping_key,
             )
+
+            decision = getattr(ctx, "routing_decision", None) or routing_decision
+            if decision is None:
+                return
+            auditor_cfg = getattr(getattr(config, "smart_routing", None), "async_auditor", None)
+            disconnected = bool(
+                facts_for(req).client_disconnected
+                or getattr(event_context, "client_disconnected", False)
+            )
+            if not disconnected and not (
+                success and auditor_cfg is not None and auditor_cfg.is_configured
+            ):
+                return
+
+            from llm_proxy.routing.implicit_feedback import record_client_abort
+
+            try:
+                if disconnected:
+                    record_client_abort(
+                        getattr(decision, "conversation_key", None),
+                        getattr(decision, "model", None),
+                        tracker=services.implicit_feedback_tracker(),
+                    )
+                    return
+                from llm_proxy.routing.async_auditor import schedule_async_audit
+
+                guardrail_notes = getattr(decision, "guardrail_notes", None) or ()
+                implicit_anomaly = any(
+                    isinstance(note, str)
+                    and note.startswith("implicit-feedback:")
+                    and not note.endswith(("clean-verification", "error-to-clean-verification"))
+                    for note in guardrail_notes
+                )
+                schedule_async_audit(
+                    config=config,
+                    decision=decision,
+                    prompt=_prompt_excerpt(request, event_context),
+                    response_text=_response_excerpt(event_context),
+                    services=services,
+                    implicit_anomaly=implicit_anomaly,
+                )
+            except Exception as exc:  # noqa: BLE001 - post-response signals fail open
+                logger.debug(f"Post-completion routing feedback skipped: {exc}")
 
         ctx.on_request_completed = _observe_completion
     if requested_model is not None:

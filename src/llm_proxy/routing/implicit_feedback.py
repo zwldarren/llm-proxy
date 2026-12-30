@@ -9,6 +9,7 @@ to the shared ``ModelExperienceStore`` in memory only — no DB write happens on
 the request path.
 """
 
+import json
 import re
 import time
 from collections import OrderedDict
@@ -30,6 +31,12 @@ STATE_TTL_SECONDS = 1800
 
 #: A resend inside this window counts as a retry of the same question.
 RETRY_WINDOW_SECONDS = 120
+
+#: Resending shortly after hitting Stop mid-stream reads as rejecting the partial output.
+ABORT_RETRY_WINDOW_SECONDS = 60.0
+
+#: How far back ``had_tool_error`` looks for an unresolved failing tool result.
+_TOOL_ERROR_LOOKBACK_MESSAGES = 40
 
 #: One penalty per conversation per minute so rapid retries collapse into one.
 PENALTY_COOLDOWN_SECONDS = 60
@@ -124,6 +131,9 @@ class ConversationState:
     task_type: str | None = None
     last_penalty_at: float = 0.0
     last_penalty_signal: str = ""
+    aborted_at: float = 0.0
+    aborted_model: str | None = None
+    had_tool_error: bool = False
 
 
 class ImplicitFeedbackTracker:
@@ -183,6 +193,42 @@ class ImplicitFeedbackTracker:
     def reset(self) -> None:
         self._entries.clear()
         self._reward_at.clear()
+
+
+def record_client_abort(
+    conversation_key: str | None,
+    model: str | None,
+    *,
+    tracker: ImplicitFeedbackTracker,
+    now: float | None = None,
+) -> None:
+    """Record that the client abandoned ``model``'s in-flight response mid-stream.
+
+    Leaves ``updated_at`` untouched so the repeat-retry window still measures
+    from the last routed turn, not from the moment the user pressed Stop.
+    """
+    if not conversation_key:
+        return
+    timestamp = time.monotonic() if now is None else float(now)
+    state = tracker.get_or_create(conversation_key, now=timestamp)
+    state.aborted_at = timestamp
+    state.aborted_model = model if isinstance(model, str) and model else state.model
+
+
+def detect_abort_retry(
+    aborted_at: float,
+    aborted_model: str | None,
+    *,
+    now: float,
+    window_seconds: float = ABORT_RETRY_WINDOW_SECONDS,
+) -> FeedbackEvent | None:
+    """Penalty for the aborted model when a follow-up arrives within ``window_seconds``."""
+    if not aborted_model or aborted_at <= 0.0:
+        return None
+    elapsed = now - aborted_at
+    if not (0.0 <= elapsed <= window_seconds):
+        return None
+    return FeedbackEvent(aborted_model, "weak", "client-abort-retry")
 
 
 def text_similarity(first: str, second: str) -> float:
@@ -344,10 +390,82 @@ def detect_tool_failure_cascade(messages: Sequence[Any]) -> str | None:
     return None
 
 
+_TOOL_RESULT_BLOCK_TYPES = frozenset({"tool_result", "function_call_output"})
+
+
+def _carries_tool_result(message: Any) -> bool:
+    """Whether a message carries an inline tool result (Anthropic / Responses).
+
+    Anthropic tool-loop turns arrive as ``role='user'`` messages whose content
+    holds ``tool_result`` blocks; Responses may emit ``type='function_call_output'``.
+    """
+    if not isinstance(message, dict):
+        return False
+    if message.get("type") in _TOOL_RESULT_BLOCK_TYPES:
+        return True
+    content = message.get("content")
+    return isinstance(content, list) and any(
+        isinstance(block, dict) and block.get("type") in _TOOL_RESULT_BLOCK_TYPES
+        for block in content
+    )
+
+
+def _flatten_result_value(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        for key in ("content", "output", "text"):
+            if value.get(key) is not None:
+                text = _flatten_result_value(value[key])
+                if text:
+                    return text
+        return ""
+    if isinstance(value, list):
+        parts = [_flatten_result_value(item) for item in value]
+        return "\n".join(part for part in parts if part)
+    return ""
+
+
+def _tool_result_views(message: dict[str, Any]) -> list[tuple[dict[str, Any], str]]:
+    """Return ``(error_carrier, text)`` per tool result on a tool or inline-result message."""
+    if message.get("role") == "tool" and not _carries_tool_result(message):
+        return [(message, message_text(message))]
+    if message.get("type") in _TOOL_RESULT_BLOCK_TYPES:
+        blocks: list[Any] = [message]
+    else:
+        content = message.get("content")
+        blocks = (
+            [
+                block
+                for block in content
+                if isinstance(block, dict) and block.get("type") in _TOOL_RESULT_BLOCK_TYPES
+            ]
+            if isinstance(content, list)
+            else []
+        )
+    views: list[tuple[dict[str, Any], str]] = []
+    parent_error = bool(message.get("is_error") or message.get("isError"))
+    for block in blocks:
+        text = _flatten_result_value(block.get("content")) or _flatten_result_value(
+            block.get("output")
+        )
+        if not text:
+            text = message_text(block)
+        carrier = {
+            **block,
+            "role": "tool",
+            "is_error": parent_error or bool(block.get("is_error") or block.get("isError")),
+        }
+        views.append((carrier, text))
+    return views
+
+
 def _last_tool_message(messages: Sequence[Any]) -> tuple[int, dict[str, Any]] | None:
     for index in range(len(messages) - 1, -1, -1):
         message = messages[index]
-        if isinstance(message, dict) and message.get("role") == "tool":
+        if isinstance(message, dict) and (
+            message.get("role") == "tool" or _carries_tool_result(message)
+        ):
             return index, message
     return None
 
@@ -357,13 +475,163 @@ def detect_clean_success(messages: Sequence[Any]) -> bool:
     found = _last_tool_message(messages)
     if found is None:
         return False
-    _, message = found
-    text = message_text(message)
+    views = _tool_result_views(found[1])
+    if not views:
+        return False
+    message, text = views[-1]
     if not text or _tool_result_failed(message, text):
         return False
     if _CLEAN_VERIFICATION_RE.search(text):
         return True
     return bool(SUCCESSFUL_FAILURE_SUMMARY_RE.search(text))
+
+
+def detect_history_fork(
+    messages: Sequence[Any],
+    *,
+    previous_user_turns: int | None,
+    previous_user_text: str | None = None,
+) -> bool:
+    """True when the user regenerated or edited-and-resent instead of advancing the turn.
+
+    The message list still ends at a non-empty user turn (no assistant/tool steps
+    after it), and its user-turn count did not exceed the previous request's.
+    Both an identical resend (regenerate) and an edited prompt qualify; tool-loop
+    continuations end in assistant tool calls or tool results and never match.
+    """
+    if previous_user_turns is None or previous_user_turns < 1:
+        return False
+    user_turns = _user_turn_count(messages)
+    if user_turns < 1 or user_turns > previous_user_turns:
+        return False
+    if (
+        user_turns == previous_user_turns
+        and previous_user_text is not None
+        and not previous_user_text.strip()
+    ):
+        return False
+    last_user_index = _last_user_index(messages)
+    if last_user_index is None or _carries_tool_result(messages[last_user_index]):
+        return False
+    if not message_text(messages[last_user_index]).strip():
+        return False
+    for trailing in messages[last_user_index + 1 :]:
+        if _carries_tool_result(trailing):
+            return False
+        if isinstance(trailing, dict) and trailing.get("role") in ("assistant", "tool"):
+            return False
+    return True
+
+
+def _normalize_tool_args(raw: Any) -> str:
+    if raw is None:
+        return ""
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        try:
+            parsed = json.loads(stripped)
+        except ValueError:
+            return stripped
+        return (
+            json.dumps(parsed, sort_keys=True, ensure_ascii=False)
+            if isinstance(parsed, dict | list)
+            else stripped
+        )
+    if isinstance(raw, dict | list):
+        return json.dumps(raw, sort_keys=True, ensure_ascii=False)
+    return str(raw)
+
+
+def _assistant_tool_calls(message: dict[str, Any]) -> list[tuple[str, str]]:
+    """Extract ``(tool_name, canonical_args)`` pairs from one assistant message."""
+    raw_calls = message.get("tool_calls")
+    if not raw_calls and isinstance(message.get("function_call"), dict):
+        raw_calls = [message["function_call"]]
+    calls: list[tuple[str, str]] = []
+    if isinstance(raw_calls, list):
+        for call in raw_calls:
+            if not isinstance(call, dict):
+                continue
+            fn = call.get("function") if isinstance(call.get("function"), dict) else call
+            name = fn.get("name")
+            if not isinstance(name, str) or not name:
+                continue
+            args = fn.get("arguments", fn.get("input", ""))
+            calls.append((name, _normalize_tool_args(args)))
+    if calls:
+        return calls
+    content = message.get("content")
+    if isinstance(content, list):
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                name = block.get("name")
+                if isinstance(name, str) and name:
+                    calls.append((name, _normalize_tool_args(block.get("input", ""))))
+    return calls
+
+
+def _tool_args_similar(first: str, second: str) -> bool:
+    if first == second:
+        return True
+    return text_similarity(first, second) >= _SIMILARITY_THRESHOLD
+
+
+def detect_tool_thrashing(messages: Sequence[Any]) -> str | None:
+    """Detect consecutive near-identical tool calls: weak at 3, strong at 4+.
+
+    Walks the trailing agent segment's assistant ``tool_calls`` (interleaved tool
+    results are skipped), stopping at a user turn or a tool-free assistant turn.
+    """
+    trailing: list[tuple[str, str]] = []  # newest call first
+    for message in reversed(messages):
+        if not isinstance(message, dict):
+            break
+        role = message.get("role")
+        if role == "tool" or _carries_tool_result(message):
+            continue
+        if role == "user":
+            break
+        if role != "assistant":
+            continue
+        calls = _assistant_tool_calls(message)
+        if not calls:
+            break
+        trailing.extend(reversed(calls))
+
+    if len(trailing) < 3:
+        return None
+    run = 1
+    for index in range(len(trailing) - 1):
+        name, args = trailing[index]
+        prev_name, prev_args = trailing[index + 1]
+        if name != prev_name or not _tool_args_similar(prev_args, args):
+            break
+        run += 1
+    if run >= 4:
+        return "strong"
+    if run >= 3:
+        return "weak"
+    return None
+
+
+def _tail_has_tool_error(messages: Sequence[Any]) -> bool:
+    """Whether the most recent decisive tool result in the tail is a failure."""
+    for message in reversed(messages[-_TOOL_ERROR_LOOKBACK_MESSAGES:]):
+        if not isinstance(message, dict) or not (
+            message.get("role") == "tool" or _carries_tool_result(message)
+        ):
+            continue
+        views = _tool_result_views(message)
+        if not views:
+            continue
+        carrier, text = views[-1]
+        if _tool_result_failed(carrier, text):
+            return True
+        if text and (
+            _CLEAN_VERIFICATION_RE.search(text) or SUCCESSFUL_FAILURE_SUMMARY_RE.search(text)
+        ):
+            return False
+    return False
 
 
 def _is_virtual_alias(model: str | None) -> bool:
@@ -380,6 +648,9 @@ def detect_implicit_feedback(
     previous_user_turns: int | None = None,
     requested_model: str | None = None,
     previous_was_virtual: bool = False,
+    aborted_at: float = 0.0,
+    aborted_model: str | None = None,
+    previous_had_tool_error: bool = False,
 ) -> list[FeedbackEvent]:
     """Events for the previous turn's model implied by the conversation tail.
 
@@ -390,13 +661,17 @@ def detect_implicit_feedback(
     turn: an agent tool loop resends the same question on every step and must
     not read as a retry of itself.
     """
-    if not prev_model:
+    if not prev_model and not aborted_model:
         return []
 
-    penalties: list[tuple[int, str, str]] = []
+    penalties: list[tuple[int, str | None, str, str]] = []
     new_user_turn = previous_user_turns is None or _user_turn_count(messages) > previous_user_turns
     last_user_index = _last_user_index(messages)
-    if last_user_index is not None and new_user_turn:
+    if (
+        last_user_index is not None
+        and new_user_turn
+        and not _carries_tool_result(messages[last_user_index])
+    ):
         message = messages[last_user_index]
         current_text = message_text(message) if isinstance(message, dict) else ""
         previous_text = (
@@ -406,11 +681,28 @@ def detect_implicit_feedback(
         )
         elapsed = (now - previous_timestamp) if previous_timestamp is not None else None
         if detect_repeat_retry(current_text, previous_text, elapsed_seconds=elapsed):
-            penalties.append((1, "weak", "repeat-retry"))
+            penalties.append((1, prev_model, "weak", "repeat-retry"))
         dissatisfaction = detect_dissatisfaction(messages)
         if dissatisfaction is not None:
             signal, reason = dissatisfaction
-            penalties.append((2 if signal == "strong" else 1, signal, reason))
+            penalties.append((2 if signal == "strong" else 1, prev_model, signal, reason))
+
+    abort_event = detect_abort_retry(aborted_at, aborted_model, now=now)
+    if abort_event is not None:
+        penalties.append(
+            (2, abort_event.model or prev_model, abort_event.signal, abort_event.reason)
+        )
+
+    if (
+        not new_user_turn
+        and previous_user_turns is not None
+        and detect_history_fork(
+            messages,
+            previous_user_turns=previous_user_turns,
+            previous_user_text=previous_user_text,
+        )
+    ):
+        penalties.append((1, prev_model, "weak", "history-fork-resend"))
 
     if (
         previous_was_virtual
@@ -420,17 +712,27 @@ def detect_implicit_feedback(
     ):
         # The operator pinned an explicit model after an auto-routed turn: a
         # soft vote of no confidence in what auto picked.
-        penalties.append((1, "weak", "manual-switch-after-auto"))
+        penalties.append((1, prev_model, "weak", "manual-switch-after-auto"))
 
     cascade = detect_tool_failure_cascade(messages)
     if cascade is not None:
-        penalties.append((2 if cascade == "strong" else 1, cascade, "tool-failure-cascade"))
+        penalties.append(
+            (2 if cascade == "strong" else 1, prev_model, cascade, "tool-failure-cascade")
+        )
 
-    if penalties:
-        _, signal, reason = max(penalties, key=lambda candidate: candidate[0])
-        return [FeedbackEvent(prev_model, signal, reason)]
-    if detect_clean_success(messages):
-        return [FeedbackEvent(prev_model, "ok", "clean-verification")]
+    thrashing = detect_tool_thrashing(messages)
+    if thrashing is not None:
+        penalties.append(
+            (3 if thrashing == "strong" else 2, prev_model, thrashing, "tool-thrashing")
+        )
+
+    charged = [candidate for candidate in penalties if candidate[1]]
+    if charged:
+        _, target_model, signal, reason = max(charged, key=lambda candidate: candidate[0])
+        return [FeedbackEvent(str(target_model), signal, reason)]
+    if prev_model and detect_clean_success(messages):
+        reason = "error-to-clean-verification" if previous_had_tool_error else "clean-verification"
+        return [FeedbackEvent(prev_model, "ok", reason)]
     return []
 
 
@@ -582,6 +884,9 @@ def record_implicit_feedback(
         previous_user_turns=state.user_turns if state is not None else None,
         requested_model=requested_model,
         previous_was_virtual=state.was_virtual if state is not None else False,
+        aborted_at=state.aborted_at if state is not None else 0.0,
+        aborted_model=state.aborted_model if state is not None else None,
+        previous_had_tool_error=state.had_tool_error if state is not None else False,
     )
     applied_events = _cooldown(events, state, active, now=timestamp)
     reasons = apply_implicit_feedback(
@@ -601,6 +906,10 @@ def record_implicit_feedback(
     current.user_turns = _user_turn_count(messages)
     current.updated_at = timestamp
     current.was_virtual = _is_virtual_alias(requested_model)
+    current.had_tool_error = _tail_has_tool_error(messages)
+    # An abort verdict applies at most once, to the immediately following turn.
+    current.aborted_at = 0.0
+    current.aborted_model = None
     if reasons:
         # One event per call (see ``detect_implicit_feedback``); only applied
         # penalties arm the per-conversation cooldown.
@@ -612,16 +921,21 @@ def record_implicit_feedback(
 
 
 __all__ = [
+    "ConversationState",
     "FeedbackEvent",
     "ImplicitFeedbackTracker",
     "apply_implicit_feedback",
     "count_trailing_tool_failures",
+    "detect_abort_retry",
     "detect_clean_success",
     "detect_dissatisfaction",
+    "detect_history_fork",
     "detect_implicit_feedback",
     "detect_repeat_retry",
     "detect_tool_failure_cascade",
+    "detect_tool_thrashing",
     "is_repeat_question",
+    "record_client_abort",
     "record_implicit_feedback",
     "text_similarity",
     "update_conversation_feedback_state",
