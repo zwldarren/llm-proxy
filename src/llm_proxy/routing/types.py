@@ -167,6 +167,8 @@ class RoutingFeatures:
     continuity_quality_floor: ServedQuality | None = None
     verification_failed: bool = False
     failure_kind: str = ""
+    step_role: str = "general"
+    is_read_only_observation: bool = False
 
     @property
     def has_tools(self) -> bool:
@@ -208,6 +210,10 @@ class RoutingFeatures:
             labels.append("verification-failed")
         if self.failure_kind:
             labels.append(f"failure:{self.failure_kind}")
+        if self.step_role != "general":
+            labels.append(f"step-role:{self.step_role}")
+        if self.is_read_only_observation:
+            labels.append("read-only-observation")
         return tuple(labels)
 
 
