@@ -131,6 +131,8 @@ def judge_shadow_export_row(
             "probabilities": judge.get("probabilities"),
             "confidence": judge.get("confidence"),
             "escalation_probability": judge.get("escalation_probability"),
+            "task_type": judge.get("task_type"),
+            "task_type_probabilities": judge.get("task_type_probabilities"),
             "shadow": judge.get("shadow"),
             "owns_tier": judge.get("owns_tier"),
             "reason": judge.get("gate"),

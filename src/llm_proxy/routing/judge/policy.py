@@ -296,6 +296,9 @@ class JudgeConsultation:
                 else None
             ),
             "task_type": verdict.task_type if verdict is not None else None,
+            "task_type_probabilities": (
+                dict(verdict.task_type_probabilities) if verdict is not None else None
+            ),
             "upstream_confidence": (
                 round(verdict.upstream_confidence, 4)
                 if verdict is not None and verdict.upstream_confidence is not None

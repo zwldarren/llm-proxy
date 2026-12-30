@@ -1202,15 +1202,15 @@ export default {
     advancedOverridesCustom: "已自定义",
     routingDerivedTierLabel: "当前生效档位",
     routingSourceManual: "手动覆盖",
-    routingSourceBenchmark: "Artificial Analysis 基准评测",
+    routingSourceBenchmark: "同步基准评分",
     routingSourcePrice: "按价格推断",
     routingTierAutoPrefix: "自动",
-    routingArtificialAnalysisScore: "Artificial Analysis 评分 {score}",
+    routingArtificialAnalysisScore: "基准评分 {score}",
     routingArtificialAnalysisScoreHelp:
-      "来自 Artificial Analysis 基准评测的综合智能评分（0–1），通过 models.dev 同步，用于推导该模型的当前生效质量档位。",
+      "来自 OpenRouter 目录（Artificial Analysis、Design Arena 与原生评测）同步的综合基准评分（0–1），用于推导该模型当前生效的质量档位。",
     routingSyncedPlaceholder: "自动 {score}",
-    routingBenchmarkSlug: "Artificial Analysis 目标模型",
-    routingBenchmarkChipLabel: "AA 目标",
+    routingBenchmarkSlug: "基准目标模型",
+    routingBenchmarkChipLabel: "基准目标",
     routingBenchmarkAutoLabel: "自动匹配",
     routingBenchmarkClickHint: "点击修改用于获取评分的 OpenRouter 目标模型",
     routingBenchmarkClearDraft: "清空基准目标输入",
@@ -1219,7 +1219,7 @@ export default {
     routingBenchmarkAutoMatchLabel: "当前自动匹配",
     routingBenchmarkSlugHelp: "留空则自动匹配，随模型保存时生效。",
     routingBenchmarkSlugUnmatched:
-      "当前基准目录中没有匹配该目标的 Artificial Analysis 评分。请检查 OpenRouter 模型 ID，或重新同步基准数据。",
+      "当前基准目录中没有匹配该目标的基准评分。请检查 OpenRouter 模型 ID，或重新同步基准数据。",
     routingBenchmarkSlugInvalid: "请输入单个不含空格的 OpenRouter 模型 ID（最多 200 个字符）。",
     routingCapabilities: "领域能力先验",
     routingCapabilitiesHelp:
@@ -1231,10 +1231,12 @@ export default {
     effortUnset: "不设置",
     routingCapabilityLabel: {
       coding: "编码",
+      frontend_ui: "前端与界面",
       math_reasoning: "数学推理",
       factual_qa: "事实问答",
       writing_translation: "写作与翻译",
       extraction_format: "提取与格式化",
+      analysis_strategy: "分析与策略",
       general: "通用",
     },
     routingTierLabel: {
@@ -1673,7 +1675,7 @@ export default {
       "对未手动填写分任务先验的模型，在短上下文事实查询上适度提升高档位先验。",
     autoSyncBenchmarks: "自动同步基准测试先验",
     autoSyncBenchmarksDescription:
-      "从 OpenRouter 公共模型目录拉取 Artificial Analysis 分数，自动推断模型档位与基础先验。",
+      "从 OpenRouter 公共目录拉取 Artificial Analysis、Design Arena 及可选原生评测分数，自动推断模型档位、分任务先验与 Agent 工具循环先验。",
     benchmarkRefreshInterval: "基准同步间隔（秒）",
     benchmarkRefreshIntervalDescription:
       "后台刷新基准测试先验的周期（60 – 604800 秒，默认 21600 秒 / 6 小时）。",

@@ -33,7 +33,9 @@ from llm_proxy.routing.types import Tier
 #: v4: added the parallel ``task_type`` choice question (coding, math_reasoning,
 #: factual_qa, writing_translation, extraction_format, general) for zero-cost
 #: telemetry on System One (input-token-only billing).
-RUBRIC_VERSION = 4
+#: v5: expanded ``task_type`` choices to 8 canonical domains by adding
+#: ``frontend_ui`` and ``analysis_strategy`` to match OpenRouter benchmark axes.
+RUBRIC_VERSION = 5
 
 #: Question ids. System One never sends ids to the model; answers come back
 #: under the same ids, so these are wire-local names only.
@@ -138,26 +140,37 @@ _TASK_TYPE_INSTRUCTIONS = (
 TASK_TYPE_OPTIONS: frozendict[str, str] = frozendict(
     {
         "coding": (
-            "Writing, editing, debugging, reviewing, testing, or explaining source code, "
-            "commands, SQL, or software architecture."
+            "Writing, editing, debugging, reviewing, testing, or explaining backend/systems "
+            "source code, algorithms, CLI commands, SQL, or software architecture."
+        ),
+        "frontend_ui": (
+            "Building, styling, or refining user interfaces, web pages, frontend components "
+            "(HTML/CSS/React/Vue/Tailwind), interactive web apps, SVG graphics, or data "
+            "visualizations."
         ),
         "math_reasoning": (
-            "Mathematical derivations, proofs, quantitative analysis, algorithms, or formal logic."
+            "Mathematical derivations, proofs, quantitative calculations, symbolic algebra, "
+            "or formal logic."
         ),
         "factual_qa": (
             "Factual lookups, definitions, concept explanations, or answering questions from "
             "supplied passages."
         ),
         "writing_translation": (
-            "Drafting, editing, polishing, summarizing prose, creative writing, or translation."
+            "Drafting, editing, polishing, summarizing prose, creative writing, or translating "
+            "between languages."
         ),
         "extraction_format": (
-            "Structured data extraction, JSON/schema transformation, classification, or "
-            "mechanical reformatting."
+            "Structured data extraction, JSON/CSV/YAML/schema transformation, classification, "
+            "tagging, or mechanical reformatting."
+        ),
+        "analysis_strategy": (
+            "Business, financial, legal, policy, medical, or operational analysis, strategic "
+            "planning, risk/trade-off evaluation, or structured decision frameworks."
         ),
         "general": (
-            "Open-ended conversation, brainstorming, advice, planning, or tasks spanning "
-            "multiple categories."
+            "Open-ended conversation, greetings, brainstorming, everyday advice, simple tool "
+            "actions, or tasks spanning multiple categories."
         ),
     }
 )

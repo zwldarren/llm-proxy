@@ -196,7 +196,7 @@ interface ModelBase {
   routing_effort_by_tier?: Record<string, string> | null;
   supports_tools?: boolean | null;
   routing_capabilities?: Record<string, number> | null;
-  /** OpenRouter model slug whose Artificial Analysis scores apply; blank auto-matches */
+  /** OpenRouter model slug whose synced benchmark scores apply; blank auto-matches */
   routing_benchmark_slug?: string | null;
   /** Whether this model supports image input */
   supports_images?: boolean;
@@ -1778,6 +1778,7 @@ export interface ModelRoutingProfileRead {
   synced_overall_prior: number | null;
   synced_task_capabilities: Record<string, number>;
   effective_task_capabilities: Record<string, number>;
+  synced_agentic_prior: number | null;
   has_manual_overrides: boolean;
   benchmark_slug_override: string | null;
   matched_slug: string | null;

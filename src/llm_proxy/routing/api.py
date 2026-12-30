@@ -492,6 +492,7 @@ class V2ClassifyResult:
     vote_b: TierVote
     vote_c: TierVote | None = None
     task_type: str | None = None
+    task_probs: dict[str, float] | None = None
     escalation_prob: float | None = None
     local_vote: TierVote | None = None
 
@@ -521,6 +522,7 @@ class _V2Inputs:
     high_substance: bool
     semantic_vote: TierVote | None
     task_type: str | None
+    task_probs: dict[str, float] | None
     escalation_prob: float | None
     risk_tolerance: float
     semantic_weight: float
@@ -773,6 +775,7 @@ def _v2_prepare(
 
     semantic_vote: TierVote | None = None
     task_type: str | None = None
+    task_probs: dict[str, float] | None = None
     escalation_prob: float | None = None
     sem_pred = local_semantic
     if use_local_semantic and sem_pred is None and chore is None:
@@ -797,6 +800,7 @@ def _v2_prepare(
             elif esc > 0.86 and p_c >= 0.65 and not simple_lookup and not is_closed:
                 semantic_vote = TierVote(tier_id=2, confidence=min(0.92, max(0.70, p_c)))
         task_type = sem_pred.task_type
+        task_probs = dict(sem_pred.task_probs) if sem_pred.task_probs else None
         escalation_prob = esc
 
     return _V2Inputs(
@@ -816,6 +820,7 @@ def _v2_prepare(
         high_substance=high_substance,
         semantic_vote=semantic_vote,
         task_type=task_type,
+        task_probs=task_probs,
         escalation_prob=escalation_prob,
         risk_tolerance=risk_tolerance,
         semantic_weight=semantic_weight,
@@ -1049,6 +1054,7 @@ def _v2_ensemble(
         vote_b=vote_b,
         vote_c=extra_vote if vote_c_active else None,
         task_type=task_type,
+        task_probs=inputs.task_probs,
         escalation_prob=escalation_prob,
         local_vote=semantic_vote,
     )
@@ -1280,11 +1286,12 @@ def route(
 
     v2 = classification.v2
 
-    # Judge v4's verdict carries a task type and escalation probability as well
+    # A judge verdict carries a task type and escalation probability as well
     # as its tier. Shadow consultations record only, and a non-specific
     # ``"general"`` task never clobbers a useful local classification.
     verdict = judge.verdict if judge is not None else None
     judge_task_type: str | None = None
+    judge_task_probs: dict[str, float] | None = None
     judge_escalation_prob: float | None = None
     if judge is not None and verdict is not None and not judge.plan.shadow:
         raw_task_type = verdict.task_type
@@ -1292,15 +1299,18 @@ def route(
             candidate_task = raw_task_type.strip().lower()
             if candidate_task != "general" or not v2.task_type:
                 judge_task_type = candidate_task
+                if verdict.task_type_probabilities:
+                    judge_task_probs = dict(verdict.task_type_probabilities)
         raw_escalation = verdict.escalation_probability
         if isinstance(raw_escalation, int | float) and not isinstance(raw_escalation, bool):
             judge_escalation_prob = max(0.0, min(1.0, float(raw_escalation)))
     effective_task_type = judge_task_type if judge_task_type is not None else v2.task_type
+    effective_task_probs = judge_task_probs if judge_task_type is not None else v2.task_probs
     effective_escalation_prob = (
         judge_escalation_prob if judge_escalation_prob is not None else v2.escalation_prob
     )
 
-    signal_votes = {
+    signal_votes: dict[str, Any] = {
         "metadata": {"tier_id": v2.vote_a.tier_id, "confidence": v2.vote_a.confidence},
         "structural": {"tier_id": v2.vote_b.tier_id, "confidence": v2.vote_b.confidence},
     }
@@ -1316,6 +1326,10 @@ def route(
         }
     if effective_task_type is not None:
         signal_votes["task_type"] = effective_task_type
+    if effective_task_probs:
+        signal_votes["task_probs"] = {
+            k: round(float(v), 4) for k, v in effective_task_probs.items() if float(v) >= 0.01
+        }
     if effective_escalation_prob is not None:
         signal_votes["escalation_prob"] = round(effective_escalation_prob, 4)
 
@@ -1482,7 +1496,12 @@ def route(
         signal_votes=signal_votes,
         degrade=degrade,
         task_capabilities=getattr(pool, "task_capabilities", None) if use_capabilities else None,
+        explicit_task_capabilities=(
+            getattr(pool, "explicit_task_capabilities", None) if use_capabilities else None
+        ),
+        agentic_priors=getattr(pool, "agentic_priors", None) if use_capabilities else None,
         task_type=effective_task_type if use_capabilities else None,
+        task_probs=effective_task_probs if use_capabilities else None,
         quality_priors=getattr(pool, "quality_priors", None) if use_capabilities else None,
         provider_mapping_keys=getattr(pool, "provider_mapping_keys", None),
         provider_stats=provider_stats,

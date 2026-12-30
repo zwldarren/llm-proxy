@@ -6,10 +6,12 @@ export const ROUTING_MODES = ["fast", "auto", "best"] as const;
 // Mirrors ModelConfig routing-profile whitelists in config/types/model.py.
 export const ROUTING_CAPABILITY_KEYS = [
   "coding",
+  "frontend_ui",
   "math_reasoning",
   "factual_qa",
   "writing_translation",
   "extraction_format",
+  "analysis_strategy",
   "general",
 ] as const;
 

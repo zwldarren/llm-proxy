@@ -559,8 +559,8 @@ class ModelBase(
     routing_benchmark_slug: str | None = Field(
         None,
         description=(
-            "OpenRouter model id or canonical slug whose Artificial Analysis benchmark "
-            "scores this model should use; null auto-matches"
+            "OpenRouter model id or canonical slug whose synced benchmark scores "
+            "this model should use; null auto-matches"
         ),
     )
 
@@ -760,8 +760,8 @@ class ModelRead(BaseModel):
     routing_benchmark_slug: str | None = Field(
         None,
         description=(
-            "OpenRouter model id or canonical slug whose Artificial Analysis benchmark "
-            "scores this model uses; null auto-matches"
+            "OpenRouter model id or canonical slug whose synced benchmark scores "
+            "this model uses; null auto-matches"
         ),
     )
     icon_url: str | None = Field(

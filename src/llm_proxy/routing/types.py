@@ -38,10 +38,12 @@ class ServedQuality(StrEnum):
 #: per-(model, task) capability priors.
 TASK_TYPES: tuple[str, ...] = (
     "coding",
+    "frontend_ui",
     "math_reasoning",
     "factual_qa",
     "writing_translation",
     "extraction_format",
+    "analysis_strategy",
     "general",
 )
 
@@ -448,6 +450,11 @@ class CandidatePool:
     context_lengths: dict[str, int | None] = field(default_factory=dict)
     #: Model -> {task_type: quality prior in [0, 1]}.
     task_capabilities: dict[str, dict[str, float]] = field(default_factory=dict)
+    #: Model -> task_type keys explicitly configured by the operator (distinct
+    #: from auto-synced benchmark capabilities so marginal-gain lifts stay fair).
+    explicit_task_capabilities: dict[str, frozenset[str]] = field(default_factory=dict)
+    #: Model -> calibrated agentic/tool-loop coding prior in [0, 1].
+    agentic_priors: dict[str, float] = field(default_factory=dict)
     #: Model -> top-level quality prior in [0, 1].
     quality_priors: dict[str, float] = field(default_factory=dict)
     #: Canonical provider mapping keys per model (highest priority first), used

@@ -101,7 +101,11 @@ class TestFeedbackRow:
 
 class TestJudgeShadowRow:
     def test_row_pairs_the_verdict_with_the_ensemble(self):
-        judge_meta = ROUTING_LOG["log_metadata"]["routing"]["judge"]
+        judge_meta = {
+            **ROUTING_LOG["log_metadata"]["routing"]["judge"],
+            "task_type": "coding",
+            "task_type_probabilities": {"coding": 0.8, "general": 0.2},
+        }
         row = judge_shadow_export_row(
             judge_log={"log_metadata": {"parent_request_id": "req-1", "judge": judge_meta}},
             parent_log=ROUTING_LOG,
@@ -113,6 +117,8 @@ class TestJudgeShadowRow:
         assert row["judge"]["shadow"] is True
         assert row["judge"]["owns_tier"] is False
         assert row["judge"]["reason"] == "confidence<0.55"
+        assert row["judge"]["task_type"] == "coding"
+        assert row["judge"]["task_type_probabilities"] == {"coding": 0.8, "general": 0.2}
         assert row["signal"] == "weak"
 
     def test_unknown_signal_becomes_none_not_dropped(self):

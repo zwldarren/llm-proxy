@@ -227,14 +227,14 @@ def _build_smart_routing_status(request: Request, config) -> SmartRoutingStatusR
 
 @router.get("/smart-routing/status", response_model=SmartRoutingStatusResponse)
 async def get_smart_routing_status(request: Request) -> SmartRoutingStatusResponse:
-    """Return live AA benchmark sync telemetry, inferred model tiers and online experience."""
+    """Return live benchmark sync telemetry, inferred model tiers and online experience."""
     config = await get_config_from_state(request)
     return _build_smart_routing_status(request, config)
 
 
 @router.post("/smart-routing/benchmarks/sync", response_model=SmartRoutingStatusResponse)
 async def trigger_benchmark_sync(request: Request) -> SmartRoutingStatusResponse:
-    """Trigger an immediate Artificial Analysis benchmark sync from the configured URL."""
+    """Trigger an immediate benchmark sync from the configured URL."""
     config = await get_config_from_state(request)
     services = runtime_services(request)
     http_manager = services.http_client_or_none()

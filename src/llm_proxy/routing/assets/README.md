@@ -20,7 +20,7 @@ operation, not edited by hand.
 |------|------|--------|---------|
 | `model.json` | ~824 KB | JSON | Perceptron weights for the script-agnostic structural classifier |
 | `calibration_params.json` | 35 B | JSON | Ensemble sampling-temperature calibration |
-| `semantic_head.bin` | ~816 KB | binary `LM2V` v1 (int16) | Folded Model2Vec linear head: local semantic Signal C (`semantic_local.py`), ADR-0074 |
+| `semantic_head.bin` | ~950 KB | binary `LM2V` v3 (int16) | Folded Model2Vec linear head: local semantic Signal C (`semantic_local.py`), ADR-0074 |
 
 The old ONNX/XGBoost embedding-signal assets were removed (ADR-0027). Signal C
 returns in ADR-0074 as `semantic_head.bin`: a pure-Python static-vector linear
@@ -58,9 +58,14 @@ embedding signal itself (Signal C) and its heavy ML stack
 `llm_proxy.routing.assets.ensure_assets_deployed()` copies every name in
 `_ASSET_NAMES` from this package directory to
 `platformdirs.user_data_dir("llm-proxy", "llm-proxy") / "routing-assets"` on
-first use, and `asset_path(name)` returns that deployed path. The copy is
-skipped for files that already exist, so replacing an asset in the data dir is
-the supported way to hot-swap a model locally without rebuilding the package.
+first use, and `asset_path(name)` returns that deployed path. Copies are
+written atomically (temp file + replace). Deployed `LM2V` assets are upgraded
+when their format version trails the packaged asset and truncated/empty `LM2V`
+files are repaired; a same- or newer-version file in the data dir is kept, so
+hot-swapping a compatible custom `semantic_head.bin` there still works. A
+legacy v1/v2 custom asset in the data dir is replaced once by the packaged v3
+asset; point `smart_routing.semantic_signal.asset_path` at a custom legacy file
+if you need to keep serving it.
 
 ## Regeneration
 
@@ -92,13 +97,16 @@ confirming an asset is not corrupted after a checkout or vendor bump.
   retrains from cache only. Every eval dataset/split used by the eval corpora is
   excluded and normalized prompt-prefix overlap is filtered out. `numpy`,
   `model2vec` and `scikit-learn` are imported inside functions only.
-- **Format:** header `<4sHHI` (`LM2V`, version `1`, `k=10`, `vocab_size`), then
-  `k` float32 bias values, `k` float32 int16 scales, then `(u16 len, utf-8 token,
-  k × int16 row)` per vocabulary key. Each row is `W @ e_t` (bias stored once in
-  the header; linearity of mean pooling means online inference averages the
-  stored rows and adds the bias).
+- **Format:** header `<4sHHI` (`LM2V`, version `3`, `k=12`, `vocab_size`), then
+  `k` float32 bias values, `k` float32 int16 scales, `u8` flags (`bit0` =
+  subword fallback), `(k - 4)` length-prefixed UTF-8 task names, then `(u16 len,
+  utf-8 token, k × int16 row)` per vocabulary key. Each row is `W @ e_t` (bias
+  stored once in the header; linearity of mean pooling means online inference
+  averages the stored rows and adds the bias). v1/v2 legacy assets (`k=10`) remain
+  readable.
 - **Logits layout:** `[tier_simple, tier_medium, tier_complex, escalation_logit,
-  task_coding, task_math, task_factual_qa, task_writing, task_extraction, task_general]`.
+  task_coding, task_frontend_ui, task_math, task_factual_qa, task_writing,
+  task_extraction, task_analysis_strategy, task_general]`.
 - **Loader:** `llm_proxy.routing.semantic_local.get_default_semantic_signal()`.
   Operators can hot-swap by placing a custom file at `asset_path("semantic_head.bin")`
   or pointing `smart_routing.semantic_signal.asset_path` at a custom file.

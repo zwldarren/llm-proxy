@@ -678,6 +678,44 @@ def test_marginal_gain_prior_skips_explicit_task_capability_models():
     assert cards_with["balanced"]["editorial"] > cards_without["balanced"]["editorial"]
 
 
+def test_marginal_gain_prior_still_applies_to_synced_non_explicit_task_capabilities():
+    pricing = {
+        "econ": ModelPricing(0.02, 0.10),
+        "balanced": ModelPricing(0.20, 0.60),
+        "premium": ModelPricing(1.50, 7.50),
+    }
+    served = {
+        "econ": ServedQuality.ECONOMY,
+        "balanced": ServedQuality.BALANCED,
+        "premium": ServedQuality.PREMIUM,
+    }
+    common: dict[str, object] = {
+        "pricing": pricing,
+        "quality_priors": {model: 0.5 for model in pricing},
+        "task_capabilities": {"premium": {"coding": 0.52}},
+        # Auto-synced capabilities are not marked explicit, so marginal-gain
+        # lifts stay symmetric across models with and without synced scores.
+        "explicit_task_capabilities": {},
+        "task_type": "coding",
+        "prompt": _SHORT_FACTUAL,
+        "soft_lanes": True,
+    }
+
+    with_prior = _select(list(pricing), served, mode=RoutingMode.AUTO, **common)
+    without_prior = _select(
+        list(pricing),
+        served,
+        mode=RoutingMode.AUTO,
+        marginal_gain_prior=False,
+        **common,
+    )
+    cards_with = {card["model"]: card for card in with_prior.candidate_scorecards}
+    cards_without = {card["model"]: card for card in without_prior.candidate_scorecards}
+
+    assert cards_with["premium"]["editorial"] > cards_without["premium"]["editorial"]
+    assert cards_with["balanced"]["editorial"] > cards_without["balanced"]["editorial"]
+
+
 def test_soft_lane_cost_normalization_preserves_spread_with_free_local_model():
     pricing = {
         "local-free": ModelPricing(0.0, 0.0),

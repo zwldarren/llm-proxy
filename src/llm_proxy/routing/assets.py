@@ -5,7 +5,10 @@ ship inside the package and are copied to a writable data dir on first use
 so the routing engine can load them by path.
 """
 
+import os
 import shutil
+import struct
+import tempfile
 from pathlib import Path
 
 import platformdirs
@@ -15,6 +18,61 @@ _ASSET_NAMES = (
     "calibration_params.json",
     "semantic_head.bin",
 )
+_LM2V_MAGIC = b"LM2V"
+
+
+def _lm2v_header(path: Path) -> tuple[bool, int | None]:
+    """Return ``(is_lm2v, version)``; truncated/empty LM2V files return ``(True, None)``."""
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as fh:
+            header = fh.read(6)
+    except OSError:
+        return False, None
+    if len(header) < 4:
+        if size == 0 or (header and _LM2V_MAGIC.startswith(header)):
+            return True, None
+        return False, None
+    if header[:4] != _LM2V_MAGIC:
+        return False, None
+    if len(header) < 6:
+        return True, None
+    (version,) = struct.unpack_from("<H", header, 4)
+    return True, int(version)
+
+
+def _lm2v_version(path: Path) -> int | None:
+    _is_lm2v, version = _lm2v_header(path)
+    return version
+
+
+def _needs_schema_upgrade(src_file: Path, target_file: Path) -> bool:
+    """Upgrade a deployed LM2V asset only when its format version trails the package.
+
+    Preserves operator hot-swaps on the same or newer format version, and repairs
+    truncated/empty LM2V files. Non-LM2V custom files are left untouched.
+    """
+    src_ver = _lm2v_version(src_file)
+    if src_ver is None:
+        return False
+    is_lm2v, dst_ver = _lm2v_header(target_file)
+    if not is_lm2v:
+        return False
+    if dst_ver is None:
+        return True
+    return dst_ver < src_ver
+
+
+def _atomic_copy(src_file: Path, target: Path) -> None:
+    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        shutil.copy2(src_file, tmp)
+        os.replace(tmp, target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _package_assets_dir() -> Path:
@@ -31,15 +89,17 @@ def data_dir() -> Path:
 
 
 def ensure_assets_deployed() -> Path:
-    """Copy packaged assets to the data dir if missing; return that dir."""
+    """Copy packaged assets to the data dir if missing or format-outdated; return that dir."""
     target = data_dir()
     target.mkdir(parents=True, exist_ok=True)
     src = _package_assets_dir()
     for name in _ASSET_NAMES:
         t = target / name
         src_file = src / name
-        if not t.exists() and src_file.exists():
-            shutil.copy2(src_file, t)
+        if not src_file.exists():
+            continue
+        if not t.exists() or _needs_schema_upgrade(src_file, t):
+            _atomic_copy(src_file, t)
     return target
 
 

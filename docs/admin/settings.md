@@ -129,18 +129,23 @@ scoring lane alignment as a preference (`soft_lane_alignment_scale` 0.35,
 `marginal_gain_prior` (default `true`, scale `marginal_gain_scale` 1.7) boosts higher-tier
 models on short context-free lookups when no explicit per-task capability is set.
 `auto_sync_benchmarks` (default `true`) runs a background job that fetches public
-Artificial Analysis benchmark scores from OpenRouter's `/api/v1/models` metadata at
-startup and every `benchmark_refresh_interval_s` seconds (default `21600`, six hours;
-range `60`–`604800`), filling quality and per-task capability priors for `auto_eligible`
-models. No Artificial Analysis API key is required; the instance needs outbound HTTPS
-access to OpenRouter, and `benchmark_url` (default `https://openrouter.ai/api/v1/models`)
-overrides the catalog endpoint. Failed fetches retry with exponential backoff and keep the
-previous snapshot; newly added models match immediately against the cached catalog, and
-you can trigger a manual sync or reset learned routing experience from **Settings → Smart
-Routing**. Disabling `auto_sync_benchmarks` immediately ignores and clears synced priors.
-Manual per-model `routing_capabilities` values and `quality_tier` override synced priors;
+benchmark scores from OpenRouter's `/api/v1/models` catalog at startup and every
+`benchmark_refresh_interval_s` seconds (default `21600`, six hours; range `60`–`604800`),
+fusing Artificial Analysis capability indices with logistic-calibrated Design Arena ELOs
+onto the `intelligence_index` scale and filling quality, per-task, and agentic priors for
+`auto_eligible` models. No Artificial Analysis API key is required; the instance needs
+outbound HTTPS access to OpenRouter, and `benchmark_url` (default
+`https://openrouter.ai/api/v1/models`) overrides the catalog endpoint. When an enabled
+`openrouter` provider API key is configured and `benchmark_url` targets `openrouter.ai`,
+the sync also fetches OpenRouter's native `/api/v1/benchmarks` evaluations to enrich task
+priors; failures there retain the previous native snapshot. Failed catalog fetches retry
+with exponential backoff and keep the previous snapshot; newly added models match
+immediately against the cached catalog, and you can trigger a manual sync or reset
+learned routing experience from **Settings → Smart Routing**. Disabling
+`auto_sync_benchmarks` immediately ignores and clears synced priors. Manual per-model
+`routing_capabilities` values and `quality_tier` override synced priors;
 `routing_benchmark_slug` selects which OpenRouter catalog entry supplies a model's synced
-Artificial Analysis priors when automatic name matching picks the wrong one.
+benchmark priors when automatic name matching picks the wrong one.
 
 The routing judge, cascade re-serves, and the optional API embedding signal can each
 make an extra upstream call; cascade and the embedding signal stay off until enabled.

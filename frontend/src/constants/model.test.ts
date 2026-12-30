@@ -6,10 +6,12 @@ describe("model routing constants", () => {
   it("mirror the backend routing-profile whitelists", () => {
     expect([...ROUTING_CAPABILITY_KEYS]).toEqual([
       "coding",
+      "frontend_ui",
       "math_reasoning",
       "factual_qa",
       "writing_translation",
       "extraction_format",
+      "analysis_strategy",
       "general",
     ]);
     expect([...ROUTING_TIER_KEYS]).toEqual(["simple", "medium", "complex"]);

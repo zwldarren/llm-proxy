@@ -176,6 +176,12 @@ def test_model_create_rejects_invalid_routing_profile() -> None:
         )
     with pytest.raises(ValidationError):
         ModelUpdate(routing_effort_by_tier={"simple": "extreme"})
+    accepted = ModelCreate(
+        name="m",
+        providers=[ModelProviderMapping(provider_name="p", provider_model_name="up")],
+        routing_capabilities={"frontend_ui": 0.7, "analysis_strategy": 0.6},
+    )
+    assert accepted.routing_capabilities == {"frontend_ui": 0.7, "analysis_strategy": 0.6}
 
 
 def test_model_routing_benchmark_slug_is_trimmed_and_validated() -> None:

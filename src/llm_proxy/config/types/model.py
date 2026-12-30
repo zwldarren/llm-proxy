@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from llm_proxy.config.types.validation import ParameterOverridesValidators
 from llm_proxy.core.exceptions import ValidationError
 from llm_proxy.core.utils import read_field
+from llm_proxy.routing.types import TASK_TYPES
 
 #: Shared description for the ``supports_systemone`` capability flag, declared by
 #: the config model and both admin schemas: one copy instead of three drifting
@@ -557,15 +558,7 @@ class RoutingProfileValidators:
             return None
         if not isinstance(v, dict):
             raise ValidationError("routing_capabilities must be an object mapping task to score")
-        valid_keys = {
-            "coding",
-            "math_reasoning",
-            "factual_qa",
-            "writing_translation",
-            "extraction_format",
-            "general",
-            "overall",
-        }
+        valid_keys = frozenset((*TASK_TYPES, "overall"))
         normalized: dict[str, float] = {}
         for raw_key, raw_val in v.items():
             key = str(raw_key).strip().lower()
@@ -706,15 +699,15 @@ class ModelConfig(
         default=None,
         description=(
             "Per-task capability priors in [0, 1] for smart routing (keys: coding, "
-            "math_reasoning, factual_qa, writing_translation, extraction_format, general, "
-            "plus optional 'overall' override)"
+            "frontend_ui, math_reasoning, factual_qa, writing_translation, "
+            "extraction_format, analysis_strategy, general, plus optional 'overall' override)"
         ),
     )
     routing_benchmark_slug: str | None = Field(
         default=None,
         description=(
-            "OpenRouter model id or canonical slug whose Artificial Analysis benchmark "
-            "scores this model should use; null auto-matches by model/provider names"
+            "OpenRouter model id or canonical slug whose synced benchmark scores "
+            "this model should use; null auto-matches by model/provider names"
         ),
     )
     supports_images: bool = Field(

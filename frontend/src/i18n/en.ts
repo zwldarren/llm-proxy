@@ -1258,15 +1258,15 @@ export default {
     advancedOverridesCustom: "Custom",
     routingDerivedTierLabel: "Effective tier",
     routingSourceManual: "Manual override",
-    routingSourceBenchmark: "Artificial Analysis benchmark",
+    routingSourceBenchmark: "Synced benchmark",
     routingSourcePrice: "Price-inferred",
     routingTierAutoPrefix: "Auto",
-    routingArtificialAnalysisScore: "Artificial Analysis score {score}",
+    routingArtificialAnalysisScore: "Benchmark score {score}",
     routingArtificialAnalysisScoreHelp:
-      "Overall intelligence score (0–1) from the Artificial Analysis benchmark, synced through models.dev. Used to derive this model's effective quality tier.",
+      "Overall benchmark score (0–1) synced from OpenRouter's catalog (Artificial Analysis, Design Arena, and native evaluations). Used to derive this model's effective quality tier.",
     routingSyncedPlaceholder: "Auto {score}",
-    routingBenchmarkSlug: "Artificial Analysis target",
-    routingBenchmarkChipLabel: "AA target",
+    routingBenchmarkSlug: "Benchmark target",
+    routingBenchmarkChipLabel: "Target",
     routingBenchmarkAutoLabel: "Auto",
     routingBenchmarkClickHint: "Click to override the OpenRouter benchmark target",
     routingBenchmarkClearDraft: "Clear benchmark target input",
@@ -1275,7 +1275,7 @@ export default {
     routingBenchmarkAutoMatchLabel: "Auto match",
     routingBenchmarkSlugHelp: "Leave blank to auto-match. Saved with the model.",
     routingBenchmarkSlugUnmatched:
-      "No Artificial Analysis score matched this target in the current catalog. Check the OpenRouter model id or resync benchmarks.",
+      "No benchmark score matched this target in the current catalog. Check the OpenRouter model id or resync benchmarks.",
     routingBenchmarkSlugInvalid:
       "Enter a single OpenRouter model id without spaces (up to 200 characters).",
     routingCapabilities: "Domain Capability Priors",
@@ -1289,10 +1289,12 @@ export default {
     effortUnset: "Not set",
     routingCapabilityLabel: {
       coding: "Coding",
+      frontend_ui: "Frontend & UI",
       math_reasoning: "Math reasoning",
       factual_qa: "Factual Q&A",
       writing_translation: "Writing & translation",
       extraction_format: "Extraction & formatting",
+      analysis_strategy: "Analysis & strategy",
       general: "General",
     },
     routingTierLabel: {
@@ -1763,7 +1765,7 @@ export default {
       "Boost higher-tier models on short context-free factual lookups when no manual per-task capability prior is set.",
     autoSyncBenchmarks: "Auto-Sync Benchmark Priors",
     autoSyncBenchmarksDescription:
-      "Fetch public Artificial Analysis scores from OpenRouter's model catalog to infer tiers and baseline priors automatically.",
+      "Fetch public benchmark scores from OpenRouter's catalog (Artificial Analysis, Design Arena, and optional native evaluations) to infer tiers, task priors, and agentic priors automatically.",
     benchmarkRefreshInterval: "Benchmark Refresh Interval (s)",
     benchmarkRefreshIntervalDescription:
       "How often the background task refreshes benchmark priors (60s – 604800s; default 21600s / 6h).",

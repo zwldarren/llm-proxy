@@ -145,6 +145,7 @@ class ModelRoutingProfileRead(BaseModel):
     synced_overall_prior: float | None = None
     synced_task_capabilities: dict[str, float] = Field(default_factory=dict)
     effective_task_capabilities: dict[str, float] = Field(default_factory=dict)
+    synced_agentic_prior: float | None = None
     has_manual_overrides: bool = False
     benchmark_slug_override: str | None = None
     matched_slug: str | None = None

@@ -39,8 +39,8 @@ description: 使用 auto、fast、best 虚拟模型、本地复杂度分类、�
 | `supports_tools`         | 可选的工具调用覆写；设为 `false` 时在携带 `tools` 的请求中排除该模型（`null` 表示允许）                                                                                                                                        |
 | `routing_assignments`    | 将模型限定到特定模式（如 `["fast", "auto"]`）；不设表示所有模式                                                                                                                                                                |
 | `routing_effort_by_tier` | 可选的按档位 `reasoning_effort` 映射（`simple`、`medium`、`complex` → `none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`），在客户端未显式指定思考参数时自动注入；包含两个及以上不同档位值时也开启（模型，推理强度）联合竞争 |
-| `routing_capabilities`   | 可选的分领域能力先验（`0` 到 `1`）：`coding`、`math_reasoning`、`factual_qa`、`writing_translation`、`extraction_format`、`general`、`overall`，在模型表单**路由**标签页的**高级路由覆盖项**中填写；按字段覆盖自动同步的先验                            |
-| `routing_benchmark_slug` | 可选的 OpenRouter 模型 ID 或规范 slug，用于指定该模型的 Artificial Analysis 评分来源（例如 `deepseek/deepseek-v4.1-flash-1214`）。设置后只匹配该目标；无法解析时不会获得同步先验，也不会静默回退到自动匹配                                                                 |
+| `routing_capabilities`   | 可选的分领域能力先验（`0` 到 `1`）：`coding`、`frontend_ui`、`math_reasoning`、`factual_qa`、`writing_translation`、`extraction_format`、`analysis_strategy`、`general`、`overall`，在模型表单**路由**标签页的**高级路由覆盖项**中填写；按字段覆盖自动同步的先验                            |
+| `routing_benchmark_slug` | 可选的 OpenRouter 模型 ID 或规范 slug，用于指定该模型的同步基准评分来源（例如 `deepseek/deepseek-v4.1-flash-1214`）。设置后只匹配该目标；无法解析时不会获得同步先验，也不会静默回退到自动匹配                                                                 |
 | 定价                     | 预测成本是主要评分信号                                                                                                                                                                                                         |
 
 如果开启了智能路由但没有可用模型，请求 `auto`、`fast` 或 `best` 会返回配置错误。
@@ -57,18 +57,18 @@ description: 使用 auto、fast、best 虚拟模型、本地复杂度分类、�
   会被识别并降权。
 - **本地语义信号 C（Model2Vec 线性头折叠）**：内置静态向量线性分类器
   （`assets/semantic_head.bin`，纯 Python 推理，无任何运行时 ML 依赖，常规提问耗时
-  低于 0.1 ms），同时输出档位、连续升级概率和 `task_type`（`coding`、
+  低于 0.1 ms），同时输出档位、连续升级概率和 `task_type`（`coding`、`frontend_ui`、
   `math_reasoning`、`factual_qa`、`writing_translation`、`extraction_format`、
-  `general`）。在 `smart_routing.semantic_signal` 下配置（默认开启，档位投票权重
+  `analysis_strategy`、`general`）。在 `smart_routing.semantic_signal` 下配置（默认开启，档位投票权重
   默认为 `0.08`，仅在高精度投票时参与集成，而 `task_type` 和连续升级概率直接用于
   选模；可通过 `asset_path` 指定自训练的资产）。`min_confidence` 只控制离散档位
   投票是否采纳，`task_type` 和 `escalation_prob` 仍参与选模；`max_chars` 限制参与
   分词的最大字符数。分词规则为整词命中优先，CamelCase/snake_case/kebab 标识符切分成
-  词表内直接词片段，中文相邻 2-gram 仅在词表收录时折叠进均值池。OOV 子词回退由资产
-  头部标志（v2 格式）控制，只在使用同一分词器蒸馏的新资产上默认开启；内置 v1 资产保持
-  关闭子词回退。离线蒸馏脚本 `routing/flywheel/distill_semantic.py` 还支持通过
+  词表内直接词片段，中文相邻 2-gram 仅在词表收录时折叠进均值池。v3 资产格式在二进制头部
+  显式记录任务标签列表与 OOV 子词回退标志，并保持对旧版 v1/v2 自定义资产的向后兼容。
+  离线蒸馏脚本 `routing/flywheel/distill_semantic.py` 还支持通过
   `--pairwise-data` / `--pairwise-weight` 引入真实强弱模型对战胜率数据，以及通过
-  `--judge-soft-labels` / `--judge-soft-weight`（配合 `--heuristic-weight`）引入 Judge v4
+  `--judge-soft-labels` / `--judge-soft-weight`（配合 `--heuristic-weight`）引入 Judge v4/v5
   概率分布做 L2 正则交叉熵软标签蒸馏，所有外部数据源同样经过评测集前缀去污过滤。
 - **可选的 API 嵌入信号 C**：开启 `smart_routing.embedding_signal` 后，只在请求不
   简单且本地信号置信度不足时才调用远端 embedding，并与判定器并发执行。
@@ -103,9 +103,9 @@ description: 使用 auto、fast、best 虚拟模型、本地复杂度分类、�
   设为 `false` 则仅限首轮）。工具循环步骤、以助手结尾的轮次和后台请求
   （`/v1/responses` 的 `background: true`）从不触发判定。判定器只看到当前用户
   提问、配置数量的更早用户轮次以及能力标志，不包含助手或工具输出。
-- 除档位与升级概率外，判定器还会并行记录 `task_type` 任务分类（`coding`、
+- 除档位与升级概率外，判定器还会并行记录 `task_type` 任务分类（`coding`、`frontend_ui`、
   `math_reasoning`、`factual_qa`、`writing_translation`、`extraction_format`、
-  `general`）到 `routing.judge.task_type`，在 System One 上不产生额外 Token 费用。
+  `analysis_strategy`、`general`）到 `routing.judge.task_type`，在 System One 上不产生额外 Token 费用。
   实际生效（非影子模式）的结论会把 `task_type`（当结论为 `general` 而本地分类已识别出
   具体领域时保留本地结果）和 `escalation_probability` 传给选模阶段。
 - 默认只对 `auto` 和 `best` 启用。`fast` 不调用判定器，以避免额外延迟和成本。
@@ -161,7 +161,8 @@ GET /api/routing/export/dataset?format=feedback|judge_shadow|all
 - 基于模型生效定价的预测成本。
 - 模型档位：显式设置的 `quality_tier` 优先。未设置或无法识别的模型在 `auto_eligible`
   池内按总分先验排序：优先使用手动设置的 `routing_capabilities.overall`（或模型元数据
-  里的 `quality_prior`），否则使用自动同步的 Artificial Analysis Intelligence Index；
+  里的 `quality_prior`），否则使用自动同步的基准总分先验（存在 Artificial Analysis
+  Intelligence Index 时优先使用，否则使用校准回退估计）；
   缺少总分先验的模型按未标注模型间的价格排名补位。整个池都没有总分先验时只按价格分位：
   只有一个未标注模型为 `economy`，两个分为 `economy`/`premium`，三个及以上按价格三等分为
   `economy`/`balanced`/`premium`。显式设置的 `quality_tier` 会覆盖推断结果，并继续用于
@@ -177,20 +178,27 @@ GET /api/routing/export/dataset?format=feedback|judge_shadow|all
   衰减以避免误升档。可通过 `smart_routing.capabilities.marginal_gain_prior`（默认
   `true`）与 `marginal_gain_scale`（默认 `1.7`）配置，或在调用 `route()` /
   `select_from_pool()` 时传 `marginal_gain_prior=False` 关闭。
-- 领域专长先验：`smart_routing.capabilities.enabled` 开启时（默认开启），按本轮
-  `task_type` 使用模型的 `routing_capabilities` 与通用质量先验加权。
-  `smart_routing.capabilities.task_weight`（默认 `0.55`）控制任务先验相对通用先验的
-  混合比例。编程强但便宜的模型可以在 `coding` 任务上胜过普通高价模型，数学难题则优先
-  交给数学能力强的模型。
+- 领域专长先验：`smart_routing.capabilities.enabled` 开启时（默认开启），优先按本轮
+  分类器的软概率分布 `task_probs`（或非影子裁判的 `task_type_probabilities`）对各领域
+  `routing_capabilities` 加权求和，再与通用质量先验混合；没有概率分布时回退到单一
+  `task_type` 查询。`smart_routing.capabilities.task_weight`（默认 `0.55`）控制任务
+  先验相对通用先验的混合比例。编程强但便宜的模型可以在 `coding` 任务上胜过普通高价模型，
+  数学难题优先交给数学能力强的模型，跨领域混合提问也能平滑综合多个领域得分。
 - 基准先验自动同步：`smart_routing.capabilities.auto_sync_benchmarks`（默认开启）会让
-  后台任务从 OpenRouter 的 `/api/v1/models` 元数据获取公开的 Artificial Analysis
-  基准测试分数（接口由 `benchmark_url` 指定，默认 `https://openrouter.ai/api/v1/models`；
-  刷新间隔为 `benchmark_refresh_interval_s`，默认 `21600` 秒，范围 `60`–`604800`）。
-  该功能无需 Artificial Analysis API 密钥，但实例需要能通过 HTTPS 访问 OpenRouter。
-  同步会把公开指数映射为 `auto_eligible` 模型的质量先验与各任务能力先验；拉取或解析
-  失败不会中断服务，会保留上一份先验，并在缺失时继续使用手动先验与按价格推断的档位。
-  如果自动名称匹配选错了 OpenRouter 条目，可在模型上设置 `routing_benchmark_slug`
-  指定正确目标；显式目标只按它匹配，目录中找不到时不会获得同步先验，也不会静默回退。
+  后台任务从 OpenRouter 的 `/api/v1/models` 目录获取公开基准分数（接口由
+  `benchmark_url` 指定，默认 `https://openrouter.ai/api/v1/models`；刷新间隔为
+  `benchmark_refresh_interval_s`，默认 `21600` 秒，范围 `60`–`604800`），将
+  Artificial Analysis 能力指数与经 Logistic 校准的 Design Arena ELO（覆盖编程、UI/
+  网页、数据可视化、全栈与 PDF/电子表格）多源加权融合到 `intelligence_index` 同一标尺
+  后生成先验（自动排除 `openness_index` 等非能力指标）。若配置了已启用的 `openrouter`
+  提供商密钥且 `benchmark_url` 指向 `openrouter.ai`，同步还会自动拉取 OpenRouter 原生
+  `/api/v1/benchmarks?source=openrouter` 评测（`gpqa_diamond`、`tau_bench`、`search`、
+  `ifbench`）补充 `math_reasoning`、工具循环 Agent 编程、`factual_qa` 和
+  `extraction_format` 先验；该附加接口失败时自动降级，不影响主目录同步。该功能无需
+  Artificial Analysis API 密钥，但实例需要能通过 HTTPS 访问 OpenRouter。主目录拉取或
+  解析失败不会中断服务，会保留上一份先验，并在缺失时继续使用手动先验与按价格推断的档位。
+  如果自动名称匹配选错了 OpenRouter 条目，可在模型上设置 `routing_benchmark_slug` 指
+  定正确目标；显式目标只按它匹配，目录中找不到时不会获得同步先验，也不会静默回退。
 - 先验优先级：手动设置的模型级 `routing_capabilities` 与 `quality_tier` 优先于自动同步
   的基准先验，自动同步先验又优先于内置的提问结构边际收益先验与按价格推断的档位。来自
   隐式/显式反馈的在线任务分桶经验在样本足够后会融入评分（即下方历史表现中说明的

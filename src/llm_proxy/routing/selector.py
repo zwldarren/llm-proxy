@@ -13,7 +13,7 @@ import contextlib
 import logging
 import math
 import random
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -753,6 +753,7 @@ class _CostModel:
     actual_cost_norm: dict[str, float]
     live_latency: dict[str, float] = field(default_factory=dict)
     task_capabilities: dict[str, dict[str, float]] = field(default_factory=dict)
+    explicit_task_capabilities: dict[str, frozenset[str]] | None = None
     task_type: str | None = None
 
 
@@ -814,7 +815,11 @@ def _build_cost_model(
     prev_cache_affinity: float = 0.0,
     cache_write_premium_ratio: float = CACHE_WRITE_PREMIUM_RATIO,
     task_capabilities: dict[str, dict[str, float]] | None = None,
+    explicit_task_capabilities: dict[str, frozenset[str]] | None = None,
+    agentic_priors: dict[str, float] | None = None,
+    is_agentic: bool = False,
     task_type: str | None = None,
+    task_probs: Mapping[str, float] | None = None,
     quality_priors: dict[str, float] | None = None,
     provider_stats: Any = None,
     provider_mapping_keys: dict[str, tuple[str, ...]] | None = None,
@@ -837,8 +842,12 @@ def _build_cost_model(
         base_models,
         task_capabilities=task_capabilities,
         task_type=task_type,
+        task_probs=task_probs,
         base_quality_priors=quality_priors,
         task_weight=task_weight,
+        agentic_priors=agentic_priors,
+        is_agentic=is_agentic,
+        explicit_task_capabilities=explicit_task_capabilities,
     )
     experience = _collect_experience(base_models, model_experience, mode, tier, task_type=task_type)
     if live_latency_norm is not None:
@@ -912,6 +921,7 @@ def _build_cost_model(
         actual_cost_norm=actual_cost_norm,
         live_latency=live_latency,
         task_capabilities=task_capabilities or {},
+        explicit_task_capabilities=explicit_task_capabilities,
         task_type=task_type,
     )
 
@@ -1102,10 +1112,16 @@ def _score_candidates(
             is_followup=is_followup,
         )
         capabilities = cost_model.task_capabilities or {}
+        explicit_caps = cost_model.explicit_task_capabilities
         for model, lift in pure_lifts.items():
-            model_caps = capabilities.get(model) or {}
-            if effective_task_type and effective_task_type in model_caps:
-                continue
+            # Only explicit operator overrides bypass marginal-gain lifts;
+            # auto-synced benchmark capabilities apply symmetrically across the pool.
+            if effective_task_type:
+                if explicit_caps is not None:
+                    if effective_task_type in explicit_caps.get(model, frozenset()):
+                        continue
+                elif effective_task_type in (capabilities.get(model) or {}):
+                    continue
             marginal_gain_lifts[model] = lift * lift_scale
 
     for arm in cost_model.arms:
@@ -1456,7 +1472,10 @@ def select_from_pool(
     signal_votes: dict[str, Any] | None = None,
     degrade: bool = False,
     task_capabilities: dict[str, dict[str, float]] | None = None,
+    explicit_task_capabilities: dict[str, frozenset[str]] | None = None,
+    agentic_priors: dict[str, float] | None = None,
     task_type: str | None = None,
+    task_probs: Mapping[str, float] | None = None,
     quality_priors: dict[str, float] | None = None,
     provider_stats: Any = None,
     provider_mapping_keys: dict[str, tuple[str, ...]] | None = None,
@@ -1596,7 +1615,11 @@ def select_from_pool(
                 prev_cache_affinity=prev_cache_affinity,
                 cache_write_premium_ratio=stickiness_config.cache_write_premium_ratio,
                 task_capabilities=task_capabilities,
+                explicit_task_capabilities=explicit_task_capabilities,
+                agentic_priors=agentic_priors,
+                is_agentic=bool(effective_features.is_agentic or requires_tools),
                 task_type=task_type,
+                task_probs=task_probs,
                 quality_priors=quality_priors,
                 provider_stats=provider_stats,
                 provider_mapping_keys=provider_mapping_keys,

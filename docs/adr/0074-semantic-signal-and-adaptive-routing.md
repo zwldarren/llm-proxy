@@ -367,3 +367,29 @@ produces a separate v2 asset to evaluate before replacing the bundled one.
   probe clustering into `cluster_profile` metadata remain future work; the
   off-policy estimators and soft-label distillation pipeline are their offline
   building blocks.
+
+## Amendments
+
+- **Expanded task domains and asset format v3.** `TASK_TYPES` grew from six to
+  eight domains by adding `frontend_ui` and `analysis_strategy`; the judge rubric
+  is v5 with the matching eight-way `task_type` question, and `LM2V` v3 stores
+  the ordered task names and subword-fallback flag in the binary header so
+  assets remain self-describing while v1/v2 (`k=10`) files stay readable. The
+  deployed-asset upgrade compares format versions, repairs truncated/empty
+  `LM2V` files, and preserves same/newer custom hot-swaps.
+- **Soft task probabilities drive capability priors.** The local semantic head
+  and non-shadow judge expose their full task distribution; selection blends
+  expected capability `sum_t P(t) * cap(m, t)` into the base prior, reducing to
+  the previous hard lookup for one-hot distributions.
+- **Agentic capability prior.** Benchmark sync derives a separate
+  `agentic_prior` from AA `coding_agent_index`, Design Arena fullstack/webapps
+  ELOs, and OpenRouter `tau-bench`; on agentic/tool-loop coding or general
+  turns it substitutes for synced task priors, while explicit operator
+  `routing_capabilities` overrides remain authoritative and synced capabilities
+  no longer suppress marginal-gain lifts.
+- **Multi-source benchmark sync.** The catalog sync calibrates AA capability
+  indices and Design Arena ELOs onto the `intelligence_index` [0, 1] scale
+  (excluding non-capability indices such as `openness_index`), optionally
+  enriches with OpenRouter's native `/api/v1/benchmarks` when an OpenRouter API
+  key is configured, and fuses all usable signals per task. Native enrichment
+  failures keep the previous native snapshot instead of clearing it.

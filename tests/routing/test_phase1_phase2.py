@@ -404,7 +404,9 @@ def test_judge_rubric_and_meta_include_task_type():
         model="judge",
         verdict=verdict,
     )
-    assert consultation.as_meta()["task_type"] == "coding"
+    meta = consultation.as_meta()
+    assert meta["task_type"] == "coding"
+    assert meta["task_type_probabilities"] == {"coding": 0.85, "general": 0.15}
 
     unknown_task = parse_judge_answers({TASK_TYPE_QUESTION: {"choice": "made_up"}})
     assert unknown_task.task_type is None

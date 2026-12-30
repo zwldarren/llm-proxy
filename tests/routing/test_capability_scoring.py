@@ -90,6 +90,47 @@ class TestTaskCapabilityPriors:
         )
         assert dec.model == "m/b"
 
+    def test_agentic_priors_boost_tool_loop_turns_without_overriding_manual_caps(self):
+        from llm_proxy.routing.types import RoutingFeatures
+
+        common: dict[str, object] = {
+            "mode": RoutingMode.BEST,
+            "quality_priors": {"m/generalist": 0.60, "m/agent": 0.56},
+            "task_capabilities": {
+                "m/generalist": {"coding": 0.60},
+                "m/agent": {"coding": 0.58},
+            },
+            "explicit_task_capabilities": {},
+            "agentic_priors": {"m/generalist": 0.55, "m/agent": 0.75},
+            "task_type": "coding",
+        }
+        # Single-turn non-agentic coding uses the standard coding prior.
+        single_turn = _select(["m/generalist", "m/agent"], **common)
+        assert single_turn.model == "m/generalist"
+
+        # Tool-loop agentic coding uses the calibrated agentic prior.
+        agentic_turn = _select(
+            ["m/generalist", "m/agent"],
+            **common,
+            routing_features=RoutingFeatures(has_tool_results=True),
+        )
+        assert agentic_turn.model == "m/agent"
+
+        # Explicit operator override on coding still wins over synced agentic prior.
+        manual_override = _select(
+            ["m/generalist", "m/agent"],
+            **{
+                **common,
+                "task_capabilities": {
+                    "m/generalist": {"coding": 0.95},
+                    "m/agent": {"coding": 0.58},
+                },
+                "explicit_task_capabilities": {"m/generalist": frozenset({"coding"})},
+            },
+            routing_features=RoutingFeatures(has_tool_results=True),
+        )
+        assert manual_override.model == "m/generalist"
+
 
 class TestScopedExperienceSnapshot:
     def test_get_experience_is_used_with_tier_and_task_type(self):
@@ -223,3 +264,182 @@ class TestTaskWeightConfig:
         assert blind.model == "expensive/weak"
         full = _select(["cheap/coder", "expensive/weak"], **common, task_weight=1.0)
         assert full.model == "cheap/coder"
+
+
+class TestSoftTaskProbabilityScoring:
+    def test_one_hot_task_probs_matches_hard_task_type(self):
+        caps = {
+            "m/coder": {"coding": 0.90, "math_reasoning": 0.35},
+            "m/math": {"coding": 0.35, "math_reasoning": 0.90},
+        }
+        priors = {"m/coder": 0.60, "m/math": 0.60}
+        hard = _select(
+            ["m/coder", "m/math"],
+            mode=RoutingMode.BEST,
+            quality_priors=priors,
+            task_type="coding",
+            task_capabilities=caps,
+        )
+        soft = _select(
+            ["m/coder", "m/math"],
+            mode=RoutingMode.BEST,
+            quality_priors=priors,
+            task_type="coding",
+            task_probs={"coding": 1.0, "math_reasoning": 0.0},
+            task_capabilities=caps,
+        )
+        assert soft.model == hard.model == "m/coder"
+        assert soft.candidate_scores["m/coder"] == pytest.approx(hard.candidate_scores["m/coder"])
+        assert soft.candidate_scores["m/math"] == pytest.approx(hard.candidate_scores["m/math"])
+
+    def test_mixed_task_probs_prefers_balanced_hybrid_over_narrow_specialist(self):
+        # Specialist excels only at coding; hybrid is strong on both coding and math.
+        caps = {
+            "m/specialist": {"coding": 0.95, "math_reasoning": 0.25},
+            "m/hybrid": {"coding": 0.80, "math_reasoning": 0.80},
+        }
+        priors = {"m/specialist": 0.60, "m/hybrid": 0.60}
+
+        # Hard argmax coding picks specialist even though the prompt is 52/48 coding+math.
+        hard = _select(
+            ["m/specialist", "m/hybrid"],
+            mode=RoutingMode.BEST,
+            quality_priors=priors,
+            task_type="coding",
+            task_capabilities=caps,
+            task_weight=1.0,
+        )
+        assert hard.model == "m/specialist"
+
+        # Soft task_probs computes 0.52*0.95 + 0.48*0.25 = 0.614 vs hybrid's 0.80.
+        soft = _select(
+            ["m/specialist", "m/hybrid"],
+            mode=RoutingMode.BEST,
+            quality_priors=priors,
+            task_type="coding",
+            task_probs={"coding": 0.52, "math_reasoning": 0.48},
+            task_capabilities=caps,
+            task_weight=1.0,
+        )
+        assert soft.model == "m/hybrid"
+
+    def test_soft_task_probs_respects_agentic_override_and_manual_protection(self):
+        from llm_proxy.routing.types import RoutingFeatures
+
+        priors = {"m/a": 0.55, "m/b": 0.55}
+        caps = {
+            "m/a": {"coding": 0.50, "writing_translation": 0.90},
+            "m/b": {"coding": 0.50, "writing_translation": 0.50},
+        }
+        # Agentic coding boost applies to the coding mass (0.7) while writing mass (0.3)
+        # still reads writing_translation.
+        dec = _select(
+            ["m/a", "m/b"],
+            mode=RoutingMode.BEST,
+            quality_priors=priors,
+            task_type="coding",
+            task_probs={"coding": 0.70, "writing_translation": 0.30},
+            task_capabilities=caps,
+            agentic_priors={"m/a": 0.50, "m/b": 0.95},
+            routing_features=RoutingFeatures(has_tool_results=True),
+            task_weight=1.0,
+        )
+        # m/b: 0.7*0.95 + 0.3*0.50 = 0.815 vs m/a: 0.7*0.50 + 0.3*0.90 = 0.62
+        assert dec.model == "m/b"
+
+        # Explicit operator override on coding protects m/a from agentic substitution.
+        protected = _select(
+            ["m/a", "m/b"],
+            mode=RoutingMode.BEST,
+            quality_priors=priors,
+            task_type="coding",
+            task_probs={"coding": 0.70, "writing_translation": 0.30},
+            task_capabilities={
+                "m/a": {"coding": 0.98, "writing_translation": 0.90},
+                "m/b": {"coding": 0.50, "writing_translation": 0.50},
+            },
+            explicit_task_capabilities={"m/a": frozenset({"coding"})},
+            agentic_priors={"m/a": 0.20, "m/b": 0.90},
+            routing_features=RoutingFeatures(has_tool_results=True),
+            task_weight=1.0,
+        )
+        assert protected.model == "m/a"
+
+    def test_route_threads_judge_and_local_task_probs(self):
+        from llm_proxy.routing.api import classify, route
+        from llm_proxy.routing.judge.policy import JudgeConsultation, JudgeConsultPlan
+        from llm_proxy.routing.judge.rubric import JudgeVerdict
+        from llm_proxy.routing.types import CandidatePool, ModeConfig, RoutingConfig
+
+        no_bandit = RoutingConfig(
+            modes={RoutingMode.BEST: ModeConfig(bandit=BanditConfig(enabled=False))}
+        )
+        pool = CandidatePool(
+            available_models=["m/specialist", "m/hybrid"],
+            pricing={
+                "m/specialist": ModelPricing(1.0, 2.0),
+                "m/hybrid": ModelPricing(1.0, 2.0),
+            },
+            served_qualities={
+                "m/specialist": ServedQuality.BALANCED,
+                "m/hybrid": ServedQuality.BALANCED,
+            },
+            routing_assignments={},
+            quality_priors={"m/specialist": 0.60, "m/hybrid": 0.60},
+            task_capabilities={
+                "m/specialist": {"coding": 0.95, "math_reasoning": 0.20},
+                "m/hybrid": {"coding": 0.80, "math_reasoning": 0.80},
+            },
+        )
+        messages = [{"role": "user", "content": "Write Python code to prove this recurrence."}]
+        cls = classify(messages)
+        assert cls.v2.task_probs is not None
+
+        # Non-shadow judge provides soft task_type_probabilities -> drives hybrid win.
+        consultation = JudgeConsultation(
+            plan=JudgeConsultPlan(consult=True, shadow=False, reason="band"),
+            verdict=JudgeVerdict(
+                tier=Tier.MEDIUM,
+                probabilities={"medium": 0.9, "simple": 0.05, "complex": 0.05},
+                task_type="coding",
+                task_type_probabilities={"coding": 0.52, "math_reasoning": 0.48},
+            ),
+            latency_ms=10.0,
+            model="judge",
+        )
+        dec = route(
+            messages,
+            None,
+            pool,
+            RoutingMode.BEST,
+            config=no_bandit,
+            classification=cls,
+            judge=consultation,
+            task_weight=1.0,
+        )
+        assert dec.model == "m/hybrid"
+        assert dec.signal_votes["task_probs"] == {"coding": 0.52, "math_reasoning": 0.48}
+
+        # Shadow judge never overrides local task_probs.
+        shadow_consultation = JudgeConsultation(
+            plan=JudgeConsultPlan(consult=True, shadow=True, reason="shadow"),
+            verdict=JudgeVerdict(
+                tier=Tier.MEDIUM,
+                probabilities={"medium": 0.9, "simple": 0.05, "complex": 0.05},
+                task_type="factual_qa",
+                task_type_probabilities={"factual_qa": 0.99},
+            ),
+            latency_ms=10.0,
+            model="judge",
+        )
+        shadow_dec = route(
+            messages,
+            None,
+            pool,
+            RoutingMode.BEST,
+            config=no_bandit,
+            classification=cls,
+            judge=shadow_consultation,
+            task_weight=1.0,
+        )
+        assert shadow_dec.signal_votes["task_probs"] != {"factual_qa": 0.99}

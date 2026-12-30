@@ -38,20 +38,22 @@ def _synthetic_signal() -> tuple[LocalSemanticSignal, dict[str, tuple[float, ...
         "▁beta": [0.0, 1.0, 0.0],
         "你": [0.0, 0.0, 1.0],
     }
-    # W: 10 x 3, chosen so each logit sees a distinct linear feature.
+    # W: N_LOGITS x 3, chosen so each logit sees a distinct linear feature.
     W = [
         [1.2, -0.7, 0.1],
         [0.4, 0.9, -0.2],
         [-0.6, 0.3, 1.1],
         [0.8, 0.5, -0.4],
         [1.0, 0.2, 0.0],
+        [0.6, -0.3, 0.7],
         [0.1, 1.0, 0.2],
         [0.3, 0.1, 1.0],
         [0.7, -0.5, 0.4],
         [-0.2, 0.6, 0.8],
+        [-0.4, 0.8, 0.3],
         [0.5, 0.5, 0.5],
     ]
-    bias = [0.11, -0.22, 0.33, -0.44, 0.55, -0.66, 0.77, -0.88, 0.99, -0.15]
+    bias = [0.11, -0.22, 0.33, -0.44, 0.55, 0.28, -0.66, 0.77, -0.88, 0.99, -0.31, -0.15]
     rows = {
         key: [sum(W[j][d] * embedding for d, embedding in enumerate(vec)) for j in range(N_LOGITS)]
         for key, vec in embeddings.items()
@@ -83,7 +85,7 @@ def test_pack_unpack_roundtrip():
         bias,
     )
     magic, version, k, vocab_size = struct.unpack_from("<4sHHI", asset, 0)
-    assert (magic, version, k, vocab_size) == (b"LM2V", 2, N_LOGITS, 4)
+    assert (magic, version, k, vocab_size) == (b"LM2V", 3, N_LOGITS, 4)
     assert LocalSemanticSignal.from_bytes(asset)._vocab.subword_fallback is True
     table, unpacked_bias, scales = unpack_folded_asset(asset)
     assert set(table) == {"▁alpha", "beta", "▁beta", "你"}
@@ -93,6 +95,56 @@ def test_pack_unpack_roundtrip():
         assert unpacked_bias[j] == pytest.approx(bias[j], abs=1e-6)
         for key in table:
             assert table[key][j] == pytest.approx(rows[key][j], abs=max(scales[j] * 1.5, 1e-5))
+
+
+def test_legacy_v1_v2_and_custom_k_assets_load_cleanly():
+    legacy_k = 10
+    vocab = ["▁hello"]
+    bias = [0.1 * j for j in range(legacy_k)]
+    scales = [0.001] * legacy_k
+    row_q = [100 * (j + 1) for j in range(legacy_k)]
+
+    def _build_legacy(version: int, flags: int | None = None) -> bytes:
+        out = bytearray(struct.pack("<4sHHI", b"LM2V", version, legacy_k, len(vocab)))
+        out.extend(struct.pack(f"<{legacy_k}f", *bias))
+        out.extend(struct.pack(f"<{legacy_k}f", *scales))
+        if flags is not None:
+            out.extend(struct.pack("<B", flags))
+        raw = vocab[0].encode("utf-8")
+        out.extend(struct.pack("<H", len(raw)))
+        out.extend(raw)
+        out.extend(struct.pack(f"<{legacy_k}h", *row_q))
+        return bytes(out)
+
+    for raw_bytes, expected_fallback in (
+        (_build_legacy(1), False),
+        (_build_legacy(2, 1), True),
+    ):
+        sig = LocalSemanticSignal.from_bytes(raw_bytes)
+        assert sig._vocab.subword_fallback is expected_fallback
+        pred = sig.predict("hello")
+        assert pred is not None
+        assert set(pred.task_probs) == set(TASK_TYPES)
+        assert sum(pred.task_probs.values()) == pytest.approx(1.0, abs=1e-6)
+        assert pred.task_probs["frontend_ui"] == 0.0
+        assert pred.task_probs["analysis_strategy"] == 0.0
+
+    # Custom width (k = 9 -> 5 tasks) exercises the dynamic accumulator path.
+    custom_tasks = ("coding", "frontend_ui", "math_reasoning", "analysis_strategy", "general")
+    custom_k = TASK_OFFSET + len(custom_tasks)
+    custom_asset = pack_folded_asset(
+        ["▁hello"],
+        [[0.2 * (j + 1) for j in range(custom_k)]],
+        [0.0] * custom_k,
+        task_names=custom_tasks,
+    )
+    custom_sig = LocalSemanticSignal.from_bytes(custom_asset)
+    custom_pred = custom_sig.predict("hello")
+    assert custom_pred is not None
+    assert set(custom_pred.task_probs) == set(TASK_TYPES)
+    assert sum(custom_pred.task_probs.values()) == pytest.approx(1.0, abs=1e-6)
+    assert custom_pred.task_probs["factual_qa"] == 0.0
+    assert custom_pred.task_probs["general"] > custom_pred.task_probs["coding"]
 
 
 def test_tokenize_resolution_and_max_chars():
@@ -173,6 +225,18 @@ def test_default_signal_loads_shipped_asset_and_smoke_predictions():
     assert code is not None
     assert code.task_type == "coding"
 
+    frontend = signal.predict(
+        "Build a responsive pricing table component in React and Tailwind CSS with dark mode."
+    )
+    assert frontend is not None
+    assert frontend.task_type == "frontend_ui"
+
+    strategy = signal.predict(
+        "Conduct a SWOT and financial sensitivity analysis for a B2B SaaS pricing strategy."
+    )
+    assert strategy is not None
+    assert strategy.task_type == "analysis_strategy"
+
     zh_factual = signal.predict("法国的首都是哪里？")
     assert zh_factual is not None
     assert zh_factual.tier in {Tier.SIMPLE, Tier.MEDIUM}
@@ -182,7 +246,7 @@ def test_default_signal_loads_shipped_asset_and_smoke_predictions():
     assert zh_math.task_type == "math_reasoning"
     assert zh_math.tier is not Tier.SIMPLE
 
-    for prediction in (factual, proof, code, zh_factual, zh_math):
+    for prediction in (factual, proof, code, frontend, strategy, zh_factual, zh_math):
         assert all(0.0 <= p <= 1.0 for p in prediction.tier_probs.values())
         assert all(0.0 <= p <= 1.0 for p in prediction.task_probs.values())
         assert sum(prediction.tier_probs.values()) == pytest.approx(1.0, abs=1e-6)
@@ -401,12 +465,16 @@ def test_asset_header_controls_subword_fallback(tmp_path: Path):
     on = LocalSemanticSignal.from_bytes(on_asset)
     assert len(on.tokenize("contradiction")) >= 2
 
-    # Legacy v1 header has no flags byte and must default to subword fallback off.
-    v2_with_flags = on_asset
+    # Legacy v1 header has no flags byte or task-name table and must default
+    # to subword fallback off.
     pos = struct.calcsize("<4sHHI") + 8 * N_LOGITS
-    v1_bytes = bytearray(v2_with_flags[:pos])
+    task_names_end = pos + 1
+    for _ in range(N_LOGITS - TASK_OFFSET):
+        (nlen,) = struct.unpack_from("<H", on_asset, task_names_end)
+        task_names_end += 2 + nlen
+    v1_bytes = bytearray(on_asset[:pos])
     struct.pack_into("<H", v1_bytes, 4, 1)
-    v1_bytes.extend(v2_with_flags[pos + 1 :])
+    v1_bytes.extend(on_asset[task_names_end:])
     legacy = LocalSemanticSignal.from_bytes(bytes(v1_bytes))
     assert legacy.tokenize("contradiction") == []
     assert legacy.tokenize("CircuitBreaker") == ["breaker"]
@@ -418,11 +486,11 @@ def test_asset_header_controls_subword_fallback(tmp_path: Path):
     assert first is not None and first is second
 
 
-def test_bundled_v1_asset_keeps_proof_prompt_in_complex_band():
+def test_bundled_asset_keeps_proof_prompt_in_complex_band():
     from llm_proxy.routing.api import classify
 
     signal = get_default_semantic_signal()
-    assert signal is not None and signal._vocab.subword_fallback is False
+    assert signal is not None
     pred = classify(
         [{"role": "user", "content": "Prove that sqrt(2) is irrational using contradiction."}]
     )

@@ -207,6 +207,7 @@ describe("ModelFormSheet advanced routing overrides", () => {
       synced_overall_prior: 0.4,
       synced_task_capabilities: {},
       effective_task_capabilities: {},
+      synced_agentic_prior: null,
       has_manual_overrides: false,
       benchmark_slug_override: null,
       matched_slug: "deepseek/deepseek-v4.1-flash",
@@ -276,13 +277,14 @@ describe("ModelFormSheet advanced routing overrides", () => {
       synced_overall_prior: null,
       synced_task_capabilities: {},
       effective_task_capabilities: {},
+      synced_agentic_prior: null,
       has_manual_overrides: false,
       benchmark_slug_override: "deepseek/missing-model",
       matched_slug: null,
     });
 
     expect(wrapper.text()).toContain(
-      "No Artificial Analysis score matched this target in the current catalog"
+      "No benchmark score matched this target in the current catalog"
     );
   });
 
@@ -296,6 +298,7 @@ describe("ModelFormSheet advanced routing overrides", () => {
       synced_overall_prior: 0.4,
       synced_task_capabilities: { coding: 0.434 },
       effective_task_capabilities: { coding: 0.434 },
+      synced_agentic_prior: 0.55,
       has_manual_overrides: false,
       benchmark_slug_override: null,
       matched_slug: "deepseek/deepseek-v4.1-flash-1214",
@@ -305,9 +308,9 @@ describe("ModelFormSheet advanced routing overrides", () => {
     expect(wrapper.text()).toContain("Balanced");
     expect(wrapper.text()).not.toContain("AA benchmark");
     expect(wrapper.text()).not.toContain("AA 0.40");
-    expect(wrapper.text()).toContain("Artificial Analysis score 0.40");
+    expect(wrapper.text()).toContain("Benchmark score 0.40");
     expect(wrapper.text()).toContain(
-      "Overall intelligence score (0–1) from the Artificial Analysis benchmark"
+      "Overall benchmark score (0–1) synced from OpenRouter's catalog"
     );
     expect(wrapper.text()).toContain("deepseek/deepseek-v4.1-flash-1214");
 

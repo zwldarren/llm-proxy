@@ -12,6 +12,7 @@ import csv
 import gzip
 import json
 import math
+import os
 import random
 import re
 import time
@@ -44,10 +45,12 @@ from llm_proxy.routing.types import TASK_TYPES
 TIER_NAMES: tuple[str, ...] = ("SIMPLE", "MEDIUM", "COMPLEX")
 TASK_INDEX: dict[str, int] = {name: idx for idx, name in enumerate(TASK_TYPES)}
 CODING = TASK_INDEX["coding"]
+FRONTEND = TASK_INDEX["frontend_ui"]
 MATH = TASK_INDEX["math_reasoning"]
 FACTUAL = TASK_INDEX["factual_qa"]
 WRITING = TASK_INDEX["writing_translation"]
 EXTRACT = TASK_INDEX["extraction_format"]
+ANALYSIS = TASK_INDEX["analysis_strategy"]
 GENERAL = TASK_INDEX["general"]
 
 SIMPLE = 0
@@ -212,8 +215,23 @@ class SoftLabel:
 
 _WS_RE = re.compile(r"\s+")
 
+_EN_FRONTEND_RE = re.compile(
+    r"\b(?:html|css|scss|sass|tailwind|react|vue|svelte|next\.js|nuxt|jsx|tsx|dom|"
+    r"ui component|web app|webapp|landing page|homepage|navbar|sidebar|modal|dialog|"
+    r"dropdown|tooltip|flexbox|css grid|responsive layout|dark mode|wireframe|stylesheet|"
+    r"svg|canvas|d3\.js|recharts|echarts|chart\.js|data visualization|dataviz|"
+    r"dashboard ui|frontend|front[- ]end|accessibility|aria|keyframes|hover state)\b",
+    re.I,
+)
+_EN_FRONTEND_HARD_RE = re.compile(
+    r"\b(?:design system|interactive dashboard|virtualiz\w*|drag[- ]and[- ]drop|"
+    r"accessibility|wcag|keyboard navigation|state machine|real[- ]time chart|"
+    r"responsive grid|micro[- ]interaction|theme tokens?|multi[- ]view|animation|"
+    r"component library|ssr|hydration|performance budget|cross[- ]browser)\b",
+    re.I,
+)
 _EN_CODE_RE = re.compile(
-    r"\b(?:python|java|javascript|typescript|c\+\+|rust|golang|sql|bash|html|css|react|"
+    r"\b(?:python|java|javascript|typescript|c\+\+|rust|golang|sql|bash|"
     r"django|flask|numpy|pandas|function|method|class|code|program|script|algorithm|"
     r"implementation|implement|debug|refactor|regex|api|endpoint|unit test|unit tests|"
     r"parser|compiler|library|module|cli|database|schema|docker|kubernetes|git|query)\b",
@@ -287,6 +305,23 @@ _EN_FACTUAL_HARD_RE = re.compile(
     r"long[- ]term|implications)\b",
     re.I,
 )
+_EN_ANALYSIS_RE = re.compile(
+    r"\b(?:strategy|strategic|business plan|business model|swot|competitive analysis|"
+    r"market entry|market sizing|pricing strategy|financial analysis|roi|ebitda|"
+    r"gross margin|operating margin|valuation|due diligence|risk assessment|"
+    r"risk matrix|governance framework|policy analysis|regulatory|compliance|"
+    r"legal review|contract risk|30-60-90|decision framework|cost[- ]benefit|"
+    r"stakeholder|okr|kpi|supply chain|go[- ]to[- ]market|unit economics|"
+    r"sensitivity analysis|operational roadmap)\b",
+    re.I,
+)
+_EN_ANALYSIS_HARD_RE = re.compile(
+    r"\b(?:governance framework|30-60-90|multi[- ]stage|sensitivity analysis|"
+    r"due diligence|regulatory|compliance|risk matrix|scenario analysis|"
+    r"stakeholder|capital allocation|trade[- ]offs?|unit economics|m&a|"
+    r"counterexamples?|under uncertainty|reversal criteria|go[- ]to[- ]market)\b",
+    re.I,
+)
 _EN_GENERAL = re.compile(r"\b(?:hello|hi|hey|thanks|thank you|good morning|good night)\b", re.I)
 _EN_TOOL_ACTION_RE = re.compile(
     r"^\s*(?:set|turn|adjust|open|close|click|rename|move|copy|delete|continue|schedule|"
@@ -301,6 +336,16 @@ _EN_GENERAL_HARD_RE = re.compile(
     re.I,
 )
 
+_ZH_FRONTEND_RE = re.compile(
+    r"前端|界面|网页|着陆页|官网|组件|样式|布局|响应式|导航栏|侧边栏|弹窗|对话框|"
+    r"卡片|暗色模式|深色模式|可视化|图表|仪表盘界面|动效|动画|无障碍|css|html|"
+    r"tailwind|react|vue|svelte|flexbox|grid|svg|echarts|recharts|d3",
+    re.I,
+)
+_ZH_FRONTEND_HARD_RE = re.compile(
+    r"设计系统|虚拟滚动|拖拽排序|无障碍|键盘导航|实时图表|多视图|交互式仪表盘|"
+    r"主题变量|组件库|状态机|性能优化|跨浏览器|响应式网格|动效规范",
+)
 _ZH_CODE_RE = re.compile(
     r"编写|实现|代码|函数|程序|算法|脚本|调试|类|python|java|sql|接口|模块|重构|单元测试|"
     r"解析器|编译器|数据库|并发|线程|分布式|系统设计|架构|缓存|限流|调度|管道|迁移|"
@@ -347,6 +392,17 @@ _ZH_FACTUAL_RE = re.compile(
 _ZH_FACTUAL_HARD_RE = re.compile(
     r"分析|比较.*(?:体系|经济|制度|方法|框架|运动)|历史原因|深远影响|综合|全面|"
     r"多角度|长期|文献|学术|三点|三个方面|来龙去脉",
+)
+_ZH_ANALYSIS_RE = re.compile(
+    r"战略|策略|商业分析|商业计划|商业模式|市场分析|市场进入|竞品分析|财务分析|"
+    r"投资回报|定价策略|毛利率|净利率|估值|尽职调查|风险评估|风险矩阵|治理框架|"
+    r"政策分析|监管|合规|法务|合同风险|30-60-90|决策框架|成本效益|干系人|"
+    r"供应链|单位经济|敏感性分析|运营路线图|swot|roi|kpi|okr",
+    re.I,
+)
+_ZH_ANALYSIS_HARD_RE = re.compile(
+    r"治理框架|30-60-90|多阶段|敏感性分析|尽职调查|监管|合规|风险矩阵|情景分析|"
+    r"资本配置|权衡取舍|单位经济|并购|反例|不确定性|回退条件|市场进入策略",
 )
 _ZH_GENERAL_RE = re.compile(
     r"^(?:你好|您好|嗨|谢谢|再见|早上好|晚上好|晚安|在吗|哈喽)[！!。.,\s]*$"
@@ -404,6 +460,17 @@ def _en_label(instruction: str, input_text: str = "", source_kind: str = "") -> 
         if _EN_WRITING_HARD_RE.search(low) and length > 250:
             return COMPLEX, WRITING
         return MEDIUM, WRITING
+
+    if _EN_FRONTEND_RE.search(low):
+        hard = bool(_EN_FRONTEND_HARD_RE.search(low))
+        constraints = _count_constraints(low)
+        if (hard and (constraints >= 2 or length > 200)) or (constraints >= 3 and length > 380):
+            return COMPLEX, FRONTEND
+        if hard and length > 460:
+            return COMPLEX, FRONTEND
+        if length < 85 and not hard:
+            return SIMPLE, FRONTEND
+        return MEDIUM, FRONTEND
 
     if _EN_CODE_RE.search(low) or "```" in text:
         hard = bool(_EN_CODE_HARD_RE.search(low))
@@ -465,6 +532,16 @@ def _en_label(instruction: str, input_text: str = "", source_kind: str = "") -> 
             return SIMPLE, EXTRACT
         return MEDIUM, EXTRACT
 
+    if _EN_ANALYSIS_RE.search(low):
+        constraints = _count_constraints(low)
+        if _EN_ANALYSIS_HARD_RE.search(low) and (length > 180 or constraints >= 2):
+            return COMPLEX, ANALYSIS
+        if constraints >= 3 and length > 360:
+            return COMPLEX, ANALYSIS
+        if length < 95 and not _EN_ANALYSIS_HARD_RE.search(low):
+            return SIMPLE, ANALYSIS
+        return MEDIUM, ANALYSIS
+
     if _EN_FACTUAL_RE.search(low) or "?" in text:
         if _EN_FACTUAL_HARD_RE.search(low) and (length > 220 or _count_constraints(low) >= 2):
             return COMPLEX, FACTUAL
@@ -499,6 +576,17 @@ def _zh_label(instruction: str, input_text: str = "", context_hint: str = "") ->
     length = len(text)
     if _ZH_GENERAL_RE.match(text):
         return SIMPLE, GENERAL
+
+    if _ZH_FRONTEND_RE.search(text):
+        hard = bool(_ZH_FRONTEND_HARD_RE.search(text))
+        constraints = _zh_constraint_count(text)
+        if (hard and (constraints >= 2 or length > 150)) or (constraints >= 3 and length > 280):
+            return COMPLEX, FRONTEND
+        if hard and length > 360:
+            return COMPLEX, FRONTEND
+        if length < 55 and not hard:
+            return SIMPLE, FRONTEND
+        return MEDIUM, FRONTEND
 
     if _ZH_CODE_RE.search(text) or re.search(
         r"\b(?:python|java|sql|javascript|rust)\b", text, re.I
@@ -546,6 +634,16 @@ def _zh_label(instruction: str, input_text: str = "", context_hint: str = "") ->
         if length < 50 and ("转换" in text or "格式化" in text):
             return SIMPLE, EXTRACT
         return MEDIUM, EXTRACT
+
+    if _ZH_ANALYSIS_RE.search(text):
+        constraints = _zh_constraint_count(text)
+        if _ZH_ANALYSIS_HARD_RE.search(text) and (length > 140 or constraints >= 2):
+            return COMPLEX, ANALYSIS
+        if constraints >= 3 and length > 300:
+            return COMPLEX, ANALYSIS
+        if length < 60 and not _ZH_ANALYSIS_HARD_RE.search(text):
+            return SIMPLE, ANALYSIS
+        return MEDIUM, ANALYSIS
 
     if _ZH_FACTUAL_RE.search(text) or "？" in text or "?" in text:
         if _ZH_FACTUAL_HARD_RE.search(text) and length > 160:
@@ -610,9 +708,13 @@ def _fetch_page(
     url = "https://datasets-server.huggingface.co/rows?" + urllib.parse.urlencode(
         {"dataset": dataset, "config": config, "split": split, "offset": offset, "length": 100}
     )
-    request = urllib.request.Request(url, headers={"User-Agent": "llm-proxy-distill/1.0"})
+    headers = {"User-Agent": "llm-proxy-distill/1.0"}
+    hf_token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+    if hf_token:
+        headers["Authorization"] = f"Bearer {hf_token.strip()}"
+    request = urllib.request.Request(url, headers=headers)
     last_error: Exception | None = None
-    for attempt in range(4):
+    for attempt in range(6):
         try:
             with urllib.request.urlopen(request, timeout=180) as response:
                 payload = json.loads(response.read())
@@ -627,6 +729,17 @@ def _fetch_page(
                 json.dump(result, handle)
             tmp.replace(path)
             return result
+        except urllib.error.HTTPError as exc:
+            last_error = exc
+            if exc.code == 429:
+                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                try:
+                    delay = float(retry_after) if retry_after else 3.0 * (2**attempt)
+                except ValueError:
+                    delay = 3.0 * (2**attempt)
+                time.sleep(min(45.0, max(2.0, delay)))
+                continue
+            time.sleep(1.0 + 1.5 * attempt)
         except Exception as exc:  # noqa: BLE001 - network retry loop
             last_error = exc
             time.sleep(1.0 + 1.5 * attempt)
@@ -664,7 +777,7 @@ def fetch_source(
         return offset, _fetch_page(dataset, config, split, offset, cache_dir, no_network=no_network)
 
     remaining = [off for off in unique_offsets if off != 0]
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool:
         for offset, result in pool.map(_load, remaining):
             if result is not None:
                 pages_by_offset[offset] = result
@@ -1188,6 +1301,108 @@ def _make_synthetic(rng: random.Random, scale: float) -> list[Example]:
                 "Python 中 print(3 * 4) 输出什么？",
             )
         )
+    ui_elements = (
+        "button",
+        "card",
+        "navbar",
+        "badge",
+        "input",
+        "avatar",
+        "modal",
+        "tooltip",
+        "tabs",
+        "accordion",
+        "breadcrumb",
+        "drawer",
+        "popover",
+        "banner",
+    )
+    ui_colors = ("indigo", "slate", "emerald", "amber", "zinc", "teal", "violet", "rose")
+    ui_props = (
+        "hover transition",
+        "focus ring",
+        "drop shadow",
+        "border radius",
+        "dark mode border",
+        "gradient backdrop",
+    )
+    zh_ui_elements = (
+        "按钮",
+        "卡片",
+        "导航栏",
+        "标签",
+        "输入框",
+        "弹窗",
+        "侧边栏",
+        "选项卡",
+        "下拉菜单",
+        "抽屉面板",
+        "面包屑",
+        "提示气泡",
+        "数据卡片",
+        "页脚",
+    )
+    zh_ui_styles = (
+        "圆角边框",
+        "毛玻璃背景",
+        "暗色主题配色",
+        "悬停高亮动效",
+        "吸顶定位",
+        "柔和阴影",
+    )
+    for _ in range(180):
+        el = rng.choice(ui_elements)
+        color = rng.choice(ui_colors)
+        prop = rng.choice(ui_props)
+        zh_el = rng.choice(zh_ui_elements)
+        zh_style = rng.choice(zh_ui_styles)
+        simples[FRONTEND].extend(
+            (
+                f"Center a {el} with {prop} using CSS Flexbox.",
+                f"Write a Tailwind utility class list for a rounded {color} {el} with {prop}.",
+                f"How do I truncate overflowing text with an ellipsis in CSS on a {color} {el}?",
+                f"Add a sticky top position and {prop} to this HTML {el}.",
+                f"用 CSS Flexbox 让这个{zh_el}水平和垂直居中，并加上{zh_style}。",
+                f"写一段 Tailwind 样式，给{zh_el}加上{zh_style}和鼠标悬停变色效果。",
+                f"如何用 CSS 让{zh_el}里的文字在移动端自适应换行并保留{zh_style}？",
+            )
+        )
+    biz_metrics = (
+        ("gross margin", "operating margin"),
+        ("CAC", "LTV"),
+        ("ARR", "MRR"),
+        ("NPV", "IRR"),
+        ("EBITDA", "net income"),
+        ("churn rate", "net revenue retention"),
+        ("ROIC", "ROE"),
+        ("payback period", "burn multiple"),
+    )
+    biz_sectors = ("B2B SaaS", "fintech", "e-commerce", "healthcare", "enterprise AI", "logistics")
+    zh_biz_metrics = (
+        ("毛利率", "营业利润率"),
+        ("获客成本", "客户生命周期价值"),
+        ("年度经常性收入", "月度经常性收入"),
+        ("净现值", "内部收益率"),
+        ("流失率", "净收入留存率"),
+        ("投资回报率", "资本回报率"),
+        ("回本周期", "现金消耗倍数"),
+    )
+    zh_biz_sectors = ("B2B SaaS", "跨境电商", "金融科技", "医疗健康", "企业服务", "新能源")
+    for _ in range(180):
+        m_a, m_b = rng.choice(biz_metrics)
+        sector = rng.choice(biz_sectors)
+        zm_a, zm_b = rng.choice(zh_biz_metrics)
+        zh_sector = rng.choice(zh_biz_sectors)
+        simples[ANALYSIS].extend(
+            (
+                f"Briefly explain the difference between {m_a} and {m_b} in {sector}.",
+                f"List three core KPIs for tracking {m_a} in a {sector} business.",
+                f"Give two quick pros and cons of tiered pricing on {m_b} for {sector}.",
+                f"简要说明{zh_sector}行业中{zm_a}和{zm_b}的核心区别。",
+                f"列出衡量{zh_sector}企业{zm_a}的三个常用 KPI 指标。",
+                f"简述对{zh_sector}业务做 SWOT 分析时重点关注的四个维度。",
+            )
+        )
     # Diverse short single-hop factual QA (proper nouns, works, places, years)
     people = (
         "Marie Curie",
@@ -1449,6 +1664,86 @@ def _make_synthetic(rng: random.Random, scale: float) -> list[Example]:
         )
     for topic in _ZH_TOPICS:
         media[GENERAL].append(f"请列出推进{topic}的三项优先事项，并说明每项的衡量指标。")
+    ui_frameworks = ("React", "Vue 3", "Svelte", "HTML/CSS", "Tailwind CSS", "Next.js", "Nuxt")
+    ui_chart_libs = ("ECharts", "Recharts", "D3.js", "Chart.js", "SVG")
+    ui_widgets = (
+        "a responsive pricing table with monthly/annual toggle",
+        "an accessible modal dialog with focus trapping",
+        "a searchable dropdown select component",
+        "an interactive line chart dashboard panel",
+        "a dark-mode toggleable settings card",
+        "a multi-step onboarding stepper with progress bar",
+        "a donut chart with hover tooltips",
+        "a collapsible sidebar navigation layout",
+        "a responsive hero landing page with feature cards",
+        "a filterable metric grid with skeleton loading states",
+    )
+    zh_ui_widgets = (
+        "带月付/年付切换的响应式定价卡片组件",
+        "支持键盘 ESC 关闭与焦点锁定的弹窗组件",
+        "带搜索过滤功能的下拉选择框组件",
+        "交互式折线图与柱状图仪表盘面板",
+        "支持深浅色主题切换的仪表盘卡片布局",
+        "带步骤进度条的多步表单页面",
+        "带悬停提示的环形统计图组件",
+        "可折叠的侧边栏与顶部导航栏布局",
+        "响应式产品官网着陆页与特性展示区",
+        "带骨架屏与空状态提示的数据看板界面",
+    )
+    for _ in range(180):
+        fw = rng.choice(ui_frameworks)
+        chart_lib = rng.choice(ui_chart_libs)
+        widget = rng.choice(ui_widgets)
+        zh_widget = rng.choice(zh_ui_widgets)
+        media[FRONTEND].extend(
+            (
+                f"Build {widget} in {fw} with responsive styling and clean hover states.",
+                f"Create a frontend UI component in {fw} and {chart_lib} for {widget}, "
+                "including mobile layout and dark mode.",
+                f"用 {fw} 和 {chart_lib} 做一个支持暗色模式与响应式布局的{zh_widget}。",
+                f"使用 {fw} 编写前端界面组件实现{zh_widget}，"
+                "包含响应式 CSS 样式、动画过渡与空状态。",
+            )
+        )
+    biz_domains = (
+        "a B2B cloud analytics startup",
+        "a regional telehealth provider",
+        "a cross-border e-commerce marketplace",
+        "an enterprise cybersecurity vendor",
+        "a renewable energy storage operator",
+        "a fintech payments platform",
+        "an industrial robotics manufacturer",
+        "a global logistics SaaS company",
+    )
+    biz_regions = ("Europe", "Southeast Asia", "North America", "Latin America", "Japan")
+    zh_biz_domains = (
+        "B2B 云数据分析初创公司",
+        "区域远程医疗服务机构",
+        "跨境电商平台",
+        "企业级网络安全厂商",
+        "新能源储能运营商",
+        "金融科技支付平台",
+        "工业机器人制造商",
+        "供应链 SaaS 企业",
+    )
+    zh_biz_regions = ("欧洲市场", "东南亚市场", "北美市场", "日本市场", "中东市场")
+    for _ in range(180):
+        biz = rng.choice(biz_domains)
+        region = rng.choice(biz_regions)
+        zh_biz = rng.choice(zh_biz_domains)
+        zh_region = rng.choice(zh_biz_regions)
+        media[ANALYSIS].extend(
+            (
+                f"Conduct a SWOT and competitive positioning analysis for {biz} entering {region}.",
+                f"Evaluate usage-based vs seat-based pricing strategy for {biz} in {region} "
+                "and estimate ROI.",
+                f"Review key legal, regulatory, and compliance risks for {biz} expanding into "
+                f"{region}.",
+                f"为{zh_biz}进入{zh_region}做一份 SWOT 与竞品格局分析，并提出定价策略建议。",
+                f"评估{zh_biz}在{zh_region}采用按量计费与按席位订阅的成本效益与投资回报（ROI）。",
+                f"梳理{zh_biz}开拓{zh_region}时的主要合规、法务与供应链风险，并制定季度 OKR。",
+            )
+        )
     for tier_task, prompts in media.items():
         add(MEDIUM, tier_task, prompts)
 
@@ -1534,11 +1829,13 @@ def _make_synthetic(rng: random.Random, scale: float) -> list[Example]:
             )
         )
     for topic in _TOPICS[::2]:
-        complex_prompts[GENERAL].extend(
+        complex_prompts[GENERAL].append(
+            f"Design a multi-region disaster recovery plan for {topic}. "
+            "Include RTO/RPO targets, failover sequence, data consistency "
+            "trade-offs, and rollback criteria."
+        )
+        complex_prompts[ANALYSIS].extend(
             (
-                f"Design a multi-region disaster recovery plan for {topic}. "
-                "Include RTO/RPO targets, failover sequence, data consistency "
-                "trade-offs, and rollback criteria.",
                 f"Develop a 30-60-90 day strategy for {topic} with resourcing, dependencies, "
                 "risks, and measurable milestones.",
                 f"Propose a governance framework for {topic} that balances cost, reliability, and "
@@ -1546,12 +1843,60 @@ def _make_synthetic(rng: random.Random, scale: float) -> list[Example]:
             )
         )
     for topic in _ZH_TOPICS[::2]:
-        complex_prompts[GENERAL].extend(
+        complex_prompts[GENERAL].append(
+            f"为{topic}设计一个跨区域容灾方案，包含 RTO/RPO 目标、切换顺序、一致性取舍和回滚条件。"
+        )
+        complex_prompts[ANALYSIS].append(
+            f"制定推进{topic}的 30-60-90 天策略，说明资源投入、依赖关系、风险和可衡量的里程碑。"
+        )
+    complex_ui_apps = (
+        "a real-time telemetry analytics dashboard",
+        "a collaborative kanban and timeline workspace",
+        "an interactive financial portfolio visualization web app",
+        "a multi-tenant design system and component library",
+        "an accessible visual workflow editor with SVG edges",
+        "a responsive spreadsheet-like data grid with virtual scrolling",
+    )
+    zh_complex_ui_apps = (
+        "实时遥测数据可视化仪表盘前端应用",
+        "支持拖拽排序与时间轴视图的协作看板网页应用",
+        "带多维度交互图表的金融资产组合可视化界面",
+        "支持深浅色主题令牌与无障碍规范的组件库与设计系统",
+        "基于 SVG 连线的可视化工作流画布编辑器",
+        "支持虚拟滚动、列冻结与键盘导航的高性能前端数据表格",
+    )
+    for _ in range(95):
+        app = rng.choice(complex_ui_apps)
+        zh_app = rng.choice(zh_complex_ui_apps)
+        complex_prompts[FRONTEND].extend(
             (
-                f"为{topic}设计一个跨区域容灾方案，包含 RTO/RPO 目标、切换顺序、"
-                "一致性取舍和回滚条件。",
-                f"制定推进{topic}的 30-60-90 天策略，说明资源投入、依赖关系、"
-                "风险和可衡量的里程碑。",
+                f"Architect and build {app} in React and Tailwind CSS. Include responsive grid "
+                "breakpoints, WCAG AA keyboard navigation, theme tokens, optimistic UI updates, "
+                "and interactive data visualizations without layout shift.",
+                f"Design a production frontend for {app} in Vue 3: cover virtualized rendering, "
+                "accessible focus management, custom SVG/ECharts animations, state transitions, "
+                "and cross-browser performance budgets.",
+                f"使用 React 与 Tailwind CSS 设计并实现{zh_app}，需要覆盖响应式网格布局、"
+                "WCAG 无障碍键盘导航、深浅色主题变量、交互式图表和渲染性能优化。",
+                f"基于 Vue 3 构建生产级{zh_app}，给出组件拆分架构、虚拟滚动方案、"
+                "SVG/ECharts 动效规范以及移动端适配与降级策略。",
+            )
+        )
+    for _ in range(95):
+        biz = rng.choice(biz_domains)
+        zh_biz = rng.choice(zh_biz_domains)
+        complex_prompts[ANALYSIS].extend(
+            (
+                f"Prepare an M&A due diligence and financial sensitivity analysis for acquiring "
+                f"{biz}. Model best/base/downside unit economics, regulatory compliance risks, "
+                "integration trade-offs, and capital allocation thresholds.",
+                f"Build a multi-stage market entry and pricing strategy for {biz} under "
+                "regulatory uncertainty. Include stakeholder alignment, risk matrix, KPI "
+                "guardrails, and reversal criteria.",
+                f"为收购{zh_biz}撰写完整的尽职调查与财务敏感性分析报告，包含乐观/基准/悲观"
+                "情景下的单位经济模型、监管合规风险矩阵、整合取舍与资本配置阈值。",
+                f"在监管不确定环境下为{zh_biz}设计多阶段市场进入与定价战略，明确干系人对齐、"
+                "风险缓解机制、核心 KPI 护栏及回退条件。",
             )
         )
     algo_targets = (
@@ -1634,18 +1979,20 @@ def _make_synthetic(rng: random.Random, scale: float) -> list[Example]:
         )
         topic = rng.choice(_TOPICS)
         other = rng.choice(_TOPICS)
-        complex_prompts[GENERAL].extend(
+        complex_prompts[ANALYSIS].extend(
             (
                 f"A policy memo claims that {topic} always reduces costs. Evaluate the claim in at "
-                "least four reasoning steps, identify hidden"
+                "least four reasoning steps, identify hidden "
                 "assumptions, and discuss counterexamples.",
-                "Analyze the causal chain between {topic} and"
-                "{other}. Distinguish correlation from "
-                "causation, list the evidence you would require, and"
-                "compare two competing hypotheses.",
                 f"Propose a multi-stage decision framework for {topic} under uncertainty. State "
                 "assumptions, expected failure modes, monitoring signals, and reversal criteria.",
             )
+        )
+        complex_prompts[GENERAL].append(
+            f"Analyze the causal chain between {topic} and "
+            f"{other}. Distinguish correlation from "
+            "causation, list the evidence you would require, and "
+            "compare two competing hypotheses."
         )
         complex_prompts[FACTUAL].extend(
             (
@@ -2151,13 +2498,13 @@ def _pairwise_strong_win_prob(record: dict[str, Any]) -> float | None:
 
 
 def normalize_soft_label(record: dict[str, Any]) -> SoftLabel | None:
-    """Normalize an external preference / judge-v4 record into soft targets.
+    """Normalize an external preference / judge-v4/v5 record into soft targets.
 
     Accepted shapes (JSONL or CSV rows):
 
     * ``{prompt, strong_win_prob}`` — explicit probability.
     * ``{prompt, tier, tier_probs, task_type, task_probs, escalation_prob}`` —
-      judge v4 soft labels; hard ``tier`` / ``task_type`` fields degrade to
+      judge v4/v5 soft labels; hard ``tier`` / ``task_type`` fields degrade to
       one-hot distributions, probabilities become distributions.
     * ``{prompt|text|instruction, winner_model|chosen_model,
       loser_model|rejected_model}`` and ``{prompt, model_a, model_b, winner,
@@ -2598,7 +2945,7 @@ def _stack_weights(
 
 
 # ---------------------------------------------------------------------------
-# Soft-label (pairwise / judge v4) distillation
+# Soft-label (pairwise / judge v4/v5) distillation
 # ---------------------------------------------------------------------------
 
 # Adam hyperparameters for the offline linear softmax / sigmoid heads.
@@ -3023,7 +3370,7 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         action="append",
         default=None,
-        help="JSONL/CSV judge v4 soft-label file (repeatable); prompts are decontaminated",
+        help="JSONL/CSV judge v4/v5 soft-label file (repeatable); prompts are decontaminated",
     )
     parser.add_argument(
         "--judge-soft-weight",

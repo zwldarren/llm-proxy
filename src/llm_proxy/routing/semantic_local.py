@@ -17,24 +17,34 @@ import json
 import math
 import re
 import struct
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
 from llm_proxy.routing.types import TASK_TYPES, Tier
 
-# Logit layout: 0..2 = SIMPLE/MEDIUM/COMPLEX, 3 = escalation logit, 4..9 = task types.
+# Logit layout: 0..2 = SIMPLE/MEDIUM/COMPLEX, 3 = escalation logit, 4..k-1 = task types.
 N_TIER_LOGITS = 3
 N_TASK_LOGITS = len(TASK_TYPES)
-N_LOGITS = N_TIER_LOGITS + 1 + N_TASK_LOGITS  # 10
+N_LOGITS = N_TIER_LOGITS + 1 + N_TASK_LOGITS
 ESC_LOGIT_IDX = 3
 TASK_OFFSET = 4
 
 _MAGIC = b"LM2V"
+_ASSET_FORMAT_VERSION = 3
 _FLAG_SUBWORD_FALLBACK = 1
+_LEGACY_V1_V2_TASK_TYPES: tuple[str, ...] = (
+    "coding",
+    "math_reasoning",
+    "factual_qa",
+    "writing_translation",
+    "extraction_format",
+    "general",
+)
 # v1: magic(4), version(u16), k(u16), vocab(u32), bias(k*f32), scales(k*f32)
 # v2: v1 layout + flags(u8) right after scales (bit0 = subword_fallback)
+# v3: v2 layout + (k - TASK_OFFSET) length-prefixed UTF-8 task names before vocab entries
 
 
 def _is_cjk_cp(cp: int) -> bool:
@@ -266,15 +276,33 @@ class SemanticLocalPrediction:
     tier_probs: dict[str, float]
 
 
+def _infer_task_names(k: int, task_names: Sequence[str] | None = None) -> tuple[str, ...]:
+    n_tasks = k - TASK_OFFSET
+    if n_tasks < 1:
+        raise ValueError(f"Expected at least {TASK_OFFSET + 1} logits, got {k}")
+    if task_names is not None:
+        names = tuple(task_names)
+        if len(names) != n_tasks:
+            raise ValueError(f"Expected {n_tasks} task names for k={k}, got {len(names)}")
+        return names
+    if n_tasks == len(TASK_TYPES):
+        return TASK_TYPES
+    if n_tasks == len(_LEGACY_V1_V2_TASK_TYPES):
+        return _LEGACY_V1_V2_TASK_TYPES
+    raise ValueError(f"Cannot infer task names for k={k} (n_tasks={n_tasks})")
+
+
 def pack_folded_asset(
     vocab: list[str],
     rows: list[list[float]],
     bias: list[float],
     *,
     subword_fallback: bool = True,
+    task_names: Sequence[str] | None = None,
 ) -> bytes:
-    """Quantize float per-token logit contributions to int16 and pack binary (v2)."""
+    """Quantize float per-token logit contributions to int16 and pack binary (v3)."""
     k = len(bias)
+    names = _infer_task_names(k, task_names)
     max_abs = [1e-8] * k
     for row in rows:
         for j in range(k):
@@ -284,10 +312,14 @@ def pack_folded_asset(
     # Quantize with headroom (32700) so per-token sums do not overflow.
     scales = [m / 32700.0 for m in max_abs]
     out = bytearray()
-    out.extend(struct.pack("<4sHHI", _MAGIC, 2, k, len(vocab)))
+    out.extend(struct.pack("<4sHHI", _MAGIC, _ASSET_FORMAT_VERSION, k, len(vocab)))
     out.extend(struct.pack(f"<{k}f", *bias))
     out.extend(struct.pack(f"<{k}f", *scales))
     out.extend(struct.pack("<B", _FLAG_SUBWORD_FALLBACK if subword_fallback else 0))
+    for name in names:
+        raw_name = name.encode("utf-8")
+        out.extend(struct.pack("<H", len(raw_name)))
+        out.extend(raw_name)
     for token, row in zip(vocab, rows, strict=True):
         raw = token.encode("utf-8")
         out.extend(struct.pack("<H", len(raw)))
@@ -299,10 +331,16 @@ def pack_folded_asset(
 
 def _read_folded_asset(
     data: bytes,
-) -> tuple[dict[str, tuple[float, ...]], tuple[float, ...], tuple[float, ...], int]:
+) -> tuple[
+    dict[str, tuple[float, ...]],
+    tuple[float, ...],
+    tuple[float, ...],
+    int,
+    tuple[str, ...],
+]:
     magic, version, k, vocab_size = struct.unpack_from("<4sHHI", data, 0)
-    if magic != _MAGIC or version not in (1, 2) or k != N_LOGITS:
-        raise ValueError(f"Invalid folded asset header (magic={magic!r}, version={version})")
+    if magic != _MAGIC or version not in (1, 2, 3) or k <= TASK_OFFSET:
+        raise ValueError(f"Invalid folded asset header (magic={magic!r}, version={version}, k={k})")
     pos = struct.calcsize("<4sHHI")
     bias = struct.unpack_from(f"<{k}f", data, pos)
     pos += 4 * k
@@ -312,6 +350,17 @@ def _read_folded_asset(
     if version >= 2:
         (flags,) = struct.unpack_from("<B", data, pos)
         pos += 1
+    if version >= 3:
+        n_tasks = k - TASK_OFFSET
+        parsed_names: list[str] = []
+        for _ in range(n_tasks):
+            (nlen,) = struct.unpack_from("<H", data, pos)
+            pos += 2
+            parsed_names.append(data[pos : pos + nlen].decode("utf-8"))
+            pos += nlen
+        task_names = tuple(parsed_names)
+    else:
+        task_names = _infer_task_names(k)
     table: dict[str, tuple[float, ...]] = {}
     row_struct = struct.Struct(f"<{k}h")
     for _ in range(vocab_size):
@@ -323,13 +372,13 @@ def _read_folded_asset(
         pos += row_struct.size
         # Fold scales into the int rows once at load time -> plain floats in RAM.
         table[tok] = tuple(row[j] * scales[j] for j in range(k))
-    return table, bias, tuple(scales), flags
+    return table, bias, tuple(scales), flags, task_names
 
 
 def unpack_folded_asset(
     data: bytes,
 ) -> tuple[dict[str, tuple[float, ...]], tuple[float, ...], tuple[float, ...]]:
-    table, bias, scales, _flags = _read_folded_asset(data)
+    table, bias, scales, _flags, _task_names = _read_folded_asset(data)
     return table, bias, scales
 
 
@@ -350,20 +399,24 @@ class LocalSemanticSignal:
         *,
         max_chars: int = 16000,
         subword_fallback: bool = True,
+        task_names: Sequence[str] | None = None,
     ) -> None:
         self._table = table
         self._bias = tuple(bias)
+        self._k = len(self._bias)
+        self._task_names = _infer_task_names(self._k, task_names)
         self._max_chars = max_chars
         self._vocab = VocabView(table, subword_fallback=subword_fallback)
 
     @classmethod
     def from_bytes(cls, data: bytes, *, max_chars: int = 16000) -> LocalSemanticSignal:
-        table, bias, _, flags = _read_folded_asset(data)
+        table, bias, _, flags, task_names = _read_folded_asset(data)
         return cls(
             table,
             bias,
             max_chars=max_chars,
             subword_fallback=bool(flags & _FLAG_SUBWORD_FALLBACK),
+            task_names=task_names,
         )
 
     @classmethod
@@ -374,6 +427,7 @@ class LocalSemanticSignal:
             table,
             tuple(payload["bias"]),
             subword_fallback=bool(payload.get("subword_fallback", False)),
+            task_names=payload.get("task_names"),
         )
 
     @classmethod
@@ -394,38 +448,91 @@ class LocalSemanticSignal:
         if not text or not text.strip():
             return None
         table = self._table
-        a0 = a1 = a2 = a3 = a4 = a5 = a6 = a7 = a8 = a9 = 0.0
+        bias = self._bias
+        k = self._k
         count = 0
-        # Shared unit groups keep predict() aligned with tokenize() without a flat key list.
-        for group in _fold_units(text, self._vocab):
-            for key in group:
-                row = table[key]
-                count += 1
-                a0 += row[0]
-                a1 += row[1]
-                a2 += row[2]
-                a3 += row[3]
-                a4 += row[4]
-                a5 += row[5]
-                a6 += row[6]
-                a7 += row[7]
-                a8 += row[8]
-                a9 += row[9]
-        if count == 0:
-            return None
-        inv = 1.0 / count
-        logits = [
-            a0 * inv + self._bias[0],
-            a1 * inv + self._bias[1],
-            a2 * inv + self._bias[2],
-            a3 * inv + self._bias[3],
-            a4 * inv + self._bias[4],
-            a5 * inv + self._bias[5],
-            a6 * inv + self._bias[6],
-            a7 * inv + self._bias[7],
-            a8 * inv + self._bias[8],
-            a9 * inv + self._bias[9],
-        ]
+        # Fast unrolled accumulators for common logit widths (current 12, legacy 10)
+        # keep long-prompt latency under 2 ms in pure Python; other widths fall back
+        # to a dynamic accumulator list.
+        if k == 12:
+            a0 = a1 = a2 = a3 = a4 = a5 = a6 = a7 = a8 = a9 = a10 = a11 = 0.0
+            for group in _fold_units(text, self._vocab):
+                for key in group:
+                    row = table[key]
+                    count += 1
+                    a0 += row[0]
+                    a1 += row[1]
+                    a2 += row[2]
+                    a3 += row[3]
+                    a4 += row[4]
+                    a5 += row[5]
+                    a6 += row[6]
+                    a7 += row[7]
+                    a8 += row[8]
+                    a9 += row[9]
+                    a10 += row[10]
+                    a11 += row[11]
+            if count == 0:
+                return None
+            inv = 1.0 / count
+            logits = [
+                a0 * inv + bias[0],
+                a1 * inv + bias[1],
+                a2 * inv + bias[2],
+                a3 * inv + bias[3],
+                a4 * inv + bias[4],
+                a5 * inv + bias[5],
+                a6 * inv + bias[6],
+                a7 * inv + bias[7],
+                a8 * inv + bias[8],
+                a9 * inv + bias[9],
+                a10 * inv + bias[10],
+                a11 * inv + bias[11],
+            ]
+        elif k == 10:
+            a0 = a1 = a2 = a3 = a4 = a5 = a6 = a7 = a8 = a9 = 0.0
+            for group in _fold_units(text, self._vocab):
+                for key in group:
+                    row = table[key]
+                    count += 1
+                    a0 += row[0]
+                    a1 += row[1]
+                    a2 += row[2]
+                    a3 += row[3]
+                    a4 += row[4]
+                    a5 += row[5]
+                    a6 += row[6]
+                    a7 += row[7]
+                    a8 += row[8]
+                    a9 += row[9]
+            if count == 0:
+                return None
+            inv = 1.0 / count
+            logits = [
+                a0 * inv + bias[0],
+                a1 * inv + bias[1],
+                a2 * inv + bias[2],
+                a3 * inv + bias[3],
+                a4 * inv + bias[4],
+                a5 * inv + bias[5],
+                a6 * inv + bias[6],
+                a7 * inv + bias[7],
+                a8 * inv + bias[8],
+                a9 * inv + bias[9],
+            ]
+        else:
+            acc = [0.0] * k
+            for group in _fold_units(text, self._vocab):
+                for key in group:
+                    row = table[key]
+                    count += 1
+                    for j in range(k):
+                        acc[j] += row[j]
+            if count == 0:
+                return None
+            inv = 1.0 / count
+            logits = [acc[j] * inv + bias[j] for j in range(k)]
+
         tier_probs_list = softmax(logits[:N_TIER_LOGITS])
         task_probs_list = softmax(logits[TASK_OFFSET:])
         esc_prob = 1.0 / (1.0 + math.exp(max(-50.0, min(50.0, -logits[ESC_LOGIT_IDX]))))
@@ -434,7 +541,13 @@ class LocalSemanticSignal:
         best_idx = max(range(3), key=lambda i: tier_probs_list[i])
         confidence = tier_probs_list[best_idx]
         tier_probs = {name: tier_probs_list[i] for i, name in enumerate(tier_names)}
-        task_probs = {name: task_probs_list[i] for i, name in enumerate(TASK_TYPES)}
+        raw_task_probs = {name: task_probs_list[i] for i, name in enumerate(self._task_names)}
+        # Expose all canonical TASK_TYPES even when serving a legacy v1/v2 asset
+        # (uncovered newer categories get 0.0 mass while preserving sum == 1.0).
+        task_probs = {name: raw_task_probs.get(name, 0.0) for name in TASK_TYPES}
+        for name, prob in raw_task_probs.items():
+            if name not in task_probs:
+                task_probs[name] = prob
         task_type = max(task_probs, key=lambda k_name: task_probs[k_name])
 
         complexity = tier_probs_list[1] * 0.40 + tier_probs_list[2] * 0.90

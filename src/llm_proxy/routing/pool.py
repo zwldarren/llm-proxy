@@ -47,6 +47,8 @@ class _StaticModel:
     effort_by_tier: dict[str, str] | None
     context_length: int | None
     task_capabilities: dict[str, float]
+    explicit_task_capabilities: frozenset[str]
+    agentic_prior: float | None
     quality_prior: float | None
     provider_mapping_keys: tuple[str, ...]
 
@@ -142,6 +144,8 @@ def build_candidate_pool(
     effort_by_tier: dict[str, dict[str, str]] = {}
     context_lengths: dict[str, int | None] = {}
     task_capabilities: dict[str, dict[str, float]] = {}
+    explicit_task_capabilities: dict[str, frozenset[str]] = {}
+    agentic_priors: dict[str, float] = {}
     quality_priors: dict[str, float] = {}
     provider_mapping_keys: dict[str, tuple[str, ...]] = {}
 
@@ -178,6 +182,10 @@ def build_candidate_pool(
         context_lengths[name] = entry.context_length
         if entry.task_capabilities:
             task_capabilities[name] = dict(entry.task_capabilities)
+        if entry.explicit_task_capabilities:
+            explicit_task_capabilities[name] = entry.explicit_task_capabilities
+        if entry.agentic_prior is not None:
+            agentic_priors[name] = entry.agentic_prior
         if entry.quality_prior is not None:
             quality_priors[name] = entry.quality_prior
         provider_mapping_keys[name] = entry.provider_mapping_keys
@@ -192,6 +200,8 @@ def build_candidate_pool(
         effort_by_tier=effort_by_tier,
         context_lengths=context_lengths,
         task_capabilities=task_capabilities,
+        explicit_task_capabilities=explicit_task_capabilities,
+        agentic_priors=agentic_priors,
         quality_priors=quality_priors,
         provider_mapping_keys=provider_mapping_keys,
     )
@@ -205,11 +215,17 @@ def _build_static_pool(
     if use_benchmarks:
         store = get_benchmark_store()
         store.rematch_if_needed(config_models)
-        benchmark_version, benchmark_priors, benchmark_capabilities = store.snapshot()
+        (
+            benchmark_version,
+            benchmark_priors,
+            benchmark_capabilities,
+            benchmark_agentic,
+        ) = store.full_snapshot()
     else:
         benchmark_version = -1
         benchmark_priors = {}
         benchmark_capabilities = {}
+        benchmark_agentic = {}
     served_qualities = _infer_served_qualities(config_models, benchmark_priors)
     models: list[_StaticModel] = []
     for name, model in config_models.items():
@@ -237,7 +253,7 @@ def _build_static_pool(
             else None
         )
         raw_tools = getattr(model, "supports_tools", None)
-        task_capabilities, quality_prior = _task_capabilities_for(
+        task_capabilities, quality_prior, explicit_keys = _task_capabilities_for(
             name,
             model,
             benchmark_priors=benchmark_priors,
@@ -257,6 +273,8 @@ def _build_static_pool(
                 effort_by_tier=effort_by_tier,
                 context_length=getattr(model, "context_length", None),
                 task_capabilities=task_capabilities,
+                explicit_task_capabilities=explicit_keys,
+                agentic_prior=benchmark_agentic.get(name),
                 quality_prior=quality_prior,
                 provider_mapping_keys=tuple(key for group in mapping_groups for _, key in group),
             )
@@ -286,10 +304,12 @@ def describe_pool_routing_profiles(
         status = active_store.status_snapshot()
         benchmark_priors: dict[str, float] = status["priors"]
         benchmark_capabilities: dict[str, dict[str, float]] = status["capabilities"]
+        benchmark_agentic: dict[str, float] = status.get("agentic_priors", {})
         matched_slugs: dict[str, str] = status["matched_slugs"]
     else:
         benchmark_priors = {}
         benchmark_capabilities = {}
+        benchmark_agentic = {}
         matched_slugs = {}
 
     served = _infer_served_qualities(config.models, benchmark_priors)
@@ -308,7 +328,7 @@ def describe_pool_routing_profiles(
         else:
             tier_source = "price"
 
-        effective_caps, effective_overall = _task_capabilities_for(
+        effective_caps, effective_overall, _explicit_keys = _task_capabilities_for(
             name,
             model,
             benchmark_priors=benchmark_priors,
@@ -323,6 +343,7 @@ def describe_pool_routing_profiles(
             "synced_overall_prior": synced_overall,
             "synced_task_capabilities": synced_caps,
             "effective_task_capabilities": effective_caps,
+            "synced_agentic_prior": benchmark_agentic.get(name),
             "has_manual_overrides": bool(explicit_tier or explicit_caps or explicit_overall),
             "benchmark_slug_override": override or None,
             "matched_slug": matched_slugs.get(name),
@@ -371,15 +392,12 @@ def _task_capabilities_for(
     *,
     benchmark_priors: Mapping[str, float],
     benchmark_capabilities: Mapping[str, Mapping[str, float]],
-) -> tuple[dict[str, float], float | None]:
-    """Per-task priors and optional overall prior; operator values win per key.
+) -> tuple[dict[str, float], float | None, frozenset[str]]:
+    """Per-task priors, optional overall prior, and explicit override keys.
 
-    Synced AA overall feeds ``quality_prior``; ``task_capabilities`` merges
-    only task-distinct synced scores plus explicit operator per-task overrides.
+    Synced overall feeds ``quality_prior``; ``task_capabilities`` merges only
+    task-distinct synced scores plus explicit operator per-task overrides.
     """
-    # Only synced scores that differ from the composite overall carry distinct
-    # task signal (e.g. coding_agent blend); entries equal to overall stay in
-    # quality_priors so they do not crowd out the marginal-gain prior.
     synced_overall = benchmark_priors.get(name)
     synced_caps = benchmark_capabilities.get(name, {})
     capabilities = {
@@ -390,7 +408,7 @@ def _task_capabilities_for(
     explicit_capabilities, explicit_overall = _explicit_routing_values(model)
     capabilities.update(explicit_capabilities)
     overall = explicit_overall if explicit_overall is not None else synced_overall
-    return capabilities, overall
+    return capabilities, overall, frozenset(explicit_capabilities)
 
 
 def _mapping_weight(provider: ModelProviderConfig) -> float:

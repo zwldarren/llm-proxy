@@ -6,12 +6,14 @@ complexity and agent pressure.
 
 import logging
 import math
+from collections.abc import Mapping
 from typing import Any
 
 from llm_proxy.config.types.smart_routing import RoutingCapabilityConfig
 from llm_proxy.routing.model_experience import CandidateExperience, candidate_experience_from_model
 from llm_proxy.routing.quality import quality_rank
 from llm_proxy.routing.types import (
+    TASK_TYPES,
     BanditConfig,
     RoutingFeatures,
     RoutingMode,
@@ -200,7 +202,7 @@ def _knowledge_need(
     normalized_task = (task_type or "").strip().lower()
     if normalized_task in {"factual_qa", "general", "writing_translation"}:
         cue_multiplier += 0.05
-    elif normalized_task in {"math_reasoning", "coding"}:
+    elif normalized_task in {"math_reasoning", "coding", "frontend_ui"}:
         cue_multiplier -= 0.05
     elif not normalized_task:
         task_factor = 0.25
@@ -270,25 +272,66 @@ def _marginal_gain_lifts(
     return lifts
 
 
+def _normalize_task_probs(task_probs: Mapping[str, float] | None) -> dict[str, float] | None:
+    """Normalize finite positive probability mass over canonical ``TASK_TYPES``."""
+    if not task_probs:
+        return None
+    cleaned: dict[str, float] = {}
+    total = 0.0
+    for raw_key, raw_value in task_probs.items():
+        if isinstance(raw_value, bool):
+            continue
+        try:
+            prob = float(raw_value)
+        except TypeError, ValueError:
+            continue
+        if not math.isfinite(prob) or prob <= 0.0:
+            continue
+        key = str(raw_key).strip().lower()
+        if key not in TASK_TYPES:
+            continue
+        cleaned[key] = cleaned.get(key, 0.0) + prob
+        total += prob
+    if total <= 0.0:
+        return None
+    return {key: val / total for key, val in cleaned.items()}
+
+
+def _clamp_finite_unit(raw_score: Any) -> float | None:
+    if raw_score is None or isinstance(raw_score, bool):
+        return None
+    try:
+        value = float(raw_score)
+    except TypeError, ValueError:
+        return None
+    if not math.isfinite(value):
+        return None
+    return max(0.0, min(1.0, value))
+
+
 def _quality_prior_scores(
     models: list[str],
     benchmark_quality: dict[str, float] | None = None,
     *,
     task_capabilities: dict[str, dict[str, float]] | None = None,
     task_type: str | None = None,
+    task_probs: Mapping[str, float] | None = None,
     base_quality_priors: dict[str, float] | None = None,
     task_weight: float = TASK_QUALITY_WEIGHT,
+    agentic_priors: dict[str, float] | None = None,
+    is_agentic: bool = False,
+    explicit_task_capabilities: dict[str, frozenset[str]] | None = None,
 ) -> dict[str, float]:
     """Quality prior from benchmark/config data, optionally task-specialized.
 
     Returns 0.5 (neutral) for unknown models — the experience system learns
-    actual quality over time. When ``task_type`` matches a model's
-    ``task_capabilities`` entry, that score is blended into an explicit base
-    prior with ``task_weight``. A model without an explicit base prior uses
-    the task score without dilution by the neutral 0.5 placeholder (scaled by
-    ``task_weight`` relative to its default so ``task_weight=0`` still turns
-    task specialization off); models without that task fall back to the base
-    prior.
+    actual quality over time. When ``task_probs`` is provided, the expected
+    capability across tasks ``sum_t P(t) * cap(m, t)`` blends into the base
+    prior with ``task_weight`` (reducing exactly to hard ``task_type`` lookup
+    for a one-hot distribution, while smoothing multi-domain and uncertain
+    prompts). On agentic/tool-loop turns (``is_agentic``) for ``coding`` or
+    ``general``, models without an explicit manual override use their
+    calibrated ``agentic_priors`` instead of the single-turn prior.
     """
     explicit_base: set[str] = set()
     if base_quality_priors:
@@ -299,26 +342,77 @@ def _quality_prior_scores(
         explicit_base = {m for m in models if m in benchmark_quality}
     else:
         priors = {m: 0.5 for m in models}
-    if not task_type or not task_capabilities:
+
+    normalized_probs = _normalize_task_probs(task_probs)
+    use_agentic_hard = bool(
+        is_agentic and agentic_priors and (not task_type or task_type in {"coding", "general"})
+    )
+    if (
+        normalized_probs is None
+        and (not task_type or not task_capabilities)
+        and not use_agentic_hard
+    ):
         return priors
+    if not task_capabilities and not (is_agentic and agentic_priors):
+        return priors
+
     weight = max(0.0, min(1.0, float(task_weight)))
     default_weight = max(TASK_QUALITY_WEIGHT, 1e-9)
     blended: dict[str, float] = {}
+
+    def _task_score_for(
+        model: str,
+        target_task: str,
+        explicit_keys: frozenset[str],
+    ) -> float | None:
+        if (
+            is_agentic
+            and target_task in {"coding", "general"}
+            and target_task not in explicit_keys
+            and agentic_priors
+            and model in agentic_priors
+        ):
+            return _clamp_finite_unit(agentic_priors[model])
+        if task_capabilities:
+            caps = task_capabilities.get(model)
+            if caps and target_task in caps:
+                return _clamp_finite_unit(caps[target_task])
+        return None
+
     for m in models:
         prior = priors[m]
-        caps = task_capabilities.get(m)
-        if caps and task_type in caps:
-            raw_score = caps[task_type]
-            try:
-                task_score = float(raw_score)
-            except TypeError, ValueError:
-                task_score = math.nan
-            if math.isfinite(task_score):
-                task_score = max(0.0, min(1.0, task_score))
-                effective_weight = (
-                    weight if m in explicit_base else min(1.0, weight / default_weight)
-                )
-                prior = (1.0 - effective_weight) * prior + effective_weight * task_score
+        explicit_keys = (
+            explicit_task_capabilities.get(m, frozenset())
+            if explicit_task_capabilities is not None
+            else frozenset()
+        )
+        effective_weight = weight if m in explicit_base else min(1.0, weight / default_weight)
+
+        if normalized_probs is not None:
+            expected = 0.0
+            any_specialized = False
+            for t_name, prob in normalized_probs.items():
+                score = _task_score_for(m, t_name, explicit_keys)
+                if score is not None:
+                    expected += prob * score
+                    any_specialized = True
+                else:
+                    expected += prob * prior
+            if any_specialized:
+                prior = (1.0 - effective_weight) * prior + effective_weight * expected
+        else:
+            raw_score: float | None = None
+            if (
+                use_agentic_hard
+                and not (task_type and task_type in explicit_keys)
+                and agentic_priors
+                and m in agentic_priors
+            ):
+                raw_score = _clamp_finite_unit(agentic_priors[m])
+            elif task_type:
+                raw_score = _task_score_for(m, task_type, explicit_keys)
+            if raw_score is not None:
+                prior = (1.0 - effective_weight) * prior + effective_weight * raw_score
         blended[m] = prior
     return blended
 

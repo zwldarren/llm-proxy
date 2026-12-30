@@ -9,16 +9,21 @@ import pytest
 from llm_proxy.config.types.auth import ProxyAuthConfig
 from llm_proxy.config.types.main import ProxyConfig, ServerParams
 from llm_proxy.config.types.model import ModelConfig, ModelProviderConfig
+from llm_proxy.config.types.provider import ProviderConfig
 from llm_proxy.routing.benchmark_sync import (
     DEFAULT_BENCHMARK_URL,
     DEFAULT_FETCH_TIMEOUT_S,
+    OPENROUTER_NATIVE_BENCHMARKS_URL,
     BenchmarkPriorStore,
     benchmark_sync_loop,
     collect_benchmark_priors,
+    extract_benchmark_details,
     extract_benchmark_prior,
+    fetch_openrouter_benchmarks,
     fetch_openrouter_models,
     get_benchmark_store,
     match_models,
+    sync_benchmark_priors,
 )
 from llm_proxy.routing.pool import StaticPoolCache, build_candidate_pool
 from llm_proxy.routing.types import TASK_TYPES, ServedQuality
@@ -351,7 +356,10 @@ def test_extract_benchmark_prior_maps_indices_to_unit_range():
     overall, capabilities = result
     assert overall == pytest.approx(0.55)
     assert set(capabilities) == set(TASK_TYPES)
-    assert capabilities["coding"] == pytest.approx(0.7 * 0.55 + 0.3 * 0.50)
+    # coding_agent_index is offset-calibrated (-0.033 default) and fused with
+    # weight 3.0 against overall anchor weight 1.0.
+    expected_coding = (1.0 * 0.55 + 3.0 * (0.50 - 0.033)) / 4.0
+    assert capabilities["coding"] == pytest.approx(expected_coding)
     assert capabilities["math_reasoning"] == pytest.approx(0.55)
     assert capabilities["factual_qa"] == pytest.approx(0.55)
     assert capabilities["writing_translation"] == pytest.approx(0.55)
@@ -372,14 +380,17 @@ def test_extract_benchmark_prior_handles_missing_optional_indices():
     )
     assert with_multilingual is not None
     assert with_multilingual[0] == pytest.approx(0.40)
-    assert with_multilingual[1]["writing_translation"] == pytest.approx(0.89)
+    # Multilingual index is scale-calibrated onto intelligence_index and fused
+    # with weight 2.5 against overall anchor weight 1.0.
+    expected_writing = (1.0 * 0.40 + 2.5 * (0.89 - 0.44)) / 3.5
+    assert with_multilingual[1]["writing_translation"] == pytest.approx(expected_writing)
     assert with_multilingual[1]["factual_qa"] == pytest.approx(0.40)
 
     with_omniscience = extract_benchmark_prior(
         _or_model("m", intelligence_index=40, omniscience_index=70)
     )
     assert with_omniscience is not None
-    assert with_omniscience[1]["factual_qa"] == pytest.approx(0.70)
+    assert with_omniscience[1]["factual_qa"] == pytest.approx((1.0 * 0.40 + 3.0 * 0.70) / 4.0)
 
     null_omniscience = extract_benchmark_prior(
         _or_model("m", intelligence_index=40, omniscience_index=None)
@@ -388,7 +399,7 @@ def test_extract_benchmark_prior_handles_missing_optional_indices():
     assert null_omniscience[1]["factual_qa"] == pytest.approx(0.40)
 
 
-def test_extract_benchmark_prior_falls_back_to_domain_index_mean():
+def test_extract_benchmark_prior_falls_back_to_calibrated_capability_indices():
     entry = _or_model(
         "m",
         intelligence_index=None,
@@ -401,9 +412,103 @@ def test_extract_benchmark_prior_falls_back_to_domain_index_mean():
 
     assert result is not None
     overall, capabilities = result
-    assert overall == pytest.approx(0.50)
-    assert capabilities["coding"] == pytest.approx(0.7 * 0.50 + 0.3 * 0.40)
-    assert capabilities["writing_translation"] == pytest.approx(0.50)
+    # Inverse-variance weighted calibrated mean: coding_agent (w=1.0, off=0.033)
+    # and economics (w=1.5, off=0.099).
+    expected_overall = ((0.40 - 0.033) * 1.0 + (0.60 - 0.099) * 1.5) / 2.5
+    assert overall == pytest.approx(expected_overall)
+    assert capabilities["coding"] == pytest.approx(
+        (1.0 * expected_overall + 3.0 * (0.40 - 0.033)) / 4.0
+    )
+    assert capabilities["general"] == pytest.approx(expected_overall)
+
+
+def test_extract_benchmark_prior_excludes_non_capability_and_uncalibrated_indices():
+    assert extract_benchmark_prior(_or_model("open/model", openness_index=83)) is None
+    assert extract_benchmark_prior(_or_model("legacy/model", multilingual_index=90)) is None
+    assert (
+        extract_benchmark_prior(_or_model("legacy/open", openness_index=39, multilingual_index=89))
+        is None
+    )
+    assert extract_benchmark_prior(_or_model("sec/model", cyber_index=64)) is None
+    assert extract_benchmark_prior(_or_model("dec/model", decision_index=76)) is None
+
+
+def test_extract_benchmark_prior_uses_design_arena_fallback_and_agentic_signal():
+    entry = {
+        "id": "anthropic/claude-opus-4.6",
+        "benchmarks": {
+            "artificial_analysis": {"openness_index": 6, "multilingual_index": 92},
+            "design_arena": [
+                {"arena": "models", "category": "codecategories", "elo": 1400},
+                {"arena": "agents", "category": "fullstack", "elo": 1360},
+            ],
+        },
+    }
+    details = extract_benchmark_details(entry)
+    assert details is not None
+    overall, capabilities, agentic = details
+    assert 0.35 < overall < 0.50
+    assert 0.35 < capabilities["coding"] < 0.50
+    assert agentic is not None
+    assert 0.35 < agentic < 0.50
+
+
+def test_extract_benchmark_details_specializes_frontend_ui_and_analysis_strategy():
+    ui_specialist = {
+        "id": "vendor/ui-pro",
+        "benchmarks": {
+            "artificial_analysis": {
+                "intelligence_index": 50,
+                "coding_agent_index": 52,
+                "strategy_and_ops_index": 58,
+            },
+            "design_arena": [
+                {"arena": "models", "category": "uicomponent", "elo": 1520},
+                {"arena": "models", "category": "website", "elo": 1550},
+                {"arena": "models", "category": "dataviz", "elo": 1500},
+            ],
+        },
+    }
+    strategy_specialist = {
+        "id": "vendor/strategy-pro",
+        "benchmarks": {
+            "artificial_analysis": {
+                "intelligence_index": 50,
+                "strategy_and_ops_index": 76,
+                "finance_and_accounting_index": 74,
+                "legal_index": 70,
+            },
+            "design_arena": [
+                {"arena": "models", "category": "uicomponent", "elo": 1220},
+                {"arena": "agents", "category": "spreadsheet", "elo": 1480},
+            ],
+        },
+    }
+    ui_details = extract_benchmark_details(ui_specialist)
+    strat_details = extract_benchmark_details(strategy_specialist)
+    assert ui_details is not None and strat_details is not None
+    _, ui_caps, _ = ui_details
+    _, strat_caps, _ = strat_details
+
+    assert set(ui_caps) == set(TASK_TYPES)
+    assert ui_caps["frontend_ui"] > strat_caps["frontend_ui"] + 0.15
+    assert ui_caps["frontend_ui"] > ui_caps["coding"] + 0.05
+    assert strat_caps["analysis_strategy"] > ui_caps["analysis_strategy"] + 0.08
+    assert strat_caps["analysis_strategy"] > 0.55
+
+
+def test_match_models_ignores_openness_only_entries_when_real_benchmark_exists():
+    openness_only = _or_model("vendor/model-alpha", openness_index=80)
+    scored = _or_model("vendor/model-alpha-1214", engineering_index=55)
+    matched = match_models({"model-alpha": _model("model-alpha")}, [openness_only, scored])
+    assert matched["model-alpha"]["id"] == "vendor/model-alpha-1214"
+
+    # When both share the same stripped revision tier, the entry with a real
+    # capability index beats one carrying only openness_index.
+    rev_open = _or_model("vendor/beta-20261201", openness_index=80)
+    rev_scored = _or_model("vendor/beta-20261101", engineering_index=55)
+    matched_rev = match_models({"beta": _model("beta")}, [rev_open, rev_scored])
+    assert matched_rev["beta"]["id"] == "vendor/beta-20261101"
 
 
 def test_extract_benchmark_prior_returns_none_without_usable_data():
@@ -419,7 +524,7 @@ def test_extract_benchmark_prior_returns_none_without_usable_data():
     assert clamped is not None
     overall, capabilities = clamped
     assert overall == pytest.approx(1.0)
-    assert capabilities["coding"] == pytest.approx(0.7)
+    assert capabilities["coding"] == pytest.approx((1.0 * 1.0 + 3.0 * 0.0) / 4.0)
 
 
 def test_collect_benchmark_priors_keys_by_local_name_and_skips_empty_entries():
@@ -438,7 +543,9 @@ def test_collect_benchmark_priors_keys_by_local_name_and_skips_empty_entries():
     assert set(priors) == {"gemini"}
     assert priors["gemini"] == pytest.approx(0.55)
     assert set(capabilities) == {"gemini"}
-    assert capabilities["gemini"]["coding"] == pytest.approx(0.535)
+    assert capabilities["gemini"]["coding"] == pytest.approx(
+        (1.0 * 0.55 + 3.0 * (0.50 - 0.033)) / 4.0
+    )
 
 
 def test_store_replace_sanitizes_copies_and_bumps_version():
@@ -834,6 +941,34 @@ def test_unversioned_local_name_prefers_newest_scored_revision_over_floating_ali
     assert extract_benchmark_prior(matched["deepseek-v4.1-flash"])[0] == pytest.approx(0.40)
 
 
+def test_floating_alias_falls_back_to_design_arena_only_revision():
+    entries = [
+        _or_model("deepseek/deepseek-v4.1-flash", intelligence_index=None),
+        {
+            "id": "deepseek/deepseek-v4.1-flash-1214",
+            "benchmarks": {
+                "design_arena": [{"arena": "models", "category": "codecategories", "elo": 1500}]
+            },
+        },
+    ]
+    matched = match_models({"deepseek-v4.1-flash": _model("deepseek-v4.1-flash")}, entries)
+    assert matched["deepseek-v4.1-flash"]["id"] == "deepseek/deepseek-v4.1-flash-1214"
+    assert extract_benchmark_prior(matched["deepseek-v4.1-flash"]) is not None
+
+
+def test_exact_floating_slug_falls_back_to_capability_only_revision():
+    entries = [
+        _or_model("deepseek/deepseek-v4.1-flash", intelligence_index=None),
+        _or_model("deepseek/deepseek-v4.1-flash-1214", coding_agent_index=70),
+    ]
+    matched = match_models(
+        {"ds": _model("deepseek/deepseek-v4.1-flash")},
+        entries,
+    )
+    assert matched["ds"]["id"] == "deepseek/deepseek-v4.1-flash-1214"
+    assert extract_benchmark_prior(matched["ds"]) is not None
+
+
 def test_exact_openrouter_floating_slug_falls_back_to_newest_scored_revision():
     entries = [
         {
@@ -969,3 +1104,278 @@ async def test_sync_loop_clears_store_when_disabled():
     assert client.calls == []
     assert store.prior_map() == {}
     assert store.last_synced_at is None
+
+
+@pytest.mark.asyncio
+async def test_fetch_openrouter_benchmarks_aggregates_supported_buckets():
+    payload = {
+        "data": [
+            {"model": "google/gemini-4-argon", "benchmark_type": "gpqa_diamond", "accuracy": 0.92},
+            {
+                "model": "google/gemini-4-argon",
+                "benchmark_type": "tau_bench_verified_airline",
+                "accuracy": 0.80,
+            },
+            {
+                "model": "google/gemini-4-argon",
+                "benchmark_type": "tau_bench_verified_retail",
+                "accuracy": 0.60,
+            },
+            {"model": "google/gemini-4-argon", "benchmark_type": "search_qa", "accuracy": 75.0},
+            {"model": "google/gemini-4-argon", "benchmark_type": "ifbench", "accuracy": 0.85},
+            {"model": "google/gemini-4-argon", "benchmark_type": "unrelated", "accuracy": 0.99},
+        ]
+    }
+    client = _FakeClient(_FakeResponse(payload))
+    parsed = await fetch_openrouter_benchmarks(client, "sk-or-test", timeout=4.0)
+
+    assert client.calls == [
+        (
+            OPENROUTER_NATIVE_BENCHMARKS_URL,
+            {"headers": {"Authorization": "Bearer sk-or-test"}, "timeout": 4.0},
+        )
+    ]
+    assert parsed["google/gemini-4-argon"] == {
+        "gpqa": pytest.approx(0.92),
+        "tau_bench": pytest.approx(0.70),
+        "search": pytest.approx(0.75),
+        "ifbench": pytest.approx(0.85),
+    }
+
+
+@pytest.mark.asyncio
+async def test_sync_benchmark_priors_enriches_with_openrouter_native_benchmarks():
+    config = ProxyConfig(
+        server_params=ServerParams(auth=ProxyAuthConfig(jwt_secret="test-secret")),
+        provider_configs={"openrouter": ProviderConfig(type="openrouter", api_key="sk-or-live")},
+        models={
+            "gemini": _model("google/gemini-helium"),
+            "gpqa-only": _model("vendor/gpqa-only"),
+        },
+    )
+    models_payload = {
+        "data": [
+            _or_model("google/gemini-helium", intelligence_index=55),
+            _or_model("vendor/gpqa-only"),
+        ]
+    }
+    native_payload = {
+        "data": [
+            {"model": "google/gemini-helium", "benchmark_type": "gpqa_diamond", "accuracy": 0.95},
+            {
+                "model": "google/gemini-helium",
+                "benchmark_type": "tau_bench_verified_airline",
+                "accuracy": 0.88,
+            },
+            {"model": "google/gemini-helium", "benchmark_type": "search_web", "accuracy": 0.90},
+            {"model": "google/gemini-helium", "benchmark_type": "ifbench", "accuracy": 0.92},
+            {"model": "vendor/gpqa-only", "benchmark_type": "gpqa_diamond", "accuracy": 0.80},
+        ]
+    }
+    client = _FakeClient(_FakeResponse(models_payload), _FakeResponse(native_payload))
+    store = BenchmarkPriorStore()
+
+    matched = await sync_benchmark_priors(config, client, store=store)
+
+    assert matched == 2
+    assert len(client.calls) == 2
+    assert client.calls[0][0] == DEFAULT_BENCHMARK_URL
+    assert client.calls[1][0] == OPENROUTER_NATIVE_BENCHMARKS_URL
+    caps = store.capabilities_map()["gemini"]
+    assert caps["math_reasoning"] > 0.55
+    assert caps["factual_qa"] > 0.55
+    assert caps["extraction_format"] > 0.55
+    assert store.agentic_priors_map()["gemini"] > 0.55
+    assert store.prior_map()["gpqa-only"] == pytest.approx(0.80 - 0.35)
+
+
+@pytest.mark.asyncio
+async def test_sync_benchmark_priors_fails_open_when_native_benchmarks_error():
+    config = ProxyConfig(
+        server_params=ServerParams(auth=ProxyAuthConfig(jwt_secret="test-secret")),
+        provider_configs={"openrouter": ProviderConfig(type="openrouter", api_key="sk-or-live")},
+        models={"gemini": _model("google/gemini-helium")},
+    )
+    models_payload = {"data": [_or_model("google/gemini-helium", intelligence_index=55)]}
+    client = _FakeClient(_FakeResponse(models_payload), _FakeResponse(status_code=429))
+    store = BenchmarkPriorStore()
+
+    matched = await sync_benchmark_priors(config, client, store=store)
+
+    assert matched == 1
+    assert store.prior_map()["gemini"] == pytest.approx(0.55)
+    assert store.last_error is None
+
+
+@pytest.mark.asyncio
+async def test_sync_benchmark_priors_retains_previous_native_benchmarks_on_error():
+    from llm_proxy.routing.pool import describe_pool_routing_profiles
+
+    config = ProxyConfig(
+        server_params=ServerParams(auth=ProxyAuthConfig(jwt_secret="test-secret")),
+        provider_configs={"openrouter": ProviderConfig(type="openrouter", api_key="sk-or-live")},
+        models={"gemini": _model("google/gemini-helium")},
+    )
+    models_payload = {"data": [_or_model("google/gemini-helium", intelligence_index=55)]}
+    native_payload = {
+        "data": [
+            {
+                "model": "google/gemini-helium",
+                "benchmark_type": "gpqa_diamond",
+                "accuracy": 0.95,
+            },
+            {
+                "model": "google/gemini-helium",
+                "benchmark_type": "tau_bench_verified",
+                "accuracy": 0.90,
+            },
+        ]
+    }
+    store = BenchmarkPriorStore()
+
+    await sync_benchmark_priors(
+        config,
+        _FakeClient(_FakeResponse(models_payload), _FakeResponse(native_payload)),
+        store=store,
+    )
+    caps_before = store.capabilities_map()["gemini"]
+    native_before = store.or_benchmarks_map()
+    assert native_before["google/gemini-helium"]["gpqa"] == pytest.approx(0.95)
+
+    await sync_benchmark_priors(
+        config,
+        _FakeClient(_FakeResponse(models_payload), _FakeResponse(status_code=429)),
+        store=store,
+    )
+    assert store.or_benchmarks_map() == native_before
+    assert store.capabilities_map()["gemini"] == caps_before
+
+    profiles = describe_pool_routing_profiles(config, store=store)
+    assert profiles["gemini"]["synced_agentic_prior"] == pytest.approx(
+        store.agentic_priors_map()["gemini"]
+    )
+
+
+def test_dynamic_catalog_calibration_adapts_offsets_from_overlap():
+    catalog = [
+        _or_model(
+            f"vendor/m-{i}",
+            intelligence_index=30 + i * 5,
+            coding_agent_index=50 + i * 5,  # +20 shift across 8 models
+        )
+        for i in range(8)
+    ]
+    # Add one model whose coding_agent_index is +5 above the catalog's +20 shift.
+    catalog.append(_or_model("vendor/coder", intelligence_index=40, coding_agent_index=65))
+    priors, capabilities = collect_benchmark_priors({"coder": _model("vendor/coder")}, catalog)
+    assert priors["coder"] == pytest.approx(0.40)
+    # 0.65 - 0.20 (fitted offset) = 0.45 -> (1.0*0.40 + 3.0*0.45) / 4.0 = 0.4375
+    assert capabilities["coder"]["coding"] == pytest.approx(0.4375, abs=0.005)
+
+
+def test_catalog_calibration_keeps_base_entry_over_earlier_variant_with_worse_data():
+    catalog = [
+        _or_model("vendor/m-0:batch", intelligence_index=40, coding_agent_index=99),
+        *[
+            _or_model(f"vendor/m-{i}", intelligence_index=40, coding_agent_index=50)
+            for i in range(8)
+        ],
+        _or_model("vendor/target", intelligence_index=40, coding_agent_index=65),
+    ]
+    _priors, capabilities = collect_benchmark_priors(
+        {"target": _model("vendor/target")},
+        catalog,
+    )
+    # Base entries calibrate coding_agent_index offset to +0.10; the earlier :batch
+    # variant's +0.59 outlier must not be chosen by the base-id dedupe.
+    assert capabilities["target"]["coding"] == pytest.approx(0.50, abs=0.005)
+
+
+def test_multi_source_fusion_combines_aa_design_arena_and_native_signals():
+    aa_only = _or_model(
+        "vendor/dual",
+        intelligence_index=50,
+        coding_agent_index=53,
+        engineering_index=55,
+    )
+    enriched = {
+        **aa_only,
+        "benchmarks": {
+            **aa_only["benchmarks"],
+            "design_arena": [
+                {"arena": "models", "category": "codecategories", "elo": 1560},
+                {"arena": "agents", "category": "pdf", "elo": 1450},
+                {"arena": "agents", "category": "spreadsheet", "elo": 1400},
+            ],
+        },
+    }
+    native = {"vendor/dual": {"tau_bench": 0.92, "gpqa": 0.95}}
+
+    base_details = extract_benchmark_details(aa_only)
+    fused_details = extract_benchmark_details(enriched, or_benchmarks=native)
+    assert base_details is not None
+    assert fused_details is not None
+
+    _, base_caps, _ = base_details
+    _, fused_caps, fused_agentic = fused_details
+    # Design Arena + tau_bench lift coding above the AA-only score instead of being discarded.
+    assert fused_caps["coding"] > base_caps["coding"] + 0.03
+    # GPQA fuses alongside engineering_index rather than replacing it blindly.
+    assert fused_caps["math_reasoning"] > base_caps["math_reasoning"] + 0.03
+    # Design Arena pdf/spreadsheet populate extraction_format without needing ifbench.
+    assert fused_caps["extraction_format"] > base_caps["extraction_format"] + 0.05
+    assert fused_agentic is not None and fused_agentic > 0.55
+
+
+def test_logistic_elo_calibration_preserves_low_elo_ordering():
+    low = {
+        "id": "vendor/small",
+        "benchmarks": {
+            "design_arena": [{"arena": "models", "category": "codecategories", "elo": 1000}]
+        },
+    }
+    mid = {
+        "id": "vendor/mid",
+        "benchmarks": {
+            "design_arena": [{"arena": "models", "category": "codecategories", "elo": 1150}]
+        },
+    }
+    high = {
+        "id": "vendor/large",
+        "benchmarks": {
+            "design_arena": [{"arena": "models", "category": "codecategories", "elo": 1350}]
+        },
+    }
+    p_low = extract_benchmark_prior(low)
+    p_mid = extract_benchmark_prior(mid)
+    p_high = extract_benchmark_prior(high)
+    assert p_low is not None and p_mid is not None and p_high is not None
+    # Linear clamping collapsed both 1000 and 1150 to 0.05; logistic keeps them ordered.
+    assert 0.02 < p_low[0] < p_mid[0] < p_high[0]
+
+
+def test_multilingual_offset_bridges_via_design_arena_when_no_intel_overlap():
+    # Legacy cohort: multilingual_index + Design Arena ELO, zero overlap with intelligence_index.
+    catalog = [
+        {
+            "id": f"legacy/m-{i}",
+            "benchmarks": {
+                "artificial_analysis": {"multilingual_index": 82 + i},
+                "design_arena": [
+                    {"arena": "models", "category": "codecategories", "elo": 1150 + i * 25}
+                ],
+            },
+        }
+        for i in range(8)
+    ]
+    priors, capabilities = collect_benchmark_priors(
+        {"legacy-low": _model("legacy/m-0"), "legacy-high": _model("legacy/m-7")},
+        catalog,
+    )
+    # Bridged offset prevents a +0.10 artificial spike on writing_translation.
+    assert abs(capabilities["legacy-low"]["writing_translation"] - priors["legacy-low"]) < 0.06
+    assert abs(capabilities["legacy-high"]["writing_translation"] - priors["legacy-high"]) < 0.06
+    assert (
+        capabilities["legacy-high"]["writing_translation"]
+        > capabilities["legacy-low"]["writing_translation"]
+    )

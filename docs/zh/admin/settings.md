@@ -98,15 +98,18 @@ MCP 服务器的默认拒绝策略：允许/禁止的命令、环境变量过滤
 默认 `1.7`）在未手动设置分任务能力先验时，为短上下文事实查询提升高档位先验。
 `auto_sync_benchmarks`（默认开启）会运行后台任务，启动时先拉取一次，之后按
 `benchmark_refresh_interval_s`（默认 `21600` 秒，即 6 小时；范围 `60`–`604800`）周期刷新；
-任务通过 OpenRouter 的 `/api/v1/models` 元数据获取公开的 Artificial Analysis 基准测试分数，
-为 `auto_eligible` 模型填入质量先验与各任务能力先验。该功能不需要 Artificial Analysis
-API 密钥；实例需能通过 HTTPS 访问 OpenRouter，可用 `benchmark_url`（默认
-`https://openrouter.ai/api/v1/models`）替换目录接口。拉取或解析失败不会中断服务，会保留
-上一份先验并按指数退避重试；运行期新增的模型会立刻与本地缓存目录重新匹配，也可以在
-**设置 → 智能路由** 中手动触发立即同步或重置在线路由学习经验。关闭
-`auto_sync_benchmarks` 会立即停用并清空已同步先验。手动设置的模型级
+任务通过 OpenRouter 的 `/api/v1/models` 目录获取公开基准分数，将 Artificial Analysis
+能力指数与经 Logistic 校准的 Design Arena ELO 融合到 `intelligence_index` 同一标尺，并为
+`auto_eligible` 模型填入质量、分任务能力与 Agent 工具循环先验。该功能不需要 Artificial
+Analysis API 密钥；实例需能通过 HTTPS 访问 OpenRouter，可用 `benchmark_url`（默认
+`https://openrouter.ai/api/v1/models`）替换目录接口。若配置了已启用的 `openrouter`
+提供商密钥且 `benchmark_url` 指向 `openrouter.ai`，同步还会拉取 OpenRouter 原生
+`/api/v1/benchmarks` 评测补充任务先验；该附加接口失败时会保留上一份原生快照。主目录
+拉取或解析失败不会中断服务，会保留上一份先验并按指数退避重试；运行期新增的模型会立刻
+与本地缓存目录重新匹配，也可以在 **设置 → 智能路由** 中手动触发立即同步或重置在线
+路由学习经验。关闭 `auto_sync_benchmarks` 会立即停用并清空已同步先验。手动设置的模型级
 `routing_capabilities` 与 `quality_tier` 优先于同步先验；当自动名称匹配选错 OpenRouter
-条目时，可用 `routing_benchmark_slug` 指定提供 Artificial Analysis 同步先验的目标。
+条目时，可用 `routing_benchmark_slug` 指定提供同步基准先验的目标。
 
 路由判定器、Cascade 重试与可选的 API Embedding 信号都可能发起额外上游调用；Cascade
 与 Embedding 信号默认关闭，需显式开启。每次判定调用都会记录在 **日志 → 判定调用** 中，

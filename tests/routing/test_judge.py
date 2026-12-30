@@ -9,6 +9,9 @@ import json
 from llm_proxy.routing.judge import (
     AMBIGUOUS_OPTION,
     ESCALATION_QUESTION,
+    RUBRIC_VERSION,
+    TASK_TYPE_OPTIONS,
+    TASK_TYPE_QUESTION,
     TIER_OPTIONS,
     TIER_QUESTION,
     build_judge_questions,
@@ -16,7 +19,7 @@ from llm_proxy.routing.judge import (
     parse_judge_answers,
     render_state,
 )
-from llm_proxy.routing.types import Tier
+from llm_proxy.routing.types import TASK_TYPES, Tier
 
 
 class TestRubric:
@@ -39,6 +42,13 @@ class TestRubric:
 
     def test_escalation_question_can_be_omitted(self):
         assert ESCALATION_QUESTION not in build_judge_questions(include_escalation=False)
+
+    def test_task_type_question_matches_canonical_task_types(self):
+        assert RUBRIC_VERSION == 5
+        question = build_judge_questions()[TASK_TYPE_QUESTION]
+        assert question["type"] == "choice"
+        assert set(question["criteria"]) == set(TASK_TYPES)
+        assert set(TASK_TYPE_OPTIONS) == set(TASK_TYPES)
 
 
 class TestJudgeState:
