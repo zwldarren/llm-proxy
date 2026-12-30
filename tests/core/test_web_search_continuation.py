@@ -343,6 +343,110 @@ async def test_generate_continuation_absorbs_every_hop_into_the_billing_transfor
     assert transformer.absorbed == _FakeTransformer.created[1:]
 
 
+def test_build_continuation_request_relaxes_required_tool_choice_and_can_drop_search_tool() -> None:
+    """A forced tool_choice would keep the continuation on web_search; the
+    final closure hop also drops the search tool itself."""
+    from llm_proxy.models.tools import FunctionTool, ToolChoice
+
+    processor = WebSearchStreamProcessor()
+    request = InternalRequest(
+        model="glm-5",
+        conversation=ConversationContext(
+            messages=[Message(role="user", content=[TextBlock(text="hi")])]
+        ),
+        tools=[
+            FunctionTool(name="web_search", parameters={}),
+            FunctionTool(name="other", parameters={}),
+        ],
+        tool_choice=ToolChoice(mode="required"),
+        stream=True,
+    )
+
+    continuation = processor.build_continuation_request(request, [], [], _fake_interceptor())
+    assert isinstance(continuation.tool_choice, ToolChoice)
+    assert continuation.tool_choice.mode == "auto"
+    assert any(getattr(tool, "name", None) == "web_search" for tool in continuation.tools or [])
+
+    closure = processor.build_continuation_request(
+        request, [], [], _fake_interceptor(), include_web_search_tool=False
+    )
+    assert [tool.name for tool in closure.tools or []] == ["other"]
+
+
+@pytest.mark.asyncio
+async def test_generate_continuation_caps_depth_with_searchless_final_answer() -> None:
+    """At MAX_CONTINUATION_DEPTH a still-searching model gets one final hop
+    without the search tool, so the stream terminates with an answer."""
+    from llm_proxy.core.processing.web_search_streaming import MAX_CONTINUATION_DEPTH
+    from llm_proxy.models.tools import FunctionTool, ToolChoice
+
+    _FakeTransformer.created.clear()
+    processor = WebSearchStreamProcessor()
+    transformer = _FakeTransformer()
+    transformer._output.append(ToolUseBlock(id="tu_1", name="web_search", input={"query": "news"}))
+    transformer._current_block_index = 1
+    request = InternalRequest(
+        model="glm-5",
+        conversation=ConversationContext(
+            messages=[Message(role="user", content=[TextBlock(text="news")])]
+        ),
+        tools=[FunctionTool(name="web_search", parameters={})],
+        tool_choice=ToolChoice(mode="required"),
+        stream=True,
+    )
+    state = ContinuationState(transformer=transformer, stream_request=request)
+
+    calls = 0
+
+    async def _stream(_request: Any, cancel_token: Any = None):
+        nonlocal calls
+        calls += 1
+        if calls <= MAX_CONTINUATION_DEPTH:
+            yield {
+                "choices": [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "id": f"tu_{calls + 1}",
+                                    "function": {"name": "web_search", "arguments": ""},
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        else:
+            yield {"choices": [{"delta": {"content": "final answer"}}]}
+
+    adapter = MagicMock()
+    adapter.stream_chat_completion = AsyncMock(side_effect=_stream)
+    tracing = MagicMock()
+    tracing.on_stream_chunk = AsyncMock()
+
+    _ = [
+        chunk
+        async for chunk in processor.generate_continuation(
+            state,
+            web_search_interceptor=_fake_interceptor(),
+            web_search_tool_config=None,
+            current_adapter=adapter,
+            tracing_registry=tracing,
+            event_context=None,
+            cancel_token=None,
+        )
+    ]
+
+    # MAX_CONTINUATION_DEPTH search hops plus the searchless closure hop.
+    assert calls == MAX_CONTINUATION_DEPTH + 1
+    assert state.depth == MAX_CONTINUATION_DEPTH + 1
+    requests = [call.args[0] for call in adapter.stream_chat_completion.call_args_list]
+    assert any(getattr(tool, "name", None) == "web_search" for tool in requests[0].tools or [])
+    assert requests[-1].tools is None
+    assert requests[0].tool_choice.mode == "auto"
+    assert state.transformer.get_accumulated_output() == [TextBlock(text="final answer")]
+
+
 # ── Non-streaming continuation (RetryExecutor._continue_web_search) ──────
 
 
@@ -467,6 +571,71 @@ async def test_continue_web_search_replaces_raw_blocks_with_final_answer() -> No
     # Web search count is reported on the final response.
     assert result.provider_info["server_tool_use"]["web_search_requests"] == 1
     assert state.event_context.web_search_requests == 1
+
+
+@pytest.mark.asyncio
+async def test_continue_web_search_caps_depth_with_searchless_final_answer() -> None:
+    """Non-streaming continuation stops at the cap with one searchless answer call."""
+    from llm_proxy.core.processing.web_search_streaming import MAX_CONTINUATION_DEPTH
+    from llm_proxy.models.tools import FunctionTool, ToolChoice
+
+    executor = _make_retry_executor()
+    interceptor = _make_interceptor()
+    state = _make_state()
+    context = _make_context(interceptor)
+    original = InternalRequest(
+        model="glm-5",
+        conversation=ConversationContext(
+            messages=[Message(role="user", content=[TextBlock(text="Search for X")])]
+        ),
+        tools=[FunctionTool(name="web_search", parameters={})],
+        tool_choice=ToolChoice(mode="required"),
+    )
+
+    calls = 0
+
+    async def _chat(request: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if request.tools is None:
+            return InternalResponse(
+                id="final",
+                model=request.model,
+                output=[TextBlock(text="final answer")],
+                usage=Usage(input_tokens=100, output_tokens=10, total_tokens=110),
+            )
+        return InternalResponse(
+            id=f"resp_{calls}",
+            model=request.model,
+            output=[ServerToolUseBlock(id="call_1", name="web_search", input={"query": "X"})],
+            usage=Usage(input_tokens=100, output_tokens=10, total_tokens=110),
+        )
+
+    adapter = MagicMock()
+    adapter.chat_completion = AsyncMock(side_effect=_chat)
+    response = InternalResponse(
+        id="resp_0",
+        model="glm-5",
+        output=[ServerToolUseBlock(id="call_0", name="web_search", input={"query": "X"})],
+        usage=Usage(input_tokens=50, output_tokens=5, total_tokens=55),
+    )
+
+    result = await executor._continue_web_search(
+        response=response,
+        search_results=[(response.output[0], MagicMock())],
+        original_request=original,
+        adapter=adapter,
+        context=context,
+        state=state,
+        counter=SearchCounter(),
+    )
+
+    assert result.output == [TextBlock(text="final answer")]
+    assert calls == MAX_CONTINUATION_DEPTH + 1
+    assert adapter.chat_completion.call_args.args[0].tools is None
+    assert adapter.chat_completion.call_args.args[0].tool_choice.mode == "auto"
+    assert result.usage is not None
+    assert result.usage.input_tokens == 50 + calls * 100
 
 
 @pytest.mark.asyncio

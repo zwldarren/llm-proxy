@@ -436,6 +436,25 @@ class RetryExecutor:
                 response.usage = total_usage
             depth += 1
 
+        # At the cap the model is still calling web_search: one final call without
+        # the search tool so the user gets the answer instead of raw tool calls.
+        if search_results and WebSearchStreamProcessor.needs_continuation(response.output):
+            continuation_req = WebSearchStreamProcessor.build_continuation_request(
+                original_request=original_request,
+                accumulated_output=response.output,
+                search_results=search_results,
+                web_search_interceptor=interceptor,
+                stream=False,
+                include_web_search_tool=False,
+            )
+            response = await adapter.chat_completion(continuation_req)
+            if response.usage is not None:
+                if total_usage is not None:
+                    add_usage(response.usage, total_usage)
+                total_usage = response.usage
+            elif total_usage is not None:
+                response.usage = total_usage
+
         # Report the accumulated web-search count on the final response so
         # billing consumers reading provider_info see the total.
         if total_search_count > 0:

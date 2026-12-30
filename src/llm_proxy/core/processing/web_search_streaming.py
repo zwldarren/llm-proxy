@@ -52,6 +52,60 @@ def _absolute_block_cursor(transformer: Any) -> int | None:
     return None
 
 
+def _is_web_search_tool(tool: Any) -> bool:
+    """Whether a declared tool definition is the proxy-intercepted web search tool."""
+    from llm_proxy.models.tools.core import is_web_search_tool_name, is_web_search_tool_type
+
+    if isinstance(tool, dict):
+        if is_web_search_tool_type(tool.get("type")):
+            return True
+        function = tool.get("function")
+        name = tool.get("name") or (function.get("name") if isinstance(function, dict) else None)
+        return is_web_search_tool_name(name)
+    if is_web_search_tool_type(getattr(tool, "type", None)):
+        return True
+    return is_web_search_tool_name(getattr(tool, "name", None))
+
+
+def _relax_web_search_tool_choice(tool_choice: Any, *, had_web_search: bool) -> Any:
+    """Relax a tool choice that would force the model to call web_search again.
+
+    After the results are injected the continuation turn must be able to answer.
+    A ``required``/``any`` choice would keep the model on the search tool
+    forever, and a choice naming web search would pin it.
+    """
+    from llm_proxy.models.tools.core import (
+        ToolChoice,
+        ToolChoiceCustom,
+        ToolChoiceFunction,
+        ToolChoiceHosted,
+        ToolChoiceNamed,
+        is_web_search_tool_name,
+        is_web_search_tool_type,
+    )
+
+    if tool_choice is None:
+        return None
+    if isinstance(tool_choice, ToolChoice):
+        if (had_web_search and tool_choice.mode in ("required", "any")) or is_web_search_tool_name(
+            tool_choice.name
+        ):
+            return ToolChoice(
+                mode="auto",
+                disable_parallel_tool_use=tool_choice.disable_parallel_tool_use,
+            )
+        return tool_choice
+    if isinstance(tool_choice, (ToolChoiceFunction, ToolChoiceCustom, ToolChoiceNamed)):
+        if is_web_search_tool_name(tool_choice.name):
+            return ToolChoice(mode="auto")
+        return tool_choice
+    if isinstance(tool_choice, ToolChoiceHosted) and (
+        is_web_search_tool_type(tool_choice.type) or is_web_search_tool_name(tool_choice.name)
+    ):
+        return ToolChoice(mode="auto")
+    return tool_choice
+
+
 class WebSearchStreamProcessor:
     """Result processing, continuation request building, and the continuation loop."""
 
@@ -179,11 +233,14 @@ class WebSearchStreamProcessor:
         web_search_interceptor: Any,
         *,
         stream: bool = True,
+        include_web_search_tool: bool = True,
     ) -> InternalRequest:
         """Build the follow-up request carrying the searches and their results.
 
         *stream* is False on the non-streaming path, where the follow-up call
-        must return a complete response (ADR-0007).
+        must return a complete response (ADR-0007). ``include_web_search_tool``
+        False drops the search tool for the final answer-only hop after the
+        continuation cap.
         """
         new_messages = list(original_request.conversation.messages)
 
@@ -257,31 +314,20 @@ class WebSearchStreamProcessor:
             messages=new_messages,
         )
 
+        tools = original_request.tools
+        had_web_search = any(_is_web_search_tool(tool) for tool in tools or ())
+        if not include_web_search_tool:
+            tools = [tool for tool in tools or () if not _is_web_search_tool(tool)] or None
         # Once the results are injected, relax a tool_choice that forced
         # web_search to "auto" so the continuation turn answers instead of looping.
-        continuation_tool_choice = original_request.tool_choice
-        if continuation_tool_choice is not None:
-            from llm_proxy.models.tools.core import (
-                ToolChoice,
-                ToolChoiceFunction,
-                ToolChoiceHosted,
-                ToolChoiceNamed,
-                is_web_search_tool_type,
-            )
-
-            if (
-                isinstance(continuation_tool_choice, (ToolChoiceFunction, ToolChoiceNamed))
-                and continuation_tool_choice.name == "web_search"
-            ) or (
-                isinstance(continuation_tool_choice, ToolChoiceHosted)
-                and is_web_search_tool_type(continuation_tool_choice.type)
-            ):
-                continuation_tool_choice = ToolChoice(mode="auto")
+        continuation_tool_choice = _relax_web_search_tool_choice(
+            original_request.tool_choice, had_web_search=had_web_search
+        )
 
         return InternalRequest(
             model=original_request.model,
             conversation=new_conversation,
-            tools=original_request.tools,
+            tools=tools,
             tool_choice=continuation_tool_choice,
             params=original_request.params,
             stream=stream,
@@ -453,6 +499,63 @@ class WebSearchStreamProcessor:
             finally:
                 with suppress(Exception, asyncio.CancelledError):
                     await asyncio.shield(quiet_aclose(continuation_stream))
+
+        # The depth cap leaves a search call whose results are already injected
+        # but no answer: run one final hop without the search tool so the model
+        # writes the answer and the wire gets a terminal completed event.
+        if (
+            state.depth >= MAX_CONTINUATION_DEPTH
+            and ws_results
+            and self.needs_continuation(state.transformer.get_accumulated_output())
+        ):
+            closure_req = self.build_continuation_request(
+                original_request=state.stream_request,
+                accumulated_output=state.transformer.get_accumulated_output(),
+                search_results=ws_results,
+                web_search_interceptor=web_search_interceptor,
+                include_web_search_tool=False,
+            )
+            state.stream_request = closure_req
+            closure_stream = await current_adapter.stream_chat_completion(
+                closure_req, cancel_token=cancel_token
+            )
+            next_index = state.transformer.continuation_start_index(
+                len(ws_results),
+                fallback=len(state.transformer.get_accumulated_output()) + len(ws_results),
+            )
+            cont_cls = type(state.transformer)
+            cont_transformer = cont_cls.continuation(
+                model=closure_req.echo_model,
+                request_id=state.transformer.response_id,
+                start_index=next_index,
+                # No search tool is offered, so a stray web_search call must not
+                # arm another continuation and leave the stream unterminated.
+                intercept_web_search=False,
+            )
+            cont_transformer.adopt_continuation_state(state.transformer)
+            try:
+                async for chunk in closure_stream:
+                    if not isinstance(chunk, (str, dict)):
+                        continue
+                    if cancel_token and cancel_token.is_set():
+                        break
+                    transformed = cont_transformer.transform(chunk)
+                    if transformed:
+                        await tracing_registry.on_stream_chunk(
+                            closure_req, transformed, event_context
+                        )
+                        yield transformed
+
+                absorb = getattr(billing_transformer, "absorb_usage_record", None)
+                if callable(absorb):
+                    absorb(cont_transformer)
+
+                state.transformers.append(cont_transformer)
+                state.transformer = cont_transformer
+                state.depth += 1
+            finally:
+                with suppress(Exception, asyncio.CancelledError):
+                    await asyncio.shield(quiet_aclose(closure_stream))
 
 
 @dataclass

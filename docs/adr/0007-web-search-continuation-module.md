@@ -167,3 +167,20 @@ its old value survives when nothing else is claimed.
 adjustment, which is the same pair of offsets Anthropic's transformer resolves
 for itself. Both read one helper (``_highest_claimed_index``) instead of
 repeating the three-collection maximum.
+
+## Amendment (2026-12): the depth cap closes with a searchless answer hop
+
+A model that keeps calling `web_search` every turn reached `MAX_CONTINUATION_DEPTH`
+with its last search results injected but no answer. The OpenResponses transformer
+holds its terminal event while a web-search continuation is pending, so the stream
+ended without one and the proxy emitted `response.failed` (`stream_error`). A client
+that routes between search providers saw a transient failure and fell back.
+
+Two changes close the loop. `build_continuation_request` relaxes a `tool_choice` of
+`required`/`any` (or one naming web search) to `auto` once results are injected, so
+a forced choice no longer pins the model to the search tool. When the cap is still
+reached with a pending search call, both the streaming loop and
+`_continue_web_search` run one final hop with `include_web_search_tool=False`: the
+search tool is dropped from the request, the closure transformer has web-search
+interception off, and the model answers from the injected results. The hop is
+absorbed into usage like any other continuation.
