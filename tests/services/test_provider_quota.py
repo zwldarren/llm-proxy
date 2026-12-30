@@ -47,8 +47,10 @@ from llm_proxy.providers.quota.fetchers import (
     deepseek_balance_url,
     fetch_command_code,
     fetch_deepseek,
+    fetch_ollama_cloud,
     fetch_opencode_go,
     fetch_openrouter,
+    ollama_balance_url,
     opencode_usage_url,
 )
 from llm_proxy.providers.quota.openai_quota import chatgpt_headers, parse_chatgpt_usage
@@ -645,6 +647,104 @@ class TestOpenRouter:
         assert window.used_percent == 20.0
         assert window.resets_at == "2026-12-01T00:00:00+00:00"
         assert window.reset_interval == "monthly"
+
+
+class TestOllamaCloud:
+    def test_balance_url_derivation(self):
+        assert ollama_balance_url(None) == "https://ollama.com/api/balance"
+        assert ollama_balance_url("https://ollama.com/") == "https://ollama.com/api/balance"
+        assert ollama_balance_url("https://ollama.com/api") == "https://ollama.com/api/balance"
+        assert ollama_balance_url("https://ollama.com/v1") == "https://ollama.com/api/balance"
+        assert (
+            ollama_balance_url("https://proxy.example.com/ollama")
+            == "https://proxy.example.com/ollama/api/balance"
+        )
+
+    @pytest.mark.asyncio
+    async def test_new_plan_returns_included_and_purchased_credits(self):
+        payload = {
+            "included": {
+                "balance_usd": 72.5,
+                "allowance_usd": 100,
+                "period": {
+                    "from": "2026-09-15T09:30:00Z",
+                    "until": "2026-10-15T09:30:00Z",
+                },
+            },
+            "purchased": {"balance_usd": 25},
+        }
+        client = FakeHttpClient({"https://ollama.com/api/balance": FakeResponse(200, payload)})
+        result = await fetch_ollama_cloud(
+            _subject("ollama-cloud", api_keys=("sk-ollama-1",)), http_client=client
+        )
+        assert result.status == "ok"
+        assert result.supported is True
+        assert result.kind == "mixed"
+        assert result.management_url == "https://ollama.com/settings"
+        balances = {b.id: b for b in result.balances}
+        assert balances["monthly_credits"].amount == 72.5
+        assert balances["monthly_credits"].limit == 100.0
+        assert balances["monthly_credits"].used == 27.5
+        assert balances["purchased_credits"].amount == 25.0
+        windows = {w.id: w for w in result.windows}
+        assert [w.id for w in result.windows] == ["monthly"]
+        assert windows["monthly"].used_percent == 27.5
+        assert windows["monthly"].remaining_percent == 72.5
+        assert windows["monthly"].resets_at == "2026-10-15T09:30:00+00:00"
+
+    @pytest.mark.asyncio
+    async def test_legacy_plan_returns_session_and_weekly_windows(self):
+        payload = {
+            "included": {
+                "session": {
+                    "remaining_percent": 75,
+                    "resets_at": "2026-10-01T07:00:00Z",
+                },
+                "weekly": {
+                    "remaining_percent": 40,
+                    "resets_at": "2026-10-05T00:00:00Z",
+                },
+            },
+            "purchased": {"balance_usd": 25},
+        }
+        client = FakeHttpClient({"https://ollama.com/api/balance": FakeResponse(200, payload)})
+        result = await fetch_ollama_cloud(
+            _subject("ollama-cloud", api_keys=("sk-ollama-1",)), http_client=client
+        )
+        assert result.status == "ok"
+        assert result.supported is True
+        assert [w.id for w in result.windows] == ["session", "weekly"]
+        session = result.windows[0]
+        assert session.used_percent == 25.0
+        assert session.remaining_percent == 75.0
+        assert session.resets_at == "2026-10-01T07:00:00+00:00"
+        weekly = result.windows[1]
+        assert weekly.used_percent == 60.0
+        assert weekly.remaining_percent == 40.0
+        assert weekly.window_seconds == 604800
+        assert [b.id for b in result.balances] == ["purchased_credits"]
+        assert result.balances[0].amount == 25.0
+
+    @pytest.mark.asyncio
+    async def test_401_becomes_auth_failure(self):
+        client = FakeHttpClient({"https://ollama.com/api/balance": FakeResponse(401)})
+        result = await fetch_ollama_cloud(
+            _subject("ollama-cloud", api_keys=("sk-ollama-1",)), http_client=client
+        )
+        assert result.status == "error"
+        assert result.code == "upstream_auth_failed"
+        assert result.supported is False
+
+    @pytest.mark.asyncio
+    async def test_unexpected_payload_is_upstream_error(self):
+        client = FakeHttpClient(
+            {"https://ollama.com/api/balance": FakeResponse(200, {"included": {}})}
+        )
+        result = await fetch_ollama_cloud(
+            _subject("ollama-cloud", api_keys=("sk-ollama-1",)), http_client=client
+        )
+        assert result.status == "error"
+        assert result.code == "upstream_error"
 
 
 class TestCacheAndService:

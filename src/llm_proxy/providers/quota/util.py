@@ -19,7 +19,7 @@ _EPOCH_MS_THRESHOLD = 10_000_000_000
 
 #: Window ids in display order; unknown ids sort after the known ones.
 WINDOW_ORDER: frozendict[str, int] = frozendict(
-    {"five_hour": 0, "weekly": 1, "monthly": 2, "key_limit": 3}
+    {"session": 0, "five_hour": 1, "weekly": 2, "monthly": 3, "key_limit": 4}
 )
 
 
@@ -97,7 +97,7 @@ def humanize_seconds(seconds: int) -> str:
 
 
 def window_sort_key(window_id: str) -> tuple[int, str]:
-    """Sort key placing 5h, weekly, monthly, key_limit windows in that order."""
+    """Sort key placing session, 5h, weekly, monthly, key_limit windows in that order."""
     return (WINDOW_ORDER.get(window_id, len(WINDOW_ORDER)), window_id)
 
 

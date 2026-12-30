@@ -31,9 +31,12 @@ QuotaCode = Literal[
 
 
 class ProviderQuotaWindow(BaseModel):
-    """One quota window of a provider (rolling 5h, weekly, monthly, per-key cap)."""
+    """One quota window of a provider (session, rolling 5h, weekly, monthly, per-key cap)."""
 
-    id: str = Field(..., description="Stable window id (five_hour, weekly, monthly, key_limit)")
+    id: str = Field(
+        ...,
+        description="Stable window id (session, five_hour, weekly, monthly, key_limit)",
+    )
     label: str = Field(..., description="Short display label")
     used_percent: float | None = Field(None, description="Percent of the window used (0..100)")
     remaining_percent: float | None = Field(
@@ -48,7 +51,10 @@ class ProviderQuotaWindow(BaseModel):
 class ProviderBalanceItem(BaseModel):
     """One remaining-balance figure (account credits, per-key limit, ...)."""
 
-    id: str = Field(..., description="Stable balance id (balance, monthly_credits, key_limit)")
+    id: str = Field(
+        ...,
+        description=("Stable balance id (balance, monthly_credits, purchased_credits, key_limit)"),
+    )
     label: str = Field(..., description="Short display label")
     amount: float | None = Field(None, description="Remaining amount; may be negative")
     currency: str = Field("USD", description="Currency code (USD, CNY, ...)")

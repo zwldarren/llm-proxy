@@ -54,6 +54,7 @@ description: 在控制台添加并测试 OpenAI、Anthropic、Gemini、DeepSeek�
 | `openai-compatible` | Chat Completions（通用；**必须提供 base URL**） | — |
 | `gemini` | Google `generateContent`（`x-goog-api-key`） | `https://generativelanguage.googleapis.com/v1beta` |
 | `ollama` | 原生 Ollama（`/api/chat`、`/api/tags`）+ OpenAI 兼容语音（`/v1/audio/speech`） | `http://localhost:11434` |
+| `ollama-cloud` | 原生 Ollama（`/api/chat`、`/api/tags`）+ OpenAI 兼容语音（`/v1/audio/speech`），云端直连（需要 API 密钥） | `https://ollama.com` |
 | `vllm` | Chat Completions | `http://localhost:8000/v1` |
 | `sglang` | Chat Completions | `http://localhost:30000/v1` |
 | `deepseek` | Chat Completions + 原生 Anthropic/Responses | `https://api.deepseek.com/v1` |
@@ -113,7 +114,7 @@ thought signature 的回放规则：真正的 Anthropic 会校验签名；DeepSe
 
 ### 在「提供商」页面查看额度与余额
 
-支持上游查询的提供商类型（`command-code`、`opencode-go`、`openai-chatgpt`、`deepseek`、`openrouter`）会在**提供商**表格中显示**额度 / 余额**列，并在编辑侧边栏中提供**额度**标签页。列表视图同样显示紧凑摘要，点击即可打开详情弹窗，查看各窗口进度条、重置倒计时、余额明细并手动刷新。查询结果默认缓存 60 秒，修改提供商配置后会立即重新拉取。
+支持上游查询的提供商类型（`command-code`、`opencode-go`、`openai-chatgpt`、`deepseek`、`openrouter`、`ollama-cloud`）会在**提供商**表格中显示**额度 / 余额**列，并在编辑侧边栏中提供**额度**标签页。列表视图同样显示紧凑摘要，点击即可打开详情弹窗，查看各窗口进度条、重置倒计时、余额明细并手动刷新。查询结果默认缓存 60 秒，修改提供商配置后会立即重新拉取。
 
 | 提供商类型 | 上游数据来源 | 显示内容 |
 | --- | --- | --- |
@@ -122,6 +123,7 @@ thought signature 的回放规则：真正的 Anthropic 会校验签名；DeepSe
 | `deepseek` | `GET /user/balance`（自动从 `base_url` 去掉末尾 `/v1`） | 按币种（`CNY`、`USD`）的可用余额、赠送与充值拆分，以及当前余额是否足够调用 API。 |
 | `openrouter` | `GET /api/v1/credits` 和 `GET /api/v1/key` | 密钥有权限时显示账户总余额（`total_credits - total_usage`）和单密钥限额。普通推理密钥访问 `/credits` 常返回 `403`，此时控制台明确提示账户余额不可见，并仅在设置了单密钥限额或预算时展示密钥限额；查看账户总余额需使用管理密钥或组织管理员密钥。 |
 | `openai-chatgpt` | 见下方说明 | 通过可选的 Codex 伴随登录读取共享套餐窗口，或跳转到 ChatGPT 设置查看。 |
+| `ollama-cloud` | `GET /api/balance` | 新计划显示月度额度（`allowance_usd` 内的剩余 `balance_usd`，在周期结束时重置）和额外额度。旧计划显示会话与每周剩余百分比窗口，以及额外额度。 |
 
 ::: warning OpenAI（Sign in with ChatGPT）额度查询限制
 OpenAI 不允许 Sign in with ChatGPT（`chatgpt.tokens.use.direct`）令牌查询剩余套餐额度。用这类令牌请求 `chatgpt.com/backend-api/wham/usage` 会返回 `401`，`/v1/responses` 的响应也不携带套餐限额请求头。这一限制来自 OpenAI 官方策略。
@@ -293,7 +295,7 @@ MiniMax 提供 Chat Completions（`https://api.minimax.io/v1/chat/completions`�
 | `nanogpt` | Responses `web_search`；Chat 请求体 `web_search: {"enabled": true, ...}` | Responses（原样）、Chat 请求体字段 |
 | `moonshot` | Responses `{"type": "web_search"}`；Chat `$web_search`（`type: "builtin_function"`，已废弃，2026-10-20 停用） | Chat（`$web_search`，旧式）；Messages 只接受客户端工具 |
 | `mistral` | Chat Completions 上没有 | 仅代理侧 |
-| `vllm`、`sglang`、`ollama`、`chutes`、`cohere`、`opencode-zen`、`opencode-go`、`command-code`、`open-design` | 没有 | 仅代理侧 |
+| `vllm`、`sglang`、`ollama`、`ollama-cloud`、`chutes`、`cohere`、`opencode-zen`、`opencode-go`、`command-code`、`open-design` | 没有 | 仅代理侧 |
 
 代理会把 Anthropic 的 `web_search_20250305` 系列、OpenAI 的 `web_search` / `web_search_preview`、带日期的变体（`web_search_2025_08_26`）以及 Chat Completions 的 `web_search_options` 统一转换为所选提供商的格式。显式声明的 `web_search` 函数工具始终优先于 `web_search_options`。
 

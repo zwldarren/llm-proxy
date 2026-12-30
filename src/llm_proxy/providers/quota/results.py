@@ -31,6 +31,9 @@ QUOTA_PROVIDERS: frozendict[str, QuotaProviderSpec] = frozendict(
         "openrouter": QuotaProviderSpec(
             kind="mixed", management_url="https://openrouter.ai/settings/credits"
         ),
+        "ollama-cloud": QuotaProviderSpec(
+            kind="mixed", management_url="https://ollama.com/settings"
+        ),
         "openai-chatgpt": QuotaProviderSpec(
             kind="mixed", management_url="https://chatgpt.com/settings/usage"
         ),

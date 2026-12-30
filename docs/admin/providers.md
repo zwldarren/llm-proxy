@@ -92,6 +92,7 @@ search uses its own separate credentials and is not part of the provider key rin
 | `openai-compatible` | Chat Completions (generic; **base URL required**) | — |
 | `gemini` | Google `generateContent` (`x-goog-api-key`) | `https://generativelanguage.googleapis.com/v1beta` |
 | `ollama` | Native Ollama (`/api/chat`, `/api/tags`) + OpenAI-compatible speech (`/v1/audio/speech`) | `http://localhost:11434` |
+| `ollama-cloud` | Native Ollama (`/api/chat`, `/api/tags`) + OpenAI-compatible speech (`/v1/audio/speech`), direct cloud API (API key required) | `https://ollama.com` |
 | `vllm` | Chat Completions | `http://localhost:8000/v1` |
 | `sglang` | Chat Completions | `http://localhost:30000/v1` |
 | `deepseek` | Chat Completions + native Anthropic/Responses | `https://api.deepseek.com/v1` |
@@ -181,7 +182,8 @@ subscription (Plus, Pro, or Business) instead of a platform API key.
 
 The Providers page shows a **Quota / Balance** column (and a **Quota** tab in the
 provider edit sheet) for provider types that expose quota or balance upstream:
-`command-code`, `opencode-go`, `openai-chatgpt`, `deepseek`, and `openrouter`.
+`command-code`, `opencode-go`, `openai-chatgpt`, `deepseek`, `openrouter`, and
+`ollama-cloud`.
 Both table cells and list rows link to a detail dialog with per-window progress
 bars, reset countdowns, balances, and a manual refresh button. Results are cached
 for 60 seconds and refreshed immediately after you edit a provider or change its
@@ -194,6 +196,7 @@ credentials.
 | `deepseek` | `GET /user/balance` (derived from `base_url` without a trailing `/v1`) | Remaining balance per currency (`CNY`, `USD`), granted vs. topped-up split, and whether the balance is sufficient for API calls. |
 | `openrouter` | `GET /api/v1/credits` and `GET /api/v1/key` | Account credits (`total_credits - total_usage`) when the key is allowed to read them, plus the per-key credit limit and remaining spend cap. Standard inference keys often get `403` on `/credits`; the console then labels account balance as unavailable and shows key-limit figures only when a per-key limit or budget is set. Use a management key or org-admin key for account totals. |
 | `openai-chatgpt` | See below | Plan windows via an optional Codex companion login, or a link to ChatGPT Settings → Usage. |
+| `ollama-cloud` | `GET /api/balance` | New plans show monthly credits (`balance_usd` remaining within `allowance_usd`, reset at the period end) plus extra credits. Legacy plans show session and weekly remaining-percent windows plus extra credits. |
 
 ::: warning OpenAI (Sign in with ChatGPT) quota
 OpenAI does not let Sign in with ChatGPT (`chatgpt.tokens.use.direct`) tokens read
@@ -556,7 +559,7 @@ Responses.
 | `nanogpt` | Responses `web_search`; Chat body `web_search: {"enabled": true, ...}` | Responses (verbatim), Chat body field |
 | `moonshot` | Responses `{"type": "web_search"}`; Chat `$web_search` (`type: "builtin_function"`, deprecated — retires 2026-10-20) | Chat (`$web_search`, legacy); Messages accepts only client tools |
 | `mistral` | none on Chat Completions | proxy-side only |
-| `vllm`, `sglang`, `ollama`, `chutes`, `cohere`, `opencode-zen`, `opencode-go`, `command-code`, `open-design` | none | proxy-side only |
+| `vllm`, `sglang`, `ollama`, `ollama-cloud`, `chutes`, `cohere`, `opencode-zen`, `opencode-go`, `command-code`, `open-design` | none | proxy-side only |
 
 The proxy normalizes Anthropic's `web_search_20250305` family, OpenAI's `web_search`
 / `web_search_preview`, dated variants (`web_search_2025_08_26`), and Chat

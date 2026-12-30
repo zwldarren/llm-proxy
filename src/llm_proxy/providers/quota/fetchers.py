@@ -6,6 +6,7 @@ of raising, so the admin quota endpoint never answers 500 for an upstream proble
 """
 
 import asyncio
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
@@ -56,6 +57,11 @@ _COMMAND_CODE_PLAN_NAMES: frozendict[str, str] = frozendict(
 
 _DEEPSEEK_DEFAULT_BASE = "https://api.deepseek.com/v1"
 _OPENROUTER_DEFAULT_BASE = "https://openrouter.ai/api/v1"
+_OLLAMA_CLOUD_DEFAULT_BASE = "https://ollama.com"
+_OLLAMA_LEGACY_WINDOWS: tuple[tuple[str, str, str, int | None], ...] = (
+    ("session", "session", "Session", None),
+    ("weekly", "weekly", "Weekly", 604800),
+)
 
 
 def _json_headers(api_key: str) -> dict[str, str]:
@@ -93,6 +99,16 @@ def deepseek_balance_url(base_url: str | None) -> str:
 def openrouter_base_url(base_url: str | None) -> str:
     """The OpenRouter API root without a trailing slash."""
     return ((base_url or "").strip() or _OPENROUTER_DEFAULT_BASE).rstrip("/")
+
+
+def ollama_balance_url(base_url: str | None) -> str:
+    """Derive ``/api/balance`` from the configured Ollama Cloud base URL."""
+    base = ((base_url or "").strip() or _OLLAMA_CLOUD_DEFAULT_BASE).rstrip("/")
+    for suffix in ("/api/chat", "/api", "/v1"):
+        if base.endswith(suffix):
+            base = base[: -len(suffix)].rstrip("/")
+            break
+    return f"{base}/api/balance"
 
 
 def format_command_code_plan(raw: str) -> str:
@@ -604,14 +620,151 @@ async def fetch_openrouter(subject: QuotaSubject, *, http_client: Any) -> Provid
     )
 
 
+def _parse_ollama_legacy_windows(included: dict[str, Any]) -> list[ProviderQuotaWindow]:
+    windows: list[ProviderQuotaWindow] = []
+    for key, window_id, label, seconds in _OLLAMA_LEGACY_WINDOWS:
+        item = included.get(key)
+        if not isinstance(item, dict):
+            continue
+        remaining = clamp_percent(coerce_float(item.get("remaining_percent")))
+        if remaining is None:
+            continue
+        used = remaining_percent(remaining)
+        windows.append(
+            ProviderQuotaWindow(
+                id=window_id,
+                label=label,
+                used_percent=used,
+                remaining_percent=remaining,
+                resets_at=normalize_reset_time(item.get("resets_at")),
+                window_seconds=seconds,
+            )
+        )
+    return windows
+
+
+@dataclass(frozen=True, slots=True)
+class _OllamaIncludedCredit:
+    """Included credit allowance from an Ollama Cloud balance payload."""
+
+    balance: float | None
+    allowance: float | None
+
+    @property
+    def limit(self) -> float | None:
+        return self.allowance if self.allowance is not None and self.allowance > 0 else None
+
+    @property
+    def used(self) -> float | None:
+        if self.balance is None or self.limit is None:
+            return None
+        return self.limit - self.balance
+
+
+def _ollama_included_credit(included: dict[str, Any]) -> _OllamaIncludedCredit:
+    return _OllamaIncludedCredit(
+        balance=coerce_float(included.get("balance_usd")),
+        allowance=coerce_float(included.get("allowance_usd")),
+    )
+
+
+def _parse_ollama_included_window(
+    included: dict[str, Any], credit: _OllamaIncludedCredit
+) -> ProviderQuotaWindow | None:
+    if credit.limit is None or credit.used is None:
+        return None
+    used = clamp_percent(credit.used / credit.limit * 100.0)
+    period = included.get("period")
+    resets_at = normalize_reset_time(period.get("until")) if isinstance(period, dict) else None
+    return ProviderQuotaWindow(
+        id="monthly",
+        label="Monthly",
+        used_percent=used,
+        remaining_percent=remaining_percent(used),
+        resets_at=resets_at,
+    )
+
+
+def _parse_ollama_cloud_balances(
+    credit: _OllamaIncludedCredit, purchased: dict[str, Any]
+) -> list[ProviderBalanceItem]:
+    balances: list[ProviderBalanceItem] = []
+    if credit.balance is not None:
+        balances.append(
+            ProviderBalanceItem(
+                id="monthly_credits",
+                label="Included credits",
+                amount=credit.balance,
+                currency="USD",
+                limit=credit.limit,
+                used=credit.used,
+            )
+        )
+    purchased_balance = coerce_float(purchased.get("balance_usd"))
+    if purchased_balance is not None:
+        balances.append(
+            ProviderBalanceItem(
+                id="purchased_credits",
+                label="Purchased credits",
+                amount=purchased_balance,
+                currency="USD",
+            )
+        )
+    return balances
+
+
+async def fetch_ollama_cloud(subject: QuotaSubject, *, http_client: Any) -> ProviderQuotaRead:
+    """Read Ollama Cloud credits for both new plans and legacy window plans."""
+    response = await _get_with_key_retry(
+        http_client=http_client,
+        url=ollama_balance_url(subject.base_url),
+        api_keys=subject.api_keys,
+    )
+    if response.error is not None:
+        return transport_error_result(subject, response)
+    if response.status != 200 or not isinstance(response.payload, dict):
+        return http_error_result(subject, response.status)
+
+    payload = response.payload
+    raw_included = payload.get("included")
+    included = raw_included if isinstance(raw_included, dict) else {}
+    raw_purchased = payload.get("purchased")
+    purchased = raw_purchased if isinstance(raw_purchased, dict) else {}
+
+    included_credit = _ollama_included_credit(included)
+    windows = _parse_ollama_legacy_windows(included)
+    allowance_window = _parse_ollama_included_window(included, included_credit)
+    if allowance_window is not None:
+        windows.append(allowance_window)
+    windows.sort(key=lambda window: window_sort_key(window.id))
+    balances = _parse_ollama_cloud_balances(included_credit, purchased)
+
+    if not windows and not balances:
+        return quota_result(
+            subject,
+            status="error",
+            code="upstream_error",
+            message="Ollama Cloud returned an unexpected balance payload.",
+        )
+    return quota_result(
+        subject,
+        status="ok",
+        supported=True,
+        windows=windows,
+        balances=balances,
+    )
+
+
 __all__ = [
     "command_code_origin",
     "deepseek_balance_url",
     "fetch_command_code",
     "fetch_deepseek",
+    "fetch_ollama_cloud",
     "fetch_opencode_go",
     "fetch_openrouter",
     "format_command_code_plan",
+    "ollama_balance_url",
     "opencode_usage_url",
     "openrouter_base_url",
 ]

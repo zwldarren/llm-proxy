@@ -13,6 +13,7 @@ export const QUOTA_PROVIDER_TYPES = new Set([
   "openai-chatgpt",
   "deepseek",
   "openrouter",
+  "ollama-cloud",
 ]);
 
 export const OPENAI_CHATGPT_USAGE_URL = "https://chatgpt.com/settings/usage";
@@ -39,6 +40,8 @@ export type QuotaTranslateFn = (key: string, params?: Record<string, unknown>) =
 
 export function windowLabel(window: ProviderQuotaWindow, t: QuotaTranslateFn): string {
   switch (window.id) {
+    case "session":
+      return t("providers.quotaWindowSession");
     case "five_hour":
       return t("providers.quotaWindowFiveHour");
     case "weekly":
@@ -61,8 +64,10 @@ export function windowLabel(window: ProviderQuotaWindow, t: QuotaTranslateFn): s
 }
 
 /** Compact window label for the table cell, e.g. `5h`, `1w`, `1mo`. */
-export function compactWindowLabel(window: ProviderQuotaWindow): string {
+export function compactWindowLabel(window: ProviderQuotaWindow, t: QuotaTranslateFn): string {
   switch (window.id) {
+    case "session":
+      return t("providers.quotaWindowSessionCompact");
     case "five_hour":
       return "5h";
     case "weekly":
@@ -70,7 +75,7 @@ export function compactWindowLabel(window: ProviderQuotaWindow): string {
     case "monthly":
       return "1mo";
     case "key_limit":
-      return "key";
+      return t("providers.quotaKeyLimitCompact");
   }
   if (window.window_seconds && window.window_seconds > 0) {
     const s = window.window_seconds;
@@ -250,7 +255,7 @@ export function compactQuotaLines(
     if (remaining === null) continue;
     lines.push({
       text: t("providers.quotaCompactWindow", {
-        label: compactWindowLabel(window),
+        label: compactWindowLabel(window, t),
         percent: Math.round(remaining),
       }),
       tone: windowTone(window),

@@ -38,13 +38,14 @@ function quotaOf(overrides: Partial<ProviderQuotaRead> = {}): ProviderQuotaRead 
 }
 
 describe("supportsProviderQuota", () => {
-  it("matches the five supported upstreams and skips others", () => {
+  it("matches the six supported upstreams and skips others", () => {
     for (const type of [
       "command-code",
       "opencode-go",
       "openai-chatgpt",
       "deepseek",
       "openrouter",
+      "ollama-cloud",
     ]) {
       expect(supportsProviderQuota(type)).toBe(true);
     }
@@ -61,15 +62,26 @@ describe("supportsProviderQuota", () => {
 describe("window formatting", () => {
   it("maps known window ids to localized labels and compact tags", () => {
     expect(windowLabel(windowOf(), t)).toBe("providers.quotaWindowFiveHour");
-    expect(compactWindowLabel(windowOf())).toBe("5h");
-    expect(compactWindowLabel(windowOf({ id: "weekly" }))).toBe("7d");
+    expect(compactWindowLabel(windowOf(), t)).toBe("5h");
+    expect(compactWindowLabel(windowOf({ id: "weekly" }), t)).toBe("7d");
+    expect(windowLabel(windowOf({ id: "session", label: "Session" }), t)).toBe(
+      "providers.quotaWindowSession"
+    );
+    expect(compactWindowLabel(windowOf({ id: "session" }), t)).toBe(
+      "providers.quotaWindowSessionCompact"
+    );
+    expect(compactWindowLabel(windowOf({ id: "key_limit" }), t)).toBe(
+      "providers.quotaKeyLimitCompact"
+    );
   });
 
   it("falls back to window duration or upstream label for unknown windows", () => {
     expect(windowLabel(windowOf({ id: "window_10800", window_seconds: 10800 }), t)).toBe(
       "providers.quotaWindowHours(3)"
     );
-    expect(compactWindowLabel(windowOf({ id: "window_10800", window_seconds: 10800 }))).toBe("3h");
+    expect(compactWindowLabel(windowOf({ id: "window_10800", window_seconds: 10800 }), t)).toBe(
+      "3h"
+    );
   });
 
   it("derives used ratio and remaining percent from either field", () => {

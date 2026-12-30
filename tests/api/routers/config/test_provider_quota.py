@@ -346,6 +346,7 @@ class TestProviderTypesQuotaFlag:
             "openai-chatgpt",
             "deepseek",
             "openrouter",
+            "ollama-cloud",
         ):
             assert types[supported]["supports_quota"] is True, supported
         assert types["openai"]["supports_quota"] is False
