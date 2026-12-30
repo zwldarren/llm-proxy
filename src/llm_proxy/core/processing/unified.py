@@ -317,6 +317,19 @@ class UnifiedProcessor:
             # "invisible 524": the origin keeps generating for a client that is
             # gone. Record the abandonment so it logs as a failed (499) request.
             if facts_for(req).client_disconnected:
+                decision = getattr(context, "routing_decision", None)
+                if decision is not None:
+                    from llm_proxy.routing.implicit_feedback import record_client_abort
+                    from llm_proxy.services import runtime_services
+
+                    try:
+                        record_client_abort(
+                            getattr(decision, "conversation_key", None),
+                            getattr(decision, "model", None),
+                            tracker=runtime_services(req).implicit_feedback_tracker(),
+                        )
+                    except Exception as exc:  # noqa: BLE001 - telemetry must not mask cancellation
+                        logger.debug(f"Failed to record client abort: {exc}")
                 error = ClientDisconnectedError()
                 tracing_registry = context.tracing_registry or get_tracing_registry()
                 await asyncio.shield(

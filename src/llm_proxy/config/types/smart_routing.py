@@ -199,6 +199,28 @@ class RoutingImplicitFeedbackConfig(BaseModel):
     enabled: bool = Field(default=True)
 
 
+class RoutingAsyncAuditorConfig(BaseModel):
+    """Opt-in background System One quality auditor (zero online latency).
+
+    Samples completed routed responses (or turns with implicit anomalies) after
+    the client response finishes and writes adequacy verdicts to the experience
+    store. ``model`` must be marked ``supports_systemone``.
+    """
+
+    enabled: bool = Field(default=False)
+    model: str = Field(default="")
+    sample_rate: float = Field(default=0.02, ge=0.0, le=1.0)
+    audit_on_implicit_anomaly: bool = Field(default=True)
+    deadline_s: float = Field(default=5.0, gt=0.0, le=30.0)
+    max_concurrent: int = Field(default=2, ge=1, le=16)
+    max_prompt_chars: int = Field(default=4000, ge=200, le=50000)
+    max_response_chars: int = Field(default=4000, ge=200, le=50000)
+
+    @property
+    def is_configured(self) -> bool:
+        return self.enabled and bool(self.model.strip())
+
+
 class RoutingPrivacyConfig(BaseModel):
     """Route PII/secret-bearing turns only to private/local models."""
 
@@ -391,6 +413,7 @@ class SmartRoutingConfig(BaseModel):
     implicit_feedback: RoutingImplicitFeedbackConfig = Field(
         default_factory=RoutingImplicitFeedbackConfig
     )
+    async_auditor: RoutingAsyncAuditorConfig = Field(default_factory=RoutingAsyncAuditorConfig)
     privacy: RoutingPrivacyConfig = Field(default_factory=RoutingPrivacyConfig)
 
     @field_validator("implicit_feedback", mode="before")
