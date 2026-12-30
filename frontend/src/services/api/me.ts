@@ -2,8 +2,6 @@ import { http } from "../http";
 
 const BASE_URL = "/api/me";
 
-export type FeedbackSignal = "ok" | "weak" | "strong";
-
 type MeSessionInfo = {
   auth_method: string;
   created_at: string;
@@ -59,16 +57,4 @@ export const meApi = {
 
   // The caller's own account-level budget and current-window spend.
   getBudget: () => http.get<MeBudget>(`${BASE_URL}/budget`),
-
-  // Explicit feedback on a smart-routed request. Returns 204; throws
-  // HttpError(409) when feedback was already recorded for the request.
-  submitFeedback: (requestId: string, signal: FeedbackSignal) =>
-    http.post<void>(`${BASE_URL}/feedback`, { request_id: requestId, signal }),
-
-  // Recorded feedback signals for a batch of request IDs (only IDs with
-  // feedback appear in the response).
-  getFeedback: (requestIds: string[]) =>
-    http.get<Record<string, FeedbackSignal>>(
-      `${BASE_URL}/feedback?request_ids=${encodeURIComponent(requestIds.join(","))}`
-    ),
 };

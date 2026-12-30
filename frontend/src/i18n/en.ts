@@ -2628,12 +2628,6 @@ export default {
     layoutSplit: "Side-by-side",
     layoutStacked: "Stacked",
     failed: "failed",
-    feedbackLabel: "Rate this routing",
-    feedbackOk: "Good routing",
-    feedbackWeak: "Too weak — should have routed to a stronger model",
-    feedbackStrong: "Overkill — a cheaper model would have worked",
-    feedbackRecorded: "Routing feedback recorded",
-    feedbackFailed: "Failed to record feedback",
 
     request: "Request",
     response: "Response",

@@ -1309,7 +1309,6 @@ const auditListAction = (log: LogListItemType): string =>
               v-if="activeTab === 'proxy' || activeTab === 'judge'"
               :logs="logs"
               :search-query="filters.search || ''"
-              :active-tab="activeTab"
               :detail-loading-id="detailLoadingId"
               :row-action-label="rowActionLabel"
               @view-details="handleViewDetails"

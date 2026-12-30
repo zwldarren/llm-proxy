@@ -2595,12 +2595,6 @@ export default {
     layoutSplit: "左右分栏",
     layoutStacked: "上下堆叠",
     failed: "失败",
-    feedbackLabel: "评价此次路由",
-    feedbackOk: "路由合适",
-    feedbackWeak: "模型太弱 —— 应该路由到更强的模型",
-    feedbackStrong: "大材小用 —— 更便宜的模型即可胜任",
-    feedbackRecorded: "路由反馈已记录",
-    feedbackFailed: "反馈提交失败",
 
     request: "请求",
     response: "响应",
