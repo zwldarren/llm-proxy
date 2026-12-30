@@ -223,6 +223,7 @@ async def resolve_virtual_model(
     cap_use_escalation = bool_setting(cap_cfg, "use_escalation_prob", True)
     cap_task_weight = float_setting(cap_cfg, "task_weight", TASK_QUALITY_WEIGHT)
     cap_joint_effort = bool_setting(cap_cfg, "joint_effort", True)
+    cap_step_effort_scaling = bool_setting(cap_cfg, "step_effort_scaling", True)
     cap_effort_cost = mapping_setting(cap_cfg, "effort_cost_multipliers")
     cap_effort_lifts = mapping_setting(cap_cfg, "effort_quality_lifts")
 
@@ -251,6 +252,7 @@ async def resolve_virtual_model(
         use_escalation_prob=cap_use_escalation,
         task_weight=cap_task_weight,
         joint_effort=cap_joint_effort,
+        step_effort_scaling=cap_step_effort_scaling,
         effort_cost_multipliers=cap_effort_cost,
         effort_quality_lifts=cap_effort_lifts,
         cache_stickiness=config.smart_routing.cache_stickiness,

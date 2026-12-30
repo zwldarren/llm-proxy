@@ -312,6 +312,10 @@ class RoutingCapabilityConfig(BaseModel):
     #: single-effort or unconfigured models keep one baseline arm, so their
     #: selection (and route()'s tier-effort fallback) is unchanged.
     joint_effort: bool = Field(default=True)
+    #: Scale reasoning_effort by tool-loop step role: cheap effort on routine
+    #: read-only observations, deep effort on verification failures and
+    #: high-pressure steps, without leaving the warm model's prompt cache.
+    step_effort_scaling: bool = Field(default=True)
     #: Per-effort output-cost multipliers, merged over the documented defaults.
     #: Input cost is never scaled; only output/thinking tokens are.
     effort_cost_multipliers: dict[str, float] = Field(

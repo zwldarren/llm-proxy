@@ -354,6 +354,22 @@ def _infer_routing_features_from_messages(
             step_risk = "low"
 
     agent_step_count, agent_pressure = _agent_state_pressure(messages, step_risk)
+    is_read_only_observation = bool(
+        step_type == "tool-result-followup"
+        and not tool_result_is_error(tool_message, tool_text, tool_command)
+        and not verification_failed
+        and _command_is_read_only_observation(tool_command)
+    )
+    if verification_failed:
+        step_role = "verification_failure"
+    elif step_type == "tool-result-followup" and step_risk == "high":
+        step_role = "error_recovery"
+    elif is_read_only_observation:
+        step_role = "read_observation"
+    elif step_type == "tool-result-followup":
+        step_role = "tool_execution"
+    else:
+        step_role = "general"
 
     return RoutingFeatures(
         step_type=step_type,
@@ -379,6 +395,8 @@ def _infer_routing_features_from_messages(
         agent_pressure=agent_pressure,
         verification_failed=verification_failed,
         failure_kind=failure_kind,
+        step_role=step_role,
+        is_read_only_observation=is_read_only_observation,
     )
 
 

@@ -495,6 +495,59 @@ def _cache_retention_input_factor(
     return min(2.0, 1.0 + (premium - 1.0) * affinity)
 
 
+#: Context length from which the cache model splits the warm prefix from the
+#: newest-turn fresh delta. Shorter prompts keep the flat legacy estimate.
+CACHE_INCREMENTAL_MIN_TOKENS = 4_000
+#: Assumed share of a long context that is newest-turn fresh input. Only prior
+#: history is cacheable; the fresh delta always bills at full input price.
+CACHE_FRESH_DELTA_SHARE = 0.10
+CACHE_FRESH_DELTA_MIN_TOKENS = 1_024
+
+
+def _cache_aware_input_factor(
+    previous_model: str | None,
+    model: str,
+    prev_cache_affinity: float,
+    estimated_input_tokens: int,
+    model_pricing: ModelPricing | None = None,
+    cache_write_premium_ratio: float = CACHE_WRITE_PREMIUM_RATIO,
+) -> float:
+    """Price a warm prefix's cache read and a switch's full prefill premium.
+
+    On long sessions the newest turn is fresh input while the prior history is
+    cacheable, bounded by the incumbent's observed cache affinity. Staying on
+    the incumbent bills that cached prefix at its cached-read price plus the
+    fresh delta at full input price; switching cannot reuse the prefix and
+    bills full prefill, plus the cache-write premium on cache-billing models.
+    """
+    if prev_cache_affinity <= 0.0 or not previous_model:
+        return 1.0
+    if estimated_input_tokens < CACHE_INCREMENTAL_MIN_TOKENS:
+        return _cache_retention_input_factor(
+            previous_model,
+            model,
+            prev_cache_affinity,
+            model_pricing,
+            cache_write_premium_ratio,
+        )
+    affinity = min(1.0, prev_cache_affinity)
+    if model == previous_model:
+        fresh_delta = min(
+            estimated_input_tokens,
+            max(
+                CACHE_FRESH_DELTA_MIN_TOKENS,
+                int(estimated_input_tokens * CACHE_FRESH_DELTA_SHARE),
+            ),
+        )
+        cacheable_share = max(0.0, 1.0 - fresh_delta / max(1, estimated_input_tokens))
+        cached_prefix_share = min(affinity, cacheable_share)
+        ratio = _cache_read_price_ratio(model_pricing)
+        return 1.0 - (1.0 - ratio) * cached_prefix_share
+    if not _bills_cache_writes(model_pricing):
+        return 1.0
+    return min(2.0, _bounded_write_premium(cache_write_premium_ratio))
+
+
 def _apply_cache_ratchet(
     candidates: list[str],
     feasible_models: list[str],
@@ -658,6 +711,94 @@ def _effort_sort_key(effort: str) -> tuple[int, str]:
     return (_effort_order(effort), effort)
 
 
+#: Reasoning notes emitted when tool-loop step-role scaling modulates effort.
+STEP_EFFORT_READ_OBSERVATION_NOTE = "step-effort=read-observation(low-bias)"
+STEP_EFFORT_HIGH_RISK_NOTE = "step-effort=high-risk(high-bias)"
+
+
+def _step_effort_mode(features: RoutingFeatures, *, step_effort_scaling: bool) -> str:
+    """Which tool-loop step-role effort modulation applies to this turn."""
+    if not step_effort_scaling:
+        return ""
+    if not (features.has_tool_results or features.agent_step_count > 0):
+        return ""
+    if (
+        features.step_role == "verification_failure"
+        or features.verification_failed
+        or (features.step_risk == "high" and features.agent_pressure >= 0.55)
+    ):
+        return "high-risk"
+    if (
+        features.step_role == "read_observation"
+        and features.step_risk != "high"
+        and not features.verification_failed
+    ):
+        return "read-observation"
+    return ""
+
+
+@dataclass(frozen=True, slots=True)
+class _StepEffortAdjustment:
+    """Per-arm quality/cost bias applied for one tool-loop step role."""
+
+    quality_lift_scale: float = 1.0
+    quality_lift_add: float = 0.0
+    score_bias: float = 0.0
+    applied: bool = False
+
+
+def _step_effort_adjustment(mode: str, effort: str | None) -> _StepEffortAdjustment:
+    """Bias effort arms toward cheap reads or deep verification without a swap."""
+    if not mode or not effort:
+        return _StepEffortAdjustment()
+    order = _effort_order(effort)
+    low_effort = order <= _EFFORT_ORDER["low"]
+    high_effort = order >= _EFFORT_ORDER["high"]
+    if mode == "read-observation":
+        if low_effort:
+            return _StepEffortAdjustment(score_bias=0.04, applied=True)
+        if high_effort:
+            return _StepEffortAdjustment(
+                quality_lift_scale=0.25,
+                score_bias=-0.05,
+                applied=True,
+            )
+        return _StepEffortAdjustment(
+            quality_lift_scale=0.60,
+            score_bias=-0.01,
+            applied=True,
+        )
+    if mode == "high-risk":
+        if high_effort:
+            return _StepEffortAdjustment(
+                quality_lift_add=0.08,
+                score_bias=0.06,
+                applied=True,
+            )
+        if low_effort:
+            return _StepEffortAdjustment(
+                quality_lift_scale=0.50,
+                score_bias=-0.04,
+                applied=True,
+            )
+        return _StepEffortAdjustment(applied=True)
+    return _StepEffortAdjustment()
+
+
+def _simple_effort_from_mapping(mapping: object) -> str | None:
+    if not isinstance(mapping, dict):
+        return None
+    for key, value in mapping.items():
+        if (
+            isinstance(key, str)
+            and key.strip().lower() == "simple"
+            and isinstance(value, str)
+            and value.strip()
+        ):
+            return value.strip().lower()
+    return None
+
+
 def _effort_value_table(
     overrides: dict[str, float] | None,
     defaults: frozendict[str, float],
@@ -689,6 +830,7 @@ def _build_arms(
     joint_effort: bool,
     cost_multipliers: dict[str, float] | None,
     quality_lifts: dict[str, float] | None,
+    step_effort_mode: str = "",
 ) -> list[_Arm]:
     """Expand filtered models into (model, reasoning_effort) competition arms.
 
@@ -726,7 +868,23 @@ def _build_arms(
             else []
         )
         if not joint_effort or len(efforts) < 2:
-            arms.append(_Arm(key=model, model=model, effort=None))
+            fallback_effort = (
+                _simple_effort_from_mapping(mapping)
+                if step_effort_mode == "read-observation"
+                else None
+            )
+            if fallback_effort is None:
+                arms.append(_Arm(key=model, model=model, effort=None))
+            else:
+                arms.append(
+                    _Arm(
+                        key=model,
+                        model=model,
+                        effort=fallback_effort,
+                        output_cost_multiplier=multiplier_table.get(fallback_effort, 1.0),
+                        quality_lift=lift_table.get(fallback_effort, 0.0),
+                    )
+                )
             continue
         for effort in efforts:
             arms.append(
@@ -864,10 +1022,11 @@ def _build_cost_model(
             arm.model,
             round(
                 estimated_input_tokens
-                * _cache_retention_input_factor(
+                * _cache_aware_input_factor(
                     previous_model,
                     arm.model,
                     prev_cache_affinity,
+                    estimated_input_tokens,
                     pricing.get(arm.model),
                     cache_write_premium_ratio,
                 )
@@ -1078,6 +1237,7 @@ def _score_candidates(
     soft_lanes: bool = False,
     marginal_gain_prior: bool = True,
     marginal_gain_scale: float = MARGINAL_GAIN_SCALE,
+    step_effort_mode: str = "",
 ) -> tuple[list[CandidateScore], dict[str, float], int, dict[str, float]]:
     """Score every candidate; return (ranked, qualities, premium blocked)."""
     mu = complexity
@@ -1128,6 +1288,17 @@ def _score_candidates(
         model = arm.model
         arm_key = arm.key
         exp = cost_model.experience[model]
+        step_adjustment = _step_effort_adjustment(step_effort_mode, arm.effort)
+        effort_lift = arm.quality_lift
+        if step_adjustment.applied:
+            effort_lift = max(
+                0.0,
+                min(
+                    1.0,
+                    effort_lift * step_adjustment.quality_lift_scale
+                    + step_adjustment.quality_lift_add,
+                ),
+            )
         # Effort lift adjusts the quality prior; the arm shares the model's
         # experience bucket, so shrinkage still uses the real quality_samples.
         benchmark_q = max(
@@ -1135,7 +1306,7 @@ def _score_candidates(
             min(
                 1.0,
                 cost_model.quality_priors.get(model, 0.5)
-                + arm.quality_lift
+                + effort_lift
                 + marginal_gain_lifts.get(model, 0.0),
             ),
         )
@@ -1224,6 +1395,7 @@ def _score_candidates(
             resolved_weights.q_weight * predicted_quality
             - (1.0 - resolved_weights.q_weight) * cost_model.actual_cost_norm[arm_key]
             + auxiliary
+            + step_adjustment.score_bias
         )
 
         ranked.append(
@@ -1349,6 +1521,7 @@ def _build_reasoning_parts(
     task_type: str | None = None,
     escalation_prob: float | None = None,
     marginal_gain_lifts: dict[str, float] | None = None,
+    step_effort_note: str = "",
 ) -> list[str]:
     """Assemble the human-readable reasoning trail for the decision."""
     reasoning_parts = [
@@ -1373,6 +1546,8 @@ def _build_reasoning_parts(
             reasoning_parts.append("cache-loss-priced=switch")
     if selected.reasoning_effort:
         reasoning_parts.append(f"reasoning-effort={selected.reasoning_effort}")
+    if step_effort_note:
+        reasoning_parts.append(step_effort_note)
     selected_lift = (marginal_gain_lifts or {}).get(selected.model, 0.0)
     if abs(selected_lift) >= 0.01:
         reasoning_parts.append(f"marginal-gain={selected.model}({selected_lift:+.2f})")
@@ -1485,6 +1660,7 @@ def select_from_pool(
     task_weight: float = TASK_QUALITY_WEIGHT,
     effort_by_tier: dict[str, dict[str, str]] | None = None,
     joint_effort: bool = True,
+    step_effort_scaling: bool = True,
     effort_cost_multipliers: dict[str, float] | None = None,
     effort_quality_lifts: dict[str, float] | None = None,
     cache_stickiness: RoutingCacheStickinessConfig | None = None,
@@ -1515,6 +1691,10 @@ def select_from_pool(
     tier = _derive_tier(complexity)
     effective_features = routing_features or RoutingFeatures()
     step_stable = _stabilize_agent_step_selection(effective_features)
+    step_effort_mode = _step_effort_mode(
+        effective_features,
+        step_effort_scaling=step_effort_scaling,
+    )
     if step_stable and bc.enabled:
         bc = replace(bc, enabled=False)
 
@@ -1599,6 +1779,7 @@ def select_from_pool(
             joint_effort=joint_effort,
             cost_multipliers=effort_cost_multipliers,
             quality_lifts=effort_quality_lifts,
+            step_effort_mode=step_effort_mode,
         )
         try:
             return _build_cost_model(
@@ -1678,6 +1859,7 @@ def select_from_pool(
             soft_lanes=soft_lanes,
             marginal_gain_prior=marginal_gain_prior,
             marginal_gain_scale=marginal_gain_scale,
+            step_effort_mode=step_effort_mode,
         )
     )
 
@@ -1694,6 +1876,12 @@ def select_from_pool(
     )
 
     selected = ranked[0]
+    step_effort_note = ""
+    if selected.reasoning_effort:
+        if step_effort_mode == "read-observation":
+            step_effort_note = STEP_EFFORT_READ_OBSERVATION_NOTE
+        elif step_effort_mode == "high-risk":
+            step_effort_note = STEP_EFFORT_HIGH_RISK_NOTE
     savings = _compute_savings(estimated_input_tokens, effective_output, selected.predicted_cost)
 
     reasoning_parts = _build_reasoning_parts(
@@ -1724,6 +1912,7 @@ def select_from_pool(
         task_type=task_type,
         escalation_prob=escalation_prob,
         marginal_gain_lifts=marginal_gain_lifts,
+        step_effort_note=step_effort_note,
     )
     reasoning_parts.extend(degradation_notes)
     if ratchet_note:
