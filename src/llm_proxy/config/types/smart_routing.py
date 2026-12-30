@@ -132,6 +132,12 @@ class RoutingJudgeConfig(BaseModel):
     #: and assistant-trailing turns). When false, only the very first turn of a
     #: conversation is eligible.
     judge_followups: bool = Field(default=True)
+    #: Maximum judge consultations per conversation; 0 disables the cap.
+    max_consults_per_session: int = Field(default=2, ge=0, le=50)
+    #: Minimum routing steps between judge calls on the same topic.
+    min_steps_between_consults: int = Field(default=6, ge=0, le=200)
+    #: Allow re-consultation on pivotal tool-loop steps (within budget/cooldown).
+    pivotal_step_consult: bool = Field(default=True)
     #: Prior user turns included, most recent first. The current ask is always
     #: included; assistant and tool content never is (the judge classifies the
     #: request, not the model's own prior output). The shipped gate consults

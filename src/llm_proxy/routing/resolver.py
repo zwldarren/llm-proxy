@@ -14,8 +14,14 @@ from llm_proxy.routing.config import (
     int_setting,
     mapping_setting,
 )
+from llm_proxy.routing.features import _latest_tool_result_message
+from llm_proxy.routing.implicit_feedback import count_trailing_tool_failures
 from llm_proxy.routing.judge.consult import consult_judge, judge_call_kwargs
-from llm_proxy.routing.judge.policy import JudgeConsultation, plan_judge_consult
+from llm_proxy.routing.judge.policy import (
+    JudgeConsultation,
+    is_human_turn_start,
+    plan_judge_consult,
+)
 from llm_proxy.routing.message_extract import message_text
 from llm_proxy.routing.model_experience import ModelExperienceStore
 from llm_proxy.routing.pool import build_candidate_pool
@@ -26,11 +32,13 @@ from llm_proxy.routing.selector import (
     SOFT_LANE_ALIGNMENT_SCALE,
     SOFT_LANE_COST_GAMMA,
 )
+from llm_proxy.routing.session_state import SessionRoutingState
 from llm_proxy.routing.signals.embedding_api import predict_embedding_vote
 from llm_proxy.routing.types import (
     RoutingConstraints,
     RoutingDecision,
     RoutingFailureCode,
+    RoutingFeatures,
     RoutingInfeasibility,
     RoutingInfeasibleError,
     RoutingMode,
@@ -87,6 +95,7 @@ async def resolve_virtual_model(
     conversation_key: str | None = None,
     allowed_models: list[str] | None = None,
     rng: random.Random | None = None,
+    session_state: SessionRoutingState | None = None,
 ) -> RoutingDecision:
     pool = build_candidate_pool(
         config,
@@ -196,6 +205,7 @@ async def resolve_virtual_model(
                 services=services,
                 is_background=request_is_background(request),
                 rng=rng,
+                session_state=session_state,
             ),
         )
         if extra_vote is not None and not extra_vote.abstained:
@@ -209,6 +219,7 @@ async def resolve_virtual_model(
             services=services,
             is_background=request_is_background(request),
             rng=rng,
+            session_state=session_state,
         )
 
     cap_cfg = config.smart_routing.capabilities
@@ -254,6 +265,7 @@ async def resolve_virtual_model(
         effort_cost_multipliers=cap_effort_cost,
         effort_quality_lifts=cap_effort_lifts,
         cache_stickiness=config.smart_routing.cache_stickiness,
+        session_state=session_state,
     )
 
     # The conversation key is application-layer context: ``route()`` stays a pure
@@ -281,6 +293,58 @@ def request_is_background(request: object) -> bool:
     return getattr(request, "background", False) is True
 
 
+def _pivotal_tool_context(
+    messages: list[dict],
+    features: RoutingFeatures,
+) -> tuple[bool, str | None, dict[str, Any] | None]:
+    """Detect verification failures, repeated tool errors, or high pressure in a tool loop."""
+    if is_human_turn_start(messages):
+        return False, None, None
+    has_tool_traffic = features.has_tool_results or any(
+        isinstance(m, dict) and (m.get("role") == "tool" or m.get("tool_calls")) for m in messages
+    )
+    if not has_tool_traffic:
+        return False, None, None
+
+    consecutive_failures = count_trailing_tool_failures(messages)
+    reasons: list[str] = []
+    if features.verification_failed:
+        reasons.append("verification-failed")
+    if consecutive_failures >= 2:
+        reasons.append("consecutive-tool-failures")
+    if features.agent_pressure >= 0.70:
+        reasons.append("agent-pressure")
+    if not reasons:
+        return False, None, None
+
+    recent_tools: list[str] = []
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        for call in message.get("tool_calls") or []:
+            if not isinstance(call, dict):
+                continue
+            function = call.get("function")
+            name = (function.get("name") if isinstance(function, dict) else None) or call.get(
+                "name"
+            )
+            if name:
+                recent_tools.append(str(name))
+        if message.get("role") == "tool" and message.get("name"):
+            recent_tools.append(str(message["name"]))
+
+    _tool_msg, tool_text, tool_command = _latest_tool_result_message(messages)
+    excerpt = tool_text or tool_command
+    summary = {
+        "tool_steps": max(features.agent_step_count, len(recent_tools)),
+        "consecutive_failures": consecutive_failures,
+        "failure_kind": features.failure_kind or reasons[0],
+        "recent_tools": recent_tools[-5:],
+        "latest_error_excerpt": excerpt[:600],
+    }
+    return True, "+".join(reasons), summary
+
+
 async def _consult_judge_if_gated(
     classification: routing_api.RoutingClassification,
     *,
@@ -290,15 +354,22 @@ async def _consult_judge_if_gated(
     services: RuntimeServices,
     is_background: bool = False,
     rng: random.Random | None = None,
+    session_state: SessionRoutingState | None = None,
 ) -> JudgeConsultation | None:
     """Consult the routing judge when the gate says this turn is ambiguous.
 
     Returns ``None`` in the common no-consult case: not configured, wrong mode,
-    not a first turn, background call, or the gate did not fire. Inputs come
-    from ``config`` and the process-lifetime ``services`` so the routing layer
-    never reaches into the request.
+    skipped follow-up/tool step, budget or cooldown bound, or gate did not fire.
     """
     judge_config = config.smart_routing.judge
+    is_pivotal, pivotal_reason, trajectory_summary = _pivotal_tool_context(
+        messages, classification.features
+    )
+    steps_since_last_judge = (
+        session_state.step_count - session_state.last_judge_step
+        if session_state is not None and session_state.last_judge_step >= 0
+        else None
+    )
     plan = plan_judge_consult(
         judge_config,
         mode=mode,
@@ -307,6 +378,15 @@ async def _consult_judge_if_gated(
         complexity=classification.v2.complexity,
         sample=rng.random() if rng is not None else random.random(),
         is_background=is_background,
+        session_judge_calls=session_state.judge_calls if session_state is not None else 0,
+        steps_since_last_judge=steps_since_last_judge,
+        last_judged_user_text=(
+            session_state.last_user_text
+            if session_state is not None and session_state.step_count > 0
+            else None
+        ),
+        is_pivotal_tool_step=is_pivotal,
+        pivotal_reason=pivotal_reason,
     )
     if not plan.consult:
         logger.debug("Routing judge skipped: %s", plan.reason)
@@ -316,5 +396,6 @@ async def _consult_judge_if_gated(
         plan,
         messages=messages,
         judge=judge_config,
+        trajectory_summary=(trajectory_summary if plan.reason.startswith("pivotal:") else None),
         **judge_call_kwargs(config, services, judge=judge_config),
     )

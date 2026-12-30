@@ -77,6 +77,7 @@ async def consult_judge(
     key_runtime: Any | None = None,
     unknown_fields_policy: str | None = None,
     unsupported_block_policy: str | None = None,
+    trajectory_summary: dict[str, Any] | None = None,
 ) -> JudgeConsultation:
     """Ask the judge to classify one turn.
 
@@ -116,6 +117,7 @@ async def consult_judge(
             prior_user_turns=judge.context_turns,
             prior_turn_chars=judge.context_chars,
             current_ask_chars=judge.ask_chars,
+            trajectory_summary=trajectory_summary,
         ),
         questions=build_judge_questions(),
     )

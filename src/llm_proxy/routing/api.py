@@ -42,7 +42,12 @@ from llm_proxy.routing.features import (
     extract_routing_features,
     messages_contextual_followup_floor,
 )
-from llm_proxy.routing.judge.policy import JudgeConsultation
+from llm_proxy.routing.judge.policy import (
+    JudgeConsultation,
+    is_human_turn_start,
+    is_topic_shift,
+    reference_user_text,
+)
 from llm_proxy.routing.selector import (
     MARGINAL_GAIN_SCALE,
     SOFT_LANE_ALIGNMENT_SCALE,
@@ -52,6 +57,7 @@ from llm_proxy.routing.selector import (
     select_from_pool,
 )
 from llm_proxy.routing.semantic_local import SemanticLocalPrediction, get_default_semantic_signal
+from llm_proxy.routing.session_state import SessionRoutingState
 from llm_proxy.routing.signal_tuning import (
     DEFAULT_SIGNAL_TUNING,
     extract_closed_form_ask,
@@ -1258,6 +1264,7 @@ def route(
     soft_lane_cost_gamma: float = SOFT_LANE_COST_GAMMA,
     marginal_gain_prior: bool = True,
     marginal_gain_scale: float = MARGINAL_GAIN_SCALE,
+    session_state: SessionRoutingState | None = None,
 ) -> RoutingDecision:
     """Route a request to the best model via the v2 multi-signal ensemble.
 
@@ -1309,6 +1316,30 @@ def route(
     effective_escalation_prob = (
         judge_escalation_prob if judge_escalation_prob is not None else v2.escalation_prob
     )
+
+    # Skipped judge turns inherit the session's last verdict context so long
+    # tool loops and short relays do not reset task priors to a generic label.
+    session_inherit_notes: list[str] = []
+    session_base_tier: Tier | None = None
+    judge_not_consulted = judge is None or not judge.plan.consult
+    if session_state is not None and judge_not_consulted:
+        current_user_text = _derive_prompt(messages)
+        topic_shifted = is_human_turn_start(messages) and is_topic_shift(
+            current_user_text,
+            reference_user_text(messages, session_state.last_user_text),
+        )
+        if not topic_shifted:
+            if session_state.task_type and v2.task_type in (None, "general"):
+                effective_task_type = session_state.task_type
+                if session_state.task_probs:
+                    effective_task_probs = dict(session_state.task_probs)
+                session_inherit_notes.append(f"session-inherited=task:{effective_task_type}")
+            if session_state.escalation_prob is not None:
+                effective_escalation_prob = session_state.escalation_prob
+            if session_state.base_tier is not None:
+                session_base_tier = session_state.base_tier
+            if not session_inherit_notes and session_base_tier is not None:
+                session_inherit_notes.append(f"session-inherited=tier:{session_base_tier.value}")
 
     signal_votes: dict[str, Any] = {
         "metadata": {"tier_id": v2.vote_a.tier_id, "confidence": v2.vote_a.confidence},
@@ -1434,6 +1465,9 @@ def route(
     judge_meta: dict[str, Any] | None = None
     judge_note: str | None = None
     base_complexity = v2.complexity
+    if session_base_tier is not None:
+        # Floor-only continuity: current higher complexity and hard caps still win.
+        base_complexity = max(base_complexity, _PUBLIC_TIER_COMPLEXITY[session_base_tier])
     if judge is not None:
         judge_meta = judge.as_meta()
         if judge.owns_tier and verdict is not None and verdict.tier is not None:
@@ -1461,6 +1495,7 @@ def route(
     reasoning_parts = list(v2.signals_text)
     if judge_note:
         reasoning_parts.append(judge_note)
+    reasoning_parts.extend(session_inherit_notes)
     if pressure_floor_note:
         reasoning_parts.append(pressure_floor_note)
     if cap_softened_note:

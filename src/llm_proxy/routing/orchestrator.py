@@ -10,7 +10,6 @@ never depends on ``llm_proxy.api``.
 import asyncio
 import logging
 import time
-from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,59 +20,70 @@ from llm_proxy.core.exceptions import ConfigurationError
 from llm_proxy.core.request_type import RequestType
 from llm_proxy.routing.config import routing_mode_from_model
 from llm_proxy.routing.implicit_feedback import record_implicit_feedback
-from llm_proxy.routing.message_extract import extract_messages_for_routing
+from llm_proxy.routing.message_extract import extract_messages_for_routing, message_text
 from llm_proxy.routing.resolver import resolve_virtual_model
-from llm_proxy.routing.types import RoutingDecision
+from llm_proxy.routing.session_state import ConversationSessionCache, SessionRoutingState
+from llm_proxy.routing.types import RoutingDecision, Tier
 from llm_proxy.services import RuntimeServices
 
 logger = logging.getLogger("llm-proxy.routing.orchestrator")
 
 _SESSION_TTL_SECONDS = 1800
-_SESSION_CACHE_MAX_ENTRIES = 4096
+
+__all__ = [
+    "ConversationSessionCache",
+    "SessionRoutingState",
+    "SmartRoutingResult",
+    "conversation_session_key",
+    "orchestrate_smart_routing",
+    "remember_session_model",
+]
 
 
-class ConversationSessionCache:
-    """Bounded process-local conversation continuity cache.
+def _latest_user_text(messages: list[dict[str, Any]]) -> str:
+    for message in reversed(messages):
+        if isinstance(message, dict) and message.get("role") == "user":
+            text = message_text(message).strip()
+            if text:
+                return text[:4000]
+    return ""
 
-    Maps ``conversation key -> (model, monotonic expiry)``; owned by
-    ``RuntimeServices.routing_session_cache()`` so the router and cascade share
-    one instance and tests can isolate state per app.
-    """
 
-    def __init__(
-        self,
-        *,
-        ttl_seconds: float = _SESSION_TTL_SECONDS,
-        max_entries: int = _SESSION_CACHE_MAX_ENTRIES,
-    ) -> None:
-        self._entries: OrderedDict[str, tuple[str, float]] = OrderedDict()
-        self._ttl_seconds = float(ttl_seconds)
-        self._max_entries = max(1, int(max_entries))
-
-    def get(self, key: str | None) -> str | None:
-        if not key:
-            return None
-        entry = self._entries.get(key)
-        if entry is None:
-            return None
-        model, expires_at = entry
-        if expires_at <= time.monotonic():
-            self._entries.pop(key, None)
-            return None
-        self._entries.move_to_end(key)
-        return model
-
-    def put(self, key: str, model: str) -> None:
-        self._entries[key] = (model, time.monotonic() + self._ttl_seconds)
-        self._entries.move_to_end(key)
-        while len(self._entries) > self._max_entries:
-            self._entries.popitem(last=False)
-
-    def clear(self) -> None:
-        self._entries.clear()
-
-    def __len__(self) -> int:
-        return len(self._entries)
+def _next_session_state(
+    prior: SessionRoutingState | None,
+    decision: RoutingDecision,
+    messages: list[dict[str, Any]],
+) -> SessionRoutingState:
+    base = prior if prior is not None else SessionRoutingState()
+    votes = decision.signal_votes if isinstance(decision.signal_votes, dict) else {}
+    task_type = votes.get("task_type") or decision.task_type or base.task_type
+    raw_probs = votes.get("task_probs")
+    task_probs = (
+        {str(k): float(v) for k, v in raw_probs.items() if isinstance(v, int | float)}
+        if isinstance(raw_probs, dict)
+        else base.task_probs
+    )
+    base_tier = decision.tier if isinstance(decision.tier, Tier) else base.base_tier
+    escalation_prob = (
+        decision.escalation_prob
+        if decision.escalation_prob is not None
+        else votes.get("escalation_prob", base.escalation_prob)
+    )
+    consulted = decision.judge is not None
+    return SessionRoutingState(
+        model=decision.model,
+        task_type=task_type if isinstance(task_type, str) else None,
+        task_probs=task_probs,
+        base_tier=base_tier,
+        escalation_prob=(
+            float(escalation_prob) if isinstance(escalation_prob, int | float) else None
+        ),
+        judge_calls=base.judge_calls + (1 if consulted else 0),
+        last_judge_step=base.step_count if consulted else base.last_judge_step,
+        step_count=base.step_count + 1,
+        last_user_text=_latest_user_text(messages) or base.last_user_text,
+        updated_at=time.time(),
+    )
 
 
 @dataclass
@@ -167,6 +177,7 @@ async def orchestrate_smart_routing(
     session_cache = services.routing_session_cache()
     session_key = conversation_session_key(conv_key)
     previous_model: str | None = session_cache.get(session_key)
+    session_state = session_cache.get_state(session_key)
     if redis is not None and session_key:
         try:
             prev = await redis.get(session_key)
@@ -196,6 +207,7 @@ async def orchestrate_smart_routing(
         previous_model=previous_model,
         conversation_key=conv_key,
         allowed_models=allowed_models,
+        session_state=session_state,
     )
 
     experience_store = services.experience_store()
@@ -215,6 +227,10 @@ async def orchestrate_smart_routing(
         routing_decision.guardrail_notes.extend(f"implicit-feedback:{r}" for r in reasons)
 
     if session_key:
+        session_cache.put_state(
+            session_key,
+            _next_session_state(session_state, routing_decision, messages),
+        )
         remember_session_model(conv_key, routing_decision.model, services=services, redis=redis)
 
     return SmartRoutingResult(

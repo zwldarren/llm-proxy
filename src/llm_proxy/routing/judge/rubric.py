@@ -202,12 +202,29 @@ def truncate_head_tail(text: str, budget: int) -> str:
     return text[:head] + marker + text[len(text) - tail :]
 
 
+def _bounded_trajectory_summary(summary: dict[str, Any]) -> dict[str, Any]:
+    recent_tools = summary.get("recent_tools")
+    tools = (
+        [str(name)[:100] for name in recent_tools[:5]]
+        if isinstance(recent_tools, (list, tuple))
+        else []
+    )
+    return {
+        "tool_steps": max(0, int(summary.get("tool_steps") or 0)),
+        "consecutive_failures": max(0, int(summary.get("consecutive_failures") or 0)),
+        "failure_kind": str(summary.get("failure_kind") or "")[:80],
+        "recent_tools": tools,
+        "latest_error_excerpt": str(summary.get("latest_error_excerpt") or "")[:600],
+    }
+
+
 def build_judge_state(
     messages: list[dict[str, Any]] | None,
     *,
     prior_user_turns: int = 3,
     prior_turn_chars: int = 4000,
     current_ask_chars: int = 8000,
+    trajectory_summary: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Render the bounded, structured excerpt the judge receives as ``state``.
 
@@ -239,11 +256,16 @@ def build_judge_state(
         used += len(text)
         history.append(text)
 
-    return {
+    state: dict[str, Any] = {
         "current_request": current_ask,
         "earlier_user_turns": list(reversed(history)),
         "request_flags": _request_flags(rows),
     }
+    # Only pivotal consultations attach trajectory context; the default state
+    # shape stays byte-identical for snapshots and recorded-rig comparisons.
+    if trajectory_summary is not None:
+        state["trajectory_summary"] = _bounded_trajectory_summary(trajectory_summary)
+    return state
 
 
 def _request_flags(rows: list[dict[str, Any]]) -> dict[str, Any]:

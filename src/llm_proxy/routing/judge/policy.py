@@ -10,11 +10,14 @@ distortion is fixed, ADR-0029, with the operator's open-gate override).
 Shadow consultations record and never obey, so ``owns_tier`` stays false.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
 from llm_proxy.config.types.smart_routing import RoutingJudgeConfig
+from llm_proxy.routing.ensemble_policy import is_continuation_relay
 from llm_proxy.routing.judge.rubric import RUBRIC_VERSION, JudgeVerdict
+from llm_proxy.routing.message_extract import message_text
 from llm_proxy.routing.types import RoutingMode
 
 #: Roles whose presence means the conversation is no longer on its first turn.
@@ -123,6 +126,87 @@ def is_first_turn(messages: list[dict[str, Any]] | None) -> bool:
     return user_turns == 1
 
 
+_WORD_RE = re.compile(r"[a-z0-9_]{2,}|[\u4e00-\u9fff]", re.IGNORECASE)
+_TOPIC_STOPWORDS = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "that",
+        "this",
+        "with",
+        "from",
+        "have",
+        "please",
+        "can",
+        "you",
+        "are",
+        "was",
+        "not",
+        "all",
+        "but",
+        "now",
+    }
+)
+
+
+def _user_texts(messages: list[dict[str, Any]] | None) -> list[str]:
+    return [
+        message_text(m).strip()
+        for m in (messages or [])
+        if isinstance(m, dict) and m.get("role") == "user"
+    ]
+
+
+def reference_user_text(
+    messages: list[dict[str, Any]] | None,
+    fallback: str = "",
+) -> str:
+    """Latest substantive prior user ask, ignoring bare relays that overwrite topic context."""
+    prior = [t for t in _user_texts(messages)[:-1] if t]
+    for text in reversed(prior):
+        if not is_continuation_relay(text) and len(_topic_features(text)) >= 4:
+            return text
+    if prior:
+        return prior[-1]
+    return fallback.strip()
+
+
+def _topic_features(text: str) -> set[str]:
+    tokens = {m.group(0).lower() for m in _WORD_RE.finditer(text)}
+    latin = {t for t in tokens if not ("\u4e00" <= t <= "\u9fff") and t not in _TOPIC_STOPWORDS}
+    cjk = [ch for ch in text if "\u4e00" <= ch <= "\u9fff"]
+    bigrams = {"".join(cjk[i : i + 2]) for i in range(len(cjk) - 1)} if len(cjk) >= 2 else set()
+    return latin | bigrams
+
+
+def is_topic_shift(current_text: str | None, prior_text: str | None) -> bool:
+    """True only when a substantial current ask shares no vocabulary with the prior ask.
+
+    Short nudges and continuation relays are conservatively treated as same-topic
+    so cooldowns and inherited verdicts are not bypassed by a two-word message.
+    """
+    current = (current_text or "").strip()
+    prior = (prior_text or "").strip()
+    if not current or not prior or is_continuation_relay(current):
+        return False
+    cur_features = _topic_features(current)
+    if len(cur_features) < 4:
+        return False
+    prior_features = _topic_features(prior)
+    return bool(prior_features) and not (cur_features & prior_features)
+
+
+def _is_tool_step_rows(messages: list[dict[str, Any]] | None) -> bool:
+    rows = [m for m in (messages or []) if isinstance(m, dict)]
+    if not rows:
+        return False
+    last = rows[-1]
+    return bool(
+        last.get("role") == "tool" or last.get("tool_calls") or _message_contains_tool_result(last)
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class JudgeConsultPlan:
     """Whether to consult the judge for one turn, and why.
@@ -145,6 +229,11 @@ def plan_judge_consult(
     complexity: float,
     sample: float,
     is_background: bool = False,
+    session_judge_calls: int = 0,
+    steps_since_last_judge: int | None = None,
+    last_judged_user_text: str | None = None,
+    is_pivotal_tool_step: bool = False,
+    pivotal_reason: str | None = None,
 ) -> JudgeConsultPlan:
     """Decide whether this turn gets a judge call.
 
@@ -155,6 +244,9 @@ def plan_judge_consult(
     (the OpenResponses protocol's ``background`` mode). It is excluded whatever
     the gate says: a background call has no client latency budget for the judge
     to spend, so it is never a judged turn (ADR-0018).
+
+    Session budget and cooldown bound follow-up and pivotal tool-loop calls;
+    callers without session history pass the defaults and keep legacy behavior.
     """
     if not judge.is_configured:
         return JudgeConsultPlan(consult=False, reason="judge-disabled")
@@ -162,19 +254,52 @@ def plan_judge_consult(
         return JudgeConsultPlan(consult=False, reason=f"mode-not-judged({mode.value})")
     if is_background:
         return JudgeConsultPlan(consult=False, reason="background-call")
-    if judge.judge_followups:
-        if not is_human_turn_start(messages):
-            rows = [m for m in (messages or []) if isinstance(m, dict)]
-            last = rows[-1] if rows else None
-            is_tool_step = last is not None and (
-                last.get("role") == "tool"
-                or bool(last.get("tool_calls"))
-                or _message_contains_tool_result(last)
+    if judge.max_consults_per_session > 0 and session_judge_calls >= judge.max_consults_per_session:
+        return JudgeConsultPlan(consult=False, reason="session-budget-exhausted")
+
+    first_turn = is_first_turn(messages)
+    human_turn = is_human_turn_start(messages)
+    tool_step = _is_tool_step_rows(messages)
+
+    if not human_turn:
+        if tool_step and judge.pivotal_step_consult and is_pivotal_tool_step:
+            if (
+                steps_since_last_judge is not None
+                and steps_since_last_judge < judge.min_steps_between_consults
+            ):
+                return JudgeConsultPlan(consult=False, reason="session-cooldown")
+            return JudgeConsultPlan(
+                consult=True,
+                reason=f"pivotal:{pivotal_reason or 'tool-loop'}",
+                shadow=judge.shadow,
             )
-            reason = "tool-loop-step" if is_tool_step else "not-human-turn"
+        if judge.judge_followups:
+            reason = "tool-loop-step" if tool_step else "not-human-turn"
             return JudgeConsultPlan(consult=False, reason=reason)
-    elif not is_first_turn(messages):
         return JudgeConsultPlan(consult=False, reason="not-first-turn")
+
+    if not judge.judge_followups and not first_turn:
+        return JudgeConsultPlan(consult=False, reason="not-first-turn")
+
+    current_texts = _user_texts(messages)
+    current_text = current_texts[-1] if current_texts else ""
+    prior_text = reference_user_text(messages, last_judged_user_text or "")
+    topic_shift = is_topic_shift(current_text, prior_text)
+    if not first_turn:
+        has_prior_verdict = bool(last_judged_user_text) or session_judge_calls > 0
+        if is_continuation_relay(current_text) or (
+            has_prior_verdict
+            and bool(current_text)
+            and len(current_text.split()) <= 4
+            and not topic_shift
+        ):
+            return JudgeConsultPlan(consult=False, reason="continuation-followup")
+    if (
+        steps_since_last_judge is not None
+        and steps_since_last_judge < judge.min_steps_between_consults
+        and not topic_shift
+    ):
+        return JudgeConsultPlan(consult=False, reason="session-cooldown")
 
     if judge.confidence_below is not None and confidence < judge.confidence_below:
         return JudgeConsultPlan(
@@ -323,7 +448,9 @@ __all__ = [
     "complexity_band_fires",
     "is_first_turn",
     "is_human_turn_start",
+    "is_topic_shift",
     "not_low_anchor_fires",
     "plan_judge_consult",
+    "reference_user_text",
     "verdict_consumable",
 ]
