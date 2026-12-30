@@ -106,6 +106,9 @@ export const logsApi = {
     if (filter.end_date) params.append("end_date", filter.end_date);
     params.append("log_type", filter.log_type?.trim() || SPEND_LOG_TYPES);
     if (filter.model) params.append("model", filter.model);
+    if (filter.tz_offset_minutes !== undefined) {
+      params.append("tz_offset_minutes", filter.tz_offset_minutes.toString());
+    }
     return http.get<UsageStatsResponse>(`${BASE_URL}/usage-stats?${params.toString()}`);
   },
 
@@ -115,6 +118,9 @@ export const logsApi = {
     if (filter.end_date) params.append("end_date", filter.end_date);
     params.append("log_type", filter.log_type?.trim() || SPEND_LOG_TYPES);
     if (filter.model) params.append("model", filter.model);
+    if (filter.tz_offset_minutes !== undefined) {
+      params.append("tz_offset_minutes", filter.tz_offset_minutes.toString());
+    }
     return http.get<HourlyUsageResponse>(`${BASE_URL}/usage-stats/hourly?${params.toString()}`);
   },
 };

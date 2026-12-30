@@ -31,11 +31,12 @@ const usesProxyFilters = computed(() => props.activeTab === "proxy" || props.act
 
 const emit = defineEmits<{
   (e: "update:filters", value: LogFilter): void;
+  (e: "clear-all"): void;
 }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
-type StatusFilter = "all" | "2xx" | "4xx" | "5xx";
+type StatusFilter = "all" | "2xx" | "4xx" | "5xx" | "errors";
 /** Fallback filter: any request / only those that fell back / only those that did not. */
 type FallbackFilter = "all" | "had" | "none";
 
@@ -59,7 +60,17 @@ const getInitialStatusFilter = (filters: LogFilter): StatusFilter => {
   if (from === 200 && to === 299) return "2xx";
   if (from === 400 && to === 499) return "4xx";
   if (from === 500 && to === 599) return "5xx";
+  if (from === 400 && to === 599) return "errors";
   return "all";
+};
+
+// Date-only strings must be built as local calendar days: `new Date("YYYY-MM-DD")`
+// parses as UTC midnight and shifts the day in non-UTC timezones.
+const parseLocalDate = (dateStr: string): Date | null => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+  if (!match) return null;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 0, 0, 0, 0);
+  return isNaN(date.getTime()) ? null : date;
 };
 
 // Individual refs for each filter field
@@ -70,6 +81,37 @@ const userText = ref(props.filters.user ?? "");
 const apiKeyText = ref(props.filters.api_key ?? "");
 const startDateInput = ref(getLocalDateString(props.filters.start_date));
 const endDateInput = ref(getLocalDateString(props.filters.end_date));
+// Preserve exact incoming ISO instants (e.g. rolling 24h deep links from Home)
+// so changing search/status does not silently widen the window to full calendar days.
+const rawStartDateIso = ref<string | undefined>(props.filters.start_date);
+const rawEndDateIso = ref<string | undefined>(props.filters.end_date);
+
+const isExactBoundary = (iso: string | undefined, edge: "start" | "end"): boolean => {
+  if (!iso) return false;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return false;
+  if (edge === "start") {
+    return (
+      d.getHours() !== 0 ||
+      d.getMinutes() !== 0 ||
+      d.getSeconds() !== 0 ||
+      d.getMilliseconds() !== 0
+    );
+  }
+  return (
+    d.getHours() !== 23 ||
+    d.getMinutes() !== 59 ||
+    d.getSeconds() !== 59 ||
+    d.getMilliseconds() !== 999
+  );
+};
+
+const formatLocalDateTimeShort = (iso: string): string => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
 
 const { width: windowWidth } = useWindowSize();
 const tempDateRange = ref({ start: undefined, end: undefined }) as Ref<DateRange>;
@@ -111,6 +153,8 @@ watch(
 // Apply button handler
 const applyCustomRange = () => {
   if (tempDateRange.value.start && tempDateRange.value.end) {
+    rawStartDateIso.value = undefined;
+    rawEndDateIso.value = undefined;
     startDateInput.value = formatCalendarDate(tempDateRange.value.start);
     endDateInput.value = formatCalendarDate(tempDateRange.value.end);
     isDatePickerOpen.value = false;
@@ -119,6 +163,11 @@ const applyCustomRange = () => {
 
 // Display label for Date Range Button
 const dateRangeText = computed(() => {
+  const exactStart = isExactBoundary(rawStartDateIso.value, "start");
+  const exactEnd = isExactBoundary(rawEndDateIso.value, "end");
+  if ((exactStart || exactEnd) && rawStartDateIso.value && rawEndDateIso.value) {
+    return `${formatLocalDateTimeShort(rawStartDateIso.value)} — ${formatLocalDateTimeShort(rawEndDateIso.value)}`;
+  }
   if (startDateInput.value && endDateInput.value) {
     return `${startDateInput.value} — ${endDateInput.value}`;
   }
@@ -220,6 +269,12 @@ const statusFilterOptions = [
     value: "5xx" as const,
     activeClass: "bg-status-error/15 text-status-error border-status-error/30",
   },
+  {
+    label: "4xx/5xx",
+    isI18n: false,
+    value: "errors" as const,
+    activeClass: "bg-status-error/15 text-status-error border-status-error/30",
+  },
 ];
 
 // Build filter payload from current local state
@@ -254,22 +309,32 @@ const buildFilter = (): LogFilter => {
   } else if (statusFilter.value === "5xx") {
     filter.status_code_from = 500;
     filter.status_code_to = 599;
+  } else if (statusFilter.value === "errors") {
+    filter.status_code_from = 400;
+    filter.status_code_to = 599;
   } else {
     filter.status_code_from = undefined;
     filter.status_code_to = undefined;
   }
 
-  filter.start_date = startDateInput.value
-    ? new Date(startDateInput.value).toISOString()
-    : undefined;
-
-  if (endDateInput.value) {
-    const end = new Date(endDateInput.value);
-    // Make end date inclusive of the entire day (up to 23:59:59.999)
-    end.setHours(23, 59, 59, 999);
-    filter.end_date = end.toISOString();
+  if (rawStartDateIso.value) {
+    filter.start_date = rawStartDateIso.value;
   } else {
-    filter.end_date = undefined;
+    const start = startDateInput.value ? parseLocalDate(startDateInput.value) : null;
+    filter.start_date = start ? start.toISOString() : undefined;
+  }
+
+  if (rawEndDateIso.value) {
+    filter.end_date = rawEndDateIso.value;
+  } else {
+    const end = endDateInput.value ? parseLocalDate(endDateInput.value) : null;
+    if (end) {
+      // Make end date inclusive of the entire day (up to 23:59:59.999)
+      end.setHours(23, 59, 59, 999);
+      filter.end_date = end.toISOString();
+    } else {
+      filter.end_date = undefined;
+    }
   }
 
   return filter;
@@ -359,6 +424,7 @@ watch(
       if (from === 200 && to === 299) statusFilter.value = "2xx";
       else if (from === 400 && to === 499) statusFilter.value = "4xx";
       else if (from === 500 && to === 599) statusFilter.value = "5xx";
+      else if (from === 400 && to === 599) statusFilter.value = "errors";
       else statusFilter.value = "all";
     } else if (newFilters.status_code === undefined) {
       statusFilter.value = "all";
@@ -368,6 +434,8 @@ watch(
       fallbackFilter.value = getInitialFallbackFilter(newFilters);
     }
 
+    rawStartDateIso.value = newFilters.start_date;
+    rawEndDateIso.value = newFilters.end_date;
     const nextStart = getLocalDateString(newFilters.start_date);
     if (nextStart !== startDateInput.value) {
       startDateInput.value = nextStart;
@@ -382,6 +450,8 @@ watch(
 const hasDateRange = computed(() => startDateInput.value || endDateInput.value);
 
 const clearDateRange = () => {
+  rawStartDateIso.value = undefined;
+  rawEndDateIso.value = undefined;
   startDateInput.value = "";
   endDateInput.value = "";
   tempDateRange.value = { start: undefined, end: undefined };
@@ -422,13 +492,14 @@ const clearAllFilters = () => {
   // Emit the update so parent knows filters were cleared (the trace id is the
   // parent's, not this panel's local state, so it is cleared here too).
   emit("update:filters", { ...buildFilter(), trace_id: undefined });
+  emit("clear-all");
 };
 
 defineExpose({ activeFilterCount, clearAllFilters });
 
 /**
  * The status chip strip scrolls horizontally on narrow containers and used to
- * carry a permanent right-edge fade: the last chip ("5xx") stayed dimmed by
+ * carry a permanent right-edge fade: the last chip ("4xx/5xx") stayed dimmed by
  * 24px even on a wide screen where nothing was cut off. The mask now applies
  * only while the strip actually overflows.
  */
@@ -573,6 +644,10 @@ onUnmounted(() => {
                 <RangeCalendar
                   v-model="tempDateRange"
                   :number-of-months="windowWidth >= 640 ? 2 : 1"
+                  paged-navigation
+                  disable-days-outside-current-view
+                  :locale="locale"
+                  :calendar-label="t('logs.dateRange')"
                   class="rounded-md border border-border/50"
                 />
                 <div class="flex gap-2">
@@ -676,9 +751,11 @@ onUnmounted(() => {
               id="filter-fallback"
               class="w-full h-10 cursor-pointer"
               :class="
-                fallbackFilter !== 'all'
+                fallbackFilter === 'had'
                   ? 'border-corridor-magenta/45 text-corridor-magenta'
-                  : 'border-border/55'
+                  : fallbackFilter === 'none'
+                    ? 'border-primary/45 bg-primary/15 text-foreground'
+                    : 'border-border/55'
               "
             >
               <SelectValue :placeholder="t('logs.filterAll')" />

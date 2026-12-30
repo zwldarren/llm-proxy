@@ -497,6 +497,42 @@ async def test_explicit_balance_projection_uses_matching_window_reset(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_credits_point_balances_are_not_projected_with_usd_burn(monkeypatch):
+    keys = _start_keys()
+    _patch_storage(
+        monkeypatch,
+        {
+            keys["24h"]: [_row(requests=10, cost_usd=4.0)],
+            keys["7d"]: [_row(requests=70, cost_usd=14.0)],
+            keys["30d"]: [_row(requests=100, cost_usd=20.0)],
+        },
+    )
+    quota = _quota(
+        provider_type="openai-chatgpt",
+        balances=[
+            ProviderBalanceItem(
+                id="credits",
+                label="Credits",
+                amount=50.0,
+                currency="credits",
+            )
+        ],
+    )
+
+    estimate = await estimate_provider_quota(
+        "p",
+        quota,
+        session=SimpleNamespace(),
+        now=NOW,
+        record_observations=False,
+    )
+
+    (credits,) = estimate.balances
+    assert credits.burn_rate_usd_per_day is None
+    assert credits.estimated_exhausted_at is None
+
+
+@pytest.mark.asyncio
 async def test_unpriced_usage_falls_back_to_configured_model_pricing(monkeypatch):
     row = _row(
         cost_usd=0.0,

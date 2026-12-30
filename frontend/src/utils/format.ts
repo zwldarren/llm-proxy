@@ -48,13 +48,40 @@ export const formatDate = (
   }
 };
 
+/**
+ * Parse a bucket date or bucket label into a local Date.
+ *
+ * Date-only labels (`YYYY-MM-DD`) name a local calendar day — `new Date("2026-12-23")`
+ * would parse as UTC midnight and render as the previous day west of UTC. Hour
+ * buckets without an explicit zone (`YYYY-MM-DD HH:00`) are parsed as local wall time.
+ */
+export const parseBucketDate = (value: string): Date => {
+  const trimmed = value.trim();
+  const dayMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (dayMatch) {
+    return new Date(Number(dayMatch[1]), Number(dayMatch[2]) - 1, Number(dayMatch[3]));
+  }
+  const hourMatch = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed);
+  if (hourMatch) {
+    return new Date(
+      Number(hourMatch[1]),
+      Number(hourMatch[2]) - 1,
+      Number(hourMatch[3]),
+      Number(hourMatch[4]),
+      Number(hourMatch[5]),
+      Number(hourMatch[6] ?? 0)
+    );
+  }
+  return new Date(trimmed);
+};
+
 /** Short "Mar 1" label for a usage-chart bucket date. */
 export const formatChartDate = (date: string, locale: string = activeLocale()): string =>
-  new Date(date).toLocaleDateString(locale, { month: "short", day: "numeric" });
+  parseBucketDate(date).toLocaleDateString(locale, { month: "short", day: "numeric" });
 
 /** Long date for a chart tooltip header. */
 export const formatFullDate = (date: string, locale: string = activeLocale()): string =>
-  new Date(date).toLocaleDateString(locale, {
+  parseBucketDate(date).toLocaleDateString(locale, {
     year: "numeric",
     month: "short",
     day: "numeric",
@@ -258,4 +285,26 @@ export const formatCostWithPrecision = (
   } catch {
     return `$${cost.toFixed(precision)}`;
   }
+};
+
+/**
+ * Cache hit tokens for a single usage row. Cache read and cached-prompt columns
+ * can mirror the same tokens on a provider row, so prefer `cache_read_tokens`
+ * rather than summing both.
+ */
+export const rowCacheHitTokens = (row: {
+  cache_read_tokens: number;
+  cached_prompt_tokens: number;
+}): number =>
+  Math.max(row.cache_read_tokens > 0 ? row.cache_read_tokens : row.cached_prompt_tokens, 0);
+
+/**
+ * Shorten a model id by keeping both prefix and version/date suffix so
+ * snapshot variants like `claude-sonnet-4-20250514` vs `-20250929` stay distinct.
+ */
+export const truncateModelIdMiddle = (name: string, maxLength = 20): string => {
+  if (name.length <= maxLength) return name;
+  const head = Math.ceil((maxLength - 1) / 2);
+  const tail = maxLength - 1 - head;
+  return `${name.slice(0, head)}…${name.slice(name.length - tail)}`;
 };

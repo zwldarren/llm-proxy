@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ExternalLink, Loader2, RefreshCw, Unlink } from "@lucide/vue";
-import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
-import { Badge } from "@/components/ui/badge";
+import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,7 +11,6 @@ import { CODEX_COMPANION_REDIRECT_URI } from "@/constants/providers";
 import { configApi } from "@/services/api/config";
 import type { ProviderQuotaCompanionStatus, ProviderRead } from "@/types/schemas";
 import { getErrorMessage } from "@/utils/error";
-import { formatDate } from "@/utils/format";
 import { safeHttpUrl } from "@/utils/safeUrl";
 
 const props = defineProps<{ provider: ProviderRead }>();
@@ -23,6 +22,7 @@ const status = ref<ProviderQuotaCompanionStatus | null>(null);
 const loading = ref(false);
 const showSetup = ref(false);
 const showAdvanced = ref(false);
+const showDisconnectConfirm = ref(false);
 const redirectUri = ref(CODEX_COMPANION_REDIRECT_URI);
 const pendingAuthUrl = ref("");
 const callbackUrlInput = ref("");
@@ -54,7 +54,7 @@ async function loadStatus() {
     const next = await configApi.getProviderQuotaCompanionStatus(props.provider.name);
     if (current === seq) status.value = next;
   } catch {
-    // Status chip stays at its last known value; the panel still renders quota or guidance.
+    // Keep last known status; the card still renders quota or guidance.
   }
 }
 
@@ -115,6 +115,7 @@ async function disconnect() {
   loading.value = true;
   try {
     await configApi.disconnectProviderQuotaCompanion(props.provider.name);
+    showDisconnectConfirm.value = false;
     status.value = { connected: false, has_refresh_token: false };
     pendingAuthUrl.value = "";
     callbackUrlInput.value = "";
@@ -148,39 +149,43 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="space-y-3 border-t border-border/60 pt-4">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="space-y-0.5">
-        <div class="flex items-center gap-2 text-sm font-medium text-foreground">
-          {{ t("providers.quotaCompanionTitle") }}
-          <Badge v-if="status?.connected" variant="secondary" class="text-[11px] font-medium">
-            {{ t("providers.quotaCompanionConnected") }}
-          </Badge>
-          <Badge v-else variant="outline" class="text-[11px] font-medium text-muted-foreground">
-            {{ t("providers.quotaCompanionNotConnected") }}
-          </Badge>
-        </div>
-        <p class="text-xs text-muted-foreground">
-          {{ t("providers.quotaCompanionDescription") }}
-        </p>
+  <div class="border-t border-border/45 pt-3" data-companion-section>
+    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <div class="min-w-0 text-xs text-muted-foreground">
+        <span class="font-medium text-foreground">{{ t("providers.quotaCodexSignIn") }}</span>
+        <span aria-hidden="true" class="mx-2 text-muted-foreground/50">·</span>
+        <template v-if="status?.connected">
+          <span>{{ t("providers.quotaLinked") }}</span>
+          <span v-if="status.account_email" class="ml-2 font-mono text-foreground">
+            {{ status.account_email }}
+          </span>
+        </template>
+        <span v-else>{{ t("providers.quotaNotLinked") }}</span>
       </div>
+
       <div class="flex flex-wrap items-center gap-1.5">
-        <Button v-if="showSetup" variant="ghost" size="sm" class="h-8" @click="closeSetup">
+        <Button v-if="showSetup" variant="ghost" size="sm" class="h-7" @click="closeSetup">
           {{ t("common.cancel") }}
         </Button>
         <template v-if="status?.connected && !showSetup">
-          <Button variant="outline" size="sm" class="h-8" :disabled="loading" @click="startFlow">
-            <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': loading }" />
+          <Button
+            variant="ghost"
+            size="sm"
+            class="h-7 px-2 text-xs text-muted-foreground"
+            :disabled="loading"
+            @click="startFlow"
+          >
+            <RefreshCw class="h-3 w-3" :class="{ 'animate-spin': loading }" aria-hidden="true" />
             {{ t("providers.quotaCompanionReauthorize") }}
           </Button>
           <Button
             variant="ghost"
             size="sm"
-            class="h-8 text-muted-foreground hover:text-destructive-ink hover:bg-destructive/10"
+            class="h-7 px-2 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive-ink"
             :disabled="loading"
-            @click="disconnect"
+            @click="showDisconnectConfirm = true"
           >
-            <Unlink class="h-3.5 w-3.5" />
+            <Unlink class="h-3 w-3" aria-hidden="true" />
             {{ t("providers.quotaCompanionDisconnect") }}
           </Button>
         </template>
@@ -188,31 +193,18 @@ onBeforeUnmount(() => {
           v-else-if="!showSetup"
           variant="outline"
           size="sm"
-          class="h-8"
+          class="h-7 text-xs"
           :disabled="loading"
           @click="startFlow"
         >
-          <ExternalLink class="h-3.5 w-3.5" />
+          <ExternalLink class="h-3 w-3" aria-hidden="true" />
           {{ t("providers.quotaCompanionConnect") }}
         </Button>
       </div>
     </div>
 
-    <div
-      v-if="status?.connected && !showSetup"
-      class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground"
-    >
-      <span v-if="status.account_email" class="font-mono text-foreground">
-        {{ status.account_email }}
-      </span>
-      <span v-if="status.expires_at">
-        {{ t("providers.quotaCompanionExpiresAt") }}:
-        <span class="font-mono text-foreground">{{ formatDate(status.expires_at) }}</span>
-      </span>
-    </div>
-
-    <div v-if="showSetup" class="space-y-2.5 rounded-lg border border-border/60 bg-muted/20 p-3">
-      <ol class="list-decimal space-y-1 pl-4 text-xs text-muted-foreground">
+    <div v-if="showSetup" class="mt-3 space-y-3 rounded-lg border border-border/50 p-3">
+      <ol class="list-decimal space-y-1 pl-4 text-xs leading-relaxed text-muted-foreground">
         <li>{{ t("providers.quotaCompanionStep1") }}</li>
         <li>{{ t("providers.quotaCompanionStep2") }}</li>
         <li>{{ t("providers.quotaCompanionStep3") }}</li>
@@ -245,18 +237,18 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-if="showAdvanced" class="space-y-1">
-        <Label for="companion-redirect-uri" class="text-xs">{{
-          t("providers.oauthRedirectUri")
-        }}</Label>
+        <Label :for="`companion-redirect-${provider.name}`" class="text-xs">
+          {{ t("providers.oauthRedirectUri") }}
+        </Label>
         <Input
-          id="companion-redirect-uri"
+          :id="`companion-redirect-${provider.name}`"
           v-model="redirectUri"
           class="font-mono text-xs"
           :placeholder="CODEX_COMPANION_REDIRECT_URI"
         />
       </div>
 
-      <div class="space-y-1.5 pt-1">
+      <div class="space-y-1.5">
         <Label :for="`companion-callback-${provider.name}`" class="text-xs">
           {{ t("providers.quotaCompanionCallbackLabel") }}
         </Label>
@@ -280,5 +272,17 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+
+    <ConfirmDialog
+      :open="showDisconnectConfirm"
+      :title="t('providers.quotaCompanionDisconnectConfirmTitle')"
+      :description="
+        t('providers.quotaCompanionDisconnectConfirmDescription', { provider: provider.name })
+      "
+      :confirm-text="t('providers.quotaCompanionDisconnect')"
+      :loading="loading"
+      @update:open="showDisconnectConfirm = $event"
+      @confirm="disconnect"
+    />
   </div>
 </template>

@@ -1,5 +1,5 @@
 import { mount } from "@vue/test-utils";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 
 // Keep the real fallback helpers, stub only the catalog-backed resolvers.
@@ -782,5 +782,160 @@ describe("LogsView", () => {
 
     expect(wrapper.text()).toContain("audit");
     expect(wrapper.text()).not.toContain("logs.staleResults");
+  });
+});
+
+describe("LogsView deep-link filters", () => {
+  const deepLinkKeys = [
+    "tab",
+    "status",
+    "status_code_from",
+    "status_code_to",
+    "start_date",
+    "end_date",
+    "model",
+    "provider",
+    "had_fallback",
+    "trace_id",
+  ];
+
+  const mountView = () =>
+    mount(LogsView, {
+      global: {
+        stubs: {
+          AppLayout: AppLayoutStub,
+          Card: CardStub,
+          Button: ButtonStub,
+          Input: InputStub,
+          Tooltip: TooltipStub,
+          TooltipTrigger: TooltipTriggerStub,
+          TooltipContent: TooltipContentStub,
+        },
+      },
+    });
+
+  const clearQuery = () => {
+    for (const key of deepLinkKeys) delete routeQuery[key];
+  };
+
+  beforeEach(() => {
+    clearQuery();
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    clearQuery();
+  });
+
+  it("applies status_code_from/status_code_to before the first fetch and marks filters active", async () => {
+    routeQuery.tab = "proxy";
+    routeQuery.status_code_from = "400";
+    routeQuery.status_code_to = "599";
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const firstFilter = vi.mocked(logsApi.getLogs).mock.calls[0]?.[0];
+    expect(firstFilter?.status_code_from).toBe(400);
+    expect(firstFilter?.status_code_to).toBe(599);
+
+    const filtersButton = wrapper
+      .findAll("button")
+      .find((btn) => (btn.attributes("aria-label") ?? "").startsWith("logs.filters"));
+    expect(filtersButton?.attributes("aria-expanded")).toBe("true");
+    expect(filtersButton?.attributes("aria-label")).toContain("(1)");
+
+    // hasAnyActiveFilter drives the empty state copy when no rows match.
+    expect(wrapper.text()).toContain("common.noMatchingResults");
+
+    wrapper.unmount();
+  });
+
+  it("applies model, date range, provider and had_fallback together on the first fetch", async () => {
+    routeQuery.tab = "proxy";
+    routeQuery.provider = "OpenAI";
+    routeQuery.model = "gpt-5";
+    routeQuery.start_date = "2026-12-29";
+    routeQuery.end_date = "2026-12-30";
+    routeQuery.had_fallback = "true";
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const expectedStart = new Date(2026, 11, 29, 0, 0, 0, 0).toISOString();
+    const expectedEnd = new Date(2026, 11, 30, 23, 59, 59, 999).toISOString();
+
+    const firstFilter = vi.mocked(logsApi.getLogs).mock.calls[0]?.[0];
+    expect(firstFilter?.provider).toBe("OpenAI");
+    expect(firstFilter?.model).toBe("gpt-5");
+    expect(firstFilter?.start_date).toBe(expectedStart);
+    expect(firstFilter?.end_date).toBe(expectedEnd);
+    expect(firstFilter?.had_fallback).toBe(true);
+
+    // The initial deep-link application must not schedule a second debounced fetch.
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const pageOneCalls = vi.mocked(logsApi.getLogs).mock.calls.filter(([arg]) => arg?.page === 1);
+    expect(pageOneCalls).toHaveLength(1);
+
+    wrapper.unmount();
+  });
+
+  it("accepts full ISO strings for start_date and end_date", async () => {
+    routeQuery.tab = "proxy";
+    routeQuery.start_date = "2026-12-29T08:15:00Z";
+    routeQuery.end_date = "2026-12-30T10:45:00+02:00";
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const firstFilter = vi.mocked(logsApi.getLogs).mock.calls[0]?.[0];
+    expect(firstFilter?.start_date).toBe("2026-12-29T08:15:00.000Z");
+    expect(firstFilter?.end_date).toBe("2026-12-30T08:45:00.000Z");
+
+    wrapper.unmount();
+  });
+
+  it.each([
+    ["errors", 400, 599],
+    ["4xx", 400, 499],
+    ["5xx", 500, 599],
+    ["2xx", 200, 299],
+  ])("maps ?status=%s to status range %i-%i", async (status, from, to) => {
+    routeQuery.tab = "proxy";
+    routeQuery.status = status;
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const firstFilter = vi.mocked(logsApi.getLogs).mock.calls[0]?.[0];
+    expect(firstFilter?.status_code_from).toBe(from);
+    expect(firstFilter?.status_code_to).toBe(to);
+
+    wrapper.unmount();
+  });
+
+  it("prefers ?status= over status_code_from/status_code_to and ignores out-of-range bounds", async () => {
+    routeQuery.tab = "proxy";
+    routeQuery.status = "4xx";
+    routeQuery.status_code_from = "500";
+    routeQuery.status_code_to = "599";
+
+    const wrapper = mountView();
+    await flushPromises();
+    expect(vi.mocked(logsApi.getLogs).mock.calls[0]?.[0]?.status_code_from).toBe(400);
+    expect(vi.mocked(logsApi.getLogs).mock.calls[0]?.[0]?.status_code_to).toBe(499);
+    wrapper.unmount();
+
+    clearQuery();
+    vi.clearAllMocks();
+    routeQuery.status_code_from = "99";
+    routeQuery.status_code_to = "700";
+
+    const invalidWrapper = mountView();
+    await flushPromises();
+    expect(invalidWrapper.findComponent({ name: "LogsFilters" }).exists()).toBe(false);
+    expect(vi.mocked(logsApi.getLogs).mock.calls[0]?.[0]?.status_code_from).toBeUndefined();
+    expect(vi.mocked(logsApi.getLogs).mock.calls[0]?.[0]?.status_code_to).toBeUndefined();
+    invalidWrapper.unmount();
   });
 });

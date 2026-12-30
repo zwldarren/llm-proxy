@@ -74,8 +74,12 @@ providerIcon({ type: p.type, name: p.name, iconUrl: p.icon_url, brand: typeInfo 
 - Resolution order: configured `icon_url` → model brand → provider brand → initial.
   For providers the adapter's declared `LOBE_ICON_ID`/`LOBE_ICON_VARIANT` wins over the
   catalog match.
-- `utils/lobeBrands.generated.ts` is generated: run `bun run icons:sync` to pick up new
-  brands (it bumps the pinned CDN version too). Never edit it by hand.
+- Brand mark SVGs are bundled locally in `public/lobe-icons/` (served same-origin at
+  `<BASE_URL>lobe-icons/` and copied into `dist/lobe-icons/`), so icons load offline with
+  zero third-party CDN requests. Never point `utils/icons.ts` at a CDN.
+- `utils/lobeBrands.generated.ts` and `public/lobe-icons/` are generated: run
+  `bun run icons:sync` to refresh both the catalog and the local SVGs (and pin the
+  package version). Never edit `utils/lobeBrands.generated.ts` by hand.
 
 ## Development Guidelines
 

@@ -154,6 +154,8 @@ class UsageSummary(BaseModel):
     total_cache_read_tokens: int = 0
     total_cached_prompt_tokens: int = 0
     cache_savings_usd: float = 0.0
+    fallback_requests: int = 0
+    recorded_requests: int = 0
 
 
 class UsageByProvider(BaseModel):
@@ -211,6 +213,8 @@ class UsageStatsResponse(BaseModel):
 
 class HourlyUsage(BaseModel):
     bucket: str  # "YYYY-MM-DD HH:00"
+    #: Exact UTC start instant of the bucket (e.g. "2026-12-29T08:00:00Z").
+    bucket_start: str | None = None
     requests: int
     cost: float
     input_tokens: int

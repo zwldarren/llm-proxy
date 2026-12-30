@@ -178,16 +178,30 @@ subscription (Plus, Pro, or Business) instead of a platform API key.
 - Model listing: fetching models queries `GET /v1/models` with the OAuth access
   token and returns the models visible to the signed-in account.
 
-### Quota and balance on the Providers page
+### Quota and balance on the Providers and Usage pages
 
-The Providers page shows a **Quota / Balance** column (and a **Quota** tab in the
-provider edit sheet) for provider types that expose quota or balance upstream:
-`command-code`, `opencode-go`, `openai-chatgpt`, `deepseek`, `openrouter`, and
-`ollama-cloud`.
-Both table cells and list rows link to a detail dialog with per-window progress
-bars, reset countdowns, balances, and a manual refresh button. Results are cached
-for 60 seconds and refreshed immediately after you edit a provider or change its
-credentials.
+Provider types that expose quota or balance upstream (`command-code`, `opencode-go`,
+`openai-chatgpt`, `deepseek`, `openrouter`, and `ollama-cloud`) are shown in two
+places for admins:
+
+- **Providers** (`/config/providers`) shows the full **Plans & quota** section above
+the provider list, with per-window progress bars, balances, estimated spend and
+per-card details. It only queries providers that expose quota or balance, and
+upstream windows follow their own reset schedules rather than any dashboard date
+filter. Each window shows its remaining percentage above the progress bar and
+places the reset countdown (or reset cadence) below it next to the projected
+exhaustion time once enough usage data exists, with per-model allowance estimates
+behind a toggle and usage estimates pinned in a shared footer band on each card.
+Account balances appear once ahead of windows, and a key limit reported both as
+a window and as a balance is shown only once. The **Refresh** button bypasses the 60-second
+cache for every listed provider at once; the chevron button collapses or expands
+the section.
+- **Usage** (`/`) shows a compact **Plans & quota** summary strip below the provider
+corridor row so quota health stays visible without pushing the usage charts off
+the first screen. Each provider appears as a short chip with its remaining window
+percentage or balance (or a plain unavailable label when upstream rejects the
+credential). Clicking a chip or **Details** opens the full panel on **Providers**.
+The summary strip is hidden when none of the configured providers support quota.
 
 | Provider type | Upstream source | What the console shows |
 | --- | --- | --- |
@@ -195,8 +209,8 @@ credentials.
 | `command-code` | `GET /alpha/billing/credits` and `GET /alpha/billing/subscriptions` on `api.commandcode.ai` | Monthly and extra credits, plan name, and 5-hour / weekly spend windows. If the subscription endpoint fails or is slow, credits and windows still render. |
 | `deepseek` | `GET /user/balance` (derived from `base_url` without a trailing `/v1`) | Remaining balance per currency (`CNY`, `USD`), granted vs. topped-up split, and whether the balance is sufficient for API calls. |
 | `openrouter` | `GET /api/v1/credits` and `GET /api/v1/key` | Account credits (`total_credits - total_usage`) when the key is allowed to read them, plus the per-key credit limit and remaining spend cap. Standard inference keys often get `403` on `/credits`; the console then labels account balance as unavailable and shows key-limit figures only when a per-key limit or budget is set. Use a management key or org-admin key for account totals. |
-| `openai-chatgpt` | See below | Plan windows via an optional Codex companion login, or a link to ChatGPT Settings → Usage. |
-| `ollama-cloud` | `GET /api/balance` | New plans show monthly credits (`balance_usd` remaining within `allowance_usd`, reset at the period end) plus extra credits. Legacy plans show session and weekly remaining-percent windows plus extra credits. |
+| `openai-chatgpt` | `GET /backend-api/wham/usage` (via Codex companion bearer after matching the registration in `/chatpass/apps`) | Plan windows via an optional Codex companion login, or a link to ChatGPT Settings → Usage. Reset times fall back to `reset_after_seconds` when `reset_at` is omitted, and credit balances are shown in OpenAI credit points (`credits`, not dollars). |
+| `ollama-cloud` | `GET /api/balance` | New plans show monthly credits (`balance_usd` remaining within `allowance_usd`, reset at the period end) plus purchased credits. Legacy plans show session and weekly remaining-percent windows plus purchased credits. |
 
 ::: warning OpenAI (Sign in with ChatGPT) quota
 OpenAI does not let Sign in with ChatGPT (`chatgpt.tokens.use.direct`) tokens read
@@ -210,7 +224,7 @@ Without extra setup, the console explains this limitation and links directly to
 
 To show shared ChatGPT plan windows (5-hour and weekly, plus credits when present)
 inside the console, you can optionally link a **Codex login for quota reading** in
-the provider's **Quota** tab:
+that provider's card in **Plans & quota** on the **Providers** page:
 
 1. Click **Link Codex login** and sign in to **the same ChatGPT account and
    workspace** used for the provider's ChatGPT sign-in.
@@ -225,9 +239,12 @@ How the proxy keeps the numbers honest:
   continues to use your Sign in with ChatGPT token on `api.openai.com`, and that
   token is never sent to `chatgpt.com`.
 - Before reporting numbers, the proxy checks `/chatpass/apps` for exactly one
-  registration matching this provider's issued `client_id`. If there is no match
-  or more than one (for example, you linked a Codex login from a different ChatGPT
-  account), the console refuses to show another account's quota and explains why.
+  registration matching this provider's issued `client_id`. If there is no match,
+  more than one (for example, you linked a Codex login from a different ChatGPT
+  account), or a paginated app list prevents full verification, the console
+  refuses to show another account's quota and explains why (expand **Details** for
+  the upstream reason). HTTP `401` or `403` from the usage endpoints triggers one
+  forced token refresh and retry first.
 - The Codex companion tokens are encrypted at rest and refreshed automatically.
   Clicking **Unlink** deletes them. App-specific limits configured per client in
   ChatGPT settings are separate from shared plan windows and can still only be
@@ -260,8 +277,11 @@ API model prices and attaches an `estimate` to every quota response:
   from the calibrated credit burn; otherwise it falls back to the recent API-cost
   burn rate and the matching window reset time when known.
 
-Estimates appear in the provider quota panel even when the provider reports no
-numeric quota at all. Until observations identify different per-model weights,
+Estimates appear on each provider's card in **Plans & quota** on the Providers page
+even when the provider reports no numeric quota at all. The dollar figures for a window (remaining value
+and full-window equivalent) are shown next to the window's equivalent readout
+with their derivation in a tooltip rather than technical badges. Until observations identify different
+per-model weights,
 windows use a low-confidence blended prior (`basis` is `blended_mix` rather than
 `model_calibrated`, and `calibration_pairs` reports how many intervals were used).
 They depend on configured model pricing: usage rows without a resolvable price are

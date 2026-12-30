@@ -9,7 +9,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useTableSort } from "@/composables/useTableSort";
-import { formatCostWithPrecision, formatNumberWithSuffix } from "@/utils/format";
+import { formatCost, formatNumberWithSuffix, truncateModelIdMiddle } from "@/utils/format";
 import type { UsageByModel } from "@/types/schemas";
 
 interface Props {
@@ -28,6 +28,8 @@ const { t } = useI18n();
 const isSelected = (model: string) => props.selectedModel === model;
 /** Clicking the focused model's row clears the filter again. */
 const toggle = (model: string) => emit("select", isSelected(model) ? null : model);
+const rowActionLabel = (model: string): string =>
+  isSelected(model) ? t("home.clearModelFilter") : t("home.filterByModelNamed", { model });
 
 /**
  * One row per model.
@@ -104,6 +106,7 @@ const totalPages = computed(() => Math.ceil(sortedModels.value.length / itemsPer
 const totalRequests = computed(() => {
   return sortedModels.value.reduce((sum, item) => sum + item.requests, 0);
 });
+const totalCost = computed(() => sortedModels.value.reduce((sum, item) => sum + item.cost, 0));
 
 watch([sortBy, itemsPerPage], () => {
   currentPage.value = 1;
@@ -116,24 +119,25 @@ watch(sortedModels, (items) => {
   }
 });
 
-// Calculate share percentage
-const getShare = (requests: number): string => {
-  if (totalRequests.value === 0) return "0.0";
-  return ((requests / totalRequests.value) * 100).toFixed(1);
+// Share and bar width follow the active sort metric so bars track sorted values.
+const activeShare = (item: ModelUsageRow): number => {
+  if (sortBy.value === "cost") {
+    return totalCost.value > 0 ? item.cost / totalCost.value : 0;
+  }
+  return totalRequests.value > 0 ? item.requests / totalRequests.value : 0;
 };
 
-// Truncate long model names
-const truncateModelName = (name: string, maxLength = 28): string => {
-  if (name.length <= maxLength) return name;
-  return `${name.slice(0, maxLength)}...`;
-};
+const getShare = (item: ModelUsageRow): string => (activeShare(item) * 100).toFixed(1);
+
+const truncateModelName = (name: string, maxLength = 28): string =>
+  truncateModelIdMiddle(name, maxLength);
 </script>
 
 <template>
   <FlightCard class="flex flex-col overflow-hidden">
     <PanelHeader
       :icon="Cpu"
-      icon-class="text-action-amber"
+      icon-class="text-muted-foreground"
       :title="t('home.byModel')"
       height="inline"
     />
@@ -145,66 +149,85 @@ const truncateModelName = (name: string, maxLength = 28): string => {
         class="flex items-center justify-between px-4 sm:px-5 py-1.5 border-b border-border/45 bg-muted/15 text-xs text-muted-foreground font-medium select-none"
       >
         <div class="flex items-center gap-2 flex-1 min-w-0">
-          <span>#</span>
+          <span class="w-5 shrink-0">#</span>
           <button
-            class="hover:text-foreground transition-colors flex items-center gap-0.5 cursor-pointer rounded focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 truncate"
+            type="button"
+            class="flex min-h-6 items-center gap-0.5 py-1 cursor-pointer rounded hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 truncate"
             :class="{ 'text-foreground font-semibold': sortBy === 'name' }"
+            :aria-pressed="sortBy === 'name'"
             @click="setSort('name')"
           >
             {{ t("logs.model") }}
             <component
               :is="sortDir === 'asc' ? ArrowUp : ArrowDown"
               v-if="sortBy === 'name'"
-              class="w-3.5 h-3.5 text-action-amber"
+              class="size-3.5 shrink-0 text-muted-foreground"
+              aria-hidden="true"
             />
           </button>
         </div>
 
-        <div class="flex items-center gap-6 shrink-0 font-sans">
-          <button
-            class="hover:text-foreground transition-colors flex items-center gap-0.5 cursor-pointer rounded focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            :class="{ 'text-foreground font-semibold': sortBy === 'requests' }"
-            @click="setSort('requests')"
-          >
-            {{ t("home.totalRequests") }}
-            <component
-              :is="sortDir === 'asc' ? ArrowUp : ArrowDown"
-              v-if="sortBy === 'requests'"
-              class="w-3.5 h-3.5 text-action-amber"
-            />
-          </button>
-          <button
-            class="hover:text-foreground transition-colors flex items-center gap-0.5 cursor-pointer rounded focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 w-20 justify-end"
-            :class="{ 'text-foreground font-semibold': sortBy === 'cost' }"
-            @click="setSort('cost')"
-          >
-            {{ t("home.costUsd") }}
-            <component
-              :is="sortDir === 'asc' ? ArrowUp : ArrowDown"
-              v-if="sortBy === 'cost'"
-              class="w-3.5 h-3.5 text-action-amber"
-            />
-          </button>
+        <div class="flex items-center gap-6 shrink-0 font-sans pr-2">
+          <div class="w-28 flex justify-end">
+            <button
+              type="button"
+              class="flex min-h-6 items-center gap-0.5 whitespace-nowrap py-1 rounded cursor-pointer hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              :class="{ 'text-foreground font-semibold': sortBy === 'requests' }"
+              :aria-pressed="sortBy === 'requests'"
+              @click="setSort('requests')"
+            >
+              {{ t("home.totalRequests") }}
+              <component
+                :is="sortDir === 'asc' ? ArrowUp : ArrowDown"
+                v-if="sortBy === 'requests'"
+                class="size-3.5 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+          <div class="w-24 flex justify-end">
+            <button
+              type="button"
+              class="flex min-h-6 items-center gap-0.5 whitespace-nowrap py-1 rounded cursor-pointer hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              :class="{ 'text-foreground font-semibold': sortBy === 'cost' }"
+              :aria-pressed="sortBy === 'cost'"
+              @click="setSort('cost')"
+            >
+              {{ t("home.costUsd") }}
+              <component
+                :is="sortDir === 'asc' ? ArrowUp : ArrowDown"
+                v-if="sortBy === 'cost'"
+                class="size-3.5 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+          <div class="w-3.5 shrink-0" aria-hidden="true"></div>
         </div>
       </div>
 
       <!-- Fixed height on stacked layouts; fills the panel once the dashboard
            row grows to the viewport (see HomeView). Neither applies when there
-           is nothing to list: a fixed 360px box around one line of "no usage"
-           text is 300px of empty panel. -->
+           is nothing to list or a model filter narrows the list to 1–2 rows:
+           a 360px box around one row is mostly empty space. -->
       <ScrollArea
         class="w-full"
-        :class="sortedModels.length > 0 ? 'h-90 lg:flex-1 lg:min-h-0' : ''"
+        :class="
+          sortedModels.length === 0 || (props.selectedModel && sortedModels.length <= 2)
+            ? ''
+            : 'h-90 lg:flex-1 lg:min-h-0'
+        "
       >
-        <div v-if="sortedModels.length > 0" class="px-3 sm:px-4 py-2 space-y-1">
+        <div v-if="sortedModels.length > 0" class="px-4 sm:px-5 py-2 space-y-1">
           <div
             v-for="(item, index) in paginatedModels"
             :key="item.model"
             role="button"
             tabindex="0"
             :aria-pressed="isSelected(item.model)"
-            :title="t('home.filterByModel')"
-            class="group touch-target rounded-lg py-2.5 max-sm:min-h-11 px-2.5 transition-colors hover:bg-muted/45 border cursor-pointer focus:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            :title="rowActionLabel(item.model)"
+            :aria-label="rowActionLabel(item.model)"
+            class="group touch-target rounded-lg py-2.5 max-sm:min-h-11 px-2 transition-colors hover:bg-muted/45 border cursor-pointer focus:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             :class="
               isSelected(item.model)
                 ? 'border-primary/45 bg-primary/15'
@@ -216,7 +239,7 @@ const truncateModelName = (name: string, maxLength = 28): string => {
           >
             <div class="flex items-center gap-3">
               <div class="flex items-center gap-2.5 flex-1 min-w-0">
-                <span class="font-mono text-xs tabular-nums text-muted-foreground/75 w-5 shrink-0">
+                <span class="font-mono text-xs tabular-nums text-muted-foreground w-5 shrink-0">
                   {{ String((currentPage - 1) * itemsPerPage + index + 1).padStart(2, "0") }}
                 </span>
                 <div class="min-w-0 flex-1">
@@ -224,7 +247,7 @@ const truncateModelName = (name: string, maxLength = 28): string => {
                     <Tooltip v-if="item.model.length > 28">
                       <TooltipTrigger as-child>
                         <span
-                          class="font-mono text-[13px] truncate font-medium cursor-default flex-1 min-w-0 text-foreground"
+                          class="font-mono text-[13px] truncate font-medium flex-1 min-w-0 text-foreground"
                         >
                           {{ truncateModelName(item.model) }}
                         </span>
@@ -235,7 +258,7 @@ const truncateModelName = (name: string, maxLength = 28): string => {
                     </Tooltip>
                     <span
                       v-else
-                      class="font-mono text-[13px] truncate font-medium cursor-default flex-1 min-w-0 text-foreground"
+                      class="font-mono text-[13px] truncate font-medium flex-1 min-w-0 text-foreground"
                     >
                       {{ truncateModelName(item.model) }}
                     </span>
@@ -243,23 +266,27 @@ const truncateModelName = (name: string, maxLength = 28): string => {
                   <div
                     class="flex items-center gap-2 text-xs text-muted-foreground font-mono tabular-nums"
                   >
-                    <span>{{ getShare(item.requests) }}%</span>
+                    <span>{{ getShare(item) }}%</span>
                     <span aria-hidden="true">·</span>
-                    <span class="truncate capitalize">{{ item.providers.join(", ") }}</span>
+                    <span class="truncate">{{ item.providers.join(", ") }}</span>
                   </div>
                 </div>
               </div>
 
               <div class="flex items-center gap-6 text-right shrink-0">
-                <div class="font-mono text-sm font-medium text-foreground tabular-nums">
+                <div
+                  class="w-28 font-mono text-sm font-medium text-foreground tabular-nums truncate"
+                >
                   {{ formatNumberWithSuffix(item.requests) }}
                 </div>
-                <div class="w-20 font-mono text-sm font-semibold text-primary-ink tabular-nums">
-                  {{ formatCostWithPrecision(item.cost, 2) }}
+                <div
+                  class="w-24 font-mono text-sm font-semibold text-foreground tabular-nums truncate"
+                >
+                  {{ formatCost(item.cost) }}
                 </div>
                 <ChevronRight
-                  class="w-3.5 h-3.5 -ml-4 text-muted-foreground/0 transition-all group-hover:text-muted-foreground group-hover:translate-x-0.5"
-                  :class="{ 'text-primary': isSelected(item.model) }"
+                  class="size-3.5 shrink-0 text-muted-foreground/60 transition-all group-hover:text-foreground group-hover:translate-x-0.5"
+                  :class="{ 'text-primary-ink': isSelected(item.model) }"
                   aria-hidden="true"
                 />
               </div>
@@ -271,10 +298,9 @@ const truncateModelName = (name: string, maxLength = 28): string => {
               class="mt-2 ml-7.5 h-1 w-[calc(100%-1.875rem)] rounded-full bg-muted/65 overflow-hidden"
             >
               <div
-                class="h-full rounded-full transition-all duration-500"
-                :class="isSelected(item.model) ? 'bg-primary' : 'bg-action-amber/80'"
+                class="h-full rounded-full bg-primary transition-all duration-500"
                 :style="{
-                  width: `${totalRequests > 0 ? Math.max((item.requests / totalRequests) * 100, 1.5) : 0}%`,
+                  width: `${activeShare(item) > 0 ? Math.max(activeShare(item) * 100, 1.5) : 0}%`,
                 }"
               />
             </div>
@@ -302,7 +328,7 @@ const truncateModelName = (name: string, maxLength = 28): string => {
               >
                 <ChevronLeft class="w-3.5 h-3.5" aria-hidden="true" />
               </Button>
-              <span class="text-xs text-muted-foreground px-2">
+              <span class="text-xs font-mono tabular-nums text-muted-foreground px-2">
                 {{ currentPage }} / {{ totalPages }}
               </span>
               <Button

@@ -1,13 +1,11 @@
 import type {
   ProviderBalanceItem,
-  ProviderQuotaEstimateBalance,
   ProviderQuotaEstimateUsage,
   ProviderQuotaEstimateWindow,
   ProviderQuotaModelEquivalent,
   ProviderQuotaRead,
   ProviderQuotaWindow,
   ProviderTypeInfo,
-  QuotaEstimateBasis,
 } from "@/types/schemas";
 import { formatNumberWithSuffix } from "@/utils/format";
 import { getActiveLocale } from "@/utils/locale";
@@ -69,38 +67,20 @@ export function windowLabel(window: ProviderQuotaWindow, t: QuotaTranslateFn): s
   return window.label || window.id;
 }
 
-/** Compact window label for the table cell, e.g. `5h`, `1w`, `1mo`. */
-export function compactWindowLabel(window: ProviderQuotaWindow, t: QuotaTranslateFn): string {
-  switch (window.id) {
-    case "session":
-      return t("providers.quotaWindowSessionCompact");
-    case "five_hour":
-      return "5h";
-    case "weekly":
-      return "7d";
-    case "monthly":
-      return "1mo";
-    case "key_limit":
-      return t("providers.quotaKeyLimitCompact");
-  }
-  if (window.window_seconds && window.window_seconds > 0) {
-    const s = window.window_seconds;
-    if (s % 86400 === 0) return `${s / 86400}d`;
-    if (s % 3600 === 0) return `${s / 3600}h`;
-    return `${Math.max(1, Math.round(s / 60))}m`;
-  }
-  return window.label || window.id;
-}
-
 export function balanceLabel(item: ProviderBalanceItem, t: QuotaTranslateFn): string {
   switch (item.id) {
+    case "balance":
+      return t("providers.quotaBalance");
     case "monthly_credits":
       return t("providers.quotaMonthlyCredits");
-    case "extra_credits":
     case "purchased_credits":
+      return t("providers.quotaPurchasedCredits");
+    case "extra_credits":
       return t("providers.quotaExtraCredits");
     case "free_credits":
       return t("providers.quotaFreeCredits");
+    case "credits":
+      return t("providers.quotaCredits");
     case "key_limit":
       return t("providers.quotaKeyLimit");
     default:
@@ -122,8 +102,17 @@ export function formatQuotaMoney(
   currency: string | null | undefined
 ): string {
   if (amount === null || amount === undefined || !Number.isFinite(amount)) return "—";
-  const code = (currency || "USD").toUpperCase();
+  const code = (currency || "USD").trim().toUpperCase();
   const abs = Math.abs(amount);
+  if (code === "CREDITS") {
+    // OpenAI Codex credit points, not dollars (25 credits ≈ $1 at the API rate card).
+    const formatted = abs.toLocaleString(getActiveLocale(), {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    });
+    const unit = getActiveLocale().toLowerCase().startsWith("zh") ? " 点" : " credits";
+    return `${amount < 0 ? "-" : ""}${formatted}${unit}`;
+  }
   const digits = abs > 0 && abs < 0.01 ? 4 : 2;
   const formatted = abs.toLocaleString(getActiveLocale(), {
     minimumFractionDigits: digits,
@@ -168,18 +157,76 @@ export function quotaBarClass(usedPercent: number | null | undefined): string {
 
 export type QuotaTone = "normal" | "warning" | "error" | "muted";
 
-export function windowTone(window: ProviderQuotaWindow): QuotaTone {
-  const used = window.used_percent;
-  if (window.status === "rate-limited" || (typeof used === "number" && used >= 100)) return "error";
-  if (typeof used === "number" && used >= 90) return "warning";
+/** Shared threshold scale for remaining quota across Home strip and Providers cards. */
+export function quotaRemainingTone(
+  remainingPercent: number | null | undefined,
+  status?: string | null
+): QuotaTone {
+  if (status === "rate-limited") return "error";
+  if (typeof remainingPercent !== "number" || !Number.isFinite(remainingPercent)) return "muted";
+  if (remainingPercent <= 0) return "error";
+  if (remainingPercent <= 10) return "warning";
   return "normal";
 }
 
+export function windowTone(window: ProviderQuotaWindow): QuotaTone {
+  return quotaRemainingTone(windowRemainingPercent(window), window.status);
+}
+
+/** Compact window tag for dense strips (`5h`, `7d`, `mo`, etc.). */
+export function windowShortLabel(window: ProviderQuotaWindow, t: QuotaTranslateFn): string {
+  switch (window.id) {
+    case "five_hour":
+      return "5h";
+    case "weekly":
+      return "7d";
+    case "monthly":
+      return "mo";
+    case "daily":
+      return "1d";
+    case "session":
+      return t("providers.quotaWindowSession");
+    default:
+      if (window.window_seconds && window.window_seconds > 0) {
+        if (window.window_seconds % 86400 === 0) return `${window.window_seconds / 86400}d`;
+        if (window.window_seconds % 3600 === 0) return `${window.window_seconds / 3600}h`;
+      }
+      return window.label || window.id;
+  }
+}
+
 export function balanceTone(item: ProviderBalanceItem, isAvailable?: boolean | null): QuotaTone {
-  if (isAvailable === false || (typeof item.amount === "number" && item.amount <= 0)) {
+  if (isAvailable === false) return "error";
+  if (typeof item.amount !== "number" || !Number.isFinite(item.amount)) return "muted";
+  if (item.amount < 0) return "error";
+  if (item.amount === 0) {
+    // An unused top-up pack is normal; only primary pools signal exhaustion at zero.
+    if (item.id === "purchased_credits" || item.id === "extra_credits") return "muted";
     return "error";
   }
   return "normal";
+}
+
+function formatDuration(timestamp: string, now: number, t: QuotaTranslateFn): string | null {
+  const parsed = Date.parse(timestamp);
+  if (!Number.isFinite(parsed)) return null;
+  const diffSeconds = Math.floor((parsed - now) / 1000);
+  if (diffSeconds <= 0) return "";
+  const totalMinutes = Math.ceil(diffSeconds / 60);
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) {
+    return hours > 0
+      ? t("providers.quotaDurationDaysHours", { days, hours })
+      : t("providers.quotaDurationDays", { days });
+  }
+  if (hours > 0) {
+    return minutes > 0
+      ? t("providers.quotaDurationHoursMinutes", { hours, minutes })
+      : t("providers.quotaDurationHours", { hours });
+  }
+  return t("providers.quotaDurationMinutes", { minutes: Math.max(1, minutes) });
 }
 
 export function formatResetCountdown(
@@ -190,33 +237,44 @@ export function formatResetCountdown(
   if (!resetsAt) return "";
   const timestamp = Date.parse(resetsAt);
   if (!Number.isFinite(timestamp)) return "";
-  const diffSeconds = Math.floor((timestamp - now) / 1000);
-  if (diffSeconds <= 0) return t("providers.quotaResetSoon");
+  if (timestamp <= now) return t("providers.quotaResetSoon");
+  const duration = formatDuration(resetsAt, now, t);
+  return duration ? t("providers.quotaResetIn", { duration }) : "";
+}
 
-  const totalMinutes = Math.ceil(diffSeconds / 60);
-  const days = Math.floor(totalMinutes / 1440);
-  const hours = Math.floor((totalMinutes % 1440) / 60);
-  const minutes = totalMinutes % 60;
+/** Reset countdown when known, otherwise the reset cadence (`monthly` caps often omit `resets_at`). */
+export function formatWindowResetLabel(
+  window: Pick<ProviderQuotaWindow, "resets_at" | "reset_interval">,
+  t: QuotaTranslateFn,
+  now: number = Date.now()
+): string {
+  const countdown = formatResetCountdown(window.resets_at, t, now);
+  if (countdown) return countdown;
+  if (window.reset_interval === "daily") return t("providers.quotaResetDaily");
+  if (window.reset_interval === "weekly") return t("providers.quotaResetWeekly");
+  if (window.reset_interval === "monthly") return t("providers.quotaResetMonthly");
+  return "";
+}
 
-  if (days > 0) {
-    return t("providers.quotaResetIn", {
-      duration:
-        hours > 0
-          ? t("providers.quotaDurationDaysHours", { days, hours })
-          : t("providers.quotaDurationDays", { days }),
-    });
-  }
-  if (hours > 0) {
-    return t("providers.quotaResetIn", {
-      duration:
-        minutes > 0
-          ? t("providers.quotaDurationHoursMinutes", { hours, minutes })
-          : t("providers.quotaDurationHours", { hours }),
-    });
-  }
-  return t("providers.quotaResetIn", {
-    duration: t("providers.quotaDurationMinutes", { minutes: Math.max(1, minutes) }),
-  });
+/**
+ * Balances to show beside the given windows without repeating the same allowance.
+ * Drops balances already rendered as a window (OpenRouter emits `key_limit` in both)
+ * and hides empty currency wallets when the same balance id has a funded wallet.
+ */
+export function visibleQuotaBalances(
+  balances: readonly ProviderBalanceItem[],
+  windows: readonly ProviderQuotaWindow[]
+): ProviderBalanceItem[] {
+  const windowIds = new Set(windows.map((w) => w.id));
+  const deduped = balances.filter((b) => !windowIds.has(b.id));
+  const nonZeroIds = new Set(
+    deduped
+      .filter((b) => b.amount !== null && b.amount !== undefined && b.amount !== 0)
+      .map((b) => b.id)
+  );
+  return deduped.filter(
+    (b) => !nonZeroIds.has(b.id) || (b.amount !== null && b.amount !== undefined && b.amount !== 0)
+  );
 }
 
 /** True for the non-numerical states that explain themselves instead of showing bars. */
@@ -225,64 +283,6 @@ export function isQuotaExplanationOnly(quota: ProviderQuotaRead | null | undefin
   return !quota.supported && quota.windows.length === 0 && quota.balances.length === 0;
 }
 
-export interface CompactQuotaLine {
-  text: string;
-  tone: QuotaTone;
-  kind?: "explicit" | "estimate";
-}
-
-/**
- * Two-line explicit summary for the Providers table "Quota / Balance" column,
- * plus optional usage-derived estimate lines (rendered muted in the cell).
- */
-export function compactQuotaLines(
-  quota: ProviderQuotaRead | null | undefined,
-  t: QuotaTranslateFn
-): CompactQuotaLine[] {
-  if (!quota) return [];
-  const lines: CompactQuotaLine[] = [];
-
-  if (quota.supported) {
-    if (quota.balances.length > 0) {
-      // Prefer the account-level balance / monthly credits as the lead line.
-      const lead =
-        quota.balances.find((b) => b.id === "balance") ??
-        quota.balances.find((b) => b.id === "monthly_credits") ??
-        quota.balances[0];
-      if (lead) {
-        lines.push({
-          text: formatQuotaMoney(lead.amount, lead.currency),
-          tone: balanceTone(lead, quota.available),
-          kind: "explicit",
-        });
-      }
-    }
-
-    for (const window of quota.windows) {
-      const remaining = windowRemainingPercent(window);
-      if (remaining === null) continue;
-      lines.push({
-        text: t("providers.quotaCompactWindow", {
-          label: compactWindowLabel(window, t),
-          percent: Math.round(remaining),
-        }),
-        tone: windowTone(window),
-        kind: "explicit",
-      });
-    }
-  }
-
-  const explicitLines = lines.slice(0, 2);
-  const estimateLines = compactEstimateLines(
-    quota.estimate,
-    t,
-    Date.now(),
-    explicitLines.length > 0 ? 1 : 2
-  );
-  return [...explicitLines, ...estimateLines];
-}
-
-/** Compact token count for estimate labels, e.g. `1.2M`, `45.6K`. */
 export function formatCompactTokens(tokens: number | null | undefined): string {
   if (tokens === null || tokens === undefined || !Number.isFinite(tokens)) return "—";
   return formatNumberWithSuffix(Math.max(0, tokens), getActiveLocale());
@@ -299,41 +299,14 @@ export function estimateCostLabel(
   return formatQuotaMoney(usage.equivalent_api_cost_usd, "USD");
 }
 
-/** Compact `requests · tokens` detail for an estimate usage period. */
 export function estimateUsageDetail(
   usage: ProviderQuotaEstimateUsage,
   t: QuotaTranslateFn
 ): string {
-  const parts = [
+  return [
     t("providers.quotaEstimateRequestsShort", { count: usage.requests }),
     t("providers.quotaEstimateTokensShort", { tokens: formatCompactTokens(usage.total_tokens) }),
-  ];
-  return parts.join(" · ");
-}
-
-export function estimateConfidenceLabel(
-  confidence: ProviderQuotaEstimateWindow["confidence"],
-  t: QuotaTranslateFn
-): string {
-  switch (confidence) {
-    case "high":
-      return t("providers.quotaEstimateConfidenceHigh");
-    case "medium":
-      return t("providers.quotaEstimateConfidenceMedium");
-    default:
-      return t("providers.quotaEstimateConfidenceLow");
-  }
-}
-
-export function estimateBasisLabel(basis: QuotaEstimateBasis, t: QuotaTranslateFn): string {
-  switch (basis) {
-    case "model_calibrated":
-      return t("providers.quotaEstimateBasisModelCalibrated");
-    case "blended_mix":
-      return t("providers.quotaEstimateBasisBlendedMix");
-    default:
-      return t("providers.quotaEstimateBasisInsufficientData");
-  }
+  ].join(" · ");
 }
 
 export function estimateModelLabel(
@@ -343,16 +316,6 @@ export function estimateModelLabel(
   return model && model.trim().length > 0 ? model : t("providers.quotaEstimateUnattributedModel");
 }
 
-export function estimateModelWeightLabel(
-  model: Pick<ProviderQuotaModelEquivalent, "calibrated">,
-  t: QuotaTranslateFn
-): string {
-  return model.calibrated
-    ? t("providers.quotaEstimateWeightCalibrated")
-    : t("providers.quotaEstimateWeightPrior");
-}
-
-/** Format model-weighted quota percentage points consumed per day. */
 export function formatPercentBurnPerDay(
   percentPerDay: number | null | undefined,
   t: QuotaTranslateFn
@@ -366,49 +329,19 @@ export function formatPercentBurnPerDay(
   return t("providers.quotaEstimatePercentPerDay", { percent });
 }
 
-function modelRemainingRange(models: ProviderQuotaModelEquivalent[]): [number, number] | null {
-  const values = models
-    .map((m) => m.estimated_remaining_usd)
-    .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-  if (values.length < 2) return null;
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  return max > min ? [min, max] : null;
-}
-
-/**
- * Countdown to a projected exhaustion timestamp, reusing the duration format of
- * `formatResetCountdown` with an exhaustion label instead of reset.
- */
-export function formatExhaustionCountdown(
-  exhaustedAt: string | null | undefined,
-  t: QuotaTranslateFn,
-  now: number = Date.now()
+/** Plain-language explanation of how a window's dollar figure was derived. */
+export function estimateBasisHint(
+  item: Pick<ProviderQuotaEstimateWindow, "basis" | "calibration_pairs">,
+  t: QuotaTranslateFn
 ): string {
-  if (!exhaustedAt) return "";
-  const timestamp = Date.parse(exhaustedAt);
-  if (!Number.isFinite(timestamp)) return "";
-  if (timestamp <= now) return t("providers.quotaEstimateExhaustedNow");
-
-  const totalMinutes = Math.ceil((timestamp - now) / 60000);
-  const days = Math.floor(totalMinutes / 1440);
-  const hours = Math.floor((totalMinutes % 1440) / 60);
-  const minutes = totalMinutes % 60;
-  let duration: string;
-  if (days > 0) {
-    duration =
-      hours > 0
-        ? t("providers.quotaDurationDaysHours", { days, hours })
-        : t("providers.quotaDurationDays", { days });
-  } else if (hours > 0) {
-    duration =
-      minutes > 0
-        ? t("providers.quotaDurationHoursMinutes", { hours, minutes })
-        : t("providers.quotaDurationHours", { hours });
-  } else {
-    duration = t("providers.quotaDurationMinutes", { minutes: Math.max(1, minutes) });
+  switch (item.basis) {
+    case "model_calibrated":
+      return t("providers.quotaEstimateHintCalibrated", { count: item.calibration_pairs });
+    case "blended_mix":
+      return t("providers.quotaEstimateHintBlended");
+    default:
+      return t("providers.quotaEstimateHintInsufficient");
   }
-  return t("providers.quotaEstimateExhaustedIn", { duration });
 }
 
 export interface ProjectionTiming {
@@ -421,123 +354,38 @@ export interface ProjectionTiming {
  * and USD balances. `kind` selects the window or balance i18n phrasing.
  */
 export function estimateProjectionTiming(
-  item: Pick<
-    ProviderQuotaEstimateWindow | ProviderQuotaEstimateBalance,
-    "estimated_exhausted_at" | "exhausts_before_reset" | "resets_at"
-  >,
+  item: Pick<ProviderQuotaEstimateWindow, "estimated_exhausted_at" | "exhausts_before_reset">,
   t: QuotaTranslateFn,
   now: number = Date.now(),
   subject: "window" | "balance" = "window"
 ): ProjectionTiming | null {
   if (!item.estimated_exhausted_at) {
-    return { text: t("providers.quotaEstimateNotEnoughData"), tone: "muted" };
+    return { text: t("providers.quotaEstimateNotEnoughDataShort"), tone: "muted" };
   }
-  const countdown = formatExhaustionCountdown(item.estimated_exhausted_at, t, now);
+  const timestamp = Date.parse(item.estimated_exhausted_at);
+  if (!Number.isFinite(timestamp)) {
+    return { text: t("providers.quotaEstimateNotEnoughDataShort"), tone: "muted" };
+  }
+  if (timestamp <= now) {
+    return { text: t("providers.quotaEstimateExhaustedNow"), tone: "error" };
+  }
+  const duration = formatDuration(item.estimated_exhausted_at, now, t) ?? "";
   if (item.exhausts_before_reset === true) {
     return {
-      text: t(
-        subject === "balance"
-          ? "providers.quotaEstimateBalanceBeforeReset"
-          : "providers.quotaEstimateBeforeReset",
-        { countdown }
-      ),
+      text: t("providers.quotaEstimateBeforeReset", { duration }),
       tone: "warning",
     };
   }
   if (item.exhausts_before_reset === false) {
-    const reset = formatResetCountdown(item.resets_at, t, now);
-    if (!reset) return { text: countdown, tone: "normal" };
     return {
       text: t(
         subject === "balance"
           ? "providers.quotaEstimateBalanceAfterReset"
-          : "providers.quotaEstimateAfterReset",
-        { countdown, reset }
+          : "providers.quotaEstimateAfterReset"
       ),
       tone: "normal",
     };
   }
+  const countdown = t("providers.quotaEstimateExhaustedIn", { duration });
   return { text: countdown, tone: "normal" };
-}
-
-/**
- * Compact estimate lines for the table cell. When explicit lines exist we add
- * at most one estimate line; explanation-only states get up to two.
- */
-export function compactEstimateLines(
-  estimate: ProviderQuotaRead["estimate"],
-  t: QuotaTranslateFn,
-  now: number = Date.now(),
-  maxLines: number = 1
-): CompactQuotaLine[] {
-  if (!estimate || maxLines <= 0) return [];
-  const candidates: CompactQuotaLine[] = [];
-
-  const windowEstimate = estimate.windows.find(
-    (w) =>
-      w.estimated_remaining_usd !== null ||
-      w.estimated_exhausted_at !== null ||
-      w.usage.equivalent_api_cost_usd !== null
-  );
-  if (windowEstimate) {
-    const timing = estimateProjectionTiming(windowEstimate, t, now);
-    if (timing && timing.tone === "warning") {
-      candidates.push({ text: timing.text, tone: timing.tone, kind: "estimate" });
-    }
-    if (windowEstimate.estimated_remaining_usd !== null) {
-      const range =
-        windowEstimate.basis === "model_calibrated"
-          ? modelRemainingRange(windowEstimate.models)
-          : null;
-      candidates.push({
-        text: range
-          ? t("providers.quotaEstimateCompactRemainingRange", {
-              min: formatQuotaMoney(range[0], "USD"),
-              max: formatQuotaMoney(range[1], "USD"),
-            })
-          : t("providers.quotaEstimateCompactRemaining", {
-              amount: formatQuotaMoney(windowEstimate.estimated_remaining_usd, "USD"),
-            }),
-        tone: "normal",
-        kind: "estimate",
-      });
-    }
-    if (timing && timing.tone === "normal") {
-      candidates.push({ text: timing.text, tone: timing.tone, kind: "estimate" });
-    }
-  }
-
-  if (candidates.length < maxLines) {
-    const usdBalance = estimate.balances.find(
-      (b) => b.currency.toUpperCase() === "USD" && b.estimated_exhausted_at
-    );
-    const balanceTiming = usdBalance
-      ? estimateProjectionTiming(usdBalance, t, now, "balance")
-      : null;
-    if (balanceTiming && balanceTiming.tone !== "muted") {
-      candidates.push({ text: balanceTiming.text, tone: balanceTiming.tone, kind: "estimate" });
-    }
-  }
-
-  if (candidates.length === 0) {
-    const burn = estimate.burn_rate_usd_per_day;
-    const spend =
-      estimate.usage_24h.equivalent_api_cost_usd ?? estimate.usage_7d.equivalent_api_cost_usd;
-    if (burn !== null || spend !== null) {
-      candidates.push({
-        text:
-          burn !== null
-            ? t("providers.quotaEstimateCompactBurn", {
-                rate: formatQuotaMoney(burn, "USD"),
-              })
-            : t("providers.quotaEstimateCompactWindowSpend", {
-                amount: formatQuotaMoney(spend, "USD"),
-              }),
-        tone: "muted",
-        kind: "estimate",
-      });
-    }
-  }
-
-  return candidates.slice(0, maxLines);
 }

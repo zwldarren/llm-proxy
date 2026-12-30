@@ -7,6 +7,7 @@ registration as the SIWC login.
 """
 
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -45,11 +46,15 @@ _PLAN_NAMES: frozendict[str, str] = frozendict(
     {
         "plus": "Plus",
         "pro": "Pro",
+        "prolite": "Pro 5x",
         "team": "Team",
         "free": "Free",
+        "go": "Go",
         "business": "Business",
     }
 )
+#: ``credits.balance`` on ``/wham/usage`` counts OpenAI credits (points), not dollars.
+CREDITS_CURRENCY = "credits"
 _SIX_HOURS_SECONDS = 6 * 3600
 _SIX_DAYS_SECONDS = 6 * 86400
 _TWENTY_EIGHT_DAYS_SECONDS = 28 * 86400
@@ -93,13 +98,14 @@ def format_plan_name(raw: str) -> str:
     text = raw.strip()
     if not text:
         return raw
-    return _PLAN_NAMES.get(text.lower(), text)
+    return _PLAN_NAMES.get(text.lower(), text.replace("_", " ").title())
 
 
-def _window_identity(seconds: int | None) -> tuple[str, str]:
+def _window_identity(seconds: int | None, slot: str) -> tuple[str, str]:
     """Map a window duration onto its stable id and fallback label."""
     if seconds is None:
-        return "window", "Window"
+        # Slot fallback keeps a missing duration from collapsing both slots to id "window".
+        return ("five_hour", "5h") if slot == "primary" else ("weekly", "Weekly")
     if seconds <= _SIX_HOURS_SECONDS:
         return "five_hour", "5h"
     if seconds >= _TWENTY_EIGHT_DAYS_SECONDS:
@@ -109,31 +115,39 @@ def _window_identity(seconds: int | None) -> tuple[str, str]:
     return f"window_{seconds}", humanize_seconds(seconds)
 
 
-def _parse_window(raw: Any) -> ProviderQuotaWindow | None:
+def _parse_window(raw: Any, *, now: datetime, slot: str) -> ProviderQuotaWindow | None:
     if not isinstance(raw, dict):
         return None
     used = clamp_percent(coerce_float(raw.get("used_percent")))
     raw_seconds = coerce_float(raw.get("limit_window_seconds"))
     seconds = int(raw_seconds) if raw_seconds is not None and raw_seconds > 0 else None
-    window_id, label = _window_identity(seconds)
+    window_id, label = _window_identity(seconds, slot)
+    resets_at = normalize_reset_time(raw.get("reset_at"))
+    if resets_at is None:
+        after_seconds = coerce_float(raw.get("reset_after_seconds"))
+        if after_seconds is not None and after_seconds >= 0:
+            resets_at = (now + timedelta(seconds=after_seconds)).isoformat()
     return ProviderQuotaWindow(
         id=window_id,
         label=label,
         used_percent=used,
         remaining_percent=remaining_percent(used),
-        resets_at=normalize_reset_time(raw.get("reset_at")),
+        resets_at=resets_at,
         window_seconds=seconds,
     )
 
 
-def parse_chatgpt_usage(payload: dict[str, Any]) -> ChatGptUsage:
+def parse_chatgpt_usage(payload: dict[str, Any], *, now: datetime | None = None) -> ChatGptUsage:
     """Map a ``/wham/usage`` payload onto quota windows and credits."""
+    current = now or datetime.now(UTC)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=UTC)
     windows: dict[str, ProviderQuotaWindow] = {}
     available: bool | None = None
     rate_limit = payload.get("rate_limit")
     if isinstance(rate_limit, dict):
-        for key in ("primary_window", "secondary_window"):
-            window = _parse_window(rate_limit.get(key))
+        for slot_key, slot in (("primary_window", "primary"), ("secondary_window", "secondary")):
+            window = _parse_window(rate_limit.get(slot_key), now=current, slot=slot)
             if window is not None and window.id not in windows:
                 windows[window.id] = window
         limit_reached = rate_limit.get("limit_reached")
@@ -146,7 +160,12 @@ def parse_chatgpt_usage(payload: dict[str, Any]) -> ChatGptUsage:
         balance = coerce_float(credits.get("balance"))
         if balance is not None:
             balances.append(
-                ProviderBalanceItem(id="credits", label="Credits", amount=balance, currency="USD")
+                ProviderBalanceItem(
+                    id="credits",
+                    label="Credits",
+                    amount=balance,
+                    currency=CREDITS_CURRENCY,
+                )
             )
 
     raw_plan = payload.get("plan_type")
@@ -215,7 +234,7 @@ async def _attempt_chatgpt_usage(
     apps = await fetch_json(http_client, CHATGPT_APPS_URL, headers=headers, timeout=15.0)
     if apps.error is not None:
         return _Attempt(transport_error_result(subject, apps, companion_linked=True))
-    if apps.status == 401:
+    if apps.status in {401, 403}:
         return _Attempt(
             quota_result(
                 subject,
@@ -236,7 +255,7 @@ async def _attempt_chatgpt_usage(
     usage = await fetch_json(http_client, CHATGPT_USAGE_URL, headers=headers, timeout=15.0)
     if usage.error is not None:
         return _Attempt(transport_error_result(subject, usage, companion_linked=True))
-    if usage.status == 401:
+    if usage.status in {401, 403}:
         return _Attempt(
             quota_result(
                 subject,
@@ -334,6 +353,7 @@ async def fetch_openai_chatgpt(
 __all__ = [
     "CHATGPT_APPS_URL",
     "CHATGPT_USAGE_URL",
+    "CREDITS_CURRENCY",
     "ChatGptUsage",
     "chatgpt_headers",
     "fetch_openai_chatgpt",

@@ -5,9 +5,11 @@ import { reactiveOmit } from "@vueuse/core";
 import { RangeCalendarGrid, useForwardProps } from "reka-ui";
 import { cn } from "@/lib/utils";
 
-const props = defineProps<RangeCalendarGridProps & { class?: HTMLAttributes["class"] }>();
+const props = defineProps<
+  RangeCalendarGridProps & { class?: HTMLAttributes["class"]; "aria-label"?: string }
+>();
 
-const delegatedProps = reactiveOmit(props, "class");
+const delegatedProps = reactiveOmit(props, "class", "aria-label");
 
 const forwardedProps = useForwardProps(delegatedProps);
 </script>
@@ -16,6 +18,7 @@ const forwardedProps = useForwardProps(delegatedProps);
   <RangeCalendarGrid
     data-slot="range-calendar-grid"
     :class="cn('w-full border-collapse space-x-1', props.class)"
+    :aria-label="props['aria-label']"
     v-bind="forwardedProps"
   >
     <slot />

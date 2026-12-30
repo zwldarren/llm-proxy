@@ -15,15 +15,19 @@ import { computed } from "vue";
  */
 const props = withDefaults(
   defineProps<{
-    /** Spent / budget, unclamped. 0 when there is no budget. */
+    /** Ratio in [0, 1] (unclamped): spent/budget for `used`, remaining/limit for `remaining`. */
     ratio: number | null | undefined;
     /** Accessible name for the bar — the same sentence the row shows as title. */
     label: string;
     /** Tone of the fill (e.g. destructive once the budget is exceeded). */
     barClass?: string;
+    /** Optional human-readable progress text announced to assistive tech. */
+    valueText?: string;
+    /** Display semantics: `used` fills as consumed, `remaining` depletes as consumed. */
+    mode?: "used" | "remaining";
     class?: string;
   }>(),
-  { barClass: "", class: "" }
+  { barClass: "", valueText: undefined, mode: "used", class: "" }
 );
 
 const hasRatio = computed(() => Number.isFinite(props.ratio));
@@ -38,6 +42,7 @@ const clamped = () => Math.min(1, Math.max(0, props.ratio ?? 0));
     role="progressbar"
     :aria-label="label"
     :aria-valuenow="Math.round(clamped() * 100)"
+    :aria-valuetext="valueText || undefined"
     aria-valuemin="0"
     aria-valuemax="100"
   >

@@ -56,3 +56,32 @@ answer.
 `test_base_usage.py` pins both halves: `TestBucketExpressions` compiles the SQL
 for the SQLite and Postgres dialects, and the `west_of_utc` fixture reruns the
 daily and hourly fill with the process in `America/Los_Angeles`.
+
+## Addendum (2026-12): optional local-timezone bucketing
+
+Default bucket keys remain UTC days and hours (`tz_offset_minutes=0`), so the
+contract above is unchanged for existing callers and date-only parameters.
+Clients that need local wall-time boundaries — for example a dashboard viewer
+reading a chart in their own zone — pass full ISO-8601 `start_date` and
+`end_date` values carrying an explicit offset (such as
+`2026-12-28T18:30:00.000-08:00`) together with `tz_offset_minutes` (bounded to
+`[-840, 840]`).
+
+When `tz_offset_minutes` is non-zero, the bucket expressions add
+`tz_offset_minutes * 60` seconds to the stored epoch timestamp and still render
+the result in UTC, and `_fill_gaps` renders its zero-fill keys from the same
+shifted instant. Shifting the epoch before rendering avoids any dependence on
+the server's timezone or the database connection's `TimeZone`, and handles
+half-hour offsets such as `+330` (India) without SQL interval arithmetic.
+
+Hourly responses also include `bucket_start`: the exact UTC start instant of
+the bucket as an ISO string (e.g. `"2026-12-29T08:00:00Z"`), computed from the
+bucket label minus `tz_offset_minutes`. The label `bucket` stays a local
+wall-time label when an offset is supplied, so `new Date(bucket_start)` in the
+browser is exact across timezones and DST transitions.
+
+`UsageSummary` gains two defaulted counters so summary cards can distinguish
+measurement sources: `recorded_requests` reports `total_requests` from the
+`usage_records` aggregation before `request_logs` overrides it, and
+`fallback_requests` reports how many `endpoint` rows in `request_logs` in the
+window had `fallback_count > 0` (respecting user and model filters).

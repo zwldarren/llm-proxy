@@ -5,8 +5,6 @@ import { useI18n } from "vue-i18n";
 import BrandMark from "@/components/common/BrandMark.vue";
 import ProviderCircuitBadge from "@/components/providers/ProviderCircuitBadge.vue";
 import ProviderOAuthBadge from "@/components/providers/ProviderOAuthBadge.vue";
-import ProviderQuotaSummaryCell from "@/components/providers/ProviderQuotaSummaryCell.vue";
-import { supportsProviderQuota } from "@/components/providers/providerQuota";
 import { providerKeyCount, providerRequiresKey } from "@/components/providers/providerStatus";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -47,7 +45,7 @@ const modelsCount = computed(() => props.modelCount ?? props.provider.provider_m
   <article
     :class="
       cn(
-        'group px-4 sm:px-6 py-2.5 border-b border-border transition-colors duration-150 hover:bg-muted/50',
+        'group border-b border-border px-4 py-3 transition-colors duration-150 hover:bg-muted/50 sm:px-6',
         !isEnabled && 'opacity-70'
       )
     "
@@ -57,7 +55,7 @@ const modelsCount = computed(() => props.modelCount ?? props.provider.provider_m
       <BrandMark
         :icon="icon"
         :label="provider.name"
-        size="lg"
+        size="md"
         :decorative="false"
         :class="cn(!isEnabled && 'grayscale-[0.5]')"
       />
@@ -65,27 +63,32 @@ const modelsCount = computed(() => props.modelCount ?? props.provider.provider_m
       <!-- Name + type + base url (stacked, matching the other list items) -->
       <div class="flex-1 min-w-0">
         <div class="flex items-center gap-2 min-w-0">
-          <h2 class="text-sm font-medium text-foreground truncate" :title="provider.name">
+          <h2
+            class="min-w-0 flex-auto truncate text-sm font-medium text-foreground"
+            :title="provider.name"
+          >
             {{ provider.name }}
           </h2>
-          <Badge variant="secondary" class="text-[11px] uppercase font-medium px-1.5 py-0 shrink-0">
+          <span
+            class="min-w-0 max-w-28 truncate font-mono text-xs text-muted-foreground sm:max-w-none sm:shrink-0"
+          >
             {{ provider.type }}
-          </Badge>
+          </span>
           <Badge
             v-if="
               provider.type === 'gemini' &&
               provider.provider_metadata?.api_variant === 'interactions'
             "
             variant="outline"
-            class="text-[11px] font-medium px-1.5 py-0 text-muted-foreground shrink-0"
+            class="px-1.5 py-0 text-[11px] font-medium text-muted-foreground shrink-0"
           >
             {{ t("providers.interactionsBadge") }}
           </Badge>
           <ProviderOAuthBadge :provider="provider" />
           <Badge
             v-if="!isEnabled"
-            variant="outline"
-            class="text-[11px] font-medium px-1.5 py-0 text-muted-foreground shrink-0"
+            variant="secondary"
+            class="px-1.5 py-0 text-[11px] font-medium text-muted-foreground shrink-0"
           >
             {{ t("providers.inactive") }}
           </Badge>
@@ -101,7 +104,7 @@ const modelsCount = computed(() => props.modelCount ?? props.provider.provider_m
           <span
             v-if="keyCount === 0"
             class="inline-flex items-center gap-1"
-            :class="providerRequiresKey(provider) ? 'text-muted-foreground' : 'text-status-warning'"
+            :class="providerRequiresKey(provider) ? 'text-status-warning' : 'text-muted-foreground'"
           >
             <TriangleAlert v-if="providerRequiresKey(provider)" class="size-3.5 shrink-0" />
             <KeyRound v-else class="size-3.5 shrink-0 text-muted-foreground/70" />
@@ -122,11 +125,6 @@ const modelsCount = computed(() => props.modelCount ?? props.provider.provider_m
             {{ t("providers.modelsCount", modelsCount) }}
           </RouterLink>
           <ProviderCircuitBadge :provider-name="provider.name" :circuits="circuits" />
-          <ProviderQuotaSummaryCell
-            v-if="supportsProviderQuota(provider.type)"
-            :provider="provider"
-            layout="inline"
-          />
         </div>
       </div>
 

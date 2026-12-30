@@ -140,6 +140,8 @@ const pageCache = reactive<Record<LogTab, Map<number, PageCacheEntry>>>({
 });
 
 const isComponentActive = ref(true);
+// Suppresses filter-watcher refetches while deep links are applied during mount.
+let applyingDeepLink = false;
 
 const filters = reactive<LogFilter>({
   status_code: undefined,
@@ -364,7 +366,7 @@ watch(
     () => filters.trace_id,
   ],
   () => {
-    if (isSwitchingTab.value) return;
+    if (isSwitchingTab.value || applyingDeepLink) return;
     currentPage.value = 1;
     invalidatePageCache();
     debouncedFetchLogs();
@@ -374,7 +376,7 @@ watch(
 watch(
   [() => filters.model, () => filters.provider, () => filters.user, () => filters.api_key],
   () => {
-    if (isSwitchingTab.value) return;
+    if (isSwitchingTab.value || applyingDeepLink) return;
     currentPage.value = 1;
     invalidatePageCache(activeTab.value);
     debouncedFetchLogs();
@@ -464,6 +466,8 @@ const hasAnyActiveFilter = computed(() => {
   return Boolean(
     filters.search?.trim() ||
     filters.status_code !== undefined ||
+    filters.status_code_from !== undefined ||
+    filters.status_code_to !== undefined ||
     filters.model?.trim() ||
     filters.provider?.trim() ||
     filters.user?.trim() ||
@@ -483,6 +487,7 @@ const STATUS_RANGES: Record<string, { from: number; to: number }> = {
   "2xx": { from: 200, to: 299 },
   "4xx": { from: 400, to: 499 },
   "5xx": { from: 500, to: 599 },
+  errors: { from: 400, to: 599 },
 };
 
 const applyStatusFromQuery = (status: unknown): boolean => {
@@ -491,6 +496,57 @@ const applyStatusFromQuery = (status: unknown): boolean => {
   if (!range) return false;
   filters.status_code_from = range.from;
   filters.status_code_to = range.to;
+  showFilters.value = true;
+  return true;
+};
+
+const parseStatusBound = (value: unknown): number | undefined => {
+  if (typeof value !== "string" || !/^\d+$/.test(value.trim())) return undefined;
+  const parsed = Number(value.trim());
+  return parsed >= 100 && parsed <= 599 ? parsed : undefined;
+};
+
+const applyStatusCodeRangeFromQuery = (query: Record<string, unknown>): boolean => {
+  const from = parseStatusBound(query.status_code_from);
+  const to = parseStatusBound(query.status_code_to);
+  if (from === undefined && to === undefined) return false;
+  filters.status_code_from = from;
+  filters.status_code_to = to;
+  showFilters.value = true;
+  return true;
+};
+
+// Date-only values describe local calendar days; full ISO values keep their instant.
+const parseQueryDate = (value: unknown, endOfDay: boolean): string | undefined => {
+  if (typeof value !== "string" || !value.trim()) return undefined;
+  const raw = value.trim();
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (dateOnly) {
+    const year = Number(dateOnly[1]);
+    const month = Number(dateOnly[2]) - 1;
+    const day = Number(dateOnly[3]);
+    const date = endOfDay
+      ? new Date(year, month, day, 23, 59, 59, 999)
+      : new Date(year, month, day, 0, 0, 0, 0);
+    return isNaN(date.getTime()) ? undefined : date.toISOString();
+  }
+  const parsed = new Date(raw);
+  return isNaN(parsed.getTime()) ? undefined : parsed.toISOString();
+};
+
+const applyDateRangeFromQuery = (query: Record<string, unknown>): boolean => {
+  const start = parseQueryDate(query.start_date, false);
+  const end = parseQueryDate(query.end_date, true);
+  if (!start && !end) return false;
+  if (start) filters.start_date = start;
+  if (end) filters.end_date = end;
+  showFilters.value = true;
+  return true;
+};
+
+const applyModelFromQuery = (value: unknown): boolean => {
+  if (typeof value !== "string" || !value.trim()) return false;
+  filters.model = value.trim();
   showFilters.value = true;
   return true;
 };
@@ -519,56 +575,187 @@ const applyFallbackFromQuery = (value: unknown): boolean => {
 
 // Clearing a deep-linked filter also drops its URL parameter, so a later
 // query change (or refresh) cannot silently re-apply a filter the operator removed.
-const clearDeepLinkedFilter = (field: "provider" | "had_fallback") => {
-  if (field === "provider") filters.provider = "";
-  else filters.had_fallback = undefined;
+type DeepLinkChipField = "provider" | "model" | "had_fallback" | "status" | "date";
+
+const DEEP_LINK_QUERY_KEYS = [
+  "provider",
+  "model",
+  "had_fallback",
+  "status",
+  "status_code_from",
+  "status_code_to",
+  "start_date",
+  "end_date",
+  "trace_id",
+] as const;
+
+const clearDeepLinkedFilter = (field: DeepLinkChipField) => {
   const nextQuery = { ...route.query };
-  delete nextQuery[field];
+  if (field === "provider") {
+    filters.provider = "";
+    delete nextQuery.provider;
+  } else if (field === "model") {
+    filters.model = "";
+    delete nextQuery.model;
+  } else if (field === "had_fallback") {
+    filters.had_fallback = undefined;
+    delete nextQuery.had_fallback;
+  } else if (field === "status") {
+    filters.status_code = undefined;
+    filters.status_code_from = undefined;
+    filters.status_code_to = undefined;
+    delete nextQuery.status;
+    delete nextQuery.status_code_from;
+    delete nextQuery.status_code_to;
+  } else if (field === "date") {
+    filters.start_date = undefined;
+    filters.end_date = undefined;
+    delete nextQuery.start_date;
+    delete nextQuery.end_date;
+  }
   router.replace({ query: nextQuery });
 };
+
+const clearDeepLinkQueryParams = () => {
+  const nextQuery = { ...route.query };
+  let changed = false;
+  for (const key of DEEP_LINK_QUERY_KEYS) {
+    if (key in nextQuery) {
+      delete nextQuery[key];
+      changed = true;
+    }
+  }
+  if (changed) {
+    router.replace({ query: nextQuery });
+  }
+};
+
+const statusChipLabel = computed(() => {
+  const from = filters.status_code_from;
+  const to = filters.status_code_to;
+  if (from === 200 && to === 299) return "2xx";
+  if (from === 400 && to === 499) return "4xx";
+  if (from === 500 && to === 599) return "5xx";
+  if (from === 400 && to === 599) return "4xx/5xx";
+  if (from !== undefined && to !== undefined) return `${from}–${to}`;
+  if (from !== undefined) return `≥${from}`;
+  if (to !== undefined) return `≤${to}`;
+  return "";
+});
+
+const dateChipLabel = computed(() => {
+  if (!filters.start_date && !filters.end_date) return "";
+  const fmt = (iso: string) => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  };
+  if (filters.start_date && filters.end_date) {
+    return `${fmt(filters.start_date)} — ${fmt(filters.end_date)}`;
+  }
+  if (filters.start_date) return `${t("logs.from")} ${fmt(filters.start_date)}`;
+  return `${t("logs.until")} ${fmt(filters.end_date!)}`;
+});
+
+const hasDeepLinkChips = computed(() =>
+  Boolean(
+    filters.provider?.trim() ||
+    filters.model?.trim() ||
+    filters.had_fallback !== undefined ||
+    statusChipLabel.value ||
+    dateChipLabel.value
+  )
+);
 
 onMounted(() => {
   if (isComponentActive.value) {
     // Apply dashboard deep-links before the first fetch so the initial result
-    // set already reflects the filter.
-    applyStatusFromQuery(route.query.status);
+    // set already reflects the filter. Suppress the filter watchers' debounced
+    // fetch so this mount issues one initial request, not two.
+    applyingDeepLink = true;
+    if (!applyStatusFromQuery(route.query.status)) {
+      applyStatusCodeRangeFromQuery(route.query);
+    }
+    applyDateRangeFromQuery(route.query);
+    applyModelFromQuery(route.query.model);
     applyTraceFromQuery(route.query.trace_id);
     applyProviderFromQuery(route.query.provider);
     applyFallbackFromQuery(route.query.had_fallback);
     fetchLogs(true);
     startAutoRefresh();
+    void nextTick(() => {
+      applyingDeepLink = false;
+    });
   }
 });
 
 // React to dashboard deep-links arriving while the logs view is already mounted
-// (KeepAlive re-activation or in-app navigation).
+// (KeepAlive re-activation or in-app navigation). Filter watchers batch these
+// assignments into one debounced fetch.
 watch(
-  () => route.query.status,
-  (status) => {
-    if (status !== undefined) applyStatusFromQuery(status);
+  () => [route.query.status, route.query.status_code_from, route.query.status_code_to],
+  (next, prev) => {
+    if (!isComponentActive.value || route.name !== "logs") return;
+    if (!applyStatusFromQuery(next[0]) && !applyStatusCodeRangeFromQuery(route.query)) {
+      if (prev && (prev[0] !== undefined || prev[1] !== undefined || prev[2] !== undefined)) {
+        filters.status_code = undefined;
+        filters.status_code_from = undefined;
+        filters.status_code_to = undefined;
+      }
+    }
+  }
+);
+
+watch(
+  () => [route.query.start_date, route.query.end_date],
+  (next, prev) => {
+    if (!isComponentActive.value || route.name !== "logs") return;
+    if (!applyDateRangeFromQuery(route.query)) {
+      if (prev && (prev[0] !== undefined || prev[1] !== undefined)) {
+        filters.start_date = undefined;
+        filters.end_date = undefined;
+      }
+    } else if (next[0] === undefined && prev?.[0] !== undefined) {
+      filters.start_date = undefined;
+    } else if (next[1] === undefined && prev?.[1] !== undefined) {
+      filters.end_date = undefined;
+    }
+  }
+);
+
+watch(
+  () => route.query.model,
+  (model, prev) => {
+    if (!isComponentActive.value || route.name !== "logs") return;
+    if (model !== undefined) applyModelFromQuery(model);
+    else if (prev !== undefined) filters.model = "";
   }
 );
 
 watch(
   () => route.query.trace_id,
-  (traceId) => {
+  (traceId, prev) => {
     if (traceId !== undefined) applyTraceFromQuery(traceId);
+    else if (prev !== undefined) filters.trace_id = undefined;
   }
 );
 
 watch(
   () => route.query.provider,
-  (provider) => {
+  (provider, prev) => {
     if (!isComponentActive.value || route.name !== "logs") return;
     if (provider !== undefined) applyProviderFromQuery(provider);
+    else if (prev !== undefined) filters.provider = "";
   }
 );
 
 watch(
   () => route.query.had_fallback,
-  (hadFallback) => {
+  (hadFallback, prev) => {
     if (!isComponentActive.value || route.name !== "logs") return;
     if (hadFallback !== undefined) applyFallbackFromQuery(hadFallback);
+    else if (prev !== undefined) filters.had_fallback = undefined;
   }
 );
 
@@ -949,6 +1136,7 @@ const auditListAction = (log: LogListItemType): string =>
           :filters="filters"
           :active-tab="activeTab"
           @update:filters="(newFilters) => Object.assign(filters, newFilters)"
+          @clear-all="clearDeepLinkQueryParams"
         />
       </div>
 
@@ -956,7 +1144,7 @@ const auditListAction = (log: LogListItemType): string =>
            landing from Home sees which corridor is filtered without hunting
            through the collapsible panel. -->
       <div
-        v-if="filters.provider?.trim() || filters.had_fallback !== undefined"
+        v-if="hasDeepLinkChips"
         class="flex flex-none flex-wrap items-center gap-2 border-b border-border/55 bg-muted/5 px-4 sm:px-6 py-2 text-xs"
       >
         <span class="text-muted-foreground">{{ t("logs.filters") }}:</span>
@@ -971,6 +1159,51 @@ const auditListAction = (log: LogListItemType): string =>
             class="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
             :aria-label="`${t('common.clear')}: ${t('logs.provider')}`"
             @click="clearDeepLinkedFilter('provider')"
+          >
+            <X class="size-3.5" aria-hidden="true" />
+          </button>
+        </span>
+        <span
+          v-if="filters.model?.trim()"
+          data-test="model-filter-chip"
+          class="inline-flex items-center gap-1.5 h-8 max-w-full rounded-lg border border-border/55 bg-muted/35 pl-2.5 pr-1 font-mono text-xs text-foreground"
+        >
+          <span class="truncate">{{ t("logs.model") }}: {{ filters.model }}</span>
+          <button
+            type="button"
+            class="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+            :aria-label="`${t('common.clear')}: ${t('logs.model')}`"
+            @click="clearDeepLinkedFilter('model')"
+          >
+            <X class="size-3.5" aria-hidden="true" />
+          </button>
+        </span>
+        <span
+          v-if="statusChipLabel"
+          data-test="status-filter-chip"
+          class="inline-flex items-center gap-1.5 h-8 max-w-full rounded-lg border border-border/55 bg-muted/35 pl-2.5 pr-1 font-mono text-xs text-foreground"
+        >
+          <span class="truncate">{{ t("logs.status") }}: {{ statusChipLabel }}</span>
+          <button
+            type="button"
+            class="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+            :aria-label="`${t('common.clear')}: ${t('logs.status')}`"
+            @click="clearDeepLinkedFilter('status')"
+          >
+            <X class="size-3.5" aria-hidden="true" />
+          </button>
+        </span>
+        <span
+          v-if="dateChipLabel"
+          data-test="date-filter-chip"
+          class="inline-flex items-center gap-1.5 h-8 max-w-full rounded-lg border border-border/55 bg-muted/35 pl-2.5 pr-1 font-mono text-xs text-foreground"
+        >
+          <span class="truncate">{{ t("logs.dateRange") }}: {{ dateChipLabel }}</span>
+          <button
+            type="button"
+            class="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+            :aria-label="`${t('common.clear')}: ${t('logs.dateRange')}`"
+            @click="clearDeepLinkedFilter('date')"
           >
             <X class="size-3.5" aria-hidden="true" />
           </button>

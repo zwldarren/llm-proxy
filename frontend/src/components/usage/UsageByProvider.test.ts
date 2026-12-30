@@ -7,7 +7,7 @@ vi.mock("vue-i18n", () => ({ useI18n: () => ({ t: (k: string) => k }) }));
 vi.mock("@/composables/useTheme", () => ({ useTheme: () => ({ isDark: { value: false } }) }));
 vi.mock("@lucide/vue", () => {
   const Stub = () => null;
-  return { ArrowDown: Stub, ChevronRight: Stub, Database: Stub };
+  return { ArrowDown: Stub, ArrowUp: Stub, ChevronRight: Stub, Database: Stub };
 });
 
 // Stub ScrollArea + Tooltip* so list rows render directly.
@@ -109,12 +109,36 @@ describe("UsageByProvider", () => {
     expect(a).toBeLessThan(b); // 500 before 100
   });
 
-  it("re-sorts by cost when the cost header is clicked", async () => {
+  it("re-sorts by cost when the cost header is clicked, and toggles asc/desc", async () => {
     const wrapper = mountProvider();
     const buttons = wrapper.findAll("button");
-    const costBtn = buttons.find((b) => b.text().includes("home.costUsd"));
-    await costBtn!.trigger("click");
-    const text = wrapper.text();
+    const costBtn = buttons.find((b) => b.text().includes("home.costUsd"))!;
+    await costBtn.trigger("click");
+    let text = wrapper.text();
     expect(text.indexOf("gemini")).toBeLessThan(text.indexOf("openai")); // 9 before 5
+    expect(costBtn.attributes("aria-pressed")).toBe("true");
+
+    await costBtn.trigger("click"); // toggle asc: openai (5) before gemini (9)
+    text = wrapper.text();
+    expect(text.indexOf("anthropic")).toBeLessThan(text.indexOf("openai"));
+    expect(text.indexOf("openai")).toBeLessThan(text.indexOf("gemini"));
+  });
+
+  it("shares header and row column widths and computes cost shares when sorted by cost", async () => {
+    const wrapper = mountProvider();
+    const costBtn = wrapper.findAll("button").find((b) => b.text().includes("home.costUsd"))!;
+    await costBtn.trigger("click");
+    // gemini cost 9 / total cost 15 = 60.0%
+    const rows = wrapper.findAll("a");
+    expect(rows[0].text()).toContain("60.0%");
+
+    // Rank numbers use full text-muted-foreground (no /75 contrast failure)
+    expect(wrapper.html()).not.toContain("text-muted-foreground/75");
+    // Header right-hand column widths match row column widths (w-28, w-24, w-3.5)
+    const headerGroups = wrapper.findAll("div.py-1\\.5 .w-28");
+    const rowGroups = wrapper.findAll("a .w-28");
+    expect(headerGroups.length).toBe(1);
+    expect(rowGroups.length).toBe(fixture.length);
+    expect(wrapper.findAll("a .w-24").length).toBe(fixture.length);
   });
 });

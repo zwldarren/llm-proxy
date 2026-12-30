@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BarChart2, Filter, TrendingUp, X } from "@lucide/vue";
+import { Filter, TrendingUp, X } from "@lucide/vue";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { Bar, Line } from "vue-chartjs";
@@ -19,7 +19,10 @@ import {
   formatCostWithPrecision,
   formatFullDate,
   formatNumberWithSuffix,
+  parseBucketDate,
+  truncateModelIdMiddle,
 } from "@/utils/format";
+import { formatBucketHour } from "@/utils/usageTime";
 import { createCategoricalColorScale, withAlpha } from "@/utils/colorPalette";
 import type { HourlyUsageBucket } from "@/types/schemas";
 import { registerBarChart } from "@/lib/charts";
@@ -52,12 +55,15 @@ interface Props {
   /** Hour buckets for short ranges; empty or absent falls back to dailyUsage. */
   hourlyBuckets?: HourlyUsageBucket[];
   granularity?: "hour" | "day";
+  /** True when the hourly fetch failed, so the chart shows an explicit error + retry. */
+  loadError?: boolean;
   /** Drop the chart's own card chrome when it is embedded in another surface. */
   bare?: boolean;
 }
 
 const props = defineProps<Props>();
-const { t } = useI18n();
+const emit = defineEmits<{ retry: [] }>();
+const { t, locale } = useI18n();
 
 const { isDark, themeColors } = useChartTheme();
 
@@ -68,6 +74,7 @@ const chartStyle = ref<"area" | "bar">("area");
 /** One x-axis bucket — daily or hourly — with its per-model rows. */
 interface UsageSeries {
   key: string;
+  bucketStart?: string;
   by_model: DailyModelUsage[];
 }
 
@@ -82,14 +89,36 @@ const series = computed<UsageSeries[]>(() => {
   if (isHourly.value) {
     return (props.hourlyBuckets ?? []).map((bucket) => ({
       key: bucket.bucket,
+      bucketStart: bucket.bucket_start,
       by_model: bucket.by_model ?? [],
     }));
   }
   // The stats payload is assembled server-side; a field missing from it must
   // degrade to an empty chart rather than take the console down with a
   // `Cannot read properties of undefined (reading 'map')`.
-  return (props.dailyUsage ?? []).map((day) => ({ key: day.date, by_model: day.by_model }));
+  return (props.dailyUsage ?? []).map((day) => ({
+    key: day.date,
+    by_model: day.by_model ?? [],
+  }));
 });
+
+const bucketDate = (item: UsageSeries): Date =>
+  item.bucketStart ? new Date(item.bucketStart) : parseBucketDate(item.key);
+
+const localDay = (d: Date): number =>
+  d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+
+const spansMultipleDays = computed(() => {
+  if (!isHourly.value || series.value.length < 2) return false;
+  return (
+    localDay(bucketDate(series.value[0]!)) !==
+    localDay(bucketDate(series.value[series.value.length - 1]!))
+  );
+});
+
+const showHourDate = computed(() => spansMultipleDays.value || series.value.length > 24);
+const pad2 = (n: number): string => String(n).padStart(2, "0");
+const hourMinute = (d: Date): string => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 
 // Human label for a chart-type value, shared by the aria label and the toggle
 // buttons so the two never drift apart.
@@ -104,7 +133,7 @@ const chartTypeLabel = (type: (typeof chartType)["value"]): string => {
   }
 };
 
-// Selected models filter (empty = all)
+// Selected models filter (empty = all or Top-N per showTopN)
 const selectedModels = ref<Set<string>>(new Set());
 
 // Show top N models toggle
@@ -116,6 +145,45 @@ const showTopN = ref<number | null>(5);
 // 10-series cap below. A model keeps its color across Top-5/Top-10/filter
 // toggles and reloads, and chart series match the hue dots in the filter.
 const colorScale = computed(() => createCategoricalColorScale(allModels.value));
+
+// When ranking by cost or tokens pulls a model ranked #11+ by requests into
+// displayModels, assign it an unused palette slot so it never collides with #1.
+const displayedColors = computed(() => {
+  const rankByName = new Map(allModels.value.map((m, i) => [m, i]));
+  const slotNames = allModels.value.slice(0, MAX_DISPLAY_MODELS);
+  const usedSlots = new Set<number>();
+  const resolved = new Map<string, string>();
+  const fallbackScale = createCategoricalColorScale(slotNames);
+
+  for (const model of displayModels.value) {
+    const rank = rankByName.get(model);
+    if (rank !== undefined && rank < MAX_DISPLAY_MODELS && !usedSlots.has(rank)) {
+      usedSlots.add(rank);
+      resolved.set(model, fallbackScale(model, isDark.value));
+    }
+  }
+  const slotLookup = allModels.value.slice(0, MAX_DISPLAY_MODELS);
+  for (const model of displayModels.value) {
+    if (resolved.has(model)) continue;
+    let free = -1;
+    for (let s = 0; s < MAX_DISPLAY_MODELS; s++) {
+      if (!usedSlots.has(s)) {
+        free = s;
+        break;
+      }
+    }
+    if (free !== -1 && slotLookup[free] !== undefined) {
+      usedSlots.add(free);
+      resolved.set(model, fallbackScale(slotLookup[free]!, isDark.value));
+    } else {
+      resolved.set(model, colorScale.value(model, isDark.value));
+    }
+  }
+  return resolved;
+});
+
+const seriesColor = (modelName: string): string =>
+  displayedColors.value.get(modelName) ?? colorScale.value(modelName, isDark.value);
 
 // Get total usage for each model (for ranking)
 const modelTotals = computed(() => {
@@ -174,17 +242,40 @@ const topNModels = computed(() => {
 // what the color scale's prime hue slots guarantee distinct colors for.
 const MAX_DISPLAY_MODELS = 10;
 
-// Display models (filtered by selection or top N, capped at MAX_DISPLAY_MODELS)
+// Explicit selection contract: selectedModels wins when non-empty; otherwise
+// showTopN = n plots Top-N and showTopN = null plots All (capped at 10 series).
 const displayModels = computed(() => {
   if (selectedModels.value.size > 0) {
     return allModels.value.filter((m) => selectedModels.value.has(m)).slice(0, MAX_DISPLAY_MODELS);
   }
-  return topNModels.value.slice(0, MAX_DISPLAY_MODELS);
+  if (showTopN.value !== null) {
+    return topNModels.value.slice(0, MAX_DISPLAY_MODELS);
+  }
+  return allModels.value.slice(0, MAX_DISPLAY_MODELS);
 });
+
+const displayedModelSet = computed(() => new Set(displayModels.value));
 
 // True when the manual selection hit the cap — unchecked rows in the filter
 // popover become disabled until the user deselects something.
 const selectionAtCap = computed(() => selectedModels.value.size >= MAX_DISPLAY_MODELS);
+
+const modelFilterButtonLabel = computed(() =>
+  selectedModels.value.size === 1
+    ? t("home.modelFilterCountOne", { n: selectedModels.value.size })
+    : t("home.modelFilterCountMany", { n: selectedModels.value.size })
+);
+
+const filterTriggerLabel = computed(() => {
+  if (selectedModels.value.size > 0) return modelFilterButtonLabel.value;
+  if (showTopN.value && allModels.value.length > showTopN.value) {
+    return t("home.topNForMetric", {
+      n: showTopN.value,
+      metric: chartTypeLabel(chartType.value),
+    });
+  }
+  return t("home.allModels");
+});
 
 /**
  * Whether the range carries any traffic.
@@ -206,78 +297,94 @@ const chartAriaLabel = computed(() =>
   t("home.trendsChartSummary", { type: chartTypeLabel(chartType.value) })
 );
 
-/**
- * Text alternative for the canvas: one row per bucket with the stacked total,
- * formatted like the tooltip and keyed by the bucket so an hourly range
- * spanning days cannot collide on a repeated "00:00".
- */
 /** One number formatted the way the active metric is read. */
 const formatMetric = (value: number): string =>
   chartType.value === "cost" ? formatCostWithPrecision(value) : formatNumberWithSuffix(value);
 
 /**
  * Bucket total across the plotted series (the displayed models, after any
- * filter). The a11y table and the tooltip title both report it: the table used
- * to carry it alone, so a sighted reader saw only the per-model split and never
- * the number a screen-reader user was given.
+ * filter). The tooltip title reports it alongside the per-model split.
  */
 const bucketTotal = (index: number): number =>
   chartData.value.datasets.reduce((sum, dataset) => sum + (Number(dataset.data[index]) || 0), 0);
 
+const a11yColumns = computed(() => displayModels.value);
+
 const chartA11yRows = computed<ChartDataTableRow[]>(() =>
-  series.value.map((bucket, index) => ({
+  series.value.map((bucket) => ({
     key: bucket.key,
-    label: fullBucketLabel(bucket.key),
-    values: [formatMetric(bucketTotal(index))],
+    label: fullBucketLabel(bucket),
+    values: displayModels.value.map((model) => {
+      const row = bucket.by_model.find((m) => m.model === model);
+      return formatMetric(row ? metricValue(row) : 0);
+    }),
   }))
 );
 
-/** Short axis label: "14:00" for hourly buckets, "Sep 27" for daily. */
-const axisLabel = (key: string): string => {
-  if (isHourly.value) return key.slice(11, 16);
-  return formatChartDate(key);
+/** Short axis label: local "14:00" (date-qualified across days) or "Sep 27". */
+const axisLabel = (item: UsageSeries): string => {
+  if (isHourly.value) {
+    return formatBucketHour(item.bucketStart ?? item.key, showHourDate.value, locale.value);
+  }
+  return formatChartDate(item.key);
 };
 
-/** Unambiguous label for non-visual contexts: the day stays attached. */
-const fullBucketLabel = (key: string): string =>
-  isHourly.value
-    ? `${formatChartDate(key.slice(0, 10))} ${key.slice(11, 16)}`
-    : formatChartDate(key);
-
-/** Tooltip header: bucket range, day-qualified once the axis spans days. */
-const bucketTitle = (key: string): string => {
+/** Unambiguous label for non-visual contexts: local day stays attached. */
+const fullBucketLabel = (item: UsageSeries): string => {
   if (isHourly.value) {
-    const hour = key.slice(11, 13);
-    const range = `${hour}:00 ~ ${hour}:59`;
-    return series.value.length > 24 ? `${formatChartDate(key.slice(0, 10))} ${range}` : range;
+    const d = bucketDate(item);
+    return `${d.toLocaleDateString(locale.value, { year: "numeric", month: "short", day: "numeric" })} ${hourMinute(d)}`;
   }
-  return formatFullDate(key);
+  return formatFullDate(item.key);
+};
+
+/** Tooltip header: local half-open bucket range, day-qualified across days. */
+const bucketTitle = (item: UsageSeries): string => {
+  if (isHourly.value) {
+    const start = bucketDate(item);
+    const end = new Date(start.getTime() + 3_600_000);
+    const range = `${hourMinute(start)}–${hourMinute(end)}`;
+    if (showHourDate.value) {
+      return `${start.toLocaleDateString(locale.value, { month: "short", day: "numeric" })} ${range}`;
+    }
+    return range;
+  }
+  return formatFullDate(item.key);
 };
 
 // Toggle model selection (adding is blocked once the cap is reached)
 const toggleModel = (model: string) => {
-  if (selectedModels.value.has(model)) {
-    selectedModels.value.delete(model);
-  } else {
-    if (selectionAtCap.value) return;
-    selectedModels.value.add(model);
-  }
-  if (selectedModels.value.size > 0) {
+  // Leaving Top-N mode materializes the plotted Top-N set first, so unchecking
+  // one model removes just that model instead of switching to "all except it".
+  if (selectedModels.value.size === 0 && showTopN.value !== null) {
+    selectedModels.value = new Set(topNModels.value.slice(0, MAX_DISPLAY_MODELS));
     showTopN.value = null;
   }
+  const next = new Set(selectedModels.value);
+  if (next.has(model)) {
+    next.delete(model);
+  } else {
+    if (next.size >= MAX_DISPLAY_MODELS) return;
+    next.add(model);
+  }
+  selectedModels.value = next;
 };
 
 // Select only top N models
 const selectTopN = (n: number) => {
-  selectedModels.value.clear();
+  selectedModels.value = new Set();
   showTopN.value = n;
 };
 
-// Clear all filters
+// Clear all filters back to Top 5
 const clearFilters = () => {
-  selectedModels.value.clear();
+  selectedModels.value = new Set();
   showTopN.value = 5;
 };
+
+// Keep Chart.js legend clicks from hiding individual series behind a legend
+// state that the tooltip total, model checkboxes and a11y table don't share.
+const disableLegendToggle = () => {};
 
 /**
  * Shorten a model id for the legend without erasing what distinguishes it.
@@ -288,16 +395,12 @@ const clearFilters = () => {
  * both the family prefix and the version/date suffix, which is the part that
  * differs.
  */
-const truncateModelName = (name: string, maxLength = 20): string => {
-  if (name.length <= maxLength) return name;
-  const head = Math.ceil((maxLength - 1) / 2);
-  const tail = maxLength - 1 - head;
-  return `${name.slice(0, head)}…${name.slice(name.length - tail)}`;
-};
+const truncateModelName = (name: string, maxLength = 20): string =>
+  truncateModelIdMiddle(name, maxLength);
 
 // Prepare chart data based on chart type (Bar mode)
 const chartData = computed(() => {
-  const labels = series.value.map((bucket) => axisLabel(bucket.key));
+  const labels = series.value.map((bucket) => axisLabel(bucket));
   const datasets: Array<{
     label: string;
     data: number[];
@@ -307,25 +410,17 @@ const chartData = computed(() => {
     categoryPercentage: number;
   }> = [];
 
-  displayModels.value.forEach((modelName, _index) => {
+  displayModels.value.forEach((modelName) => {
     const data = series.value.map((bucket) => {
       const modelData = bucket.by_model.find((m) => m.model === modelName);
       if (!modelData) return 0;
-
-      switch (chartType.value) {
-        case "cost":
-          return modelData.cost;
-        case "tokens":
-          return modelData.input_tokens + modelData.output_tokens;
-        default:
-          return modelData.requests;
-      }
+      return metricValue(modelData);
     });
 
     datasets.push({
       label: truncateModelName(modelName),
       data,
-      backgroundColor: colorScale.value(modelName, isDark.value),
+      backgroundColor: seriesColor(modelName),
       borderRadius: 2,
       barPercentage: 0.72,
       categoryPercentage: 0.82,
@@ -342,7 +437,7 @@ const chartData = computed(() => {
 const areaChartData = computed(() => ({
   labels: chartData.value.labels,
   datasets: displayModels.value.map((modelName, idx) => {
-    const stroke = colorScale.value(modelName, isDark.value);
+    const stroke = seriesColor(modelName);
     return {
       label: truncateModelName(modelName),
       data: chartData.value.datasets[idx]?.data ?? [],
@@ -360,21 +455,27 @@ const areaChartData = computed(() => ({
   }),
 }));
 
+const formatCostAxisTick = (value: number): string => {
+  if (value === 0) return "$0";
+  const precision = value < 0.01 ? 4 : value < 1 ? 3 : 2;
+  return formatCostWithPrecision(value, precision);
+};
+
 // Chart options (Bar mode)
-const chartOptions = computed(() =>
-  baseBarChartOptions(themeColors.value, {
-    interactionMode: "nearest",
+const chartOptions = computed(() => {
+  const base = baseBarChartOptions(themeColors.value, {
+    interactionMode: "index",
     xMaxTicksLimit: isHourly.value ? 8 : 7,
     yPrecision: chartType.value === "cost" ? undefined : 0,
     yTickLabel: (value) =>
-      chartType.value === "cost" ? `$${value}` : formatNumberWithSuffix(value),
+      chartType.value === "cost" ? formatCostAxisTick(value) : formatNumberWithSuffix(value),
     tooltip: {
       title: (items: TooltipItem<"bar">[]) => {
         const first = items[0];
         if (!first) return "";
         const bucket = series.value[first.dataIndex];
         if (!bucket) return "";
-        return `${bucketTitle(bucket.key)}    ${formatMetric(bucketTotal(first.dataIndex))}`;
+        return `${bucketTitle(bucket)} · ${formatMetric(bucketTotal(first.dataIndex))}`;
       },
       label: (context: TooltipItem<"bar">) => {
         const value = context.raw as number;
@@ -387,23 +488,30 @@ const chartOptions = computed(() =>
         return ` ${label}: ${formattedValue}`;
       },
     },
-  })
-);
+  });
+  return {
+    ...base,
+    plugins: {
+      ...base.plugins,
+      legend: { ...base.plugins.legend, onClick: disableLegendToggle },
+    },
+  };
+});
 
 // Chart options (Area mode)
-const areaChartOptions = computed(() =>
-  baseAreaChartOptions(themeColors.value, {
+const areaChartOptions = computed(() => {
+  const base = baseAreaChartOptions(themeColors.value, {
     xMaxTicksLimit: isHourly.value ? 8 : 7,
     yPrecision: chartType.value === "cost" ? undefined : 0,
     yTickLabel: (value) =>
-      chartType.value === "cost" ? `$${value}` : formatNumberWithSuffix(value),
+      chartType.value === "cost" ? formatCostAxisTick(value) : formatNumberWithSuffix(value),
     tooltip: {
       title: (items: TooltipItem<"line">[]) => {
         const first = items[0];
         if (!first) return "";
         const bucket = series.value[first.dataIndex];
         if (!bucket) return "";
-        return `${bucketTitle(bucket.key)}    ${formatMetric(bucketTotal(first.dataIndex))}`;
+        return `${bucketTitle(bucket)} · ${formatMetric(bucketTotal(first.dataIndex))}`;
       },
       label: (context: TooltipItem<"line">) => {
         const value = context.raw as number;
@@ -416,14 +524,26 @@ const areaChartOptions = computed(() =>
         return ` ${label}: ${formattedValue}`;
       },
     },
-  })
-);
+  });
+  return {
+    ...base,
+    plugins: {
+      ...base.plugins,
+      legend: { ...base.plugins.legend, onClick: disableLegendToggle },
+    },
+  };
+});
 </script>
 
 <template>
   <FlightCard :variant="props.bare ? 'bare' : 'card'" class="flex flex-col overflow-hidden">
-    <PanelHeader :icon="TrendingUp" icon-class="text-action-amber" :title="t('home.usageTrends')">
-      <SegmentedControl :aria-label="t('home.usageTrends')" size="sm">
+    <PanelHeader
+      :icon="TrendingUp"
+      icon-class="text-muted-foreground"
+      :title="t('home.usageTrends')"
+      class="h-14 min-h-14 flex-nowrap py-2"
+    >
+      <SegmentedControl :aria-label="t('home.chartMetricAria')" size="sm" class="flex-nowrap">
         <SegmentedControlItem
           v-for="opt in ['requests', 'cost', 'tokens'] as const"
           :key="opt"
@@ -433,32 +553,35 @@ const areaChartOptions = computed(() =>
           {{ chartTypeLabel(opt) }}
         </SegmentedControlItem>
       </SegmentedControl>
+    </PanelHeader>
 
+    <div
+      class="flex h-12 min-h-12 flex-nowrap items-center justify-between gap-2 overflow-x-auto scrollbar-none border-b border-border/40 px-4 sm:px-5"
+    >
       <!-- Area / Bar visual switcher -->
-      <Button
-        variant="outline"
+      <SegmentedControl
+        :aria-label="t('home.chartStyleAria')"
         size="sm"
-        class="h-8 px-2 text-xs bg-background/70"
-        :title="chartStyle === 'area' ? t('home.chartModeBar') : t('home.chartModeArea')"
-        :aria-label="chartStyle === 'area' ? t('home.chartModeBar') : t('home.chartModeArea')"
-        @click="chartStyle = chartStyle === 'area' ? 'bar' : 'area'"
+        class="shrink-0 flex-nowrap"
       >
-        <BarChart2 v-if="chartStyle === 'area'" class="size-3.5 text-muted-foreground" />
-        <TrendingUp v-else class="size-3.5 text-muted-foreground" />
-      </Button>
+        <SegmentedControlItem :active="chartStyle === 'bar'" @click="chartStyle = 'bar'">
+          {{ t("home.chartModeBar") }}
+        </SegmentedControlItem>
+        <SegmentedControlItem :active="chartStyle === 'area'" @click="chartStyle = 'area'">
+          {{ t("home.chartModeArea") }}
+        </SegmentedControlItem>
+      </SegmentedControl>
 
-      <!-- Model filter (unchanged behavior) -->
-      <Popover v-if="allModels.length > 0">
+      <!-- Model filter -->
+      <Popover v-if="allModels.length > 1">
         <PopoverTrigger as-child>
-          <Button variant="outline" size="sm" class="h-8 gap-1.5 text-xs bg-background">
+          <Button
+            variant="outline"
+            size="sm"
+            class="h-8 shrink-0 gap-1.5 whitespace-nowrap text-xs bg-background"
+          >
             <Filter class="w-3.5 h-3.5 text-muted-foreground" />
-            <span v-if="selectedModels.size === 0 && showTopN">{{
-              t("home.topNForMetric", { n: showTopN, metric: chartTypeLabel(chartType) })
-            }}</span>
-            <span v-else-if="selectedModels.size > 0"
-              >{{ selectedModels.size }} {{ t("models.title") }}</span
-            >
-            <span v-else>{{ t("common.filterAll") }}</span>
+            <span>{{ filterTriggerLabel }}</span>
           </Button>
         </PopoverTrigger>
         <PopoverContent class="w-80 p-0" align="end">
@@ -491,15 +614,18 @@ const areaChartOptions = computed(() =>
                 :active="showTopN === 5 && selectedModels.size === 0"
                 @click="selectTopN(5)"
               >
-                {{ t("home.topNForMetric", { n: 5, metric: chartTypeLabel(chartType) }) }}
+                {{ t("home.topN", { n: 5 }) }}
               </SegmentedControlItem>
               <SegmentedControlItem
                 :active="showTopN === 10 && selectedModels.size === 0"
                 @click="selectTopN(10)"
               >
-                {{ t("home.topNForMetric", { n: 10, metric: chartTypeLabel(chartType) }) }}
+                {{ t("home.topN", { n: 10 }) }}
               </SegmentedControlItem>
             </SegmentedControl>
+            <p class="mt-1.5 text-[11px] text-muted-foreground">
+              {{ t("home.rankedBy", { metric: chartTypeLabel(chartType) }) }}
+            </p>
           </div>
           <div class="max-h-60 overflow-y-auto p-2 space-y-1">
             <label
@@ -507,7 +633,7 @@ const areaChartOptions = computed(() =>
               :key="model"
               class="w-full flex touch-target items-center justify-between px-3 py-2 rounded text-sm transition-colors min-h-9 max-sm:min-h-11 cursor-pointer"
               :class="
-                !selectedModels.has(model) && selectionAtCap
+                !displayedModelSet.has(model) && selectionAtCap
                   ? 'opacity-40 cursor-not-allowed'
                   : 'hover:bg-muted'
               "
@@ -517,14 +643,14 @@ const areaChartOptions = computed(() =>
                   class="w-2.5 h-2.5 rounded-full shrink-0 ring-1 ring-inset ring-muted-foreground/20 dark:ring-muted-foreground/30"
                   aria-hidden="true"
                   :style="{
-                    backgroundColor: colorScale(model, isDark),
+                    backgroundColor: seriesColor(model),
                   }"
                 />
                 {{ model }}
               </span>
               <Checkbox
-                :model-value="selectedModels.has(model)"
-                :disabled="!selectedModels.has(model) && selectionAtCap"
+                :model-value="displayedModelSet.has(model)"
+                :disabled="!displayedModelSet.has(model) && selectionAtCap"
                 :aria-label="model"
                 @update:model-value="toggleModel(model)"
               />
@@ -532,11 +658,20 @@ const areaChartOptions = computed(() =>
           </div>
         </PopoverContent>
       </Popover>
-    </PanelHeader>
+    </div>
 
     <!-- Chart canvas -->
     <div class="px-4 sm:px-5 pb-4 pt-3">
-      <div v-if="hasData" class="relative w-full h-72 md:h-85">
+      <div
+        v-if="loadError"
+        class="flex h-72 flex-col items-center justify-center gap-3 text-center text-sm text-muted-foreground md:h-85"
+      >
+        <span>{{ t("home.chartLoadFailed") }}</span>
+        <Button variant="outline" size="sm" @click="emit('retry')">
+          {{ t("common.retry") }}
+        </Button>
+      </div>
+      <div v-else-if="hasData" class="relative w-full h-72 md:h-85">
         <Line
           v-if="chartStyle === 'area'"
           role="img"
@@ -556,11 +691,14 @@ const areaChartOptions = computed(() =>
         <ChartDataTable
           :caption="chartAriaLabel"
           :row-header="t('logs.timestamp')"
-          :columns="[chartTypeLabel(chartType)]"
+          :columns="a11yColumns"
           :rows="chartA11yRows"
         />
       </div>
-      <div v-else class="py-12 text-center text-muted-foreground text-sm">
+      <div
+        v-else
+        class="flex h-72 items-center justify-center text-center text-sm text-muted-foreground md:h-85"
+      >
         {{ t("home.usageTrendsEmpty") }}
       </div>
     </div>

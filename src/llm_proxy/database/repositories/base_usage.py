@@ -204,31 +204,29 @@ class BaseUsageRepository(BaseRepository):
             data[item[key_name]] = item
         return data
 
-    def _day_bucket_expr(self) -> Any:
-        """The UTC day bucket (``YYYY-MM-DD``) of a usage row.
+    def _day_bucket_expr(self, tz_offset_minutes: int = 0) -> Any:
+        """The day bucket (``YYYY-MM-DD``) of a usage row in the given zone.
 
-        The API parses ``start_date``/``end_date`` as UTC days, so buckets are
-        UTC on both backends; SQLite's ``'localtime'`` modifier would follow the
-        server's zone instead.
+        Shifting the epoch before rendering in UTC keeps the bucket independent
+        of both the server zone and the connection TimeZone. Offset 0 is UTC.
         """
+        offset_seconds = tz_offset_minutes * 60
         if is_sqlite():
-            # `unixepoch` renders the epoch in UTC; adding `'localtime'` would
-            # bucket by the server's wall clock.
-            return func.date(self.model.timestamp, "unixepoch")
-        # `timezone('UTC', …)` pins the wall clock, so the bucket does not
-        # depend on the connection's TimeZone setting.
-        return func.date_trunc(
-            "day", func.timezone("UTC", func.to_timestamp(self.model.timestamp))
-        ).cast(Date)
+            ts = self.model.timestamp + offset_seconds if offset_seconds else self.model.timestamp
+            return func.date(ts, "unixepoch")
+        ts = self.model.timestamp + offset_seconds if offset_seconds else self.model.timestamp
+        return func.date_trunc("day", func.timezone("UTC", func.to_timestamp(ts))).cast(Date)
 
-    def _hour_bucket_expr(self) -> Any:
-        """The UTC hour bucket (``YYYY-MM-DD HH:00``) of a usage row."""
+    def _hour_bucket_expr(self, tz_offset_minutes: int = 0) -> Any:
+        """The hour bucket (``YYYY-MM-DD HH:00``) of a usage row in the given zone."""
+        offset_seconds = tz_offset_minutes * 60
+        ts = self.model.timestamp + offset_seconds if offset_seconds else self.model.timestamp
         if is_sqlite():
-            return func.strftime("%Y-%m-%d %H:00", self.model.timestamp, "unixepoch")
+            return func.strftime("%Y-%m-%d %H:00", ts, "unixepoch")
         return func.to_char(
             func.date_trunc(
                 "hour",
-                func.timezone("UTC", func.to_timestamp(self.model.timestamp)),
+                func.timezone("UTC", func.to_timestamp(ts)),
             ),
             "YYYY-MM-DD HH24:00",
         )
@@ -242,15 +240,20 @@ class BaseUsageRepository(BaseRepository):
         end_ts: float,
         step: timedelta,
         key_format: str,
+        tz_offset_minutes: int = 0,
     ) -> None:
         """Zero-fill every empty `step` between start_ts and end_ts.
 
-        The keys are rendered in UTC to line up with the bucket expressions.
+        Keys are rendered at ``ts + tz_offset_minutes * 60`` in UTC so they
+        match the shifted bucket expressions.
         """
-        current = datetime.fromtimestamp(start_ts, tz=UTC).replace(
+        offset_seconds = tz_offset_minutes * 60
+        current = datetime.fromtimestamp(start_ts + offset_seconds, tz=UTC).replace(
             minute=0, second=0, microsecond=0
         )
-        last = datetime.fromtimestamp(end_ts, tz=UTC).replace(minute=0, second=0, microsecond=0)
+        last = datetime.fromtimestamp(end_ts + offset_seconds, tz=UTC).replace(
+            minute=0, second=0, microsecond=0
+        )
         if (last - current) / step >= BaseUsageRepository._MAX_FILL_BUCKETS:
             return
 
@@ -270,6 +273,7 @@ class BaseUsageRepository(BaseRepository):
         user_id: int | None = None,
         api_key_name: str | None = None,
         model: str | None = None,
+        tz_offset_minutes: int = 0,
     ) -> dict[str, float | int | None]:
         """Aggregated usage statistics.
 
@@ -494,6 +498,7 @@ class BaseUsageRepository(BaseRepository):
         user_id: int | None = None,
         api_key_name: str | None = None,
         model: str | None = None,
+        tz_offset_minutes: int = 0,
     ) -> list[dict[str, Any]]:
 
         filters = self._build_time_filters(
@@ -505,7 +510,7 @@ class BaseUsageRepository(BaseRepository):
             model=model,
         )
 
-        date_func = self._day_bucket_expr()
+        date_func = self._day_bucket_expr(tz_offset_minutes)
 
         data_by_date = await self._aggregate_by_bucket(date_func, "date", filters, log_type)
 
@@ -536,6 +541,7 @@ class BaseUsageRepository(BaseRepository):
                 end_ts=end_ts,
                 step=timedelta(days=1),
                 key_format="%Y-%m-%d",
+                tz_offset_minutes=tz_offset_minutes,
             )
 
         for day in data_by_date.values():
@@ -555,6 +561,7 @@ class BaseUsageRepository(BaseRepository):
         user_id: int | None = None,
         api_key_name: str | None = None,
         model: str | None = None,
+        tz_offset_minutes: int = 0,
     ) -> list[dict[str, Any]]:
 
         filters = self._build_time_filters(
@@ -566,7 +573,7 @@ class BaseUsageRepository(BaseRepository):
             model=model,
         )
 
-        hour_func = self._hour_bucket_expr()
+        hour_func = self._hour_bucket_expr(tz_offset_minutes)
 
         data_by_bucket = await self._aggregate_by_bucket(hour_func, "bucket", filters, log_type)
 
@@ -599,6 +606,7 @@ class BaseUsageRepository(BaseRepository):
                 end_ts=end_ts,
                 step=timedelta(hours=1),
                 key_format="%Y-%m-%d %H:00",
+                tz_offset_minutes=tz_offset_minutes,
             )
 
         for bucket in data_by_bucket.values():

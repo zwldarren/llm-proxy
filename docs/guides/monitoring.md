@@ -31,7 +31,9 @@ curl -s http://localhost:8080/api/health/ready | jq .
 | Latest log timestamp and total count (lightweight, for polling) | `GET /api/logs/stats` |
 | Client disconnects | Logs with status **499**; counted in `summary.cancelled_requests` and excluded from the success rate |
 
-Usage buckets are always UTC days and hours regardless of server timezone: a `start_date` without an offset selects a UTC day, and `daily_usage` keys are UTC dates. Pass a full ISO timestamp with an offset to query a local day.
+Usage buckets default to UTC days and hours regardless of server timezone: a `start_date` without an offset selects a UTC day, and `daily_usage` keys are UTC dates. The Usage dashboard passes local wall-clock ISO bounds (with UTC offsets) together with `tz_offset_minutes`, so its presets and buckets follow the browser's local time. API clients can pass `tz_offset_minutes` (offset in minutes, `-840` to `840`) with full ISO `start_date`/`end_date` values to get buckets aligned to a local timezone; omitting it or passing `0` keeps UTC buckets. Hourly buckets also return `bucket_start`, the exact UTC instant when that hour begins.
+
+`summary` also includes `fallback_requests` (endpoint requests in the window with `fallback_count > 0`) and `recorded_requests` (endpoint request count recorded in `usage_records`). On the Usage dashboard, provider and model breakdowns come from `usage_records`, so `total_requests` from `request_logs` can be slightly higher when failed requests were not recorded as usage.
 
 The success rate excludes 499 client disconnects (`summary.cancelled_requests`). It is `null` when every request in the range was cancelled.
 

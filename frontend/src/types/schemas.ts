@@ -1410,6 +1410,10 @@ export interface UsageSummary {
   total_cache_read_tokens: number;
   total_cached_prompt_tokens: number;
   cache_savings_usd: number;
+  /** Endpoint requests in this window with had_fallback (fallback_count > 0). */
+  fallback_requests?: number;
+  /** Requests per endpoint row summed from usage_records; differs from total_requests when unrecorded errors exist. */
+  recorded_requests?: number;
 }
 
 export interface UsageByProvider {
@@ -1470,10 +1474,15 @@ export interface UsageStatsFilter {
   end_date?: string;
   log_type?: string;
   model?: string;
+  /** Local UTC offset in minutes (e.g. -480 for UTC-8) so bucket boundaries follow local wall time. */
+  tz_offset_minutes?: number;
 }
 
 export interface HourlyUsageBucket {
-  bucket: string; // "YYYY-MM-DD HH:00"
+  /** Local wall-clock bucket label when tz_offset_minutes is passed ("YYYY-MM-DD HH:00"). */
+  bucket: string;
+  /** Exact UTC start of this bucket as ISO-8601, used for local-time axis labels. */
+  bucket_start?: string;
   requests: number;
   cost: number;
   input_tokens: number;

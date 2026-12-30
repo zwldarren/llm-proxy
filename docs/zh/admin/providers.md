@@ -112,9 +112,12 @@ thought signature 的回放规则：真正的 Anthropic 会校验签名；DeepSe
 - 令牌生命周期：访问令牌（约 1 小时）与轮换刷新令牌（约 30 天）落盘加密存储，并在临近过期或上游返回 `401` 时自动刷新。
 - 模型列表：拉取模型时携带 OAuth 访问令牌请求 `GET /v1/models`，返回当前已登录账号可见的模型目录。
 
-### 在「提供商」页面查看额度与余额
+### 在「提供商」和「使用统计」页面查看订阅额度与预估
 
-支持上游查询的提供商类型（`command-code`、`opencode-go`、`openai-chatgpt`、`deepseek`、`openrouter`、`ollama-cloud`）会在**提供商**表格中显示**额度 / 余额**列，并在编辑侧边栏中提供**额度**标签页。列表视图同样显示紧凑摘要，点击即可打开详情弹窗，查看各窗口进度条、重置倒计时、余额明细并手动刷新。查询结果默认缓存 60 秒，修改提供商配置后会立即重新拉取。
+支持上游额度或余额查询的提供商类型（`command-code`、`opencode-go`、`openai-chatgpt`、`deepseek`、`openrouter`、`ollama-cloud`）在控制台中有两处入口（仅管理员可见）：
+
+- **提供商**（`/config/providers`）列表上方显示完整的 **订阅额度与预估** 区块，包含各窗口进度条、余额、预估消耗和单卡详情。它只查询支持额度查询的提供商，窗口按上游自身的周期重置，不受仪表盘日期筛选影响。每个窗口在进度条上方显示剩余百分比，下方并排展示重置倒计时（或重置周期）与预计耗尽时间（用量数据足够时才显示）；按模型的额度折算明细默认折叠、点击展开，用量折算汇总固定在各卡底部对齐展示。账户余额排在窗口之前且只显示一次，同时作为窗口和余额上报的密钥限额也只展示一次。右上角 **刷新** 按钮会跳过 60 秒缓存、一次性重新拉取所有列出的提供商，旁边的箭头按钮可折叠或展开该区块。
+- **使用统计**（`/`）在提供商标签行下方放一条紧凑的 **订阅额度与预估** 摘要条，既不挤占首屏图表，又能一眼看到额度余量。每个提供商显示为一个小标签，附带剩余百分比或余额；上游拒绝凭据时只显示简短的不可用提示，不展开错误详情。点击标签或 **详情** 会跳转到 **提供商** 页面查看完整面板。当没有配置支持配额查询的提供商时，摘要条自动隐藏。
 
 | 提供商类型 | 上游数据来源 | 显示内容 |
 | --- | --- | --- |
@@ -122,8 +125,8 @@ thought signature 的回放规则：真正的 Anthropic 会校验签名；DeepSe
 | `command-code` | `api.commandcode.ai` 的 `GET /alpha/billing/credits` 和 `GET /alpha/billing/subscriptions` | 月度额度、额外额度、套餐名称和 5 小时 / 每周消费窗口。订阅详情接口超时或失败时仍正常显示额度和窗口。 |
 | `deepseek` | `GET /user/balance`（自动从 `base_url` 去掉末尾 `/v1`） | 按币种（`CNY`、`USD`）的可用余额、赠送与充值拆分，以及当前余额是否足够调用 API。 |
 | `openrouter` | `GET /api/v1/credits` 和 `GET /api/v1/key` | 密钥有权限时显示账户总余额（`total_credits - total_usage`）和单密钥限额。普通推理密钥访问 `/credits` 常返回 `403`，此时控制台明确提示账户余额不可见，并仅在设置了单密钥限额或预算时展示密钥限额；查看账户总余额需使用管理密钥或组织管理员密钥。 |
-| `openai-chatgpt` | 见下方说明 | 通过可选的 Codex 伴随登录读取共享套餐窗口，或跳转到 ChatGPT 设置查看。 |
-| `ollama-cloud` | `GET /api/balance` | 新计划显示月度额度（`allowance_usd` 内的剩余 `balance_usd`，在周期结束时重置）和额外额度。旧计划显示会话与每周剩余百分比窗口，以及额外额度。 |
+| `openai-chatgpt` | `GET /backend-api/wham/usage`（先用 Codex 伴随令牌核验 `/chatpass/apps` 注册项） | 通过可选的 Codex 伴随登录读取共享套餐窗口，或跳转到 ChatGPT 设置查看。上游未给 `reset_at` 时用 `reset_after_seconds` 推算重置时间；额度点数（`credits`）按点数显示，不当作美元。 |
+| `ollama-cloud` | `GET /api/balance` | 新计划显示月度额度（`allowance_usd` 内的剩余 `balance_usd`，在周期结束时重置）和加购额度。旧计划显示会话与每周剩余百分比窗口，以及加购额度。 |
 
 ::: warning OpenAI（Sign in with ChatGPT）额度查询限制
 OpenAI 不允许 Sign in with ChatGPT（`chatgpt.tokens.use.direct`）令牌查询剩余套餐额度。用这类令牌请求 `chatgpt.com/backend-api/wham/usage` 会返回 `401`，`/v1/responses` 的响应也不携带套餐限额请求头。这一限制来自 OpenAI 官方策略。
@@ -131,7 +134,7 @@ OpenAI 不允许 Sign in with ChatGPT（`chatgpt.tokens.use.direct`）令牌查�
 
 未做额外配置时，控制台会如实说明这一限制，并提供直达 [ChatGPT 设置 → 使用统计](https://chatgpt.com/settings/usage) 的链接。
 
-如果你希望在控制台内直接看到共享的 ChatGPT 套餐窗口（5 小时、每周以及额度余额），可以在该提供商的**额度**标签页中绑定一个**用于查询额度的 Codex 登录**：
+如果你希望在控制台内直接看到共享的 ChatGPT 套餐窗口（5 小时、每周以及额度余额），可以在 **提供商** 页面 **订阅额度与预估** 面板中该提供商的卡片里绑定一个**用于查询额度的 Codex 登录**：
 
 1. 点击「绑定 Codex 登录」，在打开的页面中登录**与此提供商的 ChatGPT 登录相同的 ChatGPT 账号和工作区**。
 2. 授权后浏览器会跳转到 `http://localhost:1455/auth/callback`，页面打不开属于正常现象。复制地址栏中的完整 URL。
@@ -140,7 +143,7 @@ OpenAI 不允许 Sign in with ChatGPT（`chatgpt.tokens.use.direct`）令牌查�
 代理如何保证数字准确：
 
 - Codex 伴随令牌仅用于向 `chatgpt.com/backend-api/wham/usage/chatpass/apps` 和 `/wham/usage` 发起只读 `GET` 请求。推理请求继续使用你的 Sign in with ChatGPT 令牌发往 `api.openai.com`，后者绝不会被发送到 `chatgpt.com`。
-- 显示数字之前，代理会在 `/chatpass/apps` 中校验是否存在且仅存在一个与当前提供商 `client_id` 匹配的注册项。匹配不到或匹配到多个（例如绑定了另一个 ChatGPT 账号的 Codex 登录）时，控制台拒绝展示其他账号的额度并给出提示。
+- 显示数字之前，代理会在 `/chatpass/apps` 中校验是否存在且仅存在一个与当前提供商 `client_id` 匹配的注册项。匹配不到、匹配到多个（例如绑定了另一个 ChatGPT 账号的 Codex 登录）或应用列表分页无法完整核验时，控制台拒绝展示其他账号的额度并给出提示（可在「详情」中展开上游原因）；伴随接口返回 `401` 或 `403` 时会先强制刷新一次令牌再重试。
 - Codex 伴随令牌加密存储并自动刷新，点击「解绑」即删除。在 ChatGPT 设置中为特定客户端单独设置的限额与共享套餐窗口相互独立，仍需在 ChatGPT 设置中调整。
 
 ### 基于用量的额度估算
@@ -152,7 +155,7 @@ OpenAI 不允许 Sign in with ChatGPT（`chatgpt.tokens.use.direct`）令牌查�
 - 窗口整体按当前模型组合给出等价额度和剩余金额、按模型权重加权的每日百分比消耗，以及与重置时间比较的预计耗尽时间。预计耗尽使用加权百分比消耗而不是原始 API 金额，因为切换模型会改变额度耗尽的快慢。
 - 对已有美元余额且能匹配窗口限额的条目，使用校准后的额度消耗速率预计耗尽；无法校准时回退到最近的 API 金额消耗速率，并给出能匹配到的窗口重置时间。
 
-即使上游完全不提供数字额度，额度面板也会展示估算结果。在观察数据尚未区分不同模型的权重之前，窗口会使用低置信度的混合先验（`basis` 为 `blended_mix` 而非 `model_calibrated`，`calibration_pairs` 表示参与拟合的区间数量）。估算依赖已配置的模型定价：无法解析价格的用量会计入 `unpriced_requests`，只统计 Token 数量而不折算美元。
+即使上游完全不提供数字额度，**提供商** 页面 **订阅额度与预估** 面板中的提供商卡片也会展示估算结果。窗口的折算金额与估算依据放在「本窗折算」及其旁的提示气泡里（整窗折算在可计算时直接并排显示），不再堆砌技术标签。在观察数据尚未区分不同模型的权重之前，窗口会使用低置信度的混合先验（`basis` 为 `blended_mix` 而非 `model_calibrated`，`calibration_pairs` 表示参与拟合的区间数量）。估算依赖已配置的模型定价：无法解析价格的用量会计入 `unpriced_requests`，只统计 Token 数量而不折算美元。
 
 管理接口（均需管理员权限）：
 

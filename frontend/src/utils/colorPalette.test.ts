@@ -63,10 +63,10 @@ const GROUNDS = {
 /** WCAG 1.4.11 non-text contrast — the bar for a chart mark, not small-text AA. */
 const MIN_MARK_CONTRAST = 3;
 
-/** Even 27° slot spacing across the permitted 60°–305° arc. */
-const ARC_START = 60;
-const ARC_END = 305;
-const MIN_HUE_GAP = 27;
+/** Even 24° slot spacing across the permitted 66°–282° arc. */
+const ARC_START = 66;
+const ARC_END = 282;
+const MIN_HUE_GAP = 24;
 
 describe("createCategoricalColorScale", () => {
   it("keeps every slot out of the semantic arc and off corridor magenta", () => {
@@ -78,6 +78,11 @@ describe("createCategoricalColorScale", () => {
       // `--action-amber` at 36°. A chart series may never borrow those.
       const semanticArc = hues.filter((hue) => hue < ARC_START);
       expect(semanticArc).toEqual([]);
+
+      // Orchid/pink (295°–350°) collides with corridor magenta and reads as an
+      // error/fallback tint next to magenta fallback badges.
+      const pinkBleed = hues.filter((hue) => hue > ARC_END);
+      expect(pinkBleed).toEqual([]);
 
       // `--corridor-magenta` at 330° is reserved for fallback routing.
       const magentaBleed = hues.filter((hue) => hueDistance(hue, 330) < 18);
@@ -93,7 +98,7 @@ describe("createCategoricalColorScale", () => {
     expect(new Set(light).size).toBe(MODELS.length);
   });
 
-  it("spaces the ten slots evenly across the permitted arc", () => {
+  it("spaces the ten slots on an even 24° ladder across the permitted arc", () => {
     const scale = createCategoricalColorScale(MODELS);
     for (const isDark of [true, false]) {
       const hues = MODELS.map((model) => parseHsl(scale(model, isDark))[0]);
@@ -124,7 +129,7 @@ describe("createCategoricalColorScale", () => {
     expect(span).toBeGreaterThanOrEqual(120);
   });
 
-  it("alternates tone so 27°-adjacent slots also differ in saturation and lightness", () => {
+  it("alternates tone so ladder-adjacent slots also differ in saturation and lightness", () => {
     const scale = createCategoricalColorScale(MODELS);
     for (const isDark of [true, false]) {
       const parsed = MODELS.map((model) => parseHsl(scale(model, isDark)));
@@ -132,7 +137,7 @@ describe("createCategoricalColorScale", () => {
         for (let j = i + 1; j < parsed.length; j++) {
           const [hi, si, li] = parsed[i]!;
           const [hj, sj, lj] = parsed[j]!;
-          if (hueDistance(hi, hj) < 30) {
+          if (hueDistance(hi, hj) < 26) {
             expect(si).not.toBe(sj);
             expect(li).not.toBe(lj);
           }

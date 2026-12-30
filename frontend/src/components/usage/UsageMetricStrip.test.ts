@@ -1,7 +1,7 @@
 import { mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("vue-i18n", () => ({ useI18n: () => ({ t: (k: string) => k }) }));
+vi.mock("vue-i18n", () => ({ useI18n: () => ({ t: (k: string) => k, locale: "en-US" }) }));
 // The cell links through the real RouterLink component; a router instance is not
 // what this test is about, so the link is reduced to its element.
 vi.mock("vue-router", () => ({
@@ -134,7 +134,7 @@ describe("UsageMetricStrip", () => {
     expect(text).toContain("—");
     expect(text).toContain("home.noTrafficInRange");
     expect(text).not.toContain("home.viewErrors");
-    expect(wrapper.find("[aria-label]").exists()).toBe(false);
+    expect(wrapper.find("a").exists()).toBe(false);
   });
 
   it("shows N/A instead of a critical tier when every request was cancelled", () => {
@@ -155,7 +155,7 @@ describe("UsageMetricStrip", () => {
     expect(text).toContain("home.allCancelled");
     expect(text).not.toContain("home.statusCritical");
     expect(text).not.toContain("home.viewErrors");
-    expect(wrapper.find("[aria-label]").exists()).toBe(false);
+    expect(wrapper.find("a").exists()).toBe(false);
   });
 
   it("reports partial cancellations as excluded from the success rate", () => {
@@ -174,7 +174,10 @@ describe("UsageMetricStrip", () => {
     const text = mountStrip().text();
     expect(text).toContain("home.tokenDistribution");
     expect(text).toContain("home.cacheEfficiency");
-    expect(text).toContain("$0.420"); // formatCostWithPrecision(0.42) default precision 3
+    expect(text).toContain("$0.42"); // formatCost(0.42)
+    expect(text).toContain("home.cacheHitsShort");
+    expect(text).toContain("home.estimatedSavingsShort");
+    expect(text).not.toContain("home.throughputCaption");
   });
 
   it("renders four primary Bento KPI cards above the compact secondary rail", () => {
@@ -219,15 +222,89 @@ describe("UsageMetricStrip", () => {
     // Duplicated cache columns (rows with both cache_read and cached_prompt
     // set for the same tokens) can push the ratio past 100; the display
     // must never show more than a full share.
-    const corruptedSummary: UsageSummary = {
-      ...summary,
-      total_cache_read_tokens: 15000,
-      total_cached_prompt_tokens: 15000,
-    };
+    const corruptedProviders: UsageByProvider[] = [
+      {
+        ...byProvider[0]!,
+        input_tokens: 5000,
+        cache_read_tokens: 15000,
+        cached_prompt_tokens: 15000,
+      },
+    ];
     const wrapper = mount(UsageMetricStrip, {
-      props: { summary: corruptedSummary, byProvider },
+      props: { summary, byProvider: corruptedProviders },
     });
     expect(wrapper.text()).toContain("100.0%");
-    expect(wrapper.text()).not.toContain("157.0%");
+    expect(wrapper.text()).not.toContain("300.0%");
+  });
+
+  it("passes window and model context into the error-log link query", () => {
+    const wrapper = mount(UsageMetricStrip, {
+      props: {
+        summary: { ...summary, success_rate: 92 },
+        byProvider,
+        startDate: "2026-12-28T00:00:00+08:00",
+        endDate: "2026-12-29T23:59:59+08:00",
+        model: "claude-sonnet-4-5",
+      },
+    });
+    const link = wrapper.findComponent({ name: "RouterLink" });
+    expect(link.exists()).toBe(true);
+    expect(link.props("to")).toEqual({
+      path: "/logs",
+      query: {
+        tab: "proxy",
+        status_code_from: "400",
+        status_code_to: "599",
+        start_date: "2026-12-28T00:00:00+08:00",
+        end_date: "2026-12-29T23:59:59+08:00",
+        model: "claude-sonnet-4-5",
+      },
+    });
+  });
+
+  it("omits the status filter and absent window fields on the view-requests link", () => {
+    const wrapper = mount(UsageMetricStrip, {
+      props: { summary, byProvider, model: "gpt-4o" },
+    });
+    const link = wrapper.findComponent({ name: "RouterLink" });
+    expect(link.props("to")).toEqual({
+      path: "/logs",
+      query: { tab: "proxy", model: "gpt-4o" },
+    });
+  });
+
+  it("never double-counts a provider row carrying both cache_read and cached_prompt tokens", () => {
+    const bothProviders: UsageByProvider[] = [
+      {
+        provider: "openai",
+        requests: 100,
+        cost: 1,
+        input_tokens: 10000,
+        output_tokens: 1000,
+        cache_creation_tokens: 500,
+        cache_read_tokens: 4000,
+        cached_prompt_tokens: 4000,
+      },
+    ];
+    const wrapper = mount(UsageMetricStrip, {
+      props: {
+        summary: { ...summary, total_cache_read_tokens: 4000, total_cached_prompt_tokens: 4000 },
+        byProvider: bothProviders,
+      },
+    });
+    // 4000 / 10000 = 40.0%, not 8000 / 10000.
+    expect(wrapper.text()).toContain("40.0%");
+    expect(wrapper.text()).not.toContain("80.0%");
+  });
+
+  it("keeps non-interactive KPI icon tiles neutral and spaces tok/req cleanly", () => {
+    const wrapper = mountStrip();
+    expect(wrapper.text()).toContain("home.tokensPerRequestSuffix");
+    const suffix = wrapper.findAll("span").find((s) => s.text() === "home.tokensPerRequestSuffix");
+    expect(suffix?.classes()).toContain("ml-1");
+    expect(wrapper.findAll(".bg-muted\\/50.text-muted-foreground").length).toBeGreaterThanOrEqual(
+      3
+    );
+    expect(wrapper.find("section").attributes("aria-label")).toBe("home.usageTitle");
   });
 });

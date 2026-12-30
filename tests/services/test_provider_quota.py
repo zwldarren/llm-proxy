@@ -53,7 +53,11 @@ from llm_proxy.providers.quota.fetchers import (
     ollama_balance_url,
     opencode_usage_url,
 )
-from llm_proxy.providers.quota.openai_quota import chatgpt_headers, parse_chatgpt_usage
+from llm_proxy.providers.quota.openai_quota import (
+    chatgpt_headers,
+    format_plan_name,
+    parse_chatgpt_usage,
+)
 from llm_proxy.providers.quota.util import (
     clamp_percent,
     humanize_seconds,
@@ -995,6 +999,45 @@ class TestChatGptUsageParsing:
         assert parsed.windows[1].label == "Weekly"
         assert parsed.balances[0].id == "credits"
         assert parsed.balances[0].amount == 12.5
+        assert parsed.balances[0].currency == "credits"
+
+    def test_reset_after_seconds_fallback_and_slot_identity(self):
+        now = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
+        parsed = parse_chatgpt_usage(
+            {
+                "rate_limit": {
+                    "primary_window": {
+                        "used_percent": 20,
+                        "reset_after_seconds": 3600,
+                    },
+                    "secondary_window": {
+                        "used_percent": 40,
+                        "limit_window_seconds": 604800,
+                        "reset_after_seconds": 86400,
+                    },
+                }
+            },
+            now=now,
+        )
+        assert [w.id for w in parsed.windows] == ["five_hour", "weekly"]
+        assert parsed.windows[0].resets_at == "2026-12-30T13:00:00+00:00"
+        assert parsed.windows[1].resets_at == "2026-12-31T12:00:00+00:00"
+
+        # Missing durations on both slots must not collapse both windows onto one id.
+        both_missing = parse_chatgpt_usage(
+            {
+                "rate_limit": {
+                    "primary_window": {"used_percent": 10},
+                    "secondary_window": {"used_percent": 30},
+                }
+            },
+            now=now,
+        )
+        assert len(both_missing.windows) == 2
+
+    def test_plan_name_extra_tokens(self):
+        assert format_plan_name("prolite") == "Pro 5x"
+        assert format_plan_name("self_serve_business") == "Self Serve Business"
 
     def test_pro_plan_weekly_only_and_monthly_and_other(self):
         payload = {

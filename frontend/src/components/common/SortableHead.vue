@@ -15,6 +15,8 @@ interface Props {
   align?: "left" | "right" | "center";
   /** Optional width utility(s), e.g. "w-32". */
   widthClass?: string;
+  /** Extra classes merged onto the inner button (e.g. first-column gutter). */
+  buttonClass?: string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -22,6 +24,7 @@ const props = withDefaults(defineProps<Props>(), {
   activeDir: "asc",
   align: "left",
   widthClass: "",
+  buttonClass: "",
 });
 
 const emit = defineEmits<{ sort: [field: string] }>();
@@ -65,6 +68,7 @@ function onClick() {
           'transition-colors duration-150 hover:bg-muted/70',
           'focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50',
           justifyClass,
+          props.buttonClass,
           isActive ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
         )
       "

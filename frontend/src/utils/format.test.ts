@@ -8,6 +8,7 @@ import {
   formatDuration,
   formatFullDate,
   formatTokens,
+  parseBucketDate,
 } from "./format";
 import { setActiveLocale } from "./locale";
 
@@ -73,5 +74,14 @@ describe("date formatting follows the console locale", () => {
     setActiveLocale("zh");
     expect(formatChartDate("2026-11-11")).toContain("11");
     expect(formatFullDate("2026-11-11")).toContain("2026");
+  });
+
+  it("parses date-only chart buckets as local days rather than UTC midnight", () => {
+    const d = parseBucketDate("2026-12-23");
+    expect(d.getFullYear()).toBe(2026);
+    expect(d.getMonth()).toBe(11);
+    expect(d.getDate()).toBe(23);
+    expect(formatChartDate("2026-12-23", "en-US")).toBe("Dec 23");
+    expect(formatChartDate("2026-12-23 08:00", "en-US")).toContain("23");
   });
 });

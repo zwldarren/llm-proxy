@@ -121,18 +121,31 @@ Requests rejected before reaching a provider still appear in Logs:
 
 The **Usage** dashboard shows four main figures (requests, cost, tokens, success
 rate), a second row for latency and TTFT, throughput, token split, and cache
-efficiency, including estimated savings, then the token and trend charts and the
-per-provider and per-model tables.
+efficiency (including estimated savings), then the provider corridor chips, a
+compact plans & quota summary strip for admins, the token and trend charts, and
+the per-provider and per-model tables. Full subscription quota and balance details
+live in **Plans & quota** on **Providers**.
 
 - Until the proxy has answered its first request, the page shows a four-step checklist
   (provider, model, API key, test request) with the count for each step. The last step
   gives you a copyable `curl` for the model you mapped. The first request replaces the
-  checklist with the dashboard; **View dashboard anyway** switches earlier. **No
-  requests in this range** means an empty range, not an unconfigured instance.
+  checklist with the dashboard; **View dashboard anyway** switches earlier. An empty
+  range shows the selected range name with actions to widen the range or clear the
+  model filter, and never means the instance is unconfigured.
+- Presets and custom date ranges use the browser's local timezone: **Last 24 hours**
+  is a rolling 24-hour window, and **Last 7/30/90 days** run from local midnight to
+  now. Hourly buckets are used up to a 36-hour span and daily buckets beyond that.
+  The selected range and model filter are kept in the URL so reloading or sharing
+  the link keeps them.
 - The trends chart switches between **Area** and **Bar**, plots requests, cost, or
-  tokens, and caps the model series with **Top N**.
-- The provider chips above the charts open Logs filtered to that provider, and
-  **Fallback logs** opens the same list filtered to requests that needed a fallback.
+  tokens, and caps the model series with **Top N**. Token breakdown separates cached
+  input, cache writes, uncached input, and output.
+- Clicking a model row in **By model** (or picking one in the header selector) filters
+  the whole dashboard to that model; an inline chip above the KPIs clears the filter.
+- The provider chips above the charts and **Fallback logs** (which shows the fallback
+  count) open **Logs** filtered to that provider or to fallback requests, keeping
+  the current date range and model filter. Clicking the success-rate card's **View
+  errors** opens **Logs** filtered to 4xx/5xx responses for the same range.
 
 Every figure reflects the selected range, with breakdowns by provider, model, and day.
 

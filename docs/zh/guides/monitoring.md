@@ -31,7 +31,9 @@ curl -s http://localhost:8080/api/health/ready | jq .
 | 最新日志时间戳与总条数（轻量，适合轮询） | `GET /api/logs/stats` |
 | 客户端断开 | 状态为 **499** 的日志；计入 `summary.cancelled_requests`，不计入成功率 |
 
-使用统计的桶一律按 UTC 切分，与服务器时区无关：不带时区偏移的 `start_date` 按 UTC 当天解析，`daily_usage` 的键也是 UTC 日期。要按本地日期查询，请传带偏移的完整 ISO 时间戳。
+默认情况下，用量桶按 UTC 天和小时切分，与服务器时区无关：不带时区偏移的 `start_date` 按 UTC 当天解析，`daily_usage` 的键也是 UTC 日期。**使用统计** 页面会传入带偏移的本地时间 ISO 起止值并附上 `tz_offset_minutes`，因此页面上的时间预设和图表桶都按浏览器的本地时间对齐。通过 API 查询时，也可以同时传 `tz_offset_minutes`（分钟偏移量，范围 `-840` 到 `840`）和带完整偏移的 ISO `start_date`/`end_date` 来按本地时区切桶；省略该参数或传 `0` 则保持 UTC 切桶。小时桶还会返回 `bucket_start`，即该小时对应的精确 UTC 起点。
+
+`summary` 额外返回 `fallback_requests`（窗口内 `fallback_count > 0` 的客户端请求数）和 `recorded_requests`（`usage_records` 中记录的客户端请求数）。使用统计页面的提供商和模型拆分来自 `usage_records`，因此当部分失败请求没有写入用量记录时，`request_logs` 统计出的 `total_requests` 会略大于下方拆分项之和。
 
 成功率不计入 499 客户端断开（统计在 `summary.cancelled_requests`）。如果所选范围内全部请求都被取消，成功率为 `null`。
 

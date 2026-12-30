@@ -345,6 +345,20 @@ describe("ProviderDialog API keys", () => {
   });
 });
 
+describe("ProviderDialog quota tab removal", () => {
+  it("never renders a Quota tab even for quota-capable provider types and closes after create", async () => {
+    const wrapper = await mountDialog(makeProvider({ type: "opencode-go" }));
+    expect(wrapper.findAll("button").some((b) => b.text().includes("providers.quotaTab"))).toBe(
+      false
+    );
+
+    const createWrapper = await mountDialog(null);
+    expect(
+      createWrapper.findAll("button").some((b) => b.text().includes("providers.quotaTab"))
+    ).toBe(false);
+  });
+});
+
 describe("ProviderDialog unsaved-change guard", () => {
   it("closes immediately when the form is untouched", async () => {
     const wrapper = await mountDialog();

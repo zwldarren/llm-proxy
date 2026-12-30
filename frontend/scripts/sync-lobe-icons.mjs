@@ -1,19 +1,21 @@
 #!/usr/bin/env node
 /**
- * Regenerate `src/utils/lobeBrands.generated.ts` from the published
- * `@lobehub/icons-static-svg` package.
+ * Regenerate `src/utils/lobeBrands.generated.ts` and the locally bundled SVGs
+ * in `public/lobe-icons/` from the published `@lobehub/icons-static-svg`
+ * package.
  *
  * The icon resolver matches model ids and provider types against the *whole*
- * catalog the package ships instead of a hand-written table, so the catalog has
- * to be available offline: it is committed, and this script is the only thing
- * that writes it.
+ * catalog the package ships instead of a hand-written table, so the catalog
+ * has to be available offline: it is committed, and this script is the only
+ * thing that writes it.
  *
  *   bun run icons:sync
  *
- * The script pins the icon CDN URLs the app builds to the version it recorded,
- * so a brand that is in the catalog is guaranteed to exist on the CDN.
+ * The script pins both the catalog and `public/lobe-icons/` to one package
+ * release, so every local icon path `src/utils/icons.ts` builds exists.
  */
 import { writeFile } from "node:fs/promises";
+import { downloadLobeIcons } from "./fetch-lobe-icons-local.mjs";
 
 const PKG = "@lobehub/icons-static-svg";
 const OUT = new URL("../src/utils/lobeBrands.generated.ts", import.meta.url);
@@ -122,10 +124,16 @@ const sortedColor = [...color].sort();
 await writeFile(OUT, renderModule(version, sortedMono, sortedColor), "utf8");
 
 const orphans = sortedColor.filter((brand) => !mono.has(brand));
+const local = await downloadLobeIcons({
+  version,
+  monoBrands: sortedMono,
+  colorBrands: sortedColor,
+});
 console.log(
   `lobe icons ${version}: ${sortedMono.length} brands, ${sortedColor.length} with a colour mark ` +
     `(${orphans.length} colour-only) -> src/utils/lobeBrands.generated.ts`
 );
+console.log(`downloaded ${local.count} SVGs -> public/lobe-icons/`);
 if (orphans.length) {
   console.log(`  colour-only brands: ${orphans.join(", ")}`);
 }

@@ -309,9 +309,9 @@ async def get_log_stats(
     )
 
 
-async def _on_own_session(
-    repo_cls: Callable[[AsyncSession], BaseUsageRepository],
-    query: Callable[[BaseUsageRepository], Awaitable[Any]],
+async def _on_own_session[RepoT: BaseUsageRepository](
+    repo_cls: Callable[[AsyncSession], RepoT],
+    query: Callable[[RepoT], Awaitable[Any]],
 ) -> Any:
     """Run one repository query on a short-lived session of its own.
 
@@ -330,6 +330,7 @@ async def _fetch_usage_from_repo(
     log_type: str | None,
     user_id: int | None,
     model: str | None = None,
+    tz_offset_minutes: int = 0,
 ) -> tuple[dict, list[dict], list[dict], list[dict]]:
     """Fetch the usage summary, by-provider, by-model and daily aggregates.
 
@@ -347,9 +348,21 @@ async def _fetch_usage_from_repo(
         _on_own_session(repo_cls, lambda repo: repo.get_usage_stats(**filters)),
         _on_own_session(repo_cls, lambda repo: repo.get_usage_by_provider(**filters)),
         _on_own_session(repo_cls, lambda repo: repo.get_usage_by_model(**filters)),
-        _on_own_session(repo_cls, lambda repo: repo.get_daily_usage(**filters)),
+        _on_own_session(
+            repo_cls,
+            lambda repo: repo.get_daily_usage(**filters, tz_offset_minutes=tz_offset_minutes),
+        ),
     )
     return summary, by_provider, by_model, daily_usage
+
+
+def _hourly_bucket_start_utc(bucket: str, tz_offset_minutes: int) -> str | None:
+    """Return the exact UTC start instant of a rendered local bucket label."""
+    try:
+        local_start = datetime.strptime(bucket, "%Y-%m-%d %H:00").replace(tzinfo=UTC)
+    except ValueError:
+        return None
+    return (local_start - timedelta(minutes=tz_offset_minutes)).isoformat().replace("+00:00", "Z")
 
 
 def _usage_summary_is_empty(summary: dict) -> bool:
@@ -400,11 +413,19 @@ async def get_usage_stats(
         ),
     ),
     model: str | None = Query(None, description="Filter by model name"),
+    tz_offset_minutes: int = Query(
+        0,
+        ge=-840,
+        le=840,
+        description="Local UTC offset in minutes for bucket boundaries (default 0 = UTC)",
+    ),
 ) -> UsageStatsResponse:
     """Aggregated usage statistics: totals, costs and token usage.
 
     Data comes from ``usage_records``, which persists independently of request
-    logs, so the stats survive log deletion or disabled logging. Buckets are UTC.
+    logs, so the stats survive log deletion or disabled logging. Buckets are UTC
+    by default and follow the caller's local zone when ``tz_offset_minutes`` is
+    non-zero.
     """
     user_filter = await _get_user_filter(request, session)
     start_ts = _parse_iso_datetime_to_ts(start_date)
@@ -417,6 +438,7 @@ async def get_usage_stats(
         "log_type": log_types,
         "user_id": user_filter,
         "model": model,
+        "tz_offset_minutes": tz_offset_minutes,
     }
 
     # The four usage aggregations and the request_logs summary are independent; they
@@ -424,15 +446,31 @@ async def get_usage_stats(
     (
         (summary_dict, by_provider_dicts, by_model_dicts, daily_usage_dicts),
         log_summary,
+        fallback_count,
     ) = await asyncio.gather(
         _fetch_usage_from_repo(UsageRepository, **usage_filters),
         _on_own_session(
             LogRepository,
             lambda repo: repo.get_usage_stats(
-                start_ts=start_ts, end_ts=end_ts, log_type=log_types, user_id=user_filter
+                start_ts=start_ts,
+                end_ts=end_ts,
+                log_type=log_types,
+                user_id=user_filter,
+                model=model,
+            ),
+        ),
+        _on_own_session(
+            LogRepository,
+            lambda repo: repo.count_fallback_requests(
+                start_ts=start_ts,
+                end_ts=end_ts,
+                user_id=user_filter,
+                model=model,
             ),
         ),
     )
+
+    recorded_requests = safe_int(summary_dict.get("total_requests", 0))
 
     # request_logs sees every HTTP request including failures, while usage_records is
     # written asynchronously and can miss error rows: take counts and success rate
@@ -474,6 +512,8 @@ async def get_usage_stats(
             total_cache_read_tokens=safe_int(summary_dict.get("total_cache_read_tokens", 0)),
             total_cached_prompt_tokens=safe_int(summary_dict.get("total_cached_prompt_tokens", 0)),
             cache_savings_usd=safe_float(summary_dict.get("cache_savings_usd", 0.0)),
+            fallback_requests=safe_int(fallback_count),
+            recorded_requests=recorded_requests,
         ),
         by_provider=[
             UsageByProvider(
@@ -531,11 +571,19 @@ async def get_hourly_usage_stats(
         ),
     ),
     model: str | None = Query(None, description="Filter by model name"),
+    tz_offset_minutes: int = Query(
+        0,
+        ge=-840,
+        le=840,
+        description="Local UTC offset in minutes for bucket boundaries (default 0 = UTC)",
+    ),
 ) -> HourlyUsageResponse:
     """Usage statistics bucketed by hour, with the cache token breakdown.
 
     Powers the token breakdown chart. Buckets inside the range with no rows are
-    zero-filled so the chart axis is continuous.
+    zero-filled so the chart axis is continuous. Buckets are UTC by default and
+    follow the caller's local zone when ``tz_offset_minutes`` is non-zero;
+    ``bucket_start`` always carries the exact UTC instant of each bucket.
     """
     user_filter = await _get_user_filter(request, session)
     start_ts = _parse_iso_datetime_to_ts(start_date)
@@ -546,6 +594,7 @@ async def get_hourly_usage_stats(
         "log_type": _parse_log_type_filter(log_type),
         "user_id": user_filter,
         "model": model,
+        "tz_offset_minutes": tz_offset_minutes,
     }
 
     buckets = await UsageRepository(session).get_hourly_usage(**filters)
@@ -558,6 +607,7 @@ async def get_hourly_usage_stats(
         buckets=[
             HourlyUsage(
                 bucket=item.get("bucket", ""),
+                bucket_start=_hourly_bucket_start_utc(item.get("bucket", ""), tz_offset_minutes),
                 requests=safe_int(item.get("requests", 0)),
                 cost=safe_float(item.get("cost", 0.0)),
                 **_token_breakdown(item),

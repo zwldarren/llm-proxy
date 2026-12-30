@@ -154,6 +154,7 @@ class UsageRepository(BaseUsageRepository):
         user_id: int | None = None,
         api_key_name: str | None = None,
         model: str | None = None,
+        tz_offset_minutes: int = 0,
     ) -> dict[str, float | int | None]:
         return await super().get_usage_stats(
             start_ts=start_ts,
@@ -163,6 +164,7 @@ class UsageRepository(BaseUsageRepository):
             user_id=user_id,
             api_key_name=api_key_name,
             model=model,
+            tz_offset_minutes=tz_offset_minutes,
         )
 
     async def get_usage_by_provider(
@@ -216,6 +218,7 @@ class UsageRepository(BaseUsageRepository):
         user_id: int | None = None,
         api_key_name: str | None = None,
         model: str | None = None,
+        tz_offset_minutes: int = 0,
     ) -> list[dict[str, Any]]:
         return await super().get_daily_usage(
             start_ts=start_ts,
@@ -224,6 +227,7 @@ class UsageRepository(BaseUsageRepository):
             user_id=user_id,
             api_key_name=api_key_name,
             model=model,
+            tz_offset_minutes=tz_offset_minutes,
         )
 
     async def get_hourly_usage(
@@ -235,6 +239,7 @@ class UsageRepository(BaseUsageRepository):
         user_id: int | None = None,
         api_key_name: str | None = None,
         model: str | None = None,
+        tz_offset_minutes: int = 0,
     ) -> list[dict[str, Any]]:
         return await super().get_hourly_usage(
             start_ts=start_ts,
@@ -243,6 +248,7 @@ class UsageRepository(BaseUsageRepository):
             user_id=user_id,
             api_key_name=api_key_name,
             model=model,
+            tz_offset_minutes=tz_offset_minutes,
         )
 
     async def get_spend_by_api_key(

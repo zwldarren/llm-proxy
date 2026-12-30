@@ -3,7 +3,11 @@ import { mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 
-vi.mock("vue-i18n", () => ({ useI18n: () => ({ t: (k: string) => k }) }));
+vi.mock("vue-i18n", () => ({
+  useI18n: () => ({
+    t: (k: string, p?: Record<string, unknown>) => (p?.model ? `${k}:${p.model}` : k),
+  }),
+}));
 vi.mock("@/composables/useTheme", () => ({ useTheme: () => ({ isDark: { value: false } }) }));
 vi.mock("@lucide/vue", () => {
   const Stub = () => null;
@@ -147,5 +151,48 @@ describe("UsageByModel", () => {
     expect(rows[0].text()).toContain("14");
     expect(rows[0].text()).toContain("Anthropic, OpenRouter");
     expect(rows[1].text()).toContain("gpt-5-mini");
+  });
+});
+
+describe("UsageByModel filter affordance and sort shares", () => {
+  it("labels rows with dynamic action labels, visible chevrons and cost shares on cost sort", async () => {
+    const rows = [
+      { ...fixture[0]!, model: "alpha", cost: 1, requests: 500 },
+      { ...fixture[1]!, model: "beta", cost: 4, requests: 100 },
+    ];
+    const wrapper = mount(UsageByModel, {
+      props: { byModel: rows, selectedModel: "beta" },
+      global: {
+        stubs: {
+          ScrollArea: ScrollAreaStub,
+          Separator: SeparatorStub,
+          Tooltip: TooltipStub,
+          TooltipTrigger: TooltipTriggerStub,
+          TooltipContent: TooltipContentStub,
+          Button: ButtonStub,
+        },
+      },
+    });
+    const items = wrapper.findAll("[role=button]");
+    expect(items[0].attributes("aria-label")).toBe("home.filterByModelNamed:alpha");
+    expect(items[1].attributes("aria-label")).toBe("home.clearModelFilter");
+    expect(items[1].attributes("title")).toBe("home.clearModelFilter");
+    expect(items[1].attributes("aria-pressed")).toBe("true");
+
+    // Selected model set + only 2 rows -> natural height (no h-90 fixed box)
+    expect(wrapper.findAll(".h-90").length).toBe(0);
+
+    // Clicking selected row emits select null (clear)
+    await items[1].trigger("click");
+    expect(wrapper.emitted("select")?.[0]).toEqual([null]);
+
+    // Cost sort shares & bar widths track cost: beta 4/5 = 80%, alpha 1/5 = 20%
+    const costBtn = wrapper.findAll("button").find((b) => b.text().includes("home.costUsd"))!;
+    await costBtn.trigger("click");
+    const updated = wrapper.findAll("[role=button]");
+    expect(updated[0].text()).toContain("80.0%");
+    expect(updated[1].text()).toContain("20.0%");
+    // Cost text on non-link model rows uses neutral text-foreground, not text-primary-ink
+    expect(updated[0].find(".text-primary-ink").exists()).toBe(false);
   });
 });

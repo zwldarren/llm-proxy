@@ -596,6 +596,7 @@ class TestOpenAIChatGptQuota:
             assert body["windows"][0]["resets_at"] == "2025-10-09T08:53:20+00:00"
             assert body["balances"][0]["id"] == "credits"
             assert body["balances"][0]["amount"] == 3.5
+            assert body["balances"][0]["currency"] == "credits"
 
             chatgpt_calls = [
                 c for c in http_client.calls if c["url"].startswith("https://chatgpt.com")
@@ -650,7 +651,8 @@ class TestOpenAIChatGptQuota:
         # Usage must not be requested once the registration check failed.
         assert not any(c["url"] == CHATGPT_USAGE_URL for c in http_client.calls)
 
-    def test_companion_401_refreshes_once_and_retries(self, app, client, monkeypatch):
+    @pytest.mark.parametrize("auth_status", [401, 403])
+    def test_companion_401_refreshes_once_and_retries(self, app, client, monkeypatch, auth_status):
         init_encryption("0123456789abcdef0123456789abcdef")
         try:
             provider = self._provider()
@@ -673,7 +675,7 @@ class TestOpenAIChatGptQuota:
             http_client = _FakeHttpClient(
                 {
                     CHATGPT_APPS_URL: [
-                        _FakeResponse(401),
+                        _FakeResponse(auth_status),
                         _FakeResponse(200, {"items": [{"id": "oaiapp_siwc_1"}]}),
                     ],
                     CHATGPT_USAGE_URL: _FakeResponse(

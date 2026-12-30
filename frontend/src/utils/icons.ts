@@ -1,8 +1,4 @@
-import {
-  LOBE_COLOR_BRANDS,
-  LOBE_ICONS_VERSION,
-  LOBE_MONO_BRANDS,
-} from "@/utils/lobeBrands.generated";
+import { LOBE_COLOR_BRANDS, LOBE_MONO_BRANDS } from "@/utils/lobeBrands.generated";
 
 /**
  * Brand marks for models and providers.
@@ -29,13 +25,12 @@ export interface BrandIcon {
 }
 
 /**
- * Icon CDN base, pinned to the catalog version.
- *
- * The catalog is generated from one specific release, so the CDN path is pinned
- * to it as well: a brand can only be matched if the file is guaranteed to be
- * there. Bumping the package means re-running `bun run icons:sync`.
+ * Same-origin icon directory bundled in `public/lobe-icons` (synced from
+ * `@lobehub/icons-static-svg` via `bun run icons:sync`) and copied into
+ * `dist/lobe-icons` on build, so brand marks load offline with zero
+ * third-party requests.
  */
-const ICON_CDN = `https://unpkg.com/@lobehub/icons-static-svg@${LOBE_ICONS_VERSION}/icons`;
+const LOCAL_ICON_BASE = `${import.meta.env.BASE_URL.replace(/\/$/, "")}/lobe-icons`;
 
 /** Brands with a `currentColor` mark (`<brand>.svg`). */
 const MONO_BRANDS = new Set<string>(LOBE_MONO_BRANDS);
@@ -305,8 +300,8 @@ export function resolveBrand(value: string | null | undefined): string | null {
   return brand;
 }
 
-function iconUrl(slug: string): string {
-  return `${ICON_CDN}/${slug}.svg`;
+function iconUrl(filename: string): string {
+  return `${LOCAL_ICON_BASE}/${filename}.svg`;
 }
 
 /**

@@ -553,6 +553,28 @@ class LogRepository(BaseUsageRepository):
             filters.append(RequestLog.fallback_count == 0)
         return filters
 
+    async def count_fallback_requests(
+        self,
+        *,
+        start_ts: float | None = None,
+        end_ts: float | None = None,
+        user_id: int | None = None,
+        model: str | None = None,
+    ) -> int:
+        """Count ``endpoint`` requests that needed at least one provider switch."""
+        filters: list[Any] = [RequestLog.log_type == self.REQUEST_LOG_TYPE]
+        if start_ts is not None:
+            filters.append(RequestLog.timestamp >= start_ts)
+        if end_ts is not None:
+            filters.append(RequestLog.timestamp <= end_ts)
+        filters = self._apply_user_id_filter(filters, user_id)
+        filters = self._apply_fallback_filter(filters, True)
+        if model is not None:
+            filters.append(RequestLog.model == model)
+        stmt = select(func.count()).select_from(RequestLog).where(*filters)
+        result = await self.session.execute(stmt)
+        return int(result.scalar_one())
+
     async def get_logs_for_api(
         self,
         *,

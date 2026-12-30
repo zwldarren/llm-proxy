@@ -23,6 +23,15 @@ const emits = defineEmits<RangeCalendarRootEmits>();
 const delegatedProps = reactiveOmit(props, "class");
 
 const forwarded = useForwardPropsEmits(delegatedProps, emits);
+
+const monthGridLabel = (monthValue: { year: number; month: number }): string => {
+  const date = new Date(monthValue.year, monthValue.month - 1, 1);
+  const monthYear = new Intl.DateTimeFormat(props.locale || undefined, {
+    month: "long",
+    year: "numeric",
+  }).format(date);
+  return props.calendarLabel ? `${props.calendarLabel} — ${monthYear}` : monthYear;
+};
 </script>
 
 <template>
@@ -42,7 +51,11 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits);
     </RangeCalendarHeader>
 
     <div class="flex flex-col gap-y-4 mt-4 sm:flex-row sm:gap-x-4 sm:gap-y-0">
-      <RangeCalendarGrid v-for="month in grid" :key="month.value.toString()">
+      <RangeCalendarGrid
+        v-for="month in grid"
+        :key="month.value.toString()"
+        :aria-label="monthGridLabel(month.value)"
+      >
         <RangeCalendarGridHead>
           <RangeCalendarGridRow>
             <RangeCalendarHeadCell v-for="day in weekDays" :key="day">

@@ -1,4 +1,6 @@
 // frontend/src/utils/icons.test.ts
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   LOBE_COLOR_BRANDS,
@@ -121,9 +123,11 @@ describe("resolveBrand", () => {
 });
 
 describe("brandIcon", () => {
+  const LOCAL_ICON_BASE = "/lobe-icons";
+
   it("prefers the fixed-palette mark when the brand ships one", () => {
     expect(brandIcon(COLOR_BRAND)).toEqual({
-      url: `https://unpkg.com/@lobehub/icons-static-svg@${LOBE_ICONS_VERSION}/icons/${COLOR_BRAND}-color.svg`,
+      url: `${LOCAL_ICON_BASE}/${COLOR_BRAND}-color.svg`,
       mono: false,
     });
   });
@@ -227,9 +231,31 @@ describe("generated catalog", () => {
     expect(LOBE_ICONS_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
-  it("resolves every catalog brand to a mark", () => {
-    for (const brand of [...LOBE_MONO_BRANDS, ...LOBE_COLOR_BRANDS]) {
-      expect(brandIcon(brand), brand).not.toBeNull();
+  it("resolves every catalog brand to a bundled local file, never an external origin", () => {
+    for (const brand of new Set([...LOBE_MONO_BRANDS, ...LOBE_COLOR_BRANDS])) {
+      for (const variant of [undefined, "mono", "color"]) {
+        const icon = brandIcon(brand, variant);
+        expect(icon, `${brand} (${variant ?? "auto"})`).not.toBeNull();
+        expect(icon?.url).toMatch(/^\/lobe-icons\/.+\.svg$/);
+        expect(icon?.url).not.toMatch(/https?:\/\//);
+        expect(icon?.url).not.toContain("unpkg.com");
+        const relativePath = icon!.url.replace(/^\/lobe-icons\//, "");
+        const filePath = resolve(process.cwd(), "public/lobe-icons", relativePath);
+        expect(existsSync(filePath), filePath).toBe(true);
+      }
+    }
+  });
+
+  it("keeps providerIcon and modelIcon catalog results on the local icon base", () => {
+    const samples = [...LOBE_COLOR_BRANDS.slice(0, 25), ...LOBE_MONO_BRANDS.slice(0, 25)];
+    for (const slug of samples) {
+      for (const icon of [providerIcon({ type: slug }), modelIcon({ name: slug })]) {
+        if (!icon) continue;
+        expect(
+          icon.url.startsWith(`${import.meta.env.BASE_URL.replace(/\/$/, "")}/lobe-icons/`)
+        ).toBe(true);
+        expect(icon.url).not.toContain("http");
+      }
     }
   });
 });

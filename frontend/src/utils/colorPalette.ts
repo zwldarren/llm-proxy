@@ -2,79 +2,81 @@
  * Categorical color scale for data-viz surfaces (Usage trends chart series
  * and the hue dots in its model filter).
  *
- * Ten curated Flight-Plate slots cycle after the first ten ranked names, in
- * evenly spaced 27° steps across the arc 60°–305°. The arc is a deliberate
- * exclusion of the semantic hues: 0–60° carries `--status-error` (4°),
- * `--status-warning` / `--action-amber` (36°), and 308–352° carries
- * `--corridor-magenta` (330°). A chart series may never be mistaken for a
- * status signal or a fallback corridor, so magenta is absent from this scale.
+ * Ten curated Flight-Plate slots cycle after the first ten ranked names, on a
+ * 24°-spaced hue ladder over 66°–282°. The arc excludes the semantic hues
+ * (0°–60° carries `--status-error` at 4° and `--status-warning` /
+ * `--action-amber` at 36°) and the entire magenta/orchid neighborhood
+ * (282°+ is the last slot, keeping ≥48° away from `--corridor-magenta` at 330°
+ * and away from pink/orchid 295°–350°). A chart series may never be mistaken
+ * for a status signal or a fallback corridor.
  *
  * Each slot is tuned for the ground it draws on: the panel composite
  * (`--card/85` over `--background`), the bare `--background`, `--muted`, and
  * the solid `--card`. Marks clear WCAG 1.4.11 non-text 3:1 on every ground
- * (dark ≥5.06:1, light ≥4.10:1); axis labels and legends use ink tokens, not
+ * (dark ≥3.99:1, light ≥3.99:1); axis labels and legends use ink tokens, not
  * the slot color, so no slot has to carry small-text AA.
  *
- * Adjacent slots are 27° apart and alternate saturation and lightness, so a
- * pair that reads similar in hue still separates in tone.
+ * Rank order takes every other ladder slot first, so the Top-5 prefix lands on
+ * {66, 114, 162, 210, 258} — 48° apart instead of clustering in cyan/violet.
+ * Neighboring ladder slots also alternate saturation and lightness.
  */
 
-/** Rank order hops roughly half the arc, so a Top-5 chart spreads instead of clustering. */
-const RANK_ORDER = [2, 7, 4, 9, 0, 5, 3, 8, 1, 6] as const;
+/** Rank order hops across the ladder so Top-5 spans 48°-spaced hue families. */
+const RANK_ORDER = [0, 4, 8, 2, 6, 9, 1, 5, 3, 7] as const;
 
-/** Hue positions: an even 27° ladder over the permitted 60°–305° arc. */
-const HUES = [60, 87, 114, 141, 169, 196, 223, 250, 278, 305] as const;
+/** Hue positions: an even 24° ladder over the permitted 66°–282° arc. */
+const HUES = [66, 90, 114, 138, 162, 186, 210, 234, 258, 282] as const;
 
 const NAMES = {
-  60: "Chartreuse",
-  87: "Citron Lime",
+  66: "Citron Lime",
+  90: "Chartreuse",
   114: "Signal Green",
-  141: "Field Green",
-  169: "Telemetry Teal",
-  196: "Sky Cyan",
-  223: "Flight Cobalt",
-  250: "Iris Violet",
-  278: "Wisteria Violet",
-  305: "Orchid",
+  138: "Field Green",
+  162: "Telemetry Teal",
+  186: "Sky Cyan",
+  210: "Flight Azure",
+  234: "Cobalt Iris",
+  258: "Iris Violet",
+  282: "Mauve Violet",
 } as const;
 
 const SATURATIONS = {
-  60: 62,
-  87: 56,
-  114: 60,
-  141: 56,
-  169: 60,
-  196: 56,
-  223: 84,
-  250: 76,
-  278: 58,
-  305: 62,
+  66: 62,
+  90: 54,
+  114: 66,
+  138: 52,
+  162: 64,
+  186: 56,
+  210: 76,
+  234: 60,
+  258: 70,
+  282: 58,
 } as const;
 
 const LIGHTNESS_DARK = {
-  60: 39.2,
-  87: 41.8,
-  114: 42.2,
-  141: 42.8,
-  169: 41.6,
-  196: 65.9,
-  223: 76.1,
-  250: 79.8,
-  278: 75.3,
-  305: 70.7,
+  66: 62,
+  90: 54,
+  114: 60,
+  138: 52,
+  162: 58,
+  186: 66,
+  210: 60,
+  234: 70,
+  258: 68,
+  282: 64,
 } as const;
 
 const LIGHTNESS_LIGHT = {
-  60: 28.5,
-  87: 31.5,
-  114: 31.9,
-  141: 32.5,
-  169: 31.2,
-  196: 24.6,
-  223: 34.9,
-  250: 38,
-  278: 34.4,
-  305: 31.4,
+  66: 28,
+  90: 32,
+  114: 30,
+  138: 32.5,
+  162: 29.5,
+  186: 30,
+  210: 34,
+  234: 30,
+  258: 34,
+  282: 32,
 } as const;
 
 const buildSlots = (lightness: Record<number, number>): readonly string[] =>

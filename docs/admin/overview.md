@@ -49,10 +49,10 @@ automatically by the browser. Client traffic uses the API keys you create in
 | Screen | What you do there |
 | --- | --- |
 | **Search** (`⌘K` / `Ctrl K`) | Command palette: jump to any console page or a recent log |
-| **Usage** (`/`) | Spend, tokens, success rate, latency, throughput, and cache savings; trends, provider and model breakdowns, and links into the matching logs. Until the first request, a four-step checklist replaces the dashboard |
+| **Usage** (`/`) | Spend, tokens, success rate, latency, throughput, and cache savings in the browser's local timezone; trends, provider and model breakdowns, a compact plans & quota summary strip (admin), and links into Logs that keep the selected date range and model. Until the first request, a four-step checklist replaces the dashboard |
 | **Logs** (`/logs`) | Inspect individual requests with keyboard navigation, the audit trail, MCP calls, web-search calls, and routing-judge calls |
 | **Models** (`/models`) | Model mappings, capability flags, context sizes, pricing, metadata/pricing sync, bulk import from an upstream provider, and batch edit/delete |
-| **Providers** (`/config/providers`) | Add and edit upstream providers, API keys, base URLs, custom headers, endpoint overrides |
+| **Providers** (`/config/providers`) | Add and edit upstream providers, API keys, base URLs, custom headers, endpoint overrides; review full **Plans & quota** windows and balances above the list (admin) |
 | **API Keys** (`/config/api-keys`) | Create and manage keys for your clients: budgets, limits, allowlists, expiry |
 | **MCP Servers** (`/config/mcp-servers`) | Attach MCP servers (stdio or HTTP) and expose their tools to models |
 | **Team** (`/team`) | Create members, assign roles, per-user model allowlists, account budgets, and account rate limits |

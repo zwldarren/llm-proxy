@@ -34,8 +34,6 @@ import { Sheet, SheetContent, SheetFooter, SheetHeader } from "@/components/ui/s
 import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
 import BrandMark from "@/components/common/BrandMark.vue";
 import PasswordInput from "@/components/common/PasswordInput.vue";
-import ProviderQuotaPanel from "@/components/providers/ProviderQuotaPanel.vue";
-import { supportsProviderQuota } from "@/components/providers/providerQuota";
 import { useProviderTypes } from "@/composables/useProviderTypes";
 import {
   DYNAMIC_AGENT_CLIENT_ID,
@@ -73,14 +71,13 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const { types, typeOptions, providerMark, ensureLoaded } = useProviderTypes();
+const { typeOptions, providerMark, ensureLoaded } = useProviderTypes();
 
 const isLoading = ref(false);
 const activeTab = ref("general");
 const savedProvider = ref<ProviderRead | null>(null);
 const activeProvider = computed(() => props.provider ?? savedProvider.value);
 const isEditing = computed(() => !!activeProvider.value);
-const showQuotaTab = computed(() => supportsProviderQuota(type.value, types?.value));
 
 interface ProviderKeyRow {
   /** Client-side id, so DOM ids, focus targets and v-for keys survive removal. */
@@ -1001,23 +998,12 @@ const onSubmit = handleSubmit(async (values) => {
       emit("saved");
       close();
     } else {
-      const created = await configApi.createProvider(providerData);
+      await configApi.createProvider(providerData);
       toast.success(t("common.success"), {
         description: t("providers.createSuccess"),
       });
       emit("saved");
-      if (supportsProviderQuota(values.type, types?.value)) {
-        // Keep the sheet open on the Quota tab so the operator can inspect usage or link companion login.
-        savedProvider.value = created;
-        resetOAuthState(created);
-        seedDraftSnapshot();
-        if (values.type === OPENAI_CHATGPT_PROVIDER_TYPE) {
-          void loadOAuthStatus(created.name);
-        }
-        activeTab.value = "quota";
-      } else {
-        close();
-      }
+      close();
     }
   } catch (e: unknown) {
     // A field-level rejection belongs under its input, with the entered values
@@ -1049,29 +1035,13 @@ const onSubmit = handleSubmit(async (values) => {
       <form @submit="onSubmit" class="flex-1 flex flex-col min-h-0">
         <Tabs v-model="activeTab" class="flex-1 flex flex-col min-h-0 w-full">
           <div class="px-4 sm:px-6 pt-4 shrink-0">
-            <TabsList
-              class="grid w-full h-auto"
-              :class="showQuotaTab ? 'grid-cols-3' : 'grid-cols-2'"
-            >
+            <TabsList class="grid w-full h-auto grid-cols-2">
               <TabsTrigger value="general">{{ t("common.general") }}</TabsTrigger>
-              <TabsTrigger v-if="showQuotaTab" value="quota">{{
-                t("providers.quotaTab")
-              }}</TabsTrigger>
               <TabsTrigger value="advanced">{{ t("common.advanced") }}</TabsTrigger>
             </TabsList>
           </div>
 
           <div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
-            <TabsContent v-if="showQuotaTab" value="quota" class="mt-0">
-              <ProviderQuotaPanel
-                v-if="activeProvider"
-                :key="`${activeProvider.name}:${activeProvider.type}`"
-                :provider="activeProvider"
-              />
-              <p v-else class="text-sm text-muted-foreground">
-                {{ t("providers.quotaSaveFirst") }}
-              </p>
-            </TabsContent>
             <TabsContent value="general" class="space-y-4 mt-0">
               <div class="grid gap-2">
                 <Label for="name" :class="{ 'text-status-error': errors.name }"
