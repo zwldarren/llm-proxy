@@ -22,7 +22,7 @@ import { formatDate, getStatusType } from "@/utils/format";
 import { providerIcon } from "@/utils/icons";
 import { asString, contentScrubbed } from "@/utils/logFormat";
 import { sanitizeHighlightText } from "@/utils/sanitize";
-import { formatDurationOrFailed } from "./format";
+import { durationTitleOrFailed, formatDurationOrFailed } from "./format";
 
 defineProps<{
   logs: LogListItemType[];
@@ -117,7 +117,10 @@ const getWebSearchStatus = (log: LogListItemType): string =>
             {{ getWebSearchStatus(log) }}
           </StatusBadge>
         </TableCell>
-        <TableCellCode class="hidden @min-[768px]:table-cell">
+        <TableCellCode
+          class="hidden @min-[768px]:table-cell"
+          :title="durationTitleOrFailed(log, log.response_time_ms, t('logs.failed'))"
+        >
           {{ formatDurationOrFailed(log, log.response_time_ms, t("logs.failed")) }}
         </TableCellCode>
         <TableCell class="w-full" aria-hidden="true"></TableCell>

@@ -186,4 +186,40 @@ describe("Log details UX primitives", () => {
     await collapseBtn!.trigger("click");
     expect(itemButtons().every((b) => b.attributes("aria-expanded") === "false")).toBe(true);
   });
+
+  it("renders a structured error envelope in Formatted mode instead of an unparseable notice", async () => {
+    const body = JSON.stringify({
+      error: { type: "upstream_error", message: "Upstream rate limit exceeded for OpenAI" },
+    });
+    const log = {
+      request_id: "err-429",
+      status_code: 429,
+      response_headers: { "content-type": "application/json" },
+      response_body: body,
+    } as unknown as LogRead;
+
+    const wrapper = mount(
+      {
+        components: { TooltipProvider, Target: LogResponseView },
+        template: `<TooltipProvider><Target v-bind="targetProps" /></TooltipProvider>`,
+        data: () => ({ targetProps: { log } }),
+      },
+      {
+        global: {
+          plugins: [i18n],
+          stubs: {
+            JsonViewer: {
+              props: ["data"],
+              template: `<pre class="json-stub">{{ JSON.stringify(data) }}</pre>`,
+            },
+          },
+        },
+      }
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(wrapper.text()).toContain("Upstream rate limit exceeded for OpenAI");
+    expect(wrapper.text()).toContain("upstream_error");
+    expect(wrapper.text()).not.toContain(i18n.global.t("logs.noResponseBody"));
+  });
 });

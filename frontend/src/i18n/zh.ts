@@ -2649,7 +2649,6 @@ export default {
     toolArguments: "参数",
     noArguments: "无参数",
     unknownTool: "未知工具",
-    unparseableResponse: "响应体无法解析为已知格式。请切换到「原始」模式查看。",
     imageRawOmitted: "已省略原始响应体 — 包含 base64 图片数据（{count} 张）。",
     viewImagesAbove: "请切换到「格式化」模式查看渲染图片。",
     imageRequestParams: "图片请求",
@@ -2840,8 +2839,7 @@ export default {
     },
     // Proxy logs specific
     proxyDescription: "监控 LLM API 调用和使用指标",
-    judgeDescription:
-      "路由裁判在解析虚拟模型时发起的模型调用。每一行都是一次普通的模型调用，拥有自己的模型、提供商、token 与成本，并归属到触发它的请求，但不计入代理请求数。",
+    judgeDescription: "路由裁判发起的模型调用：按各自模型记录用量与成本，不计入代理请求总数。",
     inputTokens: "输入",
     outputTokens: "输出",
     totalTokens: "总计",

@@ -143,6 +143,35 @@ const parsedResponse = computed<ParsedResponse>(() => {
 
 const isImageResponse = computed(() => parsedResponse.value.protocol === "image");
 
+// Structured bodies without a chat timeline (e.g. `{"error": {...}}` upstream
+// error payloads) are still parsed data: render the JSON tree instead of the
+// "could not be parsed" notice. Plain-text error pages fall back to text.
+const structuredFallbackBody = computed<Record<string, unknown> | unknown[] | null>(() => {
+  const body = parsedResponseBody.value;
+  if (body !== null && typeof body === "object" && !Array.isArray(body) && "raw" in body) {
+    return null;
+  }
+  return body !== null && typeof body === "object" ? body : null;
+});
+
+const fallbackErrorSummary = computed<string | null>(() => {
+  const body = parsedResponseBody.value;
+  if (!body || typeof body !== "object" || !("error" in body)) return null;
+  const err = (body as { error: unknown }).error;
+  if (typeof err === "string") return err;
+  if (err && typeof err === "object") {
+    const msg = (err as { message?: unknown }).message;
+    if (typeof msg === "string") return msg;
+  }
+  return null;
+});
+
+const plainTextFallbackBody = computed<string>(() => {
+  const raw = props.log.response_body;
+  if (typeof raw !== "string") return "";
+  return raw.length > MAX_INLINE_BYTES ? `${raw.slice(0, MAX_INLINE_BYTES)}…` : raw;
+});
+
 // Backend sentinel on the stored body (disabled / sampled out / truncated /
 // not reassembled). Distinct markers so the message explains *why*.
 const responseSentinel = computed(() => bodySentinel(props.log?.response_body));
@@ -789,7 +818,7 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
         </div>
       </div>
 
-      <!-- Fallback: unparseable / empty response body -->
+      <!-- Fallback: structured JSON (e.g. an error envelope) or plain-text body -->
       <div v-else class="space-y-2">
         <h4
           class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-2"
@@ -797,10 +826,30 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
           <Brackets class="size-3.5" />
           {{ t("logs.responseBody") }}
         </h4>
+        <template v-if="structuredFallbackBody">
+          <div
+            v-if="fallbackErrorSummary"
+            role="alert"
+            class="rounded-lg border border-status-error/30 bg-status-error/10 px-3 py-2.5 text-xs text-status-error font-mono break-words"
+          >
+            {{ fallbackErrorSummary }}
+          </div>
+          <JsonViewer :data="structuredFallbackBody" :deep="3" max-height="max-h-125" flat />
+        </template>
         <div
+          v-else-if="plainTextFallbackBody.trim()"
+          class="overflow-x-auto rounded-xl border border-code-border bg-code-bg p-4 max-h-125"
+        >
+          <LogTextBlock
+            :text="plainTextFallbackBody"
+            class="text-xs font-mono text-foreground/90 scrollbar-thin"
+          />
+        </div>
+        <div
+          v-else
           class="text-xs text-muted-foreground italic bg-muted/10 border border-dashed border-border/50 p-4 rounded-lg text-center"
         >
-          {{ t("logs.unparseableResponse") }}
+          {{ t("logs.noResponseBody") }}
         </div>
       </div>
     </template>

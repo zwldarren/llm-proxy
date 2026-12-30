@@ -18,7 +18,7 @@ import {
 import type { LogListItem as LogListItemType } from "@/types/schemas";
 import { formatDate, getStatusType } from "@/utils/format";
 import { sanitizeHighlightText } from "@/utils/sanitize";
-import { formatDurationOrFailed } from "./format";
+import { durationTitleOrFailed, formatDurationOrFailed } from "./format";
 
 defineProps<{
   logs: LogListItemType[];
@@ -87,7 +87,10 @@ const getMcpServer = (log: LogListItemType): string =>
             {{ log.status_code }}
           </StatusBadge>
         </TableCell>
-        <TableCellCode class="hidden @min-[768px]:table-cell">
+        <TableCellCode
+          class="hidden @min-[768px]:table-cell"
+          :title="durationTitleOrFailed(log, log.response_time_ms, t('logs.failed'))"
+        >
           {{ formatDurationOrFailed(log, log.response_time_ms, t("logs.failed")) }}
         </TableCellCode>
         <TableCellActions>

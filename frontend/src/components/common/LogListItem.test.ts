@@ -56,6 +56,26 @@ describe("LogListItem audit card", () => {
   });
 });
 
+describe("LogListItem proxy card", () => {
+  it("falls back to the provider in aria labels when model is empty", () => {
+    const wrapper = mountCard(
+      {
+        ...auditLog,
+        log_type: "endpoint",
+        model: "",
+        provider: "OpenRouter",
+        status_code: 500,
+        response_time_ms: 2,
+      } as LogListItemType,
+      "proxy"
+    );
+
+    expect(wrapper.find("article").attributes("aria-label")).toBe("logs.viewDetails - OpenRouter");
+    expect(wrapper.find("article button").attributes("aria-label")).toBe("logs.viewDetailsFor");
+    expect(wrapper.text()).toContain("logs.failed");
+  });
+});
+
 describe("LogListItem web search card", () => {
   const webSearchLog = {
     id: 1,

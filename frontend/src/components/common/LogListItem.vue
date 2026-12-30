@@ -35,6 +35,7 @@ import { sanitizeHighlightText } from "@/utils/sanitize";
 import { providerIcon } from "@/utils/icons";
 import { asString, contentScrubbed, shortEndpoint } from "@/utils/logFormat";
 import { auditActionLabel } from "@/utils/auditAction";
+import { durationTitleOrFailed, formatDurationOrFailed } from "@/components/logs/format";
 import {
   cachedTokens,
   completionTokens,
@@ -119,6 +120,11 @@ const getRequestedModel = (log: LogItem): string | null =>
 
 const getResolvedModel = (log: LogItem): string | null =>
   (log.log_metadata?.routing?.resolved_model as string | undefined) || log.model || null;
+
+const displayPrimaryValue = computed(() => {
+  const value = primaryContent.value.value?.trim();
+  return value || props.log.provider || shortEndpoint(props.log.endpoint) || "-";
+});
 
 const getJwtUsername = (log: LogItem): string | null => log.user_identity || null;
 
@@ -336,7 +342,7 @@ const fallbackCount = computed(() => {
 <template>
   <article
     class="flight-card log-list-item group relative flex flex-col gap-2 p-3 transition-colors duration-200 cursor-pointer hover:border-border hover:bg-muted/35"
-    :aria-label="`${t('logs.viewDetails')} - ${primaryContent.value || '-'}`"
+    :aria-label="`${t('logs.viewDetails')} - ${displayPrimaryValue}`"
     @click="handleViewDetails"
   >
     <header class="flex items-start justify-between gap-2">
@@ -387,10 +393,10 @@ const fallbackCount = computed(() => {
       <div class="flex items-center gap-1 shrink-0">
         <span
           class="flex items-center gap-1 text-code-xs text-muted-foreground"
-          :title="t('logs.duration')"
+          :title="durationTitleOrFailed(log, log.response_time_ms, t('logs.failed'))"
         >
           <Clock class="size-3.5" />
-          <span>{{ formatDuration(log.response_time_ms) }}</span>
+          <span>{{ formatDurationOrFailed(log, log.response_time_ms, t("logs.failed")) }}</span>
         </span>
       </div>
     </header>
@@ -399,20 +405,40 @@ const fallbackCount = computed(() => {
       <span class="text-xs text-muted-foreground shrink-0">{{ primaryContent.label }}:</span>
       <div class="flex flex-col gap-0.5 min-w-0">
         <Badge
-          v-if="primaryContent.badge"
+          v-if="primaryContent.badge && primaryContent.value?.trim()"
           variant="secondary"
-          class="font-mono text-xs truncate max-w-full self-start"
+          class="font-mono text-xs max-w-full self-start overflow-hidden"
         >
-          <span v-html="sanitizeHighlightText(primaryContent.value || '-', searchQuery)"></span>
+          <!-- eslint-disable-next-line vue/no-v-html -->
+          <span
+            class="truncate"
+            v-html="sanitizeHighlightText(primaryContent.value, searchQuery)"
+          ></span>
         </Badge>
+        <!-- eslint-disable-next-line vue/no-v-html -->
         <span
           v-else
           class="text-sm font-medium truncate"
-          v-html="sanitizeHighlightText(primaryContent.value || '-', searchQuery)"
+          :class="{
+            'font-mono text-muted-foreground':
+              primaryContent.badge && !primaryContent.value?.trim(),
+          }"
+          v-html="
+            sanitizeHighlightText(
+              primaryContent.badge
+                ? primaryContent.subValue || log.provider || '-'
+                : displayPrimaryValue,
+              searchQuery
+            )
+          "
         ></span>
         <div
-          v-if="primaryContent.subValue && primaryContent.subValue !== primaryContent.value"
-          class="flex items-center gap-1 text-xs text-muted-foreground font-mono pl-1 mt-1"
+          v-if="
+            primaryContent.subValue &&
+            primaryContent.subValue !== primaryContent.value &&
+            !(primaryContent.badge && !primaryContent.value?.trim())
+          "
+          class="flex items-center gap-1 text-xs text-muted-foreground font-mono pl-1 mt-1 min-w-0"
         >
           <CornerDownRight class="size-3 text-muted-foreground/50 shrink-0" />
           <span class="truncate">{{ primaryContent.subValue }}</span>
@@ -423,7 +449,10 @@ const fallbackCount = computed(() => {
     <!-- The two-column meta sheet collapses to one column when 200% text
          makes a 9rem column floor wider than half the card. A fixed
          `grid-cols-2` clipped the right column instead. -->
-    <div class="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-x-4 gap-y-2 overflow-hidden">
+    <!-- Reserve space on the right for the absolutely positioned chevron. -->
+    <div
+      class="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-x-4 gap-y-2 overflow-hidden pr-6"
+    >
       <template v-for="metric in secondaryMetrics" :key="metric.label">
         <div class="flex items-center gap-1.5 min-w-0">
           <BrandMark
@@ -454,7 +483,7 @@ const fallbackCount = computed(() => {
         size="icon"
         variant="ghost"
         class="h-11 w-11 min-h-11 min-w-11"
-        :aria-label="t('logs.viewDetailsFor', { target: primaryContent.value || '-' })"
+        :aria-label="t('logs.viewDetailsFor', { target: displayPrimaryValue })"
         @click.stop="handleViewDetails"
       >
         <ChevronRight class="size-5 text-muted-foreground" aria-hidden="true" />

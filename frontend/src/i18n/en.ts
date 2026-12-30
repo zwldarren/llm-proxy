@@ -2686,8 +2686,6 @@ export default {
     toolArguments: "Arguments",
     noArguments: "No arguments",
     unknownTool: "Unknown tool",
-    unparseableResponse:
-      "Response body could not be parsed into a known format. Switch to Raw to inspect it.",
     imageRawOmitted: "Raw body omitted — contains base64 image data ({count} image(s)).",
     viewImagesAbove: "Switch to Formatted to view the rendered images.",
     imageRequestParams: "Image Request",
@@ -2882,7 +2880,7 @@ export default {
     // Proxy logs specific
     proxyDescription: "Monitor LLM API calls and usage metrics",
     judgeDescription:
-      "Model calls the routing judge made while resolving virtual models. Each row is an ordinary model call with its own model, provider, tokens and cost, attributed to the request that triggered it — but kept out of the proxy request counts.",
+      "Model calls made by the routing judge — tracked per model, excluded from proxy request totals.",
     inputTokens: "Input",
     outputTokens: "Output",
     totalTokens: "Total",

@@ -134,17 +134,31 @@ vi.mock("@lucide/vue", () => {
 // down`: the `?trace_id` deep link opens the filter panel, and the panel imports the
 // range calendar. A view test does not need its lazy children, so mocking them keeps
 // this file's module graph to what the view itself imports.
-vi.mock("@/components/common/LogsFilters.vue", () => ({
-  __esModule: true,
-  default: defineComponent({
-    name: "LogsFilters",
-    props: ["filters", "activeTab"],
-    emits: ["update:filters"],
-    setup() {
-      return () => h("div", { class: "logs-filters" });
-    },
-  }),
-}));
+const logsFiltersState = vi.hoisted(() => ({ ready: true, triggerRender: () => {} }));
+
+vi.mock("@/components/common/LogsFilters.vue", async () => {
+  const { ref } = await import("vue");
+  return {
+    __esModule: true,
+    default: defineComponent({
+      name: "LogsFilters",
+      props: ["filters", "activeTab"],
+      emits: ["update:filters"],
+      setup() {
+        const inputReady = ref(logsFiltersState.ready);
+        logsFiltersState.triggerRender = () => {
+          inputReady.value = logsFiltersState.ready;
+        };
+        return () =>
+          h(
+            "div",
+            { class: "logs-filters" },
+            inputReady.value ? [h("input", { "data-log-search": "" })] : []
+          );
+      },
+    }),
+  };
+});
 
 vi.mock("@/components/common/LogDetailsSheet.vue", () => ({
   __esModule: true,
@@ -241,6 +255,86 @@ const TooltipContentStub = defineComponent({
 });
 
 describe("LogsView", () => {
+  afterEach(() => {
+    logsFiltersState.ready = true;
+  });
+
+  it("keeps the pagination footer opaque over scrolling rows", async () => {
+    vi.mocked(logsApi.getLogs).mockResolvedValueOnce({
+      items: [
+        {
+          id: 1,
+          request_id: "row-footer",
+          timestamp: 1_700_000_000,
+          endpoint: "/v1/chat/completions",
+          method: "POST",
+          model: "gpt-x",
+          provider: "[OI]",
+          status_code: 200,
+          response_time_ms: 120,
+          log_type: "endpoint",
+        },
+      ],
+      total: 42,
+      page: 1,
+      page_size: 20,
+    });
+
+    const wrapper = mount(LogsView, {
+      attachTo: document.body,
+      global: {
+        stubs: {
+          AppLayout: AppLayoutStub,
+          Card: CardStub,
+          Button: ButtonStub,
+          Input: InputStub,
+          Tooltip: TooltipStub,
+          TooltipTrigger: TooltipTriggerStub,
+          TooltipContent: TooltipContentStub,
+        },
+      },
+    });
+    await flushPromises();
+
+    const footer = wrapper.find("footer");
+    expect(footer.exists()).toBe(true);
+    expect(footer.classes()).toContain("bg-background");
+    expect(footer.classes()).not.toContain("bg-card/40");
+    wrapper.unmount();
+  });
+
+  it("focuses log search via '/' even when the async filters input mounts late", async () => {
+    logsFiltersState.ready = false;
+    const wrapper = mount(LogsView, {
+      attachTo: document.body,
+      global: {
+        stubs: {
+          AppLayout: AppLayoutStub,
+          Card: CardStub,
+          Button: ButtonStub,
+          Input: InputStub,
+          Tooltip: TooltipStub,
+          TooltipTrigger: TooltipTriggerStub,
+          TooltipContent: TooltipContentStub,
+        },
+      },
+    });
+    await flushPromises();
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true }));
+    // Simulate the async LogsFilters chunk resolving several frames later
+    setTimeout(() => {
+      logsFiltersState.ready = true;
+      logsFiltersState.triggerRender();
+    }, 50);
+
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    const input = document.querySelector<HTMLInputElement>("[data-log-search]");
+    expect(input).not.toBeNull();
+    expect(document.activeElement).toBe(input);
+    wrapper.unmount();
+  });
+
   it("loads logs on mount", async () => {
     const wrapper = mount(LogsView, {
       global: {

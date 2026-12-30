@@ -54,6 +54,7 @@ import { useDebounceFn, useEventListener, useMediaQuery } from "@vueuse/core";
 import { logsApi } from "@/services/api/logs";
 import type { LogFilter, LogListItem as LogListItemType, LogRead } from "@/types/schemas";
 import { formatDate } from "@/utils/format";
+import { shortEndpoint } from "@/utils/logFormat";
 import { auditActionLabel } from "@/utils/auditAction";
 
 const LogDetailsSheet = defineAsyncComponent(
@@ -851,7 +852,10 @@ const handleViewDetails = async (log: LogListItemType) => {
 const rowActionLabel = (log: LogListItemType): string => {
   const parts: string[] = [];
   if (activeTab.value === "audit") parts.push(auditListAction(log));
-  else if (log.model) parts.push(log.model);
+  else {
+    const target = log.model?.trim() || log.provider?.trim() || shortEndpoint(log.endpoint);
+    if (target) parts.push(target);
+  }
   if (log.status_code !== null && log.status_code !== undefined) {
     parts.push(String(log.status_code));
   }
@@ -872,10 +876,20 @@ const isTypingTarget = (el: EventTarget | null): boolean => {
 
 const focusLogSearch = () => {
   showFilters.value = true;
-  // The filters panel animates in; wait a tick for the input to mount.
-  requestAnimationFrame(() => {
-    document.querySelector<HTMLInputElement>("[data-log-search]")?.focus();
-  });
+  // LogsFilters is an async component: on first open its chunk may still be
+  // downloading. Retry against a time budget (not a frame count, which elapses
+  // too quickly on high-refresh displays or test rAF shims).
+  const deadline = performance.now() + 2000;
+  const tryFocus = () => {
+    if (!showFilters.value) return;
+    const input = document.querySelector<HTMLInputElement>("[data-log-search]");
+    if (input) {
+      input.focus();
+      return;
+    }
+    if (performance.now() < deadline) setTimeout(tryFocus, 25);
+  };
+  setTimeout(tryFocus, 0);
 };
 
 const moveRowFocus = (direction: 1 | -1) => {
@@ -1075,7 +1089,7 @@ const auditListAction = (log: LogListItemType): string =>
         >
           <div ref="tabStripEl" class="flex items-center overflow-x-auto scrollbar-none min-w-0">
             <Tabs v-model="activeTab" class="w-auto">
-              <TabsList class="h-10 p-0 bg-transparent flex gap-6 rounded-none border-0">
+              <TabsList class="h-10 p-0 bg-transparent flex gap-4 sm:gap-6 rounded-none border-0">
                 <TabsTrigger value="proxy" :class="tabTriggerClass">
                   <Activity class="w-3.5 h-3.5" />
                   <span>{{ t("nav.proxyLogs") }}</span>
@@ -1359,7 +1373,7 @@ const auditListAction = (log: LogListItemType): string =>
       <!-- Fixed Footer with Pagination -->
       <footer
         v-if="totalLogs > 0"
-        class="min-h-14 flex-none border-t border-border/65 bg-card/40 backdrop-blur-sm px-4 sm:px-6 flex items-center justify-between z-10"
+        class="min-h-14 flex-none border-t border-border bg-background px-4 sm:px-6 py-2 flex items-center justify-between z-10"
       >
         <PaginationBar
           :current-page="currentPage"
@@ -1413,18 +1427,18 @@ const auditListAction = (log: LogListItemType): string =>
   position: absolute;
   inset-block: 0;
   z-index: 1;
-  width: 2rem;
+  width: 1.25rem;
   pointer-events: none;
 }
 
 .tab-strip-fade-left::before {
   left: 0;
-  background: linear-gradient(to right, hsl(var(--background)), transparent);
+  background: linear-gradient(to right, hsl(var(--background)), hsl(var(--background) / 0));
 }
 
 .tab-strip-fade-right::after {
   right: 0;
-  background: linear-gradient(to left, hsl(var(--background)), transparent);
+  background: linear-gradient(to left, hsl(var(--background)), hsl(var(--background) / 0));
 }
 
 @media (prefers-reduced-motion: reduce) {

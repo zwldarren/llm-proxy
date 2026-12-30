@@ -4,8 +4,8 @@ import { useI18n } from "vue-i18n";
 import StatusBadge from "@/components/common/StatusBadge.vue";
 import TableCellActions from "@/components/common/TableCellActions.vue";
 import TableCellCode from "@/components/common/TableCellCode.vue";
+import TableCellNumeric from "@/components/common/TableCellNumeric.vue";
 import TableCellTimestamp from "@/components/common/TableCellTimestamp.vue";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -15,11 +15,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { useAuditLabels } from "@/composables/useAuditLabels";
 import type { LogListItem as LogListItemType } from "@/types/schemas";
 import { formatDate, getActor, getStatusType } from "@/utils/format";
+import { shortEndpoint } from "@/utils/logFormat";
 import { sanitizeHighlightText } from "@/utils/sanitize";
-import { formatDurationOrFailed } from "./format";
+import { durationTitleOrFailed, formatDurationOrFailed } from "./format";
 
 defineProps<{
   logs: LogListItemType[];
@@ -34,7 +34,6 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const { formatEventType } = useAuditLabels();
 </script>
 
 <template>
@@ -50,11 +49,11 @@ const { formatEventType } = useAuditLabels();
         <TableHead class="text-xs hidden @min-[1024px]:table-cell">{{
           t("logs.ipAddress")
         }}</TableHead>
-        <TableHead class="truncate max-w-60 hidden @min-[768px]:table-cell">{{
-          t("logs.resource")
-        }}</TableHead>
+        <TableHead class="hidden @min-[768px]:table-cell">{{ t("logs.resource") }}</TableHead>
         <TableHead>{{ t("logs.result") }}</TableHead>
-        <TableHead class="hidden @min-[768px]:table-cell">{{ t("logs.latency") }}</TableHead>
+        <TableHead class="text-right hidden @min-[768px]:table-cell">{{
+          t("logs.latency")
+        }}</TableHead>
         <TableHead class="w-16 text-right">{{ t("common.actions") }}</TableHead>
       </TableRow>
     </TableHeader>
@@ -70,10 +69,7 @@ const { formatEventType } = useAuditLabels();
         <TableCell>
           <div class="flex items-center gap-2">
             <StatusBadge variant="http" :http-method="log.method">{{ log.method }}</StatusBadge>
-            <span class="text-xs text-muted-foreground">{{ auditListAction(log) }}</span>
-            <Badge v-if="log.event_type" variant="secondary" class="text-[11px] font-medium">
-              {{ formatEventType(log.event_type) }}
-            </Badge>
+            <span class="text-xs font-medium text-foreground">{{ auditListAction(log) }}</span>
           </div>
         </TableCell>
         <TableCell class="text-xs hidden @min-[640px]:table-cell">
@@ -86,17 +82,22 @@ const { formatEventType } = useAuditLabels();
         <TableCell class="text-xs hidden @min-[1024px]:table-cell">
           <span class="font-mono text-muted-foreground">{{ log.client_ip || "—" }}</span>
         </TableCell>
-        <TableCellCode class="truncate max-w-60 hidden @min-[768px]:table-cell overflow-hidden">
-          <span :title="log.endpoint" class="break-all">{{ log.endpoint }}</span>
+        <TableCellCode class="hidden @min-[768px]:table-cell max-w-56">
+          <span class="block truncate" :title="log.endpoint">{{
+            shortEndpoint(log.endpoint)
+          }}</span>
         </TableCellCode>
         <TableCell>
           <StatusBadge variant="status" :status="getStatusType(log.status_code)" mono>
             {{ log.status_code }}
           </StatusBadge>
         </TableCell>
-        <TableCellCode class="hidden @min-[768px]:table-cell">
+        <TableCellNumeric
+          class="hidden @min-[768px]:table-cell"
+          :title="durationTitleOrFailed(log, log.response_time_ms, t('logs.failed'))"
+        >
           {{ formatDurationOrFailed(log, log.response_time_ms, t("logs.failed")) }}
-        </TableCellCode>
+        </TableCellNumeric>
         <TableCellActions>
           <!-- The row's keyboard path: a real button. Clicking
                the row still opens the same sheet for the mouse. -->

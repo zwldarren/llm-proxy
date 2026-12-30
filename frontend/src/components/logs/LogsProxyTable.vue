@@ -37,7 +37,7 @@ import {
   ttftMs,
 } from "@/utils/logEntryAccessors";
 import { sanitizeHighlightText } from "@/utils/sanitize";
-import { formatDurationOrFailed, isFailedRequest } from "./format";
+import { durationTitleOrFailed, formatDurationOrFailed, isFailedRequest } from "./format";
 
 defineProps<{
   logs: LogListItemType[];
@@ -92,10 +92,12 @@ const getTimingTooltip = (log: LogListItemType): string => {
   const duration = log.response_time_ms;
   const isStreaming = log.log_metadata?.streaming as boolean | undefined;
   const failed = t("logs.failed");
+  const ttftText = durationTitleOrFailed(log, ttft, failed);
+  const durationText = durationTitleOrFailed(log, duration, failed);
   if (isStreaming) {
-    return `TTFT: ${formatDurationOrFailed(log, ttft, failed)} | ${t("logs.duration")}: ${formatDurationOrFailed(log, duration, failed)}`;
+    return `TTFT: ${ttftText} | ${t("logs.duration")}: ${durationText}`;
   }
-  return `${t("logs.duration")}: ${formatDurationOrFailed(log, duration, failed)}`;
+  return `${t("logs.duration")}: ${durationText}`;
 };
 </script>
 
@@ -167,18 +169,23 @@ const getTimingTooltip = (log: LogListItemType): string => {
           </template>
         </TableCell>
         <TableCell class="text-xs overflow-hidden">
-          <div class="flex flex-col gap-1 overflow-hidden">
-            <Badge variant="secondary" class="font-mono self-start max-w-full truncate">
+          <div class="flex flex-col gap-1 overflow-hidden min-w-0">
+            <Badge
+              v-if="log.model?.trim()"
+              variant="secondary"
+              class="font-mono self-start max-w-full overflow-hidden"
+            >
               <!-- eslint-disable-next-line vue/no-v-html -->
-              <span v-html="sanitizeHighlightText(log.model, searchQuery)"></span>
+              <span class="truncate" v-html="sanitizeHighlightText(log.model, searchQuery)"></span>
             </Badge>
+            <span v-else class="pl-1 text-muted-foreground">{{ ABSENT_METRIC }}</span>
             <div
               v-if="getProviderModelName(log) && getProviderModelName(log) !== log.model"
-              class="flex items-center gap-1 text-[11px] text-muted-foreground font-mono pl-1"
-              :title="t('logs.providerModel')"
+              class="flex items-center gap-1 text-[11px] text-muted-foreground font-mono pl-1 min-w-0"
+              :title="`${t('logs.providerModel')}: ${getProviderModelName(log)}`"
             >
               <CornerDownRight class="w-3 h-3 text-muted-foreground/50 shrink-0" />
-              <span class="truncate max-w-[30%]">{{ getProviderModelName(log) }}</span>
+              <span class="truncate">{{ getProviderModelName(log) }}</span>
             </div>
           </div>
         </TableCell>

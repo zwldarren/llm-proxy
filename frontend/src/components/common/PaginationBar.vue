@@ -146,7 +146,7 @@ const rangeText = computed(() => {
     ref="bar"
     :class="
       cn(
-        'border-t border-border/55 bg-card/40 px-6 py-4 flex flex-col gap-4',
+        'border-t border-border/55 bg-card px-6 py-3 flex flex-col items-center justify-center gap-3',
         isWide && 'flex-row items-center justify-between',
         props.class
       )
@@ -165,7 +165,7 @@ const rangeText = computed(() => {
     <!-- Right: Pagination controls & page input -->
     <div
       v-if="totalPages > 1"
-      class="flex flex-col items-center justify-center gap-4"
+      class="flex flex-col items-center justify-center gap-2.5"
       :class="isWide && 'flex-row gap-6'"
     >
       <Pagination
