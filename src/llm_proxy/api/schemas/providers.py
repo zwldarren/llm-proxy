@@ -31,6 +31,21 @@ from llm_proxy.models.provider_quota import (
 from llm_proxy.models.provider_quota import (
     ProviderQuotaCompanionStatusRead as ProviderQuotaCompanionStatusRead,
 )
+from llm_proxy.models.provider_quota import (
+    ProviderQuotaEstimate as ProviderQuotaEstimate,
+)
+from llm_proxy.models.provider_quota import (
+    ProviderQuotaEstimateBalance as ProviderQuotaEstimateBalance,
+)
+from llm_proxy.models.provider_quota import (
+    ProviderQuotaEstimateUsage as ProviderQuotaEstimateUsage,
+)
+from llm_proxy.models.provider_quota import (
+    ProviderQuotaEstimateWindow as ProviderQuotaEstimateWindow,
+)
+from llm_proxy.models.provider_quota import (
+    ProviderQuotaModelEquivalent as ProviderQuotaModelEquivalent,
+)
 from llm_proxy.models.provider_quota import ProviderQuotaRead as ProviderQuotaRead
 from llm_proxy.models.provider_quota import ProviderQuotaWindow as ProviderQuotaWindow
 

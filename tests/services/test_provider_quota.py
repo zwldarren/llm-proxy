@@ -717,6 +717,7 @@ class TestOllamaCloud:
         session = result.windows[0]
         assert session.used_percent == 25.0
         assert session.remaining_percent == 75.0
+        assert session.window_seconds == 18000
         assert session.resets_at == "2026-10-01T07:00:00+00:00"
         weekly = result.windows[1]
         assert weekly.used_percent == 60.0

@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 from typing import Any
 
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,6 +45,95 @@ class UsageRepository(BaseUsageRepository):
 
         await self.session.execute(stmt, values)
         return len(values)
+
+    async def get_provider_usage_breakdown(
+        self,
+        provider_name: str,
+        *,
+        start_ts: float | None = None,
+        end_ts: float | None = None,
+    ) -> list[dict[str, Any]]:
+        """Per-model usage for one provider, separating rows without a stored cost.
+
+        Callers value the unpriced token counts with current model pricing, while
+        rows that already carry ``cost_usd`` keep their request-time estimate.
+        """
+        price_missing = UsageRecord.cost_usd.is_(None)
+        token_filters = [
+            UsageRecord.provider == provider_name,
+            or_(UsageRecord.log_type.is_(None), UsageRecord.log_type.in_(BILLABLE_SPEND_LOG_TYPES)),
+        ]
+        if start_ts is not None:
+            token_filters.append(UsageRecord.timestamp >= start_ts)
+        if end_ts is not None:
+            token_filters.append(UsageRecord.timestamp <= end_ts)
+
+        def token_sum(column: Any, label: str) -> Any:
+            return func.coalesce(
+                func.sum(case((price_missing, func.coalesce(column, 0)), else_=0)), 0
+            ).label(label)
+
+        request_row = or_(UsageRecord.log_type == "endpoint", UsageRecord.log_type.is_(None))
+        stmt = (
+            select(
+                UsageRecord.model.label("model"),
+                func.count().label("rows"),
+                func.coalesce(func.sum(case((request_row, 1), else_=0)), 0).label("requests"),
+                func.coalesce(func.sum(UsageRecord.prompt_tokens), 0).label("prompt_tokens"),
+                func.coalesce(func.sum(UsageRecord.completion_tokens), 0).label(
+                    "completion_tokens"
+                ),
+                func.coalesce(func.sum(UsageRecord.total_tokens), 0).label("total_tokens"),
+                func.coalesce(func.sum(UsageRecord.cost_usd), 0.0).label("cost_usd"),
+                func.coalesce(func.sum(case((price_missing, 1), else_=0)), 0).label(
+                    "unpriced_requests"
+                ),
+                token_sum(UsageRecord.prompt_tokens, "unpriced_prompt_tokens"),
+                token_sum(UsageRecord.completion_tokens, "unpriced_completion_tokens"),
+                token_sum(UsageRecord.total_tokens, "unpriced_total_tokens"),
+                token_sum(
+                    UsageRecord.cache_creation_input_tokens, "unpriced_cache_creation_tokens"
+                ),
+                token_sum(UsageRecord.cache_read_input_tokens, "unpriced_cache_read_tokens"),
+                token_sum(UsageRecord.cached_prompt_tokens, "unpriced_cached_prompt_tokens"),
+                token_sum(UsageRecord.audio_input_tokens, "unpriced_audio_input_tokens"),
+                token_sum(UsageRecord.audio_output_tokens, "unpriced_audio_output_tokens"),
+            )
+            .where(*token_filters)
+            .group_by(UsageRecord.model)
+            .order_by(UsageRecord.model)
+        )
+        result = await self.session.execute(stmt)
+        rows: list[dict[str, Any]] = []
+        for row in result.all():
+            columns = row._mapping
+            rows.append(
+                {
+                    "model": columns["model"],
+                    "rows": int(columns["rows"] or 0),
+                    "requests": int(columns["requests"] or 0),
+                    "prompt_tokens": int(columns["prompt_tokens"] or 0),
+                    "completion_tokens": int(columns["completion_tokens"] or 0),
+                    "total_tokens": int(columns["total_tokens"] or 0),
+                    "cost_usd": float(columns["cost_usd"] or 0.0),
+                    "unpriced_requests": int(columns["unpriced_requests"] or 0),
+                    "unpriced_prompt_tokens": int(columns["unpriced_prompt_tokens"] or 0),
+                    "unpriced_completion_tokens": int(columns["unpriced_completion_tokens"] or 0),
+                    "unpriced_total_tokens": int(columns["unpriced_total_tokens"] or 0),
+                    "unpriced_cache_creation_tokens": int(
+                        columns["unpriced_cache_creation_tokens"] or 0
+                    ),
+                    "unpriced_cache_read_tokens": int(columns["unpriced_cache_read_tokens"] or 0),
+                    "unpriced_cached_prompt_tokens": int(
+                        columns["unpriced_cached_prompt_tokens"] or 0
+                    ),
+                    "unpriced_audio_input_tokens": int(columns["unpriced_audio_input_tokens"] or 0),
+                    "unpriced_audio_output_tokens": int(
+                        columns["unpriced_audio_output_tokens"] or 0
+                    ),
+                }
+            )
+        return rows
 
     async def delete_old_usage(self, *, older_than_ts: float) -> int:
         """Delete usage records older than the given timestamp; returns rowcount.

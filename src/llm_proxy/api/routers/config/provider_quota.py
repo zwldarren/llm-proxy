@@ -22,6 +22,7 @@ from llm_proxy.api.schemas.providers import (
 )
 from llm_proxy.core.exceptions import NotFoundError, ValidationError
 from llm_proxy.core.provider_keys import key_slots_from_provider
+from llm_proxy.observability.logger import get_logger
 from llm_proxy.providers.openai_chatgpt.oauth import (
     PENDING_OAUTH_TTL_SECONDS,
     get_pending_oauth_store,
@@ -40,7 +41,10 @@ from llm_proxy.providers.quota.codex_companion import (
     start_codex_companion_flow,
     validate_codex_redirect_uri,
 )
+from llm_proxy.providers.quota.estimates import estimate_provider_quota
 from llm_proxy.services import runtime_services
+
+logger = get_logger(__name__)
 
 router = APIRouter(
     prefix="/providers/{name}/quota",
@@ -103,6 +107,30 @@ def _subject(provider: Any, request: Request) -> QuotaSubject:
     )
 
 
+async def _with_estimate(
+    result: ProviderQuotaRead,
+    *,
+    provider_name: str,
+    request: Request,
+    session: AsyncSession,
+) -> ProviderQuotaRead:
+    """Attach a fresh usage-derived estimate; the upstream cache never stores it."""
+    try:
+        estimate = await estimate_provider_quota(
+            provider_name,
+            result,
+            session=session,
+            config_manager=runtime_services(request).config_manager_or_none(),
+        )
+    except Exception as exc:
+        logger.warning(
+            f"Provider quota estimate failed for '{provider_name}': {exc}",
+            exc_info=True,
+        )
+        return result
+    return result.model_copy(update={"estimate": estimate})
+
+
 @router.get("", response_model=ProviderQuotaRead)
 async def read_provider_quota(
     request: Request,
@@ -113,12 +141,15 @@ async def read_provider_quota(
     """Read a provider's subscription quota windows and/or account balances."""
     provider = await _load_provider(session, name, decrypt=True)
     http_client = await get_http_client(request)
-    return await get_provider_quota(
+    result = await get_provider_quota(
         _subject(provider, request),
         session=session,
         http_client=http_client,
         cache=runtime_services(request).provider_quota_cache(),
         force=force,
+    )
+    return await _with_estimate(
+        result, provider_name=provider.name, request=request, session=session
     )
 
 
@@ -131,12 +162,15 @@ async def refresh_provider_quota(
     """Force a fresh upstream quota fetch, bypassing the TTL cache."""
     provider = await _load_provider(session, name, decrypt=True)
     http_client = await get_http_client(request)
-    return await get_provider_quota(
+    result = await get_provider_quota(
         _subject(provider, request),
         session=session,
         http_client=http_client,
         cache=runtime_services(request).provider_quota_cache(),
         force=True,
+    )
+    return await _with_estimate(
+        result, provider_name=provider.name, request=request, session=session
     )
 
 

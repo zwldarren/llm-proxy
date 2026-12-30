@@ -93,7 +93,14 @@ def _clean_quota_state():
 
 
 @pytest.fixture
-def app(quota_cache):
+def app(quota_cache, monkeypatch):
+    async def _no_estimate(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(
+        "llm_proxy.api.routers.config.provider_quota.estimate_provider_quota",
+        _no_estimate,
+    )
     app = FastAPI()
     register_exception_handlers(app)
     app.dependency_overrides[require_admin_role] = lambda: None
@@ -196,6 +203,53 @@ class TestQuotaRouting:
         assert body["status"] == "ok"
         assert body["kind"] == "subscription"
         assert body["windows"][0]["id"] == "five_hour"
+
+    def test_quota_response_attaches_usage_estimate(self, app, client, session, monkeypatch):
+        from llm_proxy.models.provider_quota import (
+            ProviderQuotaEstimate,
+            ProviderQuotaEstimateUsage,
+        )
+
+        provider = _FakeProviderRecord(name="go", type="opencode-go")
+        _patch_provider(monkeypatch, provider)
+        http_client = _FakeHttpClient(
+            {
+                "https://opencode.ai/inference/go/v1/usage": _FakeResponse(
+                    200, {"usage": {"rolling": {"percent": 25}}}
+                )
+            }
+        )
+        _use_http_client(app, http_client)
+
+        empty = ProviderQuotaEstimateUsage()
+        estimate = ProviderQuotaEstimate(
+            generated_at=datetime.now(UTC),
+            usage_24h=empty,
+            usage_7d=ProviderQuotaEstimateUsage(
+                requests=4,
+                input_tokens=100,
+                output_tokens=50,
+                total_tokens=150,
+                equivalent_api_cost_usd=1.5,
+            ),
+            usage_30d=ProviderQuotaEstimateUsage(),
+            burn_rate_usd_per_day=0.2,
+        )
+
+        async def _fake_estimate(provider_name, quota, *, session, config_manager=None, now=None):
+            assert provider_name == "go"
+            assert config_manager is None
+            return estimate
+
+        monkeypatch.setattr(
+            "llm_proxy.api.routers.config.provider_quota.estimate_provider_quota",
+            _fake_estimate,
+        )
+        res = client.get("/api/config/providers/go/quota")
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["estimate"]["usage_7d"]["equivalent_api_cost_usd"] == 1.5
+        assert body["estimate"]["burn_rate_usd_per_day"] == 0.2
 
     def test_unknown_provider_returns_404(self, app, client, monkeypatch):
         _patch_provider(monkeypatch, None)

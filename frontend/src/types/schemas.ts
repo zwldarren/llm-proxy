@@ -797,6 +797,71 @@ export type ProviderQuotaKind = "subscription" | "balance" | "mixed" | "none";
 export type ProviderQuotaStatus =
   "ok" | "partial" | "web_only" | "unavailable" | "not_configured" | "error";
 
+export interface ProviderQuotaEstimateUsage {
+  requests: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  equivalent_api_cost_usd: number | null;
+  unpriced_requests: number;
+}
+
+export type QuotaEstimateBasis = "model_calibrated" | "blended_mix" | "insufficient_data";
+
+export interface ProviderQuotaModelEquivalent {
+  model: string | null;
+  usage_cost_usd: number | null;
+  usage_requests: number;
+  usage_total_tokens: number;
+  quota_percent_per_usd: number | null;
+  estimated_limit_usd: number | null;
+  estimated_remaining_usd: number | null;
+  calibrated: boolean;
+  confidence: "low" | "medium" | "high";
+}
+
+export interface ProviderQuotaEstimateWindow {
+  id: string;
+  label: string;
+  window_start: string | null;
+  resets_at: string | null;
+  usage: ProviderQuotaEstimateUsage;
+  burn_rate_usd_per_day: number | null;
+  percent_burn_per_day: number | null;
+  estimated_limit_usd: number | null;
+  estimated_remaining_usd: number | null;
+  estimated_exhausted_at: string | null;
+  exhausts_before_reset: boolean | null;
+  confidence: "low" | "medium" | "high";
+  basis: QuotaEstimateBasis;
+  calibration_pairs: number;
+  models: ProviderQuotaModelEquivalent[];
+}
+
+export interface ProviderQuotaEstimateBalance {
+  id: string;
+  label: string;
+  amount: number | null;
+  currency: string;
+  resets_at: string | null;
+  burn_rate_usd_per_day: number | null;
+  estimated_exhausted_at: string | null;
+  exhausts_before_reset: boolean | null;
+}
+
+export interface ProviderQuotaEstimate {
+  generated_at: string;
+  usage_24h: ProviderQuotaEstimateUsage;
+  usage_7d: ProviderQuotaEstimateUsage;
+  usage_30d: ProviderQuotaEstimateUsage;
+  burn_rate_24h_usd_per_day: number | null;
+  burn_rate_7d_usd_per_day: number | null;
+  burn_rate_usd_per_day: number | null;
+  projected_30d_usd: number | null;
+  windows: ProviderQuotaEstimateWindow[];
+  balances: ProviderQuotaEstimateBalance[];
+}
+
 export interface ProviderQuotaRead {
   provider_name: string;
   provider_type: string;
@@ -814,6 +879,7 @@ export interface ProviderQuotaRead {
   fetched_at: string;
   cached: boolean;
   stale: boolean;
+  estimate?: ProviderQuotaEstimate | null;
 }
 
 export interface ProviderQuotaCompanionStatus {

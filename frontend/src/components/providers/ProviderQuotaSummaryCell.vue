@@ -87,7 +87,7 @@ onMounted(() => {
     >
       <Skeleton v-if="loading && !quota" class="h-4 w-24" />
 
-      <template v-else-if="hasQuota">
+      <template v-else-if="hasQuota || lines.length > 0">
         <template v-for="(line, index) in lines" :key="index">
           <span
             v-if="index > 0 && layout === 'inline'"
@@ -96,8 +96,13 @@ onMounted(() => {
             >·</span
           >
           <span
-            class="text-data-xs"
-            :class="[toneClass[line.tone], index === 0 && layout === 'cell' ? 'font-medium' : '']"
+            :class="[
+              line.kind === 'estimate' ? 'text-[11px]' : 'text-data-xs',
+              line.kind === 'estimate' && line.tone === 'normal'
+                ? 'text-muted-foreground'
+                : toneClass[line.tone],
+              index === 0 && line.kind !== 'estimate' && layout === 'cell' ? 'font-medium' : '',
+            ]"
           >
             {{ line.text }}
           </span>

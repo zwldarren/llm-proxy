@@ -233,6 +233,40 @@ How the proxy keeps the numbers honest:
   ChatGPT settings are separate from shared plan windows and can still only be
   edited in ChatGPT settings.
 
+### Usage-derived quota estimates
+
+Provider plans that expose only percentages (for example Ollama Cloud legacy
+session/weekly limits or ChatGPT plan windows) do not report a dollar allowance.
+The proxy values the usage it already records in `usage_records` at configured
+API model prices and attaches an `estimate` to every quota response:
+
+- Recorded equivalent API cost, requests and tokens for the last 24 hours, 7 days
+  and 30 days, plus the 7-day (or 24-hour) burn rate and a projected 30-day cost.
+- A per-model allowance model for percentage windows. Subscription plans can
+  consume quota at different rates per model, so one window can be worth different
+  API-equivalent dollars: for example $1000 on model A and $1500 on model B. Each
+  fresh quota read stores the window percentage and the per-model usage recorded
+  since the previous read in `provider_quota_observations`. The proxy fits each
+  model's quota-per-dollar weight from observed percentage changes with a
+  non-negative ridge regression against the API-price prior, then exposes a
+  `models` entry per model with its full-window equivalent allowance, remaining
+  equivalent value, weight and whether the weight came from calibration.
+- Window-level implied allowance and remaining value at the current model mix,
+  weighted quota-percent burn, and projected exhaustion time compared with the
+  window reset time. Projections use the model-weighted percentage burn rather
+  than raw API dollars, because switching models changes how fast a percent is
+  consumed.
+- For explicit USD balances with a matching window limit, depletion is projected
+  from the calibrated credit burn; otherwise it falls back to the recent API-cost
+  burn rate and the matching window reset time when known.
+
+Estimates appear in the provider quota panel even when the provider reports no
+numeric quota at all. Until observations identify different per-model weights,
+windows use a low-confidence blended prior (`basis` is `blended_mix` rather than
+`model_calibrated`, and `calibration_pairs` reports how many intervals were used).
+They depend on configured model pricing: usage rows without a resolvable price are
+counted in `unpriced_requests` and contribute token totals but no dollar value.
+
 Admin endpoints (all require the admin role):
 
 - `GET /api/config/providers/{name}/quota` (add `?force=true` to bypass the cache)

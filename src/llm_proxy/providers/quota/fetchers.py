@@ -59,7 +59,9 @@ _DEEPSEEK_DEFAULT_BASE = "https://api.deepseek.com/v1"
 _OPENROUTER_DEFAULT_BASE = "https://openrouter.ai/api/v1"
 _OLLAMA_CLOUD_DEFAULT_BASE = "https://ollama.com"
 _OLLAMA_LEGACY_WINDOWS: tuple[tuple[str, str, str, int | None], ...] = (
-    ("session", "session", "Session", None),
+    # Ollama's documented legacy session cap resets every five hours; supplying the
+    # duration lets the quota estimate turn session usage into an equivalent window.
+    ("session", "session", "Session", 18000),
     ("weekly", "weekly", "Weekly", 604800),
 )
 

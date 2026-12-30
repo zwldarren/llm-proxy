@@ -65,6 +65,151 @@ class ProviderBalanceItem(BaseModel):
     reset_interval: str | None = Field(None, description="Upstream reset interval label")
 
 
+class ProviderQuotaEstimateUsage(BaseModel):
+    """Recorded proxy usage for one lookback period or quota window."""
+
+    requests: int = Field(0, description="Recorded usage rows in the period")
+    input_tokens: int = Field(0, description="Sum of recorded prompt tokens")
+    output_tokens: int = Field(0, description="Sum of recorded completion tokens")
+    total_tokens: int = Field(0, description="Sum of recorded total tokens")
+    equivalent_api_cost_usd: float | None = Field(
+        None,
+        description=(
+            "Recorded usage valued at configured API model prices; null when no usage "
+            "row has a usable price"
+        ),
+    )
+    unpriced_requests: int = Field(
+        0, description="Usage rows whose equivalent API price could not be resolved"
+    )
+
+
+QuotaEstimateBasis = Literal["model_calibrated", "blended_mix", "insufficient_data"]
+
+
+class ProviderQuotaModelEquivalent(BaseModel):
+    """Equivalent quota allowance when one model consumes the plan window.
+
+    Subscription plans can consume quota at model-specific rates, so the same window
+    is worth different API-equivalent dollars depending on the model. ``calibrated``
+    marks weights fitted from observed percentage changes across recorded model usage;
+    uncalibrated weights fall back to the API-price prior.
+    """
+
+    model: str | None = Field(None, description="Recorded model name; null when unattributed")
+    usage_cost_usd: float | None = Field(
+        None, description="Equivalent API cost for this model in the current window"
+    )
+    usage_requests: int = Field(0, description="Recorded requests for this model in the window")
+    usage_total_tokens: int = Field(0, description="Recorded tokens for this model in the window")
+    quota_percent_per_usd: float | None = Field(
+        None, description="Calibrated quota percentage points consumed per API-equivalent USD"
+    )
+    estimated_limit_usd: float | None = Field(
+        None, description="Full-window value in API-equivalent USD for this model"
+    )
+    estimated_remaining_usd: float | None = Field(
+        None, description="Remaining window value in API-equivalent USD for this model"
+    )
+    calibrated: bool = Field(
+        False, description="True when observations fitted this model's weight beyond the prior"
+    )
+    confidence: Literal["low", "medium", "high"] = Field(
+        "low", description="Confidence of this model's weight"
+    )
+
+
+class ProviderQuotaEstimateWindow(BaseModel):
+    """Estimated equivalent allowance for one percentage-only upstream quota window."""
+
+    id: str = Field(..., description="Matches the upstream window id")
+    label: str = Field(..., description="Short display label")
+    window_start: datetime | None = Field(None, description="UTC start of the current window")
+    resets_at: datetime | None = Field(None, description="UTC window reset time")
+    usage: ProviderQuotaEstimateUsage = Field(
+        ..., description="Recorded usage during the current window"
+    )
+    burn_rate_usd_per_day: float | None = Field(
+        None, description="Recorded API-equivalent spend pace inside the current window"
+    )
+    percent_burn_per_day: float | None = Field(
+        None, description="Model-weighted quota percentage points consumed per day"
+    )
+    estimated_limit_usd: float | None = Field(
+        None,
+        description=("Implied full-window value in equivalent API USD at the current model mix"),
+    )
+    estimated_remaining_usd: float | None = Field(
+        None,
+        description=("Implied remaining value in equivalent API USD at the current model mix"),
+    )
+    estimated_exhausted_at: datetime | None = Field(
+        None, description="Projected window exhaustion time at the weighted burn rate"
+    )
+    exhausts_before_reset: bool | None = Field(
+        None, description="True when exhaustion is projected before the window resets"
+    )
+    confidence: Literal["low", "medium", "high"] = Field(
+        "low", description="Confidence of the implied allowance and model weights"
+    )
+    basis: QuotaEstimateBasis = Field(
+        "insufficient_data",
+        description=(
+            "How model weights were derived: calibrated from observations, blended from "
+            "current usage, or unavailable"
+        ),
+    )
+    calibration_pairs: int = Field(
+        0, description="Observation intervals used to fit model-specific quota weights"
+    )
+    models: list[ProviderQuotaModelEquivalent] = Field(
+        default_factory=list,
+        description="Per-model equivalent allowance and remaining value for this window",
+    )
+
+
+class ProviderQuotaEstimateBalance(BaseModel):
+    """Projected depletion for one explicit USD balance at the current burn rate."""
+
+    id: str = Field(..., description="Matches the upstream balance id")
+    label: str = Field(..., description="Short display label")
+    amount: float | None = Field(None, description="Remaining amount; may be negative")
+    currency: str = Field("USD", description="Currency code; projections only run for USD")
+    resets_at: datetime | None = Field(None, description="Matching window reset time when known")
+    burn_rate_usd_per_day: float | None = Field(
+        None, description="Equivalent API spend pace used for the projection"
+    )
+    estimated_exhausted_at: datetime | None = Field(
+        None, description="Projected balance exhaustion time at the current burn rate"
+    )
+    exhausts_before_reset: bool | None = Field(
+        None, description="True when exhaustion is projected before the window resets"
+    )
+
+
+class ProviderQuotaEstimate(BaseModel):
+    """Usage-derived quota estimate for a provider whose upstream cap is unknown."""
+
+    generated_at: datetime = Field(..., description="UTC timestamp this estimate was computed")
+    usage_24h: ProviderQuotaEstimateUsage
+    usage_7d: ProviderQuotaEstimateUsage
+    usage_30d: ProviderQuotaEstimateUsage
+    burn_rate_24h_usd_per_day: float | None = Field(
+        None, description="Equivalent API spend over the last 24 hours"
+    )
+    burn_rate_7d_usd_per_day: float | None = Field(
+        None, description="Average equivalent API spend per day over the last 7 days"
+    )
+    burn_rate_usd_per_day: float | None = Field(
+        None, description="Preferred burn rate (7-day average, else 24-hour pace)"
+    )
+    projected_30d_usd: float | None = Field(
+        None, description="Projected equivalent API spend over 30 days at the preferred rate"
+    )
+    windows: list[ProviderQuotaEstimateWindow] = Field(default_factory=list)
+    balances: list[ProviderQuotaEstimateBalance] = Field(default_factory=list)
+
+
 class ProviderQuotaRead(BaseModel):
     """Quota snapshot of one provider as served to the admin console."""
 
@@ -92,6 +237,13 @@ class ProviderQuotaRead(BaseModel):
     fetched_at: datetime = Field(..., description="UTC timestamp of this quota read")
     cached: bool = Field(False, description="True when served from the TTL cache")
     stale: bool = Field(False, description="True when serving last-known-good data after a failure")
+    estimate: ProviderQuotaEstimate | None = Field(
+        None,
+        description=(
+            "Usage-derived equivalent quota estimate computed from recorded proxy usage; "
+            "attached to responses and null on cache entries"
+        ),
+    )
 
 
 class ProviderQuotaCompanionStatusRead(BaseModel):

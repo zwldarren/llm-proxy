@@ -868,6 +868,47 @@ class UsageRecord(Base):
         )
 
 
+class ProviderQuotaObservation(Base):
+    """One upstream quota-percentage observation used to calibrate model weights.
+
+    ``interval_usage`` stores the per-model equivalent API cost consumed between the
+    previous observation and this one, so calibration can fit how much quota each
+    model consumes without re-querying usage history on every read.
+    """
+
+    __tablename__ = "provider_quota_observations"
+    __table_args__ = (
+        UniqueConstraint(
+            "provider_name",
+            "window_id",
+            "observed_at",
+            name="uq_provider_quota_observation",
+        ),
+        Index(
+            "ix_provider_quota_obs_provider_window_time",
+            "provider_name",
+            "window_id",
+            "observed_at",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    provider_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    window_id: Mapped[str] = mapped_column(String(50), nullable=False)
+    observed_at: Mapped[float] = mapped_column(Float, nullable=False)
+    used_percent: Mapped[float] = mapped_column(Float, nullable=False)
+    resets_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+    window_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    interval_usage: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+
+    def __repr__(self) -> str:
+        return (
+            "<ProviderQuotaObservation("
+            f"provider_name='{self.provider_name}', window_id='{self.window_id}', "
+            f"observed_at={self.observed_at}, used_percent={self.used_percent})"
+        )
+
+
 class AuditSequence(Base):
     """Sequence counter for the audit log hash chain (log_type='audit' rows).
 

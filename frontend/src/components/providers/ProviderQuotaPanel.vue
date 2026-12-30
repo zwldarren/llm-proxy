@@ -11,6 +11,9 @@ import { OPENAI_CHATGPT_PROVIDER_TYPE } from "@/constants/providers";
 import { useProviderQuotaStore } from "@/stores/providerQuota";
 import type {
   ProviderBalanceItem,
+  ProviderQuotaEstimateUsage,
+  ProviderQuotaEstimateWindow,
+  ProviderQuotaModelEquivalent,
   ProviderQuotaRead,
   ProviderQuotaWindow,
   ProviderRead,
@@ -21,6 +24,14 @@ import {
   OPENAI_CHATGPT_USAGE_URL,
   balanceLabel,
   balanceTone,
+  estimateConfidenceLabel,
+  estimateCostLabel,
+  estimateBasisLabel,
+  estimateModelLabel,
+  estimateModelWeightLabel,
+  estimateProjectionTiming,
+  estimateUsageDetail,
+  formatPercentBurnPerDay,
   formatQuotaMoney,
   formatResetCountdown,
   isQuotaExplanationOnly,
@@ -29,6 +40,7 @@ import {
   windowRemainingPercent,
   windowTone,
   windowUsedRatio,
+  type ProjectionTiming,
 } from "./providerQuota";
 import ProviderQuotaCompanionSection from "./ProviderQuotaCompanionSection.vue";
 
@@ -218,6 +230,70 @@ function balanceBarClass(item: ProviderBalanceItem): string {
   return quotaBarClass(ratio * 100);
 }
 
+const estimate = computed(() => quota.value?.estimate ?? null);
+
+const estimateUsagePeriods = computed(() => {
+  const est = estimate.value;
+  if (!est) return [];
+  return [
+    { id: "24h", label: t("providers.quotaEstimateLast24h"), usage: est.usage_24h },
+    { id: "7d", label: t("providers.quotaEstimateLast7d"), usage: est.usage_7d },
+    { id: "30d", label: t("providers.quotaEstimateLast30d"), usage: est.usage_30d },
+  ];
+});
+
+function windowEstimateLabel(item: ProviderQuotaEstimateWindow): string {
+  const upstream = quota.value?.windows.find((w) => w.id === item.id);
+  return windowLabel(upstream ?? { id: item.id, label: item.label }, t);
+}
+
+function estimateWindowTiming(item: ProviderQuotaEstimateWindow): ProjectionTiming {
+  return (
+    estimateProjectionTiming(item, t) ?? {
+      text: t("providers.quotaEstimateNotEnoughData"),
+      tone: "muted",
+    }
+  );
+}
+
+function estimateTimingClass(timing: ProjectionTiming): string {
+  switch (timing.tone) {
+    case "warning":
+      return "text-status-warning";
+    case "error":
+      return "text-status-error";
+    case "muted":
+      return "text-muted-foreground";
+    default:
+      return "text-foreground";
+  }
+}
+
+function balanceEstimateFor(item: ProviderBalanceItem) {
+  if (item.currency.toUpperCase() !== "USD") return null;
+  const found = estimate.value?.balances.find(
+    (b) => b.id === item.id && b.currency.toUpperCase() === "USD"
+  );
+  if (!found || !found.estimated_exhausted_at) return null;
+  return estimateProjectionTiming(found, t, Date.now(), "balance");
+}
+
+function unpricedNote(usage: ProviderQuotaEstimateUsage): string {
+  return t("providers.quotaEstimateUnpricedNote", { count: usage.unpriced_requests });
+}
+
+function basisTitle(item: ProviderQuotaEstimateWindow): string | undefined {
+  if (item.basis !== "model_calibrated") return undefined;
+  return t("providers.quotaEstimateCalibrationPairs", { count: item.calibration_pairs });
+}
+
+function modelRateHint(model: ProviderQuotaModelEquivalent): string | undefined {
+  if (model.quota_percent_per_usd === null || model.quota_percent_per_usd === undefined) {
+    return undefined;
+  }
+  return `${model.quota_percent_per_usd}%/$`;
+}
+
 async function refresh(force = true) {
   await quotaStore.fetchQuota(props.provider.name, { force });
 }
@@ -385,6 +461,14 @@ onMounted(() => {
                 {{ item.reset_interval }}
               </span>
             </div>
+            <p
+              v-if="balanceEstimateFor(item)"
+              class="text-[11px]"
+              :class="estimateTimingClass(balanceEstimateFor(item)!)"
+              :data-balance-estimate="item.id"
+            >
+              {{ balanceEstimateFor(item)!.text }}
+            </p>
           </div>
         </div>
 
@@ -455,6 +539,263 @@ onMounted(() => {
           <span>{{ partialNote }}</span>
         </p>
       </template>
+
+      <!-- Usage-derived estimate: shown for every quota state, including web_only. -->
+      <section
+        v-if="estimate"
+        class="space-y-4 rounded-lg border border-border/60 bg-muted/15 p-3.5"
+        data-quota-estimate
+        :aria-label="t('providers.quotaEstimateTitle')"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h4 class="text-xs font-semibold text-foreground">
+            {{ t("providers.quotaEstimateTitle") }}
+          </h4>
+          <span class="text-[11px] text-muted-foreground">
+            {{ t("providers.quotaEstimateSubtitle") }}
+          </span>
+        </div>
+
+        <div class="grid gap-2.5 sm:grid-cols-3">
+          <div
+            v-for="period in estimateUsagePeriods"
+            :key="period.id"
+            class="rounded-md border border-border/50 bg-background/40 p-2.5"
+            :data-estimate-period="period.id"
+          >
+            <div class="flex items-baseline justify-between gap-2">
+              <span class="text-[11px] font-medium text-muted-foreground">
+                {{ period.label }}
+              </span>
+              <span class="text-data-xs text-foreground">
+                {{ estimateCostLabel(period.usage, t) }}
+              </span>
+            </div>
+            <p class="mt-1 text-[11px] text-muted-foreground">
+              {{ estimateUsageDetail(period.usage, t) }}
+            </p>
+            <p
+              v-if="period.usage.unpriced_requests > 0"
+              class="mt-1 text-[11px] text-status-warning"
+            >
+              {{ unpricedNote(period.usage) }}
+            </p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-baseline gap-x-6 gap-y-1 text-xs">
+          <div>
+            <span class="text-muted-foreground">
+              {{ t("providers.quotaEstimateBurnRate") }}
+            </span>
+            <span class="ml-1.5 text-data-xs text-foreground">
+              {{
+                estimate.burn_rate_usd_per_day !== null
+                  ? t("providers.quotaEstimatePerDay", {
+                      amount: formatQuotaMoney(estimate.burn_rate_usd_per_day, "USD"),
+                    })
+                  : "—"
+              }}
+            </span>
+          </div>
+          <div>
+            <span class="text-muted-foreground">
+              {{ t("providers.quotaEstimateProjected30d") }}
+            </span>
+            <span class="ml-1.5 text-data-xs text-foreground">
+              {{ formatQuotaMoney(estimate.projected_30d_usd, "USD") }}
+            </span>
+          </div>
+        </div>
+
+        <div v-if="estimate.windows.length > 0" class="space-y-3 border-t border-border/50 pt-3">
+          <div
+            v-for="item in estimate.windows"
+            :key="item.id"
+            class="space-y-1.5"
+            :data-estimate-window="item.id"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-xs font-medium text-foreground">
+                  {{ windowEstimateLabel(item) }}
+                </span>
+                <span class="text-[11px] text-muted-foreground" :title="basisTitle(item)">
+                  {{ estimateBasisLabel(item.basis, t) }}
+                  <span
+                    v-if="item.basis === 'model_calibrated' && item.calibration_pairs > 0"
+                    class="text-data-xs ml-1"
+                  >
+                    ({{ item.calibration_pairs }})
+                  </span>
+                </span>
+                <Badge
+                  variant="outline"
+                  class="px-1.5 py-0 text-[10px] font-normal text-muted-foreground"
+                >
+                  {{ estimateConfidenceLabel(item.confidence, t) }}
+                </Badge>
+              </div>
+              <div class="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs">
+                <span class="text-muted-foreground">
+                  {{ t("providers.quotaEstimateRemainingLabel") }}
+                  <span class="ml-1 text-data-xs text-foreground">
+                    {{
+                      item.estimated_remaining_usd !== null
+                        ? formatQuotaMoney(item.estimated_remaining_usd, "USD")
+                        : t("providers.quotaEstimateNotEnoughDataShort")
+                    }}
+                  </span>
+                </span>
+                <span class="text-muted-foreground">
+                  {{ t("providers.quotaEstimateAllowanceLabel") }}
+                  <span class="ml-1 text-data-xs text-foreground">
+                    {{
+                      item.estimated_limit_usd !== null
+                        ? formatQuotaMoney(item.estimated_limit_usd, "USD")
+                        : "—"
+                    }}
+                  </span>
+                </span>
+              </div>
+            </div>
+            <div
+              class="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground"
+            >
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                <span>
+                  {{ t("providers.quotaEstimateWindowSpendLabel") }}
+                  <span class="ml-1 text-data-xs text-foreground">
+                    {{ estimateCostLabel(item.usage, t) }}
+                  </span>
+                  <span class="ml-1.5">({{ estimateUsageDetail(item.usage, t) }})</span>
+                </span>
+                <span
+                  v-if="item.burn_rate_usd_per_day !== null || item.percent_burn_per_day !== null"
+                >
+                  {{ t("providers.quotaEstimateBurnRate") }}
+                  <span
+                    v-if="item.burn_rate_usd_per_day !== null"
+                    class="ml-1 text-data-xs text-foreground"
+                  >
+                    {{
+                      t("providers.quotaEstimatePerDay", {
+                        amount: formatQuotaMoney(item.burn_rate_usd_per_day, "USD"),
+                      })
+                    }}
+                  </span>
+                  <span
+                    v-if="item.percent_burn_per_day !== null"
+                    class="text-data-xs text-foreground"
+                    :class="item.burn_rate_usd_per_day !== null ? 'ml-1.5' : 'ml-1'"
+                  >
+                    {{ formatPercentBurnPerDay(item.percent_burn_per_day, t) }}
+                  </span>
+                </span>
+              </div>
+              <span
+                class="text-[11px]"
+                :class="
+                  item.estimated_exhausted_at
+                    ? estimateTimingClass(estimateWindowTiming(item))
+                    : 'text-muted-foreground'
+                "
+                :title="item.resets_at ? formatDate(item.resets_at) : undefined"
+              >
+                {{ estimateWindowTiming(item).text }}
+              </span>
+            </div>
+            <div
+              v-if="item.models.length > 0"
+              class="overflow-x-auto rounded-md border border-border/40 bg-background/30"
+              :aria-label="t('providers.quotaEstimateModelBreakdown')"
+            >
+              <table class="w-full text-left text-[11px]">
+                <thead class="border-b border-border/40 text-[10px] text-muted-foreground">
+                  <tr>
+                    <th scope="col" class="px-2 py-1 font-medium">
+                      {{ t("providers.quotaEstimateModelColumn") }}
+                    </th>
+                    <th scope="col" class="px-2 py-1 font-medium">
+                      {{ t("providers.quotaEstimateModelRateColumn") }}
+                    </th>
+                    <th scope="col" class="px-2 py-1 text-right font-medium">
+                      {{ t("providers.quotaEstimateModelRemainingColumn") }}
+                    </th>
+                    <th scope="col" class="px-2 py-1 text-right font-medium">
+                      {{ t("providers.quotaEstimateModelLimitColumn") }}
+                    </th>
+                    <th scope="col" class="px-2 py-1 text-right font-medium">
+                      {{ t("providers.quotaEstimateWindowSpendLabel") }}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-border/30">
+                  <tr
+                    v-for="(model, mIndex) in item.models"
+                    :key="model.model ?? `unattributed-${mIndex}`"
+                    :data-estimate-model="model.model ?? undefined"
+                  >
+                    <td class="max-w-[14rem] truncate px-2 py-1.5 font-mono text-foreground">
+                      {{ estimateModelLabel(model.model, t) }}
+                    </td>
+                    <td class="px-2 py-1.5">
+                      <span
+                        class="mr-1.5"
+                        :class="model.calibrated ? 'text-foreground' : 'text-muted-foreground'"
+                        :title="modelRateHint(model)"
+                      >
+                        {{ estimateModelWeightLabel(model, t) }}
+                      </span>
+                      <span class="text-muted-foreground">
+                        {{ estimateConfidenceLabel(model.confidence, t) }}
+                      </span>
+                    </td>
+                    <td class="text-data-xs px-2 py-1.5 text-right text-foreground">
+                      {{
+                        model.estimated_remaining_usd !== null
+                          ? formatQuotaMoney(model.estimated_remaining_usd, "USD")
+                          : "—"
+                      }}
+                    </td>
+                    <td class="text-data-xs px-2 py-1.5 text-right text-foreground">
+                      {{
+                        model.estimated_limit_usd !== null
+                          ? formatQuotaMoney(model.estimated_limit_usd, "USD")
+                          : "—"
+                      }}
+                    </td>
+                    <td
+                      class="px-2 py-1.5 text-right text-muted-foreground"
+                      :title="
+                        t('providers.quotaEstimateRequestsShort', {
+                          count: model.usage_requests,
+                        })
+                      "
+                    >
+                      {{
+                        model.usage_cost_usd !== null
+                          ? formatQuotaMoney(model.usage_cost_usd, "USD")
+                          : t("providers.quotaEstimatePricingUnavailableShort")
+                      }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p v-if="item.usage.unpriced_requests > 0" class="text-[11px] text-status-warning">
+              {{ unpricedNote(item.usage) }}
+            </p>
+            <p v-if="!item.estimated_exhausted_at" class="text-[11px] text-muted-foreground/80">
+              {{ t("providers.quotaEstimateNotEnoughDataHint") }}
+            </p>
+          </div>
+        </div>
+
+        <p class="text-[11px] leading-relaxed text-muted-foreground">
+          {{ t("providers.quotaEstimateDisclaimer") }}
+        </p>
+      </section>
     </template>
 
     <!-- OpenAI Codex companion management -->
