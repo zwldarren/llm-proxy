@@ -97,6 +97,9 @@ describe("settings store: smart routing judge", () => {
       model: "tev1:0.8b",
       modes: ["auto"],
       judge_followups: true,
+      max_consults_per_session: 2,
+      min_steps_between_consults: 6,
+      pivotal_step_consult: true,
       deadline_s: 0.4,
       confidence_below: 0.6,
       complexity_between: null,
@@ -157,13 +160,15 @@ describe("settings store: smart routing judge", () => {
     expect((await store.fetchSmartRouting()).implicit_feedback).toEqual({ enabled: false });
   });
 
-  it("preserves cache_stickiness and privacy blocks from stored rows", async () => {
+  it("preserves cache_stickiness, privacy, capabilities, and async_auditor blocks from stored rows", async () => {
     const storedPrivacyProviders = ["ollama"];
     vi.mocked(smartRoutingApi.getConfig).mockResolvedValueOnce({
       enabled: true,
       mode_weights: { fast: 0.35, auto: 0.65, best: 1.0 },
       cache_stickiness: { enabled: false, ratchet_min_tokens: 50000 },
       privacy: { enabled: true, private_providers: storedPrivacyProviders },
+      capabilities: { step_effort_scaling: false },
+      async_auditor: { enabled: true, model: "sysone-mini", sample_rate: 0.05 },
     } as never);
 
     const config = await useSettingsStore().fetchSmartRouting();
@@ -173,6 +178,11 @@ describe("settings store: smart routing judge", () => {
     expect(config.privacy?.enabled).toBe(true);
     expect(config.privacy?.private_providers).toEqual(["ollama"]);
     expect(config.privacy?.private_providers).not.toBe(storedPrivacyProviders);
+    expect(config.capabilities?.step_effort_scaling).toBe(false);
+    expect(config.async_auditor?.enabled).toBe(true);
+    expect(config.async_auditor?.model).toBe("sysone-mini");
+    expect(config.async_auditor?.sample_rate).toBe(0.05);
+    expect(config.async_auditor?.audit_on_implicit_anomaly).toBe(true);
   });
 });
 

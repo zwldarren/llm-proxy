@@ -1757,6 +1757,9 @@ export default {
     jointEffort: "Joint Model & Reasoning Effort Routing",
     jointEffortDescription:
       "Compete (model, reasoning_effort) pairs together in one cost-quality ranking when a model configures multiple effort levels.",
+    stepEffortScaling: "Tool-Loop Step Effort Scaling",
+    stepEffortScalingDescription:
+      "Keep the warm model's prompt cache in long tool loops while dialing reasoning effort down on routine read-only observations and up on verification failures.",
     softLanes: "Cross-Lane Soft Scoring (AUTO)",
     softLanesDescription:
       "Let all feasible lanes compete on quality and log-ratio cost in AUTO mode instead of hard-filtering by tier.",
@@ -1795,7 +1798,19 @@ export default {
       "Keep requests containing PII, API keys, or private IPs on private/local providers (default: ollama, vllm, sglang). Requests fail closed when no private model is available.",
     implicitFeedbackEnable: "Implicit Quality Feedback",
     implicitFeedbackEnableDescription:
-      "Learn from rapid retries, explicit user corrections, and consecutive tool verification failures to adjust per-model and per-task quality estimates.",
+      "Learn automatically from stream aborts, edit/regenerate forks, rapid retries, user corrections, tool thrashing, and error-to-clean verification passes.",
+    asyncAuditorEnable: "Async Background Quality Auditor",
+    asyncAuditorEnableDescription:
+      "Sample a small share of completed responses after returning to the client (0ms online latency) and score adequacy via a System One model to feed online routing experience without manual ratings.",
+    asyncAuditorModel: "Auditor Model (System One)",
+    asyncAuditorModelDescription:
+      "Registered decision model (supports_systemone) used for post-response quality audits.",
+    asyncAuditorSampleRate: "Background Sample Rate",
+    asyncAuditorSampleRateDescription:
+      "Share of completed smart-routed requests sampled for background auditing (default 0.02 / 2%).",
+    asyncAuditorOnAnomaly: "Audit Implicit Anomalies",
+    asyncAuditorOnAnomalyDescription:
+      "Also trigger a background audit when negative implicit feedback (abort retry, thrashing, correction) was observed on the turn.",
     cascadeEnable: "Deterministic Response Cascade",
     cascadeEnableDescription:
       "When an auto-routed model returns an empty answer, malformed tool arguments, or schema-violating JSON, automatically retry once on a stronger model.",
@@ -1945,6 +1960,14 @@ export default {
     judgeApplyEscalation: "Escalation bar",
     judgeApplyEscalationDescription:
       "Minimum escalation probability (a frontier model would measurably beat a cheap one) for the verdict to be obeyed. Measured starting point: 0.5.",
+    judgeSessionBudget: "Session call budget",
+    judgeSessionBudgetDescription:
+      "Cap how often the judge runs within one long conversation so multi-turn or 100-step agent tasks never repeatedly pay judge latency.",
+    judgeMaxConsultsPerSession: "Max calls / session",
+    judgeMinStepsBetweenConsults: "Min steps cooldown",
+    judgePivotalStepConsult: "Pivotal tool-loop re-consultation",
+    judgePivotalStepConsultDescription:
+      "Allow bounded re-consultation with a compact trajectory summary when an agent hits verification failure, repeated tool errors, or high pressure.",
   },
 
   // Theme

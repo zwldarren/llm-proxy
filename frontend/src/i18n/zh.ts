@@ -1667,6 +1667,9 @@ export default {
     jointEffort: "模型与推理强度联合路由",
     jointEffortDescription:
       "当模型配置了多档推理强度时，将（模型，reasoning_effort）组合放入同一成本-质量排序竞争。",
+    stepEffortScaling: "工具循环分步推理强度调节",
+    stepEffortScalingDescription:
+      "在长工具循环中优先保留当前模型的提示词缓存，并在只读观察步自动降低 reasoning_effort、在验证失败/高风险步自动拉高 reasoning_effort。",
     softLanes: "跨档位软评分 (AUTO)",
     softLanesDescription:
       "在 AUTO 模式下允许各档位候选按质量与对数成本共同竞争，而非按档位硬过滤。",
@@ -1705,7 +1708,17 @@ export default {
       "检测到个人信息、API 密钥或内网地址时，只路由到本地/私有提供商（默认 ollama、vllm、sglang）。没有合规模型时直接拒绝请求，绝不发往云端。",
     implicitFeedbackEnable: "隐式质量反馈",
     implicitFeedbackEnableDescription:
-      "从短时间重复重发、用户明确纠错和连续工具校验失败中调整模型及分任务质量估计。",
+      "无需人工打分，自动从流式中断重发、编辑分叉重试、短时重复提问、用户纠错、工具循环打转及报错到测试通过的跃迁中学习模型质量。",
+    asyncAuditorEnable: "异步旁路质量评测",
+    asyncAuditorEnableDescription:
+      "在响应返回客户端后（0ms 在线延迟）按极低比例异步抽样，用 System One 决策模型评估回答充分度并回写在线路由经验，替代人工评分。",
+    asyncAuditorModel: "评测模型 (System One)",
+    asyncAuditorModelDescription: "用于响应后异步质量评测的决策模型（需开启 supports_systemone）。",
+    asyncAuditorSampleRate: "后台抽样比例",
+    asyncAuditorSampleRateDescription: "已完成智能路由请求的异步抽样评估比例（默认 0.02 / 2%）。",
+    asyncAuditorOnAnomaly: "隐式异常时触发评测",
+    asyncAuditorOnAnomalyDescription:
+      "当本轮触发负向隐式反馈（断连重发、工具打转、用户纠错）时，自动补充一次后台质量评测。",
     cascadeEnable: "确定性输出兜底升级 (Cascade)",
     cascadeEnableDescription:
       "当自动路由选中的模型返回空内容、工具参数 JSON 畸形或违反 JSON Schema 时，自动升级到更高质量档模型重试。",
@@ -1843,6 +1856,14 @@ export default {
     judgeApplyEscalation: "升级阈值",
     judgeApplyEscalationDescription:
       "升级概率（前沿模型会显著优于廉价模型）需达到该值，裁决才会被采纳。实测起点：0.5。",
+    judgeSessionBudget: "单会话裁判预算",
+    judgeSessionBudgetDescription:
+      "限制同一长会话内裁判的调用次数与冷却步数，避免 100 轮工具任务或连续追问反复支付裁判延迟。",
+    judgeMaxConsultsPerSession: "每会话上限",
+    judgeMinStepsBetweenConsults: "最小冷却步数",
+    judgePivotalStepConsult: "工具循环关键拐点重评",
+    judgePivotalStepConsultDescription:
+      "在工具循环遇到验证失败、连续报错或高压状态时，允许在预算与冷却范围内携带压缩轨迹摘要重新请裁判评估。",
   },
 
   // Theme

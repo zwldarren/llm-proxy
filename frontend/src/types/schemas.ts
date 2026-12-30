@@ -1672,6 +1672,12 @@ export interface RoutingJudgeConfig {
   modes: RoutingJudgeMode[];
   /** Consult on multi-turn human follow-ups too (not tool-loop steps). */
   judge_followups: boolean;
+  /** Maximum judge consultations per conversation; 0 disables the cap. */
+  max_consults_per_session: number;
+  /** Minimum routing steps between judge calls on the same topic. */
+  min_steps_between_consults: number;
+  /** Allow bounded re-consultation on pivotal tool-loop steps. */
+  pivotal_step_consult: boolean;
   /** Hard ceiling for one judge call, in seconds. */
   deadline_s: number;
   /** Gate: judge when ensemble confidence is below this. Null = not used. */
@@ -1753,6 +1759,7 @@ export interface RoutingCapabilityConfig {
   task_weight: number;
   use_escalation_prob: boolean;
   joint_effort: boolean;
+  step_effort_scaling: boolean;
   effort_cost_multipliers: Record<string, number>;
   effort_quality_lifts: Record<string, number>;
   auto_sync_benchmarks: boolean;
@@ -1821,6 +1828,17 @@ export interface RoutingImplicitFeedbackConfig {
   enabled: boolean;
 }
 
+export interface RoutingAsyncAuditorConfig {
+  enabled: boolean;
+  model: string;
+  sample_rate: number;
+  audit_on_implicit_anomaly: boolean;
+  deadline_s: number;
+  max_concurrent: number;
+  max_prompt_chars: number;
+  max_response_chars: number;
+}
+
 export interface RoutingCacheStickinessConfig {
   enabled: boolean;
   base_stickiness: number;
@@ -1857,6 +1875,7 @@ export interface SmartRoutingConfig {
   cascade?: RoutingCascadeConfig;
   capabilities?: RoutingCapabilityConfig;
   implicit_feedback?: RoutingImplicitFeedbackConfig;
+  async_auditor?: RoutingAsyncAuditorConfig;
   cache_stickiness?: RoutingCacheStickinessConfig;
   privacy?: RoutingPrivacyConfig;
 }

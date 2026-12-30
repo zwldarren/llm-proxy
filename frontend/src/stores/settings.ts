@@ -151,6 +151,10 @@ export const useSettingsStore = defineStore("settings", () => {
             : (data?.implicit_feedback?.enabled ??
               DEFAULT_SMART_ROUTING.implicit_feedback!.enabled),
       },
+      async_auditor: {
+        ...DEFAULT_SMART_ROUTING.async_auditor!,
+        ...data?.async_auditor,
+      },
       cache_stickiness: {
         ...DEFAULT_SMART_ROUTING.cache_stickiness!,
         ...data?.cache_stickiness,

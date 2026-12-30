@@ -35,6 +35,7 @@ const embedding = computed(() => state.value.embedding_signal);
 const cascade = computed(() => state.value.cascade);
 const capabilities = computed(() => state.value.capabilities);
 const implicitFeedback = computed(() => state.value.implicit_feedback);
+const asyncAuditor = computed(() => state.value.async_auditor);
 const privacy = computed(() => state.value.privacy);
 const cacheStickiness = computed(() => state.value.cache_stickiness);
 const privateModelsText = computed({
@@ -49,6 +50,7 @@ const privateModelsText = computed({
 });
 
 const embeddingModels = ref<string[]>([]);
+const systemOneModels = ref<string[]>([]);
 const routingStatus = ref<SmartRoutingStatusResponse | null>(null);
 const syncingBenchmarks = ref(false);
 const resettingExperience = ref<string | null>(null);
@@ -114,8 +116,10 @@ onMounted(async () => {
       try {
         const models = await configApi.getModels();
         embeddingModels.value = models.filter((m) => m.supports_embedding).map((m) => m.name);
+        systemOneModels.value = models.filter((m) => m.supports_systemone).map((m) => m.name);
       } catch {
         embeddingModels.value = [];
+        systemOneModels.value = [];
       }
     })(),
     loadRoutingStatus(),
@@ -127,6 +131,13 @@ const embeddingOptions = computed(() => {
   return configured && !embeddingModels.value.includes(configured)
     ? [configured, ...embeddingModels.value]
     : embeddingModels.value;
+});
+
+const auditorModelOptions = computed(() => {
+  const configured = asyncAuditor.value?.model;
+  return configured && !systemOneModels.value.includes(configured)
+    ? [configured, ...systemOneModels.value]
+    : systemOneModels.value;
 });
 </script>
 
@@ -290,6 +301,19 @@ const embeddingOptions = computed(() => {
       >
         <template #action>
           <Switch v-model="capabilities.joint_effort" :aria-label="t('smartRouting.jointEffort')" />
+        </template>
+      </SettingsItem>
+      <SettingsItem
+        variant="nested"
+        :title="t('smartRouting.stepEffortScaling')"
+        :description="t('smartRouting.stepEffortScalingDescription')"
+        :loading="pending"
+      >
+        <template #action>
+          <Switch
+            v-model="capabilities.step_effort_scaling"
+            :aria-label="t('smartRouting.stepEffortScaling')"
+          />
         </template>
       </SettingsItem>
       <SettingsItem
@@ -580,6 +604,71 @@ const embeddingOptions = computed(() => {
         </div>
       </div>
     </div>
+  </template>
+
+  <template v-if="asyncAuditor">
+    <SettingsItem
+      :title="t('smartRouting.asyncAuditorEnable')"
+      :description="t('smartRouting.asyncAuditorEnableDescription')"
+      :loading="pending"
+    >
+      <template #action>
+        <Switch
+          v-model="asyncAuditor.enabled"
+          :aria-label="t('smartRouting.asyncAuditorEnable')"
+        />
+      </template>
+    </SettingsItem>
+    <CollapsiblePanel :open="asyncAuditor.enabled">
+      <SettingsItem
+        variant="nested"
+        :title="t('smartRouting.asyncAuditorModel')"
+        :description="t('smartRouting.asyncAuditorModelDescription')"
+        :loading="pending"
+      >
+        <template #action>
+          <Select v-model="asyncAuditor.model">
+            <SelectTrigger class="w-56" :aria-label="t('smartRouting.asyncAuditorModel')">
+              <SelectValue :placeholder="t('smartRouting.judgeModelPlaceholder')" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem v-for="name in auditorModelOptions" :key="name" :value="name">
+                {{ name }}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </template>
+      </SettingsItem>
+      <SettingsItem
+        variant="nested"
+        :title="t('smartRouting.asyncAuditorSampleRate')"
+        :description="t('smartRouting.asyncAuditorSampleRateDescription')"
+        :loading="pending"
+      >
+        <template #action>
+          <NumberStepper
+            v-model="asyncAuditor.sample_rate"
+            :min="0"
+            :max="1"
+            :step="0.01"
+            :aria-label="t('smartRouting.asyncAuditorSampleRate')"
+          />
+        </template>
+      </SettingsItem>
+      <SettingsItem
+        variant="nested"
+        :title="t('smartRouting.asyncAuditorOnAnomaly')"
+        :description="t('smartRouting.asyncAuditorOnAnomalyDescription')"
+        :loading="pending"
+      >
+        <template #action>
+          <Switch
+            v-model="asyncAuditor.audit_on_implicit_anomaly"
+            :aria-label="t('smartRouting.asyncAuditorOnAnomaly')"
+          />
+        </template>
+      </SettingsItem>
+    </CollapsiblePanel>
   </template>
 
   <template v-if="cacheStickiness">

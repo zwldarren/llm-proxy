@@ -416,6 +416,57 @@ function toggleMode(mode: RoutingJudgeMode, checked: boolean) {
       </template>
     </SettingsItem>
 
+    <!-- Session budget & pivotal tool-loop consultations -->
+    <SettingsItem
+      variant="nested"
+      :title="t('smartRouting.judgeSessionBudget')"
+      :description="t('smartRouting.judgeSessionBudgetDescription')"
+      :loading="pending"
+    >
+      <template #action>
+        <div class="flex flex-wrap gap-3">
+          <div class="space-y-1">
+            <p class="text-xs text-muted-foreground">
+              {{ t("smartRouting.judgeMaxConsultsPerSession") }}
+            </p>
+            <NumberStepper
+              :model-value="judge.max_consults_per_session"
+              :min="0"
+              :max="50"
+              :aria-label="t('smartRouting.judgeMaxConsultsPerSession')"
+              @update:model-value="judge.max_consults_per_session = $event ?? 2"
+            />
+          </div>
+          <div class="space-y-1">
+            <p class="text-xs text-muted-foreground">
+              {{ t("smartRouting.judgeMinStepsBetweenConsults") }}
+            </p>
+            <NumberStepper
+              :model-value="judge.min_steps_between_consults"
+              :min="0"
+              :max="200"
+              :aria-label="t('smartRouting.judgeMinStepsBetweenConsults')"
+              @update:model-value="judge.min_steps_between_consults = $event ?? 6"
+            />
+          </div>
+        </div>
+      </template>
+    </SettingsItem>
+
+    <SettingsItem
+      variant="nested"
+      :title="t('smartRouting.judgePivotalStepConsult')"
+      :description="t('smartRouting.judgePivotalStepConsultDescription')"
+      :loading="pending"
+    >
+      <template #action>
+        <Switch
+          v-model="judge.pivotal_step_consult"
+          :aria-label="t('smartRouting.judgePivotalStepConsult')"
+        />
+      </template>
+    </SettingsItem>
+
     <!-- Verdict consumption (ADR-0029): when an answer is obeyed -->
     <SettingsItem
       variant="nested"

@@ -59,6 +59,9 @@ export const DEFAULT_ROUTING_JUDGE: RoutingJudgeConfig = {
   context_chars: 4000,
   ask_chars: 8000,
   judge_followups: true,
+  max_consults_per_session: 2,
+  min_steps_between_consults: 6,
+  pivotal_step_consult: true,
   // Consumption bars off: obey every non-abstaining verdict. The measured
   // starting points live in the ADR — measure over your own shadow data first
   // (ADR-0029).
@@ -121,6 +124,7 @@ export const DEFAULT_SMART_ROUTING: SmartRoutingConfig = {
     task_weight: 0.55,
     use_escalation_prob: true,
     joint_effort: true,
+    step_effort_scaling: true,
     effort_cost_multipliers: {
       none: 0.8,
       minimal: 0.95,
@@ -145,6 +149,16 @@ export const DEFAULT_SMART_ROUTING: SmartRoutingConfig = {
   },
   implicit_feedback: {
     enabled: true,
+  },
+  async_auditor: {
+    enabled: false,
+    model: "",
+    sample_rate: 0.02,
+    audit_on_implicit_anomaly: true,
+    deadline_s: 5.0,
+    max_concurrent: 2,
+    max_prompt_chars: 4000,
+    max_response_chars: 4000,
   },
   cache_stickiness: {
     enabled: true,
