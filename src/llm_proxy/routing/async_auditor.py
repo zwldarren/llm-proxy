@@ -134,6 +134,8 @@ def schedule_async_audit(
         auditor_cfg = getattr(getattr(config, "smart_routing", None), "async_auditor", None)
         if auditor_cfg is None or not auditor_cfg.is_configured:
             return None
+        if not (prompt or "").strip() or not (response_text or "").strip():
+            return None
 
         resolved_model = getattr(decision, "model", None)
         if not isinstance(resolved_model, str) or not resolved_model:

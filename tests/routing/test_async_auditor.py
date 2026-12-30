@@ -404,6 +404,152 @@ async def test_error_outcomes_fail_open_without_breaker_writes(monkeypatch, mode
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("prompt", "response_text"),
+    [
+        ("", "answer"),
+        ("   \n", "answer"),
+        ("prompt", ""),
+        ("prompt", " \t "),
+        (None, "r"),
+        ("p", None),
+    ],
+)
+async def test_empty_prompt_or_response_skips_audit(monkeypatch, prompt, response_text):
+    spy = AsyncMock(return_value=_verdict_response("adequate"))
+    monkeypatch.setattr("llm_proxy.routing.async_auditor.call_systemone", spy)
+    store = MagicMock()
+    services = _services(store=store)
+    cfg = _config(enabled=True, model="jev", sample_rate=1.0, audit_on_implicit_anomaly=True)
+
+    assert (
+        schedule_async_audit(
+            config=cfg,
+            decision=_decision(),
+            prompt=prompt,
+            response_text=response_text,
+            services=services,
+            implicit_anomaly=True,  # anomaly trigger must not bypass the guard either
+        )
+        is None
+    )
+    await asyncio.sleep(0)
+    assert spy.await_count == 0
+    store.apply_implicit_signal.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_context_observe_completion_wires_implicit_anomaly(monkeypatch):
+    from fastapi import FastAPI, Request
+
+    from llm_proxy.api.context import _build_request_context
+
+    notes_cases = [
+        (["implicit-feedback:tool-thrashing"], True),
+        (["implicit-feedback:client-abort-retry", "implicit-feedback:clean-verification"], True),
+        (
+            [
+                "implicit-feedback:clean-verification",
+                "implicit-feedback:error-to-clean-verification",
+            ],
+            False,
+        ),
+        (None, False),
+    ]
+    for notes, expected_anomaly in notes_cases:
+        app = FastAPI()
+        req = Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": "/v1/chat/completions",
+                "headers": [],
+                "client": ("127.0.0.1", 12345),
+                "app": app,
+            }
+        )
+        from llm_proxy.core.provider_keys import ProviderKeyRuntime
+        from llm_proxy.services import runtime_services
+
+        services = runtime_services(req)
+        store = MagicMock()
+        services.install_experience_store(store)
+        services.install_provider_keys(ProviderKeyRuntime())
+
+        config = SimpleNamespace(
+            smart_routing=SimpleNamespace(
+                async_auditor=RoutingAsyncAuditorConfig(enabled=True, model="jev")
+            ),
+            provider_selection=SimpleNamespace(strategy="random"),
+            provider_configs={},
+            server_params=SimpleNamespace(
+                max_fallback_attempts=1,
+                max_retries=0,
+                verbose_routing_logs=False,
+                logging=SimpleNamespace(verbose_routing_logs=False),
+                web_search=None,
+            ),
+        )
+        config_manager = SimpleNamespace(
+            get_config=AsyncMock(return_value=config),
+            get_model_config=AsyncMock(return_value=SimpleNamespace(supports_systemone=False)),
+        )
+        decision = SimpleNamespace(
+            model="served-model",
+            conversation_key=f"conv-{len(notes or [])}",
+            tier="medium",
+            task_type="coding",
+            guardrail_notes=notes,
+        )
+        orchestrator = SimpleNamespace(
+            state=SimpleNamespace(last_selected_key=None, current_mapping_key=None),
+            prepare=AsyncMock(),
+        )
+        monkeypatch.setattr(
+            "llm_proxy.api.context.get_config_manager", lambda r, cm=config_manager: cm
+        )
+        monkeypatch.setattr(
+            "llm_proxy.api.context.orchestrate_smart_routing",
+            AsyncMock(
+                return_value=SimpleNamespace(
+                    routing_decision=decision,
+                    requested_model="auto",
+                    resolved_model="served-model",
+                )
+            ),
+        )
+        monkeypatch.setattr(
+            "llm_proxy.core.provider_selector.create_provider_selector",
+            lambda _o=orchestrator, **kwargs: _o,
+        )
+        monkeypatch.setattr(
+            "llm_proxy.web_search.runtime.ensure_web_search_interceptor",
+            AsyncMock(return_value=None),
+        )
+        monkeypatch.setattr(
+            "llm_proxy.routing.model_experience.observe_model_experience",
+            AsyncMock(),
+        )
+        audit_mock = MagicMock(return_value=None)
+        monkeypatch.setattr("llm_proxy.routing.async_auditor.schedule_async_audit", audit_mock)
+
+        ctx = await _build_request_context(
+            SimpleNamespace(model="auto", messages=[{"role": "user", "content": "hello"}]),
+            req,
+        )
+        assert ctx.on_request_completed is not None
+        event_context = SimpleNamespace(
+            response_text="a response",
+            request_body={"messages": [{"role": "user", "content": "hello"}]},
+        )
+        await ctx.on_request_completed(event_context, True)
+        assert audit_mock.call_count == 1
+        assert audit_mock.call_args.kwargs["implicit_anomaly"] is expected_anomaly
+        assert audit_mock.call_args.kwargs["prompt"] == "hello"
+        assert audit_mock.call_args.kwargs["response_text"] == "a response"
+
+
+@pytest.mark.asyncio
 async def test_never_raises_when_services_broken():
     broken = SimpleNamespace()  # missing every method
     task = schedule_async_audit(

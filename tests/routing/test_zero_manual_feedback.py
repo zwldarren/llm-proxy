@@ -455,3 +455,159 @@ async def test_unified_cancelled_disconnect_records_client_abort():
     assert final_state is not None
     assert final_state.aborted_at > 0.0
     assert final_state.aborted_model == "m-served"
+
+
+# ── code-review regressions ──
+
+
+def _anthropic_tool_step(
+    tool_id: str, name: str, tool_input: dict, result: str, **kw
+) -> list[dict]:
+    return [
+        {
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}],
+        },
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": tool_id,
+                    "content": result,
+                    **kw,
+                }
+            ],
+        },
+    ]
+
+
+def test_anthropic_inline_tool_result_never_reads_as_history_fork():
+    # Anthropic tool results are role='user' messages, so _user_turn_count grows
+    # on tool steps; the inline tool_result guard must prevent fork/retry penalties.
+    messages = [
+        {"role": "user", "content": [{"type": "text", "text": "Run the tests"}]},
+        *_anthropic_tool_step("t1", "bash", {"cmd": "pytest"}, "still running"),
+    ]
+    assert not detect_history_fork(
+        messages, previous_user_turns=2, previous_user_text="Run the tests"
+    )
+    assert (
+        detect_implicit_feedback(
+            messages,
+            prev_model="m1",
+            now=100.0,
+            previous_user_turns=2,
+            previous_user_text="Run the tests",
+        )
+        == []
+    )
+
+    # Responses function_call_output shapes likewise do not read as user forks.
+    fco_block = [
+        {"role": "user", "content": "Q"},
+        {"role": "user", "content": [{"type": "function_call_output", "output": "ok"}]},
+    ]
+    assert not detect_history_fork(fco_block, previous_user_turns=2, previous_user_text="Q")
+    fco_top = [{"role": "user", "type": "function_call_output", "output": "ok"}]
+    assert not detect_history_fork(fco_top, previous_user_turns=1, previous_user_text="Q")
+
+
+def test_anthropic_inline_tool_result_thrashing_and_clean_error_transition():
+    from llm_proxy.routing.implicit_feedback import detect_clean_success
+
+    user = [{"role": "user", "content": "Check the tests"}]
+    three = (
+        user
+        + _anthropic_tool_step("1", "bash", {"cmd": "pytest -q"}, "ok")
+        + _anthropic_tool_step("2", "bash", {"cmd": "pytest -q"}, "ok")
+        + _anthropic_tool_step("3", "bash", {"cmd": "pytest -q"}, "ok")
+    )
+    four = three + _anthropic_tool_step("4", "bash", {"cmd": "pytest -q"}, "ok")
+
+    assert detect_tool_thrashing(three) == "weak"
+    assert detect_tool_thrashing(four) == "strong"
+    assert detect_implicit_feedback(three, prev_model="m-thrash", now=1.0) == [
+        ("m-thrash", "weak", "tool-thrashing")
+    ]
+
+    # Clean verification detection reads inline tool_result text (string and block list).
+    passed = user + _anthropic_tool_step("c1", "bash", {"cmd": "pytest"}, "9 passed, 0 failed")
+    assert detect_clean_success(passed) is True
+    passed_blocks = user + [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "c2",
+                    "content": [{"type": "text", "text": "9 passed, 0 failed"}],
+                }
+            ],
+        }
+    ]
+    assert detect_clean_success(passed_blocks) is True
+    failed_inline = user + _anthropic_tool_step(
+        "c3", "bash", {"cmd": "pytest"}, "FAILED tests/test_x.py", is_error=True
+    )
+    assert detect_clean_success(failed_inline) is False
+
+    # Error -> Clean transition tracks had_tool_error from inline tool_result failures.
+    tracker = ImplicitFeedbackTracker()
+    store = _FakeStore()
+    fail_turn = user + _anthropic_tool_step(
+        "e1", "bash", {"cmd": "pytest"}, "AssertionError: boom", is_error=True
+    )
+    record_implicit_feedback(_decision("anth-model"), fail_turn, store, now=1000.0, tracker=tracker)
+    assert tracker.get("conv-1", now=1000.0).had_tool_error is True
+    clean_turn = fail_turn + _anthropic_tool_step(
+        "e2", "bash", {"cmd": "pytest"}, "10 passed, 0 failed"
+    )
+    applied = record_implicit_feedback(
+        _decision("anth-model-next"), clean_turn, store, now=1010.0, tracker=tracker
+    )
+    assert applied == ["error-to-clean-verification"]
+    assert store.signals[-1][0] == "anth-model"
+
+
+def test_abort_event_charges_aborted_model_and_handles_missing_prev_model():
+    messages = [{"role": "user", "content": "resend"}]
+    # prev_model differs from the model that was actually aborted.
+    events = detect_implicit_feedback(
+        messages,
+        prev_model="next-turn-model",
+        now=130.0,
+        aborted_at=100.0,
+        aborted_model="aborted-model",
+    )
+    assert events == [("aborted-model", "weak", "client-abort-retry")]
+
+    # prev_model=None must not suppress a valid in-window abort penalty.
+    assert detect_implicit_feedback(
+        messages,
+        prev_model=None,
+        now=130.0,
+        aborted_at=100.0,
+        aborted_model="aborted-model",
+    ) == [("aborted-model", "weak", "client-abort-retry")]
+
+    # Expired abort window with prev_model=None emits nothing (no None reward).
+    clean = [{"role": "user", "content": "q"}] + _tool_call_step("1", "bash", "{}", "5 passed")
+    assert (
+        detect_implicit_feedback(
+            clean, prev_model=None, now=200.0, aborted_at=100.0, aborted_model="aborted-model"
+        )
+        == []
+    )
+
+    # End-to-end via tracker when record_client_abort created the state cold.
+    tracker = ImplicitFeedbackTracker()
+    store = _FakeStore()
+    record_client_abort("cold-conv", "aborted-cold", tracker=tracker, now=100.0)
+    assert tracker.get("cold-conv", now=105.0).model is None
+    applied = record_implicit_feedback(
+        _decision("new-model", "cold-conv"), messages, store, now=105.0, tracker=tracker
+    )
+    assert applied == ["client-abort-retry"]
+    assert store.signals[0][0] == "aborted-cold"
+    assert store.signals[0][1] == 0.15

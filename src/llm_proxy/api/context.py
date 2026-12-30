@@ -435,12 +435,20 @@ async def _build_request_context(
                     return
                 from llm_proxy.routing.async_auditor import schedule_async_audit
 
+                guardrail_notes = getattr(decision, "guardrail_notes", None) or ()
+                implicit_anomaly = any(
+                    isinstance(note, str)
+                    and note.startswith("implicit-feedback:")
+                    and not note.endswith(("clean-verification", "error-to-clean-verification"))
+                    for note in guardrail_notes
+                )
                 schedule_async_audit(
                     config=config,
                     decision=decision,
                     prompt=_prompt_excerpt(request, event_context),
                     response_text=_response_excerpt(event_context),
                     services=services,
+                    implicit_anomaly=implicit_anomaly,
                 )
             except Exception as exc:  # noqa: BLE001 - post-response signals fail open
                 logger.debug(f"Post-completion routing feedback skipped: {exc}")

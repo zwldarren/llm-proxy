@@ -390,10 +390,82 @@ def detect_tool_failure_cascade(messages: Sequence[Any]) -> str | None:
     return None
 
 
+_TOOL_RESULT_BLOCK_TYPES = frozenset({"tool_result", "function_call_output"})
+
+
+def _carries_tool_result(message: Any) -> bool:
+    """Whether a message carries an inline tool result (Anthropic / Responses).
+
+    Anthropic tool-loop turns arrive as ``role='user'`` messages whose content
+    holds ``tool_result`` blocks; Responses may emit ``type='function_call_output'``.
+    """
+    if not isinstance(message, dict):
+        return False
+    if message.get("type") in _TOOL_RESULT_BLOCK_TYPES:
+        return True
+    content = message.get("content")
+    return isinstance(content, list) and any(
+        isinstance(block, dict) and block.get("type") in _TOOL_RESULT_BLOCK_TYPES
+        for block in content
+    )
+
+
+def _flatten_result_value(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        for key in ("content", "output", "text"):
+            if value.get(key) is not None:
+                text = _flatten_result_value(value[key])
+                if text:
+                    return text
+        return ""
+    if isinstance(value, list):
+        parts = [_flatten_result_value(item) for item in value]
+        return "\n".join(part for part in parts if part)
+    return ""
+
+
+def _tool_result_views(message: dict[str, Any]) -> list[tuple[dict[str, Any], str]]:
+    """Return ``(error_carrier, text)`` per tool result on a tool or inline-result message."""
+    if message.get("role") == "tool" and not _carries_tool_result(message):
+        return [(message, message_text(message))]
+    if message.get("type") in _TOOL_RESULT_BLOCK_TYPES:
+        blocks: list[Any] = [message]
+    else:
+        content = message.get("content")
+        blocks = (
+            [
+                block
+                for block in content
+                if isinstance(block, dict) and block.get("type") in _TOOL_RESULT_BLOCK_TYPES
+            ]
+            if isinstance(content, list)
+            else []
+        )
+    views: list[tuple[dict[str, Any], str]] = []
+    parent_error = bool(message.get("is_error") or message.get("isError"))
+    for block in blocks:
+        text = _flatten_result_value(block.get("content")) or _flatten_result_value(
+            block.get("output")
+        )
+        if not text:
+            text = message_text(block)
+        carrier = {
+            **block,
+            "role": "tool",
+            "is_error": parent_error or bool(block.get("is_error") or block.get("isError")),
+        }
+        views.append((carrier, text))
+    return views
+
+
 def _last_tool_message(messages: Sequence[Any]) -> tuple[int, dict[str, Any]] | None:
     for index in range(len(messages) - 1, -1, -1):
         message = messages[index]
-        if isinstance(message, dict) and message.get("role") == "tool":
+        if isinstance(message, dict) and (
+            message.get("role") == "tool" or _carries_tool_result(message)
+        ):
             return index, message
     return None
 
@@ -403,8 +475,10 @@ def detect_clean_success(messages: Sequence[Any]) -> bool:
     found = _last_tool_message(messages)
     if found is None:
         return False
-    _, message = found
-    text = message_text(message)
+    views = _tool_result_views(found[1])
+    if not views:
+        return False
+    message, text = views[-1]
     if not text or _tool_result_failed(message, text):
         return False
     if _CLEAN_VERIFICATION_RE.search(text):
@@ -437,11 +511,13 @@ def detect_history_fork(
     ):
         return False
     last_user_index = _last_user_index(messages)
-    if last_user_index is None:
+    if last_user_index is None or _carries_tool_result(messages[last_user_index]):
         return False
     if not message_text(messages[last_user_index]).strip():
         return False
     for trailing in messages[last_user_index + 1 :]:
+        if _carries_tool_result(trailing):
+            return False
         if isinstance(trailing, dict) and trailing.get("role") in ("assistant", "tool"):
             return False
     return True
@@ -511,7 +587,7 @@ def detect_tool_thrashing(messages: Sequence[Any]) -> str | None:
         if not isinstance(message, dict):
             break
         role = message.get("role")
-        if role == "tool":
+        if role == "tool" or _carries_tool_result(message):
             continue
         if role == "user":
             break
@@ -541,10 +617,15 @@ def detect_tool_thrashing(messages: Sequence[Any]) -> str | None:
 def _tail_has_tool_error(messages: Sequence[Any]) -> bool:
     """Whether the most recent decisive tool result in the tail is a failure."""
     for message in reversed(messages[-_TOOL_ERROR_LOOKBACK_MESSAGES:]):
-        if not isinstance(message, dict) or message.get("role") != "tool":
+        if not isinstance(message, dict) or not (
+            message.get("role") == "tool" or _carries_tool_result(message)
+        ):
             continue
-        text = message_text(message)
-        if _tool_result_failed(message, text):
+        views = _tool_result_views(message)
+        if not views:
+            continue
+        carrier, text = views[-1]
+        if _tool_result_failed(carrier, text):
             return True
         if text and (
             _CLEAN_VERIFICATION_RE.search(text) or SUCCESSFUL_FAILURE_SUMMARY_RE.search(text)
@@ -580,13 +661,17 @@ def detect_implicit_feedback(
     turn: an agent tool loop resends the same question on every step and must
     not read as a retry of itself.
     """
-    if not prev_model:
+    if not prev_model and not aborted_model:
         return []
 
-    penalties: list[tuple[int, str, str]] = []
+    penalties: list[tuple[int, str | None, str, str]] = []
     new_user_turn = previous_user_turns is None or _user_turn_count(messages) > previous_user_turns
     last_user_index = _last_user_index(messages)
-    if last_user_index is not None and new_user_turn:
+    if (
+        last_user_index is not None
+        and new_user_turn
+        and not _carries_tool_result(messages[last_user_index])
+    ):
         message = messages[last_user_index]
         current_text = message_text(message) if isinstance(message, dict) else ""
         previous_text = (
@@ -596,15 +681,17 @@ def detect_implicit_feedback(
         )
         elapsed = (now - previous_timestamp) if previous_timestamp is not None else None
         if detect_repeat_retry(current_text, previous_text, elapsed_seconds=elapsed):
-            penalties.append((1, "weak", "repeat-retry"))
+            penalties.append((1, prev_model, "weak", "repeat-retry"))
         dissatisfaction = detect_dissatisfaction(messages)
         if dissatisfaction is not None:
             signal, reason = dissatisfaction
-            penalties.append((2 if signal == "strong" else 1, signal, reason))
+            penalties.append((2 if signal == "strong" else 1, prev_model, signal, reason))
 
     abort_event = detect_abort_retry(aborted_at, aborted_model, now=now)
     if abort_event is not None:
-        penalties.append((2, abort_event.signal, abort_event.reason))
+        penalties.append(
+            (2, abort_event.model or prev_model, abort_event.signal, abort_event.reason)
+        )
 
     if (
         not new_user_turn
@@ -615,7 +702,7 @@ def detect_implicit_feedback(
             previous_user_text=previous_user_text,
         )
     ):
-        penalties.append((1, "weak", "history-fork-resend"))
+        penalties.append((1, prev_model, "weak", "history-fork-resend"))
 
     if (
         previous_was_virtual
@@ -625,20 +712,25 @@ def detect_implicit_feedback(
     ):
         # The operator pinned an explicit model after an auto-routed turn: a
         # soft vote of no confidence in what auto picked.
-        penalties.append((1, "weak", "manual-switch-after-auto"))
+        penalties.append((1, prev_model, "weak", "manual-switch-after-auto"))
 
     cascade = detect_tool_failure_cascade(messages)
     if cascade is not None:
-        penalties.append((2 if cascade == "strong" else 1, cascade, "tool-failure-cascade"))
+        penalties.append(
+            (2 if cascade == "strong" else 1, prev_model, cascade, "tool-failure-cascade")
+        )
 
     thrashing = detect_tool_thrashing(messages)
     if thrashing is not None:
-        penalties.append((3 if thrashing == "strong" else 2, thrashing, "tool-thrashing"))
+        penalties.append(
+            (3 if thrashing == "strong" else 2, prev_model, thrashing, "tool-thrashing")
+        )
 
-    if penalties:
-        _, signal, reason = max(penalties, key=lambda candidate: candidate[0])
-        return [FeedbackEvent(prev_model, signal, reason)]
-    if detect_clean_success(messages):
+    charged = [candidate for candidate in penalties if candidate[1]]
+    if charged:
+        _, target_model, signal, reason = max(charged, key=lambda candidate: candidate[0])
+        return [FeedbackEvent(str(target_model), signal, reason)]
+    if prev_model and detect_clean_success(messages):
         reason = "error-to-clean-verification" if previous_had_tool_error else "clean-verification"
         return [FeedbackEvent(prev_model, "ok", reason)]
     return []
