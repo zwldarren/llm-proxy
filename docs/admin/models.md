@@ -20,7 +20,7 @@ or more providers with capability flags, context size, and prices.
 | **Pricing** | Model-level rates, optionally overridden per mapping (see below) |
 | **Parameter overrides** | Extra parameters injected by provider config → model → mapping (most specific wins) |
 | **Retry/timeout** | `max_retries` overrides the global default for this model |
-| **Smart routing fields** | `auto_eligible`, `quality_tier` (optional override: `economy`/`balanced`/`premium`), `routing_assignments`, `routing_effort_by_tier`, `routing_capabilities` (optional per-task priors), `supports_tools`, used only when [smart routing](../api/routing.md) is on |
+| **Smart routing fields** | `auto_eligible`, `quality_tier` (optional override: `economy`/`balanced`/`premium`), `routing_assignments`, `routing_effort_by_tier`, `routing_capabilities` (optional per-task priors), `routing_benchmark_slug` (optional Artificial Analysis target override), `supports_tools`, used only when [smart routing](../api/routing.md) is on |
 
 Not every flag is enforced on the request path: `supports_images`,
 `supports_audio_input` and `supports_video_input` (together with `context_length`)
@@ -33,8 +33,16 @@ remaining flags (`supports_image_generation`, `supports_tts`, `supports_stt`,
 image endpoints are not gated by them.
 
 Marking a model `auto_eligible` is enough to put it in the smart-routing pool; no other
-routing field is required. The **Routing** tab of the model form keeps `quality_tier` and
-`routing_capabilities` in a collapsed **Advanced routing overrides** section. Leave
+routing field is required. The **Routing** tab of the model form keeps `quality_tier`
+and `routing_capabilities` in a collapsed **Advanced routing overrides** section, while
+the effective-tier summary line lets you click the matched Artificial Analysis target to
+override it. By default the proxy matches each model to an OpenRouter catalog entry
+by its configured model and provider names; when that picks the wrong entry (for example,
+a local `deepseek-v4.1-flash` alias whose upstream is actually
+`deepseek-v4.1-flash-1214`), set `routing_benchmark_slug` to the OpenRouter model id whose
+Artificial Analysis scores should apply. An explicit target is used exclusively: if it is
+missing from the current catalog, the model gets no synced prior instead of falling back to
+the automatic match. Leave
 `quality_tier` unset (Automatic in the form) and the router infers the lane from each
 model's benchmark overall score, using a manual `routing_capabilities.overall` when
 present and the synced Artificial Analysis Intelligence Index otherwise, ranked within
@@ -45,7 +53,8 @@ untagged model is `economy`, two split `economy`/`premium`, and three or more fi
 lane and still drives `fast`/`best` lane guards, the cascade upgrade ladder
 (`served_qualities`), and escalation ranking. `routing_capabilities` entries override
 synced task priors only for the tasks you set; `overall` overrides the synced overall
-score used for ranking.
+score used for ranking. `routing_benchmark_slug` changes which catalog entry supplies the
+synced priors without manually copying scores.
 
 ## Provider priority, weight and fallback {#provider-priority-and-fallback}
 

@@ -217,12 +217,14 @@ describe("useModelForm cross-field rules", () => {
     await nextTick();
     form.form.value.quality_tier = "PREMIUM";
     form.form.value.routing_assignments = ["fast"];
+    form.form.value.routing_benchmark_slug = "deepseek/deepseek-v4.1-flash-1214";
 
     form.form.value.auto_eligible = false;
     await nextTick();
 
     expect(form.form.value.quality_tier).toBeNull();
     expect(form.form.value.routing_assignments).toBeNull();
+    expect(form.form.value.routing_benchmark_slug).toBeNull();
   });
 });
 
@@ -339,6 +341,16 @@ describe("useModelForm validate", () => {
     });
   });
 
+  it("rejects an invalid benchmark target slug on the Routing tab", () => {
+    const form = validDraft();
+    form.form.value.auto_eligible = true;
+    form.form.value.routing_benchmark_slug = "deepseek/deepseek v4.1";
+    expect(form.validate().routing_benchmark_slug).toMatchObject({
+      messageKey: "models.routingBenchmarkSlugInvalid",
+      tab: "routing",
+    });
+  });
+
   it("accepts an auto-eligible model without a quality tier override", () => {
     const form = validDraft();
     form.form.value.auto_eligible = true;
@@ -383,6 +395,20 @@ describe("useModelForm buildPayload", () => {
     const payload = form.buildPayload();
     expect(payload.quality_tier).toBeNull();
     expect(payload.routing_assignments).toBeNull();
+    expect(payload.routing_benchmark_slug).toBeNull();
+  });
+
+  it("trims the benchmark target slug and nulls a blank value", () => {
+    const form = validDraft();
+    form.form.value.auto_eligible = true;
+    form.form.value.routing_benchmark_slug = "  deepseek/deepseek-v4.1-flash-1214  ";
+    expect(form.buildPayload().routing_benchmark_slug).toBe("deepseek/deepseek-v4.1-flash-1214");
+
+    form.validate();
+    const empty = validDraft();
+    empty.form.value.auto_eligible = true;
+    empty.form.value.routing_benchmark_slug = "   ";
+    expect(empty.buildPayload().routing_benchmark_slug).toBeNull();
   });
 
   it("sends null parameter overrides when none are configured", () => {

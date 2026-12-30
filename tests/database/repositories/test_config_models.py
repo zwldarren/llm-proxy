@@ -56,9 +56,13 @@ class TestModelRepository:
         data = repo._prepare_model_data(
             name="test",
             parameter_overrides={"temperature": 0.7},
+            routing_benchmark_slug="deepseek/deepseek-v4.1-flash-1214",
         )
         assert "model_metadata" in data
         assert "parameter_overrides" not in data
+        assert data["model_metadata"]["routing_benchmark_slug"] == (
+            "deepseek/deepseek-v4.1-flash-1214"
+        )
 
     @pytest.mark.asyncio
     async def test_create_model(self, repo, mock_session, mock_model, mock_provider):

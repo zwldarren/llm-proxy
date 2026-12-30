@@ -500,6 +500,7 @@ MODEL_METADATA_FIELDS: tuple[str, ...] = (
     "supports_tools",
     "routing_effort_by_tier",
     "routing_capabilities",
+    "routing_benchmark_slug",
 )
 
 
@@ -532,6 +533,22 @@ class RoutingProfileValidators:
                 )
             normalized[tier] = effort
         return normalized or None
+
+    @field_validator("routing_benchmark_slug", mode="before", check_fields=False)
+    @classmethod
+    def _validate_routing_benchmark_slug(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        if not isinstance(v, str):
+            raise ValidationError("routing_benchmark_slug must be a string")
+        slug = v.strip()
+        if not slug:
+            return None
+        if len(slug) > 200:
+            raise ValidationError("routing_benchmark_slug must be at most 200 characters")
+        if any(ch.isspace() for ch in slug):
+            raise ValidationError("routing_benchmark_slug must not contain whitespace")
+        return slug
 
     @field_validator("routing_capabilities", mode="before", check_fields=False)
     @classmethod
@@ -691,6 +708,13 @@ class ModelConfig(
             "Per-task capability priors in [0, 1] for smart routing (keys: coding, "
             "math_reasoning, factual_qa, writing_translation, extraction_format, general, "
             "plus optional 'overall' override)"
+        ),
+    )
+    routing_benchmark_slug: str | None = Field(
+        default=None,
+        description=(
+            "OpenRouter model id or canonical slug whose Artificial Analysis benchmark "
+            "scores this model should use; null auto-matches by model/provider names"
         ),
     )
     supports_images: bool = Field(

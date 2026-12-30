@@ -41,6 +41,7 @@ Configure the candidate pool with these model fields:
 | `routing_assignments`    | Restricts a model to specific modes (e.g. `["fast", "auto"]`); unset allows all modes                                                                                                                                                                                                          |
 | `routing_effort_by_tier` | Optional per-tier `reasoning_effort` map (`simple`, `medium`, `complex` → `none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`), injected when the client did not specify thinking/reasoning parameters; two or more distinct values also enable joint `(model, reasoning_effort)` competition |
 | `routing_capabilities`   | Optional manual per-domain priors in `[0, 1]` (`coding`, `math_reasoning`, `factual_qa`, `writing_translation`, `extraction_format`, `general`, `overall`), set under **Advanced routing overrides** in the model form's **Routing** tab; per-key values override auto-synced priors           |
+| `routing_benchmark_slug` | Optional OpenRouter model id or canonical slug whose Artificial Analysis scores apply to this model (for example `deepseek/deepseek-v4.1-flash-1214`). When set, it replaces automatic matching exclusively; an unresolvable target yields no synced prior instead of falling back                                                                                     |
 | Pricing                  | Predicted cost is a primary scoring signal                                                                                                                                                                                                                                                     |
 
 If smart routing is enabled with no eligible models, requests to `auto`, `fast`, or
@@ -221,7 +222,10 @@ capability, and budget. Remaining candidates are scored by:
   but the instance needs outbound HTTPS access to OpenRouter. The sync maps the
   published indices to a model quality prior and per-task capability priors for
   `auto_eligible` models; fetch or parse failures are non-fatal, keep the previous
-  snapshot, and leave manual priors and price-based inference in effect.
+  snapshot, and leave manual priors and price-based inference in effect. Set
+  `routing_benchmark_slug` on a model when automatic name matching would select the
+  wrong OpenRouter entry; a set target is matched exclusively and a missing target
+  produces no synced prior rather than a silent fallback.
 - Prior precedence: manual per-model `routing_capabilities` values and `quality_tier`
   override auto-synced benchmark priors, which take precedence over the built-in
   prompt-structure marginal-gain prior and price-based lane inference. Online

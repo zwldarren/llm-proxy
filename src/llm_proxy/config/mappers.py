@@ -115,6 +115,7 @@ def map_model_record(record: ModelRecord) -> ModelConfig | None:
     supports_tools = extracted["supports_tools"]
     routing_effort_by_tier = extracted["routing_effort_by_tier"]
     routing_capabilities = extracted["routing_capabilities"]
+    routing_benchmark_slug = extracted["routing_benchmark_slug"]
 
     providers_list: list[ModelProviderConfig] = []
     for mapping in record.provider_mappings:
@@ -150,6 +151,7 @@ def map_model_record(record: ModelRecord) -> ModelConfig | None:
         routing_assignments=record.routing_assignments,
         routing_effort_by_tier=routing_effort_by_tier,
         routing_capabilities=routing_capabilities,
+        routing_benchmark_slug=routing_benchmark_slug,
         supports_images=record.supports_images,
         supports_audio_input=record.supports_audio_input,
         supports_video_input=record.supports_video_input,

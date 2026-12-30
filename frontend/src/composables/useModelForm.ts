@@ -47,6 +47,7 @@ export function emptyModelForm(): ModelCreate {
     routing_effort_by_tier: null,
     supports_tools: null,
     routing_capabilities: null,
+    routing_benchmark_slug: null,
     supports_images: false,
     supports_audio_input: false,
     supports_video_input: false,
@@ -234,6 +235,7 @@ export function useModelForm() {
     form.value.routing_assignments = null;
     form.value.routing_effort_by_tier = null;
     form.value.routing_capabilities = null;
+    form.value.routing_benchmark_slug = null;
   };
 
   watch(
@@ -347,6 +349,7 @@ export function useModelForm() {
       quality_tier: model.auto_eligible ? (model.quality_tier ?? null) : null,
       routing_effort_by_tier: model.auto_eligible ? (model.routing_effort_by_tier ?? null) : null,
       routing_capabilities: model.auto_eligible ? (model.routing_capabilities ?? null) : null,
+      routing_benchmark_slug: model.auto_eligible ? (model.routing_benchmark_slug ?? null) : null,
       supports_tools: model.supports_tools ?? null,
       supports_images: model.supports_images ?? false,
       supports_audio_input: model.supports_audio_input ?? false,
@@ -447,6 +450,14 @@ export function useModelForm() {
       }
     }
 
+    const benchmarkSlug = draft.routing_benchmark_slug?.trim() ?? "";
+    if (benchmarkSlug && (benchmarkSlug.length > 200 || /\s/.test(benchmarkSlug))) {
+      errors.routing_benchmark_slug = {
+        messageKey: "models.routingBenchmarkSlugInvalid",
+        tab: "routing",
+      };
+    }
+
     for (const [key, score] of Object.entries(draft.routing_capabilities ?? {})) {
       if (typeof score === "number" && !(score >= 0 && score <= 1)) {
         errors.routing_capabilities = {
@@ -487,7 +498,9 @@ export function useModelForm() {
       data.routing_assignments = null;
       data.routing_effort_by_tier = null;
       data.routing_capabilities = null;
+      data.routing_benchmark_slug = null;
     }
+    data.routing_benchmark_slug = data.routing_benchmark_slug?.trim() || null;
     return {
       ...data,
       quality_tier: data.quality_tier || null,

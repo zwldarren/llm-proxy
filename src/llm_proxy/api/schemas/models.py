@@ -556,6 +556,13 @@ class ModelBase(
         None,
         description="Per-task capability priors in [0, 1] for smart routing",
     )
+    routing_benchmark_slug: str | None = Field(
+        None,
+        description=(
+            "OpenRouter model id or canonical slug whose Artificial Analysis benchmark "
+            "scores this model should use; null auto-matches"
+        ),
+    )
 
 
 class ModelCreate(ModelBase):
@@ -630,6 +637,7 @@ class ModelUpdate(
     routing_assignments: list[str] | None = None
     routing_effort_by_tier: dict[str, str] | None = None
     routing_capabilities: dict[str, float] | None = None
+    routing_benchmark_slug: str | None = None
     icon_url: str | None = None
     description: str | None = None
     homepage_url: str | None = None
@@ -748,6 +756,13 @@ class ModelRead(BaseModel):
     routing_capabilities: dict[str, float] | None = Field(
         None,
         description="Per-task capability priors in [0, 1] for smart routing",
+    )
+    routing_benchmark_slug: str | None = Field(
+        None,
+        description=(
+            "OpenRouter model id or canonical slug whose Artificial Analysis benchmark "
+            "scores this model uses; null auto-matches"
+        ),
     )
     icon_url: str | None = Field(
         None,

@@ -83,7 +83,7 @@ class BenchmarkPriorStore:
         self._capabilities: dict[str, dict[str, float]] = {}
         self._matched_slugs: dict[str, str] = {}
         self._raw_catalog: list[dict[str, Any]] = []
-        self._rematch_signature: tuple[tuple[str, tuple[str, ...]], ...] | None = None
+        self._rematch_signature: tuple[tuple[str, tuple[str, ...], str], ...] | None = None
         self._last_synced_at: float | None = None
         self._last_error: str | None = None
 
@@ -110,7 +110,7 @@ class BenchmarkPriorStore:
         matched_slugs: Mapping[str, str] | None = None,
         catalog: Sequence[Mapping[str, Any]] | None = None,
         synced_at: float | None = None,
-        signature: tuple[tuple[str, tuple[str, ...]], ...] | None = None,
+        signature: tuple[tuple[str, tuple[str, ...], str], ...] | None = None,
     ) -> None:
         """Atomically swap in a new snapshot and bump ``version``."""
         clean_priors: dict[str, float] = {}
@@ -337,6 +337,10 @@ def _normalize_basename(value: str) -> str:
     return basename.replace("_", "-").replace(".", "-")
 
 
+def _normalize_slug(value: str) -> str:
+    return value.strip().casefold().replace("_", "-").replace(".", "-")
+
+
 def _strip_revision_suffix(normalized_basename: str) -> str:
     stripped = _REVISION_SUFFIX_RE.sub("", normalized_basename)
     return stripped or normalized_basename
@@ -355,12 +359,27 @@ def _has_intelligence_index(entry: Mapping[str, Any]) -> bool:
     return aa is not None and _aa_index(aa, "intelligence_index") is not None
 
 
+def _model_benchmark_override(model: Any) -> str | None:
+    raw = _field(model, "routing_benchmark_slug")
+    if raw is None:
+        metadata = _field(model, "metadata")
+        if isinstance(metadata, Mapping):
+            raw = metadata.get("routing_benchmark_slug")
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return None
+
+
 def _models_signature(
     local_models: Mapping[str, Any],
-) -> tuple[tuple[str, tuple[str, ...]], ...]:
+) -> tuple[tuple[str, tuple[str, ...], str], ...]:
     return tuple(
         sorted(
-            (str(name), tuple(_local_name_candidates(str(name), model)))
+            (
+                str(name),
+                tuple(_local_name_candidates(str(name), model)),
+                _model_benchmark_override(model) or "",
+            )
             for name, model in local_models.items()
         )
     )
@@ -428,6 +447,7 @@ def match_models(
     """
     by_id: dict[str, dict[str, Any]] = {}
     by_canonical: dict[str, dict[str, Any]] = {}
+    by_normalized_slug: dict[str, list[dict[str, Any]]] = {}
     by_basename: dict[str, list[dict[str, Any]]] = {}
     by_stripped: dict[str, list[dict[str, Any]]] = {}
     prefix_index: list[tuple[str, dict[str, Any]]] = []
@@ -443,6 +463,9 @@ def match_models(
         canonical = _or_canonical_slug(entry)
         if canonical:
             by_canonical.setdefault(canonical.casefold(), entry)
+        for slug in (or_id, canonical):
+            if slug:
+                by_normalized_slug.setdefault(_normalize_slug(slug), []).append(entry)
         basename = _normalize_basename(or_id)
         if not basename:
             continue
@@ -450,8 +473,29 @@ def match_models(
         by_stripped.setdefault(_strip_revision_suffix(basename), []).append(entry)
         prefix_index.append((basename, entry))
 
+    def resolve_override(raw: str) -> dict[str, Any] | None:
+        key = raw.casefold()
+        if (entry := by_id.get(key) or by_canonical.get(key)) is not None:
+            return entry
+        if hits := by_normalized_slug.get(_normalize_slug(raw)):
+            return min(hits, key=_match_tie_key)
+        if "/" in raw:
+            return None
+        basename = _normalize_basename(raw)
+        if hits := by_basename.get(basename):
+            return min(hits, key=_match_tie_key)
+        if hits := by_stripped.get(_strip_revision_suffix(basename)):
+            return min(hits, key=_match_tie_key)
+        return None
+
     matched: dict[str, dict[str, Any]] = {}
     for local_name, model in local_models.items():
+        override = _model_benchmark_override(model)
+        if override is not None:
+            chosen = resolve_override(override)
+            if chosen is not None:
+                matched[local_name] = chosen
+            continue
         candidates = _local_name_candidates(str(local_name), model)
         if not candidates:
             continue

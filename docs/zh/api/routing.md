@@ -40,6 +40,7 @@ description: 使用 auto、fast、best 虚拟模型、本地复杂度分类、�
 | `routing_assignments`    | 将模型限定到特定模式（如 `["fast", "auto"]`）；不设表示所有模式                                                                                                                                                                |
 | `routing_effort_by_tier` | 可选的按档位 `reasoning_effort` 映射（`simple`、`medium`、`complex` → `none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`），在客户端未显式指定思考参数时自动注入；包含两个及以上不同档位值时也开启（模型，推理强度）联合竞争 |
 | `routing_capabilities`   | 可选的分领域能力先验（`0` 到 `1`）：`coding`、`math_reasoning`、`factual_qa`、`writing_translation`、`extraction_format`、`general`、`overall`，在模型表单**路由**标签页的**高级路由覆盖项**中填写；按字段覆盖自动同步的先验                            |
+| `routing_benchmark_slug` | 可选的 OpenRouter 模型 ID 或规范 slug，用于指定该模型的 Artificial Analysis 评分来源（例如 `deepseek/deepseek-v4.1-flash-1214`）。设置后只匹配该目标；无法解析时不会获得同步先验，也不会静默回退到自动匹配                                                                 |
 | 定价                     | 预测成本是主要评分信号                                                                                                                                                                                                         |
 
 如果开启了智能路由但没有可用模型，请求 `auto`、`fast` 或 `best` 会返回配置错误。
@@ -188,6 +189,8 @@ GET /api/routing/export/dataset?format=feedback|judge_shadow|all
   该功能无需 Artificial Analysis API 密钥，但实例需要能通过 HTTPS 访问 OpenRouter。
   同步会把公开指数映射为 `auto_eligible` 模型的质量先验与各任务能力先验；拉取或解析
   失败不会中断服务，会保留上一份先验，并在缺失时继续使用手动先验与按价格推断的档位。
+  如果自动名称匹配选错了 OpenRouter 条目，可在模型上设置 `routing_benchmark_slug`
+  指定正确目标；显式目标只按它匹配，目录中找不到时不会获得同步先验，也不会静默回退。
 - 先验优先级：手动设置的模型级 `routing_capabilities` 与 `quality_tier` 优先于自动同步
   的基准先验，自动同步先验又优先于内置的提问结构边际收益先验与按价格推断的档位。来自
   隐式/显式反馈的在线任务分桶经验在样本足够后会融入评分（即下方历史表现中说明的

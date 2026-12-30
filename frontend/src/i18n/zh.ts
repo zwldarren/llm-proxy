@@ -1209,9 +1209,21 @@ export default {
     routingArtificialAnalysisScoreHelp:
       "来自 Artificial Analysis 基准评测的综合智能评分（0–1），通过 models.dev 同步，用于推导该模型的当前生效质量档位。",
     routingSyncedPlaceholder: "自动 {score}",
+    routingBenchmarkSlug: "Artificial Analysis 目标模型",
+    routingBenchmarkChipLabel: "AA 目标",
+    routingBenchmarkAutoLabel: "自动匹配",
+    routingBenchmarkClickHint: "点击修改用于获取评分的 OpenRouter 目标模型",
+    routingBenchmarkClearDraft: "清空基准目标输入",
+    routingBenchmarkResetAuto: "恢复自动匹配",
+    routingBenchmarkApply: "设置目标",
+    routingBenchmarkAutoMatchLabel: "当前自动匹配",
+    routingBenchmarkSlugHelp: "留空则自动匹配，随模型保存时生效。",
+    routingBenchmarkSlugUnmatched:
+      "当前基准目录中没有匹配该目标的 Artificial Analysis 评分。请检查 OpenRouter 模型 ID，或重新同步基准数据。",
+    routingBenchmarkSlugInvalid: "请输入单个不含空格的 OpenRouter 模型 ID（最多 200 个字符）。",
     routingCapabilities: "领域能力先验",
     routingCapabilitiesHelp:
-      "在自动先验之上的可选手动覆盖（0-1 分领域能力先验：编码、数学推理、事实问答、写作翻译、格式提取、通用）。全部留空时，服务端会根据基准评测数据与线上反馈自动补全先验；填写后，某项任务能力强的模型可在该任务中以更低价格胜出。",
+      "可选（0–1）。未填写的领域沿用同步基准分与线上反馈，占位符显示当前自动值。",
     routingEffortByTier: "各档位推理强度 (reasoning_effort)",
     routingEffortByTierHelp:
       "当智能路由在该档位选用此模型且客户端未显式指定推理强度时，自动附带此参数。",

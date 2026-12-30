@@ -314,6 +314,8 @@ def describe_pool_routing_profiles(
             benchmark_priors=benchmark_priors,
             benchmark_capabilities=benchmark_capabilities,
         )
+        raw_override = getattr(model, "routing_benchmark_slug", None)
+        override = raw_override.strip() if isinstance(raw_override, str) else None
         profiles[name] = {
             "effective_quality_tier": served[name].value.upper(),
             "quality_tier_source": tier_source,
@@ -322,6 +324,7 @@ def describe_pool_routing_profiles(
             "synced_task_capabilities": synced_caps,
             "effective_task_capabilities": effective_caps,
             "has_manual_overrides": bool(explicit_tier or explicit_caps or explicit_overall),
+            "benchmark_slug_override": override or None,
             "matched_slug": matched_slugs.get(name),
         }
     return profiles

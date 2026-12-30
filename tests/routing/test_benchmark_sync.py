@@ -62,6 +62,7 @@ def _model(
     auto_eligible: bool = True,
     quality_tier: str | None = None,
     routing_capabilities: dict[str, float] | None = None,
+    routing_benchmark_slug: str | None = None,
     metadata: dict[str, Any] | None = None,
 ) -> ModelConfig:
     return ModelConfig(
@@ -69,6 +70,7 @@ def _model(
         auto_eligible=auto_eligible,
         quality_tier=quality_tier,
         routing_capabilities=routing_capabilities,
+        routing_benchmark_slug=routing_benchmark_slug,
         metadata=metadata or {},
     )
 
@@ -285,6 +287,54 @@ def test_match_models_accepts_dict_models_with_provider_mappings():
 
     assert matched["flash"]["id"] == "deepseek/deepseek-v4.1-flash-1214"
     assert matched["gemini"]["id"] == "google/gemini-helium"
+
+
+def test_match_models_manual_benchmark_slug_override_wins_over_auto_match():
+    alias = _or_model("deepseek/deepseek-v4.1-flash", intelligence_index=40)
+    revision = _or_model("deepseek/deepseek-v4.1-flash-1214", intelligence_index=55)
+    model = _model(
+        "deepseek/deepseek-v4.1-flash",
+        routing_benchmark_slug="deepseek/deepseek-v4.1-flash-1214",
+    )
+
+    matched = match_models({"deepseek-v4.1-flash": model}, [alias, revision])
+
+    assert matched == {"deepseek-v4.1-flash": revision}
+
+
+def test_match_models_manual_override_resolves_bare_basename_and_canonical_slug():
+    revision = {
+        **_or_model("vendor/model-alpha-1214", intelligence_index=55),
+        "canonical_slug": "vendor/model-alpha",
+    }
+    canonical_match = match_models(
+        {"alias-canonical": _model("other", routing_benchmark_slug="vendor/model-alpha")},
+        [revision],
+    )
+    basename_match = match_models(
+        {"alias-basename": _model("other", routing_benchmark_slug="model_alpha.1214")},
+        [revision],
+    )
+
+    assert canonical_match == {"alias-canonical": revision}
+    assert basename_match == {"alias-basename": revision}
+
+
+def test_match_models_manual_override_does_not_fall_back_to_auto_match():
+    entries = [
+        _or_model("deepseek/deepseek-v4.1-flash", intelligence_index=40),
+        _or_model("deepseek/deepseek-v4.1-flash-1214", intelligence_index=55),
+    ]
+    missing = _model(
+        "deepseek/deepseek-v4.1-flash",
+        routing_benchmark_slug="deepseek/missing-model",
+    )
+    wrong_vendor = _model(
+        "deepseek/deepseek-v4.1-flash",
+        routing_benchmark_slug="other/deepseek-v4.1-flash-1214",
+    )
+
+    assert match_models({"missing": missing, "wrong-vendor": wrong_vendor}, entries) == {}
 
 
 def test_extract_benchmark_prior_maps_indices_to_unit_range():
@@ -853,6 +903,52 @@ def test_disabling_auto_sync_bypasses_store_and_new_models_rematch_from_cache():
     assert pool_off.quality_priors == {}
     profiles_off = describe_pool_routing_profiles(config)
     assert profiles_off["ds-new"]["quality_tier_source"] == "price"
+
+
+def test_manual_benchmark_override_rematches_from_cached_catalog_on_config_change():
+    from llm_proxy.routing.pool import describe_pool_routing_profiles
+
+    store = BenchmarkPriorStore()
+    catalog = [
+        _or_model("deepseek/deepseek-v4.1-flash", intelligence_index=40),
+        _or_model("deepseek/deepseek-v4.1-flash-1214", intelligence_index=55),
+    ]
+    store.replace({}, {}, catalog=catalog)
+    config = _config({"deepseek-v4.1-flash": _model("deepseek/deepseek-v4.1-flash")})
+
+    profiles = describe_pool_routing_profiles(config, store=store)
+    profile = profiles["deepseek-v4.1-flash"]
+    assert profile["matched_slug"] == "deepseek/deepseek-v4.1-flash"
+    assert profile["synced_overall_prior"] == pytest.approx(0.40)
+    assert profile["benchmark_slug_override"] is None
+    before_override_version = store.version
+
+    config.models = {
+        "deepseek-v4.1-flash": _model(
+            "deepseek/deepseek-v4.1-flash",
+            routing_benchmark_slug="deepseek/deepseek-v4.1-flash-1214",
+        )
+    }
+    profiles = describe_pool_routing_profiles(config, store=store)
+    profile = profiles["deepseek-v4.1-flash"]
+
+    assert profile["matched_slug"] == "deepseek/deepseek-v4.1-flash-1214"
+    assert profile["synced_overall_prior"] == pytest.approx(0.55)
+    assert profile["benchmark_slug_override"] == "deepseek/deepseek-v4.1-flash-1214"
+    assert store.version > before_override_version
+
+    config.models = {
+        "deepseek-v4.1-flash": _model(
+            "deepseek/deepseek-v4.1-flash",
+            routing_benchmark_slug="deepseek/missing-model",
+        )
+    }
+    profiles = describe_pool_routing_profiles(config, store=store)
+    profile = profiles["deepseek-v4.1-flash"]
+
+    assert profile["matched_slug"] is None
+    assert profile["synced_overall_prior"] is None
+    assert profile["benchmark_slug_override"] == "deepseek/missing-model"
 
 
 @pytest.mark.asyncio

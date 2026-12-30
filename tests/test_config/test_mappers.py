@@ -303,6 +303,17 @@ def test_map_model_record_splits_metadata():
     assert config.metadata == {"kept": 1}
 
 
+def test_map_model_record_extracts_routing_benchmark_slug():
+    record = _model_record(
+        [_mapping()],
+        model_metadata={"routing_benchmark_slug": "deepseek/deepseek-v4.1-flash-1214"},
+    )
+    config = map_model_record(record)
+
+    assert config.routing_benchmark_slug == "deepseek/deepseek-v4.1-flash-1214"
+    assert "routing_benchmark_slug" not in config.metadata
+
+
 def test_map_model_record_empty_metadata_defaults():
     record = _model_record([_mapping()], model_metadata=None)
     config = map_model_record(record)

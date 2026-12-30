@@ -105,7 +105,8 @@ API 密钥；实例需能通过 HTTPS 访问 OpenRouter，可用 `benchmark_url`
 上一份先验并按指数退避重试；运行期新增的模型会立刻与本地缓存目录重新匹配，也可以在
 **设置 → 智能路由** 中手动触发立即同步或重置在线路由学习经验。关闭
 `auto_sync_benchmarks` 会立即停用并清空已同步先验。手动设置的模型级
-`routing_capabilities` 与 `quality_tier` 优先于同步先验。
+`routing_capabilities` 与 `quality_tier` 优先于同步先验；当自动名称匹配选错 OpenRouter
+条目时，可用 `routing_benchmark_slug` 指定提供 Artificial Analysis 同步先验的目标。
 
 路由判定器、Cascade 重试与可选的 API Embedding 信号都可能发起额外上游调用；Cascade
 与 Embedding 信号默认关闭，需显式开启。每次判定调用都会记录在 **日志 → 判定调用** 中，

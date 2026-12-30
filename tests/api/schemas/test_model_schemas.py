@@ -178,6 +178,20 @@ def test_model_create_rejects_invalid_routing_profile() -> None:
         ModelUpdate(routing_effort_by_tier={"simple": "extreme"})
 
 
+def test_model_routing_benchmark_slug_is_trimmed_and_validated() -> None:
+    model = ModelCreate(
+        name="m",
+        providers=[ModelProviderMapping(provider_name="p", provider_model_name="up")],
+        routing_benchmark_slug="  deepseek/deepseek-v4.1-flash-1214  ",
+    )
+    assert model.routing_benchmark_slug == "deepseek/deepseek-v4.1-flash-1214"
+    assert ModelUpdate(routing_benchmark_slug="   ").routing_benchmark_slug is None
+    with pytest.raises(ValidationError, match="whitespace"):
+        ModelUpdate(routing_benchmark_slug="deepseek/deepseek v4.1")
+    with pytest.raises(ValidationError, match="at most 200"):
+        ModelUpdate(routing_benchmark_slug="m" * 201)
+
+
 def test_provider_mapping_rejects_overlapping_time_windows() -> None:
     with pytest.raises(ValidationError, match="must not overlap"):
         ModelProviderMapping(

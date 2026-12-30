@@ -136,6 +136,7 @@ def model_record_to_read(model) -> ModelRead:
         routing_assignments=model.routing_assignments,
         routing_effort_by_tier=extracted.get("routing_effort_by_tier"),
         routing_capabilities=extracted.get("routing_capabilities"),
+        routing_benchmark_slug=extracted.get("routing_benchmark_slug"),
         supports_images=model.supports_images,
         supports_audio_input=model.supports_audio_input,
         supports_video_input=model.supports_video_input,

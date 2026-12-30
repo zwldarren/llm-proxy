@@ -196,6 +196,8 @@ interface ModelBase {
   routing_effort_by_tier?: Record<string, string> | null;
   supports_tools?: boolean | null;
   routing_capabilities?: Record<string, number> | null;
+  /** OpenRouter model slug whose Artificial Analysis scores apply; blank auto-matches */
+  routing_benchmark_slug?: string | null;
   /** Whether this model supports image input */
   supports_images?: boolean;
   /** Whether this model accepts audio input */
@@ -256,6 +258,7 @@ export interface ModelUpdate {
   routing_effort_by_tier?: Record<string, string> | null;
   supports_tools?: boolean | null;
   routing_capabilities?: Record<string, number> | null;
+  routing_benchmark_slug?: string | null;
   timeout?: number | null;
   max_retries?: number | null;
   model_metadata?: Record<string, unknown> | null;
@@ -1776,6 +1779,7 @@ export interface ModelRoutingProfileRead {
   synced_task_capabilities: Record<string, number>;
   effective_task_capabilities: Record<string, number>;
   has_manual_overrides: boolean;
+  benchmark_slug_override: string | null;
   matched_slug: string | null;
 }
 

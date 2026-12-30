@@ -138,7 +138,9 @@ overrides the catalog endpoint. Failed fetches retry with exponential backoff an
 previous snapshot; newly added models match immediately against the cached catalog, and
 you can trigger a manual sync or reset learned routing experience from **Settings → Smart
 Routing**. Disabling `auto_sync_benchmarks` immediately ignores and clears synced priors.
-Manual per-model `routing_capabilities` values and `quality_tier` override synced priors.
+Manual per-model `routing_capabilities` values and `quality_tier` override synced priors;
+`routing_benchmark_slug` selects which OpenRouter catalog entry supplies a model's synced
+Artificial Analysis priors when automatic name matching picks the wrong one.
 
 The routing judge, cascade re-serves, and the optional API embedding signal can each
 make an extra upstream call; cascade and the embedding signal stay off until enabled.

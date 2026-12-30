@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Box, Check, ChevronDown, Plus, Settings, X } from "@lucide/vue";
+import { Box, Check, ChevronDown, Pencil, Plus, Settings, TriangleAlert, X } from "@lucide/vue";
 import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import BrandMark from "@/components/common/BrandMark.vue";
@@ -17,6 +17,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NumberInput } from "@/components/ui/number-input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -101,6 +102,79 @@ function setCapabilityPrior(key: string, value: number | null) {
   newModel.value.routing_capabilities = Object.keys(next).length > 0 ? next : null;
 }
 
+const benchmarkPopoverOpen = ref(false);
+const benchmarkTargetDraft = ref("");
+const benchmarkTargetDraftError = ref("");
+const benchmarkTargetInputRef = ref<InstanceType<typeof Input> | null>(null);
+
+const benchmarkTargetHasOverride = computed(() =>
+  Boolean(newModel.value.routing_benchmark_slug?.trim())
+);
+
+const benchmarkTargetLabel = computed(
+  () =>
+    newModel.value.routing_benchmark_slug?.trim() ||
+    props.routingProfile?.matched_slug ||
+    t("models.routingBenchmarkAutoLabel")
+);
+
+const benchmarkSlugOverrideUnmatched = computed(() => {
+  const draft = (newModel.value.routing_benchmark_slug ?? "").trim();
+  const profile = props.routingProfile;
+  if (!draft || !profile) return false;
+  const saved = profile.benchmark_slug_override?.trim() ?? "";
+  return saved === draft && !profile.matched_slug && profile.synced_overall_prior == null;
+});
+
+watch(benchmarkTargetDraft, () => {
+  benchmarkTargetDraftError.value = "";
+  clearFieldError("routing_benchmark_slug");
+});
+
+function setBenchmarkPopoverOpen(open: boolean) {
+  if (open && !newModel.value.auto_eligible) return;
+  if (open) {
+    benchmarkTargetDraft.value = newModel.value.routing_benchmark_slug ?? "";
+    benchmarkTargetDraftError.value = "";
+  }
+  benchmarkPopoverOpen.value = open;
+}
+
+function focusBenchmarkTargetInput(event?: Event) {
+  event?.preventDefault();
+  void nextTick(() => {
+    const input = benchmarkTargetInputRef.value?.$el;
+    if (input instanceof HTMLInputElement) {
+      input.focus();
+      input.select();
+    }
+  });
+}
+
+function commitBenchmarkTargetEdit() {
+  const trimmed = benchmarkTargetDraft.value.trim();
+  if (trimmed && (trimmed.length > 200 || /\s/.test(trimmed))) {
+    benchmarkTargetDraftError.value = t("models.routingBenchmarkSlugInvalid");
+    focusBenchmarkTargetInput();
+    return;
+  }
+  newModel.value.routing_benchmark_slug = trimmed || null;
+  clearFieldError("routing_benchmark_slug");
+  benchmarkPopoverOpen.value = false;
+}
+
+function clearBenchmarkTargetDraft() {
+  benchmarkTargetDraft.value = "";
+  focusBenchmarkTargetInput();
+}
+
+function resetBenchmarkTargetEdit() {
+  newModel.value.routing_benchmark_slug = null;
+  benchmarkTargetDraft.value = "";
+  clearFieldError("routing_benchmark_slug");
+  benchmarkPopoverOpen.value = false;
+}
+
 function effortValue(tier: string): string {
   return newModel.value.routing_effort_by_tier?.[tier] ?? "unset";
 }
@@ -159,6 +233,7 @@ watch(
   (open) => {
     if (open) {
       activeTab.value = "general";
+      benchmarkPopoverOpen.value = false;
       fieldErrors.value = { ...props.validationErrors };
     }
   }
@@ -172,7 +247,8 @@ watch(
     if (!firstEntry) return;
     const [field, info] = firstEntry;
     activeTab.value = info.tab;
-    if (field.startsWith("routing_")) advancedOverridesOpen.value = true;
+    if (field === "routing_capabilities") advancedOverridesOpen.value = true;
+    if (field === "routing_benchmark_slug") setBenchmarkPopoverOpen(true);
     await nextTick();
     focusField(field);
   }
@@ -246,6 +322,16 @@ watch(
   () => newModel.value.routing_capabilities,
   () => clearFieldError("routing_capabilities"),
   { deep: true }
+);
+watch(
+  () => newModel.value.routing_benchmark_slug,
+  () => clearFieldError("routing_benchmark_slug")
+);
+watch(
+  () => newModel.value.auto_eligible,
+  (eligible) => {
+    if (!eligible) benchmarkPopoverOpen.value = false;
+  }
 );
 </script>
 
@@ -1215,52 +1301,188 @@ watch(
               <!-- Derived runtime routing profile summary -->
               <div
                 v-if="newModel.auto_eligible && routingProfile"
-                class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/50 px-3 py-2 text-xs"
+                class="rounded-lg border border-border/60 bg-background/50 px-3 py-2 text-xs"
               >
-                <div class="flex flex-wrap items-center gap-2 min-w-0">
-                  <span class="text-muted-foreground">
-                    {{ t("models.routingDerivedTierLabel") }}:
-                  </span>
-                  <Badge variant="outline" class="font-mono text-[11px]">
-                    {{ modelTierLabel(t, routingProfile.effective_quality_tier) }}
-                  </Badge>
-                  <span
-                    v-if="
-                      routingSourceLabel &&
-                      (routingProfile.quality_tier_source !== 'benchmark' ||
-                        routingProfile.synced_overall_prior == null)
-                    "
-                    class="text-[11px] text-muted-foreground"
-                  >
-                    {{ routingSourceLabel }}
-                  </span>
-                  <Tooltip>
-                    <TooltipTrigger as-child>
-                      <Badge
-                        v-if="routingProfile.synced_overall_prior != null"
-                        variant="outline"
-                        tabindex="0"
-                        class="cursor-default font-mono text-[11px] text-foreground tabular-nums"
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-2 min-w-0">
+                    <span class="text-muted-foreground">
+                      {{ t("models.routingDerivedTierLabel") }}:
+                    </span>
+                    <Badge variant="outline" class="font-mono text-[11px]">
+                      {{ modelTierLabel(t, routingProfile.effective_quality_tier) }}
+                    </Badge>
+                    <span
+                      v-if="
+                        routingSourceLabel &&
+                        (routingProfile.quality_tier_source !== 'benchmark' ||
+                          routingProfile.synced_overall_prior == null)
+                      "
+                      class="text-[11px] text-muted-foreground"
+                    >
+                      {{ routingSourceLabel }}
+                    </span>
+                    <Tooltip>
+                      <TooltipTrigger as-child>
+                        <Badge
+                          v-if="routingProfile.synced_overall_prior != null"
+                          variant="outline"
+                          tabindex="0"
+                          class="cursor-default font-mono text-[11px] text-foreground tabular-nums"
+                        >
+                          {{
+                            t("models.routingArtificialAnalysisScore", {
+                              score: routingProfile.synced_overall_prior.toFixed(2),
+                            })
+                          }}
+                        </Badge>
+                      </TooltipTrigger>
+                      <TooltipContent class="max-w-xs">
+                        {{ t("models.routingArtificialAnalysisScoreHelp") }}
+                      </TooltipContent>
+                    </Tooltip>
+                  </div>
+                  <Popover :open="benchmarkPopoverOpen" @update:open="setBenchmarkPopoverOpen">
+                    <PopoverTrigger as-child>
+                      <button
+                        type="button"
+                        :disabled="!newModel.auto_eligible"
+                        data-model-field="routing_benchmark_slug"
+                        class="group inline-flex h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-md border px-2 font-mono text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+                        :class="
+                          benchmarkTargetHasOverride
+                            ? 'border-primary/35 bg-primary/10 text-primary-ink hover:bg-primary/15'
+                            : 'border-border/60 bg-background/60 text-foreground hover:border-primary/35 hover:bg-accent/60'
+                        "
+                        :title="t('models.routingBenchmarkClickHint')"
+                        :aria-label="t('models.routingBenchmarkSlug')"
                       >
-                        {{
-                          t("models.routingArtificialAnalysisScore", {
-                            score: routingProfile.synced_overall_prior.toFixed(2),
-                          })
-                        }}
-                      </Badge>
-                    </TooltipTrigger>
-                    <TooltipContent class="max-w-xs">
-                      {{ t("models.routingArtificialAnalysisScoreHelp") }}
-                    </TooltipContent>
-                  </Tooltip>
+                        <span class="font-sans text-[11px] font-medium text-muted-foreground">
+                          {{ t("models.routingBenchmarkChipLabel") }}
+                        </span>
+                        <span class="h-3 w-px shrink-0 bg-border" aria-hidden="true" />
+                        <span class="max-w-52 truncate">{{ benchmarkTargetLabel }}</span>
+                        <Pencil
+                          class="size-3 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground"
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      side="top"
+                      align="end"
+                      :side-offset="6"
+                      :collision-padding="16"
+                      class="w-[min(92vw,360px)] rounded-lg p-0"
+                      @open-auto-focus="focusBenchmarkTargetInput"
+                    >
+                      <div class="border-b border-border/60 px-3.5 py-2.5">
+                        <p class="text-xs font-semibold text-foreground">
+                          {{ t("models.routingBenchmarkSlug") }}
+                        </p>
+                      </div>
+
+                      <div class="space-y-2 px-3.5 py-3">
+                        <div class="relative">
+                          <Input
+                            id="routingBenchmarkSlug"
+                            ref="benchmarkTargetInputRef"
+                            v-model="benchmarkTargetDraft"
+                            placeholder="deepseek/deepseek-v4.1-flash-1214"
+                            autocomplete="off"
+                            spellcheck="false"
+                            class="h-9 pr-8 font-mono text-xs"
+                            :aria-label="t('models.routingBenchmarkSlug')"
+                            v-bind="fieldErrorAttrs('routing_benchmark_slug')"
+                            :aria-invalid="
+                              benchmarkTargetDraftError || fieldErrors.routing_benchmark_slug
+                                ? true
+                                : undefined
+                            "
+                            @keydown.enter.prevent="commitBenchmarkTargetEdit"
+                            @keydown.esc.stop.prevent="setBenchmarkPopoverOpen(false)"
+                          />
+                          <button
+                            v-if="benchmarkTargetDraft"
+                            type="button"
+                            class="absolute top-1/2 right-2 flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                            :aria-label="t('models.routingBenchmarkClearDraft')"
+                            @click="clearBenchmarkTargetDraft"
+                          >
+                            <X class="size-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+
+                        <div
+                          v-if="routingProfile?.matched_slug"
+                          class="flex items-center justify-between gap-3 rounded-md bg-muted/40 px-2.5 py-1.5 text-[11px]"
+                        >
+                          <span class="shrink-0 text-muted-foreground">
+                            {{ t("models.routingBenchmarkAutoMatchLabel") }}
+                          </span>
+                          <span class="truncate font-mono text-foreground">
+                            {{ routingProfile.matched_slug }}
+                          </span>
+                        </div>
+                        <p class="text-[11px] leading-relaxed text-muted-foreground">
+                          {{ t("models.routingBenchmarkSlugHelp") }}
+                        </p>
+                        <p
+                          v-if="benchmarkTargetDraftError"
+                          role="alert"
+                          class="text-xs text-status-error"
+                        >
+                          {{ benchmarkTargetDraftError }}
+                        </p>
+
+                        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <Button
+                            v-if="benchmarkTargetHasOverride"
+                            variant="ghost"
+                            size="sm"
+                            class="h-8 px-2 text-[11px] text-muted-foreground"
+                            @click="resetBenchmarkTargetEdit"
+                          >
+                            {{ t("models.routingBenchmarkResetAuto") }}
+                          </Button>
+                          <div class="ml-auto flex items-center gap-2">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              class="h-8 px-2.5 text-xs"
+                              @click="setBenchmarkPopoverOpen(false)"
+                            >
+                              {{ t("common.cancel") }}
+                            </Button>
+                            <Button
+                              size="sm"
+                              class="h-8 px-3 text-xs"
+                              @click="commitBenchmarkTargetEdit"
+                            >
+                              {{ t("models.routingBenchmarkApply") }}
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    </PopoverContent>
+                  </Popover>
                 </div>
-                <span
-                  v-if="routingProfile.matched_slug"
-                  class="truncate font-mono text-[11px] text-muted-foreground"
-                  :title="routingProfile.matched_slug"
+
+                <p
+                  v-if="benchmarkSlugOverrideUnmatched"
+                  role="status"
+                  class="mt-2 flex items-start gap-1.5 border-t border-border/40 pt-2 text-[11px] leading-relaxed text-status-warning"
                 >
-                  {{ routingProfile.matched_slug }}
-                </span>
+                  <TriangleAlert class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{{ t("models.routingBenchmarkSlugUnmatched") }}</span>
+                </p>
+                <p
+                  v-if="fieldErrors.routing_benchmark_slug"
+                  :id="fieldErrorId('routing_benchmark_slug')"
+                  role="alert"
+                  class="mt-2 text-xs text-status-error"
+                >
+                  {{ fieldErrorText("routing_benchmark_slug") }}
+                </p>
               </div>
 
               <!-- Optional manual overrides on top of the server's automatic priors -->
@@ -1304,7 +1526,7 @@ watch(
                         {{ t("models.qualityTier") }}
                       </Label>
                       <Select v-model="qualityTierModel" :disabled="!newModel.auto_eligible">
-                        <SelectTrigger id="qualityTier" class="h-9">
+                        <SelectTrigger id="qualityTier" class="h-9 w-full sm:max-w-sm">
                           <SelectValue :placeholder="t('models.qualityTierAuto')" />
                         </SelectTrigger>
                         <SelectContent>
@@ -1333,29 +1555,32 @@ watch(
                           {{ t("models.routingCapabilitiesHelp") }}
                         </p>
                       </div>
-                      <div class="grid grid-cols-2 gap-3">
+                      <div class="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
                         <div
                           v-for="key in ROUTING_CAPABILITY_KEYS"
                           :key="key"
-                          class="flex items-center justify-between gap-2 rounded-md border border-border/60 px-3 py-2"
+                          class="flex items-center justify-between gap-3 rounded-md px-1.5 py-1.5"
                         >
                           <Label
                             :for="`cap-${key}`"
-                            class="font-mono text-xs text-muted-foreground"
+                            class="min-w-0 shrink-0 whitespace-nowrap text-xs font-normal text-foreground"
                           >
                             {{ t(`models.routingCapabilityLabel.${key}`) }}
                           </Label>
-                          <NumberInput
-                            :id="`cap-${key}`"
-                            class="w-24"
-                            :model-value="capabilityValue(key)"
-                            :min="0"
-                            :max="1"
-                            :step="0.05"
-                            :disabled="!newModel.auto_eligible"
-                            :placeholder="capabilityPlaceholder(key)"
-                            @update:model-value="setCapabilityPrior(key, $event)"
-                          />
+                          <!-- Width goes on the wrapper so NumberInput's absolute steppers stay attached. -->
+                          <div class="w-28 shrink-0">
+                            <NumberInput
+                              :id="`cap-${key}`"
+                              class="h-8 pr-7 pl-2.5 font-mono text-xs tabular-nums"
+                              :model-value="capabilityValue(key)"
+                              :min="0"
+                              :max="1"
+                              :step="0.05"
+                              :disabled="!newModel.auto_eligible"
+                              :placeholder="capabilityPlaceholder(key)"
+                              @update:model-value="setCapabilityPrior(key, $event)"
+                            />
+                          </div>
                         </div>
                       </div>
                       <p

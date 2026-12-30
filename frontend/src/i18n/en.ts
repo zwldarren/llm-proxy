@@ -1265,9 +1265,22 @@ export default {
     routingArtificialAnalysisScoreHelp:
       "Overall intelligence score (0–1) from the Artificial Analysis benchmark, synced through models.dev. Used to derive this model's effective quality tier.",
     routingSyncedPlaceholder: "Auto {score}",
+    routingBenchmarkSlug: "Artificial Analysis target",
+    routingBenchmarkChipLabel: "AA target",
+    routingBenchmarkAutoLabel: "Auto",
+    routingBenchmarkClickHint: "Click to override the OpenRouter benchmark target",
+    routingBenchmarkClearDraft: "Clear benchmark target input",
+    routingBenchmarkResetAuto: "Restore auto-match",
+    routingBenchmarkApply: "Set target",
+    routingBenchmarkAutoMatchLabel: "Auto match",
+    routingBenchmarkSlugHelp: "Leave blank to auto-match. Saved with the model.",
+    routingBenchmarkSlugUnmatched:
+      "No Artificial Analysis score matched this target in the current catalog. Check the OpenRouter model id or resync benchmarks.",
+    routingBenchmarkSlugInvalid:
+      "Enter a single OpenRouter model id without spaces (up to 200 characters).",
     routingCapabilities: "Domain Capability Priors",
     routingCapabilitiesHelp:
-      "Optional manual overrides on top of the automatic priors (0-1 per task domain: coding, math_reasoning, factual_qa, writing_translation, extraction_format, general). Leave all blank to let the server fill priors from benchmark data and live feedback; a value lets a model win its specialty at lower cost.",
+      "Optional domain overrides from 0 to 1. Blank domains use synced benchmark priors and live feedback; placeholders show the current auto value.",
     routingEffortByTier: "Reasoning Effort by Tier",
     routingEffortByTierHelp:
       "Optional reasoning_effort applied when smart routing serves this model at a given tier and the client did not set one.",

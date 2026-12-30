@@ -1,4 +1,4 @@
-import { flushPromises, mount } from "@vue/test-utils";
+import { DOMWrapper, flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import i18n from "@/i18n";
@@ -115,7 +115,13 @@ describe("ModelFormSheet advanced routing overrides", () => {
     expect(openContent.attributes("data-state")).toBe("open");
     expect(openContent.attributes("hidden")).toBeUndefined();
     expect(wrapper.find("#qualityTier").exists()).toBe(true);
-    expect(wrapper.find("#cap-coding").exists()).toBe(true);
+    const codingInput = wrapper.find("#cap-coding");
+    expect(codingInput.exists()).toBe(true);
+    expect(codingInput.element.parentElement?.classList).toContain("w-full");
+    expect(codingInput.element.parentElement?.parentElement?.classList).toContain("w-28");
+    const codingLabel = wrapper.find('label[for="cap-coding"]');
+    expect(codingLabel.classes()).toContain("whitespace-nowrap");
+    expect(codingLabel.classes()).not.toContain("font-mono");
   });
 
   it("shows the automatic profile hint only when auto-eligible is on", async () => {
@@ -191,6 +197,95 @@ describe("ModelFormSheet advanced routing overrides", () => {
     expect(trigger.text()).not.toContain("Custom");
   });
 
+  it("edits the Artificial Analysis benchmark target in a popover from the derived profile", async () => {
+    const form = useModelForm();
+    form.openForEdit(savedModel({ auto_eligible: true }));
+    const { wrapper } = mountSheet(form, {
+      effective_quality_tier: "BALANCED",
+      quality_tier_source: "benchmark",
+      effective_overall_prior: 0.4,
+      synced_overall_prior: 0.4,
+      synced_task_capabilities: {},
+      effective_task_capabilities: {},
+      has_manual_overrides: false,
+      benchmark_slug_override: null,
+      matched_slug: "deepseek/deepseek-v4.1-flash",
+    });
+
+    const target = wrapper.find('[data-model-field="routing_benchmark_slug"]');
+    expect(target.text()).toContain("deepseek/deepseek-v4.1-flash");
+    await target.trigger("click");
+    await flushPromises();
+
+    const inputElement = document.body.querySelector<HTMLInputElement>("#routingBenchmarkSlug");
+    expect(inputElement).not.toBeNull();
+    const input = new DOMWrapper(inputElement!);
+
+    await input.setValue("deepseek/wrong target");
+    await input.trigger("keydown.enter");
+    await nextTick();
+    expect(document.body.querySelector("#routingBenchmarkSlug")).not.toBeNull();
+    expect(document.body.textContent).toContain("Enter a single OpenRouter model id");
+    expect(form.form.value.routing_benchmark_slug).toBeNull();
+
+    await input.setValue(" deepseek/deepseek-v4.1-flash-1214 ");
+    await input.trigger("keydown.enter");
+    await flushPromises();
+    expect(form.form.value.routing_benchmark_slug).toBe("deepseek/deepseek-v4.1-flash-1214");
+    expect(document.body.querySelector("#routingBenchmarkSlug")).toBeNull();
+    expect(target.text()).toContain("deepseek/deepseek-v4.1-flash-1214");
+
+    await target.trigger("click");
+    await flushPromises();
+    const reopenInput = new DOMWrapper(
+      document.body.querySelector<HTMLInputElement>("#routingBenchmarkSlug")!
+    );
+    await reopenInput.setValue("deepseek/unsaved-draft");
+    const popoverButtons = () =>
+      Array.from(
+        document.body.querySelectorAll<HTMLButtonElement>('[data-slot="popover-content"] button')
+      );
+    await new DOMWrapper(
+      popoverButtons().find((button) => button.textContent?.trim() === "Cancel")!
+    ).trigger("click");
+    await vi.waitFor(() => {
+      expect(document.body.querySelector("#routingBenchmarkSlug")).toBeNull();
+    });
+    expect(form.form.value.routing_benchmark_slug).toBe("deepseek/deepseek-v4.1-flash-1214");
+
+    await target.trigger("click");
+    await flushPromises();
+    expect(document.body.querySelector("#routingBenchmarkSlug")).not.toBeNull();
+    await new DOMWrapper(
+      popoverButtons().find((button) => button.textContent?.includes("Restore auto-match"))!
+    ).trigger("click");
+    await flushPromises();
+    expect(form.form.value.routing_benchmark_slug).toBeNull();
+    expect(target.text()).toContain("deepseek/deepseek-v4.1-flash");
+  });
+
+  it("warns when a saved benchmark target does not match any catalog score", async () => {
+    const form = useModelForm();
+    form.openForEdit(
+      savedModel({ auto_eligible: true, routing_benchmark_slug: "deepseek/missing-model" })
+    );
+    const { wrapper } = mountSheet(form, {
+      effective_quality_tier: "BALANCED",
+      quality_tier_source: "price",
+      effective_overall_prior: null,
+      synced_overall_prior: null,
+      synced_task_capabilities: {},
+      effective_task_capabilities: {},
+      has_manual_overrides: false,
+      benchmark_slug_override: "deepseek/missing-model",
+      matched_slug: null,
+    });
+
+    expect(wrapper.text()).toContain(
+      "No Artificial Analysis score matched this target in the current catalog"
+    );
+  });
+
   it("displays derived routing profile and synced capability placeholders", async () => {
     const form = useModelForm();
     form.openForEdit(savedModel({ auto_eligible: true }));
@@ -202,6 +297,7 @@ describe("ModelFormSheet advanced routing overrides", () => {
       synced_task_capabilities: { coding: 0.434 },
       effective_task_capabilities: { coding: 0.434 },
       has_manual_overrides: false,
+      benchmark_slug_override: null,
       matched_slug: "deepseek/deepseek-v4.1-flash-1214",
     });
 
