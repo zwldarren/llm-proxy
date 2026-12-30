@@ -1,5 +1,6 @@
 """Session judge budgets, cooldowns, verdict inheritance, and pivotal tool steps."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -17,12 +18,25 @@ from llm_proxy.config.types.smart_routing import (
 )
 from llm_proxy.core.request_type import RequestType
 from llm_proxy.routing import orchestrator as orch
-from llm_proxy.routing.judge.policy import JudgeConsultation, plan_judge_consult
+from llm_proxy.routing.api import classify, route
+from llm_proxy.routing.config import DEFAULT_CONFIG
+from llm_proxy.routing.judge.policy import (
+    JudgeConsultation,
+    is_topic_shift,
+    plan_judge_consult,
+)
 from llm_proxy.routing.judge.rubric import JudgeVerdict, build_judge_state
+from llm_proxy.routing.model_experience import ModelExperienceStore
 from llm_proxy.routing.orchestrator import ConversationSessionCache
 from llm_proxy.routing.resolver import resolve_virtual_model
 from llm_proxy.routing.session_state import SessionRoutingState
-from llm_proxy.routing.types import RoutingMode, Tier
+from llm_proxy.routing.types import (
+    CandidatePool,
+    ModelPricing,
+    RoutingMode,
+    ServedQuality,
+    Tier,
+)
 from llm_proxy.services import RuntimeServices
 
 VERDICT = JudgeVerdict(
@@ -576,6 +590,143 @@ async def test_turn1_judge_verdict_inherited_across_turns_2_to_10(monkeypatch):
     assert state.task_type == "coding"
     assert state.task_probs is not None and state.task_probs.get("coding") == 0.85
     assert state.judge_calls == 1
+
+
+def _pool() -> CandidatePool:
+    models = ["econ", "bal", "prem"]
+    return CandidatePool(
+        available_models=models,
+        pricing={
+            "econ": ModelPricing(0.15, 0.6),
+            "bal": ModelPricing(1.0, 4.0),
+            "prem": ModelPricing(5.0, 25.0),
+        },
+        served_qualities={
+            "econ": ServedQuality.ECONOMY,
+            "bal": ServedQuality.BALANCED,
+            "prem": ServedQuality.PREMIUM,
+        },
+        routing_assignments={},
+        media_inputs={m: frozenset({"image"}) for m in models},
+    )
+
+
+def _simple_turn2_classification(messages: list[dict]):
+    cls = classify(messages, None, use_local_semantic=False)
+    return replace(
+        cls,
+        v2=replace(
+            cls.v2,
+            complexity=0.05,
+            tier_id=0,
+            escalation_prob=0.08,
+            task_type="general",
+            task_probs=None,
+        ),
+    )
+
+
+def test_unjudged_complex_turn1_does_not_ratchet_simple_human_turn2():
+    messages = [
+        {"role": "user", "content": "Design a distributed Raft consensus scheduler across zones"},
+        {"role": "assistant", "content": "Implemented the scheduler."},
+        {"role": "user", "content": "Summarize the scheduler status in one line"},
+    ]
+    assert is_topic_shift(messages[-1]["content"], messages[0]["content"]) is False
+    cls = _simple_turn2_classification(messages)
+    unjudged_state = SessionRoutingState(
+        model="bal",
+        task_type="coding",
+        base_tier=Tier.COMPLEX,
+        escalation_prob=0.82,
+        judge_calls=0,
+        last_judge_step=-1,
+        step_count=1,
+        last_user_text=messages[0]["content"],
+    )
+
+    simple_dec = route(
+        messages,
+        None,
+        _pool(),
+        RoutingMode.AUTO,
+        config=DEFAULT_CONFIG,
+        experience_store=ModelExperienceStore(),
+        classification=cls,
+        session_state=unjudged_state,
+    )
+    assert simple_dec.tier == Tier.SIMPLE
+    assert simple_dec.complexity == pytest.approx(0.05)
+    assert simple_dec.escalation_prob == pytest.approx(0.08)
+    assert not any(
+        note.startswith("session-inherited=tier:") for note in simple_dec.guardrail_notes
+    )
+
+    # A judged session still inherits its verdict tier floor and escalation prior.
+    judged_dec = route(
+        messages,
+        None,
+        _pool(),
+        RoutingMode.AUTO,
+        config=DEFAULT_CONFIG,
+        experience_store=ModelExperienceStore(),
+        classification=cls,
+        session_state=replace(unjudged_state, judge_calls=1, last_judge_step=0),
+    )
+    assert judged_dec.tier == Tier.COMPLEX
+    assert judged_dec.escalation_prob == pytest.approx(0.82)
+
+    # Bare relays in an unjudged session also keep continuity.
+    relay_messages = [*messages[:-1], {"role": "user", "content": "Continue"}]
+    relay_dec = route(
+        relay_messages,
+        None,
+        _pool(),
+        RoutingMode.AUTO,
+        config=DEFAULT_CONFIG,
+        experience_store=ModelExperienceStore(),
+        classification=_simple_turn2_classification(relay_messages),
+        session_state=unjudged_state,
+    )
+    assert relay_dec.tier == Tier.COMPLEX
+
+
+def test_long_cjk_followup_without_spaces_not_skipped_as_continuation():
+    judge = _judge(always=True, min_steps_between_consults=0)
+    prior = "请帮我实现用户登录接口"
+    long_cjk = (
+        "请重新设计用户登录接口的证书轮换策略并补充完整的单元测试覆盖所有异常边界条件和并发重试场景"
+        "确保服务在长期高负载运行下依然稳定可靠"
+    )
+    assert len(long_cjk) > 24
+    assert len(long_cjk.split()) == 1
+    assert is_topic_shift(long_cjk, prior) is False
+
+    messages = [
+        {"role": "user", "content": prior},
+        {"role": "assistant", "content": "初版接口已完成。"},
+        {"role": "user", "content": long_cjk},
+    ]
+    plan = _policy(
+        judge,
+        messages,
+        session_judge_calls=1,
+        steps_since_last_judge=20,
+        last_judged_user_text=prior,
+    )
+    assert plan.consult is True
+    assert plan.reason != "continuation-followup"
+
+    for relay in ("继续", "Continue"):
+        relay_plan = _policy(
+            judge,
+            [*messages[:-1], {"role": "user", "content": relay}],
+            session_judge_calls=1,
+            steps_since_last_judge=1,
+            last_judged_user_text=prior,
+        )
+        assert relay_plan.consult is False
+        assert relay_plan.reason == "continuation-followup"
 
 
 async def test_topic_shift_does_not_inherit_unrelated_session_task(monkeypatch):

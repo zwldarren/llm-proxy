@@ -1324,19 +1324,25 @@ def route(
     judge_not_consulted = judge is None or not judge.plan.consult
     if session_state is not None and judge_not_consulted:
         current_user_text = _derive_prompt(messages)
-        topic_shifted = is_human_turn_start(messages) and is_topic_shift(
+        is_continuation_or_tool = (not is_human_turn_start(messages)) or is_continuation_relay(
+            current_user_text
+        )
+        topic_shifted = not is_continuation_or_tool and is_topic_shift(
             current_user_text,
             reference_user_text(messages, session_state.last_user_text),
         )
         if not topic_shifted:
+            judged_session = session_state.judge_calls > 0
             if session_state.task_type and v2.task_type in (None, "general"):
                 effective_task_type = session_state.task_type
                 if session_state.task_probs:
                     effective_task_probs = dict(session_state.task_probs)
                 session_inherit_notes.append(f"session-inherited=task:{effective_task_type}")
-            if session_state.escalation_prob is not None:
+            if session_state.escalation_prob is not None and (
+                effective_escalation_prob is None or is_continuation_or_tool or judged_session
+            ):
                 effective_escalation_prob = session_state.escalation_prob
-            if session_state.base_tier is not None:
+            if session_state.base_tier is not None and (is_continuation_or_tool or judged_session):
                 session_base_tier = session_state.base_tier
             if not session_inherit_notes and session_base_tier is not None:
                 session_inherit_notes.append(f"session-inherited=tier:{session_base_tier.value}")

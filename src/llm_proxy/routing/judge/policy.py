@@ -287,10 +287,13 @@ def plan_judge_consult(
     topic_shift = is_topic_shift(current_text, prior_text)
     if not first_turn:
         has_prior_verdict = bool(last_judged_user_text) or session_judge_calls > 0
+        # CJK text has no spaces, so also bound characters to keep a long
+        # space-free requirement from counting as a four-word nudge.
         if is_continuation_relay(current_text) or (
             has_prior_verdict
             and bool(current_text)
             and len(current_text.split()) <= 4
+            and len(current_text) <= 24
             and not topic_shift
         ):
             return JudgeConsultPlan(consult=False, reason="continuation-followup")
