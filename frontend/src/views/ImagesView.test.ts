@@ -40,7 +40,7 @@ vi.mock("@/stores/models", () => ({
 }));
 
 vi.mock("@/stores/auth", () => ({
-  useAuthStore: () => ({ isAdmin: true }),
+  useAuthStore: () => ({ isAdmin: true, isAuthenticated: true }),
 }));
 
 import { HttpError } from "@/services/http";

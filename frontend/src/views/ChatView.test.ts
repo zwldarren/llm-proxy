@@ -25,9 +25,10 @@ vi.mock("@/router", () => ({
   default: { beforeEach: vi.fn(), afterEach: vi.fn(), currentRoute: { value: {} } },
 }));
 
-// The Chat page only reads the role; authentication travels in cookies.
+// The Chat page only reads the role and session state; authentication travels in cookies.
 const auth = vi.hoisted(() => ({
   isAdmin: false,
+  isAuthenticated: true,
 }));
 vi.mock("@/stores/auth", () => ({
   useAuthStore: () => auth,

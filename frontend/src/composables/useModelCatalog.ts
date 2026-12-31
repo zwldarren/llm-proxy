@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
 import { catalogApi } from "@/services/api/catalog";
 import { chatApi } from "@/services/api/chat";
+import { useAuthStore } from "@/stores/auth";
 import { useModelStore } from "@/stores/models";
 import { getErrorMessage } from "@/utils/error";
 import type { ModelCapability } from "@/types/schemas";
@@ -59,6 +60,7 @@ export interface ModelCatalog {
  */
 export function useModelCatalog(options: ModelCatalogOptions): ModelCatalog {
   const { t } = useI18n();
+  const authStore = useAuthStore();
   const modelStore = useModelStore();
 
   const models = ref<CatalogModel[]>([]);
@@ -74,6 +76,10 @@ export function useModelCatalog(options: ModelCatalogOptions): ModelCatalog {
     modelStore.models.find((cm) => cm.name === id)?.providers?.[0]?.provider_name || "";
 
   const loadModels = async (): Promise<boolean> => {
+    // A 401 teardown clears the model store while these views stay alive in
+    // KeepAlive; reloading from that store reset would loop through the same
+    // gate that just rejected the session.
+    if (!authStore.isAuthenticated) return false;
     const ticket = ++requestTicket;
     isLoadingModels.value = true;
     modelsError.value = null;
@@ -120,7 +126,7 @@ export function useModelCatalog(options: ModelCatalogOptions): ModelCatalog {
   };
 
   const refreshModels = async () => {
-    if (isLoadingModels.value) return;
+    if (!authStore.isAuthenticated || isLoadingModels.value) return;
     if (!(await loadModels())) {
       toast.error(t(`${options.namespace}.modelsLoadFailed`), {
         description: modelsError.value ?? undefined,
@@ -131,6 +137,20 @@ export function useModelCatalog(options: ModelCatalogOptions): ModelCatalog {
   watch(
     () => modelStore.models,
     () => void loadModels()
+  );
+
+  watch(
+    () => authStore.isAuthenticated,
+    (authenticated) => {
+      if (authenticated) return;
+      // Drop the previous session's catalog and invalidate any in-flight load
+      // before the next login reuses this kept-alive picker.
+      requestTicket++;
+      models.value = [];
+      selectedModel.value = null;
+      modelsError.value = null;
+      isLoadingModels.value = false;
+    }
   );
 
   /** Header placeholder copy: why the picker is not there. */
