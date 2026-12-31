@@ -20,7 +20,7 @@ from typing import Any
 # SQLAlchemy is the third-party SDK boundary; the CLI's own database stack is
 # imported inside the functions that use it so `--help` does not load either.
 lazy from sqlalchemy import JSON, Boolean, DateTime, MetaData, Table, func, select, text
-lazy from sqlalchemy.engine import make_url
+lazy from sqlalchemy.engine import URL, make_url
 lazy from sqlalchemy.exc import SQLAlchemyError
 lazy from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 lazy from sqlalchemy.pool import NullPool
@@ -195,12 +195,19 @@ async def migrate_database(
     target_url = normalize_database_url(target_url)
     if source_url == target_url:
         raise MigrationError("Source and target database URLs must differ")
+    _validate_source_file(source_url)
 
-    await asyncio.to_thread(run_migrations, database_url=source_url)
+    # Migrate the target first so a bad target URL or credentials fail before
+    # the source SQLite schema is upgraded in place.
     await asyncio.to_thread(run_migrations, database_url=target_url)
+    await asyncio.to_thread(run_migrations, database_url=source_url)
 
-    source_engine: AsyncEngine = create_async_engine(source_url, poolclass=NullPool)
-    target_engine: AsyncEngine = create_async_engine(target_url, poolclass=NullPool)
+    source_engine: AsyncEngine = create_async_engine(
+        source_url, poolclass=NullPool, hide_parameters=True
+    )
+    target_engine: AsyncEngine = create_async_engine(
+        target_url, poolclass=NullPool, hide_parameters=True
+    )
     try:
         async with source_engine.connect() as source_conn:
             source_meta = MetaData()
@@ -279,7 +286,7 @@ async def migrate_database(
                             f"source {result.rows}, target {target_count}"
                         )
 
-                await _reset_postgres_sequences(target_conn, set(target_meta.tables))
+                await _reset_postgres_sequences(target_conn, expected)
 
                 return MigrationReport(results)
     except SQLAlchemyError as exc:
@@ -289,19 +296,44 @@ async def migrate_database(
         await target_engine.dispose()
 
 
+def _validate_source_file(source_url: str) -> None:
+    """Reject a source URL that would silently create a brand-new empty SQLite file."""
+    parsed = make_url(source_url)
+    if parsed.get_backend_name() != "sqlite":
+        raise MigrationError("Source must be a SQLite database")
+    database = parsed.database
+    if not database or database == ":memory:" or parsed.query.get("mode") == "memory":
+        raise MigrationError("Source must be an existing SQLite database file")
+    path = Path(database)
+    if not path.is_file():
+        raise MigrationError(f"Source SQLite database not found: {path.resolve()}")
+
+
+def _path_source_url(raw: str) -> str:
+    path = Path(raw).expanduser().resolve()
+    if not path.is_file():
+        raise MigrationError(f"Source SQLite database not found: {path}")
+    # URL.create percent-encodes characters such as "?" that would otherwise be
+    # parsed as a query string.
+    return URL.create("sqlite+aiosqlite", database=str(path)).render_as_string(hide_password=False)
+
+
 def _source_url(raw: str) -> str:
     value = raw.strip()
     if value.startswith("sqlite"):
-        if value.startswith("sqlite://") and not value.startswith("sqlite+aiosqlite://"):
-            return value.replace("sqlite://", "sqlite+aiosqlite://", 1)
-        if not value.startswith("sqlite+aiosqlite://"):
+        if value.startswith("sqlite+aiosqlite://"):
+            url = value
+        elif value.startswith("sqlite://"):
+            url = value.replace("sqlite://", "sqlite+aiosqlite://", 1)
+        elif "://" in value:
             raise MigrationError("Source must be a SQLite path or sqlite+aiosqlite:// URL")
-        return value
+        else:
+            # A relative file name such as "sqlite-data.db" is a path, not a URL.
+            return _path_source_url(value)
+        _validate_source_file(url)
+        return url
 
-    path = Path(value).expanduser().resolve()
-    if not path.is_file():
-        raise MigrationError(f"Source SQLite database not found: {path}")
-    return f"sqlite+aiosqlite:///{path.as_posix()}"
+    return _path_source_url(value)
 
 
 def _target_url(raw: str) -> str:

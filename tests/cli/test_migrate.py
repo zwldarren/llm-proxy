@@ -303,6 +303,73 @@ async def test_migrate_database_rejects_same_source_and_target(tmp_path):
         await migrate_database(url, url)
 
 
+@pytest.mark.asyncio
+async def test_migrate_database_rejects_missing_source_without_creating_databases(tmp_path):
+    source_url = f"sqlite+aiosqlite:///{tmp_path}/missing.db"
+    target_url = f"sqlite+aiosqlite:///{tmp_path}/target.db"
+    with pytest.raises(MigrationError, match="not found"):
+        await migrate_database(source_url, target_url)
+    assert not (tmp_path / "missing.db").exists()
+    assert not (tmp_path / "target.db").exists()
+
+
+@pytest.mark.asyncio
+async def test_migrate_database_upgrades_target_before_source(tmp_path, monkeypatch):
+    source = tmp_path / "source.db"
+    source.write_bytes(b"")
+    source_url = f"sqlite+aiosqlite:///{source}"
+    target_url = f"sqlite+aiosqlite:///{tmp_path}/target.db"
+    calls: list[str] = []
+
+    def fake_run_migrations(*, database_url):
+        calls.append(database_url)
+        if database_url == target_url:
+            raise RuntimeError("target failed")
+
+    monkeypatch.setattr(
+        "llm_proxy.database.connection.run_migrations",
+        fake_run_migrations,
+    )
+    with pytest.raises(RuntimeError, match="target failed"):
+        await migrate_database(source_url, target_url)
+    assert calls == [target_url]
+
+
+@pytest.mark.asyncio
+async def test_migrate_database_hides_statement_parameters(tmp_path, monkeypatch):
+    source_url = f"sqlite+aiosqlite:///{tmp_path}/source.db"
+    target_url = f"sqlite+aiosqlite:///{tmp_path}/target.db"
+    await _seed_source(source_url)
+
+    engine_kwargs: list[dict[str, object]] = []
+    real_create_async_engine = migrate.create_async_engine
+
+    def spy(*args, **kwargs):
+        engine_kwargs.append(kwargs)
+        return real_create_async_engine(*args, **kwargs)
+
+    monkeypatch.setattr(migrate, "create_async_engine", spy)
+    await migrate_database(source_url, target_url)
+    assert len(engine_kwargs) == 2
+    assert all(kwargs.get("hide_parameters") is True for kwargs in engine_kwargs)
+
+
+def test_run_migrations_works_from_another_directory(tmp_path, monkeypatch):
+    import sqlite3
+
+    database_path = tmp_path / "from-elsewhere.db"
+    monkeypatch.chdir(tmp_path)
+    run_migrations(database_url=f"sqlite+aiosqlite:///{database_path}")
+
+    with sqlite3.connect(database_path) as connection:
+        tables = {
+            row[0]
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+    assert "alembic_version" in tables
+    assert "request_logs" in tables
+
+
 def test_adapt_value_handles_legacy_text_json_and_naive_datetimes():
     source_text = Column("x", Text())
     target_json = Column("x", JSON())
@@ -320,10 +387,16 @@ def test_adapt_value_handles_legacy_text_json_and_naive_datetimes():
     assert converted.tzinfo is UTC
 
 
-def test_source_and_target_url_validation(tmp_path):
+def test_source_and_target_url_validation(tmp_path, monkeypatch):
     missing = tmp_path / "missing.db"
     with pytest.raises(MigrationError, match="not found"):
         _source_url(str(missing))
+
+    missing_url = tmp_path / "missing-url.db"
+    with pytest.raises(MigrationError, match="not found"):
+        _source_url(f"sqlite:///{missing_url.resolve().as_posix()}")
+    with pytest.raises(MigrationError, match="existing SQLite"):
+        _source_url("sqlite+aiosqlite:///:memory:")
 
     existing = tmp_path / "config.db"
     existing.write_bytes(b"")
@@ -331,6 +404,11 @@ def test_source_and_target_url_validation(tmp_path):
     assert _source_url(f"sqlite:///{existing.resolve().as_posix()}").startswith(
         "sqlite+aiosqlite:///"
     )
+
+    prefixed = tmp_path / "sqlite-data.db"
+    prefixed.write_bytes(b"")
+    monkeypatch.chdir(tmp_path)
+    assert _source_url("sqlite-data.db") == (f"sqlite+aiosqlite:///{prefixed.resolve().as_posix()}")
 
     with pytest.raises(MigrationError, match="PostgreSQL URL"):
         _target_url("sqlite:///tmp/x.db")

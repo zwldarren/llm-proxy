@@ -269,7 +269,7 @@ def run_migrations(database_url: str | None = None) -> None:
     alembic_ini = None
     for path in possible_paths:
         if path.exists():
-            alembic_ini = path
+            alembic_ini = path.resolve()
             break
 
     if alembic_ini is None:
@@ -278,6 +278,13 @@ def run_migrations(database_url: str | None = None) -> None:
         )
 
     config = Config(str(alembic_ini))
+    # ``alembic.ini`` stores ``script_location`` relative to the repository root;
+    # resolve it against the config file so the CLI works from another directory.
+    script_location = config.get_main_option("script_location")
+    if script_location and not Path(script_location).is_absolute():
+        config.set_main_option(
+            "script_location", str((alembic_ini.parent / script_location).resolve())
+        )
     if database_url is not None:
         config.attributes["database_url"] = database_url
     logger.info("Running database migrations...")

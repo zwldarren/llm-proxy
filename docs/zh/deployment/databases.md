@@ -65,11 +65,11 @@ uv run alembic current        # 查看当前版本
      --target postgresql://llmproxy:llmproxy@localhost:5432/llmproxy_migrated
    ```
 
-   在 Compose 部署中，可以把 SQLite 文件挂载进容器，再用镜像里的二进制运行：
+   在 Compose 部署中，可以把数据目录（连同 SQLite 的 `-wal`、`-shm` 文件）挂载进容器，再用镜像里的二进制运行：
 
    ```bash
    docker compose run --rm \
-     -v "$HOME/.local/share/llm-proxy/config.db:/data/config.db" \
+     -v "$HOME/.local/share/llm-proxy:/data" \
      llm-proxy /app/.venv/bin/llm-proxy-migrate \
      --source /data/config.db \
      --target postgresql://llmproxy:llmproxy@db:5432/llmproxy_migrated

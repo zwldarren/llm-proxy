@@ -65,11 +65,11 @@ With `--workers N`, the launching process runs `alembic upgrade head` before spa
      --target postgresql://llmproxy:llmproxy@localhost:5432/llmproxy_migrated
    ```
 
-   In a Compose deployment, mount the SQLite file and run the binary from the image instead:
+   In a Compose deployment, mount the data directory (so SQLite's `-wal` and `-shm` siblings are included) and run the binary from the image instead:
 
    ```bash
    docker compose run --rm \
-     -v "$HOME/.local/share/llm-proxy/config.db:/data/config.db" \
+     -v "$HOME/.local/share/llm-proxy:/data" \
      llm-proxy /app/.venv/bin/llm-proxy-migrate \
      --source /data/config.db \
      --target postgresql://llmproxy:llmproxy@db:5432/llmproxy_migrated
