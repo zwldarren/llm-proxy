@@ -39,12 +39,22 @@ class ServedQuality(StrEnum):
 TASK_TYPES: tuple[str, ...] = (
     "coding",
     "frontend_ui",
+    "graphics_3d",
     "math_reasoning",
     "factual_qa",
-    "writing_translation",
+    "creative_writing",
+    "translation",
     "extraction_format",
     "analysis_strategy",
     "general",
+)
+
+#: Retired task labels expanded into their canonical replacements when loading
+#: legacy configs, persisted metadata, or older semantic-head assets.
+LEGACY_TASK_TYPE_ALIASES: frozendict[str, tuple[str, ...]] = frozendict(
+    {
+        "writing_translation": ("creative_writing", "translation"),
+    }
 )
 
 

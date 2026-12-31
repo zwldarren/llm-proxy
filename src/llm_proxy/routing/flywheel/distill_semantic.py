@@ -8,6 +8,7 @@ and are never runtime dependencies.
 """
 
 import argparse
+import ast
 import csv
 import gzip
 import json
@@ -40,15 +41,17 @@ from llm_proxy.routing.semantic_local import (
     lookup_keys,
     pack_folded_asset,
 )
-from llm_proxy.routing.types import TASK_TYPES
+from llm_proxy.routing.types import LEGACY_TASK_TYPE_ALIASES, TASK_TYPES
 
 TIER_NAMES: tuple[str, ...] = ("SIMPLE", "MEDIUM", "COMPLEX")
 TASK_INDEX: dict[str, int] = {name: idx for idx, name in enumerate(TASK_TYPES)}
 CODING = TASK_INDEX["coding"]
 FRONTEND = TASK_INDEX["frontend_ui"]
+GRAPHICS_3D = TASK_INDEX["graphics_3d"]
 MATH = TASK_INDEX["math_reasoning"]
 FACTUAL = TASK_INDEX["factual_qa"]
-WRITING = TASK_INDEX["writing_translation"]
+CREATIVE_WRITING = TASK_INDEX["creative_writing"]
+TRANSLATION = TASK_INDEX["translation"]
 EXTRACT = TASK_INDEX["extraction_format"]
 ANALYSIS = TASK_INDEX["analysis_strategy"]
 GENERAL = TASK_INDEX["general"]
@@ -77,20 +80,102 @@ FLYWHEEL_DIR = Path("~/.local/share/llm-proxy/routing-flywheel").expanduser()
 # AI-MO/aimo-validation-aime. Training sources below avoid every one of those
 # dataset+split combinations; prompt text overlap is filtered again below.
 DATASET_SOURCES: tuple[dict[str, Any], ...] = (
+    # Modern multi-domain / real user prompts (2024-2026)
     {
-        "name": "alpaca",
-        "dataset": "tatsu-lab/alpaca",
+        "name": "tulu3",
+        "dataset": "allenai/tulu-3-sft-mixture",
         "config": "default",
         "split": "train",
-        "pages": 30,
+        "pages": 16,
     },
     {
-        "name": "alpaca_zh",
-        "dataset": "shibing624/alpaca-zh",
+        "name": "smol_everyday",
+        "dataset": "HuggingFaceTB/smoltalk",
+        "config": "everyday-conversations",
+        "split": "train",
+        "pages": 12,
+    },
+    {
+        "name": "smol_constraints",
+        "dataset": "HuggingFaceTB/smoltalk",
+        "config": "smol-constraints",
+        "split": "train",
+        "pages": 10,
+    },
+    {
+        "name": "smol_rewrite",
+        "dataset": "HuggingFaceTB/smoltalk",
+        "config": "smol-rewrite",
+        "split": "train",
+        "pages": 10,
+    },
+    {
+        "name": "smol_summarize",
+        "dataset": "HuggingFaceTB/smoltalk",
+        "config": "smol-summarize",
+        "split": "train",
+        "pages": 8,
+    },
+    {
+        "name": "smol_apigen",
+        "dataset": "HuggingFaceTB/smoltalk",
+        "config": "apigen-80k",
+        "split": "train",
+        "pages": 12,
+    },
+    # Coding & debugging
+    {
+        "name": "codefeedback",
+        "dataset": "m-a-p/CodeFeedback-Filtered-Instruction",
         "config": "default",
         "split": "train",
-        "pages": 24,
+        "pages": 14,
     },
+    {
+        "name": "sql",
+        "dataset": "b-mc2/sql-create-context",
+        "config": "default",
+        "split": "train",
+        "pages": 8,
+    },
+    {
+        "name": "ultrainteract",
+        "dataset": "openbmb/UltraInteract_sft",
+        "config": "default",
+        "split": "train",
+        "pages": 6,
+    },
+    # Frontend UI
+    {
+        "name": "websight",
+        "dataset": "HuggingFaceM4/WebSight",
+        "config": "v0.2",
+        "split": "train",
+        "pages": 12,
+    },
+    # 3D modeling / Blender / Three.js / CAD
+    {
+        "name": "blender_bpy",
+        "dataset": "naazimsnh02/blender-bpy-scripts",
+        "config": "freeform",
+        "split": "train",
+        "pages": 12,
+    },
+    {
+        "name": "threejs_scenes",
+        "dataset": "ccore/ThreeJS-3D-Scenes-v2",
+        "config": "default",
+        "split": "train",
+        "pages": 12,
+    },
+    {
+        "name": "cad_coder",
+        "dataset": "gudo7208/CAD-Coder",
+        "config": "default",
+        "split": "train",
+        "pages": 8,
+    },
+    # Math & Factual QA
     {
         "name": "dolly",
         "dataset": "databricks/databricks-dolly-15k",
@@ -103,7 +188,7 @@ DATASET_SOURCES: tuple[dict[str, Any], ...] = (
         "dataset": "mandarjoshi/trivia_qa",
         "config": "rc.nocontext",
         "split": "validation",
-        "pages": 40,
+        "pages": 36,
     },
     {
         "name": "squad",
@@ -117,42 +202,94 @@ DATASET_SOURCES: tuple[dict[str, Any], ...] = (
         "dataset": "openai/gsm8k",
         "config": "main",
         "split": "train",
-        "pages": 24,
-    },
-    {
-        "name": "mbpp",
-        "dataset": "google-research-datasets/mbpp",
-        "config": "full",
-        "split": "train",
-        "pages": 4,
-    },
-    {
-        "name": "cnn",
-        "dataset": "abisee/cnn_dailymail",
-        "config": "3.0.0",
-        "split": "train",
-        "pages": 6,
-    },
-    {
-        "name": "sql",
-        "dataset": "b-mc2/sql-create-context",
-        "config": "default",
-        "split": "train",
-        "pages": 8,
+        "pages": 16,
     },
     {
         "name": "openmath",
         "dataset": "nvidia/OpenMathReasoning",
         "config": "default",
         "split": "cot",
+        "pages": 14,
+    },
+    # Creative writing & Translation (2024 human-verified WMT24++ + WMT19)
+    {
+        "name": "writingprompts",
+        "dataset": "euclaise/writingprompts",
+        "config": "default",
+        "split": "train",
+        "pages": 10,
+    },
+    {
+        "name": "wmt24pp_zh",
+        "dataset": "google/wmt24pp",
+        "config": "en-zh_CN",
+        "split": "train",
+        "pages": 10,
+    },
+    {
+        "name": "wmt24pp_ja",
+        "dataset": "google/wmt24pp",
+        "config": "en-ja_JP",
+        "split": "train",
+        "pages": 8,
+    },
+    {
+        "name": "wmt24pp_fr",
+        "dataset": "google/wmt24pp",
+        "config": "en-fr_FR",
+        "split": "train",
+        "pages": 8,
+    },
+    {
+        "name": "wmt19_zh_en",
+        "dataset": "wmt/wmt19",
+        "config": "zh-en",
+        "split": "train",
+        "pages": 10,
+    },
+    # Finance / Legal analysis & Structured extraction
+    {
+        "name": "sujet_finance",
+        "dataset": "sujet-ai/Sujet-Finance-Instruct-177k",
+        "config": "default",
+        "split": "train",
+        "pages": 16,
+    },
+    {
+        "name": "legal_qa",
+        "dataset": "dzunggg/legal-qa-v1",
+        "config": "default",
+        "split": "train",
+        "pages": 10,
+    },
+    # High-quality Chinese corpora (COIG-CQIA splits + Evol-ZH)
+    {
+        "name": "coig_zhihu",
+        "dataset": "m-a-p/COIG-CQIA",
+        "config": "zhihu",
+        "split": "train",
         "pages": 12,
     },
     {
-        "name": "ultrainteract",
-        "dataset": "openbmb/UltraInteract_sft",
-        "config": "default",
+        "name": "coig_segmentfault",
+        "dataset": "m-a-p/COIG-CQIA",
+        "config": "segmentfault",
         "split": "train",
-        "pages": 6,
+        "pages": 10,
+    },
+    {
+        "name": "coig_finance",
+        "dataset": "m-a-p/COIG-CQIA",
+        "config": "finance",
+        "split": "train",
+        "pages": 8,
+    },
+    {
+        "name": "coig_xhs",
+        "dataset": "m-a-p/COIG-CQIA",
+        "config": "xhs",
+        "split": "train",
+        "pages": 8,
     },
     {
         "name": "coig_exam",
@@ -162,18 +299,11 @@ DATASET_SOURCES: tuple[dict[str, Any], ...] = (
         "pages": 6,
     },
     {
-        "name": "coig_human",
-        "dataset": "m-a-p/COIG-CQIA",
-        "config": "human_value",
-        "split": "train",
-        "pages": 4,
-    },
-    {
         "name": "evol_zh",
         "dataset": "FreedomIntelligence/evol-instruct-chinese",
         "config": "default",
         "split": "train",
-        "pages": 10,
+        "pages": 12,
     },
 )
 
@@ -215,6 +345,23 @@ class SoftLabel:
 
 _WS_RE = re.compile(r"\s+")
 
+_EN_3D_RE = re.compile(
+    r"\b(?:blender|bpy|geometry nodes?|three\.?js|webgl|webgpu|glsl|hlsl|shader|"
+    r"openscad|cadquery|cad[- ]query|3d model\w*|3d scene|3d mesh|3d render\w*|"
+    r"pbr material|uv unwrap\w*|retopology|rigging|armature|subdivision surface|"
+    r"boolean modifier|bevel modifier|extrude|low[- ]poly|voxel|raymarching|"
+    r"ray ?tracing|babylon\.?js|react three fiber|r3f|unity3d|unreal engine|"
+    r"godot|houdini|maya|cinema 4d|zbrush|glb|gltf|obj mesh|stl mesh|cycles|eevee)\b",
+    re.I,
+)
+_EN_3D_HARD_RE = re.compile(
+    r"\b(?:procedural|geometry nodes?|custom shader|glsl|hlsl|raymarching|pbr|"
+    r"retopology|rigging|inverse kinematics|armature|weight paint|baking|cycles|"
+    r"animation|instancing|scatter|terrain|architecture|parametric|assembly|"
+    r"exploded view|boolean|physics|cloth simulation|fluid simulation|headless|"
+    r"lighting setup|camera rig|multi[- ]part|subdivision)\b",
+    re.I,
+)
 _EN_FRONTEND_RE = re.compile(
     r"\b(?:html|css|scss|sass|tailwind|react|vue|svelte|next\.js|nuxt|jsx|tsx|dom|"
     r"ui component|web app|webapp|landing page|homepage|navbar|sidebar|modal|dialog|"
@@ -246,8 +393,15 @@ _EN_CODE_HARD_RE = re.compile(
     re.I,
 )
 _EN_TRANSLATE_RE = re.compile(
-    r"\b(?:translate|translation|in (?:chinese|spanish|french|german|japanese|korean|"
-    r"russian|italian|portuguese|arabic))\b",
+    r"\b(?:translate|translation|localize|localise|localization|localisation|bilingual|"
+    r"(?:in|into|to) (?:chinese|mandarin|spanish|french|german|japanese|korean|"
+    r"russian|italian|portuguese|arabic|english))\b",
+    re.I,
+)
+_EN_TRANSLATE_HARD_RE = re.compile(
+    r"\b(?:terminology|glossary|idioms?|nuances?|register|formal tone|style guide|"
+    r"localiz\w+|localis\w+|preserve .* formatting|cultural adaptation|footnotes?|"
+    r"two audiences|bilingual glossary)\b",
     re.I,
 )
 _EN_SUMMARIZE_RE = re.compile(
@@ -255,15 +409,15 @@ _EN_SUMMARIZE_RE = re.compile(
     re.I,
 )
 _EN_WRITING_RE = re.compile(
-    r"\b(?:write|compose|draft|create|generate|produce)\b.*\b(?:poem|story|essay|letter|"
-    r"email|post|blog|article|song|dialogue|report|paragraph|sentence|summary|headline|"
-    r"caption|speech|script|novel|tweet|message|proposal|memo|copy|outline|plan)\b",
+    r"\b(?:write|compose|draft|create|generate|produce|rewrite|polish)\b.*\b(?:poem|story|essay|"
+    r"letter|email|post|blog|article|song|dialogue|report|paragraph|sentence|summary|headline|"
+    r"caption|speech|script|novel|tweet|message|proposal|memo|copy|outline|plan|narrative)\b",
     re.I,
 )
 _EN_WRITING_HARD_RE = re.compile(
     r"\b(?:at least \d+ words|\d{3,}[- ]word|in \d{3,} words|citations?|references|"
     r"executive summary|sections?|appendix|report|whitepaper|case study|"
-    r"localiz\w+|style guide|tone and style|multiple audiences)\b",
+    r"style guide|tone and style|multiple audiences)\b",
     re.I,
 )
 _EN_MATH_RE = re.compile(
@@ -336,6 +490,20 @@ _EN_GENERAL_HARD_RE = re.compile(
     re.I,
 )
 
+_ZH_3D_RE = re.compile(
+    r"blender|bpy|几何节点|三维|3d\s*(?:建模|模型|场景|渲染|动画|网格|打印|视图)|"
+    r"three\.?js|webgl|webgpu|glsl|hlsl|着色器|shader|openscad|cadquery|参数化建模|"
+    r"拓扑|重布线|uv\s*展开|材质|pbr|绑定|骨骼|蒙皮|细分曲面|布尔运算|倒角|挤出|"
+    r"低多边形|low[- ]poly|体素|光线追踪|godot|unity|虚幻引擎|houdini|maya|c4d|"
+    r"gltf|glb|cycles|eevee",
+    re.I,
+)
+_ZH_3D_HARD_RE = re.compile(
+    r"程序化|几何节点|自定义着色器|glsl|hlsl|光线追踪|pbr|拓扑|重布线|骨骼|反向动力学|"
+    r"蒙皮|烘焙|渲染管线|实例化|建筑|参数化|装配|爆炸图|布尔|物理模拟|布料模拟|流体|"
+    r"多部件|灯光布置|动画绑定",
+    re.I,
+)
 _ZH_FRONTEND_RE = re.compile(
     r"前端|界面|网页|着陆页|官网|组件|样式|布局|响应式|导航栏|侧边栏|弹窗|对话框|"
     r"卡片|暗色模式|深色模式|可视化|图表|仪表盘界面|动效|动画|无障碍|css|html|"
@@ -347,9 +515,9 @@ _ZH_FRONTEND_HARD_RE = re.compile(
     r"主题变量|组件库|状态机|性能优化|跨浏览器|响应式网格|动效规范",
 )
 _ZH_CODE_RE = re.compile(
-    r"编写|实现|代码|函数|程序|算法|脚本|调试|类|python|java|sql|接口|模块|重构|单元测试|"
-    r"解析器|编译器|数据库|并发|线程|分布式|系统设计|架构|缓存|限流|调度|管道|迁移|"
-    r"命令行|依赖|插件|服务",
+    r"代码|函数|程序|算法|脚本|调试|单元测试|重构|解析器|编译器|数据库|并发|线程|分布式|"
+    r"系统设计|架构|缓存|限流|调度器|命令行|源代码|编程语言|数据结构|正则表达式|微服务|"
+    r"python|java|sql|javascript|typescript|golang|rust|docker|kubernetes|\bapi\b",
     re.I,
 )
 _ZH_CODE_HARD_RE = re.compile(
@@ -360,20 +528,27 @@ _ZH_CODE_HARD_RE = re.compile(
 _ZH_MATH_RE = re.compile(
     r"计算|求解|方程|证明|概率|积分|导数|极限|级数|数列|几何|代数|多项式|矩阵|质数|"
     r"因数|余数|排列|组合|百分比|比例|速度|距离|面积|体积|平均数|中位数|方差|最值|"
-    r"不等式|函数|多少|几",
+    r"不等式|三角函数|微积分|线性代数",
 )
 _ZH_MATH_HARD_RE = re.compile(
     r"证明|推导|积分|导数|极限|级数|排列组合|概率|奥数|竞赛|多项式|矩阵|最值|闭合形式|"
     r"每一步|归纳法|反证法|不等式|解析几何",
 )
+_ZH_TRANSLATE_RE = re.compile(
+    r"翻译|译成|译为|中译英|英译中|日译中|中译日|本地化|双语对照|"
+    r"翻成(?:中文|英文|英语|日语|法语|德语|韩语|西班牙语)"
+)
+_ZH_TRANSLATE_HARD_RE = re.compile(
+    r"术语表?|专业术语|保留格式|文化适配|本地化|语气|受众|注释|成语|惯用语|双语对照|风格指南"
+)
 _ZH_WRITING_RE = re.compile(
-    r"翻译|总结|摘要|概括|改写|润色|作文|邮件|文案|故事|诗歌|文章|报告|剧本|演讲稿|"
-    r"段落|字数|撰写|起草|创作|README|博客|新闻稿|说明文",
+    r"总结|摘要|概括|改写|润色|作文|邮件|文案|故事|诗歌|文章|报告|剧本|演讲稿|"
+    r"段落|字数|撰写|起草|创作|README|博客|新闻稿|说明文|小说|散文",
     re.I,
 )
 _ZH_WRITING_HARD_RE = re.compile(
     r"\d{3,}\s*字|至少\s*\d+\s*字|章节|附录|参考文献|引用|citation|executive summary|"
-    r"多(?:个|种)约束|格式要求|语气|受众|本地化",
+    r"多(?:个|种)约束|格式要求|语气|受众",
     re.I,
 )
 _ZH_EXTRACT_RE = re.compile(
@@ -416,6 +591,31 @@ _ZH_GENERAL_HARD_RE = re.compile(
     r"多约束|资源投入|评估.*观点|因果链|反例|假设|步骤.*推理"
 )
 
+_EN_FINANCE_FILTER_RE = re.compile(
+    r"\b(?:financ\w*|invest\w*|stock|stocks|bond|bonds|equity|debt|credit|loan|mortgage|"
+    r"tax|taxes|401\(k\)|ira|roth|retirement|portfolio|dividend|etf|mutual fund|hedge fund|"
+    r"valuation|ebitda|revenue|profit|margin|cash flow|balance sheet|income statement|"
+    r"accounting|audit|budget\w*|inflation|recession|interest rate|fed|gdp|market|pricing|"
+    r"startup|business|company|shareholder|ipo|m&a|acquisition|risk|insurance|bank\w*|"
+    r"crypto\w*|bitcoin|economy|economic|asset|liability|roi|irr|npv|capital|hedge)\b",
+    re.I,
+)
+_EN_REACT_UI_FILTER_RE = re.compile(
+    r"\b(?:react|vue|svelte|next\.js|nuxt|html|css|tailwind|scss|jsx|tsx|frontend|"
+    r"front[- ]end|ui|ux|web ?app|website|landing page|homepage|dashboard|component|"
+    r"navbar|sidebar|modal|dialog|button|card|table|form|dropdown|tooltip|carousel|"
+    r"chart|graph|svg|canvas|animation|layout|responsive|dark mode|theme|grid|flexbox|"
+    r"page|portfolio|kanban|calendar|widget|slider|menu|header|footer|pricing)\b",
+    re.I,
+)
+_OPUS_NOISE_RE = re.compile(r"%\d|%[sdif]|\{\d+\}|[♪♫]|^[-–—•*]\s*$")
+_WP_NSFW_RE = re.compile(r"\b(?:nsfw|suicide|suicides|rape|molest|gore)\b", re.I)
+_WP_PUNCT_SPACE_RE = re.compile(r"\s+([,.;:!?])")
+_WP_APOSTROPHE_SPACE_RE = re.compile(r"\s+'(s|t|re|ve|ll|d|m)\b")
+_ZH_ACTION_OR_Q_RE = re.compile(
+    r"[？?]|请|如何|怎么|怎样|为什么|什么|哪些|是否|能否|列出|写|生成|翻译|解释|说明|"
+    r"比较|分析|计算|求|帮我|给出|设计|总结|改写|润色|推荐|建议|描述|介绍|定义|提取"
+)
 _ZH_RE = re.compile(r"[\u4e00-\u9fff]")
 _WORD_KEY_RE = re.compile(r"[a-z0-9][a-z0-9_'-]*")
 
@@ -451,15 +651,31 @@ def _en_label(instruction: str, input_text: str = "", source_kind: str = "") -> 
     if source_kind == "greeting":
         return SIMPLE, GENERAL
 
-    # Explicit translation / summarization first: "summarize this code" is writing.
-    if _EN_TRANSLATE_RE.search(low) or _EN_SUMMARIZE_RE.search(low):
-        if _EN_SUMMARIZE_RE.search(low) and length < 120 and "sentence" in low:
-            return SIMPLE, WRITING
-        if re.search(r"\b(?:translate)\b", low) and length < 90:
-            return SIMPLE, WRITING
+    # Explicit translation first: "translate this code comment" is translation.
+    if _EN_TRANSLATE_RE.search(low):
+        constraints = _count_constraints(low)
+        if _EN_TRANSLATE_HARD_RE.search(low) and (length > 180 or constraints >= 2):
+            return COMPLEX, TRANSLATION
+        if length < 110 and not _EN_TRANSLATE_HARD_RE.search(low):
+            return SIMPLE, TRANSLATION
+        return MEDIUM, TRANSLATION
+
+    # Explicit summarization next: "summarize this code" is creative_writing.
+    if _EN_SUMMARIZE_RE.search(low):
+        if length < 120 and "sentence" in low:
+            return SIMPLE, CREATIVE_WRITING
         if _EN_WRITING_HARD_RE.search(low) and length > 250:
-            return COMPLEX, WRITING
-        return MEDIUM, WRITING
+            return COMPLEX, CREATIVE_WRITING
+        return MEDIUM, CREATIVE_WRITING
+
+    if _EN_3D_RE.search(low):
+        hard = bool(_EN_3D_HARD_RE.search(low))
+        constraints = _count_constraints(low)
+        if (hard and (constraints >= 1 or length > 140)) or (constraints >= 2 and length > 260):
+            return COMPLEX, GRAPHICS_3D
+        if length < 80 and not hard and "?" in text:
+            return SIMPLE, GRAPHICS_3D
+        return MEDIUM, GRAPHICS_3D
 
     if _EN_FRONTEND_RE.search(low):
         hard = bool(_EN_FRONTEND_HARD_RE.search(low))
@@ -486,12 +702,12 @@ def _en_label(instruction: str, input_text: str = "", source_kind: str = "") -> 
     if _EN_WRITING_RE.search(low) or "in " in low and re.search(r"\d+\s+words?\b", low):
         constraints = _count_constraints(low)
         if _EN_WRITING_HARD_RE.search(low) and (length > 260 or constraints >= 2):
-            return COMPLEX, WRITING
+            return COMPLEX, CREATIVE_WRITING
         if constraints >= 3 and length > 420:
-            return COMPLEX, WRITING
+            return COMPLEX, CREATIVE_WRITING
         if length < 80 and not re.search(r"\b(?:essay|report|article|chapter|sections?)\b", low):
-            return SIMPLE, WRITING
-        return MEDIUM, WRITING
+            return SIMPLE, CREATIVE_WRITING
+        return MEDIUM, CREATIVE_WRITING
 
     if (
         _EN_MATH_RE.search(low)
@@ -577,6 +793,23 @@ def _zh_label(instruction: str, input_text: str = "", context_hint: str = "") ->
     if _ZH_GENERAL_RE.match(text):
         return SIMPLE, GENERAL
 
+    if _ZH_TRANSLATE_RE.search(text):
+        constraints = _zh_constraint_count(text)
+        if _ZH_TRANSLATE_HARD_RE.search(text) and (length > 140 or constraints >= 2):
+            return COMPLEX, TRANSLATION
+        if length < 75 and not _ZH_TRANSLATE_HARD_RE.search(text):
+            return SIMPLE, TRANSLATION
+        return MEDIUM, TRANSLATION
+
+    if _ZH_3D_RE.search(text):
+        hard = bool(_ZH_3D_HARD_RE.search(text))
+        constraints = _zh_constraint_count(text)
+        if (hard and (constraints >= 1 or length > 40)) or (constraints >= 2 and length > 120):
+            return COMPLEX, GRAPHICS_3D
+        if length < 40 and not hard and ("？" in text or "?" in text or "快捷键" in text):
+            return SIMPLE, GRAPHICS_3D
+        return MEDIUM, GRAPHICS_3D
+
     if _ZH_FRONTEND_RE.search(text):
         hard = bool(_ZH_FRONTEND_HARD_RE.search(text))
         constraints = _zh_constraint_count(text)
@@ -604,14 +837,14 @@ def _zh_label(instruction: str, input_text: str = "", context_hint: str = "") ->
     if _ZH_WRITING_RE.search(text) or context_hint in {"作文", "写作", "续写"}:
         constraints = _zh_constraint_count(text)
         if _ZH_WRITING_HARD_RE.search(text) and (length > 200 or constraints >= 2):
-            return COMPLEX, WRITING
+            return COMPLEX, CREATIVE_WRITING
         if constraints >= 3 and length > 350:
-            return COMPLEX, WRITING
-        if length < 45 and ("翻译" in text or "改写" in text):
-            return SIMPLE, WRITING
+            return COMPLEX, CREATIVE_WRITING
+        if length < 45 and ("改写" in text or "润色" in text):
+            return SIMPLE, CREATIVE_WRITING
         if context_hint in {"语文", "英语"} and not _ZH_CODE_RE.search(text):
-            return MEDIUM, WRITING
-        return MEDIUM, WRITING
+            return MEDIUM, CREATIVE_WRITING
+        return MEDIUM, CREATIVE_WRITING
 
     if _ZH_MATH_RE.search(text) or re.search(r"\d+\s*[+\-*/=^]\s*\d+", text):
         hard_hits = len(_ZH_MATH_HARD_RE.findall(text))
@@ -806,12 +1039,294 @@ def _truncate(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit].rstrip() + " ..."
 
 
+def _parse_messages_field(raw: Any) -> list[dict[str, Any]]:
+    parsed: Any = raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            try:
+                parsed = ast.literal_eval(raw)
+            except SyntaxError, ValueError:
+                return []
+    if not isinstance(parsed, list):
+        return []
+    return [item for item in parsed if isinstance(item, dict)]
+
+
+def _first_user_message(raw: Any) -> str:
+    for msg in _parse_messages_field(raw):
+        role = str(msg.get("role") or msg.get("from") or "").strip().lower()
+        if role in {"user", "human"}:
+            text = str(msg.get("content") or msg.get("value") or "").strip()
+            if text:
+                return text
+    return ""
+
+
 def _label_source_row(name: str, row: dict[str, Any]) -> Example | None:
+    if name == "tulu3":
+        prompt = _first_user_message(row.get("messages"))
+        if len(prompt) < 12:
+            return None
+        tier, task = _label_text(prompt, "")
+        return Example(_truncate(prompt, 3000), tier, task, name)
+
+    if name == "smol_everyday":
+        prompt = _first_user_message(row.get("messages"))
+        if len(prompt) < 6:
+            return None
+        # Second user turn when the first is a bare greeting ("Hi there").
+        msgs = _parse_messages_field(row.get("messages"))
+        user_turns = [
+            str(m.get("content") or "").strip()
+            for m in msgs
+            if str(m.get("role") or "").lower() == "user" and str(m.get("content") or "").strip()
+        ]
+        if len(user_turns) >= 2 and len(user_turns[0]) < 20:
+            prompt = user_turns[1]
+        tier = SIMPLE if len(prompt) < 120 else MEDIUM
+        return Example(_truncate(prompt, 2000), tier, GENERAL, name)
+
+    if name == "smol_constraints":
+        prompt = _first_user_message(row.get("messages"))
+        if len(prompt) < 25:
+            return None
+        tier, task = _label_text(prompt, "")
+        if len(prompt) > 600 and _count_constraints(prompt.lower()) >= 3:
+            tier = COMPLEX
+        elif tier == SIMPLE:
+            tier = MEDIUM
+        return Example(_truncate(prompt, 3000), tier, task, name)
+
+    if name in {"smol_rewrite", "smol_summarize"}:
+        prompt = _first_user_message(row.get("messages"))
+        if len(prompt) < 25:
+            return None
+        tier = SIMPLE if len(prompt) < 120 else MEDIUM
+        return Example(_truncate(prompt, 2500), tier, CREATIVE_WRITING, name)
+
+    if name == "smol_apigen":
+        prompt = _first_user_message(row.get("messages"))
+        if len(prompt) < 15:
+            return None
+        # Strip heavy function-spec preamble when embedded; keep the concrete ask.
+        cleaned = prompt
+        marker = "Question:"
+        if marker in prompt:
+            cleaned = prompt.split(marker, 1)[1].strip()
+        if len(cleaned) < 10:
+            cleaned = prompt
+        tier = SIMPLE if len(cleaned) < 160 else MEDIUM
+        return Example(_truncate(cleaned, 1500), tier, GENERAL, name)
+
+    if name == "codefeedback":
+        prompt = str(row.get("query") or "").strip()
+        if len(prompt) < 15:
+            return None
+        tier, task = _label_text(prompt, "")
+        if task not in {CODING, FRONTEND, GRAPHICS_3D}:
+            task = CODING
+        if tier == COMPLEX and len(prompt) < 420:
+            tier = MEDIUM
+        return Example(_truncate(prompt, 3000), tier, task, name)
+
+    if name == "websight":
+        idea = str(row.get("llm_generated_idea") or "").strip()
+        if len(idea) < 25:
+            return None
+        selector = sum(ord(ch) for ch in idea[:48])
+        prefixes = (
+            "Build a responsive HTML and Tailwind CSS web page for: ",
+            "Design and implement a React + Tailwind UI component/page for: ",
+            "Create a polished, accessible frontend layout for: ",
+            "用 React 和 Tailwind CSS 实现这个前端网页设计：",
+        )
+        prompt = prefixes[selector % len(prefixes)] + _truncate(idea, 1200)
+        low = idea.lower()
+        hard = bool(_EN_FRONTEND_HARD_RE.search(low))
+        tier = COMPLEX if (hard and len(idea) > 260) or len(idea) > 420 else MEDIUM
+        return Example(prompt, tier, FRONTEND, name)
+
+    if name == "blender_bpy":
+        prompt = _first_user_message(row.get("messages"))
+        if len(prompt) < 25:
+            return None
+        low = prompt.lower()
+        if "blender" not in low and "bpy" not in low:
+            selector = sum(ord(ch) for ch in prompt[:48])
+            prefixes = (
+                "Write a Blender Python (bpy) script for this 3D modeling task:\n\n",
+                "Build this 3D scene in Blender using bpy:\n\n",
+            )
+            prompt = prefixes[selector % len(prefixes)] + prompt
+            low = prompt.lower()
+        tier = COMPLEX if len(prompt) > 1050 and _EN_3D_HARD_RE.search(low) else MEDIUM
+        return Example(_truncate(prompt, 2500), tier, GRAPHICS_3D, name)
+
+    if name == "threejs_scenes":
+        prompt = _first_user_message(row.get("messages"))
+        if len(prompt) < 20:
+            return None
+        raw_level = row.get("level")
+        if isinstance(raw_level, int) and not isinstance(raw_level, bool):
+            level = raw_level
+        elif isinstance(raw_level, str) and raw_level.isdigit():
+            level = int(raw_level)
+        else:
+            level = 2
+        tier = COMPLEX if level >= 4 else MEDIUM
+        return Example(_truncate(prompt, 2500), tier, GRAPHICS_3D, name)
+
+    if name == "cad_coder":
+        prompt = _first_user_message(row.get("messages"))
+        if len(prompt) < 25:
+            return None
+        tier = COMPLEX if len(prompt) > 1100 else MEDIUM
+        return Example(_truncate(prompt, 2500), tier, GRAPHICS_3D, name)
+
+    if name in {"wmt24pp_zh", "wmt24pp_ja", "wmt24pp_fr"}:
+        if row.get("is_bad_source") or str(row.get("domain") or "").lower() == "canary":
+            return None
+        src_en = str(row.get("source") or "").strip()
+        tgt = str(row.get("target") or "").strip()
+        if len(src_en) < 16 or len(tgt) < 8:
+            return None
+        lang_map = {
+            "wmt24pp_zh": ("Chinese", "中文"),
+            "wmt24pp_ja": ("Japanese", "日语"),
+            "wmt24pp_fr": ("French", "法语"),
+        }
+        lang_en, lang_zh = lang_map[name]
+        selector = sum(ord(ch) for ch in src_en[:48])
+        if selector % 2 == 0:
+            src = _truncate(src_en, 900)
+            if len(src) < 75:
+                templates = (
+                    f"Translate into natural {lang_en}: {src}",
+                    f"把这句话翻译成{lang_zh}：{src}",
+                )
+                return Example(templates[selector % len(templates)], SIMPLE, TRANSLATION, name)
+            if len(src) > 200 and selector % 3 == 0:
+                prompt = (
+                    f"Translate and localize the following passage into idiomatic {lang_en}, "
+                    "preserving register, terminology, and cultural nuance:\n\n" + src
+                )
+                return Example(prompt, COMPLEX, TRANSLATION, name)
+            templates = (
+                f"Translate the following English passage into fluent {lang_en}:\n\n{src}",
+                f"请将下面这段英文准确翻译成自然流畅的{lang_zh}：\n\n{src}",
+            )
+            return Example(templates[selector % len(templates)], MEDIUM, TRANSLATION, name)
+        src = _truncate(tgt, 900)
+        if len(src) < 45:
+            prompt = (
+                f"请翻译成英文：{src}"
+                if name == "wmt24pp_zh"
+                else f"Translate this {lang_en} sentence into English: {src}"
+            )
+            return Example(prompt, SIMPLE, TRANSLATION, name)
+        if len(src) > 130 and selector % 3 == 0:
+            prompt = (
+                f"Translate this {lang_en} text into formal, publication-ready English, "
+                "keeping specialized terms and tone consistent:\n\n" + src
+            )
+            return Example(prompt, COMPLEX, TRANSLATION, name)
+        prompt = (
+            f"请把下面这段中文翻译成地道的英文：\n\n{src}"
+            if name == "wmt24pp_zh"
+            else f"Translate this {lang_en} excerpt into natural English:\n\n{src}"
+        )
+        return Example(prompt, MEDIUM, TRANSLATION, name)
+
+    if name == "sujet_finance":
+        task_kind = str(row.get("task_type") or "").strip().lower()
+        user_prompt = str(row.get("user_prompt") or "").strip()
+        sys_prompt = str(row.get("system_prompt") or "").strip()
+        full_input = str(row.get("inputs") or "").strip()
+        if task_kind in {"sentiment_analysis", "ner_sentiment", "topic_classification"}:
+            prompt = (
+                f"{sys_prompt}\n\n{user_prompt}".strip()
+                if sys_prompt and user_prompt
+                else full_input
+            )
+            if len(prompt) < 20:
+                return None
+            tier = SIMPLE if len(prompt) < 240 else MEDIUM
+            return Example(_truncate(prompt, 2000), tier, EXTRACT, name)
+        prompt = user_prompt or full_input
+        if len(prompt) < 20:
+            return None
+        low = prompt.lower()
+        tier = (
+            COMPLEX
+            if (_EN_ANALYSIS_HARD_RE.search(low) and len(prompt) > 400) or len(prompt) > 950
+            else (SIMPLE if len(prompt) < 120 and "?" in prompt else MEDIUM)
+        )
+        return Example(_truncate(prompt, 2500), tier, ANALYSIS, name)
+
+    if name == "legal_qa":
+        question = str(row.get("question") or "").strip()
+        question = re.sub(r"^\s*Q:\s*", "", question)
+        if len(question) < 25:
+            return None
+        tier = COMPLEX if len(question) > 950 else MEDIUM
+        return Example(_truncate(question, 2500), tier, ANALYSIS, name)
+
+    if name == "coig_zhihu":
+        inst = str(row.get("instruction") or "").strip()
+        inp = str(row.get("input") or "").strip()
+        prompt = f"{inst}\n\n{inp}".strip() if inp else inst
+        if len(prompt) < 10:
+            return None
+        tier, task = _zh_label(inst, inp)
+        return Example(_truncate(prompt, 2500), tier, task, name)
+
+    if name == "coig_segmentfault":
+        inst = str(row.get("instruction") or "").strip()
+        inp = str(row.get("input") or "").strip()
+        prompt = f"{inst}\n\n{inp}".strip() if inp else inst
+        if len(prompt) < 15:
+            return None
+        domain_str = str(row.get("domain") or "").lower()
+        tier, task = _zh_label(inst, inp)
+        if any(k in domain_str for k in ("blender", "three", "webgl", "opengl", "unity")):
+            task = GRAPHICS_3D
+        elif any(
+            k in domain_str for k in ("前端", "css", "html", "vue", "react", "element", "antd")
+        ):
+            task = FRONTEND
+        elif task not in {CODING, FRONTEND, GRAPHICS_3D}:
+            task = CODING
+        return Example(_truncate(prompt, 2500), tier, task, name)
+
+    if name == "coig_finance":
+        inst = str(row.get("instruction") or "").strip()
+        inp = str(row.get("input") or "").strip()
+        prompt = f"{inst}\n\n{inp}".strip() if inp else inst
+        if len(prompt) < 15:
+            return None
+        if any(k in inst for k in ("格式", "JSON", "json", "抽取", "提取", "分类", "识别", "情感")):
+            return Example(_truncate(prompt, 2500), MEDIUM, EXTRACT, name)
+        tier = COMPLEX if len(prompt) > 400 or _ZH_ANALYSIS_HARD_RE.search(prompt) else MEDIUM
+        return Example(_truncate(prompt, 2500), tier, ANALYSIS, name)
+
+    if name == "coig_xhs":
+        inst = str(row.get("instruction") or "").strip()
+        inp = str(row.get("input") or "").strip()
+        prompt = f"{inst}\n\n{inp}".strip() if inp else inst
+        if len(prompt) < 12:
+            return None
+        tier = SIMPLE if len(prompt) < 35 else MEDIUM
+        return Example(_truncate(prompt, 2000), tier, CREATIVE_WRITING, name)
+
     if name in {"alpaca", "alpaca_zh"}:
         inst = str(row.get("instruction") or "").strip()
         inp = str(row.get("input") or "").strip()
         prompt = f"{inst}\n\n{inp}".strip() if inp else inst
         if len(prompt) < 8:
+            return None
+        if name == "alpaca_zh" and len(prompt) < 14 and not _ZH_ACTION_OR_Q_RE.search(prompt):
             return None
         tier, task = _label_text(inst, inp)
         return Example(_truncate(prompt, 4000), tier, task, name)
@@ -833,9 +1348,9 @@ def _label_source_row(name: str, row: dict[str, Any]) -> Example | None:
                 tier = COMPLEX
             else:
                 tier = MEDIUM
-            task = WRITING
+            task = CREATIVE_WRITING
         elif category == "summarization":
-            tier, task = MEDIUM, WRITING
+            tier, task = MEDIUM, CREATIVE_WRITING
         elif category == "information_extraction":
             tier, task = MEDIUM, EXTRACT
         elif category == "general_qa":
@@ -877,7 +1392,9 @@ def _label_source_row(name: str, row: dict[str, Any]) -> Example | None:
             return None
         body = answer.rsplit("####", 1)[0].strip()
         steps = max(1, len([line for line in body.splitlines() if line.strip()]))
-        tier = COMPLEX if steps >= 4 else MEDIUM
+        # Determinate elementary arithmetic chains are SIMPLE/MEDIUM (ADR-0028);
+        # reserve COMPLEX math for openmath derivations and proofs.
+        tier = SIMPLE if steps <= 2 and len(question) < 140 else MEDIUM
         return Example(_truncate(question, 2000), tier, MATH, name)
 
     if name == "mbpp":
@@ -891,11 +1408,15 @@ def _label_source_row(name: str, row: dict[str, Any]) -> Example | None:
         article = str(row.get("article") or "").strip()
         if len(article) < 200:
             return None
-        prompt = (
-            "Summarize the following news article in three concise bullet points:\n\n"
-            + _truncate(article, 2200)
+        selector = sum(ord(ch) for ch in article[:48])
+        templates = (
+            "Summarize the following news article in three concise bullet points:\n\n",
+            "Write a short executive summary and a compelling headline for this article:\n\n",
+            "Rewrite the key developments from this report as a brief newsletter paragraph:\n\n",
+            "Distill the main story and takeaways from the article below into one paragraph:\n\n",
         )
-        return Example(prompt, MEDIUM, WRITING, name)
+        prompt = templates[selector % len(templates)] + _truncate(article, 1600)
+        return Example(prompt, MEDIUM, CREATIVE_WRITING, name)
 
     if name == "sql":
         question = str(row.get("question") or "").strip()
@@ -966,9 +1487,185 @@ def _label_source_row(name: str, row: dict[str, Any]) -> Example | None:
         if len(prompt) < 10:
             return None
         tier, task = _zh_label(prompt, "")
-        if len(prompt) > 260:
+        if len(prompt) > 420:
             tier = COMPLEX
         return Example(_truncate(prompt, 3000), tier, task, name)
+
+    if name in {"wmt19_zh_en", "opus_en_ja", "opus_en_fr"}:
+        trans = row.get("translation")
+        if not isinstance(trans, dict):
+            return None
+        if name == "wmt19_zh_en":
+            en_text = str(trans.get("en") or "").strip()
+            zh_text = str(trans.get("zh") or "").strip()
+            if len(en_text) < 12 or len(zh_text) < 6:
+                return None
+            selector = sum(ord(ch) for ch in en_text[:48])
+            if selector % 2 == 0:
+                src = _truncate(en_text, 900)
+                if len(src) < 70:
+                    templates = (
+                        f"Translate into natural Chinese: {src}",
+                        f"把这句话翻译成中文：{src}",
+                        f"Translate this English sentence to Chinese:\n{src}",
+                    )
+                    return Example(templates[selector % len(templates)], SIMPLE, TRANSLATION, name)
+                if len(src) > 190 and selector % 3 == 0:
+                    prompt = (
+                        "Translate the following passage into formal Chinese, preserving "
+                        "technical terminology, idioms, and paragraph nuance:\n\n" + src
+                    )
+                    return Example(prompt, COMPLEX, TRANSLATION, name)
+                templates = (
+                    f"Translate the following English passage into fluent Chinese:\n\n{src}",
+                    f"请将下面这段英文翻译成自然流畅的中文：\n\n{src}",
+                )
+                return Example(templates[selector % len(templates)], MEDIUM, TRANSLATION, name)
+            src = _truncate(zh_text, 900)
+            if len(src) < 40:
+                templates = (
+                    f"请翻译成英文：{src}",
+                    f"Translate into English: {src}",
+                    f"英译：把下面这句话翻成地道的英语：{src}",
+                )
+                return Example(templates[selector % len(templates)], SIMPLE, TRANSLATION, name)
+            if len(src) > 110 and selector % 3 == 0:
+                prompt = (
+                    "将下面这段中文翻译为正式英文，保留专业术语、语气和文化适配，"
+                    "并确保面向国际读者自然流畅：\n\n" + src
+                )
+                return Example(prompt, COMPLEX, TRANSLATION, name)
+            templates = (
+                f"请把下面这段中文翻译成地道的英文：\n\n{src}",
+                f"Translate this Chinese text into natural English:\n\n{src}",
+            )
+            return Example(templates[selector % len(templates)], MEDIUM, TRANSLATION, name)
+
+        target_code = "ja" if name == "opus_en_ja" else "fr"
+        target_en = "Japanese" if target_code == "ja" else "French"
+        target_zh = "日语" if target_code == "ja" else "法语"
+        en_text = str(trans.get("en") or "").strip()
+        other_text = str(trans.get(target_code) or "").strip()
+        if (
+            len(en_text) < 22
+            or len(other_text) < 10
+            or _OPUS_NOISE_RE.search(en_text)
+            or _OPUS_NOISE_RE.search(other_text)
+        ):
+            return None
+        selector = sum(ord(ch) for ch in en_text[:48])
+        if selector % 2 == 0:
+            src = _truncate(en_text, 800)
+            if len(src) < 65:
+                templates = (
+                    f"Translate into {target_en}: {src}",
+                    f"把这句话翻译成{target_zh}：{src}",
+                )
+                return Example(templates[selector % len(templates)], SIMPLE, TRANSLATION, name)
+            prompt = (
+                f"Translate the following text into natural, idiomatic {target_en}:\n\n{src}"
+                if selector % 4 == 0
+                else f"请将以下内容准确翻译成{target_zh}，保持原意和语气：\n\n{src}"
+            )
+            return Example(prompt, MEDIUM, TRANSLATION, name)
+        src = _truncate(other_text, 800)
+        if len(src) < 45:
+            prompt = f"Translate this {target_en} sentence into English: {src}"
+            return Example(prompt, SIMPLE, TRANSLATION, name)
+        prompt = (
+            f"Translate this {target_en} excerpt into natural English:\n\n{src}"
+            if selector % 3 != 0
+            else f"把下面这段{target_zh}翻译成中文：\n\n{src}"
+        )
+        return Example(prompt, MEDIUM, TRANSLATION, name)
+
+    if name == "writingprompts":
+        raw_prompt = str(row.get("prompt") or "").strip()
+        if _WP_NSFW_RE.search(raw_prompt):
+            return None
+        cleaned = re.sub(r"^\s*(?:\[\s*[^\]]{1,24}\s*\]\s*)+", "", raw_prompt).strip()
+        cleaned = re.sub(r"\s+more\s*\.\.\.\s*$", "", cleaned, flags=re.I)
+        cleaned = _WP_APOSTROPHE_SPACE_RE.sub(r"'\1", cleaned)
+        cleaned = _WP_PUNCT_SPACE_RE.sub(r"\1", cleaned).strip()
+        if len(cleaned) < 30:
+            return None
+        cleaned = _truncate(cleaned, 1200)
+        selector = sum(ord(ch) for ch in cleaned[:48])
+        if len(cleaned) > 160 and selector % 3 == 0:
+            prompt = (
+                "Write a vivid 1200-word short story with distinct character voices, "
+                f"a three-act arc, and a twist ending based on this premise:\n\n{cleaned}"
+            )
+            return Example(prompt, COMPLEX, CREATIVE_WRITING, name)
+        prefixes = (
+            "Write a compelling short story based on this prompt:\n\n",
+            "Draft a creative narrative scene exploring the following premise:\n\n",
+            "Compose an evocative piece of fiction inspired by this idea:\n\n",
+        )
+        return Example(prefixes[selector % len(prefixes)] + cleaned, MEDIUM, CREATIVE_WRITING, name)
+
+    if name == "react_ui":
+        raw_messages = row.get("messages")
+        parsed_msgs: Any = raw_messages
+        if isinstance(raw_messages, str):
+            try:
+                parsed_msgs = ast.literal_eval(raw_messages)
+            except SyntaxError, ValueError:
+                parsed_msgs = None
+        if not isinstance(parsed_msgs, list):
+            return None
+        user_prompt = ""
+        for msg in parsed_msgs:
+            if isinstance(msg, dict) and msg.get("role") == "user":
+                user_prompt = str(msg.get("content") or "").strip()
+                break
+        if len(user_prompt) < 20:
+            return None
+        prompt = _truncate(user_prompt, 2500)
+        low = prompt.lower()
+        # Filter out non-UI chatter / non-frontend code prompts present in the Space dump.
+        if not (_EN_REACT_UI_FILTER_RE.search(low) or _ZH_FRONTEND_RE.search(prompt)):
+            return None
+        if re.prefixmatch(r"(?:redo|continue|fix it|try again|more)\b", low):
+            return None
+        hard = bool(_EN_FRONTEND_HARD_RE.search(low))
+        constraints = _count_constraints(low)
+        if (hard and (constraints >= 2 or len(prompt) > 220)) or (
+            constraints >= 3 and len(prompt) > 360
+        ):
+            tier = COMPLEX
+        elif (
+            len(prompt) < 75
+            and not hard
+            and not re.search(r"\b(?:builder|generator|platform|full|app)\b", low)
+        ):
+            tier = SIMPLE
+        else:
+            tier = MEDIUM
+        return Example(prompt, tier, FRONTEND, name)
+
+    if name == "finance_alpaca":
+        inst = str(row.get("instruction") or "").strip()
+        inp = str(row.get("input") or "").strip()
+        prompt = f"{inst}\n\n{inp}".strip() if inp else inst
+        if len(prompt) < 15:
+            return None
+        low = prompt.lower()
+        # finance-alpaca mixes generic Stanford Alpaca rows with finance QA;
+        # keep only genuine finance/business/strategy prompts for ANALYSIS.
+        if not _EN_FINANCE_FILTER_RE.search(low):
+            return None
+        constraints = _count_constraints(low)
+        hard = bool(_EN_ANALYSIS_HARD_RE.search(low))
+        if (hard and (len(prompt) > 180 or constraints >= 2)) or (
+            constraints >= 2 and len(prompt) > 300
+        ):
+            tier = COMPLEX
+        elif len(prompt) < 85 and not hard and "?" in prompt:
+            tier = SIMPLE
+        else:
+            tier = MEDIUM
+        return Example(_truncate(prompt, 2500), tier, ANALYSIS, name)
 
     return None
 
@@ -1269,12 +1966,20 @@ def _make_synthetic(rng: random.Random, scale: float) -> list[Example]:
     for _ in range(140):
         lang = rng.choice(_LANGS)
         zlang = rng.choice(_ZH_LANGS)
-        simples[WRITING].extend(
+        simples[TRANSLATION].extend(
             (
                 f"Translate this sentence to {lang}: The meeting starts at nine.",
                 f"翻译成{zlang}：今天天气很好。",
+                f"How do you say 'Good morning, thank you' in {lang}?",
+                f"把“请稍等一下”翻成{zlang}。",
+            )
+        )
+        simples[CREATIVE_WRITING].extend(
+            (
                 "Rewrite this sentence in the past tense: She writes a short note.",
                 "把这句话改写得更正式：我们明天见。",
+                "Write a catchy one-line slogan for a coffee shop.",
+                "帮我把这句话润色得更委婉一点：这个方案不行。",
             )
         )
     for _ in range(180):
@@ -1573,6 +2278,16 @@ def _make_synthetic(rng: random.Random, scale: float) -> list[Example]:
                 f"调整{zh_device}的时间表并继续执行任务。",
             )
         )
+    for _ in range(40):
+        simples[GRAPHICS_3D].extend(
+            (
+                "What shortcut opens the Add Mesh menu?",
+                "How do you toggle wireframe viewport shading?",
+                "What file extension does glTF binary use?",
+                "切换线框预览模式的快捷键是什么？",
+                "glTF 二进制文件的常见扩展名是什么？",
+            )
+        )
     for tier_task, prompts in simples.items():
         add(SIMPLE, tier_task, prompts)
 
@@ -1623,19 +2338,25 @@ def _make_synthetic(rng: random.Random, scale: float) -> list[Example]:
             )
         )
     for topic in _TOPICS:
-        media[WRITING].append(
+        media[CREATIVE_WRITING].append(
             f"Summarize the following paragraph in two sentences: {topic} is changing how "
             "institutions plan budgets, train staff, and measure results across regions."
         )
-        media[WRITING].append(
+        media[CREATIVE_WRITING].append(
             f"Draft a short email to a project stakeholder about {topic}. Use a friendly tone "
             "and end with a clear next step."
         )
-    for topic in _ZH_TOPICS:
-        media[WRITING].append(
-            f"把下面这段文字翻译成英文：{topic}正在改变机构的预算规划、人员培训和结果评估方式。"
+        lang = rng.choice(_LANGS)
+        media[TRANSLATION].append(
+            f"Translate the following paragraph into natural {lang}: {topic} is changing how "
+            "institutions plan budgets, train staff, and measure results across regions."
         )
-        media[WRITING].append(
+    for topic in _ZH_TOPICS:
+        zlang = rng.choice(_ZH_LANGS)
+        media[TRANSLATION].append(
+            f"把下面这段文字翻译成{zlang}：{topic}正在改变机构的预算规划、人员培训和结果评估方式。"
+        )
+        media[CREATIVE_WRITING].append(
             f"写一封简短的邮件，向项目干系人说明{topic}的进展，语气友好并给出下一步安排。"
         )
     for _ in range(160):
@@ -1744,6 +2465,65 @@ def _make_synthetic(rng: random.Random, scale: float) -> list[Example]:
                 f"梳理{zh_biz}开拓{zh_region}时的主要合规、法务与供应链风险，并制定季度 OKR。",
             )
         )
+    threed_objects = (
+        "a stylized low-poly pine tree with snow layers",
+        "a spiral staircase with wooden treads and metal railings",
+        "a sci-fi corridor module with emissive light strips",
+        "a mechanical planetary gear assembly with involute teeth",
+        "a medieval stone lantern with carved openings",
+        "an interactive 3D solar system with orbit controls",
+        "a low-poly cabin with chimney smoke and terrain",
+        "a ceramic teapot with procedural glaze shader",
+        "a robotic arm with articulated joints and armature",
+        "a modern glass pavilion with interior lighting",
+    )
+    zh_threed_objects = (
+        "带积雪层次的低多边形松树模型",
+        "带木质踏步与金属栏杆的程序化螺旋楼梯",
+        "带自发光灯带的科幻走廊模块化场景",
+        "带标准渐开线齿形的行星齿轮装配体",
+        "带雕刻镂空的中式石灯笼模型",
+        "支持轨道相机交互的三维太阳系场景",
+        "带地形起伏和屋顶烟囱的低多边形木屋",
+        "带程序化釉面 PBR 材质的陶瓷茶壶模型",
+        "带骨骼绑定与关节约束的机械臂模型",
+        "带玻璃幕墙和室内三点布光的现代展馆建筑",
+    )
+    threed_styles = (
+        "with procedural PBR materials and studio lighting",
+        "using Blender Geometry Nodes and UV seams",
+        "with clean quad topology and bevel modifiers",
+        "using bpy mesh primitives and Cycles shaders",
+        "with OrbitControls, soft shadows, and HDRI lighting",
+        "for 3D printing with parametric wall thickness",
+    )
+    zh_threed_styles = (
+        "并自动添加 PBR 材质与三点布光",
+        "使用几何节点实现参数化调节与 UV 展开",
+        "要求四边面拓扑干净并加倒角修改器",
+        "用 bpy 网格接口生成并配置 Cycles 着色器",
+        "支持轨道相机交互、柔光阴影和环境光",
+        "适用于 3D 打印的参数化壁厚与倒角结构",
+    )
+    for obj in threed_objects:
+        for style in threed_styles:
+            media[GRAPHICS_3D].extend(
+                (
+                    f"Write a Blender Python (bpy) script to model {obj} {style}.",
+                    f"Create {obj} in Blender 3D {style}.",
+                    f"Build {obj} in Three.js / WebGL {style}.",
+                )
+            )
+    for zh_obj in zh_threed_objects:
+        for zh_style in zh_threed_styles:
+            media[GRAPHICS_3D].extend(
+                (
+                    f"用 Blender 的 bpy 脚本建立{zh_obj}，{zh_style}。",
+                    f"用 Blender 几何节点做一个{zh_obj}，{zh_style}。",
+                    f"在 Blender 中建模{zh_obj}，{zh_style}。",
+                    f"用 Three.js / WebGL 做一个三维{zh_obj}，{zh_style}。",
+                )
+            )
     for tier_task, prompts in media.items():
         add(MEDIUM, tier_task, prompts)
 
@@ -1765,19 +2545,40 @@ def _make_synthetic(rng: random.Random, scale: float) -> list[Example]:
                 f"为生产环境构建{design}，需要处理{concerns}，并记录失败模式、复杂度上界和回滚策略。",
             )
         )
+    zh_math_primes = (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37)
+    zh_math_exps = (2, 3, 4, 5, 6, 8)
+    for prime in zh_math_primes:
+        for exp in zh_math_exps:
+            complex_prompts[MATH].extend(
+                (
+                    (
+                        f"请严格证明：根号 {prime} 的 {exp} 次方根或根号 {prime} "
+                        "相关的代数数是无理数，写出反证法步骤。"
+                    ),
+                    (
+                        f"证明当 n >= {exp} 时，数列 a(n) = {prime}^n - {exp} 满足给定整除性质，"
+                        "并写出数学归纳法证明。"
+                    ),
+                    f"求极限 lim(x->0) (sin({prime}x) - {prime}x) / x^{exp}，并严格证明其收敛性。",
+                    (
+                        f"解不等式并证明：对任意正实数 x, y，{prime}x^{exp} + {exp}y^{exp} "
+                        "的最小值与取等条件。"
+                    ),
+                )
+            )
     for _ in range(180):
         n = rng.randint(3, 12)
         complex_prompts[MATH].extend(
             (
-                "Prove that for every integer n >= {n}, the expression is"
-                "divisible by {rng.randint(2, 9)}, "
+                f"Prove that for every integer n >= {n}, the expression is "
+                f"divisible by {rng.randint(2, 9)}, "
                 "justify every step, and identify where the induction hypothesis is used.",
-                "Derive the closed-form formula for the sum of the first"
-                "{rng.randint(5, 50)} terms of a "
-                "geometric-like recurrence, state the convergence conditions,"
+                "Derive the closed-form formula for the sum of the first "
+                f"{rng.randint(5, 50)} terms of a "
+                "geometric-like recurrence, state the convergence conditions, "
                 "and verify with a small case.",
-                "A sequence satisfies a(n+1) = {rng.randint(2, 5)} a(n) +"
-                "{rng.randint(1, 9)}. Find its "
+                f"A sequence satisfies a(n+1) = {rng.randint(2, 5)} a(n) + "
+                f"{rng.randint(1, 9)}. Find its "
                 "closed form and limit ratio, then prove monotonicity.",
                 f"证明：对任意正整数 n >= {n}，该表达式都能被 {rng.randint(2, 9)} 整除，并写出完整归纳步骤。",  # noqa: E501
                 f"推导该递推数列的通项公式与前 {rng.randint(5, 30)} 项和，说明收敛条件并用小规模情形验证。",  # noqa: E501
@@ -1787,9 +2588,8 @@ def _make_synthetic(rng: random.Random, scale: float) -> list[Example]:
     for topic_a, topic_b in zip(_TOPICS, _TOPICS[3:], strict=False):
         complex_prompts[FACTUAL].extend(
             (
-                "Analyze the historical causes and long-term consequences"
-                "of {topic_a}. Compare at "
-                "least three scholarly interpretations and cite your sources.",
+                f"Analyze the historical causes and long-term consequences of {topic_a}. "
+                "Compare at least three scholarly interpretations and cite your sources.",
                 f"Compare the economic and social effects of {topic_a} and {topic_b} across three "
                 "regions, and explain the main trade-offs in depth.",
             )
@@ -1799,19 +2599,30 @@ def _make_synthetic(rng: random.Random, scale: float) -> list[Example]:
             f"从多角度分析{topic}产生的历史原因和长期影响，比较至少三种学术观点并说明各自的证据。"
         )
     for topic in _TOPICS:
-        complex_prompts[WRITING].extend(
+        complex_prompts[CREATIVE_WRITING].extend(
             (
                 f"Write a 1200-word report on {topic} with an executive summary, three sections, a "
                 "risk assessment, and at least five citations. Maintain a formal tone.",
-                f"Prepare a comprehensive briefing on {topic} for two audiences: "
-                "a technical panel and a policy board. Include sections, concrete "
-                "examples, and a clear localisation note.",
+                f"Prepare a comprehensive editorial essay on {topic} for two audiences: "
+                "a technical panel and a general readership. Include sections, concrete "
+                "examples, and a consistent narrative voice.",
             )
         )
+        lang = rng.choice(_LANGS)
+        complex_prompts[TRANSLATION].append(
+            f"Translate and localize a formal policy briefing on {topic} into {lang}. "
+            "Preserve technical terminology, adapt idioms for local readers, include a "
+            "bilingual glossary of key terms, and maintain a consistent executive register."
+        )
     for topic in _ZH_TOPICS:
-        complex_prompts[WRITING].append(
+        complex_prompts[CREATIVE_WRITING].append(
             f"撰写一份 1500 字以上的{topic}专题报告，包含执行摘要、三个章节、"
             "风险评估和至少五条参考文献，并保持正式语气。"
+        )
+        zlang = rng.choice(_ZH_LANGS)
+        complex_prompts[TRANSLATION].append(
+            f"将一份关于{topic}的正式白皮书章节本地化翻译为{zlang}，"
+            "要求保留专业术语、进行文化适配并附关键术语的双语对照表。"
         )
     for _ in range(120):
         table_a = rng.choice(("billing_events", "crm_tickets", "warehouse_moves", "access_logs"))
@@ -1882,6 +2693,26 @@ def _make_synthetic(rng: random.Random, scale: float) -> list[Example]:
                 "SVG/ECharts 动效规范以及移动端适配与降级策略。",
             )
         )
+    for obj in threed_objects:
+        for style in threed_styles[:3]:
+            complex_prompts[GRAPHICS_3D].extend(
+                (
+                    f"Design a procedural Blender Geometry Nodes setup and bpy script for "
+                    f"{obj} {style}, including quad topology, UV seams, and headless Cycles.",
+                    f"Create an advanced Three.js / WebGL 3D scene for {obj} {style}, with "
+                    "custom GLSL vertex and fragment shaders and instanced rendering.",
+                )
+            )
+    for zh_obj in zh_threed_objects:
+        for zh_style in zh_threed_styles[:3]:
+            complex_prompts[GRAPHICS_3D].extend(
+                (
+                    f"用 Blender 几何节点与 bpy 脚本构建可参数化调节的{zh_obj}，{zh_style}，"
+                    "并配置程序化 PBR 着色器与 Cycles 无头渲染。",
+                    f"基于 Three.js 和自定义 GLSL 着色器实现三维{zh_obj}，{zh_style}，"
+                    "包含实例化渲染、物理碰撞和帧率优化。",
+                )
+            )
     for _ in range(95):
         biz = rng.choice(biz_domains)
         zh_biz = rng.choice(zh_biz_domains)
@@ -2331,7 +3162,12 @@ def _clamp01(value: float) -> float:
     return 0.0 if value < 0.0 else 1.0 if value > 1.0 else value
 
 
-def _normalize_distribution(raw: Any, names: tuple[str, ...]) -> tuple[float, ...] | None:
+def _normalize_distribution(
+    raw: Any,
+    names: tuple[str, ...],
+    *,
+    aliases: dict[str, tuple[str, ...]] | frozendict[str, tuple[str, ...]] | None = None,
+) -> tuple[float, ...] | None:
     """Coerce a probability dict / list (or its JSON text) into a normalized tuple."""
     if isinstance(raw, str):
         try:
@@ -2341,6 +3177,20 @@ def _normalize_distribution(raw: Any, names: tuple[str, ...]) -> tuple[float, ..
     floats: list[float] = []
     if isinstance(raw, dict):
         lowered = {str(key).strip().lower(): value for key, value in raw.items()}
+        if aliases:
+            expanded = dict(lowered)
+            for legacy_key, targets in aliases.items():
+                if legacy_key not in lowered:
+                    continue
+                if any(target.lower() in lowered for target in targets):
+                    continue
+                legacy_val = _coerce_float(lowered[legacy_key])
+                if legacy_val is None:
+                    return None
+                share = legacy_val / len(targets)
+                for target in targets:
+                    expanded[target.lower()] = share
+            lowered = expanded
         found = False
         for name in names:
             raw_value = lowered.get(name.lower())
@@ -2417,12 +3267,23 @@ def _model_capability(name: str) -> int | None:
     return None
 
 
-def _one_hot_from_names(raw: Any, names: tuple[str, ...]) -> tuple[float, ...] | None:
+def _one_hot_from_names(
+    raw: Any,
+    names: tuple[str, ...],
+    *,
+    aliases: dict[str, tuple[str, ...]] | frozendict[str, tuple[str, ...]] | None = None,
+) -> tuple[float, ...] | None:
     if isinstance(raw, str):
         low = raw.strip().lower()
         for idx, name in enumerate(names):
             if low == name.lower():
                 return tuple(1.0 if i == idx else 0.0 for i in range(len(names)))
+        if aliases and low in aliases:
+            targets = {target.lower() for target in aliases[low]}
+            indices = [idx for idx, name in enumerate(names) if name.lower() in targets]
+            if indices:
+                share = 1.0 / len(indices)
+                return tuple(share if i in indices else 0.0 for i in range(len(names)))
         return None
     value = _coerce_float(raw)
     if value is None:
@@ -2497,15 +3358,35 @@ def _pairwise_strong_win_prob(record: dict[str, Any]) -> float | None:
     return None
 
 
+def _tier_probs_abstained(raw: Any) -> bool:
+    """True when an explicit ``ambiguous`` probability dominates a judge choice map."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            return False
+    if not isinstance(raw, dict):
+        return False
+    lowered = {str(key).strip().lower(): _coerce_float(val) for key, val in raw.items()}
+    ambig = lowered.get("ambiguous")
+    if ambig is None:
+        return False
+    tier_masses = [lowered.get(name.lower()) or 0.0 for name in TIER_NAMES]
+    return ambig >= 0.5 or (ambig > 0.0 and ambig >= max(tier_masses))
+
+
 def normalize_soft_label(record: dict[str, Any]) -> SoftLabel | None:
-    """Normalize an external preference / judge-v4/v5 record into soft targets.
+    """Normalize an external preference / judge-v4–v6 record into soft targets.
 
     Accepted shapes (JSONL or CSV rows):
 
     * ``{prompt, strong_win_prob}`` — explicit probability.
     * ``{prompt, tier, tier_probs, task_type, task_probs, escalation_prob}`` —
-      judge v4/v5 soft labels; hard ``tier`` / ``task_type`` fields degrade to
+      flat judge soft labels; hard ``tier`` / ``task_type`` fields degrade to
       one-hot distributions, probabilities become distributions.
+    * ``{prompt, judge: {tier, probabilities, task_type, task_type_probabilities,
+      escalation_probability}}`` — nested ``judge_shadow`` rows exported by
+      ``GET /api/routing/export/dataset?format=judge_shadow``.
     * ``{prompt|text|instruction, winner_model|chosen_model,
       loser_model|rejected_model}`` and ``{prompt, model_a, model_b, winner,
       score_a, score_b}`` — pairwise outcomes oriented by capability hints.
@@ -2513,28 +3394,60 @@ def normalize_soft_label(record: dict[str, Any]) -> SoftLabel | None:
     prompt = _extract_prompt_text(record)
     if not prompt.strip():
         return None
-    tier_probs = _normalize_distribution(
-        record.get("tier_probs") or record.get("tier_distribution"), TIER_NAMES
+    nested_judge = record.get("judge") if isinstance(record.get("judge"), dict) else None
+    raw_tier_probs = (
+        record.get("tier_probs")
+        or record.get("tier_distribution")
+        or (
+            nested_judge.get("probabilities")
+            or nested_judge.get("tier_probs")
+            or nested_judge.get("tier_distribution")
+            if nested_judge is not None
+            else None
+        )
     )
+    tier_probs: tuple[float, ...] | None = None
+    if not _tier_probs_abstained(raw_tier_probs):
+        tier_probs = _normalize_distribution(raw_tier_probs, TIER_NAMES)
     if tier_probs is None:
-        tier_probs = _one_hot_from_names(record.get("tier"), TIER_NAMES)
+        raw_tier = record.get("tier")
+        if raw_tier is None and nested_judge is not None:
+            raw_tier = nested_judge.get("tier")
+        tier_probs = _one_hot_from_names(raw_tier, TIER_NAMES)
+
+    raw_task_probs = (
+        record.get("task_probs")
+        or record.get("task_distribution")
+        or (
+            nested_judge.get("task_type_probabilities")
+            or nested_judge.get("task_probs")
+            or nested_judge.get("task_distribution")
+            if nested_judge is not None
+            else None
+        )
+    )
     task_probs = _normalize_distribution(
-        record.get("task_probs") or record.get("task_distribution"), TASK_TYPES
+        raw_task_probs, TASK_TYPES, aliases=LEGACY_TASK_TYPE_ALIASES
     )
     if task_probs is None:
-        task_probs = _one_hot_from_names(
-            record.get("task_type") or record.get("task") or record.get("domain"), TASK_TYPES
-        )
+        raw_task = record.get("task_type") or record.get("task") or record.get("domain")
+        if raw_task is None and nested_judge is not None:
+            raw_task = nested_judge.get("task_type") or nested_judge.get("task")
+        task_probs = _one_hot_from_names(raw_task, TASK_TYPES, aliases=LEGACY_TASK_TYPE_ALIASES)
+
     escalation: float | None = None
-    for key in (
-        "escalation_prob",
-        "escalation_probability",
-        "strong_win_prob",
-        "strong_win_probability",
-    ):
-        value = _coerce_float(record.get(key))
-        if value is not None:
-            escalation = _clamp01(value)
+    for source_dict in (record, nested_judge) if nested_judge is not None else (record,):
+        for key in (
+            "escalation_prob",
+            "escalation_probability",
+            "strong_win_prob",
+            "strong_win_probability",
+        ):
+            value = _coerce_float(source_dict.get(key))
+            if value is not None:
+                escalation = _clamp01(value)
+                break
+        if escalation is not None:
             break
     if escalation is None:
         escalation = _pairwise_strong_win_prob(record)
@@ -2949,7 +3862,7 @@ def _stack_weights(
 # ---------------------------------------------------------------------------
 
 # Adam hyperparameters for the offline linear softmax / sigmoid heads.
-_SOFT_ADAM_STEPS = 500
+_SOFT_ADAM_STEPS = 700
 _SOFT_ADAM_LR = 0.05
 _SOFT_ADAM_BETA1 = 0.9
 _SOFT_ADAM_BETA2 = 0.999
@@ -3347,7 +4260,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cache-dir", type=Path, default=CACHE_DIR)
     parser.add_argument("--model", default="minishlab/potion-multilingual-128M")
     parser.add_argument("--model-dir", type=Path, default=None)
-    parser.add_argument("--max-vocab", type=int, default=28000)
+    parser.add_argument("--max-vocab", type=int, default=42000)
     parser.add_argument("--pages-scale", type=float, default=1.0)
     parser.add_argument("--synthetic-scale", type=float, default=1.0)
     parser.add_argument("--no-network", action="store_true")
@@ -3574,7 +4487,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not use_soft:
         # Default path: hard heuristic labels, sklearn logistic regression.
-        c_grid = [0.05, 0.1, 0.25, 0.5, 1.0]
+        c_grid = [0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 4.0]
         best_c = 1.0
         best_score = -1.0
         for c_value in c_grid:
@@ -3601,7 +4514,9 @@ def main(argv: list[str] | None = None) -> int:
     else:
         # Mixed path: hard heuristic targets plus fractional pairwise/judge targets,
         # fitted with numpy Adam (softmax cross-entropy + sigmoid BCE, L2).
-        l2_grid = [0.001, 0.003, 0.01, 0.03, 0.1]
+        # Because gradients are normalized by total weight, l2 = 1e-4..3e-5 matches
+        # sklearn C = 0.3..1.0 on ~35k rows.
+        l2_grid = [3e-5, 1e-4, 3e-4, 1e-3, 3e-3, 1e-2]
         sup_fit = _slice_supervision(supervision, fit_idx, np)
         sup_tune = _slice_supervision(supervision, tune_idx, np)
         best_l2 = 0.01

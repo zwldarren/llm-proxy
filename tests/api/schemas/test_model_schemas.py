@@ -179,9 +179,27 @@ def test_model_create_rejects_invalid_routing_profile() -> None:
     accepted = ModelCreate(
         name="m",
         providers=[ModelProviderMapping(provider_name="p", provider_model_name="up")],
-        routing_capabilities={"frontend_ui": 0.7, "analysis_strategy": 0.6},
+        routing_capabilities={
+            "frontend_ui": 0.7,
+            "graphics_3d": 0.88,
+            "analysis_strategy": 0.6,
+            "creative_writing": 0.85,
+            "translation": 0.9,
+        },
     )
-    assert accepted.routing_capabilities == {"frontend_ui": 0.7, "analysis_strategy": 0.6}
+    assert accepted.routing_capabilities == {
+        "frontend_ui": 0.7,
+        "graphics_3d": 0.88,
+        "analysis_strategy": 0.6,
+        "creative_writing": 0.85,
+        "translation": 0.9,
+    }
+    legacy = ModelCreate(
+        name="m",
+        providers=[ModelProviderMapping(provider_name="p", provider_model_name="up")],
+        routing_capabilities={"writing_translation": 0.8, "translation": 0.95},
+    )
+    assert legacy.routing_capabilities == {"creative_writing": 0.8, "translation": 0.95}
 
 
 def test_model_routing_benchmark_slug_is_trimmed_and_validated() -> None:

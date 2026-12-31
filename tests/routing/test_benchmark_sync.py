@@ -96,7 +96,8 @@ def _seed_store(
             "coding": overall,
             "math_reasoning": overall,
             "factual_qa": overall,
-            "writing_translation": overall,
+            "creative_writing": overall,
+            "translation": overall,
             "extraction_format": overall,
             "general": overall,
         }
@@ -362,10 +363,30 @@ def test_extract_benchmark_prior_maps_indices_to_unit_range():
     assert capabilities["coding"] == pytest.approx(expected_coding)
     assert capabilities["math_reasoning"] == pytest.approx(0.55)
     assert capabilities["factual_qa"] == pytest.approx(0.55)
-    assert capabilities["writing_translation"] == pytest.approx(0.55)
+    assert capabilities["creative_writing"] == pytest.approx(0.55)
+    assert capabilities["translation"] == pytest.approx(0.55)
     assert capabilities["extraction_format"] == pytest.approx(0.55)
     assert capabilities["general"] == pytest.approx(0.55)
     assert all(0.0 <= value <= 1.0 for value in (overall, *capabilities.values()))
+
+
+def test_extract_benchmark_prior_fuses_design_arena_3d_and_blender3d():
+    entry = {
+        "id": "openai/gpt-3d-pro",
+        "benchmarks": {
+            "artificial_analysis": {"intelligence_index": 50},
+            "design_arena": [
+                {"arena": "models", "category": "3d", "elo": 1579},
+                {"arena": "agents", "category": "blender3d", "elo": 1578},
+            ],
+        },
+    }
+    result = extract_benchmark_prior(entry)
+    assert result is not None
+    overall, capabilities = result
+    assert overall == pytest.approx(0.50)
+    assert capabilities["graphics_3d"] > overall + 0.12
+    assert capabilities["frontend_ui"] == pytest.approx(overall)
 
 
 def test_extract_benchmark_prior_handles_missing_optional_indices():
@@ -381,9 +402,11 @@ def test_extract_benchmark_prior_handles_missing_optional_indices():
     assert with_multilingual is not None
     assert with_multilingual[0] == pytest.approx(0.40)
     # Multilingual index is scale-calibrated onto intelligence_index and fused
-    # with weight 2.5 against overall anchor weight 1.0.
-    expected_writing = (1.0 * 0.40 + 2.5 * (0.89 - 0.44)) / 3.5
-    assert with_multilingual[1]["writing_translation"] == pytest.approx(expected_writing)
+    # with weight 3.0 against overall anchor weight 1.0 for translation;
+    # creative_writing stays anchored to overall when prose indices are absent.
+    expected_translation = (1.0 * 0.40 + 3.0 * (0.89 - 0.44)) / 4.0
+    assert with_multilingual[1]["translation"] == pytest.approx(expected_translation)
+    assert with_multilingual[1]["creative_writing"] == pytest.approx(0.40)
     assert with_multilingual[1]["factual_qa"] == pytest.approx(0.40)
 
     with_omniscience = extract_benchmark_prior(
@@ -1372,10 +1395,7 @@ def test_multilingual_offset_bridges_via_design_arena_when_no_intel_overlap():
         {"legacy-low": _model("legacy/m-0"), "legacy-high": _model("legacy/m-7")},
         catalog,
     )
-    # Bridged offset prevents a +0.10 artificial spike on writing_translation.
-    assert abs(capabilities["legacy-low"]["writing_translation"] - priors["legacy-low"]) < 0.06
-    assert abs(capabilities["legacy-high"]["writing_translation"] - priors["legacy-high"]) < 0.06
-    assert (
-        capabilities["legacy-high"]["writing_translation"]
-        > capabilities["legacy-low"]["writing_translation"]
-    )
+    # Bridged offset prevents a +0.10 artificial spike on translation.
+    assert abs(capabilities["legacy-low"]["translation"] - priors["legacy-low"]) < 0.06
+    assert abs(capabilities["legacy-high"]["translation"] - priors["legacy-high"]) < 0.06
+    assert capabilities["legacy-high"]["translation"] > capabilities["legacy-low"]["translation"]

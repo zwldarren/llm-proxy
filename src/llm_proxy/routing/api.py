@@ -801,7 +801,9 @@ def _v2_prepare(
         # escalation_prob still feed model selection directly below; the
         # configured confidence floor gates only the discrete vote.
         if sem_pred.confidence >= semantic_min_confidence:
-            if esc < 0.18 and p_s >= 0.45 and not reasoning_shape:
+            if (
+                (esc < 0.18 and p_s >= 0.45) or (esc < 0.35 and p_s >= 0.75)
+            ) and not reasoning_shape:
                 semantic_vote = TierVote(tier_id=0, confidence=min(0.95, max(0.70, p_s)))
             elif esc > 0.86 and p_c >= 0.65 and not simple_lookup and not is_closed:
                 semantic_vote = TierVote(tier_id=2, confidence=min(0.92, max(0.70, p_c)))

@@ -328,17 +328,17 @@ class TestSoftTaskProbabilityScoring:
 
         priors = {"m/a": 0.55, "m/b": 0.55}
         caps = {
-            "m/a": {"coding": 0.50, "writing_translation": 0.90},
-            "m/b": {"coding": 0.50, "writing_translation": 0.50},
+            "m/a": {"coding": 0.50, "creative_writing": 0.90},
+            "m/b": {"coding": 0.50, "creative_writing": 0.50},
         }
         # Agentic coding boost applies to the coding mass (0.7) while writing mass (0.3)
-        # still reads writing_translation.
+        # still reads creative_writing.
         dec = _select(
             ["m/a", "m/b"],
             mode=RoutingMode.BEST,
             quality_priors=priors,
             task_type="coding",
-            task_probs={"coding": 0.70, "writing_translation": 0.30},
+            task_probs={"coding": 0.70, "creative_writing": 0.30},
             task_capabilities=caps,
             agentic_priors={"m/a": 0.50, "m/b": 0.95},
             routing_features=RoutingFeatures(has_tool_results=True),
@@ -353,10 +353,10 @@ class TestSoftTaskProbabilityScoring:
             mode=RoutingMode.BEST,
             quality_priors=priors,
             task_type="coding",
-            task_probs={"coding": 0.70, "writing_translation": 0.30},
+            task_probs={"coding": 0.70, "creative_writing": 0.30},
             task_capabilities={
-                "m/a": {"coding": 0.98, "writing_translation": 0.90},
-                "m/b": {"coding": 0.50, "writing_translation": 0.50},
+                "m/a": {"coding": 0.98, "creative_writing": 0.90},
+                "m/b": {"coding": 0.50, "creative_writing": 0.50},
             },
             explicit_task_capabilities={"m/a": frozenset({"coding"})},
             agentic_priors={"m/a": 0.20, "m/b": 0.90},

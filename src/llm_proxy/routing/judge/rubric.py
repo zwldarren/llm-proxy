@@ -35,7 +35,13 @@ from llm_proxy.routing.types import Tier
 #: telemetry on System One (input-token-only billing).
 #: v5: expanded ``task_type`` choices to 8 canonical domains by adding
 #: ``frontend_ui`` and ``analysis_strategy`` to match OpenRouter benchmark axes.
-RUBRIC_VERSION = 5
+#: v6: split ``writing_translation`` into ``creative_writing`` and ``translation``
+#: (9 canonical domains) so prose quality and multilingual translation route
+#: independently.
+#: v7: added ``graphics_3d`` (10 canonical domains) for Blender/bpy, 3D modeling,
+#: CAD/OpenSCAD, Three.js/WebGL, and shader tasks backed by Design Arena 3D/Blender
+#: benchmarks.
+RUBRIC_VERSION = 7
 
 #: Question ids. System One never sends ids to the model; answers come back
 #: under the same ids, so these are wire-local names only.
@@ -144,9 +150,13 @@ TASK_TYPE_OPTIONS: frozendict[str, str] = frozendict(
             "source code, algorithms, CLI commands, SQL, or software architecture."
         ),
         "frontend_ui": (
-            "Building, styling, or refining user interfaces, web pages, frontend components "
+            "Building, styling, or refining 2D user interfaces, web pages, frontend components "
             "(HTML/CSS/React/Vue/Tailwind), interactive web apps, SVG graphics, or data "
             "visualizations."
+        ),
+        "graphics_3d": (
+            "3D modeling, procedural geometry, Blender/bpy scripts, Geometry Nodes, CAD/OpenSCAD, "
+            "Three.js/WebGL 3D scenes, GLSL/HLSL shaders, rigging, UV unwrapping, or 3D rendering."
         ),
         "math_reasoning": (
             "Mathematical derivations, proofs, quantitative calculations, symbolic algebra, "
@@ -156,9 +166,13 @@ TASK_TYPE_OPTIONS: frozendict[str, str] = frozendict(
             "Factual lookups, definitions, concept explanations, or answering questions from "
             "supplied passages."
         ),
-        "writing_translation": (
-            "Drafting, editing, polishing, summarizing prose, creative writing, or translating "
-            "between languages."
+        "creative_writing": (
+            "Drafting, editing, polishing, rewriting, or summarizing prose, essays, "
+            "copywriting, stories, or creative content."
+        ),
+        "translation": (
+            "Translating text between languages, localizing copy, or explaining bilingual "
+            "phrasing and idioms."
         ),
         "extraction_format": (
             "Structured data extraction, JSON/CSV/YAML/schema transformation, classification, "

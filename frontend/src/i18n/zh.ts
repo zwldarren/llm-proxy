@@ -1360,9 +1360,11 @@ export default {
     routingCapabilityLabel: {
       coding: "编码",
       frontend_ui: "前端与界面",
+      graphics_3d: "3D 与图形",
       math_reasoning: "数学推理",
       factual_qa: "事实问答",
-      writing_translation: "写作与翻译",
+      creative_writing: "创意写作",
+      translation: "翻译",
       extraction_format: "提取与格式化",
       analysis_strategy: "分析与策略",
       general: "通用",

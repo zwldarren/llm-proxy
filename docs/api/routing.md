@@ -40,7 +40,7 @@ Configure the candidate pool with these model fields:
 | `supports_tools`         | Optional tool-calling override; `false` excludes the model from requests carrying `tools` (`null` treats the model as tool-capable)                                                                                                                                                            |
 | `routing_assignments`    | Restricts a model to specific modes (e.g. `["fast", "auto"]`); unset allows all modes                                                                                                                                                                                                          |
 | `routing_effort_by_tier` | Optional per-tier `reasoning_effort` map (`simple`, `medium`, `complex` → `none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`), injected when the client did not specify thinking/reasoning parameters; two or more distinct values also enable joint `(model, reasoning_effort)` competition |
-| `routing_capabilities`   | Optional manual per-domain priors in `[0, 1]` (`coding`, `frontend_ui`, `math_reasoning`, `factual_qa`, `writing_translation`, `extraction_format`, `analysis_strategy`, `general`, `overall`), set under **Advanced routing overrides** in the model form's **Routing** tab; per-key values override auto-synced priors           |
+| `routing_capabilities`   | Optional manual per-domain priors in `[0, 1]` (`coding`, `frontend_ui`, `graphics_3d`, `math_reasoning`, `factual_qa`, `creative_writing`, `translation`, `extraction_format`, `analysis_strategy`, `general`, `overall`), set under **Advanced routing overrides** in the model form's **Routing** tab; per-key values override auto-synced priors (legacy `writing_translation` keys expand into `creative_writing` and `translation`) |
 | `routing_benchmark_slug` | Optional OpenRouter model id or canonical slug whose synced benchmark scores apply to this model (for example `deepseek/deepseek-v4.1-flash-1214`). When set, it replaces automatic matching exclusively; an unresolvable target yields no synced prior instead of falling back                                                                                          |
 | Pricing                  | Predicted cost is a primary scoring signal                                                                                                                                                                                                                                                     |
 
@@ -62,8 +62,8 @@ Each request is classified by a fast local ensemble with no network calls:
 - **Local semantic Signal C (Model2Vec folded linear head)**: a bundled static-vector
   linear classifier (`assets/semantic_head.bin`, pure Python, zero runtime ML
   dependencies, <0.1 ms on typical prompts) predicts tier, a continuous escalation
-  probability, and a `task_type` (`coding`, `frontend_ui`, `math_reasoning`,
-  `factual_qa`, `writing_translation`, `extraction_format`, `analysis_strategy`,
+  probability, and a `task_type` (`coding`, `frontend_ui`, `graphics_3d`, `math_reasoning`,
+  `factual_qa`, `creative_writing`, `translation`, `extraction_format`, `analysis_strategy`,
   `general`). Configure under
   `smart_routing.semantic_signal` (enabled by default; set `asset_path` to use a
   custom distilled asset). `min_confidence` gates the discrete tier vote while
@@ -74,7 +74,7 @@ Each request is classified by a fast local ensemble with no network calls:
   stores the task-label list and OOV subword-piece fallback flag in the binary
   header while remaining backward-compatible with v1/v2 custom assets. Offline distillation in
   `routing/flywheel/distill_semantic.py` also accepts external pairwise win-rate
-  files (`--pairwise-data` / `--pairwise-weight`) and Judge v4/v5 soft labels
+  files (`--pairwise-data` / `--pairwise-weight`) and Judge v4–v7 soft labels
   (`--judge-soft-labels` / `--judge-soft-weight`, blended with
   `--heuristic-weight`) using L2-regularized cross-entropy on soft targets, with
   eval-corpus decontamination applied to every external source.
@@ -118,8 +118,8 @@ Operational behavior:
   user prompt, a configured number of earlier user turns, and capability flags, never
   assistant or tool output.
 - Alongside tier and escalation probability, the judge records a parallel `task_type`
-  classification (`coding`, `frontend_ui`, `math_reasoning`, `factual_qa`,
-  `writing_translation`, `extraction_format`, `analysis_strategy`, `general`) in
+  classification (`coding`, `frontend_ui`, `graphics_3d`, `math_reasoning`, `factual_qa`,
+  `creative_writing`, `translation`, `extraction_format`, `analysis_strategy`, `general`) in
   `routing.judge.task_type` at no extra token cost on
   System One. Applied (non-shadow) verdicts pass their `task_type` (unless it is
   `general` while local classification found a specific domain) and

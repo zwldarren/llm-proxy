@@ -33,9 +33,16 @@ def test_ensure_assets_deployed_upgrades_older_lm2v_schema_but_keeps_same_versio
     if assets._lm2v_version(pkg) and assets._lm2v_version(pkg) > 1:
         assert target.read_bytes() == pkg.read_bytes()
 
-    # A same-version (or newer) hot-swapped custom file must not be overwritten.
-    pkg_ver = assets._lm2v_version(pkg) or 3
-    custom = struct.pack("<4sHHI", b"LM2V", pkg_ver, 12, 0) + b"custom-marker"
+    # A same-version asset with fewer logits (e.g. 8-task k=12 vs 9-task k=13) upgrades.
+    _is_lm2v, pkg_ver, pkg_k = assets._lm2v_header(pkg)
+    assert pkg_ver is not None and pkg_k is not None
+    if pkg_k > 12:
+        target.write_bytes(struct.pack("<4sHHI", b"LM2V", pkg_ver, 12, 0))
+        _REAL_ENSURE_ASSETS_DEPLOYED()
+        assert target.read_bytes() == pkg.read_bytes()
+
+    # A same-version, same-width (or newer) hot-swapped custom file must not be overwritten.
+    custom = struct.pack("<4sHHI", b"LM2V", pkg_ver, pkg_k, 0) + b"custom-marker"
     target.write_bytes(custom)
     _REAL_ENSURE_ASSETS_DEPLOYED()
     assert target.read_bytes() == custom

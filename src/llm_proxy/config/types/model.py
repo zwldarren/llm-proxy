@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from llm_proxy.config.types.validation import ParameterOverridesValidators
 from llm_proxy.core.exceptions import ValidationError
 from llm_proxy.core.utils import read_field
-from llm_proxy.routing.types import TASK_TYPES
+from llm_proxy.routing.types import LEGACY_TASK_TYPE_ALIASES, TASK_TYPES
 
 #: Shared description for the ``supports_systemone`` capability flag, declared by
 #: the config model and both admin schemas: one copy instead of three drifting
@@ -560,9 +560,11 @@ class RoutingProfileValidators:
             raise ValidationError("routing_capabilities must be an object mapping task to score")
         valid_keys = frozenset((*TASK_TYPES, "overall"))
         normalized: dict[str, float] = {}
+        legacy_expansions: list[tuple[tuple[str, ...], float]] = []
         for raw_key, raw_val in v.items():
             key = str(raw_key).strip().lower()
-            if key not in valid_keys:
+            is_legacy = key in LEGACY_TASK_TYPE_ALIASES
+            if key not in valid_keys and not is_legacy:
                 raise ValidationError(
                     f"routing_capabilities key {raw_key!r} must be one of {sorted(valid_keys)}"
                 )
@@ -571,7 +573,13 @@ class RoutingProfileValidators:
                 raise ValidationError(
                     f"routing_capabilities[{key!r}] must be in [0, 1], got {score}"
                 )
-            normalized[key] = score
+            if is_legacy:
+                legacy_expansions.append((LEGACY_TASK_TYPE_ALIASES[key], score))
+            else:
+                normalized[key] = score
+        for targets, score in legacy_expansions:
+            for target in targets:
+                normalized.setdefault(target, score)
         return normalized or None
 
 
@@ -699,8 +707,9 @@ class ModelConfig(
         default=None,
         description=(
             "Per-task capability priors in [0, 1] for smart routing (keys: coding, "
-            "frontend_ui, math_reasoning, factual_qa, writing_translation, "
-            "extraction_format, analysis_strategy, general, plus optional 'overall' override)"
+            "frontend_ui, graphics_3d, math_reasoning, factual_qa, creative_writing, "
+            "translation, extraction_format, analysis_strategy, general, plus optional "
+            "'overall' override)"
         ),
     )
     routing_benchmark_slug: str | None = Field(

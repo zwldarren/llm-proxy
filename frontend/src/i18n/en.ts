@@ -1430,9 +1430,11 @@ export default {
     routingCapabilityLabel: {
       coding: "Coding",
       frontend_ui: "Frontend & UI",
+      graphics_3d: "3D & graphics",
       math_reasoning: "Math reasoning",
       factual_qa: "Factual Q&A",
-      writing_translation: "Writing & translation",
+      creative_writing: "Creative writing",
+      translation: "Translation",
       extraction_format: "Extraction & formatting",
       analysis_strategy: "Analysis & strategy",
       general: "General",

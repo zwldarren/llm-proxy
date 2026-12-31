@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from llm_proxy.routing.types import TASK_TYPES, Tier
+from llm_proxy.routing.types import LEGACY_TASK_TYPE_ALIASES, TASK_TYPES, Tier
 
 # Logit layout: 0..2 = SIMPLE/MEDIUM/COMPLEX, 3 = escalation logit, 4..k-1 = task types.
 N_TIER_LOGITS = 3
@@ -451,10 +451,86 @@ class LocalSemanticSignal:
         bias = self._bias
         k = self._k
         count = 0
-        # Fast unrolled accumulators for common logit widths (current 12, legacy 10)
+        # Fast unrolled accumulators for common logit widths (current 14, legacy 13/12/10)
         # keep long-prompt latency under 2 ms in pure Python; other widths fall back
         # to a dynamic accumulator list.
-        if k == 12:
+        if k == 14:
+            a0 = a1 = a2 = a3 = a4 = a5 = a6 = a7 = a8 = a9 = a10 = a11 = a12 = a13 = 0.0
+            for group in _fold_units(text, self._vocab):
+                for key in group:
+                    row = table[key]
+                    count += 1
+                    a0 += row[0]
+                    a1 += row[1]
+                    a2 += row[2]
+                    a3 += row[3]
+                    a4 += row[4]
+                    a5 += row[5]
+                    a6 += row[6]
+                    a7 += row[7]
+                    a8 += row[8]
+                    a9 += row[9]
+                    a10 += row[10]
+                    a11 += row[11]
+                    a12 += row[12]
+                    a13 += row[13]
+            if count == 0:
+                return None
+            inv = 1.0 / count
+            logits = [
+                a0 * inv + bias[0],
+                a1 * inv + bias[1],
+                a2 * inv + bias[2],
+                a3 * inv + bias[3],
+                a4 * inv + bias[4],
+                a5 * inv + bias[5],
+                a6 * inv + bias[6],
+                a7 * inv + bias[7],
+                a8 * inv + bias[8],
+                a9 * inv + bias[9],
+                a10 * inv + bias[10],
+                a11 * inv + bias[11],
+                a12 * inv + bias[12],
+                a13 * inv + bias[13],
+            ]
+        elif k == 13:
+            a0 = a1 = a2 = a3 = a4 = a5 = a6 = a7 = a8 = a9 = a10 = a11 = a12 = 0.0
+            for group in _fold_units(text, self._vocab):
+                for key in group:
+                    row = table[key]
+                    count += 1
+                    a0 += row[0]
+                    a1 += row[1]
+                    a2 += row[2]
+                    a3 += row[3]
+                    a4 += row[4]
+                    a5 += row[5]
+                    a6 += row[6]
+                    a7 += row[7]
+                    a8 += row[8]
+                    a9 += row[9]
+                    a10 += row[10]
+                    a11 += row[11]
+                    a12 += row[12]
+            if count == 0:
+                return None
+            inv = 1.0 / count
+            logits = [
+                a0 * inv + bias[0],
+                a1 * inv + bias[1],
+                a2 * inv + bias[2],
+                a3 * inv + bias[3],
+                a4 * inv + bias[4],
+                a5 * inv + bias[5],
+                a6 * inv + bias[6],
+                a7 * inv + bias[7],
+                a8 * inv + bias[8],
+                a9 * inv + bias[9],
+                a10 * inv + bias[10],
+                a11 * inv + bias[11],
+                a12 * inv + bias[12],
+            ]
+        elif k == 12:
             a0 = a1 = a2 = a3 = a4 = a5 = a6 = a7 = a8 = a9 = a10 = a11 = 0.0
             for group in _fold_units(text, self._vocab):
                 for key in group:
@@ -542,10 +618,20 @@ class LocalSemanticSignal:
         confidence = tier_probs_list[best_idx]
         tier_probs = {name: tier_probs_list[i] for i, name in enumerate(tier_names)}
         raw_task_probs = {name: task_probs_list[i] for i, name in enumerate(self._task_names)}
-        # Expose all canonical TASK_TYPES even when serving a legacy v1/v2 asset
-        # (uncovered newer categories get 0.0 mass while preserving sum == 1.0).
-        task_probs = {name: raw_task_probs.get(name, 0.0) for name in TASK_TYPES}
+        # Expose all canonical TASK_TYPES even when serving a legacy asset
+        # (retired labels split mass evenly across their replacements; uncovered
+        # newer categories get 0.0 mass while preserving sum == 1.0).
+        expanded_probs: dict[str, float] = {}
         for name, prob in raw_task_probs.items():
+            targets = LEGACY_TASK_TYPE_ALIASES.get(name)
+            if targets is not None and not any(t in raw_task_probs for t in targets):
+                share = prob / len(targets)
+                for target in targets:
+                    expanded_probs[target] = expanded_probs.get(target, 0.0) + share
+            else:
+                expanded_probs[name] = expanded_probs.get(name, 0.0) + prob
+        task_probs = {name: expanded_probs.get(name, 0.0) for name in TASK_TYPES}
+        for name, prob in expanded_probs.items():
             if name not in task_probs:
                 task_probs[name] = prob
         task_type = max(task_probs, key=lambda k_name: task_probs[k_name])

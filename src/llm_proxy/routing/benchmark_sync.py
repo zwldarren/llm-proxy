@@ -62,6 +62,9 @@ _DESIGN_ARENA_SPECS: frozendict[tuple[str, str], tuple[float, float, float]] = f
         ("agents", "webapps"): (0.008174, -10.6527, 1.5),
         ("models", "dataviz"): (0.009481, -12.7702, 1.2),
         ("models", "website"): (0.010989, -15.2797, 1.0),
+        ("models", "3d"): (0.005393, -7.6326, 2.5),
+        ("agents", "blender3d"): (0.002206, -2.7396, 2.0),
+        ("models", "gamedev"): (0.005395, -7.5463, 1.5),
         ("agents", "spreadsheet"): (0.003380, -4.5839, 0.6),
     }
 )
@@ -75,6 +78,11 @@ _DESIGN_ARENA_FRONTEND_KEYS: tuple[tuple[str, str], ...] = (
     ("agents", "webapps"),
     ("models", "dataviz"),
 )
+_DESIGN_ARENA_3D_KEYS: tuple[tuple[str, str], ...] = (
+    ("models", "3d"),
+    ("agents", "blender3d"),
+)
+_DESIGN_ARENA_GAMEDEV_KEYS: tuple[tuple[str, str], ...] = (("models", "gamedev"),)
 _DESIGN_ARENA_AGENTIC_KEYS: tuple[tuple[str, str], ...] = (
     ("agents", "fullstack"),
     ("agents", "webapps"),
@@ -1130,6 +1138,8 @@ def extract_benchmark_details(
     coding_agent_cal = _calibrated_aa(aa, "coding_agent_index", cal)
     da_coding_cal = _calibrated_design_arena(elos, _DESIGN_ARENA_CODING_KEYS, cal)
     da_frontend_cal = _calibrated_design_arena(elos, _DESIGN_ARENA_FRONTEND_KEYS, cal)
+    da_3d_cal = _calibrated_design_arena(elos, _DESIGN_ARENA_3D_KEYS, cal)
+    da_gamedev_cal = _calibrated_design_arena(elos, _DESIGN_ARENA_GAMEDEV_KEYS, cal)
     da_agentic_cal = _calibrated_design_arena(elos, _DESIGN_ARENA_AGENTIC_KEYS, cal)
     da_structured_cal = _calibrated_design_arena(elos, _DESIGN_ARENA_STRUCTURED_KEYS, cal)
     tau_cal = _calibrated_or_metric(native, "tau_bench", cal)
@@ -1145,6 +1155,11 @@ def extract_benchmark_details(
     frontend_ui = _fuse_signals(
         overall,
         ((da_frontend_cal, 3.0), (coding_agent_cal, 1.0)),
+    )
+
+    graphics_3d = _fuse_signals(
+        overall,
+        ((da_3d_cal, 3.0), (da_gamedev_cal, 1.0), (coding_agent_cal, 0.75)),
     )
 
     agentic_signals = ((coding_agent_cal, 2.5), (tau_cal, 2.5), (da_agentic_cal, 1.5))
@@ -1187,9 +1202,13 @@ def extract_benchmark_details(
         ),
         cal,
     )
-    writing = _fuse_signals(
+    creative_writing = _fuse_signals(
         overall,
-        ((multilingual_cal, 2.5), (prose_cal, 1.5)),
+        ((prose_cal, 2.0),),
+    )
+    translation = _fuse_signals(
+        overall,
+        ((multilingual_cal, 3.0),),
     )
 
     extraction = _fuse_signals(
@@ -1216,9 +1235,11 @@ def extract_benchmark_details(
     task_values = {
         "coding": coding,
         "frontend_ui": frontend_ui,
+        "graphics_3d": graphics_3d,
         "math_reasoning": math_score,
         "factual_qa": factual,
-        "writing_translation": writing,
+        "creative_writing": creative_writing,
+        "translation": translation,
         "extraction_format": extraction,
         "analysis_strategy": analysis_strategy,
         "general": overall,

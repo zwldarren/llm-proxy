@@ -9,6 +9,8 @@ from pathlib import Path
 
 import platformdirs
 
+from llm_proxy.routing.flywheel.judge_label import add_judge_label_arguments
+from llm_proxy.routing.flywheel.judge_label import run_from_args as cmd_judge_label
 from llm_proxy.routing.flywheel.label import ROLES, dump_items, load_items, run_labeling
 from llm_proxy.routing.flywheel.sources import iter_corpus_prompts, iter_request_log_prompts
 from llm_proxy.routing.flywheel.store import LabelStore
@@ -229,6 +231,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--out-calibration", help="calibration JSON path to write when the gate passes"
     )
     train.set_defaults(func=cmd_train)
+
+    judge_label = sub.add_parser(
+        "judge-label",
+        help="batch-label prompts with a System One judge into soft-label JSONL",
+    )
+    add_judge_label_arguments(judge_label)
+    judge_label.set_defaults(func=cmd_judge_label)
 
     return parser
 

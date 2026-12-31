@@ -393,3 +393,16 @@ produces a separate v2 asset to evaluate before replacing the bundled one.
   enriches with OpenRouter's native `/api/v1/benchmarks` when an OpenRouter API
   key is configured, and fuses all usable signals per task. Native enrichment
   failures keep the previous native snapshot instead of clearing it.
+- **Split `writing_translation` into `creative_writing` and `translation`.**
+  `TASK_TYPES` now has nine canonical domains (`creative_writing` and
+  `translation` replace `writing_translation`); judge rubric bumps to v6,
+  `benchmark_sync` maps `multilingual_index` directly to `translation` while
+  keeping prose indices on `creative_writing`, `LM2V` v3 packs `k=13` logits
+  (`k=13` logits), and legacy `writing_translation` keys in configs or older
+  assets expand cleanly into both replacement domains.
+- **Add `graphics_3d` as the tenth canonical domain.** `TASK_TYPES` adds
+  `graphics_3d` (Blender/bpy, Geometry Nodes, Three.js/WebGL, CAD/OpenSCAD,
+  GLSL/HLSL shaders); judge rubric bumps to v7, `benchmark_sync` calibrates and
+  fuses OpenRouter Design Arena `models/3d`, `agents/blender3d`, and
+  `models/gamedev` ELOs onto `graphics_3d`, and `LM2V` v3 packs `k=14` logits
+  with automatic `(version, k)` deployed-asset upgrades.

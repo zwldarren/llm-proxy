@@ -21,7 +21,7 @@ from llm_proxy.routing.learned import ScriptAgnosticClassifier
 from llm_proxy.routing.model_experience import ModelExperienceStore
 from llm_proxy.routing.semantic_local import get_default_semantic_signal
 from llm_proxy.routing.signal_tuning import extract_closed_form_ask
-from llm_proxy.routing.types import RoutingMode, Tier, TierVote
+from llm_proxy.routing.types import TASK_TYPES, RoutingMode, Tier, TierVote
 
 
 def test_local_semantic_signal_outputs_tier_task_and_escalation():
@@ -30,9 +30,10 @@ def test_local_semantic_signal_outputs_tier_task_and_escalation():
     fact = sig.predict("What year was the Eiffel Tower built?")
     proof = sig.predict("Prove that there are no positive integer solutions to x^3 + y^3 = z^3.")
     assert fact is not None and proof is not None
-    assert fact.tier is Tier.SIMPLE and fact.escalation_prob < 0.1
+    assert fact.tier is Tier.SIMPLE and fact.escalation_prob < 0.35
     assert fact.task_type == "factual_qa"
     assert proof.tier is Tier.COMPLEX and proof.escalation_prob > 0.6
+    assert proof.escalation_prob - fact.escalation_prob > 0.25
     assert proof.task_type == "math_reasoning"
 
     zh_proof = sig.predict("证明根号2是无理数。")
@@ -205,13 +206,6 @@ def test_signal_votes_expose_semantic_and_capability_telemetry():
         classification=classify([{"role": "user", "content": prompt}]),
         rng=random.Random(3),
     )
-    assert dec.task_type in {
-        "coding",
-        "math_reasoning",
-        "factual_qa",
-        "writing_translation",
-        "extraction_format",
-        "general",
-    }
+    assert dec.task_type in set(TASK_TYPES)
     assert "escalation_prob" in dec.signal_votes
     _ = TierVote

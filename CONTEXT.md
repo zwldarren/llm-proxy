@@ -212,7 +212,7 @@ One independent in-process vote on the routing tier: metadata (A), structural (B
 _Avoid_: classifier (that is signal B), heuristic, score
 
 **Task type**:
-The domain label (`coding`, `frontend_ui`, `math_reasoning`, `factual_qa`, `writing_translation`, `extraction_format`, `analysis_strategy`, `general`) used to blend per-model capability priors and bucket experience; emitted with soft probabilities by the local semantic head and judge. See ADR-0074.
+The domain label (`coding`, `frontend_ui`, `graphics_3d`, `math_reasoning`, `factual_qa`, `creative_writing`, `translation`, `extraction_format`, `analysis_strategy`, `general`) used to blend per-model capability priors and bucket experience; emitted with soft probabilities by the local semantic head and judge. See ADR-0074.
 _Avoid_: category, intent
 
 **Escalation probability**:

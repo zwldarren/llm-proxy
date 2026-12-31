@@ -7,9 +7,11 @@ describe("model routing constants", () => {
     expect([...ROUTING_CAPABILITY_KEYS]).toEqual([
       "coding",
       "frontend_ui",
+      "graphics_3d",
       "math_reasoning",
       "factual_qa",
-      "writing_translation",
+      "creative_writing",
+      "translation",
       "extraction_format",
       "analysis_strategy",
       "general",

@@ -51,9 +51,26 @@ def _synthetic_signal() -> tuple[LocalSemanticSignal, dict[str, tuple[float, ...
         [0.7, -0.5, 0.4],
         [-0.2, 0.6, 0.8],
         [-0.4, 0.8, 0.3],
+        [0.9, -0.2, 0.6],
+        [-0.3, 0.4, 0.9],
         [0.5, 0.5, 0.5],
     ]
-    bias = [0.11, -0.22, 0.33, -0.44, 0.55, 0.28, -0.66, 0.77, -0.88, 0.99, -0.31, -0.15]
+    bias = [
+        0.11,
+        -0.22,
+        0.33,
+        -0.44,
+        0.55,
+        0.28,
+        0.19,
+        -0.66,
+        0.77,
+        -0.88,
+        0.42,
+        0.99,
+        -0.31,
+        -0.15,
+    ]
     rows = {
         key: [sum(W[j][d] * embedding for d, embedding in enumerate(vec)) for j in range(N_LOGITS)]
         for key, vec in embeddings.items()
@@ -127,7 +144,12 @@ def test_legacy_v1_v2_and_custom_k_assets_load_cleanly():
         assert set(pred.task_probs) == set(TASK_TYPES)
         assert sum(pred.task_probs.values()) == pytest.approx(1.0, abs=1e-6)
         assert pred.task_probs["frontend_ui"] == 0.0
+        assert pred.task_probs["graphics_3d"] == 0.0
         assert pred.task_probs["analysis_strategy"] == 0.0
+        assert pred.task_probs["creative_writing"] == pytest.approx(
+            pred.task_probs["translation"], abs=1e-6
+        )
+        assert pred.task_probs["creative_writing"] > 0.0
 
     # Custom width (k = 9 -> 5 tasks) exercises the dynamic accumulator path.
     custom_tasks = ("coding", "frontend_ui", "math_reasoning", "analysis_strategy", "general")
@@ -231,11 +253,39 @@ def test_default_signal_loads_shipped_asset_and_smoke_predictions():
     assert frontend is not None
     assert frontend.task_type == "frontend_ui"
 
+    blender_3d = signal.predict(
+        "Create an interactive 3D solar system scene in Three.js with orbit controls "
+        "and custom GLSL shaders."
+    )
+    assert blender_3d is not None
+    assert blender_3d.task_type == "graphics_3d"
+    assert blender_3d.tier is not Tier.SIMPLE
+
+    zh_blender_3d = signal.predict(
+        "如何在 Blender 中给角色模型做干净的拓扑重布线（retopology）和 UV 展开？"
+    )
+    assert zh_blender_3d is not None
+    assert zh_blender_3d.task_type == "graphics_3d"
+    assert zh_blender_3d.tier is not Tier.SIMPLE
+
     strategy = signal.predict(
         "Conduct a SWOT and financial sensitivity analysis for a B2B SaaS pricing strategy."
     )
     assert strategy is not None
     assert strategy.task_type == "analysis_strategy"
+
+    translation = signal.predict(
+        "Translate this paragraph from English into natural Japanese: "
+        "Good morning, welcome to our team."
+    )
+    assert translation is not None
+    assert translation.task_type == "translation"
+
+    creative = signal.predict(
+        "Write a vivid short story about a lighthouse keeper who hears footsteps in the fog."
+    )
+    assert creative is not None
+    assert creative.task_type == "creative_writing"
 
     zh_factual = signal.predict("法国的首都是哪里？")
     assert zh_factual is not None
@@ -246,7 +296,19 @@ def test_default_signal_loads_shipped_asset_and_smoke_predictions():
     assert zh_math.task_type == "math_reasoning"
     assert zh_math.tier is not Tier.SIMPLE
 
-    for prediction in (factual, proof, code, frontend, strategy, zh_factual, zh_math):
+    for prediction in (
+        factual,
+        proof,
+        code,
+        frontend,
+        blender_3d,
+        zh_blender_3d,
+        strategy,
+        translation,
+        creative,
+        zh_factual,
+        zh_math,
+    ):
         assert all(0.0 <= p <= 1.0 for p in prediction.tier_probs.values())
         assert all(0.0 <= p <= 1.0 for p in prediction.task_probs.values())
         assert sum(prediction.tier_probs.values()) == pytest.approx(1.0, abs=1e-6)

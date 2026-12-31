@@ -19,6 +19,7 @@ from llm_proxy.config.types.model import ModelConfig, ModelProviderConfig
 from llm_proxy.core.provider_selector import enumerate_provider_mapping_groups
 from llm_proxy.routing.benchmark_sync import get_benchmark_store
 from llm_proxy.routing.types import (
+    LEGACY_TASK_TYPE_ALIASES,
     TASK_TYPES,
     CandidatePool,
     ModelPricing,
@@ -364,6 +365,7 @@ def _explicit_routing_values(model: ModelConfig) -> tuple[dict[str, float], floa
         raw.update(explicit)
 
     capabilities: dict[str, float] = {}
+    legacy_expansions: list[tuple[tuple[str, ...], float]] = []
     overall: float | None = None
     for raw_key, raw_value in raw.items():
         if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
@@ -374,6 +376,11 @@ def _explicit_routing_values(model: ModelConfig) -> tuple[dict[str, float], floa
             overall = value
         elif key in TASK_TYPES:
             capabilities[key] = value
+        elif key in LEGACY_TASK_TYPE_ALIASES:
+            legacy_expansions.append((LEGACY_TASK_TYPE_ALIASES[key], value))
+    for targets, value in legacy_expansions:
+        for target in targets:
+            capabilities.setdefault(target, value)
 
     if overall is None and isinstance(metadata, dict):
         raw_prior = metadata.get("quality_prior")

@@ -39,7 +39,7 @@ description: 使用 auto、fast、best 虚拟模型、本地复杂度分类、�
 | `supports_tools`         | 可选的工具调用覆写；设为 `false` 时在携带 `tools` 的请求中排除该模型（`null` 表示允许）                                                                                                                                        |
 | `routing_assignments`    | 将模型限定到特定模式（如 `["fast", "auto"]`）；不设表示所有模式                                                                                                                                                                |
 | `routing_effort_by_tier` | 可选的按档位 `reasoning_effort` 映射（`simple`、`medium`、`complex` → `none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`），在客户端未显式指定思考参数时自动注入；包含两个及以上不同档位值时也开启（模型，推理强度）联合竞争 |
-| `routing_capabilities`   | 可选的分领域能力先验（`0` 到 `1`）：`coding`、`frontend_ui`、`math_reasoning`、`factual_qa`、`writing_translation`、`extraction_format`、`analysis_strategy`、`general`、`overall`，在模型表单**路由**标签页的**高级路由覆盖项**中填写；按字段覆盖自动同步的先验                            |
+| `routing_capabilities`   | 可选的分领域能力先验（`0` 到 `1`）：`coding`、`frontend_ui`、`graphics_3d`、`math_reasoning`、`factual_qa`、`creative_writing`、`translation`、`extraction_format`、`analysis_strategy`、`general`、`overall`，在模型表单**路由**标签页的**高级路由覆盖项**中填写；按字段覆盖自动同步的先验（旧版 `writing_translation` 键会自动展开到 `creative_writing` 与 `translation`） |
 | `routing_benchmark_slug` | 可选的 OpenRouter 模型 ID 或规范 slug，用于指定该模型的同步基准评分来源（例如 `deepseek/deepseek-v4.1-flash-1214`）。设置后只匹配该目标；无法解析时不会获得同步先验，也不会静默回退到自动匹配                                                                 |
 | 定价                     | 预测成本是主要评分信号                                                                                                                                                                                                         |
 
@@ -57,8 +57,8 @@ description: 使用 auto、fast、best 虚拟模型、本地复杂度分类、�
   会被识别并降权。
 - **本地语义信号 C（Model2Vec 线性头折叠）**：内置静态向量线性分类器
   （`assets/semantic_head.bin`，纯 Python 推理，无任何运行时 ML 依赖，常规提问耗时
-  低于 0.1 ms），同时输出档位、连续升级概率和 `task_type`（`coding`、`frontend_ui`、
-  `math_reasoning`、`factual_qa`、`writing_translation`、`extraction_format`、
+  低于 0.1 ms），同时输出档位、连续升级概率和 `task_type`（`coding`、`frontend_ui`、`graphics_3d`、
+  `math_reasoning`、`factual_qa`、`creative_writing`、`translation`、`extraction_format`、
   `analysis_strategy`、`general`）。在 `smart_routing.semantic_signal` 下配置（默认开启，档位投票权重
   默认为 `0.08`，仅在高精度投票时参与集成，而 `task_type` 和连续升级概率直接用于
   选模；可通过 `asset_path` 指定自训练的资产）。`min_confidence` 只控制离散档位
@@ -68,7 +68,7 @@ description: 使用 auto、fast、best 虚拟模型、本地复杂度分类、�
   显式记录任务标签列表与 OOV 子词回退标志，并保持对旧版 v1/v2 自定义资产的向后兼容。
   离线蒸馏脚本 `routing/flywheel/distill_semantic.py` 还支持通过
   `--pairwise-data` / `--pairwise-weight` 引入真实强弱模型对战胜率数据，以及通过
-  `--judge-soft-labels` / `--judge-soft-weight`（配合 `--heuristic-weight`）引入 Judge v4/v5
+  `--judge-soft-labels` / `--judge-soft-weight`（配合 `--heuristic-weight`）引入 Judge v4–v7
   概率分布做 L2 正则交叉熵软标签蒸馏，所有外部数据源同样经过评测集前缀去污过滤。
 - **可选的 API 嵌入信号 C**：开启 `smart_routing.embedding_signal` 后，只在请求不
   简单且本地信号置信度不足时才调用远端 embedding，并与判定器并发执行。
@@ -103,8 +103,8 @@ description: 使用 auto、fast、best 虚拟模型、本地复杂度分类、�
   设为 `false` 则仅限首轮）。工具循环步骤、以助手结尾的轮次和后台请求
   （`/v1/responses` 的 `background: true`）从不触发判定。判定器只看到当前用户
   提问、配置数量的更早用户轮次以及能力标志，不包含助手或工具输出。
-- 除档位与升级概率外，判定器还会并行记录 `task_type` 任务分类（`coding`、`frontend_ui`、
-  `math_reasoning`、`factual_qa`、`writing_translation`、`extraction_format`、
+- 除档位与升级概率外，判定器还会并行记录 `task_type` 任务分类（`coding`、`frontend_ui`、`graphics_3d`、
+  `math_reasoning`、`factual_qa`、`creative_writing`、`translation`、`extraction_format`、
   `analysis_strategy`、`general`）到 `routing.judge.task_type`，在 System One 上不产生额外 Token 费用。
   实际生效（非影子模式）的结论会把 `task_type`（当结论为 `general` 而本地分类已识别出
   具体领域时保留本地结果）和 `escalation_probability` 传给选模阶段。

@@ -44,7 +44,7 @@ class TestRubric:
         assert ESCALATION_QUESTION not in build_judge_questions(include_escalation=False)
 
     def test_task_type_question_matches_canonical_task_types(self):
-        assert RUBRIC_VERSION == 5
+        assert RUBRIC_VERSION == 7
         question = build_judge_questions()[TASK_TYPE_QUESTION]
         assert question["type"] == "choice"
         assert set(question["criteria"]) == set(TASK_TYPES)

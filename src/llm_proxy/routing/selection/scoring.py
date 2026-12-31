@@ -200,9 +200,9 @@ def _knowledge_need(
         cue_multiplier += 0.04
     task_factor = 1.0
     normalized_task = (task_type or "").strip().lower()
-    if normalized_task in {"factual_qa", "general", "writing_translation"}:
+    if normalized_task in {"factual_qa", "general", "creative_writing"}:
         cue_multiplier += 0.05
-    elif normalized_task in {"math_reasoning", "coding", "frontend_ui"}:
+    elif normalized_task in {"math_reasoning", "coding", "frontend_ui", "graphics_3d"}:
         cue_multiplier -= 0.05
     elif not normalized_task:
         task_factor = 0.25
