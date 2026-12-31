@@ -30,6 +30,9 @@ description: 配置 Claude Code、OpenAI Codex、OpenCode、Pi、OMP 与 Hermes 
    curl http://localhost:8080/v1/models -H "Authorization: Bearer sk-your-proxy-key"
    ```
 
+   `GET /v1/models` 默认公开，因此在 **设置 → 安全策略** 中开启**模型列表需要 API
+   密钥**之前，请求头可以省略。开启后列表会按密钥白名单过滤。
+
 3. Base URL：OpenAI 协议的代理用 `http://localhost:8080/v1`，Anthropic
    协议的代理用 `http://localhost:8080`（它们自己会拼上 `/v1/messages`）。如果代理
    跑在容器、虚拟机或另一台机器上，把 `localhost` 换成运行 llm-proxy 的主机地址。

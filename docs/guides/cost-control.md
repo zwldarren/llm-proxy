@@ -26,7 +26,7 @@ Pricing can also vary by **context tiers** (above an input token threshold), **t
 
 ## 2. Budgets
 
-Budgets are checked on every billable request carrying an API key. Read endpoints (`GET` and `HEAD` under `/v1/*`, such as model lists, stored responses, files, and batch listings) still authenticate and apply rate limits, but are never blocked by budget so clients can still inspect available models when a key is exhausted.
+Budgets are checked on every billable request carrying an API key. Other read endpoints (`GET` and `HEAD` under `/v1/*`, such as stored responses, files, and batch listings) still authenticate and apply rate limits, but are never blocked by budget. `GET /v1/models` is public by default and never blocked; when **Require API Key for /v1/models** is enabled, it also authenticates and applies rate limits while staying exempt from budget.
 
 | Budget | Scope | Set in | Reset |
 | --- | --- | --- | --- |

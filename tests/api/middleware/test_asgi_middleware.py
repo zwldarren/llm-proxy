@@ -206,23 +206,16 @@ class TestBodyLimitRunsAsPureASGI:
 
     @staticmethod
     def _build_app() -> FastAPI:
+        from middleware_helpers import config_manager_with
+
         from llm_proxy.api.middleware.body_limit import BodySizeLimitMiddleware
-        from llm_proxy.config.types import (
-            ProxyAuthConfig,
-            ProxyConfig,
-            SecurityParams,
-            ServerParams,
-        )
+        from llm_proxy.config.types import SecurityParams
+        from llm_proxy.services import runtime_services
 
         app = FastAPI()
-        config_manager = MagicMock()
-        config_manager.get_cached_config.return_value = ProxyConfig(
-            server_params=ServerParams(
-                auth=ProxyAuthConfig(jwt_secret="a" * 32),
-                security=SecurityParams(max_request_body_size_bytes=16),
-            )
+        runtime_services(app).install_config_manager(
+            config_manager_with(security=SecurityParams(max_request_body_size_bytes=16))
         )
-        app.state.config_manager = config_manager
         app.add_middleware(BodySizeLimitMiddleware)
 
         @app.post("/echo")

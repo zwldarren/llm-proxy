@@ -2,19 +2,28 @@
 pageClass: api-reference kicker-models
 aside: false
 title: List Models (/v1/models)
-description: "List models allowed for the authenticated API key via GET /v1/models and GET /v1/models/{model_id}."
+description: "List the proxy's models via GET /v1/models. Public by default; enable Require API Key for /v1/models to require an API key and filter the list by its allowlist."
 ---
 
 # List models
 
-List the models this API key may call.
+List the models configured on the proxy.
 
 ::: endpoint GET /v1/models
-API key authentication only. `/v1/*` routes always require an API key, even when a
-valid admin JWT is present.
+Public by default: no credential is required and every configured model is
+listed. Enable **Require API Key for /v1/models** under **Settings → Security
+Policy** to require an API key and filter the list by that key's model
+allowlist. `/v1/*` never accepts a console JWT; the rule applies when
+authentication is enabled for this route.
 :::
 
 ```bash [Request]
+curl http://localhost:8080/v1/models
+```
+
+With **Require API Key for /v1/models** enabled:
+
+```bash [Request — authenticated]
 curl http://localhost:8080/v1/models \
   -H "Authorization: Bearer $LLM_PROXY_KEY"
 ```
@@ -40,7 +49,10 @@ for model in client.models.list():
 ## Response
 
 - `provider` is the highest-priority provider for that model.
-- The list is filtered by the API key's allowlist (`null` = all, `[]` = nothing).
+- With **Require API Key for /v1/models** enabled, the list is filtered by the API
+  key's allowlist (`null` = all, `[]` = nothing). With the setting off (the
+  default), the list contains every configured model regardless of any credential
+  sent.
 - `auto`, `fast`, `best` appear with `"provider": "routing"` when smart routing is
   enabled.
 - No `created`/`owned_by` fields and no pagination.

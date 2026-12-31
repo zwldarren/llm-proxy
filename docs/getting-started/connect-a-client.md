@@ -74,9 +74,10 @@ Note the different base URL: the Anthropic SDK appends `/v1/messages` itself, so
 | `Authorization: Bearer sk-…` | `/v1/*`, `/servers/*` |
 | `x-api-key: sk-…` | `/v1/*`, `/servers/*` |
 
-Console JWTs are not accepted on proxy routes. Use an API key. WebSocket
-clients (`/v1/responses`, `/v1/realtime`) can also pass `?api_key=…`, though headers
-are preferred because query strings can end up in access logs.
+`GET /v1/models` is public by default and needs no credential. Console JWTs are not
+accepted on proxy routes. Use an API key. WebSocket clients (`/v1/responses`,
+`/v1/realtime`) can also pass `?api_key=…`, though headers are preferred because
+query strings can end up in access logs.
 
 ## Which model name do I send?
 
@@ -87,14 +88,17 @@ are preferred because query strings can end up in access logs.
   picks a real model. Otherwise these names fail with `500 configuration_error`. See
   the warning at the top of this page.
 
-List what a key may use:
+List the available models:
 
 ```bash
-curl $LLM_PROXY_URL/v1/models -H "Authorization: Bearer $LLM_PROXY_KEY"
+curl $LLM_PROXY_URL/v1/models
 ```
 
-The list is filtered by the key's allowlist, and includes the virtual models only when
-smart routing is on.
+`GET /v1/models` is public by default and lists every configured model. If you
+enable **Require API Key for /v1/models** under **Settings → Security Policy**, add
+`-H "Authorization: Bearer $LLM_PROXY_KEY"`; the list is then filtered by that
+key's allowlist. Either way, the virtual models appear only when smart routing is
+on.
 
 ## Where to go next
 

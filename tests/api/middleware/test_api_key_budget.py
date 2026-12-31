@@ -15,7 +15,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from middleware_helpers import build_auth_info, split_budget_fields
+from middleware_helpers import build_auth_info, config_manager_with_security, split_budget_fields
 
 from llm_proxy.api import gate as mcp_proxy_module
 from llm_proxy.api.gate import (
@@ -33,6 +33,7 @@ from llm_proxy.api.middleware.api_key_cache import (
 )
 from llm_proxy.core.budget import BudgetEnvelope, get_effective_budget_start_ts
 from llm_proxy.security.passwords import hash_api_key
+from llm_proxy.services import runtime_services
 
 
 def _cached_key(**overrides: Any) -> CachedApiKey:
@@ -583,8 +584,9 @@ class TestV1MiddlewareBudgetResponse:
         from llm_proxy.api.middleware.api_key_auth import ApiKeyAuthMiddleware
 
         app = FastAPI()
-        # The middleware skips auth entirely when no config manager is present.
-        app.state.config_manager = MagicMock()
+        runtime_services(app).install_config_manager(
+            config_manager_with_security(models_endpoint_auth_required=True)
+        )
 
         app.add_middleware(ApiKeyAuthMiddleware)
 

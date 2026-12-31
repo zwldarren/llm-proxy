@@ -26,12 +26,25 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 
+def _database_url() -> str:
+    """Database URL for this Alembic run.
+
+    The migration CLI passes an explicit override through ``config.attributes`` so one
+    process can migrate a source and target database in turn; normal startup reads the
+    process-wide configuration.
+    """
+    override = config.attributes.get("database_url")
+    if isinstance(override, str) and override:
+        return override
+    return get_db_url()
+
+
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode.
 
     Configures the context with a URL instead of an Engine, so no DBAPI is needed.
     """
-    url = get_db_url()
+    url = _database_url()
     context.configure(
         url=url,
         target_metadata=target_metadata,
@@ -92,7 +105,7 @@ def do_run_migrations(connection: Connection) -> None:
 async def run_async_migrations() -> None:
     """Run migrations in 'online' mode with async engine."""
     connectable = create_async_engine(
-        get_db_url(),
+        _database_url(),
         poolclass=pool.NullPool,
     )
 

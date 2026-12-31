@@ -35,6 +35,10 @@ uv run llm-proxy --build-frontend
 
 管理员可以在 **设置 → 关于**（`GET /api/system/info`）查看更新。服务会将当前版本与 GitHub 最新标签对比，结果缓存 6 小时（加 `?force=true` 可绕过缓存，每分钟最多一次）。设置 `UPDATE_CHECK__ENABLED=false` 可关闭外发版本检查。
 
+### 从 SQLite 迁移到 PostgreSQL
+
+先停止代理并备份 SQLite 数据库，再按[PostgreSQL 与 Redis → 从 SQLite 迁移到 PostgreSQL](/zh/deployment/databases#migrating-from-sqlite-to-postgresql)操作。迁移命令会升级两边表结构、复制所有表（含 `server_config` 中的机密）、重置 PostgreSQL 序列，并拒绝写入非空目标库。确认 PostgreSQL 实例正常前请保留 SQLite 备份。
+
 ## 备份 {#backups}
 
 ### PostgreSQL

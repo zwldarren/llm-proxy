@@ -35,6 +35,10 @@ uv run llm-proxy --build-frontend
 
 Admins can check for updates under **Settings → About** (`GET /api/system/info`). The running version is compared against the latest GitHub tag and cached for 6 hours (`?force=true` bypasses the cache at most once per minute). Set `UPDATE_CHECK__ENABLED=false` to disable outbound update checks.
 
+### Migrating from SQLite to PostgreSQL
+
+Stop the proxy, back up the SQLite database, and follow [PostgreSQL & Redis → Migrating from SQLite to PostgreSQL](databases.md#migrating-from-sqlite-to-postgresql). The migration command upgrades both schemas, copies every table (including `server_config` secrets), resets PostgreSQL sequences, and refuses a non-empty target. Keep the SQLite backup until the PostgreSQL instance is verified.
+
 ## Backups
 
 ### PostgreSQL

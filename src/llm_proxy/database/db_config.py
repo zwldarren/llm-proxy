@@ -10,6 +10,15 @@ logger = get_logger(__name__)
 DEFAULT_DB_PATH = Path(platformdirs.user_data_dir("llm-proxy", ensure_exists=True)) / "config.db"
 
 
+def normalize_database_url(database_url: str) -> str:
+    """Rewrite bare PostgreSQL URL schemes to the asyncpg driver."""
+    if database_url.startswith("postgresql://"):
+        return database_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    if database_url.startswith("postgres://"):
+        return database_url.replace("postgres://", "postgresql+asyncpg://", 1)
+    return database_url
+
+
 def get_db_url() -> str:
     """Resolve the database URL.
 
@@ -24,11 +33,7 @@ def get_db_url() -> str:
 
     database_url = settings.database_url
     if database_url:
-        if database_url.startswith("postgresql://"):
-            database_url = database_url.replace("postgresql://", "postgresql+asyncpg://", 1)
-        elif database_url.startswith("postgres://"):
-            database_url = database_url.replace("postgres://", "postgresql+asyncpg://", 1)
-        return database_url
+        return normalize_database_url(database_url)
 
     db_path = settings.db_path or str(DEFAULT_DB_PATH)
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)

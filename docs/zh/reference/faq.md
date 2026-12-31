@@ -7,7 +7,11 @@ description: LLM Proxy 常见问题解答：API 密钥与控制台登录区别�
 
 ## 控制台登录能当 API 密钥用吗？
 
-不能。控制台 JWT 仅在 `/api/*` 上有效，客户端必须在 `/v1/*` 和 `/servers/*` 上使用 API 密钥（`sk-…`）。反过来，API 密钥在 `/api/*` 上也会被拒绝。
+不能。控制台 JWT 仅在 `/api/*` 上有效，客户端在 `/v1/*` 和 `/servers/*` 上使用 API 密钥（`sk-…`），但 `GET /v1/models` 默认公开。反过来，API 密钥在 `/api/*` 上也会被拒绝。
+
+## 能把现有的 SQLite 数据库迁移到 PostgreSQL 吗？
+
+可以。先停止代理、备份 SQLite 文件，创建一个空的 PostgreSQL 数据库，然后运行 `llm-proxy-migrate --source /path/to/config.db --target postgresql://user:pass@host:5432/llmproxy`。它会复制所有表（包括密钥、API 密钥、提供商和用量历史）、重置序列，并拒绝写入非空目标库。见 [PostgreSQL 与 Redis → 从 SQLite 迁移到 PostgreSQL](/zh/deployment/databases#migrating-from-sqlite-to-postgresql)。
 
 ## 密钥丢了还能找回吗？
 

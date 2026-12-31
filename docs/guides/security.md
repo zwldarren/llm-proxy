@@ -10,7 +10,7 @@ LLM Proxy sits between your applications and paid upstream APIs, stores provider
 
 | Credential | Storage | Notes |
 | --- | --- | --- |
-| API keys (`sk-…`) | SHA-256 digest | Plaintext shown once; used on `/v1/*` and `/servers/*` only. Keys are 256 random bits, so indexed SHA-256 lookup is sufficient |
+| API keys (`sk-…`) | SHA-256 digest | Plaintext shown once; used on `/v1/*` and `/servers/*` only. Keys are 256 random bits, so indexed SHA-256 lookup is sufficient. `GET /v1/models` is public by default |
 | Console sessions | HS256 JWT, 24 h, no refresh, in an `HttpOnly` `/api` cookie | `/api/*` only; invalidated by password, role, or deactivation changes. Unsafe cookie requests require the `X-CSRF-Token` double-submit header |
 | Playground session keys | `HttpOnly` `/v1` cookie, 24 h | Browser-only transport for the console; explicit `Authorization` or `x-api-key` headers take precedence |
 | User passwords | Argon2id (19 MiB), 8–72 chars with mixed character classes | Forced change for admin-created accounts; legacy bcrypt hashes are rehashed on next sign-in |
@@ -37,6 +37,7 @@ LLM Proxy sits between your applications and paid upstream APIs, stores provider
 | Redis fail mode | `redis_rate_limit_fail_closed=true` | Blocks requests when Redis errors; safer for public deployments |
 | Login lockout | **Off by default.** When enabled: 5 failures / 15 min per username | Off by default so an attacker who knows a username cannot lock out the account. Per-IP `auth.login` limits and the auth failure delay still apply |
 | API-key IP lockout | **Off by default.** When enabled: 10 failures / 5 min per **client IP** | Off by default because one bad client can lock out everyone behind a shared NAT or corporate egress (and in local dev, all traffic is `127.0.0.1`). Enable for instances exposed to untrusted networks. Applies to `/v1/*` and `/servers/*`; the auth failure delay still applies |
+| Model list authentication | **Off by default** | `GET /v1/models` is public and lists every configured model. Enable **Require API Key for /v1/models** under **Settings → Security Policy** if model names are sensitive; the route then requires a valid API key and filters the list by its allowlist |
 | Model allowlist rejection | 403, not counted as an auth failure | The key is already authenticated, so requesting a disallowed model does not trigger IP lockout or failure delay |
 | WebSocket quotas | Budget checked before each billable turn | `/v1/responses` re-checks the key before every `response.create`; `/v1/realtime` checks before forwarding `response.create` and after each completed turn. Enforcement is best-effort because spend is cached for 15 s and usage is written asynchronously, so bursts or in-flight turns can overshoot the cap |
 | Auth failure delay | 100 ms ±10% jitter | Slows brute-force attempts; keep enabled on public instances |
@@ -91,7 +92,7 @@ See [MCP Servers](../admin/mcp.md#security-policy).
 - Request and response bodies are off by default (`log_input_output`). Every row still records status, tokens, cost, routing, and audit metadata, while content payloads are stored as `{"_bodies_disabled": true}` (including request/response bodies, upstream error bodies, and MCP/web-search arguments and results). Error classification and stack traces are kept. Turn body logging on only when needed for debugging, then turn it back off. It is a master switch: `x-log-full: true` cannot override it for a single request.
 - Masking is on by default; add custom field names under **Sensitive keys**. Masked values keep their first 3 and last 4 characters (values of 8 characters or fewer become `***`). The built-in set covers `Authorization`, `x-api-key`, `Cookie`/`Set-Cookie` headers, request/response bodies, and MCP/tool arguments.
 - Sampling reduces body capture (when body logging is enabled) without losing metadata. Sampled-out bodies are stored as `{"_sampled_out": true}`, and `x-log-full: true` forces full capture for a single request.
-- Retention defaults to 30 days for logs, audit logs, and usage records. Shorten it for sensitive workloads.
+- Request logs and usage records default to 30 days. Audit logs use the separate **Audit Retention Days** setting (empty inherits the log window; `0` keeps them forever), and batch rows use **Batch Retention Period** (default 30 days). Shorten the windows for sensitive workloads.
 - Verify the audit chain regularly from **Logs → Audit Logs → Verify Integrity** and record the result. A failing chain indicates the audit history was altered.
 - There is no bulk export endpoint; treat database access as access to all logs and restrict it accordingly.
 

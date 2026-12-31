@@ -80,7 +80,7 @@ To correlate traces, send `x-langfuse-trace-id` (or `x-trace-id`) on a request s
 
 ## Operational hygiene
 
-- Logs default to 30 days of retention; audit logs and usage records share the same window. Adjust this in [Settings → Log Management](../admin/settings.md#log-management), or clean up manually with `DELETE /api/logs/cleanup?older_than_days=N` (admin-only; omitting the parameter applies the configured retention window, and both request logs and usage records are pruned). Add `delete_all=true` to wipe both tables regardless of age. Batch files and job rows use their own **Batch Retention Period** (default 30 days) and are not affected by manual log cleanup.
+- Request logs and usage records default to 30 days. Audit logs use a separate **Audit Retention Days** setting (empty inherits the log window; `0` keeps them forever), and batch files/jobs use **Batch Retention Period** (default 30 days). Adjust retention in [Settings → Log Management](../admin/settings.md#log-management), or clean up manually with `DELETE /api/logs/cleanup?older_than_days=N` (admin-only; omitting the parameter applies the configured retention window, and request logs, audit rows, and usage records older than the cutoff are pruned together). Add `delete_all=true` to wipe request logs (including audit rows) and usage records regardless of age. Batch files and job rows are not affected by manual log cleanup.
 - Keep `sampling_rate` at `1.0` while investigating issues; lower it to reduce storage without losing metadata.
 - Usage and logs are stored in the database; see [Upgrades & Backups](../deployment/upgrades.md#backups).
 - If you see dropped-record warnings in application logs, increase `LOG_WRITE_QUEUE_SIZE` or `USAGE_WRITE_QUEUE_SIZE` and restart.

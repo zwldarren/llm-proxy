@@ -249,11 +249,12 @@ async def reclaim_sqlite_space(session: AsyncSession) -> None:
     await session.commit()
 
 
-def run_migrations() -> None:
+def run_migrations(database_url: str | None = None) -> None:
     """Run Alembic migrations synchronously, via ``asyncio.to_thread()``.
 
     Alembic's ``env.py`` uses ``asyncio.run()`` internally, which is safe here
-    because the thread has no running event loop.
+    because the thread has no running event loop. ``database_url`` targets one
+    explicit database instead of the process-wide configured URL.
     """
     from pathlib import Path
 
@@ -277,6 +278,8 @@ def run_migrations() -> None:
         )
 
     config = Config(str(alembic_ini))
+    if database_url is not None:
+        config.attributes["database_url"] = database_url
     logger.info("Running database migrations...")
     command.upgrade(config, "head")
     logger.info("Database migrations completed successfully")

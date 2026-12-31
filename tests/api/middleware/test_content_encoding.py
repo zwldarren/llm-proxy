@@ -3,32 +3,25 @@
 import gzip
 import zlib
 from compression import zstd
-from unittest.mock import MagicMock
 
 import brotli
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from middleware_helpers import config_manager_with
 
 from llm_proxy.api.middleware.content_encoding import ContentEncodingMiddleware
 from llm_proxy.api.middleware.form_encoded import FormEncodedMiddleware
-from llm_proxy.config.types import ProxyAuthConfig, ProxyConfig, SecurityParams, ServerParams
+from llm_proxy.config.types import SecurityParams
 from llm_proxy.services import runtime_services
-
-_TEST_AUTH = ProxyAuthConfig(jwt_secret="a" * 32)
 
 
 def _build_app(max_bytes: int = 10 * 1024 * 1024, *, with_form: bool = False) -> FastAPI:
     """Build an app running the decompression middleware over an echo endpoint."""
     app = FastAPI()
-    config_manager = MagicMock()
-    config_manager.get_cached_config.return_value = ProxyConfig(
-        server_params=ServerParams(
-            auth=_TEST_AUTH,
-            security=SecurityParams(max_request_body_size_bytes=max_bytes),
-        )
+    runtime_services(app).install_config_manager(
+        config_manager_with(security=SecurityParams(max_request_body_size_bytes=max_bytes))
     )
-    runtime_services(app).install_config_manager(config_manager)
     if with_form:
         # Registered after content_encoding so form conversion runs after
         # decompression (same relative order as the real app).
@@ -238,11 +231,7 @@ async def test_admission_precedes_body_read(monkeypatch):
             events.append(f"replace:{data.decode()}")
 
     app = FastAPI()
-    config_manager = MagicMock()
-    config_manager.get_cached_config.return_value = ProxyConfig(
-        server_params=ServerParams(auth=_TEST_AUTH)
-    )
-    runtime_services(app).install_config_manager(config_manager)
+    runtime_services(app).install_config_manager(config_manager_with())
     scope = {
         "type": "http",
         "http_version": "1.1",

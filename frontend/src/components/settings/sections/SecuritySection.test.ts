@@ -21,6 +21,16 @@ function mountSection(config: Partial<SecurityConfig> = {}) {
 }
 
 describe("SecuritySection", () => {
+  it("keeps /v1/models public by default and lets operators require a key", async () => {
+    const wrapper = mountSection();
+    const row = wrapper.get('[data-setting-title="Require API Key for /v1/models"]');
+    const toggle = row.get('[role="switch"]');
+    expect(toggle.attributes("aria-checked")).toBe("false");
+
+    await toggle.trigger("click");
+    expect(toggle.attributes("aria-checked")).toBe("true");
+  });
+
   it("places Disable Throttling in a bottom danger zone with the alert above the switch", async () => {
     const wrapper = mountSection({ rate_limit_disabled: false });
     const danger = wrapper.get('section[aria-labelledby="security-danger-zone-heading"]');

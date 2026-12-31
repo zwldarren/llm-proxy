@@ -93,6 +93,13 @@ def test_security_schemes_are_declared():
     assert spec["security"] == [{"ApiKeyBearer": []}, {"ApiKeyHeader": []}]
 
 
+def test_models_operation_declares_optional_auth():
+    """The public default and the opt-in setting mean auth is optional, not absent."""
+    operation = _v1_spec()["paths"]["/v1/models"]["get"]
+
+    assert operation["security"] == [{}, {"ApiKeyBearer": []}, {"ApiKeyHeader": []}]
+
+
 def test_undocumented_v1_route_fails_generation():
     """A new /v1 route without an overlay must fail loudly, not ship undocumented."""
     stub = _StubApp(

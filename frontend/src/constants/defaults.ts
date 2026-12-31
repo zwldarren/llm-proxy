@@ -249,6 +249,7 @@ export const DEFAULT_RESILIENCE: ResilienceConfig = {
 };
 
 export const DEFAULT_SECURITY: SecurityConfig = {
+  models_endpoint_auth_required: false,
   login_lockout_enabled: false,
   max_failed_login_attempts: 5,
   lockout_duration_seconds: 900,

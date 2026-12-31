@@ -1,30 +1,22 @@
 """Tests for named rate-limit buckets and DB-backed overrides."""
 
-from unittest.mock import MagicMock
-
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from middleware_helpers import config_manager_with
 
 from llm_proxy.api.middleware import rate_limiting
 from llm_proxy.api.middleware.rate_limiting import (
     RateLimitManager,
     resolve_rate_limit_value,
 )
-from llm_proxy.config.types import ProxyAuthConfig, ProxyConfig, ServerParams
 from llm_proxy.config.types.rate_limits import DEFAULT_RATE_LIMITS, parse_limit_value
+from llm_proxy.services import runtime_services
 
 
 def _app_with_rate_limits(overrides: dict[str, str]) -> FastAPI:
     app = FastAPI()
-    config_manager = MagicMock()
-    config_manager.get_cached_config.return_value = ProxyConfig(
-        server_params=ServerParams(
-            auth=ProxyAuthConfig(jwt_secret="a" * 32),
-            rate_limits=overrides,
-        )
-    )
-    app.state.config_manager = config_manager
+    runtime_services(app).install_config_manager(config_manager_with(rate_limits=overrides))
     return app
 
 

@@ -11,8 +11,9 @@ Base URL: `http://localhost:8080` (your proxy). All LLM endpoints accept three c
 protocols: OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages. The proxy
 translates between those protocols and every configured upstream.
 
-Authentication is a single API key on every `/v1/*` route:
-`Authorization: Bearer sk-…` (see [Authentication](authentication.md)).
+Authentication is a single API key on `/v1/*` routes (`Authorization: Bearer sk-…`;
+see [Authentication](authentication.md)). `GET /v1/models` is public by default and
+can require a key through **Require API Key for /v1/models** under Security Policy.
 
 ```bash
 curl http://localhost:8080/v1/chat/completions \

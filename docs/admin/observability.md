@@ -101,11 +101,12 @@ Configured in [Settings → Log Management](settings.md#log-management):
   and MCP/tool arguments (`***` for values ≤ 8 chars; first 3 and last 4 chars for
   longer values). Add custom field names via **Extra Sensitive Keys**. Admin audit
   payloads are always masked.
-- **Log Retention Period** (default 30 days; `0` = forever): deletes expired logs and
-  usage records. The sweep runs at startup and daily, and changing the window sweeps
-  immediately. Manual **Cleanup Logs** prunes the same two tables by age, and **Delete
-  all history** wipes them regardless of age. Audit retention and **Batch Retention
-  Period** (default 30 days) can be configured separately.
+- **Log Retention Period** (default 30 days; `0` = forever): deletes expired request
+  logs and usage records; audit rows use **Audit Retention Days** when set. The sweep
+  runs at startup and daily, and changing the window sweeps immediately. Manual
+  **Cleanup Logs** prunes request logs (including audit rows) and usage records by age,
+  and **Delete all history** wipes both tables regardless of age. Audit retention and
+  **Batch Retention Period** (default 30 days) can be configured separately.
 
 ### Rejected requests
 
@@ -149,8 +150,8 @@ live in **Plans & quota** on **Providers**.
 
 Every figure reflects the selected range, with breakdowns by provider, model, and day.
 
-- Usage records share the **Log Retention Period** window and are preserved when you
-  run manual **Cleanup Logs**.
+- Usage records share the **Log Retention Period** window and are deleted at the same
+  cutoff when you run manual **Cleanup Logs**.
 - Completed batch jobs and routing-judge calls are included in spend, budgets, and
   per-key model breakdowns, while request counts and success rate count only direct
   client requests.

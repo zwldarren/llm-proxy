@@ -130,8 +130,10 @@ immutable once saved.
 
 Each member can be restricted to a set of model names:
 
-- Applied to the **Models** screen (read-only catalog for viewers), `/v1/models`,
-  and every inference request.
+- Applied to the **Models** screen (read-only catalog for viewers) and every
+  inference request. When **Require API Key for /v1/models** is enabled, it also
+  filters `/v1/models`; with the default public endpoint, `/v1/models` lists every
+  configured model.
 - A viewer's API keys can only narrow this list further: the intersection is
   enforced when the key is created or updated.
 - No selection at the account level means unrestricted; an explicit empty selection

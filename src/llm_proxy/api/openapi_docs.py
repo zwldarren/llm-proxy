@@ -131,6 +131,9 @@ def _apply_overlay(
         op["description"] = overlay["description"]
     if "tags" in overlay:
         op["tags"] = overlay["tags"]
+    if "security" in overlay:
+        # An explicit per-operation override, such as optional API-key auth on /v1/models.
+        op["security"] = overlay["security"]
 
     request_body = _build_request_body(path, method, extra_components)
     if request_body is not None:

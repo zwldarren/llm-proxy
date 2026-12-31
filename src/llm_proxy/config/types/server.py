@@ -48,6 +48,14 @@ class SecurityParams(BaseModel):
     hot-reloaded via the config manager, so consumers reading the cached
     ``ProxyConfig`` see changes immediately."""
 
+    models_endpoint_auth_required: bool = Field(
+        default=False,
+        description=(
+            "Require an API key on GET /v1/models. Off by default, so the model list "
+            "is public and returns every configured model. When on, requests need a "
+            "valid API key and the list is filtered by the key's model allowlist."
+        ),
+    )
     login_lockout_enabled: bool = Field(
         default=False,
         description=(

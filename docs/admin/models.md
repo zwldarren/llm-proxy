@@ -213,7 +213,7 @@ reports failures per model instead of aborting the whole batch.
 
 | Surface | Contents |
 | --- | --- |
-| `GET /v1/models` | Client-facing list: every configured model name plus the highest-priority provider, filtered by the API key's allowlist. Includes `auto`/`fast`/`best` when smart routing is enabled |
+| `GET /v1/models` | Client-facing list: every configured model name plus the highest-priority provider. Public by default; when **Require API Key for /v1/models** is enabled, it requires an API key and filters by that key's allowlist. Includes `auto`/`fast`/`best` when smart routing is enabled |
 | **Models** screen (admin) | Full management view |
 | **Models** screen (viewer) | Read-only catalog of what that account may use |
 

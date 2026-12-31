@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, Request
 
+from llm_proxy.api.models_endpoint import models_endpoint_is_public
 from llm_proxy.config.manager import DatabaseConfigManager
 from llm_proxy.config.types.main import ProxyConfig
 from llm_proxy.config.types.provider import ProviderConfig
@@ -154,6 +155,13 @@ async def require_any_auth(request: Request) -> None:
     """Require either API-key or console-JWT authentication."""
     if not get_request_identity(request).is_authenticated:
         await require_api_key_auth(request)
+
+
+async def require_models_endpoint_auth(request: Request) -> None:
+    """Require API-key authentication on /v1/models unless the public default applies."""
+    config_manager = runtime_services(request).config_manager()
+    if not models_endpoint_is_public(request.method, config_manager):
+        await require_any_auth(request)
 
 
 STEP_UP_WINDOW = timedelta(minutes=15)

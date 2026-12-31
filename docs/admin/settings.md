@@ -39,18 +39,19 @@ Controls are grouped into **Capture**, **Retention**, and **Audit**:
 | --- | --- | --- |
 | **Log Input/Output** | off | Master switch for storing request/response bodies. When off, log rows still record status, tokens, cost, routing, and headers, while content payloads (request/response bodies, upstream error bodies, MCP/web-search arguments and results) are stored as `{"_bodies_disabled": true}`. Overrides `x-log-full: true` |
 | **Log Raw Stream** | off | Store raw SSE text for streaming responses. When off, streamed responses are reassembled into non-streaming JSON (smaller, masked, and searchable); generic image streams keep raw frames. Turn on (or send `x-log-full: true`) to inspect exact wire frames |
-| **Log Retention Period** | `30` | Days to keep logs and usage records (`0` keeps them forever). The sweep runs at startup and daily, and a changed window is swept immediately. Keep at ≥ 31 days while monthly or lifetime budgets are in use, since budget checks sum usage records across the budget window |
-| **Audit Retention Days** | inherits | Separate retention period for audit rows |
+| **Log Retention Period** | `30` | Days to keep request logs and usage records (`0` keeps them forever). Audit rows use **Audit Retention Days** instead when it is set. The sweep runs at startup and daily, and a changed window is swept immediately. Keep at ≥ 31 days while monthly or lifetime budgets are in use, since budget checks sum usage records across the budget window |
+| **Audit Retention Days** | inherits | Separate retention period for audit rows; empty inherits the **Log Retention Period**, `0` keeps them forever |
 | **Batch Retention Period** | `30` | Days to keep proxy copies of batch files and job rows (`0` keeps them forever). Upstream copies are unaffected |
 | **Body Sampling Rate** | `1.0` | Fraction of requests whose bodies are stored when **Log Input/Output** is on. Sampled-out bodies are stored as `{"_sampled_out": true}` while metadata is still recorded. Clients can force capture for one request with `x-log-full: true` |
 | **Max Logged Body Bytes** | `1048576` (1 MiB) | Maximum stored body size (`0` = unlimited). Larger bodies are stored as `{"_truncated": true, "size": N}`. Also applies to `x-log-full: true` |
 | **Audit Sampling Rate** | inherits | Sampling rate for audit rows |
 | **Mask Sensitive Data** | on | Masks credentials in headers and bodies before storage |
 | **Extra Sensitive Keys** | empty | Extra comma-separated field names to mask in addition to the built-in list (`authorization`, `api_key`, `password`, `token`, `access_token`, `refresh_token`, `jwt_secret`, etc.) |
-| **Manual Cleanup** | — | **Cleanup Logs** permanently deletes request logs and usage records older than the chosen age. **Delete all history** ignores the age and wipes both tables, including today's rows; budget spend history is erased with them |
+| **Manual Cleanup** | — | **Cleanup Logs** permanently deletes request logs (including audit rows) and usage records older than the chosen age. **Delete all history** ignores the age and wipes both tables, including today's rows; budget spend history is erased with them |
 
 Usage records share the **Log Retention Period** window (set to `0` to keep both
-forever). Batch files and job rows follow **Batch Retention Period**.
+forever). Audit rows follow **Audit Retention Days** (empty inherits the log
+window). Batch files and job rows follow **Batch Retention Period**.
 
 ### Web Search {#web-search}
 
@@ -234,6 +235,7 @@ Read the caveats before changing anything here:
 
 | Field | Default | Effect |
 | --- | --- | --- |
+| Require API Key for /v1/models | off | Off: `GET /v1/models` is public and lists every configured model. On: the route requires a valid API key and filters the list by that key's model allowlist |
 | Login lockout enabled | off | Lock an account after repeated failed logins (per username) |
 | API-key IP lockout enabled | off | Lock a client IP after repeated failed API key authentications. Enable for instances exposed to untrusted networks; leave off behind shared NAT or local testing |
 | Max failed login attempts / lockout duration | `5` / `900` s | Used when login lockout is enabled |

@@ -71,9 +71,9 @@ print(msg.content[0].text)
 | `Authorization: Bearer sk-…` | `/v1/*`、`/servers/*` |
 | `x-api-key: sk-…` | `/v1/*`、`/servers/*` |
 
-控制台 JWT **不能**用于代理路由，请始终使用 API 密钥。WebSocket 客户端
-（`/v1/responses`、`/v1/realtime`）也可以直接传 `?api_key=…`，但查询串可能被写进
-访问日志，能放请求头就放请求头。
+`GET /v1/models` 默认公开，无需凭据。控制台 JWT **不能**用于代理路由，请始终使用
+API 密钥。WebSocket 客户端（`/v1/responses`、`/v1/realtime`）也可以直接传
+`?api_key=…`，但查询串可能被写进访问日志，能放请求头就放请求头。
 
 ## 我应该发哪个模型名？
 
@@ -82,13 +82,15 @@ print(msg.content[0].text)
   `auto_eligible`；代理会分析请求并挑一个真实模型。没开智能路由时这些名字会返回
   `500 configuration_error`，见本页顶部的提示。
 
-列出某个密钥可用的模型：
+列出可用模型：
 
 ```bash
-curl $LLM_PROXY_URL/v1/models -H "Authorization: Bearer $LLM_PROXY_KEY"
+curl $LLM_PROXY_URL/v1/models
 ```
 
-返回结果会按密钥的白名单过滤；虚拟模型只在智能路由开启时出现。
+`GET /v1/models` 默认公开，返回所有已配置的模型。如果在 **设置 → 安全策略** 中开启
+了**模型列表需要 API 密钥**，请加上 `-H "Authorization: Bearer $LLM_PROXY_KEY"`；
+此时列表会按该密钥的白名单过滤。无论哪种方式，虚拟模型只在智能路由开启时出现。
 
 ## 接下来看什么
 

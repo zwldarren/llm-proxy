@@ -1974,6 +1974,7 @@ export interface ResilienceConfig {
 }
 
 export interface SecurityConfig {
+  models_endpoint_auth_required: boolean;
   login_lockout_enabled: boolean;
   max_failed_login_attempts: number;
   lockout_duration_seconds: number;

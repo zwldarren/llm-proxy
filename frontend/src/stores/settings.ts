@@ -229,6 +229,8 @@ export const useSettingsStore = defineStore("settings", () => {
   function normalizeSecurity(res: unknown): SecurityConfig {
     const data = res as Partial<SecurityConfig> | undefined;
     return {
+      models_endpoint_auth_required:
+        data?.models_endpoint_auth_required ?? DEFAULT_SECURITY.models_endpoint_auth_required,
       login_lockout_enabled: data?.login_lockout_enabled ?? DEFAULT_SECURITY.login_lockout_enabled,
       max_failed_login_attempts:
         data?.max_failed_login_attempts ?? DEFAULT_SECURITY.max_failed_login_attempts,

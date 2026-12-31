@@ -1,14 +1,16 @@
 """Tests for the per-key rate limit enforced by the /v1/* and /servers/* middlewares."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from middleware_helpers import config_manager_with_security
 
 from llm_proxy.api.gate import VerifiedKeyAuth
 from llm_proxy.api.middleware.api_key_auth import ApiKeyAuthMiddleware
 from llm_proxy.api.middleware.rate_limiting import get_rate_limiter
+from llm_proxy.services import runtime_services
 
 
 class TestPerKeyRateLimit:
@@ -26,8 +28,9 @@ class TestPerKeyRateLimit:
     @pytest.fixture
     def app(self):
         app = FastAPI()
-        # The middleware skips auth entirely when no config manager is present.
-        app.state.config_manager = MagicMock()
+        runtime_services(app).install_config_manager(
+            config_manager_with_security(models_endpoint_auth_required=True)
+        )
 
         app.add_middleware(ApiKeyAuthMiddleware)
 

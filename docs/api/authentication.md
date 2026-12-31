@@ -11,7 +11,7 @@ Two credential systems exist, and they never overlap:
 
 | Credential | Valid on | Purpose |
 | --- | --- | --- |
-| **API key** (`sk-…`) | `/v1/*`, `/servers/*` | Your applications and MCP clients |
+| **API key** (`sk-…`) | `/v1/*` (except public `GET /v1/models` by default), `/servers/*` | Your applications and MCP clients |
 | **Console JWT** (from sign-in) | `/api/*` | The admin UI and admin API |
 
 A valid console JWT is **rejected** on `/v1/*` and `/servers/*`, and an API key is
@@ -139,9 +139,13 @@ No credential is required for:
   cookie, never through `state`.)
 - `POST /api/auth/passkeys/login/begin`, `POST /api/auth/passkeys/login/finish`
 - The admin UI's static files (the SPA itself)
+- `GET /v1/models`: public by default and lists every configured model. Enable
+  **Require API Key for /v1/models** under **Settings → Security Policy** to
+  require an API key and filter the list by that key's allowlist.
 
-Everything else under `/api/*` needs a JWT; everything under `/v1/*` and `/servers/*`
-needs an API key.
+Everything else under `/api/*` needs a JWT; everything else under `/v1/*` and
+`/servers/*` needs an API key. A console JWT is never accepted on `/v1/*` or
+`/servers/*`, including when `/v1/models` authentication is enabled.
 
 ## Failure handling
 
@@ -151,7 +155,7 @@ needs an API key.
 | Repeated invalid keys from one IP | **429** `too_many_auth_failures` when API-key IP lockout is enabled (off by default; 10 failures → 300 s, counters per process and reset on restart). The `/v1/*` 429 carries `Retry-After`; the `/servers/*` 429 does not |
 | Model not in the key's allowlist | 403 `model_not_allowed`. Not an auth failure: the key is already authenticated, so this never feeds the IP lockout and adds no delay |
 | MCP server not in the key's allowlist | 403 `Access denied to MCP server '<name>'` |
-| Budget exhausted | 429 `budget_exceeded` (or `user_budget_exceeded` for account budgets). Only spending requests are checked: `GET`/`HEAD` under `/v1/*` (model lists, stored objects) still authenticate and are still rate limited, but never fail for budget |
+| Budget exhausted | 429 `budget_exceeded` (or `user_budget_exceeded` for account budgets). Only spending requests are checked: read endpoints (`GET`/`HEAD` under `/v1/*` such as stored objects, files, and batch listings) still authenticate and are rate limited, but never fail for budget. `GET /v1/models` is public by default; when authentication is enabled for it, the same read rules apply |
 | Failed auth | Responses are delayed by `auth_failure_delay_ms` (default 100 ms, ±10% jitter) to slow brute force |
 
 Failed authentication attempts, lockouts, and logins are recorded in the audit log.

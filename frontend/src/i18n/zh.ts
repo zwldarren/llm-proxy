@@ -3240,6 +3240,9 @@ export default {
     seconds: "秒",
     ms: "毫秒",
     megabytes: "MB",
+    modelsEndpointAuthRequired: "模型列表需要 API 密钥",
+    modelsEndpointAuthRequiredDescription:
+      "默认关闭：GET /v1/models 可公开访问，并列出所有已配置的模型。开启后，访问 /v1/models 需要有效的 API 密钥，列表会按该密钥的模型白名单过滤。",
     loginLockoutEnabled: "登录锁定",
     loginLockoutEnabledDescription:
       "连续登录失败后锁定账户。默认关闭——硬锁定会让任何知道用户名的人故意锁死该账户；关闭时仍按 IP 限流。",

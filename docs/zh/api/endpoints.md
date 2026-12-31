@@ -43,7 +43,8 @@ description: "LLM Proxy 所有 /v1/*、/servers/* 与 /api/* 端点索引，以�
 | POST | `/v1/audio/speech` | X | OpenAI | 返回二进制音频 |
 | POST | `/v1/audio/transcriptions` | X | OpenAI | multipart；`model` 和 `file` 必填 |
 | POST | `/v1/audio/translations` | X | OpenAI | multipart；`model` 和 `file` 必填 |
-| GET | `/v1/models` | X | — | 模型列表，按密钥的白名单过滤 |
+| GET | `/v1/models` | — | — | 模型列表；默认公开。在安全策略中开启**模型列表需要 API 密钥**后需要 `X`，并按密钥白名单过滤 |
+| POST | `/v1/alpha/search` | X | Codex | Codex 独立网络搜索（`web.run`）：支持 `search_query`、`open`、`find`、`click`。同时提供 `/alpha/search`、`/v1/v1/alpha/search`、`/codex/v1/alpha/search` 别名；失败结果以 HTTP 200 写在 `output` 中 |
 | GET | `/v1/protocols` | X | — | 已注册的协议及其基础路径 |
 
 ::: note 路径别名

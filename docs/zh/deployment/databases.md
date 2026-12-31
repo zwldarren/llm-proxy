@@ -43,6 +43,42 @@ uv run alembic current        # 查看当前版本
 使用 `--workers N` 时，启动进程会在派生工作进程前执行 `alembic upgrade head`，派生出的工作进程会跳过迁移。部署多个副本时，由于每个副本独立启动，仍应在扩容前先完成一次迁移。
 :::
 
+## 从 SQLite 迁移到 PostgreSQL {#migrating-from-sqlite-to-postgresql}
+
+`llm-proxy-migrate` 会把现有的 SQLite 数据库复制到 PostgreSQL。它会保留配置、`server_config` 中自动生成的机密（`jwt_secret` 和 `encryption_key_store`）、用户、API 密钥、提供商、模型、用量历史、请求日志以及其他所有表，已保存的提供商密钥仍可解密。
+
+1. 停止代理，确保没有进程继续写入 SQLite 文件。
+2. 备份 SQLite 数据库，见[升级与备份 → SQLite](/zh/deployment/upgrades#sqlite)。如果请求日志很大，先在控制台清理旧日志；命令会复制所有表，包括 `request_logs`。
+3. 创建一个空的 PostgreSQL 数据库。使用自带的 Compose 时：
+
+   ```bash
+   docker compose up -d db
+   docker compose exec -T db createdb -U llmproxy llmproxy_migrated
+   ```
+
+   目标库的应用表只要已有数据，命令就会拒绝执行，请使用全新的数据库。
+4. 运行迁移。源库和目标库的表结构都会先升级到当前 Alembic head，因此 SQLite 文件需要可写并已备份。
+
+   ```bash
+   uv run llm-proxy-migrate \
+     --source ~/.local/share/llm-proxy/config.db \
+     --target postgresql://llmproxy:llmproxy@localhost:5432/llmproxy_migrated
+   ```
+
+   在 Compose 部署中，可以把 SQLite 文件挂载进容器，再用镜像里的二进制运行：
+
+   ```bash
+   docker compose run --rm \
+     -v "$HOME/.local/share/llm-proxy/config.db:/data/config.db" \
+     llm-proxy /app/.venv/bin/llm-proxy-migrate \
+     --source /data/config.db \
+     --target postgresql://llmproxy:llmproxy@db:5432/llmproxy_migrated
+   ```
+
+   命令按 `--batch-size` 指定的批量大小（默认 `1000`）在目标库的单个事务中复制数据，校验行数，重置 PostgreSQL 序列，出错时回滚数据复制。不会输出目标库密码。
+5. 设置 `DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/llmproxy_migrated`（Compose 部署则同时调整对应的 `POSTGRES_DB`），然后启动代理。
+6. 登录后台，确认提供商密钥可解密、API 密钥可鉴权、模型和用量数据完整，并在**日志 → 审计日志 → 验证完整性**中确认审计链通过。确认 PostgreSQL 实例正常前请保留 SQLite 备份。
+
 ## Redis
 
 Redis 是可选组件，但跨工作进程或跨副本共享状态的功能都依赖它。

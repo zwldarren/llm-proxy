@@ -11,8 +11,9 @@ Base URL：`http://localhost:8080`（你的代理地址）。所有 LLM 端点�
 协议：OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages。网关负责在
 这些协议与已配置的上游之间做翻译。
 
-所有 `/v1/*` 路由用同一个 API 密钥鉴权：`Authorization: Bearer sk-…`，详见
-[认证](/zh/api/authentication)。
+`/v1/*` 路由使用同一个 API 密钥鉴权：`Authorization: Bearer sk-…`，详见
+[认证](/zh/api/authentication)。`GET /v1/models` 默认公开，可在安全策略中开启
+**模型列表需要 API 密钥** 改为需要密钥。
 
 ```bash
 curl http://localhost:8080/v1/chat/completions \

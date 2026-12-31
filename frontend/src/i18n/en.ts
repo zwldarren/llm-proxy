@@ -3414,6 +3414,9 @@ export default {
     seconds: "s",
     ms: "ms",
     megabytes: "MB",
+    modelsEndpointAuthRequired: "Require API Key for /v1/models",
+    modelsEndpointAuthRequiredDescription:
+      "Off by default: GET /v1/models is public and lists every configured model. When on, requests to /v1/models need a valid API key and the list is filtered by that key's model allowlist.",
     loginLockoutEnabled: "Login Lockout",
     loginLockoutEnabledDescription:
       "Lock an account after repeated failed logins. Off by default — a hard lockout lets anyone who knows the username lock the account out on purpose. Per-IP throttling still applies when off.",

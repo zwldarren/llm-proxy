@@ -1,27 +1,20 @@
 """Tests for the request body size limit middleware."""
 
-from unittest.mock import MagicMock
-
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from middleware_helpers import config_manager_with
 
 from llm_proxy.api.middleware.body_limit import BodySizeLimitMiddleware
-from llm_proxy.config.types import ProxyAuthConfig, ProxyConfig, SecurityParams, ServerParams
-
-_TEST_AUTH = ProxyAuthConfig(jwt_secret="a" * 32)
+from llm_proxy.config.types import SecurityParams
+from llm_proxy.services import runtime_services
 
 
 def _build_app(max_bytes: int) -> FastAPI:
     """Build an app whose config manager serves the given body size limit."""
     app = FastAPI()
-    config_manager = MagicMock()
-    config_manager.get_cached_config.return_value = ProxyConfig(
-        server_params=ServerParams(
-            auth=_TEST_AUTH,
-            security=SecurityParams(max_request_body_size_bytes=max_bytes),
-        )
+    runtime_services(app).install_config_manager(
+        config_manager_with(security=SecurityParams(max_request_body_size_bytes=max_bytes))
     )
-    app.state.config_manager = config_manager
     app.add_middleware(BodySizeLimitMiddleware)
 
     @app.post("/echo")

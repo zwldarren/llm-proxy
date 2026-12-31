@@ -135,7 +135,8 @@ TAGS: list[dict[str, str]] = [
     },
     {"name": "images", "description": "Image generation and editing."},
     {"name": "audio", "description": "Speech synthesis, transcription, and translation."},
-    {"name": "models", "description": "The model catalogue visible to the calling API key."},
+    {"name": "web_search", "description": "Codex standalone web search (web.run)."},
+    {"name": "models", "description": "The configured model catalogue."},
     {"name": "protocols", "description": "Protocol introspection."},
 ]
 
@@ -952,11 +953,31 @@ OPERATION_OVERLAYS: frozendict[tuple[str, str], dict[str, Any]] = frozendict(
         ("/v1/models", "get"): {
             "summary": "List models",
             "tags": ["models"],
-            "description": "The model catalogue, filtered by the calling key's allowlist.",
+            "description": (
+                "The model catalogue. Public by default and returns every configured model; "
+                "when **Require API Key for /v1/models** is enabled under Security Policy, "
+                "it requires an API key and filters the list by that key's allowlist."
+            ),
+            # Optional auth: an empty requirement allows anonymous access, the two
+            # schemes are alternatives when the operator enables authentication.
+            "security": [{}, *ROOT_SECURITY],
             "responses": {
                 "200": json_response(
                     "The visible models.", {"$ref": "#/components/schemas/OpenAIModelList"}
                 ),
+            },
+        },
+        ("/v1/alpha/search", "post"): {
+            "summary": "Codex standalone web search",
+            "tags": ["web_search"],
+            "description": (
+                "Serves Codex's `web.run` request shape (`search_query`, `open`, `find`, "
+                "`click`). Failures are reported inside `output` with HTTP 200 so the agent "
+                "does not abort the turn. Aliases `/alpha/search`, `/v1/v1/alpha/search`, "
+                "and `/codex/v1/alpha/search` exist."
+            ),
+            "responses": {
+                "200": json_response("The model-visible tool output.", ref("AlphaSearchResponse")),
             },
         },
         ("/v1/protocols", "get"): {

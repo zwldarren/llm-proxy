@@ -2,7 +2,11 @@
 
 ## Status
 
-Accepted (2026-11).
+Accepted (2026-11). Amended by
+[ADR-0075](0075-public-model-list-by-default.md) (2026-12) for `GET`/`HEAD
+`/v1/models` only: the model list is public by default behind an operator switch,
+so that route can bypass the gate; the read policy and the path-allowlist
+rejection still govern every other read and path.
 
 ## Context
 

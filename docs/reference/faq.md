@@ -7,7 +7,11 @@ description: "Answers to common LLM Proxy questions: API keys vs console login, 
 
 ## Can I use my console login as an API key?
 
-No. Console JWTs are accepted only on `/api/*`. Clients must use an API key (`sk-…`) on `/v1/*` and `/servers/*`. API keys are likewise rejected on `/api/*`.
+No. Console JWTs are accepted only on `/api/*`. Clients use an API key (`sk-…`) on `/v1/*` and `/servers/*` (except `GET /v1/models`, which is public by default). API keys are likewise rejected on `/api/*`.
+
+## Can I move an existing SQLite database to PostgreSQL?
+
+Yes. Stop the proxy, back up the SQLite file, create an empty PostgreSQL database, and run `llm-proxy-migrate --source /path/to/config.db --target postgresql://user:pass@host:5432/llmproxy`. It copies every table (including secrets, API keys, providers, and usage history), resets sequences, and refuses a non-empty target. See [PostgreSQL & Redis → Migrating from SQLite to PostgreSQL](../deployment/databases.md#migrating-from-sqlite-to-postgresql).
 
 ## My key is lost: can I recover it?
 

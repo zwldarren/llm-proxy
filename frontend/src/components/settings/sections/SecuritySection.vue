@@ -65,6 +65,19 @@ const allowedHostsModel = computed({
 <template>
   <SettingsSection :title="t('security.title')" :description="t('security.description')">
     <SettingsItem
+      :title="t('security.modelsEndpointAuthRequired')"
+      :description="t('security.modelsEndpointAuthRequiredDescription')"
+      :loading="pending"
+    >
+      <template #action>
+        <Switch
+          v-model="state.models_endpoint_auth_required"
+          :aria-label="t('security.modelsEndpointAuthRequired')"
+        />
+      </template>
+    </SettingsItem>
+
+    <SettingsItem
       :title="t('security.loginLockoutEnabled')"
       :description="t('security.loginLockoutEnabledDescription')"
       :loading="pending"

@@ -38,9 +38,11 @@ Budgets are enforced at request time. When the current window's spend reaches th
 cap, further requests fail with **HTTP 429** and error code `budget_exceeded` (an
 admin-configured account budget returns `user_budget_exceeded`).
 
-Only requests that can incur spend are checked. Read requests (`GET`/`HEAD` under
-`/v1/*`, such as model listings, stored responses, files, and batch listings) still
-authenticate and count against rate limits, so a spent-out key can still list models.
+Only requests that can incur spend are checked. Other read requests (`GET`/`HEAD`
+under `/v1/*`, such as stored responses, files, and batch listings) still
+authenticate and count against rate limits, but never fail for budget.
+`GET /v1/models` is public by default; when **Require API Key for /v1/models** is
+enabled, the same read rules apply, so a spent-out key can still list models.
 
 Window semantics are UTC calendar-based:
 
@@ -73,9 +75,10 @@ follows the UTC calendar window above.
   [Team](users.md#account-rate-limits).
 - **Expires at** disables the key automatically once the timestamp passes.
 - **Allowed models** and **Allowed MCP servers** are checked per request. A model
-  outside the allowlist is rejected before any upstream call. The MCP allowlist is
-  enforced per server, not per tool: once a server is allowed, its tool calls are
-  forwarded verbatim.
+  outside the allowlist is rejected before any upstream call. The allowlist also
+  filters `GET /v1/models` when **Require API Key for /v1/models** is enabled. The
+  MCP allowlist is enforced per server, not per tool: once a server is allowed, its
+  tool calls are forwarded verbatim.
 
 ## Managing keys
 

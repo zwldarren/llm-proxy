@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, Request
 from llm_proxy.api.dependencies import (
     get_config_from_state,
     get_config_manager,
-    require_any_auth,
+    require_models_endpoint_auth,
 )
 from llm_proxy.api.schemas.models import OpenAIModel, OpenAIModelList
 from llm_proxy.core.request_facts import facts_for
@@ -11,7 +11,11 @@ from llm_proxy.core.request_facts import facts_for
 router = APIRouter(prefix="/v1", tags=["models"])
 
 
-@router.get("/models", response_model=OpenAIModelList, dependencies=[Depends(require_any_auth)])
+@router.get(
+    "/models",
+    response_model=OpenAIModelList,
+    dependencies=[Depends(require_models_endpoint_auth)],
+)
 async def list_available_models(request: Request) -> OpenAIModelList:
     """List configured models, plus the virtual routing models when smart routing is on."""
     config = await get_config_from_state(request)

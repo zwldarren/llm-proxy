@@ -30,6 +30,10 @@ Every agent below uses one of the two wire formats the proxy already serves:
    curl http://localhost:8080/v1/models -H "Authorization: Bearer sk-your-proxy-key"
    ```
 
+   `GET /v1/models` is public by default, so the header is optional unless
+   **Require API Key for /v1/models** is enabled under **Settings → Security
+   Policy**. With authentication on, the list is filtered by the key's allowlist.
+
 3. Base URL: `http://localhost:8080/v1` for OpenAI-wire agents,
    `http://localhost:8080` for Anthropic-wire agents (they append `/v1/messages`
    themselves). Replace `localhost` with the host running the proxy if the agent

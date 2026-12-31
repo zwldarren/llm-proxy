@@ -43,6 +43,42 @@ uv run alembic current        # show the current revision
 With `--workers N`, the launching process runs `alembic upgrade head` before spawning workers, and the workers skip it. When deploying multiple replicas, run migrations once before scaling out, because each replica launches independently.
 :::
 
+## Migrating from SQLite to PostgreSQL {#migrating-from-sqlite-to-postgresql}
+
+`llm-proxy-migrate` copies an existing SQLite database into PostgreSQL. It preserves configuration, the generated secrets in `server_config` (`jwt_secret` and `encryption_key_store`), users, API keys, providers, models, usage history, request logs, and every other table, so stored provider keys remain decryptable.
+
+1. Stop the proxy so nothing writes to the SQLite file.
+2. Back up the SQLite database; see [Upgrades & Backups → SQLite](upgrades.md#sqlite). If request logs are large, prune old logs from the console before migrating; the command copies every table, including `request_logs`.
+3. Create an empty PostgreSQL database. With the shipped Compose setup:
+
+   ```bash
+   docker compose up -d db
+   docker compose exec -T db createdb -U llmproxy llmproxy_migrated
+   ```
+
+   The command refuses a target whose application tables already contain rows, so use a fresh database.
+4. Run the migration. Both schemas are upgraded to the current Alembic head first; keep the SQLite file writable and backed up.
+
+   ```bash
+   uv run llm-proxy-migrate \
+     --source ~/.local/share/llm-proxy/config.db \
+     --target postgresql://llmproxy:llmproxy@localhost:5432/llmproxy_migrated
+   ```
+
+   In a Compose deployment, mount the SQLite file and run the binary from the image instead:
+
+   ```bash
+   docker compose run --rm \
+     -v "$HOME/.local/share/llm-proxy/config.db:/data/config.db" \
+     llm-proxy /app/.venv/bin/llm-proxy-migrate \
+     --source /data/config.db \
+     --target postgresql://llmproxy:llmproxy@db:5432/llmproxy_migrated
+   ```
+
+   The command copies rows in `--batch-size` batches (default `1000`) inside one target transaction, verifies row counts, resets PostgreSQL sequences, and rolls the data copy back on error. It never prints the target password.
+5. Point the proxy at the new database by setting `DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/llmproxy_migrated` (or the matching `POSTGRES_DB` for Compose), then start it.
+6. Sign in and verify providers decrypt, API keys authenticate, models and usage are present, and **Logs → Audit Logs → Verify Integrity** passes. Keep the SQLite backup until the PostgreSQL instance is verified.
+
 ## Redis
 
 Redis is optional, but it is required for features that need shared state across workers or replicas.

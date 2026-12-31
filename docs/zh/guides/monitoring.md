@@ -80,7 +80,7 @@ curl -s "http://localhost:8080/api/logs/audit/verify-integrity" \
 
 ## 运维习惯
 
-- 日志默认保留 30 天，审计日志和用量记录共用同一窗口。可在[设置 → 日志管理](/zh/admin/settings#log-management)中调整，或通过 `DELETE /api/logs/cleanup?older_than_days=N` 手动清理（仅管理员；不带参数时按配置的保留窗口执行，请求日志与用量记录一起清理）。加 `delete_all=true` 可忽略天数清空两张表。批量文件与作业记录使用独立的**批量任务保留期**（默认 30 天），不受手动日志清理影响。
+- 请求日志和用量记录默认保留 30 天。审计日志使用独立的**审计日志保留天数**（留空继承日志保留期；`0` 表示永久保留），批量文件和作业记录使用**批量任务保留期**（默认 30 天）。可在[设置 → 日志管理](/zh/admin/settings#log-management)中调整保留期，或通过 `DELETE /api/logs/cleanup?older_than_days=N` 手动清理（仅管理员；不带参数时按配置的保留窗口执行，早于截止时间的请求日志、审计行与用量记录会一起清理）。加 `delete_all=true` 可忽略天数清空请求日志（含审计行）与用量记录两张表。批量文件和作业记录不受手动日志清理影响。
 - 排查问题期间保持 `sampling_rate` 为 `1.0`；需要节省存储时可以调低，元数据不会丢失。
 - 用量和日志都保存在数据库中，备份方式见[升级与备份](/zh/deployment/upgrades#backups)。
 - 如果应用日志出现丢弃记录警告，调大 `LOG_WRITE_QUEUE_SIZE` 或 `USAGE_WRITE_QUEUE_SIZE` 并重启。

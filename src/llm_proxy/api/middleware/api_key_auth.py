@@ -20,6 +20,7 @@ from llm_proxy.api.middleware.asgi_utils import (
     BodyReader,
     CoreASGIMiddleware,
 )
+from llm_proxy.api.models_endpoint import MODEL_LIST_PATHS, models_endpoint_is_public
 from llm_proxy.api.session_cookies import SESSION_API_KEY_COOKIE, csrf_rejection, validate_csrf
 from llm_proxy.protocols.registry import protocol_name_for_path
 from llm_proxy.services import runtime_services
@@ -67,7 +68,13 @@ async def _dispatch(request: Request, body: BodyReader) -> Response | None:
     # Required, not optional: this gate used to return early when the config manager was
     # missing, which silently handed the auth decision to whatever dependency the route
     # happened to declare.
-    runtime_services(request).config_manager()
+    config_manager = runtime_services(request).config_manager()
+
+    # The model list is public unless the operator turns authentication back on. It is
+    # the first call most clients make, and some clients assume model discovery needs no
+    # key; public access also returns every configured model instead of one key's subset.
+    if path in MODEL_LIST_PATHS and models_endpoint_is_public(request.method, config_manager):
+        return None
 
     # JWT is only for the /api/* admin panel: /v1/* and /servers/* always require API key
     # authentication, even when a valid JWT is present. The browser's session-key cookie

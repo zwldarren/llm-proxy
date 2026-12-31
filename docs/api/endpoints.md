@@ -43,7 +43,8 @@ Every route the proxy serves. `X` in the auth column means "API key
 | POST | `/v1/audio/speech` | X | OpenAI | Binary audio response |
 | POST | `/v1/audio/transcriptions` | X | OpenAI | Multipart; requires `model` and `file` |
 | POST | `/v1/audio/translations` | X | OpenAI | Multipart; requires `model` and `file` |
-| GET | `/v1/models` | X | — | Model list filtered by the key's allowlist |
+| GET | `/v1/models` | — | — | Model list; public by default. Enable **Require API Key for /v1/models** under Security Policy to require `X` and filter by the key's allowlist |
+| POST | `/v1/alpha/search` | X | Codex | Codex standalone web search (`web.run`): `search_query`, `open`, `find`, `click`. Also aliased at `/alpha/search`, `/v1/v1/alpha/search`, and `/codex/v1/alpha/search`; failures are reported in `output` with HTTP 200 |
 | GET | `/v1/protocols` | X | — | Registered protocols with base paths |
 
 ::: note Path aliases

@@ -12,8 +12,50 @@ logic lives here instead.
 from typing import Any
 
 from llm_proxy.api.gate import VerifiedKeyAuth
+from llm_proxy.config.types.auth import ProxyAuthConfig
+from llm_proxy.config.types.main import ProxyConfig
+from llm_proxy.config.types.server import SecurityParams, ServerParams
 from llm_proxy.core.budget import BudgetEnvelope
 from llm_proxy.core.request_facts import RequestFacts, RequestIdentity
+
+_TEST_AUTH = ProxyAuthConfig(jwt_secret="test-secret-at-least-32-characters-long")
+
+
+class StubConfigManager:
+    """A config manager serving one real ProxyConfig with no mock fallbacks.
+
+    Unlike a MagicMock, calling a method the middleware was not meant to reach
+    raises AttributeError instead of returning another mock.
+    """
+
+    def __init__(self, config: ProxyConfig) -> None:
+        self._config = config
+
+    def get_cached_config(self) -> ProxyConfig:
+        return self._config
+
+    async def get_config(self) -> ProxyConfig:
+        return self._config
+
+
+def config_manager_with(
+    *,
+    security: SecurityParams | None = None,
+    rate_limits: dict[str, str] | None = None,
+) -> StubConfigManager:
+    """Config manager whose real ProxyConfig carries the given server params."""
+    params: dict[str, Any] = {
+        "auth": _TEST_AUTH,
+        "security": security or SecurityParams(),
+    }
+    if rate_limits is not None:
+        params["rate_limits"] = rate_limits
+    return StubConfigManager(ProxyConfig(server_params=ServerParams(**params)))
+
+
+def config_manager_with_security(**overrides: Any) -> StubConfigManager:
+    """Config manager whose cached config carries real SecurityParams."""
+    return config_manager_with(security=SecurityParams(**overrides))
 
 
 def split_budget_fields(
