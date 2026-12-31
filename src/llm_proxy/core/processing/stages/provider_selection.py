@@ -42,6 +42,7 @@ class ProviderSelectionStage(PipelineStage):
             # usage/cost tracking uses the resolved real model.
             state.event_context.model = context.requested_model
             facts.model = context.requested_model
+            # The mapping's wire model below replaces this resolved name.
             state.event_context.provider_model_name = internal_model
         else:
             state.event_context.model = internal_model
@@ -86,8 +87,7 @@ class ProviderSelectionStage(PipelineStage):
 
         if selection.provider_model_name:
             state.unified_request.model = selection.provider_model_name
-            if context.routing_decision is None:
-                state.event_context.provider_model_name = selection.provider_model_name
+            state.event_context.provider_model_name = selection.provider_model_name
 
         state.selection = selection
         state.adapter = adapter

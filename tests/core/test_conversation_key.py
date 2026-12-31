@@ -370,3 +370,85 @@ def test_invalid_candidates_fall_back_to_the_content_hash():
     messages = _chat([{"role": "user", "content": "Hello"}])
 
     assert sticky_conversation_key(request, messages) == conversation_key(None, messages)
+
+
+# --- protocol-level request bodies passed by the API layer ---
+
+
+def test_openai_protocol_body_metadata_names_the_session():
+    from llm_proxy.protocols.openai.schemas import ChatCompletionRequest
+
+    request = ChatCompletionRequest(
+        model="auto",
+        messages=[{"role": "user", "content": "Hello"}],
+        metadata={"session_id": "openai-sess"},
+    )
+
+    assert session_id_from_request_metadata(request) == "openai-sess"
+    assert sticky_conversation_key(request, _chat(request.messages)) == "openai-sess"
+
+
+def test_anthropic_protocol_body_user_id_session_survives_compaction():
+    """Claude Code carries its session in metadata.user_id, not a header."""
+    from llm_proxy.protocols.anthropic.schemas import MessagesRequest
+
+    before = MessagesRequest(
+        model="auto",
+        max_tokens=16,
+        messages=[{"role": "user", "content": "Original task"}],
+        metadata={"user_id": "user_abc_account_111_session_sess-123"},
+    )
+    after = MessagesRequest(
+        model="auto",
+        max_tokens=16,
+        messages=[{"role": "user", "content": "Summary of the task so far"}],
+        metadata={"user_id": "user_abc_account_111_session_sess-123"},
+    )
+
+    key_before = sticky_conversation_key(before, _chat(before.messages))
+    key_after = sticky_conversation_key(after, _chat(after.messages))
+    assert key_before == key_after == "sess-123"
+
+
+def test_responses_protocol_body_conversation_and_cache_key():
+    from llm_proxy.protocols.openresponses.schemas import ResponsesRequest
+
+    by_conversation = ResponsesRequest(model="auto", input="Hello", conversation={"id": "conv-42"})
+    assert session_id_from_request_metadata(by_conversation) == "conv-42"
+
+    by_cache_key = ResponsesRequest(model="auto", input="Hello", prompt_cache_key="pck-7")
+    assert session_id_from_request_metadata(by_cache_key) == "pck-7"
+
+
+def test_protocol_body_metadata_wins_over_prompt_cache_key():
+    from llm_proxy.protocols.openai.schemas import ChatCompletionRequest
+
+    request = ChatCompletionRequest(
+        model="auto",
+        messages=[{"role": "user", "content": "Hello"}],
+        metadata={"session_id": "explicit-session"},
+        prompt_cache_key="per-request-key",
+    )
+
+    assert sticky_conversation_key(request, _chat(request.messages)) == "explicit-session"
+
+
+def test_raw_body_mapping_body_fields_are_read():
+    raw = {
+        "model": "auto",
+        "input": "Hello",
+        "conversation": {"id": "raw-conv"},
+        "metadata": {"session_id": "raw-meta"},
+    }
+
+    assert session_id_from_request_metadata(raw) == "raw-meta"
+    assert sticky_conversation_key({"model": "auto", "conversation": "raw-conv"}, []) == "raw-conv"
+
+
+def test_parsed_internal_request_ignores_its_own_nonsession_fields():
+    """A parsed request's ``metadata``/``conversation`` attributes are not body signals."""
+    from llm_proxy.models import ConversationContext, InternalRequest
+
+    request = InternalRequest(model="auto", conversation=ConversationContext(messages=[]))
+
+    assert session_id_from_request_metadata(request) is None

@@ -10,6 +10,7 @@ conversation: clients such as GitHub Copilot prepend ``<environment_info>`` /
 """
 
 import hashlib
+from collections.abc import Mapping
 from typing import Any
 
 # Content-part types that carry conversational text (OpenAI parts, Anthropic
@@ -111,6 +112,19 @@ def prompt_cache_key_from_request(request: Any) -> str | None:
     return session_id_from_client_metadata(getattr(anthropic_params, "metadata", None))
 
 
+def _session_from_value(value: Any) -> str | None:
+    """Session id in one metadata field, unwrapping a nested conversation object."""
+    if isinstance(value, Mapping):
+        for nested_key in _NESTED_SESSION_KEYS:
+            nested = value.get(nested_key)
+            if nested is not None:
+                value = nested
+                break
+        else:
+            return None
+    return normalize_session_id(value)
+
+
 def _first_metadata_session(metadata: Any) -> str | None:
     """First valid explicit session id in a metadata mapping.
 
@@ -118,20 +132,26 @@ def _first_metadata_session(metadata: Any) -> str | None:
     instead of a string. Invalid values fall through to the next key rather
     than collapsing every caller onto one bucket.
     """
-    if not isinstance(metadata, dict):
+    if not isinstance(metadata, Mapping):
         return None
     for key in _METADATA_SESSION_KEYS:
-        value = metadata.get(key)
-        if isinstance(value, dict):
-            nested = value
-            for nested_key in _NESTED_SESSION_KEYS:
-                candidate = nested.get(nested_key)
-                if candidate is not None:
-                    value = candidate
-                    break
-            else:
-                value = None
-        candidate = normalize_session_id(value)
+        candidate = _session_from_value(metadata.get(key))
+        if candidate:
+            return candidate
+    return None
+
+
+def _request_field(request: Any, name: str) -> Any:
+    """Read *name* off a parsed request, a protocol request model or a raw body mapping."""
+    if isinstance(request, Mapping):
+        return request.get(name)
+    return getattr(request, name, None)
+
+
+def _top_level_session(request: Any) -> str | None:
+    """Explicit session field carried at the top level of a protocol request."""
+    for key in _METADATA_SESSION_KEYS:
+        candidate = _session_from_value(_request_field(request, key))
         if candidate:
             return candidate
     return None
@@ -144,6 +164,10 @@ def session_id_from_request_metadata(request: Any) -> str | None:
     ``thread_id`` fields win over the derived ``prompt_cache_key`` and the session
     embedded in Anthropic ``metadata.user_id``: a client that sends both is naming
     the conversation explicitly, while a cache key may be minted per request.
+
+    Accepts both a parsed ``InternalRequest`` (fields under ``params``/``extra``)
+    and a protocol-level request model or raw body mapping (fields at the top
+    level), which is what the API layer passes to :func:`sticky_conversation_key`.
     """
     params = getattr(request, "params", None)
     for section_name in ("openai", "anthropic"):
@@ -170,6 +194,24 @@ def session_id_from_request_metadata(request: Any) -> str | None:
                 candidate = normalize_session_id(container.get("prompt_cache_key"))
                 if candidate:
                     return candidate
+
+    # Protocol-level requests (ChatCompletionRequest, MessagesRequest,
+    # ResponsesRequest or a raw body dict) carry these fields at the top level;
+    # without this the sticky key falls back to the first user message, so a
+    # rewritten history or a stateless follow-up re-rolls the provider.
+    metadata = _request_field(request, "metadata")
+    candidate = _first_metadata_session(metadata)
+    if candidate:
+        return candidate
+    candidate = _top_level_session(request)
+    if candidate:
+        return candidate
+    candidate = session_id_from_client_metadata(metadata)
+    if candidate:
+        return candidate
+    candidate = normalize_session_id(_request_field(request, "prompt_cache_key"))
+    if candidate:
+        return candidate
 
     return normalize_session_id(prompt_cache_key_from_request(request))
 
