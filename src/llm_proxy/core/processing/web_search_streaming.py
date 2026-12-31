@@ -318,6 +318,24 @@ class WebSearchStreamProcessor:
         had_web_search = any(_is_web_search_tool(tool) for tool in tools or ())
         if not include_web_search_tool:
             tools = [tool for tool in tools or () if not _is_web_search_tool(tool)] or None
+            if search_results:
+                # Some providers (e.g. DeepSeek) keep emitting web_search calls
+                # even after tools are removed when prior turns are all tool
+                # calls; tell the model the search budget is exhausted.
+                new_messages.append(
+                    Message(
+                        role="user",
+                        content=[
+                            TextBlock(
+                                text=(
+                                    "You have reached the web search limit for this turn. "
+                                    "Do not call web_search again. Answer the user's question "
+                                    "now using the search results already provided."
+                                )
+                            )
+                        ],
+                    )
+                )
         # Once the results are injected, relax a tool_choice that forced
         # web_search to "auto" so the continuation turn answers instead of looping.
         continuation_tool_choice = _relax_web_search_tool_choice(

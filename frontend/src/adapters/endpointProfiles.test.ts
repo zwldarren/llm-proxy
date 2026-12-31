@@ -134,13 +134,13 @@ describe("planChatRequest: web search", () => {
     includeSources: true,
   };
 
-  it("uses web_search_options for Chat Completions", () => {
+  it("uses web_search_options without extra tools for Chat Completions", () => {
     const { payload } = plan({ webSearch });
     expect(payload["web_search_options"]).toEqual({ search_context_size: "high" });
     expect(payload["tools"]).toBeUndefined();
   });
 
-  it("adds the Anthropic web_search tool with max_uses", () => {
+  it("adds only the Anthropic web_search tool with max_uses", () => {
     const { payload } = plan({ endpoint: "/v1/messages", webSearch });
     expect(payload["tools"]).toEqual([
       { type: "web_search_20260318", name: "web_search", max_uses: 4 },
@@ -148,7 +148,7 @@ describe("planChatRequest: web search", () => {
     expect(payload["web_search_options"]).toBeUndefined();
   });
 
-  it("adds the hosted web_search tool and include list for Responses", () => {
+  it("adds only the hosted web_search tool and include list for Responses", () => {
     const { payload } = plan({ endpoint: "/v1/responses", webSearch });
     expect(payload["tools"]).toEqual([{ type: "web_search", search_context_size: "high" }]);
     expect(payload["include"]).toEqual(["web_search_call.action.sources"]);
@@ -206,5 +206,46 @@ describe("collectSettingEffects", () => {
     });
     expect(effects[0]?.noteKey).toBe("chat.settingsEffects.temperatureClamped");
     expect(effects[0]?.noteParams).toEqual({ value: 1 });
+  });
+
+  it("sends only web search and never injects a web_fetch tool when search is enabled", () => {
+    const webSearch = {
+      enabled: true,
+      maxUses: null,
+      searchContextSize: "medium" as const,
+      includeSources: false,
+    };
+
+    const responsesPlan = planChatRequest({
+      endpoint: "/v1/responses",
+      model: "m",
+      messages: [],
+      settings: {},
+      webSearch,
+    });
+    expect(responsesPlan.payload["tools"]).toEqual([
+      { type: "web_search", search_context_size: "medium" },
+    ]);
+
+    const messagesPlan = planChatRequest({
+      endpoint: "/v1/messages",
+      model: "m",
+      messages: [],
+      settings: {},
+      webSearch,
+    });
+    expect(messagesPlan.payload["tools"]).toEqual([
+      { type: "web_search_20260318", name: "web_search" },
+    ]);
+
+    const chatPlan = planChatRequest({
+      endpoint: "/v1/chat/completions",
+      model: "m",
+      messages: [],
+      settings: {},
+      webSearch,
+    });
+    expect(chatPlan.payload["web_search_options"]).toEqual({ search_context_size: "medium" });
+    expect(chatPlan.payload["tools"]).toBeUndefined();
   });
 });

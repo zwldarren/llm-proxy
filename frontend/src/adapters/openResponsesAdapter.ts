@@ -170,7 +170,14 @@ function parseStreamChunk(
       );
     } else if (item?.type === "web_search_call" && onWebSearchCall) {
       const action = item.action as Record<string, unknown> | undefined;
-      onWebSearchCall(index, stringOrEmpty(item.id), stringOrEmpty(action?.query), "in_progress");
+      const isFetch = action?.type === "open_page";
+      onWebSearchCall(
+        index,
+        stringOrEmpty(item.id),
+        stringOrEmpty(isFetch ? action?.url : action?.query),
+        "in_progress",
+        { kind: isFetch ? "fetch" : "search" }
+      );
     }
   } else if (type === "response.output_text.delta") {
     const content = stringOrEmpty(parsedData.delta);
@@ -210,12 +217,25 @@ function parseStreamChunk(
     if (item?.type === "web_search_call" && onWebSearchCall) {
       const index = numberOrDefault(parsedData.output_index, 0);
       const action = item.action as Record<string, unknown> | undefined;
+      const isFetch = action?.type === "open_page";
+      const fetchUrl = stringOrEmpty(action?.url);
+      const fetchTitle = stringOrEmpty(action?.title) || fetchUrl;
+      const sources = toWebSearchSources(action?.sources);
       onWebSearchCall(
         index,
         stringOrEmpty(item.id),
-        stringOrEmpty(action?.query),
+        isFetch ? fetchUrl || stringOrEmpty(action?.query) : stringOrEmpty(action?.query),
         (stringOrEmpty(item.status) as "in_progress" | "completed" | "failed") || "completed",
-        { result: action, sources: toWebSearchSources(action?.sources) }
+        {
+          kind: isFetch ? "fetch" : "search",
+          result: action,
+          sources:
+            sources.length > 0
+              ? sources
+              : isFetch && fetchUrl
+                ? [{ url: fetchUrl, title: fetchTitle }]
+                : sources,
+        }
       );
     }
   }

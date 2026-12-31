@@ -151,7 +151,9 @@ export const chatApi = {
       clearTimeout(firstByteTimer);
     }
 
-    const headerRequestId = response.headers.get("x-request-id");
+    // Prefer the proxy's own request id when an upstream provider returned x-request-id.
+    const headerRequestId =
+      response.headers.get("x-proxy-request-id") ?? response.headers.get("x-request-id");
     telemetry?.onHeaders?.({
       requestId: headerRequestId,
       httpStatus: response.status,
@@ -258,7 +260,9 @@ export const chatApi = {
         signal: combinedSignal,
       });
 
-      const headerRequestId = response.headers.get("x-request-id");
+      // Prefer the proxy's own request id when an upstream provider returned x-request-id.
+      const headerRequestId =
+        response.headers.get("x-proxy-request-id") ?? response.headers.get("x-request-id");
       telemetry?.onHeaders?.({ requestId: headerRequestId, httpStatus: response.status });
 
       if (!response.ok) {

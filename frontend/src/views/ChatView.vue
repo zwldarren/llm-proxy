@@ -54,8 +54,8 @@ import { useChatStore } from "@/stores/chat";
 import { useAuthStore } from "@/stores/auth";
 import { STORAGE_KEYS } from "@/constants/storageKeys";
 
-/** Tool name used by the backend for server-side web search (Responses API). */
-const WEB_SEARCH_TOOL_NAME = "web_search";
+/** Tool names executed server-side by the proxy (never prompted for client output). */
+const SERVER_WEB_TOOL_NAMES = new Set(["web_search"]);
 
 import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
 import {
@@ -307,10 +307,12 @@ const loadServerWebSearchStatus = async () => {
 watch(
   () => webSearch.value.enabled,
   (enabled) => {
-    if (enabled && serverWebSearchEnabled.value === false) {
-      toast.warning(t("chat.webSearch"), {
-        description: t("chat.webSearchServerDisabledHelp"),
-      });
+    if (enabled) {
+      if (serverWebSearchEnabled.value === false) {
+        toast.warning(t("chat.webSearch"), {
+          description: t("chat.webSearchServerDisabledHelp"),
+        });
+      }
     }
   }
 );
@@ -1028,7 +1030,7 @@ const pendingToolCalls = computed(() => {
   );
 
   return lastMsg.tool_calls.filter(
-    (tc) => tc && tc.id && !responseIds.has(tc.id) && tc.function?.name !== WEB_SEARCH_TOOL_NAME
+    (tc) => tc && tc.id && !responseIds.has(tc.id) && !SERVER_WEB_TOOL_NAMES.has(tc.function?.name)
   );
 });
 
@@ -1217,6 +1219,8 @@ watch(
           <PlaygroundModelPicker
             v-if="models.length > 0"
             v-model="selectedModel"
+            v-model:reasoning-effort="reasoningEffort"
+            v-model:reasoning-effort-enabled="reasoningEffortEnabled"
             :models="selectableModels"
             :icon-for="modelIconFor"
             :selected-meta="selectedModelMeta"
@@ -1602,8 +1606,8 @@ watch(
         v-model:presencePenaltyEnabled="presencePenaltyEnabled"
         v-model:systemPrompt="systemPrompt"
         v-model:systemPromptEnabled="systemPromptEnabled"
-        v-model:reasoningEffort="reasoningEffort"
-        v-model:reasoningEffortEnabled="reasoningEffortEnabled"
+        :reasoning-effort="reasoningEffort"
+        :reasoning-effort-enabled="reasoningEffortEnabled"
         v-model:streamEnabled="streamEnabled"
         v-model:customVariables="customVariables"
         v-model:tools="tools"

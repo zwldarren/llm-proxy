@@ -105,12 +105,21 @@ function formatMessages(storeMessages: ChatMessage[], _systemPrompt?: string): A
         // `server_tool_use` blocks come first so the matching
         // `web_search_tool_result` blocks below keep the API's pairing order.
         for (const call of webSearches) {
-          contentParts.push({
-            type: "server_tool_use",
-            id: call.id,
-            name: WEB_SEARCH_TOOL_NAME,
-            input: { query: call.query },
-          });
+          if (call.kind === "fetch") {
+            contentParts.push({
+              type: "server_tool_use",
+              id: call.id,
+              name: "web_fetch",
+              input: { url: call.query },
+            });
+          } else {
+            contentParts.push({
+              type: "server_tool_use",
+              id: call.id,
+              name: WEB_SEARCH_TOOL_NAME,
+              input: { query: call.query },
+            });
+          }
         }
         for (const tc of msg.tool_calls || []) {
           if (!tc || !tc.id || !tc.function) continue;
@@ -195,16 +204,19 @@ const getStreamState = (callbacks: StreamChunkCallbacks): AnthropicBlockState =>
   return state;
 };
 
-/** Models emit web-search tool names in several casings/separators. */
+/** Models emit web-search/web-fetch tool names in several casings/separators. */
 const isWebSearchToolName = (name: string): boolean =>
   name.toLowerCase().replace(/[_-]/g, "") === "websearch";
 
+const isWebFetchToolName = (name: string): boolean =>
+  name.toLowerCase().replace(/[_-]/g, "") === "webfetch";
+
 const WEB_SEARCH_TOOL_NAME = "web_search";
 
-/** Rebuild the `web_search_tool_result` block paired with a replayed call. */
+/** Rebuild the `web_search_tool_result` / `web_fetch_tool_result` block. */
 function anthropicWebSearchResult(call: WebSearchCall): Record<string, unknown> {
   return {
-    type: "web_search_tool_result",
+    type: call.kind === "fetch" ? "web_fetch_tool_result" : "web_search_tool_result",
     tool_use_id: call.id,
     content: call.result,
   };
@@ -257,13 +269,50 @@ function parseStreamChunk(
       onToolCall(index, stringOrEmpty(block.id), stringOrEmpty(block.name), "");
     } else if (
       blockType === "server_tool_use" &&
-      isWebSearchToolName(stringOrEmpty(block.name)) &&
+      (isWebSearchToolName(stringOrEmpty(block.name)) ||
+        isWebFetchToolName(stringOrEmpty(block.name))) &&
       onWebSearchCall
     ) {
-      // Proxy-intercepted web search: surface it as a search trace instead of
+      // Proxy-intercepted web_search/web_fetch: surface as a trace instead of
       // a client-executable tool call (which would wait for output forever).
+      const isFetch = isWebFetchToolName(stringOrEmpty(block.name));
       state.serverToolIds.set(index, stringOrEmpty(block.id));
-      onWebSearchCall(index, stringOrEmpty(block.id), "", "in_progress");
+      onWebSearchCall(index, stringOrEmpty(block.id), "", "in_progress", {
+        kind: isFetch ? "fetch" : "search",
+      });
+    } else if (blockType === "web_fetch_tool_result" && onWebSearchCall) {
+      const toolUseId = stringOrEmpty(block.tool_use_id);
+      const callIndex =
+        [...state.serverToolIds.entries()].find(([, id]) => id === toolUseId)?.[0] ?? index;
+      const rawArgs = state.serverToolArgs.get(callIndex) ?? "";
+      let url = "";
+      try {
+        url = stringOrEmpty((JSON.parse(rawArgs) as Record<string, unknown>).url);
+      } catch {
+        // Partial/invalid JSON — fall back to the payload URL below.
+      }
+      const contentObj =
+        block.content && typeof block.content === "object" && !Array.isArray(block.content)
+          ? (block.content as Record<string, unknown>)
+          : null;
+      const resultUrl = stringOrEmpty(contentObj?.url) || url;
+      const docObj =
+        contentObj?.content && typeof contentObj.content === "object"
+          ? (contentObj.content as Record<string, unknown>)
+          : null;
+      const title = stringOrEmpty(docObj?.title) || resultUrl;
+      const failed =
+        (typeof block.content === "string" &&
+          block.content.includes("web_fetch_tool_result_error")) ||
+        contentObj?.type === "web_fetch_tool_result_error";
+      onWebSearchCall(callIndex, toolUseId, resultUrl, failed ? "failed" : "completed", {
+        kind: "fetch",
+        result: block.content,
+        sources: !failed && resultUrl ? [{ url: resultUrl, title }] : undefined,
+      });
+      state.blockTypes.delete(callIndex);
+      state.serverToolIds.delete(callIndex);
+      state.serverToolArgs.delete(callIndex);
     } else if (blockType === "web_search_tool_result" && onWebSearchCall) {
       // The result block settles the trace: the wire carries errors as a
       // string payload, successes as a list of web_search_result objects.

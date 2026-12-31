@@ -45,7 +45,13 @@ _CANONICAL_ALLOWED_HEADERS = {name.lower(): name for name in _ALLOWED_HEADERS}
 # Response headers browser JS is allowed to read on cross-origin requests. Trace ids
 # correlate a client's request with the console's log detail view, and ``Retry-After`` is
 # what a cross-origin client paces its retries with; both must be readable.
-_EXPOSED_HEADERS = ["X-Trace-ID", "X-Langfuse-Trace-ID", "X-Request-Id", "Retry-After"]
+_EXPOSED_HEADERS = [
+    "X-Trace-ID",
+    "X-Langfuse-Trace-ID",
+    "X-Request-Id",
+    "X-Proxy-Request-Id",
+    "Retry-After",
+]
 _PREFLIGHT_MAX_AGE_SECONDS = 600
 
 #: RFC 9110 ``field-name``: what may appear in a reflected allow-headers list. A

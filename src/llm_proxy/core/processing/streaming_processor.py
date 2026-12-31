@@ -940,6 +940,13 @@ class StreamingProcessor:
             for key, value in upstream_headers.items():
                 response.headers.setdefault(key, value)
 
+        # Expose the proxy's own request_id separately so dashboards can look up
+        # the request log even when an upstream provider returned x-request-id.
+        if req is not None:
+            from llm_proxy.core.request_facts import facts_for
+
+            response.headers["X-Proxy-Request-Id"] = facts_for(req).request_id
+
         trace_id = tracing_registry.get_trace_id()
         trace_header_name = tracing_registry.get_trace_header_name()
         if trace_id is not None:

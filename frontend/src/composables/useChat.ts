@@ -317,6 +317,7 @@ export function useChat() {
       content: "",
       reasoning_content: "",
       tool_calls: [],
+      parts: [],
       run: {
         model,
         endpoint,
@@ -353,14 +354,45 @@ export function useChat() {
       });
     };
 
+    const appendTextPart = (type: "text" | "reasoning", delta: string) => {
+      if (!delta) return;
+      const parts = (assistantMessage.parts ??= []);
+      const last = parts[parts.length - 1];
+      if (last && last.type === type) {
+        last.text += delta;
+      } else {
+        parts.push({ type, text: delta });
+      }
+    };
+
+    const ensureToolCallPart = (index: number, callId?: string) => {
+      const parts = (assistantMessage.parts ??= []);
+      const existing = parts.find((p) => p.type === "tool_call" && p.index === index);
+      if (existing && existing.type === "tool_call") {
+        if (callId) existing.callId = callId;
+      } else {
+        parts.push({ type: "tool_call", index, ...(callId ? { callId } : {}) });
+      }
+    };
+
+    const ensureWebSearchPart = (callId: string) => {
+      if (!callId) return;
+      const parts = (assistantMessage.parts ??= []);
+      if (!parts.some((p) => p.type === "web_search" && p.callId === callId)) {
+        parts.push({ type: "web_search", callId });
+      }
+    };
+
     const contentBuffer = createDeltaBuffer((delta) => {
       mutateChat(() => {
         assistantMessage.content += delta;
+        appendTextPart("text", delta);
       });
     });
     const reasoningBuffer = createDeltaBuffer((delta) => {
       mutateChat(() => {
         assistantMessage.reasoning_content = (assistantMessage.reasoning_content || "") + delta;
+        appendTextPart("reasoning", delta);
       });
     });
 
@@ -370,7 +402,11 @@ export function useChat() {
           endpoint,
           requestPayload,
           (chunk) => {
-            if (chunk) markFirstByte();
+            if (chunk) {
+              markFirstByte();
+              // Preserve arrival order when reasoning and text interleave.
+              reasoningBuffer.flush();
+            }
             contentBuffer.push(chunk);
             if (onChunk) onChunk(chunk);
           },
@@ -384,12 +420,18 @@ export function useChat() {
             );
           },
           (reasoningChunk) => {
-            if (reasoningChunk) markFirstByte();
+            if (reasoningChunk) {
+              markFirstByte();
+              // Preserve arrival order when text and reasoning interleave.
+              contentBuffer.flush();
+            }
             reasoningBuffer.push(reasoningChunk);
             if (onChunk) onChunk("");
           },
           (index, id, name, args) => {
             markFirstByte();
+            contentBuffer.flush();
+            reasoningBuffer.flush();
             mutateChat(() => {
               if (!assistantMessage.tool_calls) {
                 assistantMessage.tool_calls = [];
@@ -405,10 +447,13 @@ export function useChat() {
               if (id) tc.id = id;
               if (name) tc.function.name = name;
               if (args) tc.function.arguments += args;
+              ensureToolCallPart(index, tc.id || undefined);
             });
             if (onChunk) onChunk("");
           },
           (_index, id, query, status, payload) => {
+            contentBuffer.flush();
+            reasoningBuffer.flush();
             mutateChat(() => {
               const calls = (assistantMessage.web_search_calls ??= []);
               // Use id as the key to avoid duplicates from mismatched output_index values
@@ -421,7 +466,8 @@ export function useChat() {
                 id,
                 query: query || previous?.query || "",
                 status,
-                sources: payload?.sources ?? previous?.sources,
+                kind: payload?.kind ?? previous?.kind,
+                sources: payload?.sources?.length ? payload.sources : previous?.sources,
                 result: payload?.result ?? previous?.result,
               };
               if (existingIdx >= 0) {
@@ -429,6 +475,7 @@ export function useChat() {
               } else {
                 calls.push(call);
               }
+              ensureWebSearchPart(id);
             });
             if (onChunk) onChunk("");
           },
@@ -470,6 +517,7 @@ export function useChat() {
           if (parsed.webSearchCalls.length > 0) {
             assistantMessage.web_search_calls = parsed.webSearchCalls;
           }
+          assistantMessage.parts = parsed.parts;
         });
         mergeUsage(parsed.usage);
         if (onChunk) onChunk("");

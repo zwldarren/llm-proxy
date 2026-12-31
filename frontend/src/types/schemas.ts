@@ -972,6 +972,8 @@ export interface WebSearchCall {
   id: string;
   query: string;
   status: "in_progress" | "completed" | "failed";
+  /** Distinguishes web_search ("search") from web_fetch ("fetch"). */
+  kind?: "search" | "fetch";
   /** Result URLs/titles, kept for the trace and for replaying to the model. */
   sources?: WebSearchSource[];
   /**
@@ -981,6 +983,18 @@ export interface WebSearchCall {
    */
   result?: unknown;
 }
+
+/**
+ * Ordered slice of an assistant turn, preserving arrival order across
+ * reasoning, commentary/answer text, web searches, and tool calls.
+ * Tool/search entries reference `tool_calls`/`web_search_calls` by id/index
+ * so in-place streaming updates stay reactive without duplication.
+ */
+export type ChatMessagePart =
+  | { type: "reasoning"; text: string }
+  | { type: "text"; text: string }
+  | { type: "web_search"; callId: string }
+  | { type: "tool_call"; index: number; callId?: string };
 
 export interface ChatMessageErrorInfo {
   message: string;
@@ -1015,6 +1029,8 @@ export interface ChatMessage {
   reasoning_content?: string; // For reasoning/thinking content from models like DeepSeek or Claude
   tool_calls?: ToolCall[]; // OpenAI-style tool calls
   web_search_calls?: WebSearchCall[]; // Responses API web_search_call items
+  /** Chronological parts for rendering multi-hop reasoning, searches, tools, and text. */
+  parts?: ChatMessagePart[];
   tool_call_id?: string;
   name?: string;
   audioUrl?: string; // For text-to-speech audio files

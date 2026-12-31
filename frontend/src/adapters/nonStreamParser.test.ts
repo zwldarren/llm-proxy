@@ -58,7 +58,51 @@ describe("parseNonStreamResponse", () => {
     expect(out.webSearchCalls).toHaveLength(1);
     expect(out.webSearchCalls[0]?.status).toBe("completed");
     expect(out.webSearchCalls[0]?.result).toEqual([{ title: "result" }]);
+    expect(out.webSearchCalls[0]?.sources).toEqual([{ url: "", title: "result" }]);
+    expect(out.parts.map((p) => p.type)).toEqual(["reasoning", "text", "tool_call", "web_search"]);
     expect(out.usage).toEqual({ promptTokens: 8, completionTokens: 14 });
+  });
+
+  it("extracts Responses API web_search_call sources and preserves item order", () => {
+    const out = parseNonStreamResponse("/v1/responses", {
+      output: [
+        { type: "reasoning", summary: [{ type: "summary_text", text: "think" }] },
+        { type: "message", content: [{ type: "output_text", text: "Searching." }] },
+        {
+          type: "web_search_call",
+          id: "ws_1",
+          status: "completed",
+          action: {
+            query: "llm proxy",
+            sources: [{ url: "https://example.com/a", title: "Doc A" }],
+          },
+        },
+        { type: "message", content: [{ type: "output_text", text: "Done." }] },
+      ],
+    });
+    expect(out.webSearchCalls[0]?.sources).toEqual([
+      { url: "https://example.com/a", title: "Doc A" },
+    ]);
+    expect(out.parts).toEqual([
+      { type: "reasoning", text: "think" },
+      { type: "text", text: "Searching." },
+      { type: "web_search", callId: "ws_1" },
+      { type: "text", text: "Done." },
+    ]);
+  });
+
+  it("marks Anthropic web_search_tool_result_error as failed", () => {
+    const out = parseNonStreamResponse("/v1/messages", {
+      content: [
+        { type: "server_tool_use", id: "srv_err", name: "web_search", input: { query: "q" } },
+        {
+          type: "web_search_tool_result",
+          tool_use_id: "srv_err",
+          content: '{"type":"web_search_tool_result_error","error_code":"unavailable"}',
+        },
+      ],
+    });
+    expect(out.webSearchCalls[0]?.status).toBe("failed");
   });
 
   it("parses Responses API message, reasoning summary and function_call items", () => {

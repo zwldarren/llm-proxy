@@ -215,4 +215,49 @@ describe("useChat turn lifecycle", () => {
     expect(first.isLoading.value).toBe(false);
     expect(first.messages.value).toHaveLength(0);
   });
+
+  it("preserves chronological order across interleaved reasoning, text, and web search deltas", async () => {
+    streamMock.mockImplementation(
+      async (
+        _ep: string,
+        _p: Record<string, unknown>,
+        onChunk: (chunk: string) => void,
+        _onError: ((err: string) => void) | undefined,
+        onReasoning: ((chunk: string) => void) | undefined,
+        _onTool: unknown,
+        onWebSearch: (
+          index: number,
+          id: string,
+          query: string,
+          status: "in_progress" | "completed" | "failed",
+          payload?: { sources?: { url: string; title: string }[]; result?: unknown }
+        ) => void
+      ) => {
+        onReasoning?.("First think. ");
+        onChunk("Let me search. ");
+        onWebSearch(0, "ws_1", "latest news", "in_progress");
+        onWebSearch(0, "ws_1", "latest news", "completed", {
+          sources: [{ url: "https://example.com/1", title: "Example 1" }],
+        });
+        onReasoning?.("Review results. ");
+        onChunk("Final answer.");
+      }
+    );
+
+    const { sendMessage, messages } = useChat();
+    const ok = await sendMessage("search news", "gpt-test", "/v1/responses");
+    expect(ok).toBe(true);
+
+    const assistant = messages.value[messages.value.length - 1]!;
+    expect(assistant.parts).toEqual([
+      { type: "reasoning", text: "First think. " },
+      { type: "text", text: "Let me search. " },
+      { type: "web_search", callId: "ws_1" },
+      { type: "reasoning", text: "Review results. " },
+      { type: "text", text: "Final answer." },
+    ]);
+    expect(assistant.web_search_calls?.[0]?.sources).toEqual([
+      { url: "https://example.com/1", title: "Example 1" },
+    ]);
+  });
 });

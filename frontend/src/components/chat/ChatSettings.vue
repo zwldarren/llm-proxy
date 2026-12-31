@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import {
   AlertTriangle,
-  Brain,
   ChevronDown,
   Bookmark,
   BookmarkPlus,
@@ -142,6 +141,7 @@ const localPresencePenalty = syncProp<number>("presencePenalty");
 const localPresencePenaltyEnabled = syncProp<boolean>("presencePenaltyEnabled");
 const localSystemPrompt = syncProp<string>("systemPrompt");
 const localSystemPromptEnabled = syncProp<boolean>("systemPromptEnabled");
+// Reasoning effort is edited in the model picker; kept here for presets and custom-param conflicts.
 const localReasoningEffort = syncProp<ReasoningEffortValue>("reasoningEffort");
 const localReasoningEffortEnabled = syncProp<boolean>("reasoningEffortEnabled");
 const localStreamEnabled = syncProp<boolean>("streamEnabled");
@@ -352,22 +352,6 @@ const supportsPresencePenalty = computed(() => profile.value.fields.presencePena
 const supportsWebSearchMaxUses = computed(() => profile.value.path === "/v1/messages");
 const supportsWebSearchContextSize = computed(() => profile.value.path !== "/v1/messages");
 const supportsWebSearchSources = computed(() => profile.value.path === "/v1/responses");
-
-const REASONING_EFFORTS: ReasoningEffort[] = [
-  "none",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-];
-
-const reasoningHelpKey = computed(() => {
-  if (profile.value.path === "/v1/responses") return "chat.reasoningHelpResponses";
-  if (profile.value.path === "/v1/messages") return "chat.reasoningHelpAnthropic";
-  return "chat.reasoningEffortHelp";
-});
 
 /** Notes the panel renders in amber because the endpoint changed the value. */
 const WARNING_NOTE_KEYS = new Set([
@@ -808,32 +792,6 @@ const focusIgnored = async (effect: SettingEffect) => {
           <p v-else class="text-xs text-status-warning">
             {{ t("chat.notSentByEndpoint", { endpoint: profile.path }) }}
           </p>
-        </div>
-
-        <!-- Reasoning Effort -->
-        <div class="space-y-2" data-setting-anchor="reasoningEffort">
-          <div class="flex items-center justify-between">
-            <Label class="text-xs font-medium flex items-center gap-2">
-              <Brain class="w-3.5 h-3.5 text-action-violet" />
-              {{ t("chat.reasoningEffort") }}
-            </Label>
-            <Switch v-model="localReasoningEffortEnabled" :aria-label="t('chat.reasoningEffort')" />
-          </div>
-          <Select
-            :model-value="localReasoningEffort"
-            @update:model-value="localReasoningEffort = $event as ReasoningEffortValue"
-            :disabled="!localReasoningEffortEnabled"
-          >
-            <SelectTrigger class="h-9 text-sm" :aria-label="t('chat.reasoningEffort')">
-              <SelectValue :placeholder="t('chat.reasoningEffortDefault')" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="effort in REASONING_EFFORTS" :key="effort" :value="effort">
-                {{ effort }}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-          <p class="text-xs text-muted-foreground">{{ t(reasoningHelpKey) }}</p>
         </div>
 
         <Separator class="border-border/50" />

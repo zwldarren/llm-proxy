@@ -5,6 +5,7 @@ these tests cross exactly that seam with minimal fakes — no StreamingProcessor
 no protocol endpoint, no SSE plumbing.
 """
 
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -371,6 +372,22 @@ def test_build_continuation_request_relaxes_required_tool_choice_and_can_drop_se
         request, [], [], _fake_interceptor(), include_web_search_tool=False
     )
     assert [tool.name for tool in closure.tools or []] == ["other"]
+
+    # With search results present on the closure hop, a wrap-up instruction
+    # prevents models from emitting another web_search call after tools drop.
+    fake_result = SimpleNamespace(
+        result_block=SimpleNamespace(is_error=False, content=[{"url": "https://example.com"}])
+    )
+    closure_with_results = processor.build_continuation_request(
+        request,
+        [],
+        [(ServerToolUseBlock(id="ws_1", name="web_search", input={"query": "q"}), fake_result)],
+        _fake_interceptor(),
+        include_web_search_tool=False,
+    )
+    last_msg = closure_with_results.conversation.messages[-1]
+    assert last_msg.role == "user"
+    assert "web search limit" in last_msg.content[0].text.lower()
 
 
 @pytest.mark.asyncio

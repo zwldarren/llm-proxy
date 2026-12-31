@@ -8,6 +8,9 @@ import {
   VolumeX,
   Check,
   ChevronDown,
+  ExternalLink,
+  Globe,
+  Link2,
   Loader2,
   X,
   FileText,
@@ -23,7 +26,7 @@ import { computed, ref, onUnmounted, watch } from "vue";
 import { highlightCode } from "@/utils/highlighter";
 import { useI18n } from "vue-i18n";
 
-import type { ChatMessage } from "@/types/schemas";
+import type { ChatMessage, ToolCall, WebSearchCall, WebSearchSource } from "@/types/schemas";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -251,20 +254,16 @@ const handleContentClick = (e: MouseEvent) => {
   }
 };
 
-const reasoningUserExpanded = ref<boolean | null>(null);
-const isToolCallsExpanded = ref(false);
-const isWebSearchExpanded = ref(false);
-const isToolUseExpanded = ref(false);
-
-/** Prefer structured error detail; fall back to legacy transcripts' text marker. */
-const failureDetail = computed(
-  () =>
-    props.message.errorInfo?.message ||
-    getMessageText(props.message)
-      .replace(/\*\*Error:\*\*\s*/g, "")
-      .trim() ||
-    t("chat.unknownError")
-);
+const extractText = (content: ChatMessage["content"]): string => {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((part): part is { type: "text"; text: string } => part.type === "text")
+      .map((part) => part.text)
+      .join("\n");
+  }
+  return "";
+};
 
 const hasTokenUsage = computed(
   () =>
@@ -306,16 +305,363 @@ const imageParts = computed(() => {
 
 const hasImageParts = computed(() => imageParts.value.length > 0);
 
-const extractText = (content: ChatMessage["content"]): string => {
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content
-      .filter((part): part is { type: "text"; text: string } => part.type === "text")
-      .map((part) => part.text)
-      .join("\n");
+// Entire process timeline starts collapsed so multi-hop turns stay compact;
+// users expand on demand to inspect the continuous step-by-step rail.
+const isProcessExpanded = ref(false);
+
+// Per-step expansion state keyed by timeline item key so multiple reasoning,
+// search, and tool steps expand and collapse independently.
+const stepExpandedOverrides = ref<Record<string, boolean>>({});
+const expandedSearchAllResults = ref<Record<string, boolean>>({});
+const showAllSources = ref(false);
+
+const INITIAL_RESULTS_PER_SEARCH = 6;
+const INITIAL_SUMMARY_SOURCES = 6;
+
+type TimelineItem =
+  | { kind: "reasoning"; key: string; text: string; isLastPart: boolean }
+  | { kind: "text"; key: string; text: string; isCommentary: boolean }
+  | { kind: "web_search"; key: string; call: WebSearchCall }
+  | { kind: "tool_call"; key: string; call: ToolCall; index: number }
+  | {
+      kind: "tool_use";
+      key: string;
+      toolUse: { type: "tool_use"; id: string; name: string; input: Record<string, unknown> };
+    };
+
+const activeWebSearchCalls = computed(() =>
+  (props.message.web_search_calls || []).filter((c): c is WebSearchCall => c != null)
+);
+
+const findWebSearchCall = (callId: string): WebSearchCall | undefined =>
+  activeWebSearchCalls.value.find((c) => c.id === callId);
+
+const safeExternalUrl = (raw: string | undefined): string | null => {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : null;
+  } catch {
+    return null;
   }
-  return "";
 };
+
+const getHostname = (url: string): string => {
+  try {
+    return new URL(url).hostname.replace(/^www\./i, "");
+  } catch {
+    return url;
+  }
+};
+
+const extractSearchError = (call: WebSearchCall): { code?: string; message: string } | null => {
+  if (call.status !== "failed") return null;
+  const fallback =
+    call.kind === "fetch" ? t("chat.fetchErrorFallback") : t("chat.searchErrorFallback");
+  const result = call.result;
+  if (result && typeof result === "object" && !Array.isArray(result)) {
+    const rec = result as Record<string, unknown>;
+    const code = typeof rec.error_code === "string" && rec.error_code ? rec.error_code : undefined;
+    const message =
+      typeof rec.error_message === "string" && rec.error_message
+        ? rec.error_message
+        : code || fallback;
+    return { code, message };
+  }
+  if (typeof result === "string" && result.trim()) {
+    try {
+      const parsed = JSON.parse(result) as Record<string, unknown>;
+      const code = typeof parsed.error_code === "string" ? parsed.error_code : undefined;
+      const message =
+        typeof parsed.error_message === "string" && parsed.error_message
+          ? parsed.error_message
+          : code || fallback;
+      return { code, message };
+    } catch {
+      return { message: result.trim().slice(0, 300) };
+    }
+  }
+  return { message: fallback };
+};
+
+interface NormalizedSearchSource {
+  url: string;
+  title: string;
+  host: string;
+}
+
+const normalizeSources = (sources: WebSearchSource[] | undefined): NormalizedSearchSource[] => {
+  if (!Array.isArray(sources) || sources.length === 0) return [];
+  const seen = new Set<string>();
+  const out: NormalizedSearchSource[] = [];
+  for (const s of sources) {
+    const href = safeExternalUrl(s?.url);
+    if (!href || seen.has(href)) continue;
+    seen.add(href);
+    const host = getHostname(href);
+    out.push({ url: href, title: s.title?.trim() || host, host });
+  }
+  return out;
+};
+
+const searchSourcesFor = (call: WebSearchCall): NormalizedSearchSource[] =>
+  normalizeSources(call.sources);
+
+const visibleSearchSources = (key: string, call: WebSearchCall): NormalizedSearchSource[] => {
+  const all = searchSourcesFor(call);
+  if (expandedSearchAllResults.value[key]) return all;
+  return all.slice(0, INITIAL_RESULTS_PER_SEARCH);
+};
+
+const allUniqueSources = computed<NormalizedSearchSource[]>(() => {
+  const seen = new Set<string>();
+  const out: NormalizedSearchSource[] = [];
+  for (const call of activeWebSearchCalls.value) {
+    if (call.status === "failed") continue;
+    for (const s of searchSourcesFor(call)) {
+      if (seen.has(s.url)) continue;
+      seen.add(s.url);
+      out.push(s);
+    }
+  }
+  return out;
+});
+
+const visibleSummarySources = computed(() =>
+  showAllSources.value
+    ? allUniqueSources.value
+    : allUniqueSources.value.slice(0, INITIAL_SUMMARY_SOURCES)
+);
+
+/**
+ * Chronological sequence for rendering the assistant turn. Uses `message.parts`
+ * when captured during streaming/parsing, and falls back to legacy flat fields
+ * for transcripts persisted before `parts` existed.
+ */
+const timelineItems = computed<TimelineItem[]>(() => {
+  if (props.message.role !== "assistant") return [];
+
+  const rawParts = props.message.parts;
+  if (Array.isArray(rawParts) && rawParts.length > 0) {
+    const items: TimelineItem[] = [];
+    const lastNonEmptyTextIndex = rawParts.reduce(
+      (last, part, idx) => (part.type === "text" && part.text.trim() ? idx : last),
+      -1
+    );
+    const seenToolIndices = new Set<number>();
+    const seenSearchIds = new Set<string>();
+
+    for (let i = 0; i < rawParts.length; i++) {
+      const part = rawParts[i];
+      if (!part) continue;
+      if (part.type === "reasoning" && part.text.trim()) {
+        items.push({
+          kind: "reasoning",
+          key: `reasoning-${i}`,
+          text: part.text,
+          isLastPart: i === rawParts.length - 1,
+        });
+      } else if (part.type === "text" && part.text.trim()) {
+        const hasLaterStep = rawParts.slice(i + 1).some((p) => {
+          if (p.type === "reasoning") return p.text.trim().length > 0;
+          return p.type === "web_search" || p.type === "tool_call";
+        });
+        items.push({
+          kind: "text",
+          key: `text-${i}`,
+          text: part.text,
+          isCommentary: hasLaterStep || i < lastNonEmptyTextIndex,
+        });
+      } else if (part.type === "web_search") {
+        const call = findWebSearchCall(part.callId);
+        if (call && !seenSearchIds.has(call.id)) {
+          seenSearchIds.add(call.id);
+          items.push({ kind: "web_search", key: `search-${call.id}`, call });
+        }
+      } else if (part.type === "tool_call") {
+        const call = props.message.tool_calls?.[part.index];
+        if (call && !seenToolIndices.has(part.index)) {
+          seenToolIndices.add(part.index);
+          items.push({
+            kind: "tool_call",
+            key: `tool-${call.id || part.index}`,
+            call,
+            index: part.index,
+          });
+        }
+      }
+    }
+
+    // Append any tool_use content blocks (Anthropic legacy content arrays).
+    for (const toolUse of toolUseCalls.value) {
+      items.push({
+        kind: "tool_use",
+        key: `tooluse-${toolUse.id}`,
+        toolUse,
+      });
+    }
+    return items;
+  }
+
+  // Legacy fallback for transcripts persisted without `parts`.
+  const items: TimelineItem[] = [];
+  if (hasReasoningContent.value) {
+    const hasTextAfter = extractText(props.message.content).trim().length > 0;
+    items.push({
+      kind: "reasoning",
+      key: "reasoning-legacy",
+      text: props.message.reasoning_content || "",
+      isLastPart: !hasTextAfter && !hasToolCalls.value && activeWebSearchCalls.value.length === 0,
+    });
+  }
+  activeToolCalls.value.forEach((call, idx) => {
+    items.push({
+      kind: "tool_call",
+      key: `tool-${call.id || idx}`,
+      call,
+      index: idx,
+    });
+  });
+  activeWebSearchCalls.value.forEach((call, idx) => {
+    items.push({
+      kind: "web_search",
+      key: `search-${call.id || idx}`,
+      call,
+    });
+  });
+  toolUseCalls.value.forEach((toolUse, idx) => {
+    items.push({
+      kind: "tool_use",
+      key: `tooluse-${toolUse.id || idx}`,
+      toolUse,
+    });
+  });
+  const text = extractText(props.message.content);
+  if (text.trim()) {
+    items.push({ kind: "text", key: "text-legacy", text, isCommentary: false });
+  }
+  return items;
+});
+
+// Separate the trailing final answer from the process timeline so the final
+// answer sits cleanly at full reading measure below the rail.
+const splitTimeline = computed(() => {
+  const items = timelineItems.value;
+  const last = items[items.length - 1];
+  if (last && last.kind === "text" && !last.isCommentary) {
+    return {
+      processItems: items.slice(0, -1),
+      finalTextItem: last,
+    };
+  }
+  return {
+    processItems: items,
+    finalTextItem: null,
+  };
+});
+
+const isStepExpanded = (key: string, defaultExpanded = false): boolean => {
+  if (key in stepExpandedOverrides.value) return stepExpandedOverrides.value[key]!;
+  return defaultExpanded;
+};
+
+const toggleStep = (key: string, defaultExpanded = false) => {
+  stepExpandedOverrides.value[key] = !isStepExpanded(key, defaultExpanded);
+};
+
+const isReasoningStepActive = (item: { isLastPart: boolean }): boolean =>
+  props.isStreaming && item.isLastPart;
+
+const isFetchCall = (call: WebSearchCall): boolean => call.kind === "fetch";
+
+const isSearchInProgress = (call: WebSearchCall): boolean =>
+  call.status === "in_progress" && props.isStreaming;
+
+const searchStatusLabel = (call: WebSearchCall): string => {
+  if (call.status === "in_progress") {
+    if (!props.isStreaming) return t("chat.searchInterrupted");
+    return isFetchCall(call) ? t("chat.fetchingPage") : t("chat.searching");
+  }
+  if (call.status === "failed") {
+    return isFetchCall(call) ? t("chat.fetchFailed") : t("chat.searchFailed");
+  }
+  if (isFetchCall(call)) return t("chat.completed");
+  const count = searchSourcesFor(call).length;
+  if (count > 0) return t("chat.searchResultCount", { count });
+  return t("chat.completed");
+};
+
+const processStats = computed(() => {
+  let reasoning = 0;
+  let searches = 0;
+  let fetches = 0;
+  let toolCalls = 0;
+  let failed = 0;
+  let latestQuery = "";
+  let latestKind: "reasoning" | "search" | "fetch" | "tool" | "text" | null = null;
+
+  for (const item of splitTimeline.value.processItems) {
+    if (item.kind === "reasoning") {
+      reasoning += 1;
+      latestKind = "reasoning";
+    } else if (item.kind === "web_search") {
+      if (isFetchCall(item.call)) {
+        fetches += 1;
+        latestKind = "fetch";
+      } else {
+        searches += 1;
+        latestKind = "search";
+      }
+      if (item.call.status === "failed") failed += 1;
+      if (item.call.query) latestQuery = item.call.query;
+    } else if (item.kind === "tool_call" || item.kind === "tool_use") {
+      toolCalls += 1;
+      latestKind = "tool";
+    } else if (item.kind === "text") {
+      latestKind = "text";
+    }
+  }
+
+  return {
+    reasoning,
+    searches,
+    fetches,
+    toolCalls,
+    failed,
+    sources: allUniqueSources.value.length,
+    latestQuery,
+    latestKind,
+  };
+});
+
+const isProcessRunning = computed(
+  () =>
+    props.isStreaming &&
+    !splitTimeline.value.finalTextItem &&
+    splitTimeline.value.processItems.length > 0
+);
+
+const processSummaryDetail = computed(() => {
+  const s = processStats.value;
+  const parts: string[] = [];
+  if (s.reasoning > 0) parts.push(t("chat.processReasoningCount", { count: s.reasoning }));
+  if (s.searches > 0) parts.push(t("chat.processSearchCount", { count: s.searches }));
+  if (s.fetches > 0) parts.push(t("chat.processFetchCount", { count: s.fetches }));
+  if (s.toolCalls > 0) parts.push(t("chat.processToolCount", { count: s.toolCalls }));
+  if (s.sources > 0) parts.push(t("chat.processSourceCount", { count: s.sources }));
+  return parts.join(" · ");
+});
+
+/** Prefer structured error detail; fall back to legacy transcripts' text marker. */
+const failureDetail = computed(
+  () =>
+    props.message.errorInfo?.message ||
+    extractText(props.message.content)
+      .replace(/\*\*Error:\*\*\s*/g, "")
+      .trim() ||
+    t("chat.unknownError")
+);
 
 const markdownToHtml = (text: string) => sanitizeMarkdownHtml(md.render(text));
 
@@ -347,7 +693,7 @@ const findFreezePoint = (source: string, from: number): number => {
 };
 
 const renderIncremental = () => {
-  const source = extractText(props.message.content);
+  const source = splitTimeline.value.finalTextItem?.text ?? extractText(props.message.content);
   if (!source.startsWith(renderedSource)) {
     // Content was replaced or edited rather than appended to: start over.
     frozenHtml = "";
@@ -364,16 +710,23 @@ const renderIncremental = () => {
 };
 
 const renderFull = () => {
-  renderedSource = extractText(props.message.content);
+  renderedSource = splitTimeline.value.finalTextItem?.text ?? extractText(props.message.content);
   frozenHtml = "";
   frozenLength = 0;
   renderedContent.value = markdownToHtml(renderedSource);
 };
 
+const renderSegmentMarkdown = (text: string): string => {
+  if (splitTimeline.value.finalTextItem?.text === text) {
+    return renderedContent.value;
+  }
+  return markdownToHtml(text);
+};
+
 watch(
-  () => props.message.content,
+  () => splitTimeline.value.finalTextItem?.text ?? "",
   () => renderIncremental(),
-  { immediate: true, deep: true }
+  { immediate: true }
 );
 
 const formatToolArguments = (args: string): string => {
@@ -471,22 +824,13 @@ const effectiveSpeechModel = computed({
 
 const getTtsModel = () => resolveTtsModel(modelStore.models);
 
-const isThinkingStreaming = computed(
-  () => props.isStreaming && hasReasoningContent.value && !getMessageText(props.message)
-);
-const isThinkingExpanded = computed({
-  get: () => reasoningUserExpanded.value ?? isThinkingStreaming.value,
-  set: (val: boolean) => {
-    reasoningUserExpanded.value = val;
-  },
-});
-
 const isWaitingFirstByte = computed(
   () =>
     props.isStreaming &&
     !getMessageText(props.message) &&
     !hasReasoningContent.value &&
-    !hasToolCalls.value
+    !hasToolCalls.value &&
+    activeWebSearchCalls.value.length === 0
 );
 const waitingSeconds = ref(0);
 let waitTimer: ReturnType<typeof setInterval> | null = null;
@@ -654,7 +998,7 @@ const handleReadAloud = async () => {
 
 <template>
   <div
-    class="flex flex-col gap-3 group py-6 border-b border-border/20 last:border-0 relative outline-none focus-within:ring-1 focus-within:ring-border/50"
+    class="flex flex-col gap-3 group py-6 border-b border-border/20 last:border-0 relative outline-none"
     role="group"
     :aria-label="roleLabel"
   >
@@ -882,165 +1226,7 @@ const handleReadAloud = async () => {
           <span class="font-mono tabular-nums text-muted-foreground/80">{{ waitingSeconds }}s</span>
         </div>
 
-        <!-- System Traces (Reasoning) -->
-        <div
-          v-if="hasReasoningContent"
-          class="w-full rounded-lg border border-border/50 bg-background/45 p-3"
-        >
-          <button
-            type="button"
-            @click="isThinkingExpanded = !isThinkingExpanded"
-            :aria-expanded="isThinkingExpanded"
-            class="flex items-center gap-2 rounded-md text-xs font-semibold uppercase tracking-wider transition-colors w-full text-left text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
-          >
-            <Brain
-              class="w-3 h-3 text-action-violet"
-              :class="{ 'animate-pulse': isStreaming }"
-              aria-hidden="true"
-            />
-            <span>{{ t("chat.reasoningTrace") }}</span>
-            <span class="opacity-60 lowercase ml-2 font-medium font-mono"
-              >({{ t("chat.charCount", { count: message.reasoning_content?.length || 0 }) }})</span
-            >
-            <ChevronDown
-              class="ml-auto size-3.5 shrink-0 transition-transform"
-              :class="{ 'rotate-180': isThinkingExpanded }"
-              aria-hidden="true"
-            />
-          </button>
-          <div
-            v-if="isThinkingExpanded"
-            class="mt-3 pt-3 border-t border-border/50 text-code-xs text-muted-foreground whitespace-pre-wrap max-h-96 overflow-y-auto"
-          >
-            {{ message.reasoning_content }}
-          </div>
-        </div>
-
-        <!-- Tool Calls Traces -->
-        <div
-          v-if="hasToolCalls"
-          class="w-full rounded-lg border border-border/50 bg-background/45 p-3"
-        >
-          <button
-            type="button"
-            @click="isToolCallsExpanded = !isToolCallsExpanded"
-            :aria-expanded="isToolCallsExpanded"
-            class="flex items-center gap-2 rounded-md text-xs font-semibold uppercase tracking-wider transition-colors w-full text-left text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
-          >
-            <Wrench class="w-3 h-3 text-action-blue" aria-hidden="true" />
-            <span>{{ t("chat.toolCalls") }}</span>
-            <span class="opacity-50 lowercase ml-2 font-medium"
-              >({{ activeToolCalls.length }})</span
-            >
-            <ChevronDown
-              class="ml-auto size-3.5 shrink-0 transition-transform"
-              :class="{ 'rotate-180': isToolCallsExpanded }"
-              aria-hidden="true"
-            />
-          </button>
-          <div v-if="isToolCallsExpanded" class="mt-3 space-y-3 pt-3 border-t border-border/50">
-            <div v-for="(toolCall, index) in activeToolCalls" :key="toolCall.id ?? `tool-${index}`">
-              <div class="text-[11px] font-mono text-action-blue mb-1">
-                › {{ toolCall.function.name }}()
-              </div>
-              <pre
-                class="text-code-xs rounded-lg text-foreground/85 whitespace-pre-wrap p-3 border border-code-border bg-code-bg"
-                >{{ formatToolArguments(toolCall.function.arguments) }}</pre>
-            </div>
-          </div>
-        </div>
-
-        <!-- Web Search Traces -->
-        <div
-          v-if="message.web_search_calls?.some((c) => c != null)"
-          class="w-full rounded-lg border border-border/50 bg-background/45 p-3"
-        >
-          <button
-            type="button"
-            @click="isWebSearchExpanded = !isWebSearchExpanded"
-            :aria-expanded="isWebSearchExpanded"
-            class="flex items-center gap-2 rounded-md text-xs font-semibold uppercase tracking-wider transition-colors w-full text-left text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
-          >
-            <span
-              class="w-3 h-3 flex items-center justify-center text-action-blue"
-              aria-hidden="true"
-            >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                class="w-3 h-3"
-              >
-                <circle cx="12" cy="12" r="10" />
-                <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
-                <path d="M2 12h20" />
-              </svg>
-            </span>
-            <span>{{ t("chat.webSearch") }}</span>
-            <ChevronDown
-              class="ml-auto size-3.5 shrink-0 transition-transform"
-              :class="{ 'rotate-180': isWebSearchExpanded }"
-              aria-hidden="true"
-            />
-          </button>
-          <div v-if="isWebSearchExpanded" class="mt-3 space-y-3 pt-3 border-t border-border/50">
-            <div
-              v-for="(call, index) in (props.message.web_search_calls || []).filter(
-                (c) => c != null
-              )"
-              :key="call.id ?? `search-${index}`"
-            >
-              <div class="flex items-center gap-2 mb-1">
-                <span class="text-[11px] font-mono text-action-blue">› search</span>
-                <span
-                  v-if="call.status === 'in_progress'"
-                  class="text-[11px] font-medium text-action-amber animate-pulse"
-                  >{{ t("chat.searching") }}</span
-                >
-                <span v-else class="text-[11px] font-medium text-status-success">{{
-                  t("chat.completed")
-                }}</span>
-              </div>
-              <div class="text-xs text-muted-foreground pl-2">"{{ call.query }}"</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Anthropic Tool Use -->
-        <div
-          v-if="toolUseCalls.length > 0"
-          class="w-full rounded-lg border border-border/50 bg-background/45 p-3"
-        >
-          <button
-            type="button"
-            @click="isToolUseExpanded = !isToolUseExpanded"
-            :aria-expanded="isToolUseExpanded"
-            class="flex items-center gap-2 rounded-md text-xs font-semibold uppercase tracking-wider transition-colors w-full text-left text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
-          >
-            <Wrench class="w-3 h-3 text-action-blue" aria-hidden="true" />
-            <span>{{ t("chat.toolUse") }}</span>
-            <span class="opacity-50 lowercase ml-2 font-medium">({{ toolUseCalls.length }})</span>
-            <ChevronDown
-              class="ml-auto size-3.5 shrink-0 transition-transform"
-              :class="{ 'rotate-180': isToolUseExpanded }"
-              aria-hidden="true"
-            />
-          </button>
-          <div v-if="isToolUseExpanded" class="mt-3 space-y-3 pt-3 border-t border-border/50">
-            <div v-for="(toolUse, index) in toolUseCalls" :key="toolUse.id ?? `tooluse-${index}`">
-              <div class="text-[11px] font-mono text-action-blue mb-1">› {{ toolUse.name }}()</div>
-              <pre
-                class="text-code-xs rounded-lg text-foreground/85 whitespace-pre-wrap p-3 border border-code-border bg-code-bg"
-                >{{ JSON.stringify(toolUse.input, null, 2) }}</pre>
-            </div>
-          </div>
-        </div>
-
-        <!-- Message Body -->
+        <!-- User Message Body -->
         <div
           v-if="message.role === 'user'"
           class="w-full font-sans text-[15px] leading-relaxed text-foreground/90 whitespace-pre-wrap break-words"
@@ -1095,68 +1281,484 @@ const handleReadAloud = async () => {
           </template>
         </div>
 
-        <!-- Failed generation: persistent error panel with an always-visible
-             retry — hover-only actions vanish exactly when they are needed. -->
-        <div
-          v-else-if="message.failed"
-          class="w-full rounded-lg border border-status-error/30 bg-status-error/5 p-3.5 flex flex-wrap items-start gap-3"
-          role="alert"
-          data-test="chat-error-card"
-        >
-          <AlertTriangle class="w-4 h-4 text-status-error shrink-0 mt-0.5" />
-          <div class="flex-1 min-w-[200px] space-y-1.5">
-            <div class="flex flex-wrap items-center gap-2">
-              <p class="text-sm font-medium text-status-error">
-                {{ t("chat.generationFailed") }}
-              </p>
-              <StatusBadge
-                v-if="message.errorInfo?.httpStatus"
-                variant="status"
-                status="error"
-                mono
-              >
-                HTTP {{ message.errorInfo.httpStatus }}
-              </StatusBadge>
-            </div>
-            <p class="text-xs text-foreground/90 break-words leading-relaxed whitespace-pre-wrap">
-              {{ failureDetail }}
-            </p>
-            <div
-              v-if="message.errorInfo?.requestId || message.run?.requestId"
-              class="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 font-mono text-xs text-muted-foreground"
+        <!-- Assistant: Default-collapsed process summary wrapping the ordered
+             continuous timeline (reasoning, commentary, web searches/fetches, tool calls). -->
+        <template v-else>
+          <div v-if="splitTimeline.processItems.length > 0" class="flex flex-col gap-2">
+            <button
+              type="button"
+              data-test="process-summary-toggle"
+              :aria-expanded="isProcessExpanded"
+              class="inline-flex w-full min-w-0 items-center gap-2 rounded-md py-1 text-left text-[13px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 cursor-pointer"
+              @click="isProcessExpanded = !isProcessExpanded"
             >
-              <span class="truncate">
-                {{ t("chat.requestIdLabel") }}:
-                {{ message.errorInfo?.requestId || message.run?.requestId }}
+              <Loader2
+                v-if="isProcessRunning"
+                class="size-3.5 shrink-0 animate-spin text-primary"
+                aria-hidden="true"
+              />
+              <AlertTriangle
+                v-else-if="processStats.failed > 0"
+                class="size-3.5 shrink-0 text-status-error"
+                aria-hidden="true"
+              />
+              <Globe
+                v-else-if="processStats.searches > 0"
+                class="size-3.5 shrink-0 text-action-blue"
+                aria-hidden="true"
+              />
+              <Link2
+                v-else-if="processStats.fetches > 0"
+                class="size-3.5 shrink-0 text-action-teal"
+                aria-hidden="true"
+              />
+              <Brain
+                v-else-if="processStats.reasoning > 0"
+                class="size-3.5 shrink-0 text-action-violet"
+                aria-hidden="true"
+              />
+              <Wrench v-else class="size-3.5 shrink-0 text-action-blue" aria-hidden="true" />
+
+              <span class="shrink-0 font-medium text-foreground/85">
+                {{ isProcessRunning ? t("chat.processRunning") : t("chat.processDone") }}
               </span>
-              <button
-                v-if="message.errorInfo?.requestId || message.run?.requestId"
-                type="button"
-                class="font-sans text-primary-ink hover:underline underline-offset-2 cursor-pointer"
-                @click="emit('view-log', (message.errorInfo?.requestId || message.run?.requestId)!)"
+              <span
+                v-if="processSummaryDetail"
+                class="min-w-0 truncate font-mono text-xs tabular-nums text-muted-foreground"
               >
-                {{ t("chat.viewInLogs") }}
-              </button>
+                {{ processSummaryDetail }}
+              </span>
+              <span
+                v-if="isProcessRunning && processStats.latestQuery"
+                class="hidden min-w-0 truncate text-xs text-muted-foreground/80 sm:inline"
+              >
+                — {{ processStats.latestQuery }}
+              </span>
+              <span
+                v-if="processStats.failed > 0"
+                class="shrink-0 rounded-full border border-status-error/30 bg-status-error/12 px-1.5 py-0.5 font-mono text-[11px] font-medium text-status-error"
+              >
+                {{ t("chat.processFailedCount", { count: processStats.failed }) }}
+              </span>
+              <ChevronDown
+                class="ml-auto size-3.5 shrink-0 text-muted-foreground/70 transition-transform"
+                :class="{ 'rotate-180': isProcessExpanded }"
+                aria-hidden="true"
+              />
+            </button>
+
+            <div
+              v-if="isProcessExpanded"
+              class="relative flex flex-col gap-2.5 pl-6 pt-0.5"
+              data-test="process-timeline"
+            >
+              <!-- Continuous vertical hairline rail linking consecutive steps -->
+              <span
+                v-if="splitTimeline.processItems.length > 1"
+                class="pointer-events-none absolute left-[7px] top-3 bottom-3 w-px bg-border/60"
+                aria-hidden="true"
+              />
+
+              <template v-for="item in splitTimeline.processItems" :key="item.key">
+                <!-- Reasoning step -->
+                <div v-if="item.kind === 'reasoning'" class="relative min-w-0">
+                  <span
+                    class="absolute -left-6 top-1 flex size-4 items-center justify-center rounded-full bg-background"
+                    aria-hidden="true"
+                  >
+                    <Brain
+                      class="size-3.5 text-action-violet"
+                      :class="{ 'animate-pulse': isReasoningStepActive(item) }"
+                    />
+                  </span>
+                  <button
+                    type="button"
+                    :aria-expanded="isStepExpanded(item.key, isReasoningStepActive(item))"
+                    class="flex w-full min-w-0 items-center gap-2 rounded-md py-0.5 text-left text-[13px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 cursor-pointer"
+                    @click="toggleStep(item.key, isReasoningStepActive(item))"
+                  >
+                    <span class="font-medium text-foreground/85 shrink-0">
+                      {{
+                        isReasoningStepActive(item)
+                          ? t("chat.reasoningInProgress")
+                          : t("chat.reasoningTrace")
+                      }}
+                    </span>
+                    <span class="font-mono text-xs tabular-nums text-muted-foreground/80 shrink-0">
+                      ({{ t("chat.charCount", { count: item.text.length }) }})
+                    </span>
+                    <ChevronDown
+                      class="ml-auto size-3.5 shrink-0 text-muted-foreground/70 transition-transform"
+                      :class="{
+                        'rotate-180': isStepExpanded(item.key, isReasoningStepActive(item)),
+                      }"
+                      aria-hidden="true"
+                    />
+                  </button>
+                  <div
+                    v-if="isStepExpanded(item.key, isReasoningStepActive(item))"
+                    class="mt-1.5 max-h-96 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-muted/20 px-3 py-2.5 text-[13px] leading-relaxed text-muted-foreground"
+                  >
+                    {{ item.text }}
+                  </div>
+                </div>
+
+                <!-- Intermediate commentary text emitted between tool/search steps -->
+                <div v-else-if="item.kind === 'text'" class="relative min-w-0">
+                  <span
+                    class="absolute -left-6 top-1.5 flex size-4 items-center justify-center bg-background"
+                    aria-hidden="true"
+                  >
+                    <span class="size-1.5 rounded-full bg-muted-foreground/60" />
+                  </span>
+                  <!-- eslint-disable vue/no-v-html -->
+                  <div
+                    class="prose prose-sm dark:prose-invert max-w-none break-words font-sans prose-p:my-0 prose-p:text-[14px] prose-p:leading-relaxed prose-p:text-foreground/80 prose-a:text-primary-ink"
+                    v-html="renderSegmentMarkdown(item.text)"
+                    @click="handleContentClick"
+                  ></div>
+                </div>
+
+                <!-- Web Search step -->
+                <div
+                  v-else-if="item.kind === 'web_search'"
+                  class="relative min-w-0"
+                  data-test="web-search-step"
+                >
+                  <span
+                    class="absolute -left-6 top-1 flex size-4 items-center justify-center rounded-full bg-background"
+                    aria-hidden="true"
+                  >
+                    <Loader2
+                      v-if="isSearchInProgress(item.call)"
+                      class="size-3.5 animate-spin text-primary"
+                    />
+                    <AlertTriangle
+                      v-else-if="item.call.status === 'failed'"
+                      class="size-3.5 text-status-error"
+                    />
+                    <Link2 v-else-if="isFetchCall(item.call)" class="size-3.5 text-action-teal" />
+                    <Globe v-else class="size-3.5 text-action-blue" />
+                  </span>
+                  <button
+                    type="button"
+                    :aria-expanded="isStepExpanded(item.key, item.call.status === 'failed')"
+                    class="flex w-full min-w-0 items-center gap-2 rounded-md py-0.5 text-left text-[13px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 cursor-pointer"
+                    @click="toggleStep(item.key, item.call.status === 'failed')"
+                  >
+                    <span class="font-medium text-foreground/85 shrink-0">
+                      {{ isFetchCall(item.call) ? t("chat.webFetch") : t("chat.webSearch") }}
+                    </span>
+                    <span
+                      v-if="item.call.query"
+                      class="min-w-0 flex-1 truncate text-xs text-muted-foreground"
+                      :title="item.call.query"
+                    >
+                      {{ item.call.query }}
+                    </span>
+                    <span
+                      class="ml-auto shrink-0 font-mono text-xs tabular-nums"
+                      :class="{
+                        'text-action-amber animate-pulse': isSearchInProgress(item.call),
+                        'text-status-error': item.call.status === 'failed',
+                        'text-status-success':
+                          item.call.status === 'completed' &&
+                          searchSourcesFor(item.call).length > 0,
+                        'text-muted-foreground/80':
+                          item.call.status === 'completed' &&
+                          searchSourcesFor(item.call).length === 0,
+                      }"
+                    >
+                      {{ searchStatusLabel(item.call) }}
+                    </span>
+                    <ChevronDown
+                      class="size-3.5 shrink-0 text-muted-foreground/70 transition-transform"
+                      :class="{
+                        'rotate-180': isStepExpanded(item.key, item.call.status === 'failed'),
+                      }"
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  <div
+                    v-if="isStepExpanded(item.key, item.call.status === 'failed')"
+                    class="mt-1.5 space-y-2 rounded-md bg-muted/20 px-3 py-2.5 text-xs"
+                  >
+                    <p
+                      v-if="item.call.query"
+                      class="font-mono text-xs text-foreground/80 break-words"
+                    >
+                      “{{ item.call.query }}”
+                    </p>
+
+                    <!-- Failed search detail -->
+                    <div
+                      v-if="extractSearchError(item.call)"
+                      class="flex items-start gap-2 rounded-md border border-status-error/25 bg-status-error/8 px-2.5 py-2 text-status-error"
+                      data-test="web-search-error"
+                    >
+                      <AlertTriangle class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                      <div class="min-w-0 space-y-0.5">
+                        <span
+                          v-if="extractSearchError(item.call)?.code"
+                          class="block font-mono text-[11px] font-medium"
+                        >
+                          {{ extractSearchError(item.call)?.code }}
+                        </span>
+                        <p class="break-words text-foreground/90">
+                          {{ extractSearchError(item.call)?.message }}
+                        </p>
+                      </div>
+                    </div>
+
+                    <!-- Returned search result sources -->
+                    <template v-else-if="searchSourcesFor(item.call).length > 0">
+                      <ol class="space-y-1.5" data-test="web-search-results">
+                        <li
+                          v-for="(source, sIdx) in visibleSearchSources(item.key, item.call)"
+                          :key="source.url"
+                          class="min-w-0"
+                        >
+                          <a
+                            :href="source.url"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            class="group/src flex items-start gap-2 rounded px-1.5 py-1 transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                            :aria-label="t('chat.openSource', { title: source.title })"
+                          >
+                            <span
+                              class="mt-0.5 w-4 shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground/70"
+                            >
+                              {{ sIdx + 1 }}
+                            </span>
+                            <span class="min-w-0 flex-1">
+                              <span
+                                class="block truncate text-xs font-medium text-foreground/90 group-hover/src:text-primary-ink"
+                              >
+                                {{ source.title }}
+                              </span>
+                              <span
+                                class="block truncate font-mono text-[11px] text-muted-foreground"
+                              >
+                                {{ source.host }}
+                              </span>
+                            </span>
+                            <ExternalLink
+                              class="mt-1 size-3 shrink-0 text-muted-foreground/60 group-hover/src:text-primary-ink"
+                              aria-hidden="true"
+                            />
+                          </a>
+                        </li>
+                      </ol>
+                      <button
+                        v-if="searchSourcesFor(item.call).length > INITIAL_RESULTS_PER_SEARCH"
+                        type="button"
+                        class="rounded px-1.5 py-0.5 text-xs font-medium text-primary-ink hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 cursor-pointer"
+                        @click="
+                          expandedSearchAllResults[item.key] = !expandedSearchAllResults[item.key]
+                        "
+                      >
+                        {{
+                          expandedSearchAllResults[item.key]
+                            ? t("chat.showLessSources")
+                            : t("chat.showAllResults", {
+                                count: searchSourcesFor(item.call).length,
+                              })
+                        }}
+                      </button>
+                    </template>
+
+                    <p
+                      v-else-if="!isSearchInProgress(item.call)"
+                      class="text-xs text-muted-foreground"
+                    >
+                      {{ t("chat.searchNoSources") }}
+                    </p>
+                  </div>
+                </div>
+
+                <!-- Function tool call step -->
+                <div v-else-if="item.kind === 'tool_call'" class="relative min-w-0">
+                  <span
+                    class="absolute -left-6 top-1 flex size-4 items-center justify-center rounded-full bg-background"
+                    aria-hidden="true"
+                  >
+                    <Wrench class="size-3.5 text-action-blue" />
+                  </span>
+                  <button
+                    type="button"
+                    :aria-expanded="isStepExpanded(item.key, false)"
+                    class="flex w-full min-w-0 items-center gap-2 rounded-md py-0.5 text-left text-[13px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 cursor-pointer"
+                    @click="toggleStep(item.key, false)"
+                  >
+                    <span class="font-medium text-foreground/85 shrink-0">
+                      {{ t("chat.toolCalls") }}
+                    </span>
+                    <span class="min-w-0 truncate font-mono text-xs text-action-blue">
+                      {{ item.call.function.name }}()
+                    </span>
+                    <ChevronDown
+                      class="ml-auto size-3.5 shrink-0 text-muted-foreground/70 transition-transform"
+                      :class="{ 'rotate-180': isStepExpanded(item.key, false) }"
+                      aria-hidden="true"
+                    />
+                  </button>
+                  <pre
+                    v-if="isStepExpanded(item.key, false)"
+                    class="mt-1.5 overflow-x-auto whitespace-pre-wrap rounded-lg border border-code-border bg-code-bg p-3 text-code-xs text-foreground/85"
+                    >{{ formatToolArguments(item.call.function.arguments) }}</pre>
+                </div>
+
+                <!-- Anthropic tool_use block -->
+                <div v-else-if="item.kind === 'tool_use'" class="relative min-w-0">
+                  <span
+                    class="absolute -left-6 top-1 flex size-4 items-center justify-center rounded-full bg-background"
+                    aria-hidden="true"
+                  >
+                    <Wrench class="size-3.5 text-action-violet" />
+                  </span>
+                  <button
+                    type="button"
+                    :aria-expanded="isStepExpanded(item.key, false)"
+                    class="flex w-full min-w-0 items-center gap-2 rounded-md py-0.5 text-left text-[13px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 cursor-pointer"
+                    @click="toggleStep(item.key, false)"
+                  >
+                    <span class="font-medium text-foreground/85 shrink-0">
+                      {{ t("chat.toolUse") }}
+                    </span>
+                    <span class="min-w-0 truncate font-mono text-xs text-action-violet">
+                      {{ item.toolUse.name }}()
+                    </span>
+                    <ChevronDown
+                      class="ml-auto size-3.5 shrink-0 text-muted-foreground/70 transition-transform"
+                      :class="{ 'rotate-180': isStepExpanded(item.key, false) }"
+                      aria-hidden="true"
+                    />
+                  </button>
+                  <pre
+                    v-if="isStepExpanded(item.key, false)"
+                    class="mt-1.5 overflow-x-auto whitespace-pre-wrap rounded-lg border border-code-border bg-code-bg p-3 text-code-xs text-foreground/85"
+                    >{{ JSON.stringify(item.toolUse.input, null, 2) }}</pre>
+                </div>
+              </template>
             </div>
           </div>
-          <button
-            type="button"
-            @click="emit('retry', message)"
-            class="touch-target shrink-0 flex items-center gap-1.5 h-8 px-3 rounded-md border border-status-error/40 text-status-error text-xs font-medium hover:bg-status-error/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            :aria-label="t('chat.retry')"
-          >
-            <RotateCcw class="w-3.5 h-3.5" />
-            {{ t("chat.retry") }}
-          </button>
-        </div>
 
-        <!-- eslint-disable vue/no-v-html -->
-        <div
-          v-else
-          class="prose prose-sm dark:prose-invert max-w-none break-words font-sans prose-p:leading-[1.7] prose-p:text-[15px] prose-p:text-foreground/90 prose-headings:font-display prose-headings:font-semibold prose-headings:tracking-tight prose-h2:text-lg prose-h2:mt-5 prose-h2:mb-2 prose-h3:text-base prose-h3:mt-4 prose-h3:mb-1.5 prose-h4:text-sm prose-h4:mt-3 prose-h4:mb-1 prose-h5:text-sm prose-h6:text-sm prose-a:text-primary-ink prose-a:underline prose-a:decoration-primary/40 prose-a:underline-offset-2 hover:prose-a:decoration-primary prose-table:my-0 prose-code:before:content-none prose-code:after:content-none prose-code:bg-muted/50 prose-code:px-1.5 prose-code:py-0.5 prose-code:font-mono prose-code:text-[13px] prose-code:text-foreground prose-pre:bg-muted/10 prose-pre:border prose-pre:border-border/40 prose-pre:rounded-none prose-pre:p-4"
-          v-html="renderedContent"
-          @click="handleContentClick"
-        ></div>
+          <!-- Failed generation: persistent error panel with an always-visible
+               retry — hover-only actions vanish exactly when they are needed. -->
+          <div
+            v-if="message.failed"
+            class="w-full rounded-lg border border-status-error/30 bg-status-error/5 p-3.5 flex flex-wrap items-start gap-3"
+            role="alert"
+            data-test="chat-error-card"
+          >
+            <AlertTriangle class="w-4 h-4 text-status-error shrink-0 mt-0.5" />
+            <div class="flex-1 min-w-[200px] space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <p class="text-sm font-medium text-status-error">
+                  {{ t("chat.generationFailed") }}
+                </p>
+                <StatusBadge
+                  v-if="message.errorInfo?.httpStatus"
+                  variant="status"
+                  status="error"
+                  mono
+                >
+                  HTTP {{ message.errorInfo.httpStatus }}
+                </StatusBadge>
+              </div>
+              <p class="text-xs text-foreground/90 break-words leading-relaxed whitespace-pre-wrap">
+                {{ failureDetail }}
+              </p>
+              <div
+                v-if="message.errorInfo?.requestId || message.run?.requestId"
+                class="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 font-mono text-xs text-muted-foreground"
+              >
+                <span class="truncate">
+                  {{ t("chat.requestIdLabel") }}:
+                  {{ message.errorInfo?.requestId || message.run?.requestId }}
+                </span>
+                <button
+                  v-if="message.errorInfo?.requestId || message.run?.requestId"
+                  type="button"
+                  class="font-sans text-primary-ink hover:underline underline-offset-2 cursor-pointer"
+                  @click="
+                    emit('view-log', (message.errorInfo?.requestId || message.run?.requestId)!)
+                  "
+                >
+                  {{ t("chat.viewInLogs") }}
+                </button>
+              </div>
+            </div>
+            <button
+              type="button"
+              @click="emit('retry', message)"
+              class="touch-target shrink-0 flex items-center gap-1.5 h-8 px-3 rounded-md border border-status-error/40 text-status-error text-xs font-medium hover:bg-status-error/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              :aria-label="t('chat.retry')"
+            >
+              <RotateCcw class="w-3.5 h-3.5" />
+              {{ t("chat.retry") }}
+            </button>
+          </div>
+
+          <!-- Final answer markdown body -->
+          <!-- eslint-disable vue/no-v-html -->
+          <div
+            v-else-if="splitTimeline.finalTextItem"
+            class="prose prose-sm dark:prose-invert max-w-none break-words font-sans prose-p:leading-[1.7] prose-p:text-[15px] prose-p:text-foreground/90 prose-headings:font-display prose-headings:font-semibold prose-headings:tracking-tight prose-h2:text-lg prose-h2:mt-5 prose-h2:mb-2 prose-h3:text-base prose-h3:mt-4 prose-h3:mb-1.5 prose-h4:text-sm prose-h4:mt-3 prose-h4:mb-1 prose-h5:text-sm prose-h6:text-sm prose-a:text-primary-ink prose-a:underline prose-a:decoration-primary/40 prose-a:underline-offset-2 hover:prose-a:decoration-primary prose-table:my-0 prose-code:before:content-none prose-code:after:content-none prose-code:bg-muted/50 prose-code:px-1.5 prose-code:py-0.5 prose-code:font-mono prose-code:text-[13px] prose-code:text-foreground prose-pre:bg-muted/10 prose-pre:border prose-pre:border-border/40 prose-pre:rounded-none prose-pre:p-4"
+            v-html="renderedContent"
+            @click="handleContentClick"
+          ></div>
+
+          <!-- Deduplicated sources strip summarizing web search citations -->
+          <div
+            v-if="allUniqueSources.length > 0 && !message.failed"
+            class="flex flex-wrap items-center gap-1.5 pt-1"
+            data-test="web-search-sources-strip"
+          >
+            <span
+              class="mr-1 inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
+            >
+              <Globe class="size-3.5 text-action-blue" aria-hidden="true" />
+              {{ t("chat.sourcesLabel") }}
+              <span class="font-mono tabular-nums text-muted-foreground/80">
+                {{ allUniqueSources.length }}
+              </span>
+            </span>
+            <a
+              v-for="source in visibleSummarySources"
+              :key="source.url"
+              :href="source.url"
+              target="_blank"
+              rel="noopener noreferrer"
+              :title="source.title"
+              :aria-label="t('chat.openSource', { title: source.title })"
+              class="inline-flex max-w-[230px] items-center gap-1.5 rounded-md border border-border/55 bg-muted/20 px-2 py-1 text-xs text-foreground/85 transition-colors hover:border-border hover:bg-muted/45 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              <span
+                class="max-w-[96px] truncate font-mono text-[11px] text-muted-foreground shrink-0"
+              >
+                {{ source.host }}
+              </span>
+              <span class="truncate">{{ source.title }}</span>
+              <ExternalLink class="size-3 shrink-0 text-muted-foreground/70" aria-hidden="true" />
+            </a>
+            <button
+              v-if="allUniqueSources.length > INITIAL_SUMMARY_SOURCES"
+              type="button"
+              class="inline-flex items-center rounded-md px-2 py-1 text-xs font-medium text-primary-ink transition-colors hover:bg-muted/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 cursor-pointer"
+              @click="showAllSources = !showAllSources"
+            >
+              {{
+                showAllSources
+                  ? t("chat.showLessSources")
+                  : t("chat.showMoreSources", {
+                      count: allUniqueSources.length - INITIAL_SUMMARY_SOURCES,
+                    })
+              }}
+            </button>
+          </div>
+        </template>
 
         <div v-if="message.stopped && !message.failed">
           <StatusBadge variant="status" status="warning" class="gap-1.5">

@@ -17,12 +17,14 @@ export interface ToolDefinition {
   enabled: boolean;
 }
 
-/** Result payload accompanying a completed web-search call. */
+/** Result payload accompanying a completed web-search or web-fetch call. */
 export interface WebSearchResultPayload {
   /** Result URLs/titles extracted from the wire payload. */
   sources?: WebSearchSource[];
   /** Protocol-native payload, replayed verbatim on later turns. */
   result?: unknown;
+  /** Distinguishes web_search ("search") from web_fetch ("fetch"). */
+  kind?: "search" | "fetch";
 }
 
 /**

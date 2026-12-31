@@ -4,9 +4,10 @@
  * playgrounds. Callers pass the capability-filtered list and can slot extra
  * filters (such as Chat's "show all models" toggle) between search and list.
  */
-import { Check, ChevronDown, Search } from "@lucide/vue";
-import { computed, ref, type HTMLAttributes } from "vue";
+import { Brain, Check, ChevronDown, ChevronRight, Search } from "@lucide/vue";
+import { computed, onUnmounted, ref, watch, type HTMLAttributes } from "vue";
 import { useI18n } from "vue-i18n";
+import type { ReasoningEffort } from "@/adapters/endpointProfiles";
 import BrandMark from "@/components/common/BrandMark.vue";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,9 +27,41 @@ const props = defineProps<{
   iconFor?: (id: string) => BrandIcon | null;
   /** Context/pricing detail for the selected model, shown inside the popover. */
   selectedMeta?: string;
+  /** undefined hides the thinking-level section (e.g. Images playground). */
+  reasoningEffort?: ReasoningEffort | "";
+  reasoningEffortEnabled?: boolean;
   triggerClass?: HTMLAttributes["class"];
   ariaLabel?: string;
 }>();
+
+const REASONING_EFFORTS: (ReasoningEffort | "")[] = [
+  "",
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
+
+const showReasoning = computed(() => props.reasoningEffort !== undefined);
+const activeEffort = computed<ReasoningEffort | "">(() =>
+  props.reasoningEffortEnabled && props.reasoningEffort ? props.reasoningEffort : ""
+);
+const triggerEffortLabel = computed(() =>
+  activeEffort.value === "none" ? "off" : activeEffort.value
+);
+const currentEffortShortLabel = computed(() =>
+  activeEffort.value === "" ? t("chat.reasoningEffortShortDefault") : triggerEffortLabel.value
+);
+const effortLabel = (effort: ReasoningEffort | "") =>
+  effort === "" ? t("chat.reasoningEffortDefault") : effort === "none" ? "off" : effort;
+const effortTitle = (effort: ReasoningEffort | "") => {
+  if (effort === "") return t("chat.reasoningEffortDefault");
+  if (effort === "none") return t("chat.reasoningEffortOffHelp");
+  return effort;
+};
 
 const selectedMetaText = computed(() => props.selectedMeta?.trim() || "");
 const triggerTitle = computed(() => {
@@ -40,6 +73,8 @@ const triggerTitle = computed(() => {
 
 const emit = defineEmits<{
   "update:modelValue": [value: string];
+  "update:reasoningEffort": [value: ReasoningEffort | ""];
+  "update:reasoningEffortEnabled": [value: boolean];
 }>();
 
 const { t } = useI18n();
@@ -79,6 +114,50 @@ const pick = (id: string) => {
   open.value = false;
   search.value = "";
 };
+
+// Flyout submenu (ChatGPT-style): hover or click the Effort row to open a
+// right-hand radio menu; the model popover stays open underneath.
+const effortOpen = ref(false);
+let effortCloseTimer: ReturnType<typeof setTimeout> | null = null;
+
+const clearEffortTimer = () => {
+  if (effortCloseTimer !== null) {
+    clearTimeout(effortCloseTimer);
+    effortCloseTimer = null;
+  }
+};
+
+const scheduleEffortClose = () => {
+  clearEffortTimer();
+  effortCloseTimer = setTimeout(() => {
+    effortOpen.value = false;
+    effortCloseTimer = null;
+  }, 180);
+};
+
+const openEffortFlyout = () => {
+  clearEffortTimer();
+  effortOpen.value = true;
+};
+
+const onEffortFlyoutOpenChange = (value: boolean) => {
+  clearEffortTimer();
+  effortOpen.value = value;
+};
+
+watch(open, (value) => {
+  if (!value) onEffortFlyoutOpenChange(false);
+});
+
+onUnmounted(clearEffortTimer);
+
+// Flyout selection closes the submenu only, leaving the model list available.
+// "" sends nothing; "off" in the UI is the wire value "none" (thinking disabled).
+const pickEffort = (effort: ReasoningEffort | "") => {
+  emit("update:reasoningEffort", effort);
+  emit("update:reasoningEffortEnabled", effort !== "");
+  onEffortFlyoutOpenChange(false);
+};
 </script>
 
 <template>
@@ -108,7 +187,14 @@ const pick = (id: string) => {
             :label="modelValue"
           />
           <span v-if="modelValue" class="min-w-0 truncate font-medium">{{ modelValue }}</span>
-          <span v-else class="truncate font-sans text-muted-foreground">
+          <span
+            v-if="modelValue && activeEffort"
+            data-test="trigger-reasoning-effort"
+            class="shrink-0 text-primary-ink"
+          >
+            · {{ triggerEffortLabel }}
+          </span>
+          <span v-if="!modelValue" class="truncate font-sans text-muted-foreground">
             {{ ariaLabel || t("chat.selectModel") }}
           </span>
         </span>
@@ -167,6 +253,66 @@ const pick = (id: string) => {
             {{ t("chat.noMatchingModelOptions") }}
           </p>
         </div>
+        <Popover v-if="showReasoning" :open="effortOpen" @update:open="onEffortFlyoutOpenChange">
+          <div
+            data-test="reasoning-effort-section"
+            class="border-t border-border/60 pt-1.5"
+            @mouseenter="openEffortFlyout"
+            @mouseleave="scheduleEffortClose"
+          >
+            <PopoverTrigger as-child>
+              <button
+                type="button"
+                class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-2 text-left text-xs transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                :aria-label="t('chat.reasoningEffortShort')"
+              >
+                <span class="flex items-center gap-2 font-medium text-foreground">
+                  <Brain class="size-3.5 text-muted-foreground" aria-hidden="true" />
+                  {{ t("chat.reasoningEffortShort") }}
+                </span>
+                <span class="flex items-center gap-1 text-muted-foreground">
+                  <span class="font-mono" data-test="effort-current-value">
+                    {{ currentEffortShortLabel }}
+                  </span>
+                  <ChevronRight class="size-3.5 opacity-60" aria-hidden="true" />
+                </span>
+              </button>
+            </PopoverTrigger>
+          </div>
+          <PopoverContent
+            side="right"
+            align="start"
+            :side-offset="6"
+            :collision-padding="8"
+            class="w-48 p-1"
+            @mouseenter="openEffortFlyout"
+            @mouseleave="scheduleEffortClose"
+          >
+            <div role="menu" :aria-label="t('chat.reasoningEffortShort')">
+              <button
+                v-for="option in REASONING_EFFORTS"
+                :key="option || '__default__'"
+                type="button"
+                role="menuitemradio"
+                :aria-checked="activeEffort === option"
+                :data-effort="option || 'default'"
+                :title="effortTitle(option)"
+                class="flex w-full cursor-pointer items-center justify-between gap-3 rounded-md px-2.5 py-2 text-left text-xs text-foreground transition-colors hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none"
+                @click="pickEffort(option)"
+              >
+                <span :class="option === '' ? 'font-sans' : 'font-mono'">
+                  {{ effortLabel(option) }}
+                  <span v-if="option === 'none'" class="text-muted-foreground"> (none)</span>
+                </span>
+                <Check
+                  v-if="activeEffort === option"
+                  class="size-3.5 shrink-0 text-foreground"
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
+          </PopoverContent>
+        </Popover>
         <p
           v-if="selectedMetaText"
           class="truncate border-t border-border/60 px-2 pt-2 font-mono text-xs text-muted-foreground"
