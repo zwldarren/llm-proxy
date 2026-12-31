@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.10.0](https://github.com/zwldarren/llm-proxy/compare/v0.9.0...v0.10.0) (2026-12-31)
+
+
+### Features
+
+* **chat:** move reasoning effort into model picker and unify web search ([76aee1a](https://github.com/zwldarren/llm-proxy/commit/76aee1aba14de71e6a439cc27bb3ed9573552300))
+* **providers:** redesign quota UI with used/remaining toggle and pace marker ([72030fc](https://github.com/zwldarren/llm-proxy/commit/72030fcbff00d01db5a3c0242c61c069be16292e))
+* **quota:** add Kimi Code subscription quota ([25f3573](https://github.com/zwldarren/llm-proxy/commit/25f35738e3512a1893b64011bab2104f14b7f9af))
+* **security,cli:** public /v1/models by default and SQLite-to-PostgreSQL migration ([6fc0a0c](https://github.com/zwldarren/llm-proxy/commit/6fc0a0ca55245bb00f3767714129201452edd5fe))
+* **settings,security:** relax admin SSRF policy and switch web search to explicit save ([3daf3f4](https://github.com/zwldarren/llm-proxy/commit/3daf3f4f3601eeeee2796386adfbb7c8da244683))
+* **web-search:** implement Codex /v1/alpha/search (web.run) ([32b021a](https://github.com/zwldarren/llm-proxy/commit/32b021a7ef4b6e617906aef5c50322113358ac64))
+
+
+### Bug Fixes
+
+* **cli:** harden SQLite-to-PostgreSQL migration ([51ace32](https://github.com/zwldarren/llm-proxy/commit/51ace3235b07ac3c04ddf0544d5de3e545e723ca))
+* **frontend:** stop model catalog reload loop after session teardown ([8b9a8ef](https://github.com/zwldarren/llm-proxy/commit/8b9a8ef8922c0b48ce6c76f108bc4506adc3a510))
+* **quota:** correct Kimi Code quota windows and parsing ([0dea0ca](https://github.com/zwldarren/llm-proxy/commit/0dea0ca1f01697748de28a746d36d5151eda26a6))
+* **routing:** read body session ids for sticky keys and log wire model names ([ae59ebe](https://github.com/zwldarren/llm-proxy/commit/ae59ebe0396f265956cf258a43ff98c820d78355))
+
+
+### Performance Improvements
+
+* optimize log, usage, and batch queries and polling ([badd28c](https://github.com/zwldarren/llm-proxy/commit/badd28c9d55c91dc60647094a0b45de3989d8f4e))
+
 ## [0.9.0](https://github.com/zwldarren/llm-proxy/compare/v0.8.0...v0.9.0) (2026-12-31)
 
 
