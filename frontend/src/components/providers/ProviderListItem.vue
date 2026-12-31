@@ -5,6 +5,7 @@ import { useI18n } from "vue-i18n";
 import BrandMark from "@/components/common/BrandMark.vue";
 import ProviderCircuitBadge from "@/components/providers/ProviderCircuitBadge.vue";
 import ProviderOAuthBadge from "@/components/providers/ProviderOAuthBadge.vue";
+import ProviderQuotaCell from "@/components/providers/ProviderQuotaCell.vue";
 import { providerKeyCount, providerRequiresKey } from "@/components/providers/providerStatus";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,17 +19,20 @@ interface Props {
   isLoading?: boolean;
   circuits?: CircuitStateLike[];
   modelCount?: number;
+  quotaSupported?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   isLoading: false,
   circuits: () => [],
   modelCount: undefined,
+  quotaSupported: false,
 });
 
 const emit = defineEmits<{
   edit: [];
   delete: [];
+  "open-quota": [];
 }>();
 
 const { t } = useI18n();
@@ -125,6 +129,13 @@ const modelsCount = computed(() => props.modelCount ?? props.provider.provider_m
             {{ t("providers.modelsCount", modelsCount) }}
           </RouterLink>
           <ProviderCircuitBadge :provider-name="provider.name" :circuits="circuits" />
+          <ProviderQuotaCell
+            v-if="quotaSupported"
+            :provider="provider"
+            :quota-supported="quotaSupported"
+            compact
+            @open="emit('open-quota')"
+          />
         </div>
       </div>
 

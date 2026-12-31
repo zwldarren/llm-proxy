@@ -9,13 +9,17 @@ import ProvidersView from "./ProvidersView.vue";
 
 const getProviders = vi.fn();
 const getProviderTypes = vi.fn();
+const getProviderQuota = vi.fn();
+const refreshProviderQuota = vi.fn();
+const routerReplace = vi.fn().mockResolvedValue(undefined);
 
 vi.mock("@/services/api/config", () => ({
   configApi: {
     getProviders: (...args: unknown[]) => getProviders(...args),
     getProviderTypes: (...args: unknown[]) => getProviderTypes(...args),
     getModels: vi.fn().mockResolvedValue([]),
-    listProviderQuota: vi.fn().mockResolvedValue([]),
+    getProviderQuota: (...args: unknown[]) => getProviderQuota(...args),
+    refreshProviderQuota: (...args: unknown[]) => refreshProviderQuota(...args),
   },
   circuitBreakerApi: {
     listStates: vi.fn().mockResolvedValue({ circuits: [] }),
@@ -26,14 +30,16 @@ vi.mock("vue-sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }));
 
-const viewState = reactive<{ hash: string; query?: Record<string, string> }>({
+const viewState = reactive<{ path: string; hash: string; query: Record<string, string> }>({
+  path: "/config/providers",
   hash: "",
-  query: undefined,
+  query: {},
 });
 
 vi.mock("vue-router", () => ({
   RouterLink: { props: ["to"], template: "<a><slot /></a>" },
   useRoute: () => viewState,
+  useRouter: () => ({ replace: routerReplace }),
 }));
 
 vi.mock("@/components/common/ConfirmDialog.vue", () => ({
@@ -52,34 +58,36 @@ vi.mock("@/components/layout/AppLayout.vue", () => ({
     },
   }),
 }));
-vi.mock("@/components/providers/ProviderQuotaSection.vue", () => ({
+vi.mock("@/components/providers/ProviderQuotaSheet.vue", () => ({
   __esModule: true,
   default: defineComponent({
-    inheritAttrs: false,
-    setup(_, { attrs }) {
+    props: ["open", "providers", "selectedProviderName"],
+    emits: ["update:open", "update:selectedProviderName"],
+    setup(props, { emit }) {
       return () =>
-        h(
-          "section",
-          { id: "plans-quota", ...attrs, "data-test": "provider-quota-section-stub" },
-          "Quota section"
-        );
+        h("div", {
+          "data-test": "provider-quota-sheet-stub",
+          "data-open": String(props.open),
+          "data-selected": props.selectedProviderName ?? "",
+          "data-count": String(props.providers?.length ?? 0),
+          onClick: () => emit("update:open", false),
+        });
     },
   }),
 }));
 
-function provider(id: number, name: string): ProviderRead {
+function provider(id: number, name: string, type = "openai"): ProviderRead {
   return {
     id,
     name,
-    type: "openai",
+    type,
     base_url: "https://api.example.com",
     models: [],
   } as unknown as ProviderRead;
 }
 
-function mountView(attach = false) {
+function mountView() {
   return mount(ProvidersView, {
-    attachTo: attach ? document.body : undefined,
     global: {
       plugins: [i18n],
       stubs: {
@@ -91,8 +99,10 @@ function mountView(attach = false) {
         }),
         RouterLink: { props: ["to"], template: "<a><slot /></a>" },
         ProviderListItem: {
-          props: ["provider"],
-          template: '<div class="provider-list-item-stub">{{ provider.name }}</div>',
+          props: ["provider", "quotaSupported"],
+          emits: ["open-quota"],
+          template:
+            '<div class="provider-list-item-stub" :data-quota-supported="String(quotaSupported)" @click="$emit(\'open-quota\')">{{ provider.name }}</div>',
         },
         PageHeader: { template: "<div><slot name='actions' /></div>" },
         FilterBar: { template: "<div><slot /></div>" },
@@ -115,22 +125,50 @@ describe("ProvidersView", () => {
     vi.clearAllMocks();
     localStorage.clear();
     viewState.hash = "";
-    viewState.query = undefined;
+    viewState.query = {};
     getProviderTypes.mockResolvedValue([
       { type: "openai", name_en: "OpenAI", name_zh: "OpenAI", supports_quota: false },
+      { type: "opencode-go", name_en: "OpenCode Go", name_zh: "OpenCode Go", supports_quota: true },
+      { type: "deepseek", name_en: "DeepSeek", name_zh: "DeepSeek", supports_quota: true },
     ]);
     getProviders.mockResolvedValue([provider(1, "oa-1"), provider(2, "oa-2")]);
+    getProviderQuota.mockResolvedValue({
+      provider_name: "go-1",
+      provider_type: "opencode-go",
+      supported: true,
+      kind: "subscription",
+      status: "ok",
+      windows: [{ id: "five_hour", label: "5h", remaining_percent: 70, used_percent: 30 }],
+      balances: [],
+      companion_linked: false,
+      fetched_at: "2026-12-30T00:00:00Z",
+      cached: false,
+      stale: false,
+    });
+    refreshProviderQuota.mockResolvedValue({
+      provider_name: "go-1",
+      provider_type: "opencode-go",
+      supported: true,
+      kind: "subscription",
+      status: "ok",
+      windows: [{ id: "five_hour", label: "5h", remaining_percent: 75, used_percent: 25 }],
+      balances: [],
+      companion_linked: false,
+      fetched_at: "2026-12-30T00:00:00Z",
+      cached: false,
+      stale: false,
+    });
   });
 
-  it("renders ProviderQuotaSection and defaults to the table view inside the scroll container", async () => {
+  it("focuses on the providers table and hides quota chrome when no provider supports quota", async () => {
     const wrapper = mountView();
     await flushPromises();
 
-    const section = wrapper.find('[data-test="provider-quota-section-stub"]');
-    expect(section.exists()).toBe(true);
-    expect(section.attributes("id")).toBe("plans-quota");
     expect(wrapper.find("table").exists()).toBe(true);
     expect(wrapper.text()).toContain("oa-1");
+    expect(wrapper.find('[data-test="open-quota-sheet-btn"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="table-quota-refresh-all"]').exists()).toBe(false);
+    expect(getProviderQuota).not.toHaveBeenCalled();
 
     await wrapper.find('[data-test="mode-list"]').trigger("click");
     await flushPromises();
@@ -142,46 +180,52 @@ describe("ProvidersView", () => {
     expect(wrapper.find("table").exists()).toBe(true);
   });
 
-  it("renders ProviderQuotaSection even when no providers are configured", async () => {
-    getProviders.mockResolvedValue([]);
+  it("renders inline quota column and header button when quota-capable providers exist", async () => {
+    getProviders.mockResolvedValue([
+      provider(1, "go-1", "opencode-go"),
+      provider(2, "oa-1", "openai"),
+    ]);
     const wrapper = mountView();
     await flushPromises();
 
-    expect(wrapper.find('[data-test="provider-quota-section-stub"]').exists()).toBe(true);
-  });
+    expect(getProviderQuota).toHaveBeenCalledWith("go-1", false);
+    expect(wrapper.find('[data-test="open-quota-sheet-btn"]').exists()).toBe(true);
+    expect(wrapper.find('[data-quota-cell="go-1"]').exists()).toBe(true);
 
-  it("scrolls to #plans-quota when loaded with that route hash", async () => {
-    const wrapper = mountView(true);
+    // Clicking the inline quota cell opens the sheet for that provider.
+    await wrapper.find('[data-quota-cell="go-1"]').trigger("click");
+    const sheet = wrapper.find('[data-test="provider-quota-sheet-stub"]');
+    expect(sheet.attributes("data-open")).toBe("true");
+    expect(sheet.attributes("data-selected")).toBe("go-1");
+
+    // Clicking table header refresh force-refreshes quota providers.
+    await wrapper.find('[data-test="table-quota-refresh-all"]').trigger("click");
     await flushPromises();
-    const el = document.getElementById("plans-quota")!;
-    const proto = Object.getPrototypeOf(el);
-    const original = proto.scrollIntoView;
-    const spy = vi.fn();
-    proto.scrollIntoView = spy;
-    try {
-      viewState.hash = "#plans-quota";
-      await flushPromises();
-      expect(spy).toHaveBeenCalledWith({ block: "start" });
-      wrapper.unmount();
-    } finally {
-      proto.scrollIntoView = original;
-    }
+    expect(refreshProviderQuota).toHaveBeenCalledWith("go-1");
   });
 
-  it("scrolls to a provider card when the quota query arrives after providers load", async () => {
-    viewState.query = { quota: "oa-2" };
+  it("opens the quota sheet automatically on #plans-quota or ?quota= deep links", async () => {
+    getProviders.mockResolvedValue([
+      provider(1, "go-1", "opencode-go"),
+      provider(2, "ds-1", "deepseek"),
+    ]);
     viewState.hash = "#plans-quota";
-    const spy = vi
-      .spyOn(HTMLElement.prototype, "scrollIntoView")
-      .mockImplementation(() => undefined);
-    try {
-      const wrapper = mountView(true);
-      await flushPromises();
-      expect(spy).toHaveBeenCalledWith({ block: "start" });
-      wrapper.unmount();
-    } finally {
-      spy.mockRestore();
-    }
+    viewState.query = { quota: "ds-1" };
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const sheet = wrapper.find('[data-test="provider-quota-sheet-stub"]');
+    expect(sheet.attributes("data-open")).toBe("true");
+    expect(sheet.attributes("data-selected")).toBe("ds-1");
+
+    // Closing the sheet clears the deep-link hash/query.
+    await sheet.trigger("click");
+    expect(routerReplace).toHaveBeenCalledWith({
+      path: "/config/providers",
+      query: {},
+      hash: "",
+    });
   });
 
   it("persists view mode via storage key", async () => {

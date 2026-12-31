@@ -7,15 +7,16 @@ import { Button } from "@/components/ui/button";
 import { useProviderTypesStore } from "@/stores/providerTypes";
 import { useProviderQuotaStore } from "@/stores/providerQuota";
 import { useProviderStore } from "@/stores/providers";
-import type { ProviderQuotaRead, ProviderQuotaWindow, ProviderRead } from "@/types/schemas";
+import type { ProviderRead } from "@/types/schemas";
 import { providerIcon } from "@/utils/icons";
 import {
   formatQuotaMoney,
+  isQuotaBadStatus,
+  primaryQuotaWindow,
   quotaRemainingTone,
   supportsProviderQuota,
   balanceLabel,
   windowLabel,
-  windowRemainingPercent,
   windowShortLabel,
   type QuotaTone,
 } from "./providerQuota";
@@ -41,29 +42,6 @@ const refreshing = computed(
 
 const DETAILS_TARGET = { path: "/config/providers", hash: "#plans-quota" } as const;
 
-function isBadStatus(q: ProviderQuotaRead): boolean {
-  return (
-    q.available === false ||
-    q.status === "unavailable" ||
-    q.status === "error" ||
-    q.status === "not_configured"
-  );
-}
-
-function topRemainingWindow(q: ProviderQuotaRead): {
-  window: ProviderQuotaWindow;
-  remaining: number;
-} | null {
-  let best: { window: ProviderQuotaWindow; remaining: number } | null = null;
-  for (const w of q.windows ?? []) {
-    const remaining = windowRemainingPercent(w);
-    if (remaining !== null && (!best || remaining < best.remaining)) {
-      best = { window: w, remaining };
-    }
-  }
-  return best;
-}
-
 function chipTarget(name: string) {
   return { path: "/config/providers", hash: "#plans-quota", query: { quota: name } };
 }
@@ -82,8 +60,8 @@ function chipSummary(name: string): {
   const loading = quotaStore.loadingByProvider[name] === true;
   const stale = q?.stale === true;
 
-  if (q && !isBadStatus(q)) {
-    const top = topRemainingWindow(q);
+  if (q && !isQuotaBadStatus(q)) {
+    const top = primaryQuotaWindow(q);
     if (top) {
       const percent = Math.round(top.remaining);
       const tone = quotaRemainingTone(percent, top.window.status);

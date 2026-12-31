@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronDown, ChevronRight, Info } from "@lucide/vue";
+import { ChevronDown, ChevronRight, Info, OctagonAlert, TriangleAlert } from "@lucide/vue";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import BudgetMeter from "@/components/common/BudgetMeter.vue";
@@ -11,69 +11,82 @@ import type {
   ProviderQuotaWindow,
 } from "@/types/schemas";
 import { formatDate } from "@/utils/format";
+import { useProviderQuotaStore, type QuotaDisplayMode } from "@/stores/providerQuota";
 import {
   estimateBasisHint,
   estimateCostLabel,
   estimateModelLabel,
-  estimateProjectionTiming,
   formatPercentBurnPerDay,
   formatQuotaMoney,
-  formatWindowResetLabel,
-  quotaBarClass,
   windowLabel,
+  windowPace,
+  windowPaceMarkerRatio,
   windowRemainingPercent,
-  windowTone,
+  windowShortName,
+  windowStatusInfo,
+  windowUsedPercent,
 } from "./providerQuota";
 
-const props = defineProps<{
-  providerName: string;
-  window: ProviderQuotaWindow;
-  estimate?: ProviderQuotaEstimateWindow | null;
-  /** Matching upstream balance (e.g. OpenRouter `key_limit`), for exact dollar amounts. */
-  balance?: ProviderBalanceItem | null;
-}>();
+const props = withDefaults(
+  defineProps<{
+    providerName: string;
+    window: ProviderQuotaWindow;
+    estimate?: ProviderQuotaEstimateWindow | null;
+    /** Matching upstream balance (e.g. OpenRouter `key_limit`), for exact dollar amounts. */
+    balance?: ProviderBalanceItem | null;
+    displayMode?: QuotaDisplayMode;
+  }>(),
+  { estimate: null, balance: null, displayMode: undefined }
+);
 
 const { t } = useI18n();
+const quotaStore = useProviderQuotaStore();
+
+const effectiveMode = computed<QuotaDisplayMode>(() => props.displayMode ?? quotaStore.displayMode);
 
 const title = computed(() => windowLabel(props.window, t));
-const remaining = computed(() => windowRemainingPercent(props.window));
-const tone = computed(() => windowTone(props.window));
-const barRatio = computed(() => (remaining.value === null ? null : remaining.value / 100));
-const barClass = computed(() =>
-  quotaBarClass(remaining.value === null ? props.window.used_percent : 100 - remaining.value)
+const shortTitle = computed(() => windowShortName(props.window, t));
+const usedValue = computed(() => windowUsedPercent(props.window));
+const remainingValue = computed(() => windowRemainingPercent(props.window));
+const displayValue = computed(() =>
+  effectiveMode.value === "used" ? usedValue.value : remainingValue.value
 );
-const resetLabel = computed(() => formatWindowResetLabel(props.window, t));
-
-const remainingLabel = computed(() =>
-  remaining.value === null
-    ? "—"
-    : t("providers.quotaRemainingPercent", { percent: Math.round(remaining.value) })
+const percentText = computed(() =>
+  displayValue.value === null ? "—" : `${Math.round(displayValue.value)}%`
 );
+const barRatio = computed(() => (displayValue.value === null ? null : displayValue.value / 100));
 
-const meterLabel = computed(() => `${title.value} — ${remainingLabel.value}`);
-
-const estimateItem = computed(() => props.estimate ?? null);
-
-// Only surface a projection once upstream/local data yields an exhaustion time;
-// "no estimate yet" repeated under every window is noise next to the reset clock.
-const projection = computed(() =>
-  estimateItem.value?.estimated_exhausted_at
-    ? estimateProjectionTiming(estimateItem.value, t, Date.now())
-    : null
+const pace = computed(() => windowPace(props.window));
+const statusInfo = computed(() =>
+  windowStatusInfo(props.window, props.estimate ?? null, t, Date.now())
 );
+const markerRatio = computed(() => windowPaceMarkerRatio(props.window, effectiveMode.value));
 
-const projectionTextClass = computed(() => {
-  switch (projection.value?.tone) {
+const barAriaValue = computed(() =>
+  usedValue.value !== null && remainingValue.value !== null
+    ? t("providers.quotaBarAriaValue", {
+        used: Math.round(usedValue.value),
+        remaining: Math.round(remainingValue.value),
+      })
+    : percentText.value
+);
+const meterLabel = computed(() => `${title.value} · ${barAriaValue.value}`);
+const rowAriaLabel = computed(() => `${meterLabel.value} · ${statusInfo.value.text}`);
+
+const statusTextClass = computed(() => {
+  switch (statusInfo.value.tone) {
     case "error":
-      return "text-status-error";
+      return "text-status-error font-medium";
     case "warning":
-      return "text-status-warning";
+      return "text-status-warning font-medium";
     case "muted":
-      return "text-muted-foreground";
+      return "text-muted-foreground/70";
     default:
-      return "text-foreground";
+      return "text-muted-foreground";
   }
 });
+
+const estimateItem = computed(() => props.estimate ?? null);
 
 const fullWindowLimit = computed(() => {
   const limit = estimateItem.value?.estimated_limit_usd;
@@ -106,22 +119,6 @@ const balanceLine = computed(() => {
   return parts.join(" · ");
 });
 
-const leftMetaParts = computed(() => {
-  const parts: { key: string; text: string; title?: string; isProjection?: boolean }[] = [];
-  if (balanceLine.value) parts.push({ key: "balance", text: balanceLine.value });
-  if (projection.value) {
-    parts.push({ key: "projection", text: projection.value.text, isProjection: true });
-  }
-  if (resetLabel.value) {
-    parts.push({
-      key: "reset",
-      text: resetLabel.value,
-      title: props.window.resets_at ? formatDate(props.window.resets_at) : undefined,
-    });
-  }
-  return parts;
-});
-
 const models = computed(() => estimateItem.value?.models ?? []);
 const hasPriorModels = computed(() => models.value.some((m) => !m.calibrated));
 const expanded = ref(false);
@@ -137,112 +134,154 @@ function modelRateHint(model: ProviderQuotaModelEquivalent): string {
 </script>
 
 <template>
-  <div class="space-y-2 py-3 first:pt-0 last:pb-0" :data-quota-window="window.id">
-    <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-      <div class="flex items-center gap-2">
-        <span class="text-xs font-semibold text-foreground">{{ title }}</span>
-        <span
-          v-if="tone !== 'normal'"
-          class="text-[11px] font-medium"
-          :class="tone === 'error' ? 'text-status-error' : 'text-status-warning'"
+  <div class="@container/window py-3 first:pt-1 last:pb-1" :data-quota-window="window.id">
+    <Tooltip>
+      <TooltipTrigger as-child>
+        <div
+          class="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          tabindex="0"
+          :aria-label="rowAriaLabel"
+        >
+          <div
+            class="grid grid-cols-[3.75rem_minmax(0,1fr)_3.25rem] items-center gap-x-2.5 @sm/window:grid-cols-[3.75rem_minmax(0,1fr)_3.5rem_minmax(0,11.5rem)] @sm/window:gap-x-3"
+          >
+            <span
+              class="truncate text-xs font-medium text-muted-foreground"
+              :title="title"
+              :data-mode="effectiveMode"
+            >
+              {{ shortTitle }}
+            </span>
+
+            <BudgetMeter
+              class="h-2"
+              :ratio="barRatio"
+              :label="meterLabel"
+              :value-text="barAriaValue"
+              :mode="effectiveMode"
+              :bar-class="statusInfo.barClass"
+              :marker-ratio="markerRatio"
+            />
+
+            <span
+              class="text-right font-mono text-base font-semibold tabular-nums text-foreground"
+              :data-quota-percent="window.id"
+            >
+              {{ percentText }}
+            </span>
+
+            <div
+              class="col-span-2 col-start-2 mt-1.5 flex min-w-0 items-center gap-1 text-xs tabular-nums @sm/window:col-span-1 @sm/window:col-start-auto @sm/window:mt-0"
+            >
+              <TriangleAlert
+                v-if="statusInfo.tone === 'warning'"
+                class="size-3 shrink-0 text-status-warning"
+                aria-hidden="true"
+              />
+              <OctagonAlert
+                v-else-if="statusInfo.tone === 'error'"
+                class="size-3 shrink-0 text-status-error"
+                aria-hidden="true"
+              />
+              <span
+                class="truncate"
+                :class="statusTextClass"
+                :data-window-projection="statusInfo.fromProjection ? window.id : undefined"
+                :data-window-status="statusInfo.tone"
+              >
+                {{ statusInfo.text }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </TooltipTrigger>
+      <TooltipContent class="max-w-xs text-xs leading-relaxed">
+        <p class="font-medium text-foreground">{{ title }}</p>
+        <p
+          v-if="usedValue !== null && remainingValue !== null"
+          class="mt-1 font-mono tabular-nums text-foreground"
         >
           {{
-            window.status === "rate-limited"
-              ? t("providers.quotaRateLimited")
-              : t("providers.quotaNearLimit")
+            t("providers.quotaBarAriaValue", {
+              used: Math.round(usedValue),
+              remaining: Math.round(remainingValue),
+            })
           }}
-        </span>
-      </div>
-      <span
-        class="font-mono text-[13px] font-semibold tabular-nums whitespace-nowrap"
-        :class="
-          tone === 'normal'
-            ? 'text-foreground'
-            : tone === 'error'
-              ? 'text-status-error'
-              : tone === 'warning'
-                ? 'text-status-warning'
-                : 'text-muted-foreground'
-        "
-      >
-        {{ remainingLabel }}
-      </span>
-    </div>
+        </p>
+        <p v-if="pace" class="mt-1 font-mono tabular-nums text-muted-foreground">
+          {{
+            t("providers.quotaTimeElapsedLabel", { percent: Math.round(pace.elapsedRatio * 100) })
+          }}
+        </p>
+        <p v-if="window.resets_at" class="mt-0.5 text-muted-foreground">
+          {{ t("providers.quotaResetAtLabel", { time: formatDate(window.resets_at) }) }}
+        </p>
+        <p v-if="statusInfo.detailText" class="mt-1" :class="statusTextClass">
+          {{ statusInfo.detailText }}
+        </p>
+        <p class="mt-1.5 border-t border-border/50 pt-1.5 text-[11px] text-muted-foreground">
+          {{ t("providers.quotaPaceTickHint") }}
+        </p>
+      </TooltipContent>
+    </Tooltip>
 
-    <BudgetMeter
-      :ratio="barRatio"
-      :label="meterLabel"
-      :value-text="remainingLabel"
-      mode="remaining"
-      :bar-class="barClass"
-    />
-
+    <!-- Quiet secondary line aligned to the bar's left edge -->
     <div
-      v-if="leftMetaParts.length > 0 || estimateItem"
-      class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px]"
+      v-if="estimateItem || balanceLine || models.length > 0"
+      class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 pl-[4.375rem] text-[11px] text-muted-foreground @sm/window:pl-[4.5rem]"
     >
-      <div
-        class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums text-muted-foreground"
-      >
-        <template v-for="(part, index) in leftMetaParts" :key="part.key">
-          <span v-if="index > 0" aria-hidden="true" class="text-muted-foreground/50">·</span>
+      <span v-if="balanceLine" class="font-mono tabular-nums">{{ balanceLine }}</span>
+      <template v-if="estimateItem">
+        <span
+          class="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5"
+          :data-window-spend="window.id"
+        >
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <button
+                type="button"
+                class="inline-flex cursor-pointer items-center gap-1 rounded whitespace-nowrap transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                :aria-label="`${t('providers.quotaEstimateWindowSpend')} ${windowSpend} — ${t('providers.quotaEstimateWindowMetaTooltipTitle')}`"
+              >
+                <span>{{ t("providers.quotaEstimateWindowSpend") }}</span>
+                <span class="font-mono font-medium tabular-nums text-foreground">{{
+                  windowSpend
+                }}</span>
+                <Info class="size-2.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent class="max-w-xs text-xs leading-relaxed">
+              <p class="font-medium text-foreground">
+                {{ t("providers.quotaEstimateWindowMetaTooltipTitle") }}
+              </p>
+              <p class="mt-1">{{ estimateBasisHint(estimateItem, t) }}</p>
+              <p v-if="percentBurn" class="mt-1 text-muted-foreground">
+                {{ t("providers.quotaEstimateBurnLabel") }}:
+                <span class="font-mono text-foreground">{{ percentBurn }}</span>
+              </p>
+            </TooltipContent>
+          </Tooltip>
           <span
-            :class="part.isProjection ? `font-medium ${projectionTextClass}` : 'tabular-nums'"
-            :title="part.title"
-            :data-window-projection="part.isProjection ? window.id : undefined"
+            v-if="fullWindowLimit"
+            class="whitespace-nowrap tabular-nums text-muted-foreground/80"
           >
-            {{ part.text }}
+            {{ t("providers.quotaEstimateFullWindow") }}
+            <span class="ml-0.5 font-mono text-foreground">{{ fullWindowLimit }}</span>
           </span>
-        </template>
-      </div>
-
-      <div
-        v-if="estimateItem"
-        class="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-muted-foreground"
-        :data-window-spend="window.id"
-      >
-        <span v-if="fullWindowLimit" class="whitespace-nowrap tabular-nums">
-          {{ t("providers.quotaEstimateFullWindow") }}
-          <span class="ml-1 font-mono text-foreground/90">{{ fullWindowLimit }}</span>
         </span>
-        <Tooltip>
-          <TooltipTrigger as-child>
-            <button
-              type="button"
-              class="relative inline-flex items-center gap-1.5 whitespace-nowrap rounded transition-colors after:absolute after:-inset-x-1 after:-inset-y-2.5 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              :aria-label="`${t('providers.quotaEstimateWindowSpend')} ${windowSpend} — ${t('providers.quotaEstimateWindowMetaTooltipTitle')}`"
-            >
-              <Info class="size-3 shrink-0 text-muted-foreground/70" aria-hidden="true" />
-              <span>{{ t("providers.quotaEstimateWindowSpend") }}</span>
-              <span class="font-mono tabular-nums text-foreground/90">{{ windowSpend }}</span>
-            </button>
-          </TooltipTrigger>
-          <TooltipContent class="max-w-xs text-xs leading-relaxed">
-            <p class="font-medium text-foreground">
-              {{ t("providers.quotaEstimateWindowMetaTooltipTitle") }}
-            </p>
-            <p class="mt-1">{{ estimateBasisHint(estimateItem, t) }}</p>
-            <p v-if="percentBurn" class="mt-1 text-muted-foreground">
-              {{ t("providers.quotaEstimateBurnLabel") }}:
-              <span class="font-mono text-foreground">{{ percentBurn }}</span>
-            </p>
-          </TooltipContent>
-        </Tooltip>
         <span
           v-if="unpricedCount > 0"
-          class="ml-1.5 text-status-warning"
+          class="text-status-warning"
           :title="t('providers.quotaEstimateUnpricedNote', { count: unpricedCount })"
         >
           ({{ t("providers.quotaEstimateUnpricedInline", { count: unpricedCount }) }})
         </span>
-      </div>
-    </div>
+      </template>
 
-    <!-- Collapsible per-model equivalent breakdown: hidden until asked for -->
-    <div v-if="models.length > 0" class="pt-0.5">
       <button
+        v-if="models.length > 0"
         type="button"
-        class="inline-flex items-center gap-1 rounded py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11"
+        class="ml-auto inline-flex cursor-pointer items-center gap-1 rounded py-0.5 font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11"
         :aria-expanded="expanded"
         :aria-controls="`quota-models-${providerName}-${window.id}`"
         @click="expanded = !expanded"
@@ -251,42 +290,41 @@ function modelRateHint(model: ProviderQuotaModelEquivalent): string {
         <ChevronDown v-else class="size-3" aria-hidden="true" />
         {{ t("providers.quotaModelEstimatesToggle", { count: models.length }) }}
       </button>
+    </div>
 
-      <div
-        v-if="expanded"
-        :id="`quota-models-${providerName}-${window.id}`"
-        class="mt-2 space-y-1.5"
-      >
+    <!-- Expanded per-model equivalent breakdown -->
+    <div v-if="models.length > 0 && expanded" class="mt-1.5 pl-[4.375rem] @sm/window:pl-[4.5rem]">
+      <div :id="`quota-models-${providerName}-${window.id}`" class="space-y-1.5">
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs">
             <thead>
-              <tr class="border-b border-border/40 text-[11px] font-normal text-muted-foreground">
-                <th scope="col" class="py-1 pr-1.5 font-normal">{{ t("logs.model") }}</th>
-                <th scope="col" class="px-1.5 py-1 text-right font-normal whitespace-nowrap">
+              <tr class="border-b border-border/50 text-[11px] font-normal text-muted-foreground">
+                <th scope="col" class="py-1.5 pr-2 font-normal">{{ t("logs.model") }}</th>
+                <th scope="col" class="px-2 py-1.5 text-right font-normal whitespace-nowrap">
                   {{ t("providers.quotaEstimateModelUsageHeader") }}
                 </th>
-                <th scope="col" class="px-1.5 py-1 text-right font-normal whitespace-nowrap">
+                <th scope="col" class="px-2 py-1.5 text-right font-normal whitespace-nowrap">
                   {{ t("providers.quotaEstimateRemainingHeader") }}
                 </th>
-                <th scope="col" class="py-1 pl-1.5 text-right font-normal whitespace-nowrap">
+                <th scope="col" class="py-1.5 pl-2 text-right font-normal whitespace-nowrap">
                   {{ t("providers.quotaEstimateAllowanceHeader") }}
                 </th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-border/25">
+            <tbody class="divide-y divide-border/30">
               <tr
                 v-for="(model, mIndex) in models"
                 :key="model.model ?? `unattributed-${mIndex}`"
                 :data-estimate-model="model.model ?? undefined"
               >
                 <td
-                  class="max-w-[8.5rem] truncate py-1.5 pr-1.5 font-mono text-xs whitespace-nowrap text-foreground"
+                  class="max-w-[14rem] truncate py-1.5 pr-2 font-mono text-xs whitespace-nowrap text-foreground"
                   :title="estimateModelLabel(model.model, t)"
                 >
                   {{ estimateModelLabel(model.model, t) }}
                 </td>
                 <td
-                  class="px-1.5 py-1.5 text-right font-mono tabular-nums text-xs whitespace-nowrap text-muted-foreground"
+                  class="px-2 py-1.5 text-right font-mono text-xs whitespace-nowrap tabular-nums text-muted-foreground"
                 >
                   {{
                     model.usage_cost_usd !== null
@@ -295,7 +333,7 @@ function modelRateHint(model: ProviderQuotaModelEquivalent): string {
                   }}
                 </td>
                 <td
-                  class="px-1.5 py-1.5 text-right font-mono tabular-nums text-xs whitespace-nowrap text-foreground"
+                  class="px-2 py-1.5 text-right font-mono text-xs whitespace-nowrap tabular-nums text-foreground"
                 >
                   <Tooltip>
                     <TooltipTrigger as-child>
@@ -332,7 +370,7 @@ function modelRateHint(model: ProviderQuotaModelEquivalent): string {
                   </Tooltip>
                 </td>
                 <td
-                  class="py-1.5 pl-1.5 text-right font-mono tabular-nums text-xs whitespace-nowrap text-foreground"
+                  class="py-1.5 pl-2 text-right font-mono text-xs whitespace-nowrap tabular-nums text-foreground"
                 >
                   {{
                     model.estimated_limit_usd !== null

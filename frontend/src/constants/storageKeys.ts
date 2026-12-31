@@ -34,9 +34,9 @@ export const STORAGE_KEYS = {
   MODELS_GROUP_BY: "llm-proxy:models-group-by",
   PLAZA_VIEW_MODE: "llm-proxy:plaza-view-mode",
   PROVIDERS_VIEW_MODE: "llm-proxy:providers-view-mode",
-  PROVIDERS_QUOTA_EXPANDED: "llm-proxy:providers-quota-expanded",
   API_KEYS_VIEW_MODE: "llm-proxy:api-keys-view-mode",
   MCP_SERVERS_VIEW_MODE: "llm-proxy:mcp-servers-view-mode",
+  QUOTA_DISPLAY_MODE: "llm-proxy:quota-display-mode",
   SIDEBAR_EXPANDED_GROUPS: "llm-proxy:sidebar-expanded-groups",
 
   // Theme & locale

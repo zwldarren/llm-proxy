@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { ChevronDown, ChevronRight, Copy, ExternalLink, Info, TriangleAlert } from "@lucide/vue";
+import {
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  Info,
+  RefreshCw,
+  TriangleAlert,
+} from "@lucide/vue";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
@@ -9,8 +17,9 @@ import StatusBadge from "@/components/common/StatusBadge.vue";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { OPENAI_CHATGPT_PROVIDER_TYPE } from "@/constants/providers";
-import { useProviderQuotaStore } from "@/stores/providerQuota";
+import { useProviderQuotaStore, type QuotaDisplayMode } from "@/stores/providerQuota";
 import type { ProviderBalanceItem, ProviderQuotaWindow, ProviderRead } from "@/types/schemas";
 import { getActiveLocale } from "@/utils/locale";
 import { formatDate } from "@/utils/format";
@@ -22,6 +31,7 @@ import {
   balanceTone,
   estimateCostLabel,
   estimateProjectionTiming,
+  estimateUsageDetail,
   formatQuotaMoney,
   isQuotaExplanationOnly,
   quotaBarClass,
@@ -37,8 +47,10 @@ const props = withDefaults(
   defineProps<{
     provider: ProviderRead;
     autoLoad?: boolean;
+    showRefresh?: boolean;
+    displayMode?: QuotaDisplayMode;
   }>(),
-  { autoLoad: true }
+  { autoLoad: true, showRefresh: false, displayMode: undefined }
 );
 
 const emit = defineEmits<{
@@ -47,6 +59,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const quotaStore = useProviderQuotaStore();
+const effectiveMode = computed<QuotaDisplayMode>(() => props.displayMode ?? quotaStore.displayMode);
 
 const quota = computed(() => quotaStore.getQuota(props.provider.name));
 const loading = computed(() => quotaStore.isLoading(props.provider.name));
@@ -86,7 +99,7 @@ interface StatusChip {
   label: string;
 }
 
-// Routine "Healthy" on every card is noise; only non-OK states earn a badge.
+// Routine "Healthy" on every provider is noise; only non-OK states earn a badge.
 const statusChip = computed<StatusChip | null>(() => {
   const q = quota.value;
   if (!q) return null;
@@ -232,7 +245,12 @@ function balanceSubline(item: ProviderBalanceItem): string {
   if (parts.length === 0 && item.used !== null && item.used !== undefined) {
     parts.push(`${t("providers.quotaUsedTotal")} ${formatQuotaMoney(item.used, item.currency)}`);
   }
-  if (item.limit !== null && item.limit !== undefined && item.limit > 0) {
+  if (
+    balanceRemainingRatio(item) === null &&
+    item.limit !== null &&
+    item.limit !== undefined &&
+    item.limit > 0
+  ) {
     parts.push(
       t("providers.quotaLimitShort", { limit: formatQuotaMoney(item.limit, item.currency) })
     );
@@ -253,8 +271,6 @@ async function copyErrorDetail(raw: string) {
 }
 
 function balanceRemainingRatio(item: ProviderBalanceItem): number | null {
-  // Draw a gauge whenever upstream reports a bounded allowance (`limit` > 0), e.g.
-  // monthly credits or OpenRouter credits remaining out of total purchased credits.
   if (
     item.limit === null ||
     item.limit === undefined ||
@@ -270,6 +286,21 @@ function balanceRemainingRatio(item: ProviderBalanceItem): number | null {
 function balanceBarClass(item: ProviderBalanceItem): string {
   const remainingRatio = balanceRemainingRatio(item);
   return remainingRatio === null ? "bg-primary" : quotaBarClass((1 - remainingRatio) * 100);
+}
+
+function balanceDisplayAmount(item: ProviderBalanceItem): number | null {
+  if (effectiveMode.value !== "used" || balanceRemainingRatio(item) === null) {
+    return item.amount ?? null;
+  }
+  if (typeof item.used === "number" && Number.isFinite(item.used)) return item.used;
+  if (item.limit != null && item.amount != null) return item.limit - item.amount;
+  return null;
+}
+
+function balanceMeterRatio(item: ProviderBalanceItem): number | null {
+  const remainingRatio = balanceRemainingRatio(item);
+  if (remainingRatio === null) return null;
+  return effectiveMode.value === "used" ? 1 - remainingRatio : remainingRatio;
 }
 
 const estimate = computed(() => quota.value?.estimate ?? null);
@@ -288,7 +319,6 @@ function balanceEstimateFor(item: ProviderBalanceItem): ProjectionTiming | null 
     (b) => b.id === item.id && b.currency.toUpperCase() === "USD"
   );
   if (!found?.estimated_exhausted_at) return null;
-  // Estimator stamps `now` on zero balances; repeating "exhausted" under $0.00 adds nothing.
   const at = Date.parse(found.estimated_exhausted_at);
   if (!Number.isFinite(at) || at <= Date.now()) return null;
   return estimateProjectionTiming(found, t, Date.now(), "balance");
@@ -313,7 +343,7 @@ type AllowanceRow =
       window: ProviderQuotaWindow;
       balance: ProviderBalanceItem | null;
     }
-  | { kind: "balance"; key: string; item: ProviderBalanceItem; hero: boolean };
+  | { kind: "balance"; key: string; item: ProviderBalanceItem };
 
 const allowanceRows = computed<AllowanceRow[]>(() => {
   if (!quota.value) return [];
@@ -325,21 +355,20 @@ const allowanceRows = computed<AllowanceRow[]>(() => {
     window,
     balance: balanceById.value.get(window.id) ?? null,
   });
-  const toBalanceRow = (item: ProviderBalanceItem, hero: boolean): AllowanceRow => ({
+  const toBalanceRow = (item: ProviderBalanceItem): AllowanceRow => ({
     kind: "balance",
     key: `balance-${item.id}-${item.currency}`,
     item,
-    hero,
   });
   if (windows.length === 0) {
-    return balances.map((item, index) => toBalanceRow(item, index === 0));
+    return balances.map((item) => toBalanceRow(item));
   }
   const primaryBalances = balances.filter((b) => b.id === "balance");
   const secondaryBalances = balances.filter((b) => b.id !== "balance");
   return [
-    ...primaryBalances.map((item) => toBalanceRow(item, false)),
+    ...primaryBalances.map(toBalanceRow),
     ...windows.map(toWindowRow),
-    ...secondaryBalances.map((item) => toBalanceRow(item, false)),
+    ...secondaryBalances.map(toBalanceRow),
   ];
 });
 
@@ -401,41 +430,66 @@ onMounted(() => {
 
 <template>
   <article
-    class="flex h-full min-w-0 scroll-mt-3 flex-col bg-card"
+    class="flex min-w-0 flex-col space-y-5"
     :aria-busy="loading || undefined"
     :data-provider-quota="provider.name"
   >
-    <div class="flex flex-1 flex-col px-4 pt-4 pb-4 sm:px-5">
-      <!-- Provider header -->
-      <div class="flex items-center justify-between gap-3">
-        <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <BrandMark :icon="brandIcon" :label="provider.name" size="md" class="shrink-0" />
-          <h3 class="truncate text-sm font-semibold text-foreground" :title="provider.name">
-            {{ provider.name }}
-          </h3>
-          <Badge
-            v-if="quota?.plan_name"
-            variant="secondary"
-            class="shrink-0 px-1.5 py-0 text-[11px] font-medium"
+    <!-- Provider identity bar -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex min-w-0 items-center gap-2.5">
+        <BrandMark :icon="brandIcon" :label="provider.name" size="md" class="shrink-0" />
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <h3 class="truncate text-base font-semibold text-foreground" :title="provider.name">
+              {{ provider.name }}
+            </h3>
+            <Badge
+              v-if="quota?.plan_name"
+              variant="secondary"
+              class="shrink-0 px-1.5 py-0 text-[11px] font-medium"
+            >
+              {{ quota.plan_name }}
+            </Badge>
+            <StatusBadge
+              v-if="statusChip"
+              variant="status"
+              :status="statusChip.status"
+              class="shrink-0"
+            >
+              {{ statusChip.label }}
+            </StatusBadge>
+          </div>
+          <p
+            v-if="!loading && fetchedTimeLabel && !isQuotaExplanationOnly(quota)"
+            class="mt-0.5 font-mono text-[11px] tabular-nums text-muted-foreground"
+            :title="quota?.fetched_at ? formatDate(quota.fetched_at) : undefined"
           >
-            {{ quota.plan_name }}
-          </Badge>
-          <StatusBadge
-            v-if="statusChip"
-            variant="status"
-            :status="statusChip.status"
-            class="shrink-0"
-          >
-            {{ statusChip.label }}
-          </StatusBadge>
+            {{ t("providers.quotaUpdatedAt", { time: fetchedTimeLabel }) }}
+          </p>
         </div>
+      </div>
+
+      <div class="flex shrink-0 items-center gap-1.5">
+        <Button
+          v-if="showRefresh"
+          variant="ghost"
+          size="sm"
+          class="h-8 gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+          :disabled="loading"
+          :aria-label="t('providers.quotaRefresh')"
+          data-test="provider-quota-refresh"
+          @click="refresh(true)"
+        >
+          <RefreshCw class="size-3.5" :class="{ 'animate-spin': loading }" aria-hidden="true" />
+          {{ t("common.refresh") }}
+        </Button>
 
         <a
           v-if="safeManagementUrl"
           :href="safeManagementUrl"
           target="_blank"
           rel="noopener noreferrer"
-          class="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11"
+          class="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-border/60 px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:border-border hover:bg-muted/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11"
         >
           {{
             isOpenAIOAuth ? t("providers.quotaOpenChatGptUsage") : t("providers.quotaOpenConsole")
@@ -443,316 +497,343 @@ onMounted(() => {
           <ExternalLink class="size-3" aria-hidden="true" />
         </a>
       </div>
-
-      <div class="mt-3.5 space-y-4">
-        <!-- Request-level failure -->
-        <div
-          v-if="loadError"
-          role="alert"
-          class="rounded-lg bg-status-warning/10 px-3 py-2.5 text-xs text-foreground"
-        >
-          <div class="flex items-start gap-2">
-            <TriangleAlert
-              class="mt-0.5 size-3.5 shrink-0 text-status-warning"
-              aria-hidden="true"
-            />
-            <div class="min-w-0 flex-1 space-y-1.5">
-              <p class="font-medium">{{ t("providers.quotaLoadFailed") }}</p>
-              <p
-                v-if="loadErrorInfo"
-                class="text-pretty leading-relaxed text-muted-foreground wrap-break-word"
-                :title="loadErrorInfo.raw"
-              >
-                {{ loadErrorInfo.text }}
-              </p>
-              <div class="flex flex-wrap items-center gap-2 pt-0.5">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  class="h-7 text-xs max-sm:h-11"
-                  :disabled="loading"
-                  @click="refresh(true)"
-                >
-                  {{ t("common.retry") }}
-                </Button>
-                <button
-                  v-if="loadErrorInfo?.raw"
-                  type="button"
-                  class="inline-flex items-center gap-1 rounded px-1 py-1 text-xs text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11"
-                  :aria-expanded="showLoadErrorDetail"
-                  @click="showLoadErrorDetail = !showLoadErrorDetail"
-                >
-                  <ChevronDown v-if="showLoadErrorDetail" class="size-3" aria-hidden="true" />
-                  <ChevronRight v-else class="size-3" aria-hidden="true" />
-                  <span>{{ t("providers.quotaErrorDetails") }}</span>
-                </button>
-              </div>
-              <div
-                v-if="showLoadErrorDetail && loadErrorInfo?.raw"
-                class="flex items-start justify-between gap-2 rounded-md bg-background/80 p-2"
-              >
-                <code class="min-w-0 font-mono text-[11px] break-words text-foreground">{{
-                  loadErrorInfo.raw
-                }}</code>
-                <button
-                  type="button"
-                  class="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  :aria-label="t('providers.quotaErrorCopy')"
-                  @click="copyErrorDetail(loadErrorInfo.raw)"
-                >
-                  <Copy class="size-3" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- First-load skeleton -->
-        <div
-          v-if="loading && !quota"
-          class="space-y-3 py-1"
-          role="status"
-          :aria-label="t('common.loading')"
-        >
-          <div v-for="i in 2" :key="i" class="space-y-2">
-            <div class="flex justify-between">
-              <Skeleton class="h-3.5 w-28" />
-              <Skeleton class="h-3.5 w-16" />
-            </div>
-            <Skeleton class="h-1.5 w-full rounded-full" />
-          </div>
-        </div>
-
-        <template v-else-if="quota">
-          <!-- Explanation-only states -->
-          <div v-if="isQuotaExplanationOnly(quota)" class="flex items-start gap-2.5 py-0.5">
-            <TriangleAlert
-              v-if="upstreamErrorInfo || quota.status === 'error' || quota.code?.includes('auth')"
-              class="mt-0.5 size-4 shrink-0 text-status-warning"
-              aria-hidden="true"
-            />
-            <Info v-else class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <div class="min-w-0 flex-1 space-y-2.5">
-              <div class="space-y-1">
-                <p class="text-xs font-semibold text-foreground">{{ explanationTitle }}</p>
-                <p
-                  class="text-xs leading-relaxed text-pretty text-muted-foreground"
-                  :title="upstreamErrorInfo?.raw"
-                >
-                  {{ upstreamErrorInfo ? upstreamErrorInfo.text : explanationBody }}
-                </p>
-              </div>
-
-              <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-0.5">
-                <a
-                  v-if="quota.code === 'companion_required' && safeManagementUrl"
-                  :href="safeManagementUrl"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11"
-                >
-                  {{ t("providers.quotaOpenChatGptUsage") }}
-                  <ExternalLink class="size-3" aria-hidden="true" />
-                </a>
-                <Button
-                  v-if="quota.code !== 'companion_required' && quota.code !== 'oauth_not_connected'"
-                  variant="outline"
-                  size="sm"
-                  class="h-7 text-xs max-sm:h-11"
-                  :disabled="loading"
-                  @click="refresh(true)"
-                >
-                  {{ t("common.retry") }}
-                </Button>
-                <button
-                  v-if="explanationDetailRaw"
-                  type="button"
-                  class="inline-flex items-center gap-1 rounded text-xs text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11"
-                  :aria-expanded="showUpstreamErrorDetail"
-                  @click="showUpstreamErrorDetail = !showUpstreamErrorDetail"
-                >
-                  <ChevronDown v-if="showUpstreamErrorDetail" class="size-3" aria-hidden="true" />
-                  <ChevronRight v-else class="size-3" aria-hidden="true" />
-                  <span>{{ t("providers.quotaErrorDetails") }}</span>
-                </button>
-              </div>
-
-              <div
-                v-if="showUpstreamErrorDetail && explanationDetailRaw"
-                class="flex items-start justify-between gap-2 rounded-md bg-background p-2 text-xs"
-              >
-                <code class="min-w-0 font-mono text-[11px] break-words text-foreground">{{
-                  explanationDetailRaw
-                }}</code>
-                <button
-                  type="button"
-                  class="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  :aria-label="t('providers.quotaErrorCopy')"
-                  @click="copyErrorDetail(explanationDetailRaw)"
-                >
-                  <Copy class="size-3" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <!-- Unified allowance stack: account balance first, then windows, then add-on balances -->
-          <div v-if="allowanceRows.length > 0" class="divide-y divide-border/45">
-            <template v-for="row in allowanceRows" :key="row.key">
-              <ProviderQuotaWindowRow
-                v-if="row.kind === 'window'"
-                :provider-name="provider.name"
-                :window="row.window"
-                :estimate="windowEstimate(row.window)"
-                :balance="row.balance"
-              />
-              <div
-                v-else
-                class="space-y-2 py-3 first:pt-0 last:pb-0"
-                :class="row.hero ? 'space-y-2.5' : ''"
-                :data-quota-balance="row.item.id"
-                :data-quota-balance-currency="row.item.currency"
-              >
-                <template v-if="row.hero">
-                  <p class="text-xs font-medium text-muted-foreground">
-                    {{ balanceDisplayLabel(row.item) }}
-                  </p>
-                  <p
-                    class="font-mono text-2xl leading-tight font-semibold tracking-tight tabular-nums"
-                    :class="moneyToneClass(row.item)"
-                  >
-                    {{ formatQuotaMoney(row.item.amount, row.item.currency) }}
-                  </p>
-                </template>
-                <div v-else class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                  <span class="text-xs font-medium text-foreground">
-                    {{ balanceDisplayLabel(row.item) }}
-                  </span>
-                  <span
-                    class="font-mono text-[15px] font-semibold tabular-nums"
-                    :class="moneyToneClass(row.item)"
-                  >
-                    {{ formatQuotaMoney(row.item.amount, row.item.currency) }}
-                  </span>
-                </div>
-                <BudgetMeter
-                  v-if="balanceRemainingRatio(row.item) !== null"
-                  :ratio="balanceRemainingRatio(row.item)"
-                  :label="balanceDisplayLabel(row.item)"
-                  :value-text="formatQuotaMoney(row.item.amount, row.item.currency)"
-                  mode="remaining"
-                  :bar-class="balanceBarClass(row.item)"
-                />
-                <div
-                  v-if="balanceSubline(row.item) || balanceEstimateFor(row.item)"
-                  class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-muted-foreground"
-                >
-                  <span v-if="balanceSubline(row.item)" class="tabular-nums">{{
-                    balanceSubline(row.item)
-                  }}</span>
-                  <span
-                    v-if="balanceEstimateFor(row.item)"
-                    class="ml-auto whitespace-nowrap"
-                    :class="toneTextClass(balanceEstimateFor(row.item)!.tone)"
-                    :data-balance-estimate="row.item.id"
-                  >
-                    {{ balanceEstimateFor(row.item)!.text }}
-                  </span>
-                </div>
-              </div>
-            </template>
-          </div>
-
-          <p v-if="partialNote" class="flex items-start gap-1.5 text-xs text-muted-foreground">
-            <Info
-              v-if="quota.code === 'credits_requires_management_key' && !quota.stale"
-              class="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <TriangleAlert
-              v-else
-              class="mt-0.5 size-3.5 shrink-0 text-status-warning"
-              aria-hidden="true"
-            />
-            <span>{{ partialNote }}</span>
-          </p>
-        </template>
-
-        <!-- OpenAI Codex companion management -->
-        <ProviderQuotaCompanionSection
-          v-if="showCompanionSection"
-          :provider="provider"
-          @changed="onCompanionChanged"
-        />
-      </div>
-
-      <p
-        v-if="!loading && fetchedTimeLabel && !isQuotaExplanationOnly(quota)"
-        class="mt-auto pt-3 font-mono text-[11px] tabular-nums text-muted-foreground/80"
-        :title="quota?.fetched_at ? formatDate(quota.fetched_at) : undefined"
-      >
-        {{ t("providers.quotaUpdatedAt", { time: fetchedTimeLabel }) }}
-      </p>
     </div>
 
-    <!-- Usage-derived estimate readout: recessed footer pinned to the cell baseline -->
+    <!-- Request-level failure -->
     <div
+      v-if="loadError"
+      role="alert"
+      class="rounded-lg bg-status-warning/10 px-3.5 py-3 text-xs text-foreground"
+    >
+      <div class="flex items-start gap-2.5">
+        <TriangleAlert class="mt-0.5 size-4 shrink-0 text-status-warning" aria-hidden="true" />
+        <div class="min-w-0 flex-1 space-y-1.5">
+          <p class="font-medium">{{ t("providers.quotaLoadFailed") }}</p>
+          <p
+            v-if="loadErrorInfo"
+            class="leading-relaxed text-pretty text-muted-foreground wrap-break-word"
+            :title="loadErrorInfo.raw"
+          >
+            {{ loadErrorInfo.text }}
+          </p>
+          <div class="flex flex-wrap items-center gap-2.5 pt-0.5">
+            <Button
+              variant="outline"
+              size="sm"
+              class="h-7 text-xs max-sm:h-11"
+              :disabled="loading"
+              @click="refresh(true)"
+            >
+              {{ t("common.retry") }}
+            </Button>
+            <button
+              v-if="loadErrorInfo?.raw"
+              type="button"
+              class="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-1 text-xs text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11"
+              :aria-expanded="showLoadErrorDetail"
+              @click="showLoadErrorDetail = !showLoadErrorDetail"
+            >
+              <ChevronDown v-if="showLoadErrorDetail" class="size-3" aria-hidden="true" />
+              <ChevronRight v-else class="size-3" aria-hidden="true" />
+              <span>{{ t("providers.quotaErrorDetails") }}</span>
+            </button>
+          </div>
+          <div
+            v-if="showLoadErrorDetail && loadErrorInfo?.raw"
+            class="flex items-start justify-between gap-2 rounded-md bg-background/80 p-2"
+          >
+            <code class="min-w-0 font-mono text-[11px] break-words text-foreground">{{
+              loadErrorInfo.raw
+            }}</code>
+            <button
+              type="button"
+              class="shrink-0 cursor-pointer rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              :aria-label="t('providers.quotaErrorCopy')"
+              @click="copyErrorDetail(loadErrorInfo.raw)"
+            >
+              <Copy class="size-3" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- First-load skeleton -->
+    <div
+      v-if="loading && !quota"
+      class="space-y-4 py-1"
+      role="status"
+      :aria-label="t('common.loading')"
+    >
+      <div v-for="i in 2" :key="i" class="space-y-2">
+        <div class="flex justify-between">
+          <Skeleton class="h-4 w-28" />
+          <Skeleton class="h-4 w-16" />
+        </div>
+        <Skeleton class="h-2 w-full rounded-full" />
+        <Skeleton class="h-3 w-40" />
+      </div>
+    </div>
+
+    <template v-else-if="quota">
+      <!-- Explanation-only states -->
+      <div
+        v-if="isQuotaExplanationOnly(quota)"
+        class="flex items-start gap-2.5 rounded-lg bg-muted/30 px-3.5 py-3"
+      >
+        <TriangleAlert
+          v-if="upstreamErrorInfo || quota.status === 'error' || quota.code?.includes('auth')"
+          class="mt-0.5 size-4 shrink-0 text-status-warning"
+          aria-hidden="true"
+        />
+        <Info v-else class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <div class="min-w-0 flex-1 space-y-2.5">
+          <div class="space-y-1">
+            <p class="text-xs font-semibold text-foreground">{{ explanationTitle }}</p>
+            <p
+              class="text-xs leading-relaxed text-pretty text-muted-foreground"
+              :title="upstreamErrorInfo?.raw"
+            >
+              {{ upstreamErrorInfo ? upstreamErrorInfo.text : explanationBody }}
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-0.5">
+            <a
+              v-if="quota.code === 'companion_required' && safeManagementUrl"
+              :href="safeManagementUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11"
+            >
+              {{ t("providers.quotaOpenChatGptUsage") }}
+              <ExternalLink class="size-3" aria-hidden="true" />
+            </a>
+            <Button
+              v-if="quota.code !== 'companion_required' && quota.code !== 'oauth_not_connected'"
+              variant="outline"
+              size="sm"
+              class="h-7 text-xs max-sm:h-11"
+              :disabled="loading"
+              @click="refresh(true)"
+            >
+              {{ t("common.retry") }}
+            </Button>
+            <button
+              v-if="explanationDetailRaw"
+              type="button"
+              class="inline-flex cursor-pointer items-center gap-1 rounded text-xs text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11"
+              :aria-expanded="showUpstreamErrorDetail"
+              @click="showUpstreamErrorDetail = !showUpstreamErrorDetail"
+            >
+              <ChevronDown v-if="showUpstreamErrorDetail" class="size-3" aria-hidden="true" />
+              <ChevronRight v-else class="size-3" aria-hidden="true" />
+              <span>{{ t("providers.quotaErrorDetails") }}</span>
+            </button>
+          </div>
+
+          <div
+            v-if="showUpstreamErrorDetail && explanationDetailRaw"
+            class="flex items-start justify-between gap-2 rounded-md bg-background p-2 text-xs"
+          >
+            <code class="min-w-0 font-mono text-[11px] break-words text-foreground">{{
+              explanationDetailRaw
+            }}</code>
+            <button
+              type="button"
+              class="shrink-0 cursor-pointer rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              :aria-label="t('providers.quotaErrorCopy')"
+              @click="copyErrorDetail(explanationDetailRaw)"
+            >
+              <Copy class="size-3" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tier 1: Live upstream allowances (balances + subscription windows) -->
+      <section v-if="allowanceRows.length > 0" class="space-y-3 border-t border-border/50 pt-4">
+        <h4 class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+          {{ t("providers.quotaLiveAllowances") }}
+        </h4>
+
+        <div class="divide-y divide-border/50">
+          <template v-for="row in allowanceRows" :key="row.key">
+            <ProviderQuotaWindowRow
+              v-if="row.kind === 'window'"
+              :provider-name="provider.name"
+              :window="row.window"
+              :estimate="windowEstimate(row.window)"
+              :balance="row.balance"
+              :display-mode="effectiveMode"
+            />
+            <div
+              v-else
+              class="space-y-2 py-3 first:pt-1 last:pb-1"
+              :data-quota-balance="row.item.id"
+              :data-quota-balance-currency="row.item.currency"
+            >
+              <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                <span class="text-xs font-medium text-muted-foreground">
+                  {{ balanceDisplayLabel(row.item) }}
+                </span>
+                <div class="flex items-baseline gap-1.5 tabular-nums">
+                  <span class="font-mono text-base font-semibold" :class="moneyToneClass(row.item)">
+                    {{ formatQuotaMoney(balanceDisplayAmount(row.item), row.item.currency) }}
+                  </span>
+                  <span
+                    v-if="balanceRemainingRatio(row.item) !== null"
+                    class="font-mono text-xs text-muted-foreground"
+                  >
+                    / {{ formatQuotaMoney(row.item.limit, row.item.currency) }}
+                  </span>
+                  <span
+                    v-if="balanceRemainingRatio(row.item) !== null"
+                    class="text-[11px] text-muted-foreground"
+                  >
+                    {{
+                      effectiveMode === "used"
+                        ? t("providers.quotaUsedTag")
+                        : t("providers.quotaLeftTag")
+                    }}
+                  </span>
+                </div>
+              </div>
+
+              <BudgetMeter
+                v-if="balanceRemainingRatio(row.item) !== null"
+                class="h-2"
+                :ratio="balanceMeterRatio(row.item)"
+                :label="balanceDisplayLabel(row.item)"
+                :value-text="formatQuotaMoney(balanceDisplayAmount(row.item), row.item.currency)"
+                :mode="effectiveMode"
+                :bar-class="balanceBarClass(row.item)"
+              />
+
+              <div
+                v-if="balanceSubline(row.item) || balanceEstimateFor(row.item)"
+                class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground"
+              >
+                <span v-if="balanceSubline(row.item)" class="font-mono text-[11px] tabular-nums">{{
+                  balanceSubline(row.item)
+                }}</span>
+                <span
+                  v-if="balanceEstimateFor(row.item)"
+                  class="ml-auto whitespace-nowrap font-medium"
+                  :class="toneTextClass(balanceEstimateFor(row.item)!.tone)"
+                  :data-balance-estimate="row.item.id"
+                >
+                  {{ balanceEstimateFor(row.item)!.text }}
+                </span>
+              </div>
+            </div>
+          </template>
+        </div>
+      </section>
+
+      <p v-if="partialNote" class="flex items-start gap-1.5 text-xs text-muted-foreground">
+        <Info
+          v-if="quota.code === 'credits_requires_management_key' && !quota.stale"
+          class="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+          aria-hidden="true"
+        />
+        <TriangleAlert
+          v-else
+          class="mt-0.5 size-3.5 shrink-0 text-status-warning"
+          aria-hidden="true"
+        />
+        <span>{{ partialNote }}</span>
+      </p>
+    </template>
+
+    <!-- Tier 2: Proxy-tracked API-equivalent usage & burn estimates -->
+    <section
       v-if="estimate"
-      class="mt-auto border-t border-border/60 bg-background px-4 py-3 sm:px-5"
+      class="space-y-3 border-t border-border/50 pt-4"
       data-quota-estimate
       :aria-label="t('providers.quotaEstimateWindowDetailLabel')"
     >
-      <dl class="space-y-2.5">
-        <div class="grid grid-cols-3 gap-x-3">
-          <div v-for="period in estimatePeriods" :key="period.id" :data-estimate-period="period.id">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5">
+          <h4 class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            {{ t("providers.quotaUsageEstimates") }}
+          </h4>
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <button
+                type="button"
+                class="inline-flex cursor-pointer items-center rounded p-0.5 text-muted-foreground/75 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                :aria-label="t('providers.quotaEstimateWindowMetaTooltipTitle')"
+              >
+                <Info class="size-3.5" aria-hidden="true" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent class="max-w-xs text-xs leading-relaxed">
+              {{ t("providers.quotaEstimateDisclaimer") }}
+            </TooltipContent>
+          </Tooltip>
+        </div>
+      </div>
+
+      <div class="rounded-lg border border-border/60 bg-muted/20 divide-y divide-border/50">
+        <dl class="grid grid-cols-3 divide-x divide-border/50">
+          <div
+            v-for="period in estimatePeriods"
+            :key="period.id"
+            :data-estimate-period="period.id"
+            class="px-3 py-2.5"
+          >
             <dt class="truncate text-[11px] whitespace-nowrap text-muted-foreground">
               {{ period.label }}
             </dt>
             <dd
-              class="mt-1 font-mono text-[13px] font-medium whitespace-nowrap tabular-nums text-foreground"
+              class="mt-1 font-mono text-sm font-semibold whitespace-nowrap tabular-nums text-foreground"
             >
               {{ estimateCostLabel(period.usage, t) }}
             </dd>
+            <p
+              v-if="period.usage.requests > 0 || period.usage.total_tokens > 0"
+              class="mt-0.5 truncate font-mono text-[11px] tabular-nums text-muted-foreground"
+              :title="estimateUsageDetail(period.usage, t)"
+            >
+              {{ estimateUsageDetail(period.usage, t) }}
+            </p>
           </div>
-        </div>
+        </dl>
+
         <div
           v-if="estimate.burn_rate_usd_per_day !== null || estimate.projected_30d_usd !== null"
-          class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t border-border/40 pt-2"
+          class="grid grid-cols-2 divide-x divide-border/50 bg-muted/10"
         >
           <div
             v-if="estimate.burn_rate_usd_per_day !== null"
-            class="flex items-baseline gap-1.5 whitespace-nowrap"
+            class="flex flex-col gap-0.5 px-3 py-2"
           >
-            <dt class="text-[11px] text-muted-foreground">
+            <span class="text-[11px] text-muted-foreground">
               {{ t("providers.quotaEstimateBurnRate") }}
-            </dt>
-            <dd class="font-mono text-xs font-medium tabular-nums text-foreground">
+            </span>
+            <span class="font-mono text-xs font-semibold tabular-nums text-foreground">
               {{
-                estimate.burn_rate_usd_per_day !== null
-                  ? t("providers.quotaEstimatePerDay", {
-                      amount: formatQuotaMoney(estimate.burn_rate_usd_per_day, "USD"),
-                    })
-                  : "—"
+                t("providers.quotaEstimatePerDay", {
+                  amount: formatQuotaMoney(estimate.burn_rate_usd_per_day, "USD"),
+                })
               }}
-            </dd>
+            </span>
           </div>
-          <div
-            v-if="estimate.projected_30d_usd !== null"
-            class="flex items-baseline gap-1.5 whitespace-nowrap"
-          >
-            <dt class="text-[11px] text-muted-foreground">
+          <div v-if="estimate.projected_30d_usd !== null" class="flex flex-col gap-0.5 px-3 py-2">
+            <span class="text-[11px] text-muted-foreground">
               {{ t("providers.quotaEstimateProjected30d") }}
-            </dt>
-            <dd class="font-mono text-xs font-medium tabular-nums text-foreground">
+            </span>
+            <span class="font-mono text-xs font-semibold tabular-nums text-foreground">
               {{ formatQuotaMoney(estimate.projected_30d_usd, "USD") }}
-            </dd>
+            </span>
           </div>
         </div>
-      </dl>
+      </div>
 
       <p
         v-if="!hasPricedPeriodUsage || estimate.usage_30d.unpriced_requests > 0"
-        class="mt-2 text-pretty text-[11px] leading-relaxed text-muted-foreground"
+        class="text-xs leading-relaxed text-pretty text-muted-foreground"
       >
         <span v-if="!hasPricedPeriodUsage">{{ t("providers.quotaEstimateNoPricedUsage") }}</span>
         <span v-if="estimate.usage_30d.unpriced_requests > 0" class="text-status-warning">
@@ -768,7 +849,7 @@ onMounted(() => {
       <div
         v-for="item in orphanEstimateWindows"
         :key="`orphan-${item.id}`"
-        class="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs"
+        class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs"
         :data-estimate-window="item.id"
       >
         <span class="font-medium text-foreground">{{
@@ -782,6 +863,13 @@ onMounted(() => {
           </span>
         </span>
       </div>
-    </div>
+    </section>
+
+    <!-- Tier 3: OpenAI Codex companion management -->
+    <ProviderQuotaCompanionSection
+      v-if="showCompanionSection"
+      :provider="provider"
+      @changed="onCompanionChanged"
+    />
   </article>
 </template>

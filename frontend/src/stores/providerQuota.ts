@@ -1,8 +1,19 @@
 import { ref } from "vue";
 import { defineStore } from "pinia";
+import { STORAGE_KEYS } from "@/constants/storageKeys";
 import { configApi } from "@/services/api/config";
 import type { ProviderQuotaRead } from "@/types/schemas";
 import { getErrorMessage } from "@/utils/error";
+
+export type QuotaDisplayMode = "used" | "remaining";
+
+function readStoredDisplayMode(): QuotaDisplayMode {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.QUOTA_DISPLAY_MODE) === "used" ? "used" : "remaining";
+  } catch {
+    return "remaining";
+  }
+}
 
 /**
  * Shared provider quota/balance cache for the Providers table, list items,
@@ -13,7 +24,17 @@ export const useProviderQuotaStore = defineStore("providerQuota", () => {
   const quotaByProvider = ref<Record<string, ProviderQuotaRead | null>>({});
   const loadingByProvider = ref<Record<string, boolean>>({});
   const errorByProvider = ref<Record<string, string>>({});
+  const displayMode = ref<QuotaDisplayMode>(readStoredDisplayMode());
   const inflight = new Map<string, Promise<ProviderQuotaRead | null>>();
+
+  function setDisplayMode(mode: QuotaDisplayMode) {
+    displayMode.value = mode;
+    try {
+      localStorage.setItem(STORAGE_KEYS.QUOTA_DISPLAY_MODE, mode);
+    } catch {
+      // Storage unavailable (private mode/quota): keep the in-memory preference.
+    }
+  }
 
   function getQuota(name: string): ProviderQuotaRead | null {
     return quotaByProvider.value[name] ?? null;
@@ -76,6 +97,8 @@ export const useProviderQuotaStore = defineStore("providerQuota", () => {
     quotaByProvider,
     loadingByProvider,
     errorByProvider,
+    displayMode,
+    setDisplayMode,
     getQuota,
     isLoading,
     fetchQuota,

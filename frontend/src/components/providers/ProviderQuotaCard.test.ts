@@ -4,6 +4,7 @@ import { h } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { STORAGE_KEYS } from "@/constants/storageKeys";
 import type { ProviderQuotaEstimate, ProviderQuotaRead, ProviderRead } from "@/types/schemas";
 import ProviderQuotaCard from "./ProviderQuotaCard.vue";
 
@@ -119,6 +120,7 @@ function mountCard(p: ProviderRead = provider()) {
 describe("ProviderQuotaCard", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    localStorage.removeItem(STORAGE_KEYS.QUOTA_DISPLAY_MODE);
     vi.clearAllMocks();
     getProviderQuotaCompanionStatus.mockResolvedValue({
       connected: false,
@@ -163,7 +165,7 @@ describe("ProviderQuotaCard", () => {
 
     const fiveHour = wrapper.find('[data-quota-window="five_hour"]');
     expect(fiveHour.text()).toContain("70%");
-    expect(fiveHour.find('[data-window-projection="five_hour"]').text()).toContain("before reset");
+    expect(fiveHour.find('[data-window-projection="five_hour"]').text()).toContain("Runs out in");
     expect(fiveHour.find('[data-window-spend="five_hour"]').text()).toContain("$3.20");
     expect(fiveHour.text()).toContain("$20.00");
 
@@ -172,6 +174,23 @@ describe("ProviderQuotaCard", () => {
     expect(wrapper.find("[data-quota-estimate]").text()).toContain("$60.00");
     expect(wrapper.find("[data-quota-estimate]").text()).toContain("$210.00");
     expect(wrapper.find("[data-quota-estimate]").text()).toContain("$257.10");
+  });
+
+  it("renders used percentages and used-direction bars when displayMode is used", async () => {
+    getProviderQuota.mockResolvedValue(quota());
+    const wrapper = mount(TooltipProvider, {
+      global: { plugins: [i18n], stubs: { teleport: true } },
+      slots: {
+        default: () => h(ProviderQuotaCard, { provider: provider(), displayMode: "used" }),
+      },
+    });
+    await flushPromises();
+
+    const fiveHour = wrapper.find('[data-quota-window="five_hour"]');
+    expect(fiveHour.find('[data-quota-percent="five_hour"]').text()).toBe("30%");
+    expect(fiveHour.find('[data-meter-mode="used"]').exists()).toBe(true);
+    // Exhausted weekly window still reads 100% used (not 0% remaining).
+    expect(wrapper.find('[data-quota-percent="weekly"]').text()).toBe("100%");
   });
 
   it("keeps model breakdown collapsed by default and expands to plain columns", async () => {

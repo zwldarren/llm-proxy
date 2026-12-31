@@ -85,14 +85,6 @@ vi.mock("@/components/providers/ProviderQuotaSummaryStrip.vue", () => ({
   }),
 }));
 
-vi.mock("@/components/providers/ProviderQuotaSection.vue", () => ({
-  __esModule: true,
-  default: defineComponent({
-    name: "ProviderQuotaSection",
-    template: "<div data-test='provider-quota-section'></div>",
-  }),
-}));
-
 vi.mock("@/components/usage", () => ({
   UsageByModel: defineComponent({
     name: "UsageByModel",
@@ -228,7 +220,7 @@ describe("HomeView", () => {
     while (mounted.length) mounted.pop()!.unmount();
   });
 
-  it("renders the compact quota strip for admins only, and never ProviderQuotaSection", async () => {
+  it("renders the compact quota strip for admins only", async () => {
     authState.isAdmin = false;
     const nonAdmin = mountHome();
     await flushPromises();
@@ -238,8 +230,6 @@ describe("HomeView", () => {
     const admin = mountHome();
     await flushPromises();
     expect(admin.find("[data-test='provider-quota-strip']").exists()).toBe(true);
-    expect(admin.find("[data-test='provider-quota-section']").exists()).toBe(false);
-    expect(nonAdmin.find("[data-test='provider-quota-section']").exists()).toBe(false);
   });
 
   it("fetches usage stats on mount with a rolling 24h ISO window and local tz offset", async () => {

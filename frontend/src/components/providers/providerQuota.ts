@@ -9,6 +9,7 @@ import type {
 } from "@/types/schemas";
 import { formatNumberWithSuffix } from "@/utils/format";
 import { getActiveLocale } from "@/utils/locale";
+import type { QuotaDisplayMode } from "@/stores/providerQuota";
 
 /** Provider types that expose subscription quota or balance upstream. */
 export const QUOTA_PROVIDER_TYPES = new Set([
@@ -65,6 +66,35 @@ export function windowLabel(window: ProviderQuotaWindow, t: QuotaTranslateFn): s
   if (window.reset_interval === "weekly") return t("providers.quotaWindowWeekly");
   if (window.reset_interval === "monthly") return t("providers.quotaWindowMonthly");
   return window.label || window.id;
+}
+
+/** Tight window name for aligned bar rows (`5 小时`, `7 天` / `5-hour`, `Weekly`). */
+export function windowShortName(window: ProviderQuotaWindow, t: QuotaTranslateFn): string {
+  switch (window.id) {
+    case "five_hour":
+      return t("providers.quotaShortFiveHour");
+    case "weekly":
+      return t("providers.quotaShortWeekly");
+    case "monthly":
+      return t("providers.quotaShortMonthly");
+    case "daily":
+      return t("providers.quotaShortDaily");
+    case "session":
+      return t("providers.quotaShortSession");
+    case "key_limit":
+      return t("providers.quotaKeyLimit");
+    default:
+      break;
+  }
+  if (window.window_seconds && window.window_seconds > 0) {
+    if (window.window_seconds % 86400 === 0) {
+      return t("providers.quotaShortDays", { days: window.window_seconds / 86400 });
+    }
+    if (window.window_seconds % 3600 === 0 && window.window_seconds < 48 * 3600) {
+      return t("providers.quotaShortHours", { hours: window.window_seconds / 3600 });
+    }
+  }
+  return window.label || windowLabel(window, t);
 }
 
 export function balanceLabel(item: ProviderBalanceItem, t: QuotaTranslateFn): string {
@@ -147,11 +177,23 @@ export function windowRemainingPercent(window: ProviderQuotaWindow): number | nu
   return null;
 }
 
-/** Bar fill matching BudgetMeter's convention: cobalt, amber at 90%, red at 100%. */
+export function windowUsedPercent(window: ProviderQuotaWindow): number | null {
+  const used = window.used_percent;
+  if (typeof used === "number" && Number.isFinite(used)) {
+    return Math.min(100, Math.max(0, used));
+  }
+  const remaining = window.remaining_percent;
+  if (typeof remaining === "number" && Number.isFinite(remaining)) {
+    return Math.min(100, Math.max(0, 100 - remaining));
+  }
+  return null;
+}
+
+/** Bar fill by consumed share: cobalt below 70%, amber at 70%, red at 90%. */
 export function quotaBarClass(usedPercent: number | null | undefined): string {
   if (usedPercent === null || usedPercent === undefined) return "bg-primary";
-  if (usedPercent >= 100) return "bg-destructive";
-  if (usedPercent >= 90) return "bg-status-warning";
+  if (usedPercent >= 90) return "bg-destructive";
+  if (usedPercent >= 70) return "bg-status-warning";
   return "bg-primary";
 }
 
@@ -179,9 +221,9 @@ export function windowShortLabel(window: ProviderQuotaWindow, t: QuotaTranslateF
     case "five_hour":
       return "5h";
     case "weekly":
-      return "7d";
+      return t("providers.quotaTagWeek");
     case "monthly":
-      return "mo";
+      return t("providers.quotaTagMonth");
     case "daily":
       return "1d";
     case "session":
@@ -281,6 +323,84 @@ export function visibleQuotaBalances(
 export function isQuotaExplanationOnly(quota: ProviderQuotaRead | null | undefined): boolean {
   if (!quota) return false;
   return !quota.supported && quota.windows.length === 0 && quota.balances.length === 0;
+}
+
+export function isQuotaBadStatus(q: ProviderQuotaRead): boolean {
+  return (
+    q.available === false ||
+    q.status === "unavailable" ||
+    q.status === "error" ||
+    q.status === "not_configured"
+  );
+}
+
+/** Most constrained window (lowest remaining %) for single-glance summaries. */
+export function primaryQuotaWindow(
+  q: ProviderQuotaRead
+): { window: ProviderQuotaWindow; remaining: number } | null {
+  let best: { window: ProviderQuotaWindow; remaining: number } | null = null;
+  for (const w of q.windows ?? []) {
+    const remaining = windowRemainingPercent(w);
+    if (remaining !== null && (!best || remaining < best.remaining)) {
+      best = { window: w, remaining };
+    }
+  }
+  return best;
+}
+
+/** Compact single-unit reset label (`4h`, `2d`, `15m`) for dense table cells. */
+export function formatCompactResetDuration(
+  window: Pick<ProviderQuotaWindow, "resets_at" | "reset_interval">,
+  t: QuotaTranslateFn,
+  now: number = Date.now()
+): string {
+  if (window.resets_at) {
+    const parsed = Date.parse(window.resets_at);
+    if (Number.isFinite(parsed)) {
+      const diffSeconds = Math.floor((parsed - now) / 1000);
+      if (diffSeconds <= 0) return t("providers.quotaResetSoon");
+      const totalMinutes = Math.ceil(diffSeconds / 60);
+      const days = Math.floor(totalMinutes / 1440);
+      if (days > 0) return t("providers.quotaDurationDays", { days });
+      const hours = Math.floor(totalMinutes / 60);
+      if (hours > 0) return t("providers.quotaDurationHours", { hours });
+      return t("providers.quotaDurationMinutes", { minutes: Math.max(1, totalMinutes) });
+    }
+  }
+  if (window.reset_interval === "daily") return "1d";
+  if (window.reset_interval === "weekly") return "7d";
+  if (window.reset_interval === "monthly") return "mo";
+  return "";
+}
+
+/** Highest-severity attention level across a provider's quota state. */
+export function providerQuotaAttentionLevel(
+  q: ProviderQuotaRead | null | undefined,
+  hasError = false
+): "error" | "warning" | "normal" {
+  if (!q) return hasError ? "warning" : "normal";
+  if (q.available === false) return "error";
+  for (const w of q.windows ?? []) {
+    if (windowTone(w) === "error") return "error";
+  }
+  for (const b of visibleQuotaBalances(q.balances ?? [], q.windows ?? [])) {
+    if (balanceTone(b, q.available) === "error") return "error";
+  }
+  if (
+    hasError ||
+    q.stale ||
+    q.status === "error" ||
+    q.status === "unavailable" ||
+    q.status === "not_configured" ||
+    q.status === "partial" ||
+    q.code === "companion_required"
+  ) {
+    return "warning";
+  }
+  for (const w of q.windows ?? []) {
+    if (windowTone(w) === "warning") return "warning";
+  }
+  return "normal";
 }
 
 export function formatCompactTokens(tokens: number | null | undefined): string {
@@ -388,4 +508,172 @@ export function estimateProjectionTiming(
   }
   const countdown = t("providers.quotaEstimateExhaustedIn", { duration });
   return { text: countdown, tone: "normal" };
+}
+
+export interface WindowPace {
+  /** Fraction of the window's wall-clock time already elapsed, in [0, 1]. */
+  elapsedRatio: number;
+  /** Fraction of the window's wall-clock time still remaining, in [0, 1]. */
+  remainingTimeRatio: number;
+  resetAtMs: number;
+  windowSeconds: number;
+}
+
+function inferredWindowSeconds(
+  window: Pick<ProviderQuotaWindow, "window_seconds" | "reset_interval">
+): number | null {
+  if (
+    typeof window.window_seconds === "number" &&
+    Number.isFinite(window.window_seconds) &&
+    window.window_seconds > 0
+  ) {
+    return window.window_seconds;
+  }
+  if (window.reset_interval === "daily") return 86400;
+  if (window.reset_interval === "weekly") return 604800;
+  return null;
+}
+
+/** Wall-clock progress of the current window; null when not running or not inferable. */
+export function windowPace(
+  window: Pick<ProviderQuotaWindow, "resets_at" | "window_seconds" | "reset_interval">,
+  now: number = Date.now()
+): WindowPace | null {
+  if (!window.resets_at) return null;
+  const resetAtMs = Date.parse(window.resets_at);
+  if (!Number.isFinite(resetAtMs) || resetAtMs <= now) return null;
+  const windowSeconds = inferredWindowSeconds(window);
+  if (!windowSeconds) return null;
+  const remainingSeconds = (resetAtMs - now) / 1000;
+  if (remainingSeconds > windowSeconds) return null;
+  const elapsedRatio = Math.min(1, Math.max(0, 1 - remainingSeconds / windowSeconds));
+  return {
+    elapsedRatio,
+    remainingTimeRatio: 1 - elapsedRatio,
+    resetAtMs,
+    windowSeconds,
+  };
+}
+
+/**
+ * Position of the reference tick on a meter drawn on the same scale as the fill:
+ * time gone in `used` mode, time left in `remaining` mode. Hidden for windows
+ * that have not started, are exhausted, or have less than ~3% of time elapsed.
+ */
+export function windowPaceMarkerRatio(
+  window: ProviderQuotaWindow,
+  mode: QuotaDisplayMode,
+  now: number = Date.now()
+): number | null {
+  const used = windowUsedPercent(window);
+  if (used !== null && used >= 100) return null;
+  if (window.status === "rate-limited") return null;
+  const pace = windowPace(window, now);
+  if (!pace || pace.elapsedRatio < 0.03 || pace.elapsedRatio > 0.995) return null;
+  return mode === "used" ? pace.elapsedRatio : pace.remainingTimeRatio;
+}
+
+export interface WindowStatusInfo {
+  tone: QuotaTone;
+  barClass: string;
+  text: string;
+  detailText: string;
+  fromProjection: boolean;
+  notStarted: boolean;
+}
+
+/**
+ * Right-hand status sentence and bar hue for a quota window. Thresholds and hues
+ * are anchored to consumed quota and burn pace so they never invert with the
+ * Used/Remaining display switch.
+ */
+export function windowStatusInfo(
+  window: ProviderQuotaWindow,
+  estimate: ProviderQuotaEstimateWindow | null | undefined,
+  t: QuotaTranslateFn,
+  now: number = Date.now()
+): WindowStatusInfo {
+  const used = windowUsedPercent(window);
+  const remaining = windowRemainingPercent(window);
+  const exhausted =
+    window.status === "rate-limited" ||
+    (remaining !== null && remaining <= 0) ||
+    (used !== null && used >= 100);
+  if (exhausted) {
+    const resetText = formatWindowResetLabel(window, t, now) || t("providers.quotaRateLimited");
+    return {
+      tone: "error",
+      barClass: "bg-destructive",
+      text: resetText,
+      detailText: resetText,
+      fromProjection: false,
+      notStarted: false,
+    };
+  }
+
+  const barClass = quotaBarClass(used);
+  if (used !== null && used <= 0 && !window.resets_at) {
+    return {
+      tone: "muted",
+      barClass,
+      text: t("providers.quotaNotStarted"),
+      detailText: t("providers.quotaNotStarted"),
+      fromProjection: false,
+      notStarted: true,
+    };
+  }
+
+  if (estimate?.exhausts_before_reset === true && estimate.estimated_exhausted_at) {
+    const timing = estimateProjectionTiming(estimate, t, now);
+    const exhaustMs = Date.parse(estimate.estimated_exhausted_at);
+    if (timing && timing.tone !== "muted" && Number.isFinite(exhaustMs) && exhaustMs > now) {
+      const duration = formatDuration(estimate.estimated_exhausted_at, now, t);
+      const text = duration ? t("providers.quotaRunsOutIn", { duration }) : timing.text;
+      return {
+        tone: used !== null && used >= 90 ? "error" : "warning",
+        barClass: used !== null && used >= 90 ? "bg-destructive" : "bg-status-warning",
+        text,
+        detailText: timing.text,
+        fromProjection: true,
+        notStarted: false,
+      };
+    }
+  }
+
+  // Only fall back to a linear pace ETA when upstream/local estimate made no projection.
+  if (!estimate) {
+    const pace = windowPace(window, now);
+    if (pace && pace.elapsedRatio >= 0.03 && used !== null && used > 0 && used < 100) {
+      const projectedUsed = used / pace.elapsedRatio;
+      if (projectedUsed > 105) {
+        const elapsedSeconds = pace.windowSeconds * pace.elapsedRatio;
+        const secondsToExhaust = elapsedSeconds * ((100 - used) / used);
+        const etaMs = now + secondsToExhaust * 1000;
+        if (secondsToExhaust >= 60 && etaMs < pace.resetAtMs) {
+          const duration = formatDuration(new Date(etaMs).toISOString(), now, t);
+          if (duration) {
+            const text = t("providers.quotaRunsOutIn", { duration });
+            return {
+              tone: used >= 90 ? "error" : "warning",
+              barClass: used >= 90 ? "bg-destructive" : "bg-status-warning",
+              text,
+              detailText: text,
+              fromProjection: false,
+              notStarted: false,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  const resetText = formatWindowResetLabel(window, t, now);
+  return {
+    tone: "normal",
+    barClass,
+    text: resetText || "—",
+    detailText: resetText,
+    fromProjection: false,
+    notStarted: false,
+  };
 }

@@ -13,17 +13,26 @@ import {
   estimateModelLabel,
   estimateProjectionTiming,
   estimateUsageDetail,
+  formatCompactResetDuration,
   formatCompactTokens,
   formatQuotaMoney,
   formatResetCountdown,
   formatWindowResetLabel,
+  isQuotaBadStatus,
   isQuotaExplanationOnly,
+  primaryQuotaWindow,
+  providerQuotaAttentionLevel,
   quotaBarClass,
   supportsProviderQuota,
   visibleQuotaBalances,
   windowLabel,
+  windowPace,
+  windowPaceMarkerRatio,
   windowRemainingPercent,
+  windowShortName,
+  windowStatusInfo,
   windowUsedRatio,
+  windowUsedPercent,
 } from "./providerQuota";
 
 const t = (key: string, params?: Record<string, unknown>): string =>
@@ -116,8 +125,144 @@ describe("window formatting", () => {
 
   it("colors the bar from usage thresholds", () => {
     expect(quotaBarClass(20)).toBe("bg-primary");
-    expect(quotaBarClass(95)).toBe("bg-status-warning");
-    expect(quotaBarClass(100)).toBe("bg-destructive");
+    expect(quotaBarClass(75)).toBe("bg-status-warning");
+    expect(quotaBarClass(95)).toBe("bg-destructive");
+  });
+});
+
+describe("window pace and status semantics", () => {
+  const now = Date.parse("2026-12-30T12:00:00Z");
+
+  it("derives used percent and compact window names", () => {
+    expect(windowUsedPercent(windowOf({ remaining_percent: 70 }))).toBe(30);
+    expect(windowShortName(windowOf({ id: "five_hour" }), t)).toBe("providers.quotaShortFiveHour");
+    expect(windowShortName(windowOf({ id: "weekly" }), t)).toBe("providers.quotaShortWeekly");
+    expect(
+      windowShortName(windowOf({ id: "custom", label: "Custom", window_seconds: 7200 }), t)
+    ).toBe("providers.quotaShortHours(2)");
+  });
+
+  it("places the time tick on the same scale as the fill in both modes", () => {
+    const w = windowOf({
+      used_percent: 39,
+      remaining_percent: 61,
+      window_seconds: 7 * 86400,
+      resets_at: new Date(now + 2.625 * 86400_000).toISOString(),
+    });
+    const pace = windowPace(w, now);
+    expect(pace?.elapsedRatio).toBeCloseTo(0.625);
+    expect(pace?.remainingTimeRatio).toBeCloseTo(0.375);
+    expect(windowPaceMarkerRatio(w, "used", now)).toBeCloseTo(0.625);
+    expect(windowPaceMarkerRatio(w, "remaining", now)).toBeCloseTo(0.375);
+  });
+
+  it("hides the tick for unstarted, exhausted, or barely-started windows", () => {
+    expect(
+      windowPaceMarkerRatio(
+        windowOf({ used_percent: 0, remaining_percent: 100, resets_at: null }),
+        "used",
+        now
+      )
+    ).toBeNull();
+    expect(
+      windowPaceMarkerRatio(
+        windowOf({
+          used_percent: 100,
+          remaining_percent: 0,
+          window_seconds: 18000,
+          resets_at: new Date(now + 3600_000).toISOString(),
+        }),
+        "used",
+        now
+      )
+    ).toBeNull();
+    expect(
+      windowPaceMarkerRatio(
+        windowOf({
+          used_percent: 1,
+          remaining_percent: 99,
+          window_seconds: 18000,
+          resets_at: new Date(now + 17900 * 1000).toISOString(),
+        }),
+        "used",
+        now
+      )
+    ).toBeNull();
+  });
+
+  it("flags fast burn even at low used percent and keeps healthy pace cobalt", () => {
+    // Screenshot analog: 25% left with ~30% time left -> runs out before reset.
+    const tight = windowOf({
+      used_percent: 75,
+      remaining_percent: 25,
+      window_seconds: 7 * 86400,
+      resets_at: new Date(now + 2.1 * 86400_000).toISOString(),
+    });
+    const tightStatus = windowStatusInfo(tight, null, t, now);
+    expect(tightStatus.tone).toBe("warning");
+    expect(tightStatus.barClass).toBe("bg-status-warning");
+    expect(tightStatus.text).toContain("providers.quotaRunsOutIn");
+
+    const healthy = windowOf({
+      used_percent: 39,
+      remaining_percent: 61,
+      window_seconds: 7 * 86400,
+      resets_at: new Date(now + 2.625 * 86400_000).toISOString(),
+    });
+    const healthyStatus = windowStatusInfo(healthy, null, t, now);
+    expect(healthyStatus.tone).toBe("normal");
+    expect(healthyStatus.barClass).toBe("bg-primary");
+  });
+
+  it("prefers upstream estimate projection and never overrides a null estimate", () => {
+    const w = windowOf({
+      used_percent: 30,
+      remaining_percent: 70,
+      window_seconds: 18000,
+      resets_at: new Date(now + 4 * 3600_000).toISOString(),
+    });
+    const projected = windowStatusInfo(
+      w,
+      estimateWindowOf({
+        estimated_exhausted_at: new Date(now + 2 * 3600_000).toISOString(),
+        exhausts_before_reset: true,
+      }),
+      t,
+      now
+    );
+    expect(projected.fromProjection).toBe(true);
+    expect(projected.tone).toBe("warning");
+    expect(projected.text).toContain("providers.quotaRunsOutIn");
+
+    // Estimate explicitly found no pre-reset exhaustion: do not second-guess with linear ETA.
+    const noProjection = windowStatusInfo(
+      w,
+      estimateWindowOf({ exhausts_before_reset: null }),
+      t,
+      now
+    );
+    expect(noProjection.tone).toBe("normal");
+    expect(noProjection.fromProjection).toBe(false);
+  });
+
+  it("handles exhausted and not-started windows explicitly", () => {
+    const limited = windowStatusInfo(
+      windowOf({ used_percent: 100, remaining_percent: 0, status: "rate-limited" }),
+      null,
+      t,
+      now
+    );
+    expect(limited.tone).toBe("error");
+    expect(limited.barClass).toBe("bg-destructive");
+
+    const idle = windowStatusInfo(
+      windowOf({ used_percent: 0, remaining_percent: 100 }),
+      null,
+      t,
+      now
+    );
+    expect(idle.notStarted).toBe(true);
+    expect(idle.tone).toBe("muted");
   });
 });
 
@@ -299,5 +444,66 @@ describe("estimate formatting helpers", () => {
       text: "providers.quotaEstimateNotEnoughDataShort",
       tone: "muted",
     });
+  });
+});
+
+describe("primary window, compact reset, and attention helpers", () => {
+  const now = Date.parse("2026-12-30T00:00:00Z");
+
+  it("picks the most constrained window", () => {
+    const pick = primaryQuotaWindow({
+      provider_name: "go",
+      provider_type: "opencode-go",
+      supported: true,
+      kind: "subscription",
+      status: "ok",
+      windows: [
+        { id: "five_hour", label: "5h", remaining_percent: 80 },
+        { id: "weekly", label: "Weekly", remaining_percent: 15 },
+      ],
+      balances: [],
+      companion_linked: false,
+      fetched_at: "2026-12-30T00:00:00Z",
+      cached: false,
+      stale: false,
+    });
+    expect(pick?.window.id).toBe("weekly");
+    expect(pick?.remaining).toBe(15);
+  });
+
+  it("formats compact single-unit reset durations", () => {
+    const in4h30m = new Date(now + (4 * 3600 + 30 * 60) * 1000).toISOString();
+    expect(formatCompactResetDuration({ resets_at: in4h30m }, t, now)).toBe(
+      "providers.quotaDurationHours(4)"
+    );
+    expect(formatCompactResetDuration({ resets_at: null, reset_interval: "weekly" }, t, now)).toBe(
+      "7d"
+    );
+  });
+
+  it("computes bad status and highest attention level", () => {
+    const base = {
+      provider_name: "go",
+      provider_type: "opencode-go",
+      supported: true,
+      kind: "subscription" as const,
+      status: "ok" as const,
+      windows: [{ id: "five_hour", label: "5h", remaining_percent: 80 }],
+      balances: [],
+      companion_linked: false,
+      fetched_at: "2026-12-30T00:00:00Z",
+      cached: false,
+      stale: false,
+    };
+    expect(isQuotaBadStatus(base)).toBe(false);
+    expect(providerQuotaAttentionLevel(base)).toBe("normal");
+    expect(providerQuotaAttentionLevel({ ...base, stale: true })).toBe("warning");
+    expect(
+      providerQuotaAttentionLevel({
+        ...base,
+        windows: [{ id: "five_hour", label: "5h", remaining_percent: 0 }],
+      })
+    ).toBe("error");
+    expect(isQuotaBadStatus({ ...base, status: "error" })).toBe(true);
   });
 });

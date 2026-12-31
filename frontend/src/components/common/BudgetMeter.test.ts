@@ -16,4 +16,15 @@ describe("BudgetMeter", () => {
 
     expect(wrapper.find('[role="progressbar"]').attributes("aria-valuenow")).toBe("100");
   });
+
+  it("draws an optional reference marker and merges caller height classes", () => {
+    const wrapper = mount(BudgetMeter, {
+      props: { ratio: 0.61, markerRatio: 0.375, label: "Weekly", class: "h-2" },
+    });
+
+    expect(wrapper.classes()).toContain("h-2");
+    expect(wrapper.classes()).not.toContain("h-1.5");
+    expect(wrapper.find("[data-meter-marker]").exists()).toBe(true);
+    expect(wrapper.find("[data-meter-marker]").attributes("style")).toContain("left: 37.5%");
+  });
 });
