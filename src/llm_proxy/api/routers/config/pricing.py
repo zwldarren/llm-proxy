@@ -19,7 +19,11 @@ from llm_proxy.api.routers.config.pricing_schemas import (
     SyncPricingResponse,
     SyncPricingResult,
 )
-from llm_proxy.core.models_dev import fetch_models_dev_data
+from llm_proxy.core.models_dev import (
+    fetch_models_dev_data,
+    provider_hints_for_mapping,
+    rank_sources,
+)
 from llm_proxy.core.utils import coerce_float, read_field
 
 router = APIRouter(
@@ -141,7 +145,9 @@ def _tier_signature(tiers: Any) -> str | None:
     return orjson.dumps(rows, option=orjson.OPT_SORT_KEYS, default=str).decode()
 
 
-async def _fetch_models_dev_pricing(request: Request) -> dict[str, list[ModelPricingInfo]]:
+async def _fetch_models_dev_pricing(
+    request: Request,
+) -> tuple[dict[str, list[ModelPricingInfo]], dict[str, Any]]:
     client = await get_http_client(request)
     data = await fetch_models_dev_data(client)
 
@@ -209,30 +215,40 @@ async def _fetch_models_dev_pricing(request: Request) -> dict[str, list[ModelPri
                     pricing_data[suffix] = []
                 pricing_data[suffix].append(pricing_info)
 
-    return pricing_data
+    return pricing_data, data
 
 
 def _find_model_pricing(
     provider_model_name: str,
     pricing_data: dict[str, list[ModelPricingInfo]],
     preferred_source: str | None = None,
+    *,
+    provider_hints: tuple[str, ...] | list[str] = (),
+    model_names: tuple[str, ...] | list[str] = (),
+    catalog_data: dict[str, Any] | None = None,
 ) -> tuple[ModelPricingInfo | None, list[ModelPricingInfo]]:
-    """Find pricing for a model by ``provider_model_name``, ignoring provider.
+    """Find pricing for a model by ``provider_model_name``, ordered best source first.
 
-    ``preferred_source`` picks among the matches; otherwise the first by provider
-    name wins.
+    ``preferred_source`` picks among the matches; otherwise catalog-derived
+    origin and provider identity signals rank sources (never bare A-Z order).
     """
     all_options = pricing_data.get(provider_model_name, [])
 
     if not all_options:
         return None, []
 
-    if preferred_source:
-        for option in all_options:
-            if option.provider == preferred_source:
-                return option, all_options
-
-    return min(all_options, key=lambda x: x.provider), all_options
+    ordered_keys = rank_sources(
+        (opt.provider for opt in all_options),
+        provider_hints=provider_hints,
+        model_names=model_names or (provider_model_name,),
+        preferred_source=preferred_source,
+        catalog_data=catalog_data,
+    )
+    by_source: dict[str, list[ModelPricingInfo]] = {}
+    for opt in all_options:
+        by_source.setdefault(opt.provider, []).append(opt)
+    ordered_options = [by_source[key][0] for key in ordered_keys if key in by_source]
+    return ordered_options[0], ordered_options
 
 
 @router.post("/sync-pricing", response_model=SyncPricingResponse)
@@ -248,7 +264,7 @@ async def sync_model_pricing(
     run reports results without writing.
     """
     try:
-        pricing_data = await _fetch_models_dev_pricing(request)
+        pricing_data, raw_catalog = await _fetch_models_dev_pricing(request)
     except httpx2.HTTPStatusError as e:
         status_code = e.response.status_code if e.response is not None else "unknown"
         return SyncPricingResponse(
@@ -336,9 +352,15 @@ async def sync_model_pricing(
                 )
                 continue
 
-            found_pricing, all_options = _find_model_pricing(
-                provider_model_name, pricing_data, preferred_source
+            found_pricing, ordered_options = _find_model_pricing(
+                provider_model_name,
+                pricing_data,
+                preferred_source,
+                provider_hints=provider_hints_for_mapping(mapping),
+                model_names=[provider_model_name, model.name],
+                catalog_data=raw_catalog,
             )
+            all_options = ordered_options
 
             available_sources = [
                 PricingOption(

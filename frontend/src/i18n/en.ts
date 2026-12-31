@@ -1496,19 +1496,29 @@ export default {
       modePricing: "Pricing",
       modeCapabilities: "Capabilities",
       filterLabel: "Show",
-      searchPlaceholder: "Search models…",
-      tabLoading: "fetching",
-      tabFailed: "fetch failed",
-      selection: "{count} row will be written | {count} rows will be written",
+      searchPlaceholder: "Search models or providers…",
       selectionNone: "Nothing selected",
+      colPrice: "Price ($/1M)",
+      priceIn: "Input",
+      priceOut: "Output",
+      noPriceForSource: "No pricing from this source",
+      fetching: "Fetching pricing and capabilities…",
+      fetchFailed: "Failed to load the models.dev preview.",
+      empty: {
+        upToDate: "Everything is up to date",
+        upToDateDescription:
+          "Pricing and capabilities from models.dev match your current settings. Pick “Up to date” in the filter to review them.",
+        unchanged: "No up-to-date models",
+        unchangedDescription: "Every matched model has a change available.",
+        nodata: "No models without catalog data",
+        nodataDescription: "All of your models matched an entry on models.dev.",
+      },
       hint: {
-        pricing:
-          "Rows that only fill in rates you never set are preselected. Click a rate to edit it, or switch source to compare catalogs.",
-        capabilities:
-          "Rows that only fill in values you never set are preselected. Switch source to compare catalogs.",
+        review:
+          "Pure fill-in rows are preselected; overwrites are left unchecked. Click a price to edit — selected rows write price and capabilities together.",
       },
       warnBlocked:
-        "{count} row left unchecked (marked Overwrite) | {count} rows left unchecked (marked Overwrite)",
+        "{count} row with overwrites left unchecked | {count} rows with overwrites left unchecked",
       warnSectionFailed: "{section} failed to load and is not included",
       parts: {
         pricing: "{count} mapping repriced | {count} mappings repriced",
@@ -1516,11 +1526,6 @@ export default {
       },
       apply: "Apply {count} update | Apply {count} updates",
       applying: "Applying…",
-      confirm: {
-        willWrite: "Will write",
-        apply: "Confirm and apply",
-        serviceTiers: "service tiers",
-      },
       result: {
         titleSuccess: "models.dev sync applied",
         titleFailed: "Some updates failed",

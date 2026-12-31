@@ -21,7 +21,7 @@ vi.mock("@/services/api/config", () => ({
 
 vi.mock("vue-sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
-/** One new mapping and one whose stored rate moves (the "Overwrite" row). */
+/** One new mapping with two sources and one whose stored rate overwrites. */
 const PRICING_PREVIEW = {
   success: true,
   dry_run: true,
@@ -46,6 +46,13 @@ const PRICING_PREVIEW = {
           source: "openai",
           input_cost_per_1m: 0.15,
           output_cost_per_1m: 0.6,
+          tiers: [],
+          service_tier_pricing: {},
+        },
+        {
+          source: "aihubmix",
+          input_cost_per_1m: 0.2,
+          output_cost_per_1m: 0.8,
           tiers: [],
           service_tier_pricing: {},
         },
@@ -79,6 +86,8 @@ const PRICING_PREVIEW = {
 const emptyMeta = (over: Record<string, unknown>) => ({
   source: "",
   supports_images: null,
+  supports_audio_input: null,
+  supports_video_input: null,
   attachment: null,
   reasoning: null,
   tool_call: null,
@@ -94,39 +103,48 @@ const emptyMeta = (over: Record<string, unknown>) => ({
   ...over,
 });
 
-/** One gap-fill (auto-selected) and one model models.dev does not know. */
 const METADATA_PREVIEW = {
   success: true,
   total_models: 2,
-  changed_count: 1,
+  changed_count: 2,
   unchanged_count: 0,
-  nodata_count: 1,
+  nodata_count: 0,
   results: [
     {
-      model_name: "gpt-4o",
+      model_name: "gpt-4o-mini",
       old: emptyMeta({ source: "", family: "gpt" }),
       available_sources: [
-        emptyMeta({ source: "openai", family: "gpt", max_output_tokens: 16384, tool_call: true }),
+        emptyMeta({
+          source: "openai",
+          family: "gpt",
+          max_output_tokens: 16384,
+          tool_call: true,
+        }),
+        emptyMeta({
+          source: "aihubmix",
+          family: "gpt",
+          max_output_tokens: 8192,
+          tool_call: true,
+        }),
       ],
       selected_source: "openai",
       message: "",
     },
     {
-      model_name: "qwen3",
-      old: emptyMeta({ source: "" }),
-      available_sources: [],
-      selected_source: null,
+      model_name: "deepseek-chat",
+      old: emptyMeta({ source: "", reasoning: false }),
+      available_sources: [
+        emptyMeta({ source: "deepseek", reasoning: true, max_output_tokens: 8192 }),
+      ],
+      selected_source: "deepseek",
       message: "",
     },
   ],
 };
 
 const stubs = {
-  // Keep the dialog body in the render tree instead of a body teleport.
   Dialog: { template: "<div><slot /></div>" },
   DialogContent: { template: "<div><slot /></div>" },
-  // The header owns its actions slot; the stub has to render it or the refetch
-  // button never reaches the tree.
   DialogHeader: { template: '<div><slot /><slot name="actions" /></div>' },
   DialogTitle: { template: "<h2><slot /></h2>" },
   DialogDescription: { template: "<p><slot /></p>" },
@@ -163,28 +181,46 @@ beforeEach(() => {
 });
 
 describe("ModelsSyncDialog", () => {
-  it("lands on the review with a count per section and one write summary", async () => {
+  it("shows price and capability diffs in one table without section tabs", async () => {
     const wrapper = await mountDialog();
 
     expect(pricingPreview).toHaveBeenCalledOnce();
     expect(metadataPreview).toHaveBeenCalledOnce();
-    // Both sections are loaded up front, so neither tab is a blind click.
-    const tabs = wrapper.findAll('[role="tab"]');
-    expect(tabs.map((tab) => tab.text())).toEqual(["Pricing 2", "Capabilities 1"]);
-    // Selected by default: the new mapping and the pure gap-fill.
-    expect(wrapper.text()).toContain("2 rows will be written");
+    expect(wrapper.findAll('[role="tab"]')).toHaveLength(0);
+
+    const bodyRows = wrapper.findAll("tbody tr");
+    expect(bodyRows).toHaveLength(2);
+    // The first row carries both its price diff and its capability diff together.
+    expect(bodyRows[0]!.text()).toContain("0.15");
+    expect(bodyRows[0]!.text()).toContain("16,384");
+    expect(bodyRows[0]!.text()).toContain("openai");
+
+    // Row 1 is a pure fill (preselected); row 2 overwrites price (left unchecked).
+    expect(wrapper.text()).toContain("1 mapping repriced · 1 model updated");
+    expect(wrapper.text()).toContain("1 row with overwrites left unchecked");
     expect(buttonByText(wrapper, "Apply 2 updates").exists()).toBe(true);
   });
 
-  it("says why a row that overwrites is left unchecked", async () => {
+  it("applies pricing and capabilities in a single click, without a confirm step", async () => {
     const wrapper = await mountDialog();
 
-    expect(wrapper.text()).toContain("1 row left unchecked (marked Overwrite)");
-    // The row itself is badged with the effect of writing it.
-    expect(wrapper.text()).toContain("Overwrite");
+    await buttonByText(wrapper, "Apply 2 updates").trigger("click");
+    await flushPromises();
+
+    expect(applyPricing).toHaveBeenCalledOnce();
+    expect(applyPricing.mock.calls[0]![0]).toEqual({
+      updates: [{ mapping_id: 1, input_cost_per_1m: 0.15, output_cost_per_1m: 0.6 }],
+    });
+    expect(applyMetadata).toHaveBeenCalledOnce();
+    expect(applyMetadata.mock.calls[0]![0]).toEqual({
+      updates: [{ model_name: "gpt-4o-mini", max_output_tokens: 16384, tool_call: true }],
+    });
+    expect(wrapper.findAll("button").some((b) => b.text().includes("Confirm"))).toBe(false);
+    expect(wrapper.emitted("applied")).toBeTruthy();
+    expect(wrapper.emitted("update:open")?.at(-1)?.[0]).toBe(false);
   });
 
-  it("refetches both sections from the header action", async () => {
+  it("refetches both previews from the header action", async () => {
     const wrapper = await mountDialog();
 
     await buttonByText(wrapper, "Refetch").trigger("click");
@@ -194,61 +230,33 @@ describe("ModelsSyncDialog", () => {
     expect(metadataPreview).toHaveBeenCalledTimes(2);
   });
 
-  it("reports a failed section without blocking the other one", async () => {
+  it("still syncs pricing when the capability preview fails to load", async () => {
     metadataPreview.mockRejectedValue(new Error("upstream 503"));
     const wrapper = await mountDialog();
 
     expect(wrapper.text()).toContain("Capabilities failed to load and is not included");
-    expect(wrapper.text()).toContain("1 row will be written");
-  });
-
-  it("writes both sections in one confirmation", async () => {
-    const wrapper = await mountDialog();
-
-    await buttonByText(wrapper, "Apply 2 updates").trigger("click");
-    // The bottom bar expands in place: summary, the rows by name, then confirm.
-    expect(wrapper.text()).toContain("1 mapping repriced · 1 model updated");
-    expect(wrapper.text()).toContain("gpt-4o-mini · openai");
-
-    await buttonByText(wrapper, "Confirm and apply").trigger("click");
-    await flushPromises();
-
-    expect(applyPricing).toHaveBeenCalledOnce();
-    expect(applyPricing.mock.calls[0]![0]).toEqual({
-      updates: [{ mapping_id: 1, input_cost_per_1m: 0.15, output_cost_per_1m: 0.6 }],
-    });
-    expect(applyMetadata).toHaveBeenCalledOnce();
-    expect(applyMetadata.mock.calls[0]![0]).toEqual({
-      updates: [{ model_name: "gpt-4o", max_output_tokens: 16384, tool_call: true }],
-    });
-    expect(wrapper.emitted("applied")).toBeTruthy();
-    expect(wrapper.emitted("update:open")?.at(-1)?.[0]).toBe(false);
-  });
-
-  it("keeps the confirmation open and reports rows when a write fails", async () => {
-    applyMetadata.mockRejectedValue(new Error("boom"));
-    const wrapper = await mountDialog();
-
-    await buttonByText(wrapper, "Apply 2 updates").trigger("click");
-    await buttonByText(wrapper, "Confirm and apply").trigger("click");
-    await flushPromises();
-
-    expect(wrapper.emitted("update:open")).toBeFalsy();
-    expect(wrapper.text()).toContain("1 metadata updates failed");
-  });
-
-  it("skips a section with nothing selected", async () => {
-    metadataPreview.mockResolvedValue({
-      ...METADATA_PREVIEW,
-      results: [METADATA_PREVIEW.results[1]],
-    });
-    const wrapper = await mountDialog();
+    expect(buttonByText(wrapper, "Apply 1 update").exists()).toBe(true);
 
     await buttonByText(wrapper, "Apply 1 update").trigger("click");
-    await buttonByText(wrapper, "Confirm and apply").trigger("click");
     await flushPromises();
 
     expect(applyPricing).toHaveBeenCalledOnce();
     expect(applyMetadata).not.toHaveBeenCalled();
+    expect(wrapper.emitted("update:open")?.at(-1)?.[0]).toBe(false);
+  });
+
+  it("keeps the dialog open and reports the failure when one write fails", async () => {
+    applyMetadata.mockRejectedValue(new Error("boom"));
+    const wrapper = await mountDialog();
+
+    await buttonByText(wrapper, "Apply 2 updates").trigger("click");
+    await flushPromises();
+
+    expect(applyPricing).toHaveBeenCalledOnce();
+    expect(applyMetadata).toHaveBeenCalledOnce();
+    expect(wrapper.emitted("update:open")).toBeFalsy();
+    // Pricing already landed, so the parent model list refreshes.
+    expect(wrapper.emitted("applied")).toBeTruthy();
+    expect(wrapper.find('[role="alert"]').text()).toContain("1 metadata updates failed");
   });
 });

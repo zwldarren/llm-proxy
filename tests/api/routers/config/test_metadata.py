@@ -160,9 +160,15 @@ class TestSyncModelMetadataEndpoint:
             setattr(model, field, value)
         return model
 
-    def _mapping(self, provider_model_name):
+    def _mapping(self, provider_model_name, provider_name=None, provider_type=None):
         mapping = MagicMock()
         mapping.provider_model_name = provider_model_name
+        if provider_name is None and provider_type is None:
+            mapping.provider = None
+        else:
+            mapping.provider = MagicMock()
+            mapping.provider.name = provider_name
+            mapping.provider.type = provider_type
         return mapping
 
     def _payload(self, **entries_by_provider) -> dict:
@@ -267,19 +273,63 @@ class TestSyncModelMetadataEndpoint:
         model = self._model("gpt-4o", [self._mapping("gpt-4o"), self._mapping("org/gpt-4o")])
         repo = self._fake_repo([model])
 
+        data = self._payload(
+            openai={"gpt-4o": _catalog_entry()},
+            azure={"gpt-4o": _catalog_entry(status="deprecated")},
+        )
+        data["openai"].update({"env": ["OPENAI_API_KEY"]})
+        data["azure"].update({"env": ["AZURE_API_KEY"]})
+        for entry in data["azure"]["models"].values():
+            entry["canonical_model_id"] = "openai/gpt-4o"
+
+        response = await self._run(request_obj, repo, data)
+        result = response.results[0]
+        # Canonical OpenAI family beats alphabetical ('azure' before 'openai').
+        assert [opt.source for opt in result.available_sources] == ["openai", "azure"]
+        assert result.selected_source == "openai"
+
+    async def test_gemini_adapter_resolves_google_via_catalog_metadata(self, request_obj):
+        model = self._model(
+            "gemini-2.5-pro",
+            [self._mapping("gemini-2.5-pro", provider_name="gemini", provider_type="gemini")],
+        )
+        repo = self._fake_repo([model])
+
+        data = self._payload(
+            aihubmix={"gemini-2.5-pro": _catalog_entry()},
+            abacus={"gemini-2.5-pro": _catalog_entry()},
+            google={"gemini-2.5-pro": _catalog_entry()},
+        )
+        # Catalog-derived env stems and self-canonical ids drive selection.
+        data["google"].update({"env": ["GEMINI_API_KEY"], "npm": "@ai-sdk/google"})
+        for pk in ("aihubmix", "abacus"):
+            data[pk].update({"env": [f"{pk.upper()}_API_KEY"], "npm": "@ai-sdk/openai-compatible"})
+            for entry in data[pk]["models"].values():
+                entry["canonical_model_id"] = "google/gemini-2.5-pro"
+
+        response = await self._run(request_obj, repo, data)
+
+        result = response.results[0]
+        assert result.selected_source == "google"
+        assert result.available_sources[0].source == "google"
+
+    async def test_unmatched_model_falls_back_to_exact_provider_match(self, request_obj):
+        model = self._model(
+            "llama-4-scout",
+            [self._mapping("llama-4-scout", provider_name="groq", provider_type="openai")],
+        )
+        repo = self._fake_repo([model])
+
         response = await self._run(
             request_obj,
             repo,
             self._payload(
-                openai={"gpt-4o": _catalog_entry()},
-                azure={"gpt-4o": _catalog_entry(status="deprecated")},
+                aihubmix={"llama-4-scout": _catalog_entry()},
+                groq={"llama-4-scout": _catalog_entry()},
             ),
         )
 
-        result = response.results[0]
-        assert [opt.source for opt in result.available_sources] == ["azure", "openai"]
-        assert result.selected_source == "azure"
-        assert result.available_sources[0].status == "deprecated"
+        assert response.results[0].selected_source == "groq"
 
     async def test_suffix_alias_resolves_catalog_entry(self, request_obj):
         model = self._model("gpt-4o", [self._mapping("org/gpt-4o")])

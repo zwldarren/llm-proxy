@@ -28,7 +28,12 @@ from llm_proxy.api.schemas.models import (
     normalize_model_status,
     read_model_status,
 )
-from llm_proxy.core.models_dev import build_model_index, fetch_models_dev_data
+from llm_proxy.core.models_dev import (
+    build_model_index,
+    fetch_models_dev_data,
+    provider_hints_for_mapping,
+    rank_sources,
+)
 from llm_proxy.database.tables import ModelRecord
 
 router = APIRouter(
@@ -126,7 +131,9 @@ def _entry_to_option(provider_key: str, entry: dict[str, Any]) -> ModelMetadataO
     )
 
 
-async def _fetch_models_dev_metadata(request: Request) -> dict[str, list[ModelMetadataOption]]:
+async def _fetch_models_dev_metadata(
+    request: Request,
+) -> tuple[dict[str, list[ModelMetadataOption]], dict[str, Any]]:
     client = await get_http_client(request)
     data = await fetch_models_dev_data(client)
 
@@ -135,7 +142,7 @@ async def _fetch_models_dev_metadata(request: Request) -> dict[str, list[ModelMe
         catalog[model_id] = [
             _entry_to_option(provider_key, entry) for provider_key, entry in entries
         ]
-    return catalog
+    return catalog, data
 
 
 def _stored_option(model: ModelRecord) -> ModelMetadataOption:
@@ -196,10 +203,11 @@ async def sync_model_metadata(
     """Build a reviewable preview of models.dev metadata; nothing is written here.
 
     Apply via ``POST /models/metadata/apply``. Candidates come from every provider
-    mapping's ``provider_model_name``, deduped by provider key, first source wins.
+    mapping's ``provider_model_name``, deduped by provider key and ordered by
+    canonical model family and provider match (never bare alphabetical order).
     """
     try:
-        catalog = await _fetch_models_dev_metadata(request)
+        catalog, raw_catalog = await _fetch_models_dev_metadata(request)
     except httpx2.HTTPStatusError as e:
         status_code = e.response.status_code if e.response is not None else "unknown"
         return SyncMetadataResponse(
@@ -245,7 +253,21 @@ async def sync_model_metadata(
             )
             continue
 
-        ordered = [candidates[key] for key in sorted(candidates)]
+        provider_hints: list[str] = []
+        model_names = [model.name]
+        for mapping in model.provider_mappings:
+            provider_hints.extend(provider_hints_for_mapping(mapping))
+            if isinstance(mapping.provider_model_name, str) and mapping.provider_model_name:
+                model_names.append(mapping.provider_model_name)
+        ordered_keys = rank_sources(
+            candidates.keys(),
+            provider_hints=provider_hints,
+            model_names=model_names,
+            families=[opt.family for opt in candidates.values() if opt.family],
+            catalog_data=raw_catalog,
+            prefer_official_origin=True,
+        )
+        ordered = [candidates[key] for key in ordered_keys]
         selected = ordered[0]
         fields = _changed_fields(old, selected)
 

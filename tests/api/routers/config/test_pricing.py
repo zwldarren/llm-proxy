@@ -97,7 +97,7 @@ class TestFetchModelsDevPricing:
             return self._sample_payload()
 
         with patch.object(pricing, "fetch_models_dev_data", fake_fetch_models_dev_data):
-            data = await _fetch_models_dev_pricing(MagicMock())
+            data, _ = await _fetch_models_dev_pricing(MagicMock())
 
         assert set(data.keys()) == {"gpt-4o", "gpt-4o-mini", "claude-3-5-sonnet"}
         gpt4o = data["gpt-4o"][0]
@@ -118,7 +118,7 @@ class TestFetchModelsDevPricing:
             }
 
         with patch.object(pricing, "fetch_models_dev_data", fake_fetch_models_dev_data):
-            data = await _fetch_models_dev_pricing(MagicMock())
+            data, _ = await _fetch_models_dev_pricing(MagicMock())
 
         assert "free-model" not in data
         assert "no-cost" not in data
@@ -129,7 +129,7 @@ class TestFetchModelsDevPricing:
             return {"openai": "not-a-dict", "anthropic": {"models": "nope"}}
 
         with patch.object(pricing, "fetch_models_dev_data", fake_fetch_models_dev_data):
-            data = await _fetch_models_dev_pricing(MagicMock())
+            data, _ = await _fetch_models_dev_pricing(MagicMock())
 
         assert data == {}
 
@@ -144,7 +144,7 @@ class TestFetchModelsDevPricing:
             }
 
         with patch.object(pricing, "fetch_models_dev_data", fake_fetch_models_dev_data):
-            data = await _fetch_models_dev_pricing(MagicMock())
+            data, _ = await _fetch_models_dev_pricing(MagicMock())
 
         assert "org/gpt-4o" in data
         assert "gpt-4o" in data
@@ -172,7 +172,7 @@ class TestFetchModelsDevPricing:
             }
 
         with patch.object(pricing, "fetch_models_dev_data", fake_fetch_models_dev_data):
-            data = await _fetch_models_dev_pricing(MagicMock())
+            data, _ = await _fetch_models_dev_pricing(MagicMock())
 
         tiers = data["gpt-5.4"][0].tiers
         assert len(tiers) == 1
