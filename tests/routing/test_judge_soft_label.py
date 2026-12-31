@@ -17,7 +17,7 @@ from llm_proxy.routing.flywheel.judge_label import (
     outcome_to_soft_row,
     run_judge_soft_labeling,
 )
-from llm_proxy.routing.judge.rubric import RUBRIC_VERSION, JudgeVerdict
+from llm_proxy.routing.judge.rubric import JudgeVerdict
 from llm_proxy.routing.types import TASK_TYPES, Tier
 
 
@@ -142,7 +142,6 @@ def test_outcome_to_soft_row_handles_verdict_abstention_and_error():
     assert row["task_type"] == "coding"
     assert row["task_probs"]["coding"] == pytest.approx(0.9)
     assert row["escalation_prob"] == pytest.approx(0.3)
-    assert row["rubric_version"] == RUBRIC_VERSION
 
     abstained = JudgeOutcome(
         verdict=JudgeVerdict(

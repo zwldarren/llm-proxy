@@ -19,30 +19,6 @@ from llm_proxy.routing.signal_tuning import system_prompt_has_structured_output_
 from llm_proxy.routing.structural import estimate_tokens
 from llm_proxy.routing.types import Tier
 
-#: Bumped whenever the questions, their criteria or the state shape change
-#: incompatibly, so judge telemetry stays interpretable across rubric edits
-#: (the judged answers are only comparable within one rubric version).
-#: v2: the complex option now says a determinate plan (a steady chain of
-#: arithmetic/mechanical steps) is medium however long the chain is (ADR-0028
-#: boundary clarification), so capability-hungry arithmetic no longer escalates
-#: to complex purely on step count.
-#: v3: the excerpt keeps a head AND a tail of overlong text instead of a head
-#: alone (ADR-0029) — a question sitting under long pasted content used to be
-#: cut away entirely. The criteria text is unchanged: a sharpened open-plan
-#: variant was measured on the recorded corpora and moved nothing (ADR-0029).
-#: v4: added the parallel ``task_type`` choice question (coding, math_reasoning,
-#: factual_qa, writing_translation, extraction_format, general) for zero-cost
-#: telemetry on System One (input-token-only billing).
-#: v5: expanded ``task_type`` choices to 8 canonical domains by adding
-#: ``frontend_ui`` and ``analysis_strategy`` to match OpenRouter benchmark axes.
-#: v6: split ``writing_translation`` into ``creative_writing`` and ``translation``
-#: (9 canonical domains) so prose quality and multilingual translation route
-#: independently.
-#: v7: added ``graphics_3d`` (10 canonical domains) for Blender/bpy, 3D modeling,
-#: CAD/OpenSCAD, Three.js/WebGL, and shader tasks backed by Design Arena 3D/Blender
-#: benchmarks.
-RUBRIC_VERSION = 7
-
 #: Question ids. System One never sends ids to the model; answers come back
 #: under the same ids, so these are wire-local names only.
 TIER_QUESTION = "tier"
@@ -460,7 +436,6 @@ def render_state(state: dict[str, Any]) -> str:
 __all__ = [
     "AMBIGUOUS_OPTION",
     "ESCALATION_QUESTION",
-    "RUBRIC_VERSION",
     "TASK_TYPE_OPTIONS",
     "TASK_TYPE_QUESTION",
     "TIER_OPTIONS",

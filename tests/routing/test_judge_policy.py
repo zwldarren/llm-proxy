@@ -17,7 +17,7 @@ from llm_proxy.routing.judge.policy import (
     plan_judge_consult,
     verdict_consumable,
 )
-from llm_proxy.routing.judge.rubric import RUBRIC_VERSION, JudgeVerdict
+from llm_proxy.routing.judge.rubric import JudgeVerdict
 from llm_proxy.routing.types import RoutingMode, Tier
 
 FIRST_TURN = [{"role": "user", "content": "Summarise this PR."}]
@@ -281,9 +281,6 @@ def test_telemetry_carries_the_verdict_without_inventing_a_signal_vote():
     assert meta["gate"] == "gate:open"
     assert meta["shadow"] is False
     assert meta["tier"] == "MEDIUM"
-    # The verdict is pinned to the rubric that produced it, so logged verdicts
-    # stay comparable across rubric edits.
-    assert meta["rubric_version"] == RUBRIC_VERSION
     assert meta["answered"] is True
     assert meta["confidence"] == 0.7  # the judge's own mass, telemetry only
     assert meta["abstain_probability"] == 0.05

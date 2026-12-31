@@ -24,7 +24,6 @@ from llm_proxy.routing.judge.policy import (
 from llm_proxy.routing.judge.rubric import (
     AMBIGUOUS_OPTION,
     ESCALATION_QUESTION,
-    RUBRIC_VERSION,
     TASK_TYPE_OPTIONS,
     TASK_TYPE_QUESTION,
     TIER_OPTIONS,
@@ -40,7 +39,6 @@ from llm_proxy.routing.judge.rubric import (
 __all__ = [
     "AMBIGUOUS_OPTION",
     "ESCALATION_QUESTION",
-    "RUBRIC_VERSION",
     "TASK_TYPE_OPTIONS",
     "TASK_TYPE_QUESTION",
     "TIER_OPTIONS",

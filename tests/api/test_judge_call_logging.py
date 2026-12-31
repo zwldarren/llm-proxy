@@ -18,7 +18,6 @@ JUDGE_META: dict[str, Any] = {
     "gate": "gate:open",
     "shadow": False,
     "model": "jev",
-    "rubric_version": 1,
     "answered": True,
     "tier": "MEDIUM",
     "probabilities": {"simple": 0.1, "medium": 0.8, "complex": 0.05, "ambiguous": 0.05},

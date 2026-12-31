@@ -136,7 +136,6 @@ def judge_shadow_export_row(
             "shadow": judge.get("shadow"),
             "owns_tier": judge.get("owns_tier"),
             "reason": judge.get("gate"),
-            "rubric_version": judge.get("rubric_version"),
         },
         "signal": signal if signal in FEEDBACK_SIGNALS else None,
     }

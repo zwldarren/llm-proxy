@@ -38,7 +38,6 @@ ROUTING_LOG = {
                 "probabilities": {"SIMPLE": 0.8, "MEDIUM": 0.15, "COMPLEX": 0.05},
                 "confidence": 0.8,
                 "escalation_probability": 0.1,
-                "rubric_version": 3,
             },
         }
     },

@@ -42,7 +42,6 @@ from llm_proxy.routing.flywheel.distill_semantic import (
 )
 from llm_proxy.routing.flywheel.sources import iter_request_log_prompts
 from llm_proxy.routing.judge.rubric import (
-    RUBRIC_VERSION,
     build_judge_questions,
     build_judge_state,
 )
@@ -224,7 +223,6 @@ def outcome_to_soft_row(
         "task_probs": task_probs,
         "escalation_prob": esc,
         "abstain_prob": round(float(verdict.abstain_probability), 6),
-        "rubric_version": RUBRIC_VERSION,
         "judge_model": outcome.judge_model,
         "input_tokens": outcome.input_tokens,
         "latency_ms": round(outcome.latency_ms, 2),

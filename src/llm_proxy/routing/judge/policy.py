@@ -16,7 +16,7 @@ from typing import Any
 
 from llm_proxy.config.types.smart_routing import RoutingJudgeConfig
 from llm_proxy.routing.ensemble_policy import is_continuation_relay
-from llm_proxy.routing.judge.rubric import RUBRIC_VERSION, JudgeVerdict
+from llm_proxy.routing.judge.rubric import JudgeVerdict
 from llm_proxy.routing.message_extract import message_text
 from llm_proxy.routing.types import RoutingMode
 
@@ -399,8 +399,7 @@ class JudgeConsultation:
 
         ``confidence`` is the judge's own mass on its chosen option, a
         distribution-peakiness statistic for measurement only, never a
-        :class:`TierVote` input. ``rubric_version`` pins logged verdicts to the
-        rubric that produced them so verdicts stay comparable within one version.
+        :class:`TierVote` input.
         """
         verdict = self.verdict
         return {
@@ -408,7 +407,6 @@ class JudgeConsultation:
             "shadow": self.plan.shadow,
             "owns_tier": self.owns_tier,
             "model": self.model,
-            "rubric_version": RUBRIC_VERSION,
             "answered": self.verdict is not None and bool(self.verdict.answers),
             "tier": verdict.tier.value
             if verdict is not None and verdict.tier is not None

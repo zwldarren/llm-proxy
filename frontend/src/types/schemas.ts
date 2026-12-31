@@ -1152,8 +1152,6 @@ export interface RoutingJudgeMetadata {
   /** True when the verdict was recorded but did not change the decision. */
   shadow?: boolean | null;
   model?: string | null;
-  /** Rubric version the verdict was produced under; verdicts are comparable within one version. */
-  rubric_version?: number | null;
   answered?: boolean | null;
   /** The tier the judge named, absent when it abstained or failed. */
   tier?: string | null;
