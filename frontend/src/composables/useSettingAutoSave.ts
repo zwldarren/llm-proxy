@@ -25,6 +25,7 @@ export function useSettingAutoSave<T extends object>(
   initialValue: T,
   saveFn: (value: T) => Promise<T | void>,
   options: {
+    autoSave?: boolean;
     debounceMs?: number;
     toastThrottleMs?: number;
     showSuccessToast?: boolean;
@@ -32,6 +33,7 @@ export function useSettingAutoSave<T extends object>(
   } = {}
 ): AutoSaveState<T> {
   const { t } = useI18n();
+  const autoSaveEnabled = options.autoSave ?? true;
   // Settings are JSON documents. Reading through Vue's proxies tracks nested edits
   // and gives us an immutable snapshot even when a list contains reactive rows.
   const lastSaved = ref(JSON.stringify(initialValue));
@@ -98,7 +100,7 @@ export function useSettingAutoSave<T extends object>(
     } finally {
       pending.value = false;
       // Edits made during a failed request stay local until a retry or another edit.
-      if (error.value === null && dirty.value) {
+      if (autoSaveEnabled && error.value === null && dirty.value) {
         if (unmounted) void save();
         else void scheduleSave();
       }
@@ -113,7 +115,7 @@ export function useSettingAutoSave<T extends object>(
       // Any manual edit after the save supersedes a pending one-shot undo target.
       undoTarget = null;
       if (dirty.value) {
-        void scheduleSave();
+        if (autoSaveEnabled) void scheduleSave();
       } else {
         scheduleSave.cancel();
         error.value = null;
@@ -141,7 +143,7 @@ export function useSettingAutoSave<T extends object>(
 
   onUnmounted(() => {
     unmounted = true;
-    scheduleSave.flush();
+    if (autoSaveEnabled) scheduleSave.flush();
   });
 
   return { state, pending, error, dirty, initialize, restore, save };

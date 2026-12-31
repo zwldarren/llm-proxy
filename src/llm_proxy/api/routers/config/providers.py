@@ -35,7 +35,7 @@ from llm_proxy.core.exceptions import (
 )
 from llm_proxy.core.provider_keys import KeyCooldownSnapshot
 from llm_proxy.core.request_facts import get_request_identity
-from llm_proxy.http.client import validate_server_url
+from llm_proxy.http.client import validate_admin_url, validate_server_url
 from llm_proxy.observability.log_intake import record_key_reveal
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.providers.openai_chatgpt.token_manager import get_oauth_token_manager
@@ -147,16 +147,16 @@ def _key_states_for(request: Request, provider_name: str) -> dict[int | str, Key
 
 
 def _validate_provider_urls(data: dict[str, Any]) -> None:
-    """SSRF-check ``base_url``, ``endpoint_base_urls`` and ``icon_url``."""
+    """Validate provider URLs: admin endpoints allow self-hosted hosts; icon_url stays strict."""
     base_url = data.get("base_url")
     if base_url:
-        validate_server_url(base_url, label="provider base_url")
+        validate_admin_url(base_url, label="provider base_url")
 
     endpoint_base_urls = data.get("endpoint_base_urls")
     if isinstance(endpoint_base_urls, dict):
         for endpoint, url in endpoint_base_urls.items():
             if url:
-                validate_server_url(
+                validate_admin_url(
                     str(url),
                     label=f"endpoint base_url '{endpoint}'",
                 )

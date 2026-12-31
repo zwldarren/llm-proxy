@@ -17,7 +17,7 @@ from llm_proxy.api.schemas.tracing import (
     TracingProviderRead,
     _mask_settings,
 )
-from llm_proxy.http.client import validate_server_url, validate_url_format
+from llm_proxy.http.client import validate_admin_url, validate_server_url
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.observability.tracing_config import TracingConfig, TracingProviderConfig
 
@@ -102,7 +102,7 @@ def _validate_tracing_provider_urls(
                 continue
             label = f"tracing provider '{provider.name}' {key}"
             if allow_private_hosts:
-                validate_url_format(url, label=label)
+                validate_admin_url(url, label=label)
             else:
                 validate_server_url(url, label=label, fail_closed=True)
 

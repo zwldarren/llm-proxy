@@ -1835,6 +1835,14 @@ export default {
       "Enable web search tool interception for providers that don't natively support it.",
     searchProvider: "Search Provider",
     webSearchReplaceKey: "Replace",
+    unsavedChanges: "Unsaved changes",
+    manualSaveHint: "Changes apply when you click Save.",
+    discardChanges: "Discard",
+    webSearchFieldRequired: "{field} is required.",
+    webSearchUrlMissingScheme: "Include http:// or https:// (for example, http://localhost:8888).",
+    webSearchUrlInvalid: "Enter a valid URL.",
+    webSearchUrlInvalidScheme: "Only http:// and https:// URLs are allowed.",
+    webSearchUrlNoCredentials: "URLs must not include embedded credentials.",
     webSearchFields: {
       api_key: { label: "API Key", placeholder: "Your API key" },
       basic_auth_username: {
@@ -1849,7 +1857,11 @@ export default {
       include_content: { label: "Fetch Full Page Content" },
       max_results: { label: "Max Results" },
       timeout: { label: "Timeout (seconds)" },
-      url: { label: "Instance URL", placeholder: "http://localhost:8080" },
+      url: {
+        label: "Instance URL",
+        help: "localhost and private IPs are allowed. DNS hostnames resolving to private networks can be added under Security Policy → Allowed Internal Hosts or HTTP_ALLOWED_HOSTS.",
+        placeholder: "http://localhost:8080",
+      },
     },
   },
 
@@ -3417,6 +3429,11 @@ export default {
     maxRequestBodySize: "Max Request Body Size",
     maxRequestBodySizeDescription:
       "Maximum accepted request body size in MB. 0 disables the limit.",
+    allowedHosts: "Allowed Internal Hosts",
+    allowedHostsDescription:
+      "Hostnames or IPs exempt from SSRF private-address checks (merged with HTTP_ALLOWED_HOSTS, takes effect without restart). Enter bare hostnames or IPs without http:// or port, e.g. searxng or 192.168.1.53.",
+    allowedHostsPlaceholder: "e.g. searxng, ollama.internal",
+    invalidAllowedHost: "Enter a bare hostname or IP without http://, port, or path.",
   },
   keepalive: {
     title: "Response Keepalive",

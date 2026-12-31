@@ -248,6 +248,9 @@ export const useSettingsStore = defineStore("settings", () => {
       hsts_max_age: data?.hsts_max_age ?? DEFAULT_SECURITY.hsts_max_age,
       max_request_body_size_bytes:
         data?.max_request_body_size_bytes ?? DEFAULT_SECURITY.max_request_body_size_bytes,
+      allowed_hosts: Array.isArray(data?.allowed_hosts)
+        ? data.allowed_hosts.filter((h): h is string => typeof h === "string")
+        : DEFAULT_SECURITY.allowed_hosts,
     };
   }
 

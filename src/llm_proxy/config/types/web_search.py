@@ -37,8 +37,10 @@ class SearXNGConfig(BaseModel):
         ...,
         title="Instance URL",
         description=(
-            "SearXNG instance URL (e.g., https://search.example.com). A local or "
-            "private instance must be listed in HTTP_ALLOWED_HOSTS."
+            "SearXNG instance URL (e.g., http://localhost:8080 or https://search.example.com). "
+            "localhost and private IP literals work out of the box; DNS hostnames resolving "
+            "to private networks can be added to Security Policy -> Allowed Internal Hosts or "
+            "HTTP_ALLOWED_HOSTS."
         ),
         json_schema_extra={"web_search": {"url": True, "placeholder": "http://localhost:8080"}},
     )

@@ -261,6 +261,7 @@ export const DEFAULT_SECURITY: SecurityConfig = {
   hsts_enabled: true,
   hsts_max_age: 31536000,
   max_request_body_size_bytes: 64 * 1024 * 1024,
+  allowed_hosts: [],
 };
 
 export const DEFAULT_KEEPALIVE: KeepaliveConfig = {

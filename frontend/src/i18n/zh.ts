@@ -1741,6 +1741,14 @@ export default {
     enableWebSearchDescription: "为不支持原生网络搜索的提供商启用网络搜索工具拦截。",
     searchProvider: "搜索提供商",
     webSearchReplaceKey: "更换",
+    unsavedChanges: "有未保存的更改",
+    manualSaveHint: "点击「保存」后生效。",
+    discardChanges: "放弃更改",
+    webSearchFieldRequired: "请填写{field}。",
+    webSearchUrlMissingScheme: "请包含 http:// 或 https:// 前缀（例如 http://localhost:8888）。",
+    webSearchUrlInvalid: "请输入有效的 URL。",
+    webSearchUrlInvalidScheme: "仅支持 http:// 或 https:// URL。",
+    webSearchUrlNoCredentials: "URL 不能包含用户名或密码。",
     webSearchFields: {
       api_key: { label: "API 密钥", placeholder: "您的 API 密钥" },
       basic_auth_username: {
@@ -1755,7 +1763,11 @@ export default {
       include_content: { label: "获取完整网页正文" },
       max_results: { label: "最大结果数" },
       timeout: { label: "超时时间（秒）" },
-      url: { label: "实例地址", placeholder: "http://localhost:8080" },
+      url: {
+        label: "实例地址",
+        help: "允许 localhost 和内网 IP。解析到内网地址的域名可在「安全策略 → 允许的内网主机」或 HTTP_ALLOWED_HOSTS 中添加。",
+        placeholder: "http://localhost:8080",
+      },
     },
   },
 
@@ -3236,6 +3248,11 @@ export default {
     hstsSecondsCount: "{count} 秒",
     maxRequestBodySize: "最大请求体大小",
     maxRequestBodySizeDescription: "接受的最大请求体大小（MB）。0 表示不限制。",
+    allowedHosts: "允许的内网主机",
+    allowedHostsDescription:
+      "豁免 SSRF 私有地址拦截的主机名或 IP（与 HTTP_ALLOWED_HOSTS 合并，保存后热更新生效，无需重启）。请填写不带协议、端口和路径的主机名或 IP，例如 searxng 或 192.168.1.53。",
+    allowedHostsPlaceholder: "例如 searxng、ollama.internal",
+    invalidAllowedHost: "请填写不带 http://、端口和路径的主机名或 IP。",
   },
   keepalive: {
     title: "响应保活",

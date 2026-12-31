@@ -1,8 +1,9 @@
 """Server configuration types."""
 
+import ipaddress
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from llm_proxy.config.types.auth import ProxyAuthConfig
 from llm_proxy.config.types.console_auth import ConsoleAuthSettings
@@ -111,6 +112,39 @@ class SecurityParams(BaseModel):
             "bounding the memory a single request can pin. 0 disables the limit."
         ),
     )
+    allowed_hosts: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Hostnames or IPs exempt from the SSRF private-address ban, merged "
+            "with HTTP_ALLOWED_HOSTS and hot-reloaded without restarting."
+        ),
+    )
+
+    @field_validator("allowed_hosts")
+    @classmethod
+    def _normalize_allowed_hosts(cls, value: list[str]) -> list[str]:
+        seen: set[str] = set()
+        normalized: list[str] = []
+        for item in value:
+            host = item.strip().lower().rstrip(".")
+            if not host:
+                continue
+            if "://" in host or "/" in host or any(ch.isspace() for ch in host):
+                raise ValueError(
+                    f"Invalid allowed host '{item}': enter a bare hostname or IP "
+                    "without scheme or path"
+                )
+            if ":" in host:
+                try:
+                    ipaddress.ip_address(host)
+                except ValueError:
+                    raise ValueError(
+                        f"Invalid allowed host '{item}': omit the port (use a bare hostname or IP)"
+                    ) from None
+            if host not in seen:
+                seen.add(host)
+                normalized.append(host)
+        return normalized
 
 
 class KeepaliveParams(BaseModel):

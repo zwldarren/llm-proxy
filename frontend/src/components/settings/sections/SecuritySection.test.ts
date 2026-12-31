@@ -42,4 +42,19 @@ describe("SecuritySection", () => {
     const wrapper = mountSection({ hsts_max_age: 31536000, hsts_enabled: true });
     expect(wrapper.get(".text-data").text()).toBe("31536000 s ≈ 365 days");
   });
+
+  it("renders Allowed Internal Hosts and validates bare hostnames/IPs", async () => {
+    const wrapper = mountSection({ allowed_hosts: ["searxng"] });
+    const row = wrapper.get('[data-setting-title="Allowed Internal Hosts"]');
+    expect(row.text()).toContain("searxng");
+
+    const input = row.get("input");
+    await input.setValue("http://bad-host");
+    await input.trigger("keydown", { key: "Enter" });
+    expect(row.text()).toContain("without http://, port, or path");
+
+    await input.setValue("192.168.1.53");
+    await input.trigger("keydown", { key: "Enter" });
+    expect(row.text()).toContain("192.168.1.53");
+  });
 });

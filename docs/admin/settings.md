@@ -70,6 +70,14 @@ set and displayed as `****`. Leaving the mask or a blank field keeps the stored
 secret; to rotate it, clear the field and enter the new secret. To remove it, clear
 the whole provider block.
 
+Web search settings use an explicit **Save** button instead of auto-saving while you
+type. Localhost and private IP literals (such as `http://localhost:8080` or
+`http://192.168.1.53:8080`) are allowed for admin-configured search endpoints,
+provider base URLs, and tracing collectors; link-local and cloud metadata addresses
+stay blocked. DNS hostnames resolving to private ranges can be exempted under
+**Security Policy → Allowed Internal Hosts** (hot-reloaded) or with
+`HTTP_ALLOWED_HOSTS`.
+
 Details and client-visible behavior: [Tools, Reasoning & Web Search](../api/tools.md#web-search).
 
 ### MCP Security

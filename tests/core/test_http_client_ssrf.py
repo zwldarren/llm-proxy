@@ -8,6 +8,7 @@ from llm_proxy.core.exceptions import ValidationError
 from llm_proxy.http.client import (
     _is_banned_host,
     download_image_as_base64,
+    validate_admin_url,
     validate_server_url,
 )
 
@@ -44,6 +45,132 @@ def test_validate_server_url_allows_public_http() -> None:
     # This fake public-looking URL should pass because DNS resolution fails and
     # the fallback permits it (so tests work in environments without DNS).
     validate_server_url("https://api.example.com/v1", label="provider base_url")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost:8888",
+        "http://127.0.0.1:8888",
+        "http://[::1]:8888",
+        "http://192.168.1.10:8080",
+        "http://host.docker.internal:8080",
+        "http://searxng:8080",
+        "https://search.example.com",
+    ],
+)
+def test_validate_admin_url_allows_self_hosted_hosts(url: str) -> None:
+    validate_admin_url(url, label="SearXNG instance URL")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://169.254.169.254/latest/meta-data/",
+        "http://[::ffff:169.254.169.254]/",
+        "http://metadata.google.internal/",
+        "http://user:pass@localhost:8888",
+        "ftp://localhost:8888",
+        "localhost:8888",
+    ],
+)
+def test_validate_admin_url_blocks_metadata_and_malformed(url: str) -> None:
+    with pytest.raises(ValidationError):
+        validate_admin_url(url, label="SearXNG instance URL")
+
+
+@pytest.mark.asyncio
+async def test_same_origin_private_redirect_is_allowed_but_cross_origin_is_blocked() -> None:
+    from llm_proxy.http.aiohttp_backend import _validate_redirect
+    from llm_proxy.http.client import _HttpxSession
+
+    session = _HttpxSession()
+    hook = session._client._event_hooks["response"][0]
+
+    # Same-origin hop on a self-hosted LAN IP works in both backends.
+    same_origin = MagicMock()
+    same_origin.has_redirect_location = True
+    same_origin.headers = {"location": "/search/"}
+    same_origin.request.url = "http://192.168.1.53:8080/search"
+    same_origin.request.headers = {}
+    await hook(same_origin)
+    await _validate_redirect(
+        "http://192.168.1.53:8080/search/", source="http://192.168.1.53:8080/search"
+    )
+
+    # Same-host http:80 -> https:443 upgrade works too.
+    await _validate_redirect("https://192.168.1.53/search", source="http://192.168.1.53/search")
+
+    # Cross-origin hop to a private/loopback target stays blocked.
+    cross_origin = MagicMock()
+    cross_origin.has_redirect_location = True
+    cross_origin.headers = {"location": "http://127.0.0.1:9911/admin"}
+    cross_origin.request.url = "http://192.168.1.53:8080/search"
+    cross_origin.request.headers = {}
+    with pytest.raises(ValidationError):
+        await hook(cross_origin)
+    with pytest.raises(ValidationError):
+        await _validate_redirect(
+            "http://127.0.0.1:9911/admin", source="http://192.168.1.53:8080/search"
+        )
+
+
+def test_allowed_hosts_merges_env_and_security_params(monkeypatch) -> None:
+    from llm_proxy.config.types.server import SecurityParams
+    from llm_proxy.http.client import _allowed_hosts
+
+    class _FakeHTTP:
+        allowed_hosts = "env.internal, Shared.LAN."
+
+    class _FakeSettings:
+        http = _FakeHTTP()
+
+    monkeypatch.setattr("llm_proxy.http.client.get_settings", lambda: _FakeSettings())
+    monkeypatch.setattr(
+        "llm_proxy.api.middleware.security.get_security_params",
+        lambda: SecurityParams(allowed_hosts=["searxng", "shared.lan."]),
+    )
+    assert _allowed_hosts() == frozenset({"env.internal", "shared.lan", "searxng"})
+
+
+def test_provider_and_tracing_admin_url_validation() -> None:
+    from llm_proxy.api.routers.config.providers import _validate_provider_urls
+    from llm_proxy.api.routers.tracing import _validate_tracing_provider_urls
+    from llm_proxy.observability.tracing_config import TracingProviderConfig
+
+    _validate_provider_urls(
+        {
+            "base_url": "http://192.168.1.53:11434/v1",
+            "endpoint_base_urls": {"chat": "http://localhost:8000/v1"},
+        }
+    )
+    with pytest.raises(ValidationError):
+        _validate_provider_urls({"base_url": "http://169.254.169.254/latest/meta-data"})
+    with pytest.raises(ValidationError):
+        _validate_provider_urls({"icon_url": "http://127.0.0.1:8080/icon.png"})
+
+    tracing_private = [
+        TracingProviderConfig(
+            provider="otlp",
+            name="otlp",
+            enabled=True,
+            settings={"endpoint": "http://192.168.1.53:4318/v1/traces"},
+        )
+    ]
+    _validate_tracing_provider_urls(tracing_private, allow_private_hosts=True)
+    with pytest.raises(ValidationError):
+        _validate_tracing_provider_urls(tracing_private, allow_private_hosts=False)
+
+    tracing_metadata = [
+        TracingProviderConfig(
+            provider="otlp",
+            name="otlp",
+            enabled=True,
+            settings={"endpoint": "http://169.254.169.254/latest/meta-data"},
+        )
+    ]
+    with pytest.raises(ValidationError):
+        _validate_tracing_provider_urls(tracing_metadata, allow_private_hosts=True)
 
 
 @pytest.mark.asyncio

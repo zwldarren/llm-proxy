@@ -7,6 +7,7 @@ httpx2 (default) or aiohttp, selected by ``HTTP_CLIENT_BACKEND``. See
 
 import asyncio
 import base64
+import contextlib
 import ipaddress
 import time
 from importlib.metadata import version as _distribution_version
@@ -29,7 +30,7 @@ from llm_proxy.http.limits import (
     read_capped,
     split_lines,
 )
-from llm_proxy.http.redirects import redirect_request_headers
+from llm_proxy.http.redirects import is_same_origin_or_upgrade, redirect_request_headers
 from llm_proxy.http.upstream_timing import current_upstream_timer
 from llm_proxy.observability.logger import get_logger
 
@@ -82,18 +83,44 @@ _BANNED_NETWORKS: Final[tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...
     ipaddress.ip_network("::ffff:240.0.0.0/100"),  # IPv4-mapped reserved
 )
 
-# Hosts that should never be fetched by the server, regardless of DNS.
-_BANNED_HOSTS: Final[frozenset[str]] = frozenset(
+# Cloud instance metadata / link-local endpoints that even admin-configured
+# outbound URLs should never target unless explicitly exempted.
+_METADATA_HOSTS: Final[frozenset[str]] = frozenset(
     {
-        "localhost",
         "metadata.google.internal",
         "metadata.platform.internal",
         "metadata.internal",
         "metadata.kubernetes.internal",
-        "host.docker.internal",
         "169.254.169.254",
     }
 )
+
+_METADATA_NETWORKS: Final[tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]] = (
+    ipaddress.ip_network("169.254.0.0/16"),  # link-local / cloud metadata
+    ipaddress.ip_network("::ffff:169.254.0.0/112"),  # IPv4-mapped link-local
+)
+
+# Hosts that should never be fetched by the server on untrusted paths.
+_BANNED_HOSTS: Final[frozenset[str]] = _METADATA_HOSTS | frozenset(
+    {
+        "localhost",
+        "host.docker.internal",
+    }
+)
+
+
+def _is_metadata_host(host: str) -> bool:
+    """Return True for link-local or cloud metadata hosts/IPs."""
+    if not host:
+        return True
+    host_lower = host.lower().rstrip(".")
+    if host_lower in _METADATA_HOSTS:
+        return True
+    try:
+        addr = ipaddress.ip_address(host_lower)
+        return any(addr in network for network in _METADATA_NETWORKS)
+    except ValueError:
+        return False
 
 
 def _is_banned_host(host: str) -> bool:
@@ -187,9 +214,35 @@ def _is_banned_resolved_ip(host: str, *, fail_closed: bool = False) -> bool:
 
 
 def _allowed_hosts() -> frozenset[str]:
-    """Admin-configured hosts exempt from the SSRF ban (HTTP_ALLOWED_HOSTS)."""
+    """Hosts exempt from the SSRF private-address ban (env + UI security policy)."""
+    from llm_proxy.api.middleware.security import get_security_params
+
     raw = get_settings().http.allowed_hosts
-    return frozenset(h.strip().lower().rstrip(".") for h in raw.split(",") if h.strip())
+    hosts = {h.strip().lower().rstrip(".") for h in raw.split(",") if h.strip()}
+    with contextlib.suppress(Exception):
+        hosts.update(
+            h.strip().lower().rstrip(".") for h in get_security_params().allowed_hosts if h.strip()
+        )
+    return frozenset(hosts)
+
+
+def validate_admin_url(url: str, *, label: str = "URL") -> None:
+    """Validate an admin-configured outbound URL, allowing self-hosted hosts.
+
+    Permits ``localhost``, loopback, Docker hostnames, and RFC1918 private IPs
+    so operators can point self-hosted integrations at local services. Scheme,
+    credential, and link-local/cloud metadata checks still apply unless the host
+    is explicitly listed in ``HTTP_ALLOWED_HOSTS``.
+    """
+    validate_url_format(url, label=label)
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if host in _allowed_hosts():
+        return
+    if _is_metadata_host(host):
+        raise ValidationError(
+            message=f"{label.capitalize()} host is not allowed (link-local/metadata): {host}"
+        )
 
 
 def validate_server_url(
@@ -362,14 +415,18 @@ async def _on_redirect(response: httpx2.Response) -> None:
     location = response.headers.get("location")
     if not location:
         return
-    target = urljoin(str(response.request.url), location)
-    await asyncio.to_thread(validate_server_url, target, label="redirect target", fail_closed=True)
+    source = str(response.request.url)
+    target = urljoin(source, location)
+    if is_same_origin_or_upgrade(source, target):
+        validate_admin_url(target, label="redirect target")
+    else:
+        await asyncio.to_thread(
+            validate_server_url, target, label="redirect target", fail_closed=True
+        )
     # The response hook runs before httpx2 builds the next request, so replacing
     # the headers here changes what the redirect hop sends. httpx2 only drops
     # Authorization; the shared policy also strips x-api-key and x-goog-api-key.
-    response.request.headers = redirect_request_headers(
-        response.request.headers, str(response.request.url), target
-    )
+    response.request.headers = redirect_request_headers(response.request.headers, source, target)
 
 
 class _HttpxSession:

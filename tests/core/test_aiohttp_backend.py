@@ -232,7 +232,7 @@ async def test_multipart_form_is_encoded(server: str) -> None:
 
 
 async def test_follows_redirect(server: str, monkeypatch) -> None:
-    async def allow(url: str) -> None:
+    async def allow(url: str, *, source: str | None = None) -> None:
         return None
 
     monkeypatch.setattr("llm_proxy.http.aiohttp_backend._validate_redirect", allow)

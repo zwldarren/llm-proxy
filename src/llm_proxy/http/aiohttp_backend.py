@@ -46,14 +46,19 @@ def _default_user_agent() -> str:
     return DEFAULT_USER_AGENT
 
 
-async def _validate_redirect(url: str) -> None:
-    """SSRF-check a redirect target, resolving its hostname.
+async def _validate_redirect(url: str, *, source: str | None = None) -> None:
+    """Validate a redirect target against SSRF rules.
 
-    A redirect to a public name that maps to a private address is the same SSRF
-    as one to a literal IP. ``getaddrinfo`` blocks, so it runs in a worker thread.
+    Same-origin hops and same-host ``http`` -> ``https`` upgrades keep only the
+    admin URL checks (so self-hosted redirects on e.g. ``192.168.1.53`` are not
+    rejected); cross-origin hops resolve DNS and enforce the strict SSRF ban.
     """
-    from llm_proxy.http.client import validate_server_url
+    from llm_proxy.http.client import validate_admin_url, validate_server_url
+    from llm_proxy.http.redirects import is_same_origin_or_upgrade
 
+    if source is not None and is_same_origin_or_upgrade(source, url):
+        validate_admin_url(url, label="redirect target")
+        return
     await asyncio.to_thread(validate_server_url, url, label="redirect target", fail_closed=True)
 
 
@@ -432,11 +437,10 @@ class AiohttpSession:
                 location = response.headers.get("Location")
                 if not location:
                     return response
-                target = urljoin(str(response.url), location)
-                await _validate_redirect(target)
-                current_headers = redirect_request_headers(
-                    current_headers, str(response.url), target
-                )
+                source = str(response.url)
+                target = urljoin(source, location)
+                await _validate_redirect(target, source=source)
+                current_headers = redirect_request_headers(current_headers, source, target)
                 response.release()
                 if response.status == 303 or (
                     response.status in (301, 302) and current_method == "POST"

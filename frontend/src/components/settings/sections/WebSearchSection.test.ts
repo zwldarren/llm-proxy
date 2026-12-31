@@ -62,23 +62,31 @@ const PROVIDERS: WebSearchProviderDetails[] = [
   },
 ];
 
-function makeAutoSave(config: WebSearchConfig) {
+function mountSection(config: WebSearchConfig, saveResult = true) {
+  const dirty = ref(false);
+  const error = ref<string | null>(null);
   const state = ref<WebSearchConfig>(config);
-  return {
+  const save = vi.fn(async () => {
+    if (saveResult) dirty.value = false;
+    return saveResult;
+  });
+  const restore = vi.fn(() => {
+    dirty.value = false;
+    error.value = null;
+  });
+  const autoSave = {
     state,
     pending: ref(false),
-    error: ref<string | null>(null),
+    dirty,
+    error,
     initialize: vi.fn(),
-    save: vi.fn(async () => {}),
+    restore,
+    save,
   } as unknown as AutoSaveState<WebSearchConfig>;
-}
-
-function mountSection(config: WebSearchConfig) {
-  const autoSave = makeAutoSave(config);
   const wrapper = mount(WebSearchSection, {
     props: { autoSave, providers: PROVIDERS },
   });
-  return { wrapper, state: autoSave.state };
+  return { wrapper, state, autoSave, dirty };
 }
 
 function fieldInput(wrapper: VueWrapper, provider: string, name: string) {
@@ -190,5 +198,54 @@ describe("WebSearchSection", () => {
       timeout: 30,
       verify: true,
     });
+  });
+
+  it("validates URL scheme inline before calling save and clears errors on edit", async () => {
+    const { wrapper, autoSave, dirty } = mountSection({
+      enabled: true,
+      provider: "alpha",
+      alpha: {
+        url: "localhost:8888",
+        api_key: "****",
+      },
+    });
+    dirty.value = true;
+    await wrapper.find("form").trigger("submit");
+
+    expect(autoSave.save).not.toHaveBeenCalled();
+    expect(wrapper.find("#websearch-alpha-url-error").text()).toBe(
+      "settings.webSearchUrlMissingScheme"
+    );
+
+    await fieldInput(wrapper, "alpha", "url").setValue("http://localhost:8888");
+    expect(wrapper.find("#websearch-alpha-url-error").exists()).toBe(false);
+
+    await wrapper.find("form").trigger("submit");
+    expect(autoSave.save).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps secret replacement open when save fails and closes on success", async () => {
+    const { wrapper, autoSave, dirty } = mountSection(
+      {
+        enabled: true,
+        provider: "alpha",
+        alpha: { url: "http://localhost:8888", api_key: "****" },
+      },
+      false
+    );
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "settings.webSearchReplaceKey")!
+      .trigger("click");
+    await fieldInput(wrapper, "alpha", "api_key").setValue("new-secret");
+    dirty.value = true;
+
+    await wrapper.find("form").trigger("submit");
+    expect(autoSave.save).toHaveBeenCalledTimes(1);
+    expect(fieldInput(wrapper, "alpha", "api_key").attributes("type")).toBe("password");
+
+    vi.mocked(autoSave.save).mockResolvedValueOnce(true);
+    await wrapper.find("form").trigger("submit");
+    expect(fieldInput(wrapper, "alpha", "api_key").attributes("readonly")).toBeDefined();
   });
 });

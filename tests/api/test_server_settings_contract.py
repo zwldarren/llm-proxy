@@ -569,6 +569,40 @@ def test_web_search_put_refuses_an_internal_endpoint(client):
     assert res.status_code == 422
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost:8888",
+        "http://127.0.0.1:8888",
+        "http://192.168.1.10:8080",
+    ],
+)
+def test_web_search_put_allows_local_and_private_endpoints(client, repo, url):
+    payload = {
+        "enabled": True,
+        "provider": "searxng",
+        "searxng": {"url": url},
+        "ollama": None,
+    }
+    res = client.put(f"{BASE}/web-search", json=payload)
+    assert res.status_code == 200
+    assert repo.rows["web_search_config"]["searxng"]["url"] == url
+
+
+def test_security_put_normalizes_and_validates_allowed_hosts(client, repo):
+    res = client.put(
+        f"{BASE}/security",
+        json={"allowed_hosts": ["  SearXNG. ", "192.168.1.53", "searxng", "::1"]},
+    )
+    assert res.status_code == 200
+    assert res.json()["allowed_hosts"] == ["searxng", "192.168.1.53", "::1"]
+    assert repo.rows["security"]["allowed_hosts"] == ["searxng", "192.168.1.53", "::1"]
+
+    for bad in ("http://searxng", "searxng:8080", "searxng/path"):
+        bad_res = client.put(f"{BASE}/security", json={"allowed_hosts": [bad]})
+        assert bad_res.status_code == 422
+
+
 def test_load_server_settings_repairs_out_of_range_web_search_values(repo):
     """Rows written before the bound tightening load with clamped values, not None."""
     from llm_proxy.config.server_settings import load_server_settings

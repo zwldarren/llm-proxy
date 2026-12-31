@@ -251,4 +251,23 @@ describe("useSettingAutoSave", () => {
     await vi.runAllTimersAsync();
     expect(save).toHaveBeenCalledExactlyOnceWith({ name: "latest" });
   });
+
+  it("does not save automatically or on unmount when autoSave is false", async () => {
+    const save = vi.fn(async () => {});
+    const autoSave = setup({ url: "" }, save, { autoSave: false });
+    autoSave.state.value.url = "http://loc";
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(autoSave.dirty.value).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+
+    autoSave.state.value.url = "http://localhost:8888";
+    expect(await autoSave.save()).toBe(true);
+    expect(save).toHaveBeenCalledExactlyOnceWith({ url: "http://localhost:8888" });
+    expect(autoSave.dirty.value).toBe(false);
+
+    autoSave.state.value.url = "http://draft.local";
+    autoSave.unmount();
+    await vi.runAllTimersAsync();
+    expect(save).toHaveBeenCalledTimes(1);
+  });
 });

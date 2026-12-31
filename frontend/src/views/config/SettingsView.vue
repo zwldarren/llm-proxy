@@ -283,11 +283,14 @@ function notifyProtectionWeakened(description: string, undo: () => void): boolea
   return true;
 }
 
-const webSearchAutoSave = useSettingAutoSave<WebSearchConfig>(DEFAULT_WEB_SEARCH, (val) =>
-  webSearchApi.updateConfig(val).then((r) => {
-    settingsStore.updateWebSearchCache(r);
-    return r;
-  })
+const webSearchAutoSave = useSettingAutoSave<WebSearchConfig>(
+  DEFAULT_WEB_SEARCH,
+  (val) =>
+    webSearchApi.updateConfig(val).then((r) => {
+      settingsStore.updateWebSearchCache(r);
+      return r;
+    }),
+  { autoSave: false }
 );
 
 const loggingAutoSave = useSettingAutoSave<LoggingConfig>(
@@ -395,13 +398,15 @@ const corsAutoSave = useSettingAutoSave<CorsConfig>(DEFAULT_CORS, (val) =>
 );
 
 // Logging and resilience each span two topics, but the server saves one document.
+// Manual-save sections (Web Search) keep dirty/error state inline instead of
+// triggering the page-level autosave spinner or error banner while typing.
 const saves = [
   {
     label: "settings.serverLogs",
     related: "smartRouting.routingDiagnostics",
     draft: loggingAutoSave,
   },
-  { label: "settings.webSearch", draft: webSearchAutoSave },
+  { label: "settings.webSearch", draft: webSearchAutoSave, manual: true },
   { label: "mcpSecurity.title", draft: mcpSecurityAutoSave },
   { label: "requestPolicy.title", draft: requestPolicyAutoSave },
   { label: "smartRouting.title", draft: smartRoutingAutoSave },
@@ -412,9 +417,15 @@ const saves = [
   { label: "rateLimits.title", draft: rateLimitsAutoSave },
   { label: "cors.title", draft: corsAutoSave },
 ];
-const failures = computed(() => saves.filter(({ draft }) => draft.error.value));
+const failures = computed(() => saves.filter(({ draft, manual }) => !manual && draft.error.value));
 const saving = computed(() =>
-  saves.some(({ draft }) => draft.pending.value || (draft.dirty.value && !draft.error.value))
+  saves.some(
+    ({ draft, manual }) =>
+      draft.pending.value || (!manual && draft.dirty.value && !draft.error.value)
+  )
+);
+const hasManualUnsaved = computed(() =>
+  saves.some(({ draft, manual }) => manual && draft.dirty.value && !draft.pending.value)
 );
 const saveStatusText = computed(() =>
   t(
@@ -422,7 +433,9 @@ const saveStatusText = computed(() =>
       ? "settings.saveFailed"
       : saving.value
         ? "settings.saving"
-        : "settings.autoSave"
+        : hasManualUnsaved.value
+          ? "settings.unsavedChanges"
+          : "settings.autoSave"
   )
 );
 const circuitStates = ref<CircuitBreakerListResponse | null>(null);

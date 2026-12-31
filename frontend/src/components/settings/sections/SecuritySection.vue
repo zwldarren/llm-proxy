@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import { SettingsItem, SettingsSection } from "@/components/settings";
 import NumberStepper from "@/components/settings/NumberStepper.vue";
 import { Switch } from "@/components/ui/switch";
+import { TagsInputSimple } from "@/components/ui/tags-input";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import type { AutoSaveState } from "@/composables/useSettingAutoSave";
 import { useAutoSaveRefs } from "@/composables/useAutoSaveRefs";
@@ -40,6 +41,25 @@ const hstsHumanEquivalent = computed(() =>
     duration: hstsHumanLabel.value,
   })
 );
+
+function validateAllowedHost(raw: string): boolean | string {
+  const host = raw.trim().toLowerCase().replace(/\.+$/, "");
+  if (!host) return false;
+  if (host.includes("://") || host.includes("/") || /\s/.test(host)) {
+    return t("security.invalidAllowedHost");
+  }
+  if (host.includes(":") && !/^[0-9a-f:]+$/.test(host)) {
+    return t("security.invalidAllowedHost");
+  }
+  return true;
+}
+
+const allowedHostsModel = computed({
+  get: () => state.value.allowed_hosts ?? [],
+  set: (value: string[]) => {
+    state.value.allowed_hosts = value;
+  },
+});
 </script>
 
 <template>
@@ -226,6 +246,22 @@ const hstsHumanEquivalent = computed(() =>
             state.max_request_body_size_bytes =
               ($event ?? DEFAULT_SECURITY.max_request_body_size_bytes / BYTES_PER_MB) * BYTES_PER_MB
           "
+        />
+      </template>
+    </SettingsItem>
+
+    <SettingsItem
+      :title="t('security.allowedHosts')"
+      :description="t('security.allowedHostsDescription')"
+      :loading="pending"
+    >
+      <template #action>
+        <TagsInputSimple
+          v-model="allowedHostsModel"
+          :placeholder="t('security.allowedHostsPlaceholder')"
+          :aria-label="t('security.allowedHosts')"
+          :validate="validateAllowedHost"
+          class="max-w-md w-full max-h-40 content-start overflow-y-auto"
         />
       </template>
     </SettingsItem>

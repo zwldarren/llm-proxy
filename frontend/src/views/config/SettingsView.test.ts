@@ -277,3 +277,17 @@ it("polls circuit breaker states on an interval only while its topic is active",
   await vi.advanceTimersByTimeAsync(30000);
   expect(api.listCircuitStates).toHaveBeenCalledTimes(callsAfterLeaving);
 });
+
+it("does not auto-save or show the page error banner while editing Web Search", async () => {
+  const { wrapper } = await setup("/config/settings#webSearch");
+  vi.useFakeTimers();
+  api.updateGenericConfig.mockClear();
+
+  const toggle = wrapper.get('#webSearch [role="switch"][aria-label="Enable Web Search"]');
+  await toggle.trigger("click");
+  await vi.advanceTimersByTimeAsync(1000);
+
+  expect(api.updateGenericConfig).not.toHaveBeenCalled();
+  expect(wrapper.get('[role="status"]').attributes("aria-label")).toBe("Unsaved changes");
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+});

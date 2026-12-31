@@ -1970,6 +1970,7 @@ export interface SecurityConfig {
   hsts_enabled: boolean;
   hsts_max_age: number;
   max_request_body_size_bytes: number;
+  allowed_hosts: string[];
 }
 
 export interface KeepaliveConfig {

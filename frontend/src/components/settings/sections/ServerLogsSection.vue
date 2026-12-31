@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Trash2 } from "@lucide/vue";
+import { ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { SettingsItem, SettingsSection } from "@/components/settings";
 import NumberStepper from "@/components/settings/NumberStepper.vue";
@@ -24,6 +25,20 @@ const emit = defineEmits<{
 const { state, pending } = useAutoSaveRefs(props.autoSave);
 
 const { t } = useI18n();
+
+// Commit free-form sensitive key edits on blur/Enter instead of mid-word.
+const sensitiveKeysDraft = ref(state.value.sensitive_keys);
+watch(
+  () => state.value.sensitive_keys,
+  (val) => {
+    sensitiveKeysDraft.value = val;
+  }
+);
+function commitSensitiveKeys(): void {
+  if (sensitiveKeysDraft.value !== state.value.sensitive_keys) {
+    state.value.sensitive_keys = sensitiveKeysDraft.value;
+  }
+}
 </script>
 
 <template>
@@ -85,10 +100,12 @@ const { t } = useI18n();
       >
         <template #action>
           <Input
-            v-model="state.sensitive_keys"
+            v-model="sensitiveKeysDraft"
             :aria-label="t('settings.sensitiveKeys')"
             :placeholder="t('settings.sensitiveKeysPlaceholder')"
             class="font-mono text-sm w-full sm:w-72 bg-background"
+            @blur="commitSensitiveKeys"
+            @keydown.enter="commitSensitiveKeys"
           />
         </template>
       </SettingsItem>

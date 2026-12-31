@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { RefreshCw, RotateCcw } from "@lucide/vue";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
 import { SettingsItem } from "@/components/settings";
@@ -38,16 +38,39 @@ const implicitFeedback = computed(() => state.value.implicit_feedback);
 const asyncAuditor = computed(() => state.value.async_auditor);
 const privacy = computed(() => state.value.privacy);
 const cacheStickiness = computed(() => state.value.cache_stickiness);
-const privateModelsText = computed({
-  get: () => (privacy.value?.private_models ?? []).join(", "),
-  set: (value: string) => {
-    if (!privacy.value) return;
-    privacy.value.private_models = value
-      .split(/[,，\n]/)
-      .map((item) => item.trim())
-      .filter(Boolean);
-  },
-});
+const benchmarkUrlDraft = ref(capabilities.value?.benchmark_url ?? "");
+watch(
+  () => capabilities.value?.benchmark_url ?? "",
+  (val) => {
+    benchmarkUrlDraft.value = val;
+  }
+);
+function commitBenchmarkUrl(): void {
+  if (!capabilities.value) return;
+  if (benchmarkUrlDraft.value !== (capabilities.value.benchmark_url ?? "")) {
+    capabilities.value.benchmark_url = benchmarkUrlDraft.value;
+  }
+}
+
+const privateModelsDraft = ref((privacy.value?.private_models ?? []).join(", "));
+watch(
+  () => (privacy.value?.private_models ?? []).join(", "),
+  (val) => {
+    privateModelsDraft.value = val;
+  }
+);
+function commitPrivateModels(): void {
+  if (!privacy.value) return;
+  const parsed = privateModelsDraft.value
+    .split(/[,，\n]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const current = privacy.value.private_models ?? [];
+  if (parsed.join("\0") !== current.join("\0")) {
+    privacy.value.private_models = parsed;
+  }
+  privateModelsDraft.value = parsed.join(", ");
+}
 
 const embeddingModels = ref<string[]>([]);
 const systemOneModels = ref<string[]>([]);
@@ -354,10 +377,13 @@ const auditorModelOptions = computed(() => {
         >
           <template #action>
             <Input
-              v-model="capabilities.benchmark_url"
+              v-model="benchmarkUrlDraft"
+              type="url"
               class="w-72 font-mono text-xs"
               placeholder="https://openrouter.ai/api/v1/models"
               :aria-label="t('smartRouting.benchmarkUrl')"
+              @blur="commitBenchmarkUrl"
+              @keydown.enter="commitBenchmarkUrl"
             />
           </template>
         </SettingsItem>
@@ -506,10 +532,12 @@ const auditorModelOptions = computed(() => {
       >
         <template #action>
           <Input
-            v-model="privateModelsText"
+            v-model="privateModelsDraft"
             class="w-64"
             :aria-label="t('smartRouting.privacyPrivateModels')"
             :placeholder="t('smartRouting.privacyPrivateModelsPlaceholder')"
+            @blur="commitPrivateModels"
+            @keydown.enter="commitPrivateModels"
           />
         </template>
       </SettingsItem>
@@ -613,10 +641,7 @@ const auditorModelOptions = computed(() => {
       :loading="pending"
     >
       <template #action>
-        <Switch
-          v-model="asyncAuditor.enabled"
-          :aria-label="t('smartRouting.asyncAuditorEnable')"
-        />
+        <Switch v-model="asyncAuditor.enabled" :aria-label="t('smartRouting.asyncAuditorEnable')" />
       </template>
     </SettingsItem>
     <CollapsiblePanel :open="asyncAuditor.enabled">

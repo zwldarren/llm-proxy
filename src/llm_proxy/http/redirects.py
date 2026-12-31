@@ -24,6 +24,25 @@ SENSITIVE_REDIRECT_HEADERS: Final = frozenset(
 )
 
 
+def is_same_origin_or_upgrade(source: str, target: str) -> bool:
+    """True for a same-origin hop or an ``http:80`` -> ``https:443`` upgrade."""
+    source_url, target_url = urlsplit(source), urlsplit(target)
+    source_host = (source_url.hostname or "").lower().rstrip(".")
+    target_host = (target_url.hostname or "").lower().rstrip(".")
+    if not source_host or source_host != target_host:
+        return False
+    source_port = source_url.port or (443 if source_url.scheme == "https" else 80)
+    target_port = target_url.port or (443 if target_url.scheme == "https" else 80)
+    if source_url.scheme == target_url.scheme and source_port == target_port:
+        return True
+    return (
+        source_url.scheme == "http"
+        and source_port == 80
+        and target_url.scheme == "https"
+        and target_port == 443
+    )
+
+
 def redirect_request_headers(headers: Any, source: str, target: str) -> Any:
     """Return the request headers a redirect hop may carry.
 
@@ -32,22 +51,7 @@ def redirect_request_headers(headers: Any, source: str, target: str) -> Any:
     """
     if not headers:
         return headers
-    source_url, target_url = urlsplit(source), urlsplit(target)
-    source_port = source_url.port or (443 if source_url.scheme == "https" else 80)
-    target_port = target_url.port or (443 if target_url.scheme == "https" else 80)
-    same_origin = (
-        source_url.scheme == target_url.scheme
-        and source_url.hostname == target_url.hostname
-        and source_port == target_port
-    )
-    upgrade = (
-        source_url.scheme == "http"
-        and source_port == 80
-        and target_url.scheme == "https"
-        and target_port == 443
-        and source_url.hostname == target_url.hostname
-    )
-    if same_origin or upgrade:
+    if is_same_origin_or_upgrade(source, target):
         return headers
     return {
         name: value
@@ -56,4 +60,4 @@ def redirect_request_headers(headers: Any, source: str, target: str) -> Any:
     }
 
 
-__all__ = ["SENSITIVE_REDIRECT_HEADERS", "redirect_request_headers"]
+__all__ = ["SENSITIVE_REDIRECT_HEADERS", "is_same_origin_or_upgrade", "redirect_request_headers"]

@@ -156,13 +156,13 @@ def _validate_rate_limits(payload: BaseModel) -> None:
 def _validate_web_search(payload: BaseModel) -> None:
     """Pre-persist validation for the web_search_config key (mapped to HTTP 422).
 
-    The proxy calls the configured search endpoint itself, so a URL pointing at
-    a literal internal address is refused like every operator-configured URL.
-    Hostnames are not resolved at save time (ADR-0047 leaves that to the
-    connect-time check); ``HTTP_ALLOWED_HOSTS`` admits a deliberately local
-    instance. Secret fields are validated too: an edited mask must not be
-    mistaken for a new credential."""
-    from llm_proxy.http.client import validate_server_url
+    Only admins can write this key, and self-hosted engines like SearXNG
+    commonly run on localhost or a private network, so link-local/cloud
+    metadata endpoints stay blocked while local hosts are allowed. DNS names
+    that resolve to private ranges are still checked at connect time unless
+    listed in ``HTTP_ALLOWED_HOSTS`` (ADR-0047). Secret fields are validated so
+    an edited mask cannot overwrite a stored credential."""
+    from llm_proxy.http.client import validate_admin_url
 
     assert isinstance(payload, WebSearchConfig)
     for name, definition in WEB_SEARCH_PROVIDERS.items():
@@ -172,7 +172,7 @@ def _validate_web_search(payload: BaseModel) -> None:
         for field, label in definition.url_fields:
             url = getattr(block, field, None)
             if url:
-                validate_server_url(url, label=label, resolve_dns=False, fail_closed=True)
+                validate_admin_url(url, label=label)
         for field, _, label in definition.secret_fields:
             _reject_edited_secret_mask(getattr(block, field, None), label=label)
 
