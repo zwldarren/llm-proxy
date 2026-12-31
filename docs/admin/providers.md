@@ -180,8 +180,8 @@ subscription (Plus, Pro, or Business) instead of a platform API key.
 
 ### Quota and balance on the Providers and Usage pages
 
-Provider types that expose quota or balance upstream (`command-code`, `opencode-go`,
-`openai-chatgpt`, `deepseek`, `openrouter`, and `ollama-cloud`) are shown in two
+Provider types that expose quota or balance upstream (`command-code`, `kimi-code`,
+`opencode-go`, `openai-chatgpt`, `deepseek`, `openrouter`, and `ollama-cloud`) are shown in two
 places for admins:
 
 - **Providers** (`/config/providers`) shows the full **Plans & quota** section above
@@ -207,6 +207,7 @@ The summary strip is hidden when none of the configured providers support quota.
 | --- | --- | --- |
 | `opencode-go` | `GET <base>/v1/usage` (for example `https://opencode.ai/inference/go/v1/usage`) with the provider API key | `rolling` (5h), `weekly`, and `monthly` usage windows with percent used and reset time. Returns a "no subscription" state on HTTP `403`. |
 | `command-code` | `GET /alpha/billing/credits` and `GET /alpha/billing/subscriptions` on `api.commandcode.ai` | Monthly and extra credits, plan name, and 5-hour / weekly spend windows. If the subscription endpoint fails or is slow, credits and windows still render. |
+| `kimi-code` | `GET <base>/usages` (default `https://api.kimi.com/coding/v1/usages`) with the provider API key | 5-hour and weekly or monthly subscription windows (depending on the plan), plus total subscription credits. Ratio payloads (`usages.limit_5h`, `limit_7d`, `limit_month_total`) determine the rows; legacy counted payloads (`usage` plus `limits[]`) are supported as a fallback. The `limit_month_code` share and the pay-as-you-go booster wallet are not displayed. |
 | `deepseek` | `GET /user/balance` (derived from `base_url` without a trailing `/v1`) | Remaining balance per currency (`CNY`, `USD`), granted vs. topped-up split, and whether the balance is sufficient for API calls. |
 | `openrouter` | `GET /api/v1/credits` and `GET /api/v1/key` | Account credits (`total_credits - total_usage`) when the key is allowed to read them, plus the per-key credit limit and remaining spend cap. Standard inference keys often get `403` on `/credits`; the console then labels account balance as unavailable and shows key-limit figures only when a per-key limit or budget is set. Use a management key or org-admin key for account totals. |
 | `openai-chatgpt` | `GET /backend-api/wham/usage` (via Codex companion bearer after matching the registration in `/chatpass/apps`) | Plan windows via an optional Codex companion login, or a link to ChatGPT Settings → Usage. Reset times fall back to `reset_after_seconds` when `reset_at` is omitted, and credit balances are shown in OpenAI credit points (`credits`, not dollars). |

@@ -114,7 +114,7 @@ thought signature 的回放规则：真正的 Anthropic 会校验签名；DeepSe
 
 ### 在「提供商」和「使用统计」页面查看订阅额度与预估
 
-支持上游额度或余额查询的提供商类型（`command-code`、`opencode-go`、`openai-chatgpt`、`deepseek`、`openrouter`、`ollama-cloud`）在控制台中有两处入口（仅管理员可见）：
+支持上游额度或余额查询的提供商类型（`command-code`、`kimi-code`、`opencode-go`、`openai-chatgpt`、`deepseek`、`openrouter`、`ollama-cloud`）在控制台中有两处入口（仅管理员可见）：
 
 - **提供商**（`/config/providers`）列表上方显示完整的 **订阅额度与预估** 区块，包含各窗口进度条、余额、预估消耗和单卡详情。它只查询支持额度查询的提供商，窗口按上游自身的周期重置，不受仪表盘日期筛选影响。每个窗口在进度条上方显示剩余百分比，下方并排展示重置倒计时（或重置周期）与预计耗尽时间（用量数据足够时才显示）；按模型的额度折算明细默认折叠、点击展开，用量折算汇总固定在各卡底部对齐展示。账户余额排在窗口之前且只显示一次，同时作为窗口和余额上报的密钥限额也只展示一次。右上角 **刷新** 按钮会跳过 60 秒缓存、一次性重新拉取所有列出的提供商，旁边的箭头按钮可折叠或展开该区块。
 - **使用统计**（`/`）在提供商标签行下方放一条紧凑的 **订阅额度与预估** 摘要条，既不挤占首屏图表，又能一眼看到额度余量。每个提供商显示为一个小标签，附带剩余百分比或余额；上游拒绝凭据时只显示简短的不可用提示，不展开错误详情。点击标签或 **详情** 会跳转到 **提供商** 页面查看完整面板。当没有配置支持配额查询的提供商时，摘要条自动隐藏。
@@ -123,6 +123,7 @@ thought signature 的回放规则：真正的 Anthropic 会校验签名；DeepSe
 | --- | --- | --- |
 | `opencode-go` | 使用提供商 API 密钥请求 `GET <base>/v1/usage`（如 `https://opencode.ai/inference/go/v1/usage`） | `rolling`（5 小时）、`weekly`、`monthly` 三个窗口的已用比例与重置时间。上游返回 `403` 时提示无有效订阅。 |
 | `command-code` | `api.commandcode.ai` 的 `GET /alpha/billing/credits` 和 `GET /alpha/billing/subscriptions` | 月度额度、额外额度、套餐名称和 5 小时 / 每周消费窗口。订阅详情接口超时或失败时仍正常显示额度和窗口。 |
+| `kimi-code` | 使用提供商 API 密钥请求 `GET <base>/usages`（默认 `https://api.kimi.com/coding/v1/usages`） | 5 小时窗口以及每周或每月订阅窗口（取决于套餐），并显示订阅总额度。返回比例格式（`usages.limit_5h`、`limit_7d`、`limit_month_total`）时以比例字段为准；旧版计数格式（`usage` 与 `limits[]`）作为兼容回退。`limit_month_code` 份额和按量付费的 booster 钱包不显示。 |
 | `deepseek` | `GET /user/balance`（自动从 `base_url` 去掉末尾 `/v1`） | 按币种（`CNY`、`USD`）的可用余额、赠送与充值拆分，以及当前余额是否足够调用 API。 |
 | `openrouter` | `GET /api/v1/credits` 和 `GET /api/v1/key` | 密钥有权限时显示账户总余额（`total_credits - total_usage`）和单密钥限额。普通推理密钥访问 `/credits` 常返回 `403`，此时控制台明确提示账户余额不可见，并仅在设置了单密钥限额或预算时展示密钥限额；查看账户总余额需使用管理密钥或组织管理员密钥。 |
 | `openai-chatgpt` | `GET /backend-api/wham/usage`（先用 Codex 伴随令牌核验 `/chatpass/apps` 注册项） | 通过可选的 Codex 伴随登录读取共享套餐窗口，或跳转到 ChatGPT 设置查看。上游未给 `reset_at` 时用 `reset_after_seconds` 推算重置时间；额度点数（`credits`）按点数显示，不当作美元。 |

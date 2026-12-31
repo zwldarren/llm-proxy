@@ -25,6 +25,9 @@ QUOTA_PROVIDERS: frozendict[str, QuotaProviderSpec] = frozendict(
     {
         "opencode-go": QuotaProviderSpec(kind="subscription", management_url="https://opencode.ai"),
         "command-code": QuotaProviderSpec(kind="mixed", management_url="https://commandcode.ai"),
+        "kimi-code": QuotaProviderSpec(
+            kind="subscription", management_url="https://www.kimi.com/coding"
+        ),
         "deepseek": QuotaProviderSpec(
             kind="balance", management_url="https://platform.deepseek.com/usage"
         ),

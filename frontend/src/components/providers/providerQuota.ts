@@ -14,6 +14,7 @@ import type { QuotaDisplayMode } from "@/stores/providerQuota";
 /** Provider types that expose subscription quota or balance upstream. */
 export const QUOTA_PROVIDER_TYPES = new Set([
   "command-code",
+  "kimi-code",
   "opencode-go",
   "openai-chatgpt",
   "deepseek",
@@ -55,6 +56,8 @@ export function windowLabel(window: ProviderQuotaWindow, t: QuotaTranslateFn): s
       return t("providers.quotaWindowMonthly");
     case "key_limit":
       return t("providers.quotaKeyLimit");
+    case "total_quota":
+      return t("providers.quotaWindowTotalQuota");
   }
   if (window.window_seconds && window.window_seconds > 0) {
     const hours = Math.round(window.window_seconds / 3600);
@@ -83,6 +86,8 @@ export function windowShortName(window: ProviderQuotaWindow, t: QuotaTranslateFn
       return t("providers.quotaShortSession");
     case "key_limit":
       return t("providers.quotaKeyLimit");
+    case "total_quota":
+      return t("providers.quotaShortTotalQuota");
     default:
       break;
   }
@@ -228,6 +233,8 @@ export function windowShortLabel(window: ProviderQuotaWindow, t: QuotaTranslateF
       return "1d";
     case "session":
       return t("providers.quotaWindowSession");
+    case "total_quota":
+      return t("providers.quotaTagTotal");
     default:
       if (window.window_seconds && window.window_seconds > 0) {
         if (window.window_seconds % 86400 === 0) return `${window.window_seconds / 86400}d`;

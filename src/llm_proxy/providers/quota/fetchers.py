@@ -6,7 +6,10 @@ of raising, so the admin quota endpoint never answers 500 for an upstream proble
 """
 
 import asyncio
+import math
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
 
@@ -58,6 +61,20 @@ _COMMAND_CODE_PLAN_NAMES: frozendict[str, str] = frozendict(
 _DEEPSEEK_DEFAULT_BASE = "https://api.deepseek.com/v1"
 _OPENROUTER_DEFAULT_BASE = "https://openrouter.ai/api/v1"
 _OLLAMA_CLOUD_DEFAULT_BASE = "https://ollama.com"
+_KIMI_CODE_DEFAULT_BASE = "https://api.kimi.com/coding/v1"
+_KIMI_CODE_RATIO_WINDOWS: tuple[tuple[str, str, str, int | None], ...] = (
+    ("limit_5h", "five_hour", "5h", 18000),
+    ("limit_7d", "weekly", "Weekly", 604800),
+    ("limit_month_total", "monthly", "Monthly", None),
+)
+_KIMI_TIME_UNIT_SECONDS: frozendict[str, int] = frozendict(
+    {
+        "TIME_UNIT_SECOND": 1,
+        "TIME_UNIT_MINUTE": 60,
+        "TIME_UNIT_HOUR": 3600,
+        "TIME_UNIT_DAY": 86400,
+    }
+)
 _OLLAMA_LEGACY_WINDOWS: tuple[tuple[str, str, str, int | None], ...] = (
     # Ollama's documented legacy session cap resets every five hours; supplying the
     # duration lets the quota estimate turn session usage into an equivalent window.
@@ -113,6 +130,14 @@ def ollama_balance_url(base_url: str | None) -> str:
     return f"{base}/api/balance"
 
 
+def kimi_code_usage_url(base_url: str | None) -> str:
+    """Derive ``/usages`` from the configured Kimi Code base URL."""
+    base = ((base_url or "").strip() or _KIMI_CODE_DEFAULT_BASE).rstrip("/")
+    if base.endswith("/coding"):
+        base = f"{base}/v1"
+    return f"{base}/usages"
+
+
 def format_command_code_plan(raw: str) -> str:
     """Map a Command Code plan id onto its display name, else keep the raw id."""
     key = raw.strip().lower()
@@ -132,12 +157,13 @@ async def _get_with_key_retry(
     url: str,
     api_keys: tuple[str, ...],
     timeout: float = 15.0,
+    headers_factory: Callable[[str], dict[str, str]] = _json_headers,
 ) -> JsonResponse:
     """GET ``url`` with each key in turn; another key is tried only on a 401."""
     response = JsonResponse(error="network")
     for index, api_key in enumerate(api_keys):
         response = await fetch_json(
-            http_client, url, headers=_json_headers(api_key), timeout=timeout
+            http_client, url, headers=headers_factory(api_key), timeout=timeout
         )
         if response.status == 401 and index + 1 < len(api_keys):
             continue
@@ -757,15 +783,240 @@ async def fetch_ollama_cloud(subject: QuotaSubject, *, http_client: Any) -> Prov
     )
 
 
+def _kimi_code_headers(api_key: str) -> dict[str, str]:
+    headers = _json_headers(api_key)
+    headers["x-api-key"] = api_key
+    return headers
+
+
+def _parse_reset_datetime(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _kimi_limit_seconds(raw: Any) -> int | None:
+    """Duration in seconds of a legacy ``limits[].window`` block."""
+    if not isinstance(raw, dict):
+        return None
+    duration = coerce_float(raw.get("duration"))
+    if duration is None or not math.isfinite(duration) or duration <= 0:
+        return None
+    unit = raw.get("timeUnit")
+    if unit is None:
+        multiplier = 60
+    elif isinstance(unit, str):
+        multiplier = _KIMI_TIME_UNIT_SECONDS.get(unit.strip())
+        if multiplier is None:
+            return None
+    else:
+        return None
+    return int(duration * multiplier)
+
+
+def _kimi_five_hour_details(limits: Any) -> list[dict[str, Any]]:
+    if not isinstance(limits, list):
+        return []
+    details: list[dict[str, Any]] = []
+    for entry in limits:
+        if not isinstance(entry, dict):
+            continue
+        if _kimi_limit_seconds(entry.get("window")) != 18000:
+            continue
+        detail = entry.get("detail")
+        if isinstance(detail, dict):
+            details.append(detail)
+    return details
+
+
+def _percent_from_counts(
+    limit: float | None, used: float | None, remaining: float | None
+) -> tuple[float, float] | None:
+    """Used amount and used percent from an upstream limit/used/remaining triple."""
+    if limit is None or not math.isfinite(limit) or limit <= 0:
+        return None
+    if used is None:
+        if remaining is None or not math.isfinite(remaining):
+            return None
+        used = limit - remaining
+    if not math.isfinite(used):
+        return None
+    percent = clamp_percent(used / limit * 100.0)
+    if percent is None:
+        return None
+    return used, percent
+
+
+def _kimi_five_hour_fallback(
+    limits: Any, ratio_resets_at: str | None, *, now: datetime | None = None
+) -> tuple[float, str | None] | None:
+    """Counted 5h usage for a ratio payload that reports zero; stale windows are skipped."""
+    current = now or datetime.now(UTC)
+    ratio_reset = _parse_reset_datetime(ratio_resets_at)
+    for detail in _kimi_five_hour_details(limits):
+        counts = _percent_from_counts(
+            coerce_float(detail.get("limit")),
+            coerce_float(detail.get("used")),
+            coerce_float(detail.get("remaining")),
+        )
+        if counts is None:
+            continue
+        used_amount, used_percent = counts
+        if used_amount <= 0:
+            continue
+        fallback_resets_at = normalize_reset_time(detail.get("resetTime"))
+        fallback_reset = _parse_reset_datetime(fallback_resets_at)
+        if fallback_reset is None or fallback_reset <= current:
+            continue
+        if ratio_reset is not None and abs((fallback_reset - ratio_reset).total_seconds()) > 1.0:
+            continue
+        return used_percent, fallback_resets_at
+    return None
+
+
+def _parse_kimi_ratio_windows(usages: dict[str, Any], limits: Any) -> list[ProviderQuotaWindow]:
+    windows: list[ProviderQuotaWindow] = []
+    for key, window_id, label, seconds in _KIMI_CODE_RATIO_WINDOWS:
+        entry = usages.get(key)
+        if not isinstance(entry, dict):
+            continue
+        ratio = coerce_float(entry.get("used_ratio"))
+        if ratio is None or not math.isfinite(ratio):
+            continue
+        used = clamp_percent(ratio * 100.0)
+        resets_at = normalize_reset_time(entry.get("reset_time"))
+        if key == "limit_5h" and used == 0.0:
+            fallback = _kimi_five_hour_fallback(limits, resets_at)
+            if fallback is not None:
+                used, resets_at = fallback
+        windows.append(
+            ProviderQuotaWindow(
+                id=window_id,
+                label=label,
+                used_percent=used,
+                remaining_percent=remaining_percent(used),
+                resets_at=resets_at,
+                window_seconds=seconds,
+            )
+        )
+    return windows
+
+
+def _parse_kimi_legacy_windows(payload: dict[str, Any]) -> list[ProviderQuotaWindow]:
+    windows: list[ProviderQuotaWindow] = []
+    usage = payload.get("usage")
+    if isinstance(usage, dict):
+        counts = _percent_from_counts(
+            coerce_float(usage.get("limit")),
+            coerce_float(usage.get("used")),
+            coerce_float(usage.get("remaining")),
+        )
+        if counts is not None:
+            _, used = counts
+            windows.append(
+                ProviderQuotaWindow(
+                    id="weekly",
+                    label="Weekly",
+                    used_percent=used,
+                    remaining_percent=remaining_percent(used),
+                    resets_at=normalize_reset_time(usage.get("resetTime")),
+                    window_seconds=604800,
+                )
+            )
+    for detail in _kimi_five_hour_details(payload.get("limits")):
+        counts = _percent_from_counts(
+            coerce_float(detail.get("limit")),
+            coerce_float(detail.get("used")),
+            coerce_float(detail.get("remaining")),
+        )
+        if counts is None:
+            continue
+        _, used = counts
+        windows.append(
+            ProviderQuotaWindow(
+                id="five_hour",
+                label="5h",
+                used_percent=used,
+                remaining_percent=remaining_percent(used),
+                resets_at=normalize_reset_time(detail.get("resetTime")),
+                window_seconds=18000,
+            )
+        )
+        break
+    return windows
+
+
+def _parse_kimi_total_quota(payload: dict[str, Any]) -> ProviderQuotaWindow | None:
+    total = payload.get("totalQuota")
+    if not isinstance(total, dict):
+        return None
+    counts = _percent_from_counts(
+        coerce_float(total.get("limit")),
+        coerce_float(total.get("used")),
+        coerce_float(total.get("remaining")),
+    )
+    if counts is None:
+        return None
+    _, used = counts
+    return ProviderQuotaWindow(
+        id="total_quota",
+        label="Total subscription credits",
+        used_percent=used,
+        remaining_percent=remaining_percent(used),
+    )
+
+
+async def fetch_kimi_code(subject: QuotaSubject, *, http_client: Any) -> ProviderQuotaRead:
+    """Read Kimi Code subscription usage windows (ratio or legacy counted payload)."""
+    response = await _get_with_key_retry(
+        http_client=http_client,
+        url=kimi_code_usage_url(subject.base_url),
+        api_keys=subject.api_keys,
+        headers_factory=_kimi_code_headers,
+    )
+    if response.error is not None:
+        return transport_error_result(subject, response)
+    if response.status != 200 or not isinstance(response.payload, dict):
+        return http_error_result(subject, response.status)
+
+    payload = response.payload
+    raw_usages = payload.get("usages")
+    windows: list[ProviderQuotaWindow] = []
+    if isinstance(raw_usages, dict) and raw_usages:
+        # Ratio payloads own the row list; the legacy ``usage`` block is a
+        # different window (or monthly on migrated plans) and must not be mixed in.
+        windows = _parse_kimi_ratio_windows(raw_usages, payload.get("limits"))
+    else:
+        windows = _parse_kimi_legacy_windows(payload)
+    total_quota = _parse_kimi_total_quota(payload)
+    if total_quota is not None:
+        windows.append(total_quota)
+    windows.sort(key=lambda window: window_sort_key(window.id))
+
+    if not windows:
+        return quota_result(
+            subject,
+            status="error",
+            code="upstream_error",
+            message="Kimi Code returned an unexpected quota payload.",
+        )
+    return quota_result(subject, status="ok", supported=True, windows=windows)
+
+
 __all__ = [
     "command_code_origin",
     "deepseek_balance_url",
     "fetch_command_code",
     "fetch_deepseek",
+    "fetch_kimi_code",
     "fetch_ollama_cloud",
     "fetch_opencode_go",
     "fetch_openrouter",
     "format_command_code_plan",
+    "kimi_code_usage_url",
     "ollama_balance_url",
     "opencode_usage_url",
     "openrouter_base_url",

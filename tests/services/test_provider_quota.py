@@ -47,9 +47,11 @@ from llm_proxy.providers.quota.fetchers import (
     deepseek_balance_url,
     fetch_command_code,
     fetch_deepseek,
+    fetch_kimi_code,
     fetch_ollama_cloud,
     fetch_opencode_go,
     fetch_openrouter,
+    kimi_code_usage_url,
     ollama_balance_url,
     opencode_usage_url,
 )
@@ -747,6 +749,182 @@ class TestOllamaCloud:
         )
         result = await fetch_ollama_cloud(
             _subject("ollama-cloud", api_keys=("sk-ollama-1",)), http_client=client
+        )
+        assert result.status == "error"
+        assert result.code == "upstream_error"
+
+
+class TestKimiCode:
+    def test_usage_url_derivation(self):
+        assert kimi_code_usage_url(None) == "https://api.kimi.com/coding/v1/usages"
+        assert (
+            kimi_code_usage_url("https://api.kimi.com/coding/v1/")
+            == "https://api.kimi.com/coding/v1/usages"
+        )
+        assert (
+            kimi_code_usage_url("https://api.kimi.com/coding")
+            == "https://api.kimi.com/coding/v1/usages"
+        )
+        assert (
+            kimi_code_usage_url("https://api.kimi.ai/coding/v1")
+            == "https://api.kimi.ai/coding/v1/usages"
+        )
+        assert (
+            kimi_code_usage_url("https://relay.example.com/v1")
+            == "https://relay.example.com/v1/usages"
+        )
+
+    @pytest.mark.asyncio
+    async def test_ratio_payload_maps_windows_and_ignores_code_share(self):
+        payload = {
+            "usages": {
+                "limit_5h": {
+                    "used_ratio": 0.578,
+                    "reset_time": "2026-11-21T15:00:00Z",
+                },
+                "limit_month_total": {
+                    "used_ratio": 0.1,
+                    "reset_time": "2026-12-01T00:00:00Z",
+                },
+                "limit_month_code": {"used_ratio": 0.9, "reset_time": "2026-12-01T00:00:00Z"},
+            },
+            "totalQuota": {"limit": "100", "remaining": "98"},
+        }
+        url = "https://api.kimi.com/coding/v1/usages"
+        client = FakeHttpClient({url: FakeResponse(200, payload)})
+        result = await fetch_kimi_code(
+            _subject("kimi-code", api_keys=("sk-kimi-1",)), http_client=client
+        )
+        assert result.status == "ok"
+        assert result.supported is True
+        assert result.kind == "subscription"
+        assert result.management_url == "https://www.kimi.com/coding"
+        assert [w.id for w in result.windows] == ["five_hour", "monthly", "total_quota"]
+        five = result.windows[0]
+        assert five.used_percent == 57.8
+        assert five.remaining_percent == 42.2
+        assert five.resets_at == "2026-11-21T15:00:00+00:00"
+        assert five.window_seconds == 18000
+        monthly = result.windows[1]
+        assert monthly.used_percent == 10.0
+        assert monthly.window_seconds is None
+        total = result.windows[2]
+        assert total.used_percent == 2.0
+        assert total.remaining_percent == 98.0
+        headers = client.calls[0]["headers"]
+        assert headers["Authorization"] == "Bearer sk-kimi-1"
+        assert headers["x-api-key"] == "sk-kimi-1"
+
+    @pytest.mark.asyncio
+    async def test_zero_ratio_uses_active_counted_five_hour_limit(self):
+        payload = {
+            "usages": {
+                "limit_5h": {"used_ratio": 0, "reset_time": "2099-01-01T00:00:00Z"},
+                "limit_7d": {"used_ratio": 0.25, "reset_time": "2099-01-03T00:00:00Z"},
+            },
+            "limits": [
+                {
+                    "window": {"duration": 300, "timeUnit": "TIME_UNIT_MINUTE"},
+                    "detail": {
+                        "limit": "100",
+                        "remaining": "73",
+                        "resetTime": "2099-01-01T00:00:00.000000Z",
+                    },
+                }
+            ],
+        }
+        client = FakeHttpClient(
+            {
+                "https://api.kimi.com/coding/v1/usages": FakeResponse(200, payload),
+            }
+        )
+        result = await fetch_kimi_code(
+            _subject("kimi-code", api_keys=("sk-kimi-1",)), http_client=client
+        )
+        assert result.status == "ok"
+        five, weekly = result.windows
+        assert five.used_percent == 27.0
+        assert five.remaining_percent == 73.0
+        assert five.resets_at == "2099-01-01T00:00:00+00:00"
+        assert weekly.used_percent == 25.0
+
+    @pytest.mark.asyncio
+    async def test_zero_ratio_ignores_stale_counted_five_hour_limit(self):
+        payload = {
+            "usages": {"limit_5h": {"used_ratio": 0, "reset_time": "2099-01-01T00:00:00Z"}},
+            "limits": [
+                {
+                    "window": {"duration": 300, "timeUnit": "TIME_UNIT_MINUTE"},
+                    "detail": {
+                        "limit": "100",
+                        "remaining": "73",
+                        "resetTime": "2020-01-01T00:00:00Z",
+                    },
+                }
+            ],
+        }
+        client = FakeHttpClient(
+            {"https://api.kimi.com/coding/v1/usages": FakeResponse(200, payload)}
+        )
+        result = await fetch_kimi_code(
+            _subject("kimi-code", api_keys=("sk-kimi-1",)), http_client=client
+        )
+        assert result.status == "ok"
+        assert result.windows[0].used_percent == 0.0
+
+    @pytest.mark.asyncio
+    async def test_legacy_payload_maps_usage_and_limits(self):
+        payload = {
+            "usage": {
+                "limit": "100",
+                "used": "43",
+                "remaining": "57",
+                "resetTime": "2099-01-03T00:00:00.000000Z",
+            },
+            "limits": [
+                {
+                    "window": {"duration": 300, "timeUnit": "TIME_UNIT_MINUTE"},
+                    "detail": {
+                        "limit": "100",
+                        "remaining": "73",
+                        "resetTime": "2099-01-01T00:00:00.000000Z",
+                    },
+                }
+            ],
+            "totalQuota": {"limit": "100", "remaining": "57"},
+        }
+        client = FakeHttpClient(
+            {"https://api.kimi.com/coding/v1/usages": FakeResponse(200, payload)}
+        )
+        result = await fetch_kimi_code(
+            _subject("kimi-code", api_keys=("sk-kimi-1",)), http_client=client
+        )
+        assert result.status == "ok"
+        assert [w.id for w in result.windows] == ["five_hour", "weekly", "total_quota"]
+        five, weekly, total = result.windows
+        assert five.used_percent == 27.0
+        assert five.window_seconds == 18000
+        assert weekly.used_percent == 43.0
+        assert weekly.window_seconds == 604800
+        assert total.used_percent == 43.0
+
+    @pytest.mark.asyncio
+    async def test_401_becomes_auth_failure(self):
+        client = FakeHttpClient({"https://api.kimi.com/coding/v1/usages": FakeResponse(401)})
+        result = await fetch_kimi_code(
+            _subject("kimi-code", api_keys=("sk-kimi-1",)), http_client=client
+        )
+        assert result.status == "error"
+        assert result.code == "upstream_auth_failed"
+        assert result.supported is False
+
+    @pytest.mark.asyncio
+    async def test_unexpected_payload_is_upstream_error(self):
+        client = FakeHttpClient(
+            {"https://api.kimi.com/coding/v1/usages": FakeResponse(200, {"nope": True})}
+        )
+        result = await fetch_kimi_code(
+            _subject("kimi-code", api_keys=("sk-kimi-1",)), http_client=client
         )
         assert result.status == "error"
         assert result.code == "upstream_error"

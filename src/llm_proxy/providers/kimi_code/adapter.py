@@ -28,6 +28,7 @@ class KimiCodeAdapter(NativePassthroughChatBase):
     DISPLAY_NAME_ZH = "Kimi Code"
     LOBE_ICON_ID = "kimi"
     LOBE_ICON_VARIANT = "color"
+    SUPPORTS_QUOTA = True
 
     DEFAULT_BASE_URL = "https://api.kimi.com/coding/v1"
 

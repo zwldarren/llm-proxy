@@ -34,6 +34,7 @@ _API_KEY_FETCHERS: frozendict[str, ApiKeyQuotaFetcher] = frozendict(
     {
         "opencode-go": fetchers.fetch_opencode_go,
         "command-code": fetchers.fetch_command_code,
+        "kimi-code": fetchers.fetch_kimi_code,
         "deepseek": fetchers.fetch_deepseek,
         "ollama-cloud": fetchers.fetch_ollama_cloud,
         "openrouter": fetchers.fetch_openrouter,

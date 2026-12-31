@@ -396,6 +396,7 @@ class TestProviderTypesQuotaFlag:
         types = {entry["type"]: entry for entry in res.json()}
         for supported in (
             "command-code",
+            "kimi-code",
             "opencode-go",
             "openai-chatgpt",
             "deepseek",

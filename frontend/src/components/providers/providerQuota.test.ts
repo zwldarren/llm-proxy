@@ -78,9 +78,10 @@ function estimateWindowOf(
 }
 
 describe("supportsProviderQuota", () => {
-  it("matches the six supported upstreams and skips others", () => {
+  it("matches the seven supported upstreams and skips others", () => {
     for (const type of [
       "command-code",
+      "kimi-code",
       "opencode-go",
       "openai-chatgpt",
       "deepseek",
@@ -105,6 +106,9 @@ describe("window formatting", () => {
     expect(windowLabel(windowOf({ id: "weekly" }), t)).toBe("providers.quotaWindowWeekly");
     expect(windowLabel(windowOf({ id: "session", label: "Session" }), t)).toBe(
       "providers.quotaWindowSession"
+    );
+    expect(windowLabel(windowOf({ id: "total_quota", label: "Total" }), t)).toBe(
+      "providers.quotaWindowTotalQuota"
     );
   });
 
