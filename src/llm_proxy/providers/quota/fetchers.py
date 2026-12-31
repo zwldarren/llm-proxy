@@ -62,17 +62,18 @@ _DEEPSEEK_DEFAULT_BASE = "https://api.deepseek.com/v1"
 _OPENROUTER_DEFAULT_BASE = "https://openrouter.ai/api/v1"
 _OLLAMA_CLOUD_DEFAULT_BASE = "https://ollama.com"
 _KIMI_CODE_DEFAULT_BASE = "https://api.kimi.com/coding/v1"
+#: Upstream gives no month length; 30 days matches the estimate's monthly duration and pace tick.
 _KIMI_CODE_RATIO_WINDOWS: tuple[tuple[str, str, str, int | None], ...] = (
     ("limit_5h", "five_hour", "5h", 18000),
     ("limit_7d", "weekly", "Weekly", 604800),
-    ("limit_month_total", "monthly", "Monthly", None),
+    ("limit_month_total", "monthly", "Monthly", 2592000),
 )
 _KIMI_TIME_UNIT_SECONDS: frozendict[str, int] = frozendict(
     {
-        "TIME_UNIT_SECOND": 1,
-        "TIME_UNIT_MINUTE": 60,
-        "TIME_UNIT_HOUR": 3600,
-        "TIME_UNIT_DAY": 86400,
+        "SECOND": 1,
+        "MINUTE": 60,
+        "HOUR": 3600,
+        "DAY": 86400,
     }
 )
 _OLLAMA_LEGACY_WINDOWS: tuple[tuple[str, str, str, int | None], ...] = (
@@ -806,15 +807,16 @@ def _kimi_limit_seconds(raw: Any) -> int | None:
     if duration is None or not math.isfinite(duration) or duration <= 0:
         return None
     unit = raw.get("timeUnit")
-    if unit is None:
-        multiplier = 60
-    elif isinstance(unit, str):
-        multiplier = _KIMI_TIME_UNIT_SECONDS.get(unit.strip())
-        if multiplier is None:
-            return None
-    else:
+    if not isinstance(unit, str):
         return None
-    return int(duration * multiplier)
+    normalized = unit.strip().upper().removeprefix("TIME_UNIT_")
+    multiplier = _KIMI_TIME_UNIT_SECONDS.get(normalized)
+    if multiplier is None:
+        return None
+    seconds = duration * multiplier
+    if not math.isfinite(seconds):
+        return None
+    return int(seconds)
 
 
 def _kimi_five_hour_details(limits: Any) -> list[dict[str, Any]]:
@@ -923,7 +925,8 @@ def _parse_kimi_legacy_windows(payload: dict[str, Any]) -> list[ProviderQuotaWin
                     used_percent=used,
                     remaining_percent=remaining_percent(used),
                     resets_at=normalize_reset_time(usage.get("resetTime")),
-                    window_seconds=604800,
+                    # Rolling resetTime only bounds the next reset, not the elapsed span.
+                    window_seconds=None,
                 )
             )
     for detail in _kimi_five_hour_details(payload.get("limits")):
@@ -949,26 +952,6 @@ def _parse_kimi_legacy_windows(payload: dict[str, Any]) -> list[ProviderQuotaWin
     return windows
 
 
-def _parse_kimi_total_quota(payload: dict[str, Any]) -> ProviderQuotaWindow | None:
-    total = payload.get("totalQuota")
-    if not isinstance(total, dict):
-        return None
-    counts = _percent_from_counts(
-        coerce_float(total.get("limit")),
-        coerce_float(total.get("used")),
-        coerce_float(total.get("remaining")),
-    )
-    if counts is None:
-        return None
-    _, used = counts
-    return ProviderQuotaWindow(
-        id="total_quota",
-        label="Total subscription credits",
-        used_percent=used,
-        remaining_percent=remaining_percent(used),
-    )
-
-
 async def fetch_kimi_code(subject: QuotaSubject, *, http_client: Any) -> ProviderQuotaRead:
     """Read Kimi Code subscription usage windows (ratio or legacy counted payload)."""
     response = await _get_with_key_retry(
@@ -984,16 +967,12 @@ async def fetch_kimi_code(subject: QuotaSubject, *, http_client: Any) -> Provide
 
     payload = response.payload
     raw_usages = payload.get("usages")
-    windows: list[ProviderQuotaWindow] = []
     if isinstance(raw_usages, dict) and raw_usages:
-        # Ratio payloads own the row list; the legacy ``usage`` block is a
-        # different window (or monthly on migrated plans) and must not be mixed in.
+        # Ratio payloads own the enforced Code windows; legacy usage, limit_month_code
+        # and totalQuota are not independent Code windows and must not be mixed in.
         windows = _parse_kimi_ratio_windows(raw_usages, payload.get("limits"))
     else:
         windows = _parse_kimi_legacy_windows(payload)
-    total_quota = _parse_kimi_total_quota(payload)
-    if total_quota is not None:
-        windows.append(total_quota)
     windows.sort(key=lambda window: window_sort_key(window.id))
 
     if not windows:

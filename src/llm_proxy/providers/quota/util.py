@@ -19,7 +19,7 @@ _EPOCH_MS_THRESHOLD = 10_000_000_000
 
 #: Window ids in display order; unknown ids sort after the known ones.
 WINDOW_ORDER: frozendict[str, int] = frozendict(
-    {"session": 0, "five_hour": 1, "weekly": 2, "monthly": 3, "key_limit": 4, "total_quota": 5}
+    {"session": 0, "five_hour": 1, "weekly": 2, "monthly": 3, "key_limit": 4}
 )
 
 

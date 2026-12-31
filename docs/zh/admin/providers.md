@@ -123,7 +123,7 @@ thought signature 的回放规则：真正的 Anthropic 会校验签名；DeepSe
 | --- | --- | --- |
 | `opencode-go` | 使用提供商 API 密钥请求 `GET <base>/v1/usage`（如 `https://opencode.ai/inference/go/v1/usage`） | `rolling`（5 小时）、`weekly`、`monthly` 三个窗口的已用比例与重置时间。上游返回 `403` 时提示无有效订阅。 |
 | `command-code` | `api.commandcode.ai` 的 `GET /alpha/billing/credits` 和 `GET /alpha/billing/subscriptions` | 月度额度、额外额度、套餐名称和 5 小时 / 每周消费窗口。订阅详情接口超时或失败时仍正常显示额度和窗口。 |
-| `kimi-code` | 使用提供商 API 密钥请求 `GET <base>/usages`（默认 `https://api.kimi.com/coding/v1/usages`） | 5 小时窗口以及每周或每月订阅窗口（取决于套餐），并显示订阅总额度。返回比例格式（`usages.limit_5h`、`limit_7d`、`limit_month_total`）时以比例字段为准；旧版计数格式（`usage` 与 `limits[]`）作为兼容回退。`limit_month_code` 份额和按量付费的 booster 钱包不显示。 |
+| `kimi-code` | 使用提供商 API 密钥请求 `GET <base>/usages`（默认 `https://api.kimi.com/coding/v1/usages`） | 5 小时窗口以及每周或每月订阅窗口（取决于套餐）。返回比例格式（`usages.limit_5h`、`limit_7d`、`limit_month_total`）时以比例字段为准；旧版计数格式（`usage` 与 `limits[]`）作为兼容回退。`limit_month_code` 份额、非窗口计数器 `totalQuota` 和按量付费的 booster 钱包不显示。 |
 | `deepseek` | `GET /user/balance`（自动从 `base_url` 去掉末尾 `/v1`） | 按币种（`CNY`、`USD`）的可用余额、赠送与充值拆分，以及当前余额是否足够调用 API。 |
 | `openrouter` | `GET /api/v1/credits` 和 `GET /api/v1/key` | 密钥有权限时显示账户总余额（`total_credits - total_usage`）和单密钥限额。普通推理密钥访问 `/credits` 常返回 `403`，此时控制台明确提示账户余额不可见，并仅在设置了单密钥限额或预算时展示密钥限额；查看账户总余额需使用管理密钥或组织管理员密钥。 |
 | `openai-chatgpt` | `GET /backend-api/wham/usage`（先用 Codex 伴随令牌核验 `/chatpass/apps` 注册项） | 通过可选的 Codex 伴随登录读取共享套餐窗口，或跳转到 ChatGPT 设置查看。上游未给 `reset_at` 时用 `reset_after_seconds` 推算重置时间；额度点数（`credits`）按点数显示，不当作美元。 |

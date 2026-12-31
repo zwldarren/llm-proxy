@@ -775,7 +775,7 @@ class TestKimiCode:
         )
 
     @pytest.mark.asyncio
-    async def test_ratio_payload_maps_windows_and_ignores_code_share(self):
+    async def test_ratio_payload_maps_windows_and_ignores_non_windows(self):
         payload = {
             "usages": {
                 "limit_5h": {
@@ -788,7 +788,7 @@ class TestKimiCode:
                 },
                 "limit_month_code": {"used_ratio": 0.9, "reset_time": "2026-12-01T00:00:00Z"},
             },
-            "totalQuota": {"limit": "100", "remaining": "98"},
+            "totalQuota": {"limit": "100", "remaining": "99"},
         }
         url = "https://api.kimi.com/coding/v1/usages"
         client = FakeHttpClient({url: FakeResponse(200, payload)})
@@ -799,7 +799,7 @@ class TestKimiCode:
         assert result.supported is True
         assert result.kind == "subscription"
         assert result.management_url == "https://www.kimi.com/coding"
-        assert [w.id for w in result.windows] == ["five_hour", "monthly", "total_quota"]
+        assert [w.id for w in result.windows] == ["five_hour", "monthly"]
         five = result.windows[0]
         assert five.used_percent == 57.8
         assert five.remaining_percent == 42.2
@@ -807,10 +807,7 @@ class TestKimiCode:
         assert five.window_seconds == 18000
         monthly = result.windows[1]
         assert monthly.used_percent == 10.0
-        assert monthly.window_seconds is None
-        total = result.windows[2]
-        assert total.used_percent == 2.0
-        assert total.remaining_percent == 98.0
+        assert monthly.window_seconds == 2592000
         headers = client.calls[0]["headers"]
         assert headers["Authorization"] == "Bearer sk-kimi-1"
         assert headers["x-api-key"] == "sk-kimi-1"
@@ -900,13 +897,93 @@ class TestKimiCode:
             _subject("kimi-code", api_keys=("sk-kimi-1",)), http_client=client
         )
         assert result.status == "ok"
-        assert [w.id for w in result.windows] == ["five_hour", "weekly", "total_quota"]
-        five, weekly, total = result.windows
+        assert [w.id for w in result.windows] == ["five_hour", "weekly"]
+        five, weekly = result.windows
         assert five.used_percent == 27.0
         assert five.window_seconds == 18000
         assert weekly.used_percent == 43.0
-        assert weekly.window_seconds == 604800
-        assert total.used_percent == 43.0
+        assert weekly.window_seconds is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "window",
+        [
+            {"duration": 300, "timeUnit": "MINUTE"},
+            {"duration": 300, "timeUnit": "minute"},
+            {"duration": 5, "timeUnit": "TIME_UNIT_HOUR"},
+            {"duration": 18000, "timeUnit": "TIME_UNIT_SECOND"},
+        ],
+    )
+    async def test_five_hour_window_accepts_time_unit_variants(self, window):
+        payload = {
+            "usage": {"limit": "100", "remaining": "100"},
+            "limits": [
+                {
+                    "window": window,
+                    "detail": {
+                        "limit": "100",
+                        "remaining": "40",
+                        "resetTime": "2099-01-01T00:00:00Z",
+                    },
+                }
+            ],
+        }
+        client = FakeHttpClient(
+            {"https://api.kimi.com/coding/v1/usages": FakeResponse(200, payload)}
+        )
+        result = await fetch_kimi_code(
+            _subject("kimi-code", api_keys=("sk-kimi-1",)), http_client=client
+        )
+        assert result.status == "ok"
+        five = next(w for w in result.windows if w.id == "five_hour")
+        assert five.used_percent == 60.0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "window",
+        [
+            {"duration": 300},
+            {"duration": 300, "timeUnit": "TIME_UNIT_WEEK"},
+            {"duration": 1e308, "timeUnit": "TIME_UNIT_DAY"},
+        ],
+    )
+    async def test_five_hour_window_rejects_unknown_or_unbounded_units(self, window):
+        payload = {
+            "usages": {"limit_5h": {"used_ratio": 0, "reset_time": "2099-01-01T00:00:00Z"}},
+            "limits": [
+                {
+                    "window": window,
+                    "detail": {
+                        "limit": "100",
+                        "remaining": "40",
+                        "resetTime": "2099-01-01T00:00:00Z",
+                    },
+                }
+            ],
+        }
+        client = FakeHttpClient(
+            {"https://api.kimi.com/coding/v1/usages": FakeResponse(200, payload)}
+        )
+        result = await fetch_kimi_code(
+            _subject("kimi-code", api_keys=("sk-kimi-1",)), http_client=client
+        )
+        assert result.status == "ok"
+        assert result.windows[0].used_percent == 0.0
+
+    @pytest.mark.asyncio
+    async def test_total_quota_alone_does_not_count_as_a_window(self):
+        payload = {
+            "usages": {"limit_month_code": {"used_ratio": 0.5}},
+            "totalQuota": {"limit": "100", "remaining": "99"},
+        }
+        client = FakeHttpClient(
+            {"https://api.kimi.com/coding/v1/usages": FakeResponse(200, payload)}
+        )
+        result = await fetch_kimi_code(
+            _subject("kimi-code", api_keys=("sk-kimi-1",)), http_client=client
+        )
+        assert result.status == "error"
+        assert result.code == "upstream_error"
 
     @pytest.mark.asyncio
     async def test_401_becomes_auth_failure(self):

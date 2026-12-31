@@ -107,9 +107,6 @@ describe("window formatting", () => {
     expect(windowLabel(windowOf({ id: "session", label: "Session" }), t)).toBe(
       "providers.quotaWindowSession"
     );
-    expect(windowLabel(windowOf({ id: "total_quota", label: "Total" }), t)).toBe(
-      "providers.quotaWindowTotalQuota"
-    );
   });
 
   it("falls back to window duration or upstream label for unknown windows", () => {
@@ -158,6 +155,25 @@ describe("window pace and status semantics", () => {
     expect(pace?.remainingTimeRatio).toBeCloseTo(0.375);
     expect(windowPaceMarkerRatio(w, "used", now)).toBeCloseTo(0.625);
     expect(windowPaceMarkerRatio(w, "remaining", now)).toBeCloseTo(0.375);
+  });
+
+  it("draws a pace tick for monthly windows with explicit duration or reset_interval", () => {
+    const resetsAt = new Date(now + 15 * 86400_000).toISOString();
+    const explicit = windowOf({
+      id: "monthly",
+      used_percent: 25,
+      window_seconds: 30 * 86400,
+      resets_at: resetsAt,
+    });
+    const intervalOnly = windowOf({
+      id: "monthly",
+      used_percent: 25,
+      window_seconds: null,
+      reset_interval: "monthly",
+      resets_at: resetsAt,
+    });
+    expect(windowPace(explicit, now)?.elapsedRatio).toBeCloseTo(0.5);
+    expect(windowPace(intervalOnly, now)?.elapsedRatio).toBeCloseTo(0.5);
   });
 
   it("hides the tick for unstarted, exhausted, or barely-started windows", () => {
