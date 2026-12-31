@@ -57,6 +57,7 @@ async def _make_job(
     created_at: int,
     input_file_id: str,
     output_file_id: str | None = None,
+    error_file_id: str | None = None,
 ) -> str:
     repo = BatchRepository(session)
     record = await repo.create_job(
@@ -72,6 +73,7 @@ async def _make_job(
         status="completed",
         input_file_id=input_file_id,
         output_file_id=output_file_id,
+        error_file_id=error_file_id,
         request_counts={"total": 1, "completed": 1, "failed": 0},
         batch_metadata={},
         custom_ids=["a"],
@@ -116,6 +118,31 @@ async def test_a_file_a_retained_job_still_names_survives(db):
 
     assert (jobs, files) == (0, 0)
     assert await _surviving(db) == ({source}, {job})
+
+
+async def test_output_and_error_files_of_a_retained_job_also_survive(db):
+    old = _days_ago(40)
+    async with db() as session:
+        source = await _make_file(session, name="in", created_at=old)
+        output = await _make_file(session, name="out", created_at=old)
+        errors = await _make_file(session, name="err", created_at=old)
+        orphan = await _make_file(session, name="orphan", created_at=old)
+        job = await _make_job(
+            session,
+            name="fresh",
+            created_at=_days_ago(1),
+            input_file_id=source,
+            output_file_id=output,
+            error_file_id=errors,
+        )
+
+    jobs, files = await BatchRetentionSweeper(30).sweep()
+
+    assert (jobs, files) == (0, 1)
+    surviving_files, surviving_jobs = await _surviving(db)
+    assert surviving_files == {source, output, errors}
+    assert orphan not in surviving_files
+    assert surviving_jobs == {job}
 
 
 async def test_a_window_of_zero_keeps_everything(db):

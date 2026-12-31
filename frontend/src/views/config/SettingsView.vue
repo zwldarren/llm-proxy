@@ -46,6 +46,7 @@ import {
 } from "@/components/ui/alert-dialog";
 
 import { useSettingAutoSave } from "@/composables/useSettingAutoSave";
+import { useAutoRefresh } from "@/composables/useAutoRefresh";
 import { useSettingsStore } from "@/stores/settings";
 import { logsApi, type CleanupResult } from "@/services/api/logs";
 import { flashAnchorTarget } from "@/utils/scroll";
@@ -442,6 +443,13 @@ async function loadCircuitStates() {
   }
 }
 
+const { startAutoRefresh: startCircuitAutoRefresh, stopAutoRefresh: stopCircuitAutoRefresh } =
+  useAutoRefresh({
+    interval: 10000,
+    shouldPauseRefresh: () => document.hidden,
+    onRefresh: () => loadCircuitStates(),
+  });
+
 async function resetAllCircuits() {
   resettingCircuits.value = true;
   try {
@@ -583,11 +591,13 @@ function initializeAutoSaveFromStore() {
 
 watch(
   () => activeId.value === "circuitBreaker",
-  (visible, _, onCleanup) => {
-    if (!visible) return;
-    void loadCircuitStates();
-    const timer = setInterval(loadCircuitStates, 10000);
-    onCleanup(() => clearInterval(timer));
+  (visible) => {
+    if (visible) {
+      void loadCircuitStates();
+      startCircuitAutoRefresh();
+    } else {
+      stopCircuitAutoRefresh();
+    }
   },
   { immediate: true }
 );

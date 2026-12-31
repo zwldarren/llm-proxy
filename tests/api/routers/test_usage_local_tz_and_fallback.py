@@ -381,3 +381,94 @@ async def test_fallback_and_recorded_request_counts(usage_app, monkeypatch) -> N
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         scoped = await client.get("/api/logs/usage-stats", params=params)
         assert scoped.json()["summary"]["fallback_requests"] == 2
+
+
+@pytest.mark.asyncio
+async def test_hourly_spend_only_window_is_not_replaced_by_request_logs(usage_app) -> None:
+    app, maker = usage_app
+    window_start = _ts("2026-12-28T00:00:00Z")
+    async with maker() as session:
+        session.add(
+            UsageRecord(
+                timestamp=window_start + 100,
+                model="m1",
+                provider="p1",
+                cost_usd=2.5,
+                log_type="batch",
+                status_code=200,
+            )
+        )
+        await session.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get(
+            "/api/logs/usage-stats/hourly",
+            params={
+                "start_date": "2026-12-28T00:00:00Z",
+                "end_date": "2026-12-28T23:59:59Z",
+                "log_type": "endpoint,judge,batch",
+            },
+        )
+
+    assert resp.status_code == 200
+    buckets = resp.json()["buckets"]
+    assert buckets
+    assert sum(bucket["requests"] for bucket in buckets) == 0
+    assert sum(bucket["cost"] for bucket in buckets) == pytest.approx(2.5)
+
+
+@pytest.mark.asyncio
+async def test_hourly_falls_back_to_request_logs_when_usage_records_is_empty(usage_app) -> None:
+    app, maker = usage_app
+    window_start = _ts("2026-12-28T00:00:00Z")
+    async with maker() as session:
+        session.add(
+            RequestLog(
+                timestamp=window_start + 100,
+                request_id="log-only",
+                endpoint="/v1/chat/completions",
+                method="POST",
+                log_type="endpoint",
+                model="m1",
+                status_code=200,
+            )
+        )
+        await session.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get(
+            "/api/logs/usage-stats/hourly",
+            params={
+                "start_date": "2026-12-28T00:00:00Z",
+                "end_date": "2026-12-28T23:59:59Z",
+            },
+        )
+
+    assert resp.status_code == 200
+    buckets = resp.json()["buckets"]
+    assert sum(bucket["requests"] for bucket in buckets) == 1
+    assert sum(bucket["cost"] for bucket in buckets) == 0.0
+
+
+@pytest.mark.asyncio
+async def test_hourly_empty_window_skips_request_log_fallback(usage_app, monkeypatch) -> None:
+    app, _maker = usage_app
+
+    async def fail_fallback(_self, **_kwargs):
+        raise AssertionError("request_logs fallback must not run for an empty window")
+
+    monkeypatch.setattr(logs_router.LogRepository, "get_hourly_usage", fail_fallback)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get(
+            "/api/logs/usage-stats/hourly",
+            params={
+                "start_date": "2026-12-28T00:00:00Z",
+                "end_date": "2026-12-28T23:59:59Z",
+            },
+        )
+
+    assert resp.status_code == 200
+    buckets = resp.json()["buckets"]
+    assert buckets
+    assert all(bucket["requests"] == 0 and bucket["cost"] == 0.0 for bucket in buckets)

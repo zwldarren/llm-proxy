@@ -130,6 +130,10 @@ def get_engine():
                 cursor.execute("PRAGMA journal_mode=WAL")
                 cursor.execute("PRAGMA synchronous=NORMAL")
                 cursor.execute("PRAGMA foreign_keys=ON")
+                # Default SQLite cache is 2 MiB; 32 MiB keeps B-tree interior
+                # nodes and covering indexes resident on multi-GB log stores.
+                cursor.execute("PRAGMA cache_size=-32000")
+                cursor.execute("PRAGMA temp_store=MEMORY")
                 cursor.close()
 
     return _engine

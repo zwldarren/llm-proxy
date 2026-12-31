@@ -94,6 +94,31 @@ describe("logsApi", () => {
     expect(unfiltered.searchParams.has("trace_id")).toBe(false);
   });
 
+  it("getLogs sends include_count=false only when explicitly disabled", async () => {
+    await logsApi.getLogs({ include_count: false });
+    expect(parseUrl(getLastCallUrl(http.get as Mock)).searchParams.get("include_count")).toBe(
+      "false"
+    );
+
+    await logsApi.getLogs({});
+    expect(parseUrl(getLastCallUrl(http.get as Mock)).searchParams.has("include_count")).toBe(
+      false
+    );
+  });
+
+  it("getLogStats forwards exists_only and include_count flags", async () => {
+    await logsApi.getLogStats({ log_type: "endpoint", exists_only: true });
+    const existsUrl = parseUrl(getLastCallUrl(http.get as Mock));
+    expect(existsUrl.pathname).toBe("/api/logs/stats");
+    expect(existsUrl.searchParams.get("log_type")).toBe("endpoint");
+    expect(existsUrl.searchParams.get("exists_only")).toBe("true");
+
+    await logsApi.getLogStats({ log_type: "endpoint", include_count: false });
+    const pollUrl = parseUrl(getLastCallUrl(http.get as Mock));
+    expect(pollUrl.searchParams.get("include_count")).toBe("false");
+    expect(pollUrl.searchParams.has("exists_only")).toBe(false);
+  });
+
   it("getUsageStats spans every billable row kind by default", async () => {
     await logsApi.getUsageStats();
 

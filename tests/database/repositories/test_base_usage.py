@@ -419,26 +419,69 @@ class TestGetUsageByModel:
         assert rows[1]["cached_prompt_tokens"] == 2
 
 
-class TestGetDailyUsage:
-    """Daily usage buckets per date, with per-model breakdown."""
+class TestGetUsageByProviderAndModel:
+    """Provider and model breakdowns are computed together in one grouped scan."""
 
-    async def test_groups_by_date_and_model(self):
+    async def test_derives_both_breakdowns_in_single_query(self):
         session = MagicMock(spec=AsyncSession)
-        date_result = MagicMock()
-        date_result.all.return_value = [
+        result = MagicMock()
+        result.all.return_value = [
             _row(
-                date="2024-01-01",
-                requests=10,
-                cost=1.0,
-                input_tokens=100,
-                output_tokens=200,
+                provider="openai",
+                model="gpt-4o",
+                _row_count=40,
+                requests=40,
+                cost=4.0,
+                input_tokens=400,
+                output_tokens=800,
                 cache_creation_tokens=1,
                 cache_read_tokens=2,
                 cached_prompt_tokens=3,
-            )
+            ),
+            _row(
+                provider="openai",
+                model=None,
+                _row_count=5,
+                requests=5,
+                cost=0.5,
+                input_tokens=50,
+                output_tokens=100,
+                cache_creation_tokens=0,
+                cache_read_tokens=0,
+                cached_prompt_tokens=0,
+            ),
+            _row(
+                provider="anthropic",
+                model="claude-3",
+                _row_count=20,
+                requests=20,
+                cost=3.0,
+                input_tokens=200,
+                output_tokens=400,
+                cache_creation_tokens=0,
+                cache_read_tokens=1,
+                cached_prompt_tokens=2,
+            ),
         ]
-        model_result = MagicMock()
-        model_result.all.return_value = [
+        session.execute = AsyncMock(return_value=result)
+        repo = BaseUsageRepository(session, _make_model(with_ttft=False))
+
+        by_provider, by_model = await repo.get_usage_by_provider_and_model()
+
+        assert session.execute.await_count == 1
+        assert [p["provider"] for p in by_provider] == ["openai", "anthropic"]
+        assert by_provider[0]["requests"] == 45
+        assert by_provider[0]["cost"] == pytest.approx(4.5)
+        assert [m["model"] for m in by_model] == ["gpt-4o", "claude-3"]
+
+
+class TestGetDailyUsage:
+    """Daily usage buckets per date, with per-model breakdown in one scan."""
+
+    async def test_groups_by_date_and_model(self):
+        session = MagicMock(spec=AsyncSession)
+        result = MagicMock()
+        result.all.return_value = [
             _row(
                 date="2024-01-01",
                 model="gpt-4o",
@@ -449,25 +492,40 @@ class TestGetDailyUsage:
                 cache_creation_tokens=1,
                 cache_read_tokens=2,
                 cached_prompt_tokens=3,
-            )
+            ),
+            _row(
+                date="2024-01-01",
+                model=None,
+                requests=2,
+                cost=0.25,
+                input_tokens=20,
+                output_tokens=40,
+                cache_creation_tokens=0,
+                cache_read_tokens=0,
+                cached_prompt_tokens=0,
+            ),
         ]
-        session.execute = AsyncMock(side_effect=[date_result, model_result])
+        session.execute = AsyncMock(return_value=result)
         repo = BaseUsageRepository(session, _make_model(with_ttft=False))
 
         daily = await repo.get_daily_usage()
 
+        assert session.execute.await_count == 1
         assert len(daily) == 1
         assert daily[0]["date"] == "2024-01-01"
-        assert daily[0]["requests"] == 10
+        assert daily[0]["requests"] == 12
+        assert daily[0]["cost"] == pytest.approx(1.25)
+        assert len(daily[0]["by_model"]) == 1
         assert daily[0]["by_model"][0]["model"] == "gpt-4o"
 
     async def test_fills_missing_dates_in_range(self):
         session = MagicMock(spec=AsyncSession)
-        date_result = MagicMock()
+        result = MagicMock()
         # Only the start date is returned by the DB; the end date is missing.
-        date_result.all.return_value = [
+        result.all.return_value = [
             _row(
                 date="2024-01-01",
+                model=None,
                 requests=5,
                 cost=0.5,
                 input_tokens=50,
@@ -477,9 +535,7 @@ class TestGetDailyUsage:
                 cached_prompt_tokens=0,
             )
         ]
-        model_result = MagicMock()
-        model_result.all.return_value = []
-        session.execute = AsyncMock(side_effect=[date_result, model_result])
+        session.execute = AsyncMock(return_value=result)
         repo = BaseUsageRepository(session, _make_model(with_ttft=False))
 
         daily = await repo.get_daily_usage(
@@ -497,11 +553,9 @@ class TestGetDailyUsage:
 
     async def test_utc_days_ignore_the_server_timezone(self, west_of_utc):
         session = MagicMock(spec=AsyncSession)
-        date_result = MagicMock()
-        date_result.all.return_value = []
-        model_result = MagicMock()
-        model_result.all.return_value = []
-        session.execute = AsyncMock(side_effect=[date_result, model_result])
+        result = MagicMock()
+        result.all.return_value = []
+        session.execute = AsyncMock(return_value=result)
         repo = BaseUsageRepository(session, _make_model(with_ttft=False))
 
         daily = await repo.get_daily_usage(
@@ -565,13 +619,11 @@ class TestBucketExpressions:
 class TestGetHourlyUsage:
     """Hourly usage buckets per hour, with per-model breakdown and zero-filling."""
 
-    def _repo_with_rows(self, rows, model_rows=None):
+    def _repo_with_rows(self, rows):
         session = MagicMock(spec=AsyncSession)
-        bucket_result = MagicMock()
-        bucket_result.all.return_value = rows
-        model_result = MagicMock()
-        model_result.all.return_value = model_rows or []
-        session.execute = AsyncMock(side_effect=[bucket_result, model_result])
+        result = MagicMock()
+        result.all.return_value = rows
+        session.execute = AsyncMock(return_value=result)
         return BaseUsageRepository(session, _make_model(with_ttft=False))
 
     async def test_maps_hourly_rows(self):
@@ -579,6 +631,7 @@ class TestGetHourlyUsage:
             [
                 _row(
                     bucket="2024-01-01 20:00",
+                    model=None,
                     requests=10,
                     cost=1.5,
                     input_tokens=1000,
@@ -592,6 +645,7 @@ class TestGetHourlyUsage:
 
         buckets = await repo.get_hourly_usage()
 
+        assert repo.session.execute.await_count == 1
         assert len(buckets) == 1
         bucket = buckets[0]
         assert bucket["bucket"] == "2024-01-01 20:00"
@@ -606,18 +660,6 @@ class TestGetHourlyUsage:
     async def test_groups_by_bucket_and_model(self):
         repo = self._repo_with_rows(
             [
-                _row(
-                    bucket="2024-01-01 20:00",
-                    requests=12,
-                    cost=1.7,
-                    input_tokens=1200,
-                    output_tokens=260,
-                    cache_creation_tokens=0,
-                    cache_read_tokens=800,
-                    cached_prompt_tokens=0,
-                )
-            ],
-            model_rows=[
                 _row(
                     bucket="2024-01-01 20:00",
                     model="claude-3",
@@ -640,13 +682,15 @@ class TestGetHourlyUsage:
                     cache_read_tokens=800,
                     cached_prompt_tokens=0,
                 ),
-            ],
+            ]
         )
 
         buckets = await repo.get_hourly_usage()
 
+        assert repo.session.execute.await_count == 1
         assert len(buckets) == 1
         assert buckets[0]["requests"] == 12
+        assert buckets[0]["cost"] == pytest.approx(1.7)
         models = {m["model"]: m["requests"] for m in buckets[0]["by_model"]}
         assert models == {"claude-3": 2, "gpt-4o": 10}
 
@@ -659,6 +703,7 @@ class TestGetHourlyUsage:
             [
                 _row(
                     bucket="2024-01-01 21:00",
+                    model=None,
                     requests=5,
                     cost=0.5,
                     input_tokens=500,

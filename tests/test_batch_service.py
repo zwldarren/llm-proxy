@@ -13,6 +13,7 @@ from typing import Any
 
 import orjson
 import pytest
+from sqlalchemy import inspect as sa_inspect
 
 from llm_proxy.batch.service import (
     MAX_BATCH_FILE_BYTES,
@@ -1093,3 +1094,56 @@ def test_bound_batch_key_that_is_disabled_is_not_replaced_by_another_key():
     provider_config.api_keys[1].enabled = False
     with pytest.raises(ConfigurationError, match="no longer available"):
         service._resolved_batch_key(provider_config, 2, None)
+
+
+class TestDeferredLargeColumns:
+    async def test_file_metadata_reads_defer_content(self, db):
+        async with db() as session:
+            service = _service(session, _config())
+            created = await service.create_file(
+                owner="key-a",
+                filename="in.jsonl",
+                purpose="batch",
+                content=_jsonl({"custom_id": "a", "model": "gpt-5"}),
+            )
+            expected_content = created.content
+
+        async with db() as session:
+            service = _service(session, _config())
+            metadata = await service.get_file(owner="key-a", file_id=created.id)
+            assert "content" in sa_inspect(metadata).unloaded
+            listed, _ = await service.list_files(owner="key-a")
+            assert "content" in sa_inspect(listed[0]).unloaded
+
+        async with db() as session:
+            service = _service(session, _config())
+            full = await service.get_file(owner="key-a", file_id=created.id, include_content=True)
+            assert "content" not in sa_inspect(full).unloaded
+            assert full.content == expected_content
+
+    async def test_job_listing_defers_custom_ids_and_usage(self, db):
+        async with db() as session:
+            service = _service(session, _config(), FakeBatchAdapter())
+            source = await service.create_file(
+                owner="key-a",
+                filename="in.jsonl",
+                purpose="batch",
+                content=_jsonl({"custom_id": "a", "model": "gpt-5"}),
+            )
+            job = await service.create_batch(
+                owner="key-a",
+                input_file_id=source.id,
+                endpoint="/v1/chat/completions",
+                completion_window="24h",
+            )
+            job_id = job.id
+
+        async with db() as session:
+            service = _service(session, _config())
+            jobs, has_more = await service.list_batches(owner="key-a")
+
+        assert has_more is False
+        assert len(jobs) == 1
+        unloaded = sa_inspect(jobs[0]).unloaded
+        assert {"custom_ids", "usage"} <= unloaded
+        assert batch_object(jobs[0])["id"] == job_id

@@ -4,9 +4,12 @@ import type {
   LogFilter,
   LogListResponse,
   LogRead,
+  LogStatsFilter,
+  LogStatsResponse,
   UsageStatsFilter,
   UsageStatsResponse,
 } from "@/types/schemas";
+export type { LogStatsFilter, LogStatsResponse };
 import { http } from "../http";
 
 const BASE_URL = "/api/logs";
@@ -56,6 +59,7 @@ function buildLogFilterParams(filter: LogFilter): URLSearchParams {
   if (filter.trace_id) params.append("trace_id", filter.trace_id);
   if (filter.had_fallback !== undefined)
     params.append("had_fallback", filter.had_fallback ? "true" : "false");
+  if (filter.include_count === false) params.append("include_count", "false");
   return params;
 }
 
@@ -66,14 +70,14 @@ export const logsApi = {
     return http.get<LogListResponse>(`${BASE_URL}?${params.toString()}`);
   },
 
-  getLogStats: (filter: Pick<LogFilter, "start_date" | "end_date" | "log_type"> = {}) => {
+  getLogStats: (filter: LogStatsFilter = {}) => {
     const params = new URLSearchParams();
     if (filter.start_date) params.append("start_date", filter.start_date);
     if (filter.end_date) params.append("end_date", filter.end_date);
     if (filter.log_type) params.append("log_type", filter.log_type);
-    return http.get<{ latest_timestamp: number | null; total: number }>(
-      `${BASE_URL}/stats?${params.toString()}`
-    );
+    if (filter.include_count === false) params.append("include_count", "false");
+    if (filter.exists_only === true) params.append("exists_only", "true");
+    return http.get<LogStatsResponse>(`${BASE_URL}/stats?${params.toString()}`);
   },
 
   getLog: (requestId: string) => http.get<LogRead>(`${BASE_URL}/${requestId}`),

@@ -701,6 +701,30 @@ class RequestLog(Base):
         Index("ix_request_logs_outcome", "outcome"),
         Index("ix_request_logs_client_ip", "client_ip"),
         Index("ix_request_logs_timestamp_sequence", "timestamp", "sequence_number"),
+        # Covering index for log_type-scoped counts, latest-timestamp checks,
+        # dashboard request/success-rate summaries, and per-tab pagination
+        # without reading inline request/response bodies.
+        Index("ix_request_logs_log_type_ts_status", "log_type", "timestamp", "status_code"),
+        Index("ix_request_logs_user_type_ts", "user_id", "log_type", "timestamp"),
+        Index("ix_request_logs_type_api_key_ts", "log_type", "api_key_name", "timestamp"),
+        # Partial index for fallback counts and had_fallback=true filtering;
+        # fallback_count sits at the tail of the row after large JSON bodies,
+        # so scanning it without an index walks every overflow page in SQLite.
+        Index(
+            "ix_request_logs_fallback_ts",
+            "log_type",
+            "timestamp",
+            sqlite_where=text("fallback_count > 0"),
+            postgresql_where=text("fallback_count > 0"),
+        ),
+        # Partial index for audit-integrity verification, which walks the chain
+        # in sequence order and must not scan non-audit rows.
+        Index(
+            "ix_request_logs_audit_seq",
+            "sequence_number",
+            sqlite_where=text("log_type = 'audit' AND sequence_number IS NOT NULL"),
+            postgresql_where=text("log_type = 'audit' AND sequence_number IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
@@ -815,6 +839,9 @@ class UsageRecord(Base):
         Index("ix_usage_records_timestamp_model", "timestamp", "model"),
         Index("ix_usage_records_timestamp_provider", "timestamp", "provider"),
         Index("ix_usage_records_api_key", "api_key_name"),
+        Index("ix_usage_records_api_key_ts", "api_key_name", "timestamp"),
+        Index("ix_usage_records_user_ts", "user_id", "timestamp"),
+        Index("ix_usage_records_provider_ts", "provider", "timestamp"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
@@ -979,6 +1006,7 @@ class FeedbackRecord(Base):
     """
 
     __tablename__ = "feedback_records"
+    __table_args__ = (Index("ix_feedback_records_created_at", "created_at"),)
 
     request_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     signal: Mapped[str] = mapped_column(String(16), nullable=False)
@@ -1016,7 +1044,10 @@ class BatchFileRecord(Base):
 
     __tablename__ = "batch_files"
 
-    __table_args__ = (Index("ix_batch_files_owner_created", "owner", "created_at"),)
+    __table_args__ = (
+        Index("ix_batch_files_owner_created", "owner", "created_at"),
+        Index("ix_batch_files_created_at", "created_at"),
+    )
 
     id: Mapped[str] = mapped_column(String(BATCH_ID_MAX_LENGTH), primary_key=True)
     owner: Mapped[str] = mapped_column(String(BATCH_OWNER_MAX_LENGTH), nullable=False)
@@ -1043,7 +1074,13 @@ class BatchJobRecord(Base):
 
     __tablename__ = "batch_jobs"
 
-    __table_args__ = (Index("ix_batch_jobs_owner_created", "owner", "created_at"),)
+    __table_args__ = (
+        Index("ix_batch_jobs_owner_created", "owner", "created_at"),
+        Index("ix_batch_jobs_created_at", "created_at"),
+        Index("ix_batch_jobs_input_file_id", "input_file_id"),
+        Index("ix_batch_jobs_output_file_id", "output_file_id"),
+        Index("ix_batch_jobs_error_file_id", "error_file_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(BATCH_ID_MAX_LENGTH), primary_key=True)
     owner: Mapped[str] = mapped_column(String(BATCH_OWNER_MAX_LENGTH), nullable=False)

@@ -46,13 +46,13 @@ export function useFirstRequestSetup(): FirstRequestSetup {
     loading.value = true;
     error.value = null;
     try {
-      // The lifetime request count decides whether the checklist is needed at
-      // all. Fetch it first: an instance that has answered traffic should not
-      // pay for three config lists on every dashboard visit.
-      const stats = await logsApi.getLogStats({ log_type: "endpoint" });
+      // Check whether any endpoint request exists (LIMIT 1) before paying for
+      // three config lists on every dashboard visit.
+      const stats = await logsApi.getLogStats({ log_type: "endpoint", exists_only: true });
       if (current !== ticket) return;
-      endpointRequests.value = stats.total ?? 0;
-      if (endpointRequests.value > 0) {
+      const hasRequests = stats.has_logs ?? (stats.total ?? 0) > 0;
+      endpointRequests.value = hasRequests ? 1 : 0;
+      if (hasRequests) {
         checked.value = true;
         return;
       }

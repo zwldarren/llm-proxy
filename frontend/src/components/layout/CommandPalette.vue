@@ -230,7 +230,12 @@ const loadingLogs = ref(false);
 async function loadRecentLogs() {
   loadingLogs.value = true;
   try {
-    const res = await logsApi.getLogs({ page: 1, page_size: 6, log_type: "endpoint" });
+    const res = await logsApi.getLogs({
+      page: 1,
+      page_size: 6,
+      log_type: "endpoint",
+      include_count: false,
+    });
     recentLogs.value = res.items ?? [];
   } catch {
     recentLogs.value = [];

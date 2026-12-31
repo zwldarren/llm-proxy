@@ -257,15 +257,18 @@ class UsageRepository(BaseUsageRepository):
         user_id: int | None = None,
         start_ts: float | None = None,
         end_ts: float | None = None,
+        period_windows: dict[str, float] | None = None,
     ) -> list[dict[str, Any]]:
         """Spend and request counts grouped by API key name (named keys only).
 
-        ``cost`` sums endpoint and judge spend (both are real spend on the key's
-        behalf); ``requests`` counts endpoint rows only, since a judge call is
-        not a client request. ``user_id`` scopes the result to one owner's keys.
-        """
-        from sqlalchemy import case, func, select
+        ``cost`` sums billable spend across ``BILLABLE_SPEND_LOG_TYPES``
+        (``endpoint``, ``judge``, and ``batch``); ``requests`` counts endpoint
+        rows only, since judge and batch rows are not client requests.
+        ``user_id`` scopes the result to one owner's keys.
 
+        When ``period_windows`` maps key names to budget-window starts, each row
+        also carries ``period_cost`` computed in the same grouped scan.
+        """
         filters = [
             self.model.log_type.in_(BILLABLE_SPEND_LOG_TYPES),
             self.model.api_key_name.isnot(None),
@@ -277,25 +280,49 @@ class UsageRepository(BaseUsageRepository):
         if end_ts is not None:
             filters.append(self.model.timestamp <= end_ts)
 
-        stmt = (
-            select(
-                self.model.api_key_name,
+        select_columns: list[Any] = [
+            self.model.api_key_name,
+            func.coalesce(
+                func.sum(
+                    case((self.model.log_type == "endpoint", 1), else_=0),
+                ),
+                0,
+            ).label("requests"),
+            func.coalesce(func.sum(self.model.cost_usd), 0.0).label("cost"),
+        ]
+        if period_windows:
+            window_start = case(
+                *(
+                    (self.model.api_key_name == name, start)
+                    for name, start in period_windows.items()
+                ),
+                else_=None,
+            )
+            select_columns.append(
                 func.coalesce(
                     func.sum(
-                        case((self.model.log_type == "endpoint", 1), else_=0),
+                        case(
+                            (self.model.timestamp >= window_start, self.model.cost_usd),
+                            else_=0.0,
+                        )
                     ),
-                    0,
-                ).label("requests"),
-                func.coalesce(func.sum(self.model.cost_usd), 0.0).label("cost"),
+                    0.0,
+                ).label("period_cost")
             )
-            .where(*filters)
-            .group_by(self.model.api_key_name)
-        )
+
+        stmt = select(*select_columns).where(*filters).group_by(self.model.api_key_name)
         result = await self.session.execute(stmt)
-        return [
-            {"api_key_name": row[0], "requests": int(row[1]), "cost": float(row[2] or 0.0)}
-            for row in result.all()
-        ]
+        rows: list[dict[str, Any]] = []
+        for row in result.all():
+            item: dict[str, Any] = {
+                "api_key_name": row[0],
+                "requests": int(row[1]),
+                "cost": float(row[2] or 0.0),
+            }
+            if period_windows:
+                item["period_cost"] = float(row[3] or 0.0)
+            rows.append(item)
+        return rows
 
     async def get_key_spend_since(
         self, api_key_name: str, since_ts: float, *, user_id: int | None = None
@@ -316,46 +343,6 @@ class UsageRepository(BaseUsageRepository):
             stmt = stmt.where(self.model.user_id == user_id)
         result = await self.session.execute(stmt)
         return float(result.scalar_one() or 0.0)
-
-    async def get_spend_since_by_api_key(
-        self, windows: dict[str, float], *, user_id: int | None = None
-    ) -> dict[str, float]:
-        """Per-key billable spend (USD) at or after each key's own window start.
-
-        ``windows`` maps API key name -> window start; all keys are summarized
-        in a single grouped query (see :data:`BILLABLE_SPEND_LOG_TYPES`). Keys
-        with no usage at or after the earliest window start are absent; callers
-        should default missing keys to 0.0.
-        """
-        if not windows:
-            return {}
-        from sqlalchemy import case, func, select
-
-        window_start = case(
-            *((self.model.api_key_name == name, start) for name, start in windows.items()),
-        )
-        in_window_spend = case(
-            (self.model.timestamp >= window_start, self.model.cost_usd),
-            else_=0.0,
-        )
-        stmt = (
-            select(
-                self.model.api_key_name,
-                func.coalesce(func.sum(in_window_spend), 0.0).label("cost"),
-            )
-            .where(
-                self.model.log_type.in_(BILLABLE_SPEND_LOG_TYPES),
-                self.model.api_key_name.in_(list(windows)),
-                # Cheap pre-filter: only rows new enough to fall into at least
-                # one key's window need the per-key CASE evaluation.
-                self.model.timestamp >= min(windows.values()),
-            )
-            .group_by(self.model.api_key_name)
-        )
-        if user_id is not None:
-            stmt = stmt.where(self.model.user_id == user_id)
-        result = await self.session.execute(stmt)
-        return {str(row[0]): float(row[1] or 0.0) for row in result.all()}
 
     async def get_user_spend_since(self, user_id: int, since_ts: float) -> float:
         """Total billable spend (USD) for one user at or after ``since_ts``, for

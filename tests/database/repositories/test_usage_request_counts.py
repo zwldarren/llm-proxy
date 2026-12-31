@@ -117,9 +117,14 @@ async def test_non_request_only_views_do_not_count_their_own_rows() -> None:
 
 
 async def test_grouped_breakdowns_count_only_endpoint_rows_for_a_spend_view() -> None:
-    for method in ("get_usage_by_model", "get_usage_by_provider"):
+    for method in (
+        "get_usage_by_model",
+        "get_usage_by_provider",
+        "get_usage_by_provider_and_model",
+    ):
         session = _StubSession()
         await getattr(UsageRepository(session), method)(log_type=SPEND_LOG_TYPES)
+        assert len(session.statements) == 1
         assert _counts_only_endpoints(_sql(session.statements[0]), "requests")
 
 
@@ -127,7 +132,6 @@ async def test_daily_and_hourly_buckets_count_only_endpoint_rows_for_a_spend_vie
     for method in ("get_daily_usage", "get_hourly_usage"):
         session = _StubSession()
         await getattr(UsageRepository(session), method)(log_type=SPEND_LOG_TYPES)
-        # Both the bucket aggregate and its by-model breakdown carry the count.
-        assert len(session.statements) == 2
-        for statement in session.statements:
-            assert _counts_only_endpoints(_sql(statement), "requests")
+        # Bucket totals and per-model breakdown come from one grouped scan.
+        assert len(session.statements) == 1
+        assert _counts_only_endpoints(_sql(session.statements[0]), "requests")

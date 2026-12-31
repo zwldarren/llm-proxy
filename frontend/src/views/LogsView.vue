@@ -52,7 +52,12 @@ import { CONSOLE_DESKTOP_QUERY } from "@/composables/useViewMode";
 import { HEADER_ACTIVE_CLASS } from "@/lib/controlMetric";
 import { useDebounceFn, useEventListener, useMediaQuery } from "@vueuse/core";
 import { logsApi } from "@/services/api/logs";
-import type { LogFilter, LogListItem as LogListItemType, LogRead } from "@/types/schemas";
+import type {
+  LogFilter,
+  LogListItem as LogListItemType,
+  LogListResponse,
+  LogRead,
+} from "@/types/schemas";
 import { formatDate } from "@/utils/format";
 import { shortEndpoint } from "@/utils/logFormat";
 import { auditActionLabel } from "@/utils/auditAction";
@@ -166,7 +171,7 @@ const showIntegrityDialog = ref(false);
 const { autoRefresh, startAutoRefresh, stopAutoRefresh, toggleAutoRefresh } = useAutoRefresh({
   interval: 5000,
   shouldPauseRefresh: () => showDetailDialog.value,
-  onRefresh: () => void checkAndRefresh(),
+  onRefresh: () => checkAndRefresh(),
 });
 
 const checkAndRefresh = async () => {
@@ -175,13 +180,10 @@ const checkAndRefresh = async () => {
       log_type: logType.value,
       start_date: filters.start_date,
       end_date: filters.end_date,
+      include_count: false,
     });
 
-    if (
-      cachedLatestTimestamp.value === null ||
-      stats.latest_timestamp !== cachedLatestTimestamp.value ||
-      stats.total !== totalLogs.value
-    ) {
+    if (stats.latest_timestamp !== cachedLatestTimestamp.value) {
       cachedLatestTimestamp.value = stats.latest_timestamp;
       await fetchLogs(false);
     }
@@ -250,14 +252,16 @@ const invalidatePageCache = (tab?: LogTab) => {
 
 const performFetch = async (
   filters: LogFilter,
-  page: number
-): Promise<{ items: LogListItemType[]; total: number }> => {
-  const effectiveFilters = {
+  page: number,
+  includeCount = true
+): Promise<LogListResponse> => {
+  const effectiveFilters: LogFilter = {
     ...filters,
     log_type: logType.value,
     endpoint: undefined,
     page,
     page_size: pageSize.value,
+    ...(includeCount ? {} : { include_count: false }),
   };
   return logsApi.getLogs(effectiveFilters);
 };
@@ -270,7 +274,7 @@ const applyPageCache = (tab: LogTab, page: number, entry: PageCacheEntry) => {
   cleanupPageCache(tab);
 };
 
-const fetchLogs = async (showLoading = true) => {
+const fetchLogs = async (showLoading = true, includeCount = true) => {
   const currentSequence = listRequests.begin();
   const tab = activeTab.value;
   const page = currentPage.value;
@@ -286,7 +290,7 @@ const fetchLogs = async (showLoading = true) => {
   }
 
   try {
-    const res = await performFetch(filters, page);
+    const res = await performFetch(filters, page, includeCount);
 
     if (!listRequests.isLatest(currentSequence)) return;
 
@@ -299,7 +303,7 @@ const fetchLogs = async (showLoading = true) => {
 
     const entry: PageCacheEntry = {
       items: res.items,
-      total: res.total,
+      total: res.total ?? totalLogs.value,
       timestamp: Date.now(),
     };
     applyPageCache(tab, page, entry);
@@ -330,10 +334,10 @@ const fetchLogs = async (showLoading = true) => {
 const prefetchPage = async (tab: LogTab, page: number) => {
   if (page < 1 || pageCache[tab].has(page)) return;
   try {
-    const res = await performFetch(filters, page);
+    const res = await performFetch(filters, page, false);
     const entry: PageCacheEntry = {
       items: res.items,
-      total: res.total,
+      total: res.total ?? totalLogs.value,
       timestamp: Date.now(),
     };
     pageCache[tab].set(page, entry);
@@ -384,9 +388,13 @@ watch(
   }
 );
 
-watch([currentPage, pageSize], () => {
+watch([currentPage, pageSize], ([newPage, newSize], [oldPage, oldSize]) => {
   if (isSwitchingTab.value) return;
-  fetchLogs(true);
+  // Moving between existing pages keeps the total the operator already sees;
+  // a full COUNT(*) per page click buys nothing. Page 1, page-size changes,
+  // filter changes, and background refreshes still request the count.
+  const isPaging = newPage !== oldPage && newSize === oldSize && newPage > 1 && totalLogs.value > 0;
+  fetchLogs(true, !isPaging);
 });
 
 // Reset tab to proxy when admin status changes (audit tab may disappear)
@@ -801,7 +809,7 @@ onDeactivated(() => {
   stopAutoRefresh();
 });
 watch(showDetailDialog, (isOpen) => {
-  if (!isOpen && autoRefresh.value) {
+  if (!isOpen && isComponentActive.value && autoRefresh.value) {
     startAutoRefresh();
   }
 });
@@ -950,8 +958,10 @@ useEventListener("keydown", (e: KeyboardEvent) => {
 const totalPages = computed(() => Math.max(1, Math.ceil(totalLogs.value / pageSize.value)));
 
 const goToPage = (page: number) => {
+  if (page === currentPage.value) return;
+  // The currentPage watcher owns the fetch so each page change issues one
+  // request, with the count skipped for page > 1.
   currentPage.value = page;
-  fetchLogs(true);
 };
 
 // TabsTrigger class for tab navigation - Flight-Plate cobalt active indicator

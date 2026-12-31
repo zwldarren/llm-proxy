@@ -28,8 +28,10 @@ curl -s http://localhost:8080/api/health/ready | jq .
 | Error rate by status | `GET /api/logs?status_code=…` or `status_code_from`/`status_code_to` |
 | Retries and fallbacks | Log metadata: `retry_count`, `fallback_count`, `fallback_providers` |
 | Circuit breaker state | `GET /api/config/circuit-breaker` (admin), with reset endpoints |
-| Latest log timestamp and total count (lightweight, for polling) | `GET /api/logs/stats` |
+| Latest log timestamp, existence, and optional total count | `GET /api/logs/stats` (`include_count=false` omits `total`; `exists_only=true` runs a `LIMIT 1` probe returning `has_logs` with `latest_timestamp` and `total` as `null`) |
 | Client disconnects | Logs with status **499**; counted in `summary.cancelled_requests` and excluded from the success rate |
+
+`GET /api/logs` accepts `include_count=false` to skip `COUNT(*)` and return `total: null` for adjacent-page prefetches. Its `search` parameter matches metadata columns (`model`, `provider`, `endpoint`, `request_id`, `trace_id`, `user_identity`, `api_key_name`, `error_message`) and does not scan `request_body` or `response_body`.
 
 Usage buckets default to UTC days and hours regardless of server timezone: a `start_date` without an offset selects a UTC day, and `daily_usage` keys are UTC dates. The Usage dashboard passes local wall-clock ISO bounds (with UTC offsets) together with `tz_offset_minutes`, so its presets and buckets follow the browser's local time. API clients can pass `tz_offset_minutes` (offset in minutes, `-840` to `840`) with full ISO `start_date`/`end_date` values to get buckets aligned to a local timezone; omitting it or passing `0` keeps UTC buckets. Hourly buckets also return `bucket_start`, the exact UTC instant when that hour begins.
 

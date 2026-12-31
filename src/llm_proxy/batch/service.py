@@ -323,8 +323,10 @@ class BatchService:
             created_at=int(time.time()),
         )
 
-    async def get_file(self, *, owner: str, file_id: str) -> BatchFileRecord:
-        record = await self._repo.get_file(file_id, owner)
+    async def get_file(
+        self, *, owner: str, file_id: str, include_content: bool = False
+    ) -> BatchFileRecord:
+        record = await self._repo.get_file(file_id, owner, include_content=include_content)
         if record is None:
             raise NotFoundError(
                 message=f"No such file: '{file_id}'",
@@ -335,7 +337,7 @@ class BatchService:
 
     async def get_file_content(self, *, owner: str, file_id: str) -> tuple[str, bytes]:
         """Return ``(filename, content_bytes)`` for the download endpoint."""
-        record = await self.get_file(owner=owner, file_id=file_id)
+        record = await self.get_file(owner=owner, file_id=file_id, include_content=True)
         return record.filename, record.content.encode("utf-8")
 
     async def list_files(
@@ -397,7 +399,7 @@ class BatchService:
                 status_code=400,
             )
 
-        source = await self.get_file(owner=owner, file_id=input_file_id)
+        source = await self.get_file(owner=owner, file_id=input_file_id, include_content=True)
         if source.purpose != FILE_PURPOSE_BATCH:
             raise ValidationError(
                 message=(

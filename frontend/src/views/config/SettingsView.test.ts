@@ -11,7 +11,7 @@ const api = vi.hoisted(() => ({
   updateLoggingConfig: vi.fn(),
   updateSecurityConfig: vi.fn(),
   updateGenericConfig: vi.fn(async (value: unknown) => value),
-  listCircuitStates: vi.fn(async () => ({ states: [] })),
+  listCircuitStates: vi.fn(async () => ({ circuits: [] })),
 }));
 const toastMock = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 const viewport = vi.hoisted(() => ({ width: 1200 }));
@@ -250,4 +250,30 @@ it("seeds the cleanup dialog to 30 days and keeps its confirm label in sync", as
   await nextTick();
   expect(findConfirm().textContent).toContain("Delete all history");
   expect(findConfirm().disabled).toBe(false);
+});
+
+it("polls circuit breaker states on an interval only while its topic is active", async () => {
+  const { wrapper } = await setup("/config/settings#server");
+  api.listCircuitStates.mockClear();
+  expect(api.listCircuitStates).not.toHaveBeenCalled();
+
+  vi.useFakeTimers();
+  const circuitTopic = wrapper
+    .findAll("nav button")
+    .find((button) => button.text() === "Circuit Breaker")!;
+  await circuitTopic.trigger("click");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(api.listCircuitStates).toHaveBeenCalledTimes(1);
+
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(api.listCircuitStates).toHaveBeenCalledTimes(2);
+
+  const serverTopic = wrapper
+    .findAll("nav button")
+    .find((button) => button.text() === "Log Management")!;
+  await serverTopic.trigger("click");
+  await vi.advanceTimersByTimeAsync(0);
+  const callsAfterLeaving = api.listCircuitStates.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(api.listCircuitStates).toHaveBeenCalledTimes(callsAfterLeaving);
 });

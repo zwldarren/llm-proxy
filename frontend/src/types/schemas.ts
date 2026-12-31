@@ -1303,7 +1303,7 @@ export interface LogListItem {
 
 export interface LogListResponse {
   items: LogListItem[];
-  total: number;
+  total: number | null;
   page?: number;
   page_size?: number;
   next_cursor?: string | null;
@@ -1329,9 +1329,22 @@ export interface LogFilter {
   trace_id?: string;
   /** true = at least one provider failed first, false = explicitly none. */
   had_fallback?: boolean;
+  /** Set false to skip the COUNT(*) query (e.g., adjacent-page prefetches). */
+  include_count?: boolean;
   cursor?: string | null;
   before_cursor?: string | null;
   limit?: number;
+}
+
+export interface LogStatsFilter extends Pick<LogFilter, "start_date" | "end_date" | "log_type"> {
+  include_count?: boolean;
+  exists_only?: boolean;
+}
+
+export interface LogStatsResponse {
+  latest_timestamp: number | null;
+  total: number | null;
+  has_logs?: boolean;
 }
 
 // Audit log integrity verification result (GET /api/logs/audit/verify-integrity)

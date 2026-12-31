@@ -1,9 +1,11 @@
 """Tests for log_repository.py."""
 
 import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from sqlalchemy.dialects import sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from llm_proxy.database.repositories.log_repository import (
@@ -607,6 +609,218 @@ class TestLogRepository:
 
         assert total == 0
         assert result == []
+
+    @pytest.mark.asyncio
+    async def test_get_logs_for_api_skips_count_and_excludes_large_bodies(self, repo, mock_session):
+        """List queries must omit body/header columns and allow skipping COUNT(*)."""
+        mock_select_result = MagicMock()
+        mock_select_result.mappings.return_value.all.return_value = []
+        mock_session.execute = AsyncMock(return_value=mock_select_result)
+
+        all_cols = set(LogRepository._API_LOG_COLUMNS)
+        with patch.object(_schema_cache, "get_table_columns", return_value=all_cols):
+            result, total = await repo.get_logs_for_api(
+                page=1, page_size=20, log_type="endpoint", include_count=False
+            )
+
+        assert total is None
+        assert result == []
+        assert mock_session.execute.await_count == 1
+        sql = str(mock_session.execute.await_args.args[0].compile(dialect=sqlite.dialect()))
+        for excluded in (
+            "request_body",
+            "response_body",
+            "request_headers",
+            "response_headers",
+            "error_stack_trace",
+        ):
+            assert excluded not in sql
+
+    @pytest.mark.asyncio
+    async def test_search_predicate_matches_metadata_without_scanning_bodies(
+        self, repo, mock_session
+    ):
+        mock_count_result = MagicMock()
+        mock_count_result.scalar_one.return_value = 0
+        mock_select_result = MagicMock()
+        mock_select_result.mappings.return_value.all.return_value = []
+
+        all_cols = set(LogRepository._LIST_LOG_COLUMNS)
+        with patch.object(_schema_cache, "get_table_columns", return_value=all_cols):
+            mock_session.execute = AsyncMock(side_effect=[mock_count_result, mock_select_result])
+            await repo.get_logs_for_api(page=1, page_size=10, search="needle")
+            page_statements = [call.args[0] for call in mock_session.execute.await_args_list]
+
+            cursor_result = MagicMock()
+            cursor_result.mappings.return_value.all.return_value = []
+            mock_session.execute = AsyncMock(return_value=cursor_result)
+            await repo.get_logs_cursor(limit=10, search="needle", include_count=False)
+            cursor_statement = mock_session.execute.await_args.args[0]
+
+        page_sqls = [str(stmt.compile(dialect=sqlite.dialect())) for stmt in page_statements]
+        cursor_sql = str(cursor_statement.compile(dialect=sqlite.dialect()))
+        for sql in (*page_sqls, cursor_sql):
+            for field in (
+                "model",
+                "provider",
+                "endpoint",
+                "request_id",
+                "trace_id",
+                "user_identity",
+                "api_key_name",
+                "error_message",
+            ):
+                assert f"request_logs.{field}" in sql
+            assert "request_body" not in sql
+            assert "response_body" not in sql
+
+    @pytest.mark.asyncio
+    async def test_get_log_stats_exists_only_uses_limit_one(self, repo, mock_session):
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = 1
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        stats = await repo.get_log_stats(log_type="endpoint", exists_only=True)
+
+        assert stats == {"latest_timestamp": None, "total": None, "has_logs": True}
+        assert mock_session.execute.await_count == 1
+        sql = str(mock_session.execute.await_args.args[0].compile(dialect=sqlite.dialect()))
+        assert "LIMIT" in sql
+        assert "count(" not in sql.lower()
+
+    @pytest.mark.asyncio
+    async def test_get_log_stats_without_count_only_queries_max_timestamp(self, repo, mock_session):
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = 1234.5
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        stats = await repo.get_log_stats(log_type="endpoint", include_count=False)
+
+        assert stats == {"latest_timestamp": 1234.5, "total": None, "has_logs": True}
+        assert mock_session.execute.await_count == 1
+        sql = str(mock_session.execute.await_args.args[0].compile(dialect=sqlite.dialect()))
+        assert "max(" in sql.lower()
+        assert "count(" not in sql.lower()
+
+    @pytest.mark.asyncio
+    async def test_get_request_status_summary_skips_non_request_only_log_types(
+        self, repo, mock_session
+    ):
+        result = MagicMock()
+        result.scalar_one_or_none.return_value = None
+        mock_session.execute = AsyncMock(return_value=result)
+
+        summary = await repo.get_request_status_summary(log_type="judge")
+
+        assert summary == {
+            "total_requests": 0,
+            "cancelled_requests": 0,
+            "success_rate": None,
+            "has_rows": False,
+        }
+        mock_session.execute.assert_awaited_once()
+        sql = str(mock_session.execute.await_args.args[0].compile(dialect=sqlite.dialect()))
+        assert "LIMIT" in sql
+        assert "count(" not in sql.lower()
+
+    @pytest.mark.asyncio
+    async def test_get_request_status_summary_reports_rows_for_non_request_log_types(
+        self, repo, mock_session
+    ):
+        result = MagicMock()
+        result.scalar_one_or_none.return_value = 1
+        mock_session.execute = AsyncMock(return_value=result)
+
+        summary = await repo.get_request_status_summary(log_type="judge")
+
+        assert summary["total_requests"] == 0
+        assert summary["has_rows"] is True
+
+    @pytest.mark.asyncio
+    async def test_get_request_status_summary_narrows_spend_tuple_to_endpoint(
+        self, repo, mock_session
+    ):
+        mock_result = MagicMock()
+        mock_result.one.return_value = SimpleNamespace(
+            total_requests=10, success_count=8, cancelled_count=2
+        )
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        summary = await repo.get_request_status_summary(
+            start_ts=100.0, end_ts=200.0, log_type=("endpoint", "judge", "batch")
+        )
+
+        assert summary == {
+            "total_requests": 10,
+            "cancelled_requests": 2,
+            "success_rate": 100.0,
+            "has_rows": True,
+        }
+        sql = str(mock_session.execute.await_args.args[0].compile(dialect=sqlite.dialect()))
+        assert "request_logs.log_type =" in sql
+        assert "ttft_ms" not in sql
+        assert "cost_usd" not in sql
+
+    @pytest.mark.asyncio
+    async def test_get_request_status_summary_probes_rows_when_endpoint_count_is_zero(
+        self, repo, mock_session
+    ):
+        count_result = MagicMock()
+        count_result.one.return_value = SimpleNamespace(
+            total_requests=0, success_count=0, cancelled_count=0
+        )
+        probe_result = MagicMock()
+        probe_result.scalar_one_or_none.return_value = 1
+        mock_session.execute = AsyncMock(side_effect=[count_result, probe_result])
+
+        summary = await repo.get_request_status_summary(log_type=("endpoint", "judge", "batch"))
+
+        assert summary["total_requests"] == 0
+        assert summary["has_rows"] is True
+        assert mock_session.execute.await_count == 2
+        probe_sql = str(
+            mock_session.execute.await_args_list[1].args[0].compile(dialect=sqlite.dialect())
+        )
+        assert "request_logs.log_type IN" in probe_sql
+        assert "LIMIT" in probe_sql
+
+    @pytest.mark.asyncio
+    async def test_get_request_status_summary_skips_probe_for_endpoint_only_filter(
+        self, repo, mock_session
+    ):
+        from types import SimpleNamespace
+
+        count_result = MagicMock()
+        count_result.one.return_value = SimpleNamespace(
+            total_requests=0, success_count=0, cancelled_count=0
+        )
+        mock_session.execute = AsyncMock(return_value=count_result)
+
+        summary = await repo.get_request_status_summary(log_type="endpoint")
+
+        assert summary["has_rows"] is False
+        assert mock_session.execute.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_has_matching_logs_uses_limit_one(self, repo, mock_session):
+        from sqlalchemy.dialects import sqlite
+
+        result = MagicMock()
+        result.scalar_one_or_none.return_value = 1
+        mock_session.execute = AsyncMock(return_value=result)
+
+        assert await repo.has_matching_logs(
+            start_ts=1.0, end_ts=2.0, log_type=("endpoint", "judge"), user_id=7, model="m1"
+        )
+        sql = str(
+            mock_session.execute.await_args.args[0].compile(
+                dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        )
+        assert "SELECT 1" in sql
+        assert "LIMIT 1" in sql
+        assert "request_logs.user_id = 7" in sql
+        assert "request_logs.model = 'm1'" in sql
 
 
 class TestFallbackFilter:

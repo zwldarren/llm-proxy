@@ -170,6 +170,28 @@ class BaseUsageRepository(BaseRepository):
             "cached_prompt_tokens": int(columns["cached_prompt_tokens"] or 0),
         }
 
+    _METRIC_INT_FIELDS = (
+        "requests",
+        "input_tokens",
+        "output_tokens",
+        "cache_creation_tokens",
+        "cache_read_tokens",
+        "cached_prompt_tokens",
+    )
+
+    @classmethod
+    def _extract_usage_metrics(cls, columns: Any) -> dict[str, int | float]:
+        metrics: dict[str, int | float] = {
+            field: int(columns[field] or 0) for field in cls._METRIC_INT_FIELDS
+        }
+        metrics["cost"] = float(columns["cost"] or 0.0)
+        return metrics
+
+    @staticmethod
+    def _add_usage_metrics(target: dict[str, Any], metrics: dict[str, int | float]) -> None:
+        for field, value in metrics.items():
+            target[field] += value
+
     @staticmethod
     def _empty_usage_row(key_name: str, key: str) -> dict[str, Any]:
         """A zeroed row for a bucket with no usage, so charts get a full axis."""
@@ -184,24 +206,46 @@ class BaseUsageRepository(BaseRepository):
             "cached_prompt_tokens": 0,
         }
 
-    async def _aggregate_by_bucket(
+    async def _aggregate_by_bucket_and_model(
         self,
         bucket_expr: Any,
         key_name: str,
         filters: list[Any],
         log_type: str | Sequence[str] | None = "endpoint",
     ) -> dict[str, dict[str, Any]]:
-        """Group usage rows by `bucket_expr`, keyed by the rendered bucket."""
-        stmt = select(bucket_expr.label(key_name), *self._usage_aggregates(log_type))
+        """Aggregate bucket totals and per-model breakdowns in one grouped query.
+
+        Grouping by ``(bucket, model)`` without filtering out ``model IS NULL``
+        preserves rows without a model in the bucket total while keeping them
+        out of ``by_model``, avoiding a second full scan of the window.
+        """
+        stmt = select(
+            bucket_expr.label(key_name),
+            self.model.model.label("model"),
+            *self._usage_aggregates(log_type),
+        )
         if filters:
             stmt = stmt.where(*filters)
-        stmt = stmt.group_by(key_name).order_by(key_name)
+        stmt = stmt.group_by(key_name, "model").order_by(key_name, "model")
 
         results = await self.session.execute(stmt)
         data: dict[str, dict[str, Any]] = {}
         for row in results.all():
-            item = self._usage_row(row, key_name=key_name)
-            data[item[key_name]] = item
+            columns = row._mapping
+            bucket_key = str(columns[key_name])
+            bucket = data.get(bucket_key)
+            if bucket is None:
+                bucket = self._empty_usage_row(key_name, bucket_key)
+                bucket["by_model"] = []
+                data[bucket_key] = bucket
+
+            metrics = self._extract_usage_metrics(columns)
+            self._add_usage_metrics(bucket, metrics)
+
+            raw_model = columns["model"]
+            model_name = str(raw_model) if raw_model is not None else ""
+            if model_name:
+                bucket["by_model"].append({"model": model_name, **metrics})
         return data
 
     def _day_bucket_expr(self, tz_offset_minutes: int = 0) -> Any:
@@ -489,6 +533,70 @@ class BaseUsageRepository(BaseRepository):
 
         return response
 
+    async def get_usage_by_provider_and_model(
+        self,
+        *,
+        start_ts: float | None = None,
+        end_ts: float | None = None,
+        log_type: str | Sequence[str] | None = "endpoint",
+        user_id: int | None = None,
+        api_key_name: str | None = None,
+        model: str | None = None,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Compute both by-provider and by-model breakdowns in one grouped scan."""
+        filters = self._build_time_filters(
+            start_ts=start_ts,
+            end_ts=end_ts,
+            log_type=log_type,
+            user_id=user_id,
+            api_key_name=api_key_name,
+            model=model,
+        )
+
+        stmt = (
+            select(
+                self.model.provider.label("provider"),
+                self.model.model.label("model"),
+                func.count().label("_row_count"),
+                *self._usage_aggregates(log_type),
+            )
+            .where(self.model.provider.isnot(None))
+            .group_by(self.model.provider, self.model.model)
+            .order_by(func.count().desc())
+        )
+        if filters:
+            stmt = stmt.where(*filters)
+
+        results = await self.session.execute(stmt)
+        by_provider_map: dict[str, dict[str, Any]] = {}
+        provider_row_counts: dict[str, int] = {}
+        by_model: list[dict[str, Any]] = []
+
+        for row in results.all():
+            columns = row._mapping
+            provider_name = str(columns["provider"])
+            row_count = int(columns["_row_count"] or 0)
+            metrics = self._extract_usage_metrics(columns)
+
+            provider_entry = by_provider_map.get(provider_name)
+            if provider_entry is None:
+                provider_entry = self._empty_usage_row("provider", provider_name)
+                by_provider_map[provider_name] = provider_entry
+                provider_row_counts[provider_name] = 0
+            provider_row_counts[provider_name] += row_count
+            self._add_usage_metrics(provider_entry, metrics)
+
+            raw_model = columns["model"]
+            if raw_model is not None:
+                by_model.append({"model": str(raw_model), "provider": provider_name, **metrics})
+
+        by_provider = sorted(
+            by_provider_map.values(),
+            key=lambda item: provider_row_counts[item["provider"]],
+            reverse=True,
+        )
+        return by_provider, by_model
+
     async def get_daily_usage(
         self,
         *,
@@ -511,26 +619,9 @@ class BaseUsageRepository(BaseRepository):
         )
 
         date_func = self._day_bucket_expr(tz_offset_minutes)
-
-        data_by_date = await self._aggregate_by_bucket(date_func, "date", filters, log_type)
-
-        model_stmt = select(
-            date_func.label("date"),
-            self.model.model.label("model"),
-            *self._usage_aggregates(log_type),
+        data_by_date = await self._aggregate_by_bucket_and_model(
+            date_func, "date", filters, log_type
         )
-        model_filters = [*filters, self.model.model.isnot(None)]
-        model_stmt = model_stmt.where(*model_filters)
-        model_stmt = model_stmt.group_by("date", "model").order_by("date", "model")
-
-        model_results = await self.session.execute(model_stmt)
-        for row in model_results.all():
-            model_name = str(row._mapping["model"])
-            if not model_name:
-                continue
-            date_str = str(row._mapping["date"])
-            day = data_by_date.setdefault(date_str, self._empty_usage_row("date", date_str))
-            day.setdefault("by_model", []).append(self._usage_row(row, key_name="model"))
 
         has_range = start_ts is not None and end_ts is not None
         if has_range:
@@ -574,28 +665,9 @@ class BaseUsageRepository(BaseRepository):
         )
 
         hour_func = self._hour_bucket_expr(tz_offset_minutes)
-
-        data_by_bucket = await self._aggregate_by_bucket(hour_func, "bucket", filters, log_type)
-
-        model_stmt = select(
-            hour_func.label("bucket"),
-            self.model.model.label("model"),
-            *self._usage_aggregates(log_type),
+        data_by_bucket = await self._aggregate_by_bucket_and_model(
+            hour_func, "bucket", filters, log_type
         )
-        model_filters = [*filters, self.model.model.isnot(None)]
-        model_stmt = model_stmt.where(*model_filters)
-        model_stmt = model_stmt.group_by("bucket", "model").order_by("bucket", "model")
-
-        model_results = await self.session.execute(model_stmt)
-        for row in model_results.all():
-            model_name = str(row._mapping["model"])
-            if not model_name:
-                continue
-            bucket_str = str(row._mapping["bucket"])
-            bucket = data_by_bucket.setdefault(
-                bucket_str, self._empty_usage_row("bucket", bucket_str)
-            )
-            bucket.setdefault("by_model", []).append(self._usage_row(row, key_name="model"))
 
         has_range = start_ts is not None and end_ts is not None
         if has_range:

@@ -91,3 +91,39 @@ async def test_all_cancelled_window_reports_no_success_rate(monkeypatch):
     assert response.summary.cancelled_requests == 10
     assert response.summary.success_rate is None
     assert response.summary.total_cost == 0.5
+
+
+@pytest.mark.asyncio
+async def test_empty_window_without_log_rows_skips_the_fallback_scan(monkeypatch):
+    calls: list[object] = []
+
+    async def fetch(repo_cls, **_kwargs):
+        calls.append(repo_cls)
+        return _summary(), [], [], []
+
+    monkeypatch.setattr(logs_router, "_fetch_usage_from_repo", AsyncMock(side_effect=fetch))
+    monkeypatch.setattr(
+        logs_router,
+        "_on_own_session",
+        AsyncMock(
+            return_value={
+                "total_requests": 0,
+                "cancelled_requests": 0,
+                "success_rate": None,
+                "has_rows": False,
+            }
+        ),
+    )
+    monkeypatch.setattr(logs_router, "_get_user_filter", AsyncMock(return_value=None))
+
+    response = await get_usage_stats(
+        request=None,
+        session=None,
+        start_date=None,
+        end_date=None,
+        log_type="endpoint,judge,batch",
+        model=None,
+    )
+
+    assert response.summary.total_requests == 0
+    assert len(calls) == 1

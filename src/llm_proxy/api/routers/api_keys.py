@@ -1,7 +1,10 @@
+import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from llm_proxy.api.dependencies import (
     get_async_session_dep,
@@ -75,6 +78,26 @@ async def _get_current_user_id(request: Request, session: AsyncSession) -> int:
     if user_id is None:
         raise AuthenticationFailedError(message="User not found")
     return user_id
+
+
+def _usage_session_factory(
+    session: AsyncSession,
+) -> async_sessionmaker[AsyncSession] | None:
+    """Sessions for concurrent usage aggregations, or None for sequential mode.
+
+    Only a real AsyncEngine can open concurrent connections; mock sessions and
+    in-memory SQLite (one connection per database) must keep using the passed
+    session so the three reads see the same database and test doubles.
+    """
+    bind = getattr(session, "bind", None)
+    if not isinstance(bind, AsyncEngine):
+        return None
+    database = bind.url.database or ""
+    if bind.url.get_backend_name() == "sqlite" and (
+        database in ("", ":memory:") or database.startswith("file::memory:")
+    ):
+        return None
+    return async_sessionmaker(bind=bind, expire_on_commit=False)
 
 
 async def _invalidate_api_key_caches(request: Request) -> None:
@@ -218,21 +241,20 @@ async def get_api_key_spend_summary(
     user_filter = await _get_current_user_id(request, session)
     keys = await repo.list_api_keys_by_user(user_filter)
 
-    usage_repo = UsageRepository(session)
-    totals = await usage_repo.get_spend_by_api_key(user_id=user_filter)
-    totals_by_name = {row["api_key_name"]: row for row in totals}
-
-    # Compute every budgeted key's window start up front, then fetch all
-    # current-window spend in one grouped query instead of one SUM per key.
+    # Compute every budgeted key's window start up front, then fetch all-time
+    # totals and current-window spend together in one grouped query instead of
+    # scanning usage_records twice.
     window_starts: dict[str, float] = {}
     for key in keys:
         if key.budget_usd is not None:
             window_starts[key.name] = BudgetEnvelope.from_orm_fields(key).effective_start_ts()
-    period_spend_by_name = (
-        await usage_repo.get_spend_since_by_api_key(window_starts, user_id=user_filter)
-        if window_starts
-        else {}
+
+    usage_repo = UsageRepository(session)
+    totals = await usage_repo.get_spend_by_api_key(
+        user_id=user_filter,
+        period_windows=window_starts or None,
     )
+    totals_by_name = {row["api_key_name"]: row for row in totals}
 
     summaries: list[ApiKeySpendSummary] = []
     for key in keys:
@@ -242,7 +264,7 @@ async def get_api_key_spend_summary(
         if key.budget_usd is not None:
             start_ts = window_starts[key.name]
             period_start = datetime.fromtimestamp(start_ts, tz=UTC)
-            period_spend = period_spend_by_name.get(key.name, 0.0)
+            period_spend = float(row.get("period_cost", 0.0))
         summaries.append(
             ApiKeySpendSummary(
                 name=key.name,
@@ -267,7 +289,7 @@ async def get_api_key_usage(
     end_date: str | None = Query(None, description="ISO8601 end datetime"),
 ) -> ApiKeyUsageResponse:
     """Detailed usage for one API key over a date range, defaulting to 30 days."""
-    from llm_proxy.api.routers.logs import _parse_iso_datetime_to_ts
+    from llm_proxy.api.routers.logs import _parse_iso_datetime_to_ts, run_on_session_factory
 
     repo = get_api_key_repository(session)
     api_key = await _check_key_ownership(name, request, session, repo)
@@ -275,34 +297,43 @@ async def get_api_key_usage(
     start_ts = _parse_iso_datetime_to_ts(start_date)
     end_ts = _parse_iso_datetime_to_ts(end_date, is_end_date=True)
 
-    usage_repo = UsageRepository(session)
-    # One AsyncSession proxies a single connection, so run sequentially. The view
-    # spans everything billed on the key's behalf (endpoint requests plus the
-    # routing judge's own rows), scoped by owner because key names are reusable
-    # after rename/delete while old rows keep the name.
+    # The view spans everything billed on the key's behalf (endpoint requests
+    # plus the routing judge's own rows), scoped by owner because key names are
+    # reusable after rename/delete while old rows keep the name.
     owner_id = api_key.user_id
-    summary = await usage_repo.get_usage_stats(
-        start_ts=start_ts,
-        end_ts=end_ts,
-        log_type=BILLABLE_SPEND_LOG_TYPES,
-        user_id=owner_id,
-        api_key_name=name,
-    )
-    by_model = await usage_repo.get_usage_by_model(
-        start_ts=start_ts,
-        end_ts=end_ts,
-        log_type=BILLABLE_SPEND_LOG_TYPES,
-        include_ttft=False,
-        user_id=owner_id,
-        api_key_name=name,
-    )
-    daily_usage = await usage_repo.get_daily_usage(
-        start_ts=start_ts,
-        end_ts=end_ts,
-        log_type=BILLABLE_SPEND_LOG_TYPES,
-        user_id=owner_id,
-        api_key_name=name,
-    )
+    readonly_kwargs: dict[str, Any] = {
+        "start_ts": start_ts,
+        "end_ts": end_ts,
+        "log_type": BILLABLE_SPEND_LOG_TYPES,
+        "user_id": owner_id,
+        "api_key_name": name,
+    }
+    factory = _usage_session_factory(session)
+
+    async def _exec[T](query: Callable[[UsageRepository], Awaitable[T]]) -> T:
+        if factory is None:
+            return await query(UsageRepository(session))
+        return await run_on_session_factory(factory, UsageRepository, query)
+
+    async def _get_summary() -> dict[str, Any]:
+        return await _exec(lambda repo: repo.get_usage_stats(**readonly_kwargs))
+
+    async def _get_by_model() -> list[dict[str, Any]]:
+        return await _exec(
+            lambda repo: repo.get_usage_by_model(**readonly_kwargs, include_ttft=False)
+        )
+
+    async def _get_daily() -> list[dict[str, Any]]:
+        return await _exec(lambda repo: repo.get_daily_usage(**readonly_kwargs))
+
+    if factory is None:
+        summary = await _get_summary()
+        by_model = await _get_by_model()
+        daily_usage = await _get_daily()
+    else:
+        summary, by_model, daily_usage = await asyncio.gather(
+            _get_summary(), _get_by_model(), _get_daily()
+        )
 
     return ApiKeyUsageResponse(
         summary=UsageSummary(

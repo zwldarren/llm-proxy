@@ -6,12 +6,12 @@ from itertools import batched
 from threading import RLock
 from typing import Any
 
-from sqlalchemy import Text, func, inspect, literal, or_, select, tuple_, update
+from sqlalchemy import and_, case, func, inspect, literal, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from llm_proxy.database.repositories.base_usage import BaseUsageRepository
+from llm_proxy.database.repositories.base_usage import CANCELLED_STATUS_CODE, BaseUsageRepository
 from llm_proxy.database.tables import AuditSequence, FeedbackRecord, RequestLog
 
 #: Content hash algorithm version stamped on audit rows (this repository owns
@@ -139,8 +139,46 @@ class LogRepository(BaseUsageRepository):
                 projection.append(literal(None).label(name))
         return projection
 
+    _LIST_LOG_COLUMNS: tuple[str, ...] = (
+        "id",
+        "timestamp",
+        "request_id",
+        "trace_id",
+        "endpoint",
+        "log_type",
+        "method",
+        "status_code",
+        "response_time_ms",
+        "ttft_ms",
+        "user_identity",
+        "model",
+        "provider",
+        "provider_key_id",
+        "provider_key_label",
+        "api_key_name",
+        "auth_method",
+        "client_ip",
+        "error_message",
+        "prompt_tokens",
+        "completion_tokens",
+        "total_tokens",
+        "cost_usd",
+        "cache_creation_input_tokens",
+        "cache_read_input_tokens",
+        "cached_prompt_tokens",
+        "fallback_count",
+        "event_type",
+        "action_category",
+        "resource_type",
+        "outcome",
+        "log_metadata",
+    )
+
     async def _build_api_log_projection(self) -> list[Any]:
         return await self._build_column_projection(self._API_LOG_COLUMNS)
+
+    async def _build_list_log_projection(self) -> list[Any]:
+        return await self._build_column_projection(self._LIST_LOG_COLUMNS)
 
     @staticmethod
     def _normalize_api_log_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -149,6 +187,12 @@ class LogRepository(BaseUsageRepository):
         row["request_body"] = row.get("request_body") or {}
         row["response_headers"] = row.get("response_headers") or {}
         row["response_body"] = row.get("response_body") or {}
+        row["log_metadata"] = row.get("log_metadata") or {}
+        return row
+
+    @staticmethod
+    def _normalize_list_log_row(row: dict[str, Any]) -> dict[str, Any]:
+        """Normalize list-view rows without touching excluded body/header columns."""
         row["log_metadata"] = row.get("log_metadata") or {}
         return row
 
@@ -553,6 +597,152 @@ class LogRepository(BaseUsageRepository):
             filters.append(RequestLog.fallback_count == 0)
         return filters
 
+    @staticmethod
+    def _build_search_filter(table: Any, search: str) -> Any:
+        """Shared metadata search predicate for both log list paths.
+
+        Request/response bodies are excluded on purpose: casting per-row
+        overflow JSON pages to text for LIKE scans every page twice (COUNT and
+        page query) on large stores.
+        """
+        pattern = f"%{search}%"
+        return or_(
+            table.c.model.ilike(pattern),
+            table.c.provider.ilike(pattern),
+            table.c.endpoint.ilike(pattern),
+            table.c.request_id.ilike(pattern),
+            table.c.trace_id.ilike(pattern),
+            table.c.user_identity.ilike(pattern),
+            table.c.api_key_name.ilike(pattern),
+            table.c.error_message.ilike(pattern),
+        )
+
+    async def has_matching_logs(
+        self,
+        *,
+        start_ts: float | None = None,
+        end_ts: float | None = None,
+        log_type: str | Sequence[str] | None = "endpoint",
+        user_id: int | None = None,
+        model: str | None = None,
+    ) -> bool:
+        """Whether at least one row matches, as a single LIMIT 1 index probe."""
+        filters = self._build_time_filters(
+            start_ts=start_ts,
+            end_ts=end_ts,
+            log_type=log_type,
+            user_id=user_id,
+            model=model,
+        )
+        stmt = select(literal(1)).select_from(RequestLog)
+        if filters:
+            stmt = stmt.where(*filters)
+        result = await self.session.execute(stmt.limit(1))
+        return result.scalar_one_or_none() is not None
+
+    async def get_request_status_summary(
+        self,
+        *,
+        start_ts: float | None = None,
+        end_ts: float | None = None,
+        log_type: str | Sequence[str] | None = "endpoint",
+        user_id: int | None = None,
+        model: str | None = None,
+    ) -> dict[str, float | int | bool | None]:
+        """Request count, cancellation count, success rate, and row existence.
+
+        Reads only ``log_type``, ``timestamp``, and ``status_code`` so the query
+        stays inside ``ix_request_logs_log_type_ts_status`` instead of traversing
+        inline JSON body overflow pages for unused token/cost columns.
+
+        ``has_rows`` reports whether any row matches the original filter, which
+        differs from ``total_requests`` on spend views where judge/batch rows
+        are not requests. It lets the empty-window fallback skip rescanning
+        ``request_logs`` when the window truly holds no rows.
+        """
+        is_log_type_seq = isinstance(log_type, Sequence) and not isinstance(log_type, str)
+        effective_log_type: str | Sequence[str] | None = log_type
+        if self._counts_only_endpoint_rows(log_type):
+            if not is_log_type_seq or self.REQUEST_LOG_TYPE not in log_type:
+                has_rows = await self.has_matching_logs(
+                    start_ts=start_ts,
+                    end_ts=end_ts,
+                    log_type=log_type,
+                    user_id=user_id,
+                    model=model,
+                )
+                return {
+                    "total_requests": 0,
+                    "cancelled_requests": 0,
+                    "success_rate": None,
+                    "has_rows": has_rows,
+                }
+            effective_log_type = self.REQUEST_LOG_TYPE
+
+        filters = self._build_time_filters(
+            start_ts=start_ts,
+            end_ts=end_ts,
+            log_type=effective_log_type,
+            user_id=user_id,
+            model=model,
+        )
+        stmt = select(
+            func.count().label("total_requests"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            and_(RequestLog.status_code >= 200, RequestLog.status_code < 300),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("success_count"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (RequestLog.status_code == CANCELLED_STATUS_CODE, 1),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("cancelled_count"),
+        ).select_from(RequestLog)
+        if filters:
+            stmt = stmt.where(*filters)
+
+        row = (await self.session.execute(stmt)).one()
+        total_requests = int(row.total_requests)
+        success_count = int(row.success_count)
+        cancelled_requests = int(row.cancelled_count)
+        completed_requests = total_requests - cancelled_requests
+        success_rate = (
+            (success_count / completed_requests * 100) if completed_requests > 0 else None
+        )
+        has_rows = total_requests > 0
+        if (
+            not has_rows
+            and is_log_type_seq
+            and any(name != self.REQUEST_LOG_TYPE for name in log_type)
+        ):
+            # The count narrowed a spend view to endpoint rows; other row kinds
+            # may still exist in the window.
+            has_rows = await self.has_matching_logs(
+                start_ts=start_ts,
+                end_ts=end_ts,
+                log_type=log_type,
+                user_id=user_id,
+                model=model,
+            )
+        return {
+            "total_requests": total_requests,
+            "cancelled_requests": cancelled_requests,
+            "success_rate": success_rate,
+            "has_rows": has_rows,
+        }
+
     async def count_fallback_requests(
         self,
         *,
@@ -595,7 +785,8 @@ class LogRepository(BaseUsageRepository):
         trace_id: str | None = None,
         user_id: int | None = None,
         had_fallback: bool | None = None,
-    ) -> tuple[list[dict[str, Any]], int]:
+        include_count: bool = True,
+    ) -> tuple[list[dict[str, Any]], int | None]:
         if page < 1:
             page = 1
         if page_size < 1:
@@ -631,27 +822,16 @@ class LogRepository(BaseUsageRepository):
         filters = self._apply_user_id_filter(filters, user_id)
         filters = self._apply_fallback_filter(filters, had_fallback)
         if search:
-            pattern = f"%{search}%"
-            filters.append(
-                or_(
-                    RequestLog.error_message.like(pattern),
-                    RequestLog.request_body.cast(Text).like(pattern),
-                    RequestLog.response_body.cast(Text).like(pattern),
-                    RequestLog.model.like(pattern),
-                    RequestLog.provider.like(pattern),
-                    RequestLog.api_key_name.like(pattern),
-                    RequestLog.endpoint.like(pattern),
-                    RequestLog.user_identity.like(pattern),
-                    RequestLog.request_id.like(pattern),
-                )
-            )
+            filters.append(self._build_search_filter(RequestLog.__table__, search))
 
-        count_stmt = select(func.count()).select_from(RequestLog)
-        if filters:
-            count_stmt = count_stmt.where(*filters)
-        total = int((await self.session.execute(count_stmt)).scalar_one())
+        total: int | None = None
+        if include_count:
+            count_stmt = select(func.count()).select_from(RequestLog)
+            if filters:
+                count_stmt = count_stmt.where(*filters)
+            total = int((await self.session.execute(count_stmt)).scalar_one())
 
-        projection = await self._build_api_log_projection()
+        projection = await self._build_list_log_projection()
         stmt = (
             select(*projection)
             .select_from(RequestLog.__table__)
@@ -662,43 +842,8 @@ class LogRepository(BaseUsageRepository):
         stmt = stmt.offset((page - 1) * page_size).limit(page_size)
 
         result = await self.session.execute(stmt)
-        rows = [self._normalize_api_log_row(dict(row)) for row in result.mappings().all()]
+        rows = [self._normalize_list_log_row(dict(row)) for row in result.mappings().all()]
         return (rows, total)
-
-    _CURSOR_LOG_COLUMNS: tuple[str, ...] = (
-        "id",
-        "timestamp",
-        "request_id",
-        "trace_id",
-        "endpoint",
-        "log_type",
-        "method",
-        "status_code",
-        "response_time_ms",
-        "ttft_ms",
-        "user_identity",
-        "model",
-        "provider",
-        "api_key_name",
-        "auth_method",
-        "client_ip",
-        "error_message",
-        "prompt_tokens",
-        "completion_tokens",
-        "total_tokens",
-        "cost_usd",
-        "cache_creation_input_tokens",
-        "cache_read_input_tokens",
-        "cached_prompt_tokens",
-        "fallback_count",
-        "event_type",
-        "action_category",
-        "resource_type",
-        "outcome",
-    )
-
-    async def _build_cursor_log_projection(self) -> list[Any]:
-        return await self._build_column_projection(self._CURSOR_LOG_COLUMNS)
 
     @staticmethod
     def _decode_cursor(cursor: str) -> tuple[float, int]:
@@ -767,18 +912,7 @@ class LogRepository(BaseUsageRepository):
         filters = self._apply_user_id_filter(filters, user_id)
         filters = self._apply_fallback_filter(filters, had_fallback)
         if search:
-            pattern = f"%{search}%"
-            filters.append(
-                or_(
-                    table.c.model.ilike(pattern),
-                    table.c.provider.ilike(pattern),
-                    table.c.endpoint.ilike(pattern),
-                    table.c.request_id.ilike(pattern),
-                    table.c.user_identity.ilike(pattern),
-                    table.c.api_key_name.ilike(pattern),
-                    table.c.error_message.ilike(pattern),
-                )
-            )
+            filters.append(self._build_search_filter(table, search))
 
         total: int | None = None
         if include_count:
@@ -787,7 +921,7 @@ class LogRepository(BaseUsageRepository):
                 count_stmt = count_stmt.where(*filters)
             total = int((await self.session.execute(count_stmt)).scalar_one_or_none() or 0)
 
-        projection = await self._build_cursor_log_projection()
+        projection = await self._build_list_log_projection()
 
         going_backward = before_cursor is not None
         if going_backward:
@@ -811,15 +945,16 @@ class LogRepository(BaseUsageRepository):
             stmt = stmt.where(*filters)
 
         result = await self.session.execute(stmt)
-        rows = [dict(row) for row in result.mappings().all()]
+        raw_rows = [self._normalize_list_log_row(dict(row)) for row in result.mappings().all()]
 
-        rows = rows[:limit]
+        has_more_rows = len(raw_rows) > limit
+        rows = raw_rows[:limit]
 
         if going_backward:
             rows.reverse()
 
         next_cursor: str | None = None
-        if rows:
+        if rows and (going_backward or has_more_rows):
             last = rows[-1]
             next_cursor = self._encode_cursor(last["timestamp"], last["id"])
 
@@ -832,6 +967,8 @@ class LogRepository(BaseUsageRepository):
         end_ts: float | None = None,
         log_type: str | None = None,
         user_id: int | None = None,
+        include_count: bool = True,
+        exists_only: bool = False,
     ) -> dict[str, Any]:
         table = RequestLog.__table__
         filters: list[Any] = []
@@ -843,16 +980,38 @@ class LogRepository(BaseUsageRepository):
             filters.append(table.c.log_type == log_type)
         filters = self._apply_user_id_filter(filters, user_id)
 
-        max_ts_stmt = select(func.max(table.c.timestamp)).select_from(table)
-        count_stmt = select(func.count()).select_from(table)
+        if exists_only:
+            exists_stmt = select(literal(1)).select_from(table)
+            if filters:
+                exists_stmt = exists_stmt.where(*filters)
+            exists = (await self.session.execute(exists_stmt.limit(1))).scalar_one_or_none()
+            return {"latest_timestamp": None, "total": None, "has_logs": exists is not None}
+
+        if not include_count:
+            max_ts_stmt = select(func.max(table.c.timestamp)).select_from(table)
+            if filters:
+                max_ts_stmt = max_ts_stmt.where(*filters)
+            max_ts = (await self.session.execute(max_ts_stmt)).scalar_one_or_none()
+            return {
+                "latest_timestamp": max_ts,
+                "total": None,
+                "has_logs": max_ts is not None,
+            }
+
+        stats_stmt = select(
+            func.max(table.c.timestamp).label("latest_timestamp"),
+            func.count().label("total"),
+        ).select_from(table)
         if filters:
-            max_ts_stmt = max_ts_stmt.where(*filters)
-            count_stmt = count_stmt.where(*filters)
+            stats_stmt = stats_stmt.where(*filters)
+        row = (await self.session.execute(stats_stmt)).one()
+        count = int(row.total or 0)
 
-        max_ts = (await self.session.execute(max_ts_stmt)).scalar_one_or_none()
-        count = int((await self.session.execute(count_stmt)).scalar_one_or_none() or 0)
-
-        return {"latest_timestamp": max_ts, "total": count}
+        return {
+            "latest_timestamp": row.latest_timestamp,
+            "total": count,
+            "has_logs": count > 0,
+        }
 
     async def delete_old_logs(
         self, *, older_than_ts: float, log_type: str | None = None, user_id: int | None = None

@@ -306,10 +306,18 @@ describe("HomeView", () => {
   });
 
   it("shows the first-request checklist until an endpoint request exists", async () => {
-    vi.mocked(logsApi.getLogStats).mockResolvedValueOnce({ latest_timestamp: null, total: 0 });
+    vi.mocked(logsApi.getLogStats).mockResolvedValueOnce({
+      latest_timestamp: null,
+      total: null,
+      has_logs: false,
+    });
     const wrapper = mountHome();
     await flushPromises();
 
+    expect(logsApi.getLogStats).toHaveBeenCalledWith({
+      log_type: "endpoint",
+      exists_only: true,
+    });
     expect(wrapper.find("[data-test='setup-checklist']").exists()).toBe(true);
     expect(wrapper.find("[data-test='strip']").exists()).toBe(false);
   });

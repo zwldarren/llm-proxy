@@ -6,6 +6,7 @@ from enum import StrEnum
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -208,6 +209,10 @@ async def list_logs(
             "(unknown) and match neither value."
         ),
     ),
+    include_count: bool = Query(
+        True,
+        description="Compute total matching row count; set false for adjacent-page prefetches",
+    ),
 ) -> LogListResponse:
     user_filter = await _get_user_filter(request, session)
     repo = LogRepository(session)
@@ -225,8 +230,6 @@ async def list_logs(
         status_code_max = status_code_to
 
     if cursor is not None or before_cursor is not None:
-        include_count = cursor is None and before_cursor is None
-
         items, total, next_cursor = await repo.get_logs_cursor(
             cursor=cursor,
             before_cursor=before_cursor,
@@ -244,12 +247,12 @@ async def list_logs(
             log_type=log_type,
             search=search,
             trace_id=trace_id,
-            include_count=include_count,
+            include_count=False,
             user_id=user_filter,
             had_fallback=had_fallback,
         )
 
-        has_more = next_cursor is not None and len(items) >= limit
+        has_more = next_cursor is not None
 
         return LogListResponse(
             items=[LogListItem.model_validate(item) for item in items],
@@ -276,6 +279,7 @@ async def list_logs(
         trace_id=trace_id,
         user_id=user_filter,
         had_fallback=had_fallback,
+        include_count=include_count,
     )
 
     return LogListResponse(
@@ -286,7 +290,13 @@ async def list_logs(
     )
 
 
-@router.get("/stats", response_model=dict)
+class LogStatsResponse(BaseModel):
+    latest_timestamp: float | None = None
+    total: int | None = None
+    has_logs: bool
+
+
+@router.get("/stats", response_model=LogStatsResponse)
 async def get_log_stats(
     *,
     request: Request,
@@ -294,19 +304,38 @@ async def get_log_stats(
     start_date: str | None = Query(None),
     end_date: str | None = Query(None),
     log_type: str | None = Query(None, description="Filter by log type (audit, endpoint)"),
-) -> dict:
-    """Latest timestamp and total count, for the auto-refreshing logs view."""
+    include_count: bool = Query(
+        True, description="Include total matching count (set false for latest-timestamp polling)"
+    ),
+    exists_only: bool = Query(
+        False, description="Only check whether at least one matching row exists (LIMIT 1)"
+    ),
+) -> LogStatsResponse:
+    """Latest timestamp, existence, and optional total count for the logs and onboarding views."""
     user_filter = await _get_user_filter(request, session)
     repo = LogRepository(session)
     start_ts = _parse_iso_datetime_to_ts(start_date)
     end_ts = _parse_iso_datetime_to_ts(end_date, is_end_date=True)
 
-    return await repo.get_log_stats(
+    stats = await repo.get_log_stats(
         start_ts=start_ts,
         end_ts=end_ts,
         log_type=log_type,
         user_id=user_filter,
+        include_count=include_count,
+        exists_only=exists_only,
     )
+    return LogStatsResponse.model_validate(stats)
+
+
+async def run_on_session_factory[RepoT: BaseUsageRepository](
+    factory: Callable[[], Any],
+    repo_cls: Callable[[AsyncSession], RepoT],
+    query: Callable[[RepoT], Awaitable[Any]],
+) -> Any:
+    """Run one repository query on a short-lived session from ``factory``."""
+    async with factory() as session:
+        return await query(repo_cls(session))
 
 
 async def _on_own_session[RepoT: BaseUsageRepository](
@@ -318,8 +347,7 @@ async def _on_own_session[RepoT: BaseUsageRepository](
     An AsyncSession proxies a single connection, so concurrent aggregations cannot
     share one.
     """
-    async with get_session_factory()() as session:
-        return await query(repo_cls(session))
+    return await run_on_session_factory(get_session_factory(), repo_cls, query)
 
 
 async def _fetch_usage_from_repo(
@@ -344,10 +372,9 @@ async def _fetch_usage_from_repo(
         "model": model,
     }
 
-    summary, by_provider, by_model, daily_usage = await asyncio.gather(
+    summary, (by_provider, by_model), daily_usage = await asyncio.gather(
         _on_own_session(repo_cls, lambda repo: repo.get_usage_stats(**filters)),
-        _on_own_session(repo_cls, lambda repo: repo.get_usage_by_provider(**filters)),
-        _on_own_session(repo_cls, lambda repo: repo.get_usage_by_model(**filters)),
+        _on_own_session(repo_cls, lambda repo: repo.get_usage_by_provider_and_model(**filters)),
         _on_own_session(
             repo_cls,
             lambda repo: repo.get_daily_usage(**filters, tz_offset_minutes=tz_offset_minutes),
@@ -365,26 +392,30 @@ def _hourly_bucket_start_utc(bucket: str, tz_offset_minutes: int) -> str | None:
     return (local_start - timedelta(minutes=tz_offset_minutes)).isoformat().replace("+00:00", "Z")
 
 
+_EMPTY_INT_METRICS = (
+    "requests",
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_tokens",
+    "cache_read_tokens",
+    "cached_prompt_tokens",
+)
+
+
+def _metrics_are_empty(row: dict[str, Any], *, prefix: str = "") -> bool:
+    return (
+        all(safe_int(row.get(f"{prefix}{field}", 0)) == 0 for field in _EMPTY_INT_METRICS)
+        and safe_float(row.get(f"{prefix}cost", 0.0)) == 0.0
+    )
+
+
 def _usage_summary_is_empty(summary: dict) -> bool:
     """Whether a usage aggregate carries no cost or token evidence at all.
 
     ``total_requests`` alone is not enough: on a spend view it is zero when the
     window holds only batch or judge rows, which still carry billable cost.
     """
-    return (
-        all(
-            safe_int(summary.get(field, 0)) == 0
-            for field in (
-                "total_requests",
-                "total_input_tokens",
-                "total_output_tokens",
-                "total_cache_creation_tokens",
-                "total_cache_read_tokens",
-                "total_cached_prompt_tokens",
-            )
-        )
-        and safe_float(summary.get("total_cost", 0.0)) == 0.0
-    )
+    return _metrics_are_empty(summary, prefix="total_")
 
 
 def _token_breakdown(item: dict) -> dict[str, int]:
@@ -441,8 +472,8 @@ async def get_usage_stats(
         "tz_offset_minutes": tz_offset_minutes,
     }
 
-    # The four usage aggregations and the request_logs summary are independent; they
-    # run concurrently on short-lived sessions, which roughly quarters latency.
+    # The usage aggregations and the request_logs status/fallback counts are
+    # independent; they run concurrently on short-lived sessions.
     (
         (summary_dict, by_provider_dicts, by_model_dicts, daily_usage_dicts),
         log_summary,
@@ -451,7 +482,7 @@ async def get_usage_stats(
         _fetch_usage_from_repo(UsageRepository, **usage_filters),
         _on_own_session(
             LogRepository,
-            lambda repo: repo.get_usage_stats(
+            lambda repo: repo.get_request_status_summary(
                 start_ts=start_ts,
                 end_ts=end_ts,
                 log_type=log_types,
@@ -486,8 +517,9 @@ async def get_usage_stats(
 
     # Fall back to request_logs when usage_records holds no cost or token evidence
     # for the window. A zero request count alone is not empty: batch and judge
-    # spend carries no request, and request_logs cannot reproduce that cost.
-    if _usage_summary_is_empty(summary_dict):
+    # spend carries no request, and request_logs cannot reproduce that cost. When
+    # log_summary proves the window has no rows at all there is nothing to copy.
+    if _usage_summary_is_empty(summary_dict) and log_summary.get("has_rows", True):
         (
             summary_dict,
             by_provider_dicts,
@@ -555,6 +587,11 @@ async def get_usage_stats(
     )
 
 
+def _hourly_buckets_are_empty(buckets: list[dict[str, Any]]) -> bool:
+    """Whether hourly aggregates carry no request, token, or cost evidence."""
+    return all(_metrics_are_empty(bucket) for bucket in buckets)
+
+
 @router.get("/usage-stats/hourly", response_model=HourlyUsageResponse)
 async def get_hourly_usage_stats(
     *,
@@ -597,11 +634,21 @@ async def get_hourly_usage_stats(
         "tz_offset_minutes": tz_offset_minutes,
     }
 
-    buckets = await UsageRepository(session).get_hourly_usage(**filters)
+    usage_repo = UsageRepository(session)
+    buckets = await usage_repo.get_hourly_usage(**filters)
+    log_repo = LogRepository(session)
 
-    # Mirror /usage-stats: fall back to request_logs when usage_records has no rows.
-    if sum(safe_int(b.get("requests", 0)) for b in buckets) == 0:
-        buckets = await LogRepository(session).get_hourly_usage(**filters)
+    # Mirror /usage-stats: fall back to request_logs only when usage_records has
+    # no evidence (a spend-only window with cost still must not be replaced) and
+    # request_logs actually holds matching rows.
+    if _hourly_buckets_are_empty(buckets) and await log_repo.has_matching_logs(
+        start_ts=start_ts,
+        end_ts=end_ts,
+        log_type=filters["log_type"],
+        user_id=user_filter,
+        model=model,
+    ):
+        buckets = await log_repo.get_hourly_usage(**filters)
 
     return HourlyUsageResponse(
         buckets=[
@@ -626,6 +673,11 @@ async def get_hourly_usage_stats(
     )
 
 
+#: Audit rows read per query during integrity verification, bounding both the
+#: result set and the number of JSON bodies held in memory at once.
+_AUDIT_VERIFY_BATCH_SIZE = 500
+
+
 @router.get("/audit/verify-integrity", dependencies=[Depends(require_admin_role)])
 async def verify_audit_integrity(
     *,
@@ -639,76 +691,88 @@ async def verify_audit_integrity(
     ``content_hash`` must match its content. Returns ``valid``, ``verified_count``
     and the violations found.
     """
-    stmt = (
-        select(RequestLog)
-        .where(RequestLog.log_type == LogType.AUDIT)
-        .where(RequestLog.sequence_number.isnot(None))
-        .order_by(RequestLog.sequence_number)
-    )
-
-    if start_sequence is not None:
-        stmt = stmt.where(RequestLog.sequence_number >= start_sequence)
-    if end_sequence is not None:
-        stmt = stmt.where(RequestLog.sequence_number <= end_sequence)
-
-    result = await session.execute(stmt)
-    logs = list(result.scalars().all())
-
-    if not logs:
-        return {"valid": True, "verified_count": 0, "errors": []}
-
     errors: list[dict[str, object]] = []
     previous_chain_hash: str | None = None
+    verified_count = 0
+    last_sequence: int | None = None
 
-    for log in logs:
-        if log.sequence_number is None or log.content_hash is None:
-            errors.append(
-                {
-                    "sequence": log.sequence_number,
-                    "error": "Missing integrity fields",
-                }
-            )
-            continue
-
-        # Sequence 1 chains from "GENESIS". A filtered range starts without the
-        # previous chain hash, so its first row skips the chain check.
-        if log.sequence_number == 1:
-            expected_previous_hash = "GENESIS"
-        elif previous_chain_hash is None:
-            expected_previous_hash = None
-        else:
-            expected_previous_hash = previous_chain_hash
-
-        if expected_previous_hash is not None and log.previous_hash != expected_previous_hash:
-            errors.append(
-                {
-                    "sequence": log.sequence_number,
-                    "error": "Chain broken: previous_hash mismatch",
-                    "expected": expected_previous_hash,
-                    "actual": log.previous_hash,
-                }
-            )
-
-        expected_content_hash = compute_content_hash(_build_audit_content_hash_data(log))
-
-        if log.content_hash != expected_content_hash:
-            errors.append(
-                {
-                    "sequence": log.sequence_number,
-                    "error": "Content hash mismatch - possible tampering",
-                }
-            )
-
-        # This log's chain hash feeds the next iteration.
-        previous_chain_hash = compute_chain_hash(
-            log.sequence_number,
-            log.content_hash,
-            log.previous_hash,
+    while True:
+        stmt = (
+            select(RequestLog)
+            .where(RequestLog.log_type == LogType.AUDIT)
+            .where(RequestLog.sequence_number.isnot(None))
         )
+        if start_sequence is not None:
+            stmt = stmt.where(RequestLog.sequence_number >= start_sequence)
+        if end_sequence is not None:
+            stmt = stmt.where(RequestLog.sequence_number <= end_sequence)
+        if last_sequence is not None:
+            stmt = stmt.where(RequestLog.sequence_number > last_sequence)
+        stmt = stmt.order_by(RequestLog.sequence_number).limit(_AUDIT_VERIFY_BATCH_SIZE)
+
+        result = await session.execute(stmt)
+        logs = list(result.scalars().all())
+        if not logs:
+            break
+
+        for log in logs:
+            verified_count += 1
+            if log.sequence_number is None or log.content_hash is None:
+                errors.append(
+                    {
+                        "sequence": log.sequence_number,
+                        "error": "Missing integrity fields",
+                    }
+                )
+                continue
+
+            # Sequence 1 chains from "GENESIS". A filtered range starts without the
+            # previous chain hash, so its first row skips the chain check.
+            if log.sequence_number == 1:
+                expected_previous_hash = "GENESIS"
+            elif previous_chain_hash is None:
+                expected_previous_hash = None
+            else:
+                expected_previous_hash = previous_chain_hash
+
+            if expected_previous_hash is not None and log.previous_hash != expected_previous_hash:
+                errors.append(
+                    {
+                        "sequence": log.sequence_number,
+                        "error": "Chain broken: previous_hash mismatch",
+                        "expected": expected_previous_hash,
+                        "actual": log.previous_hash,
+                    }
+                )
+
+            expected_content_hash = compute_content_hash(_build_audit_content_hash_data(log))
+
+            if log.content_hash != expected_content_hash:
+                errors.append(
+                    {
+                        "sequence": log.sequence_number,
+                        "error": "Content hash mismatch - possible tampering",
+                    }
+                )
+
+            # This log's chain hash feeds the next iteration.
+            previous_chain_hash = compute_chain_hash(
+                log.sequence_number,
+                log.content_hash,
+                log.previous_hash,
+            )
+
+        next_sequence = logs[-1].sequence_number
+        if next_sequence is None:
+            break
+        last_sequence = next_sequence
+        # Drop this batch from the identity map so previous rows and their JSON
+        # bodies are not retained while later batches are verified.
+        session.expunge_all()
 
     return {
         "valid": len(errors) == 0,
-        "verified_count": len(logs),
+        "verified_count": verified_count,
         "errors": errors,
     }
 

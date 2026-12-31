@@ -1033,3 +1033,75 @@ describe("LogsView deep-link filters", () => {
     invalidWrapper.unmount();
   });
 });
+
+describe("LogsView pagination count", () => {
+  const stubs = {
+    AppLayout: AppLayoutStub,
+    Card: CardStub,
+    Button: ButtonStub,
+    Input: InputStub,
+    Tooltip: TooltipStub,
+    TooltipTrigger: TooltipTriggerStub,
+    TooltipContent: TooltipContentStub,
+  };
+
+  it("skips COUNT when paging past page 1 but requests it on page 1 and page-size changes", async () => {
+    const { logsApi } = await import("@/services/api/logs");
+    const listResponse = (page: number, pageSize = 20) => ({
+      items: [],
+      total: 42,
+      page,
+      page_size: pageSize,
+    });
+    vi.mocked(logsApi.getLogs).mockResolvedValueOnce(listResponse(1));
+
+    vi.useFakeTimers();
+    try {
+      const wrapper = mount(LogsView, { global: { stubs } });
+      await vi.advanceTimersByTimeAsync(0);
+      // Initial load still asks for the total so pagination can be rendered.
+      expect(
+        vi.mocked(logsApi.getLogs).mock.calls.some(([filter]) => filter?.include_count !== false)
+      ).toBe(true);
+
+      vi.clearAllMocks();
+      vi.mocked(logsApi.getLogs).mockResolvedValueOnce(listResponse(2));
+      const vm = wrapper.vm as unknown as {
+        goToPage: (page: number) => void;
+        pageSize: number;
+      };
+      vm.goToPage(2);
+      await vi.advanceTimersByTimeAsync(0);
+
+      const page2Calls = vi
+        .mocked(logsApi.getLogs)
+        .mock.calls.filter(([filter]) => filter?.page === 2);
+      expect(page2Calls.length).toBeGreaterThanOrEqual(1);
+      expect(page2Calls.some(([filter]) => filter?.include_count === false)).toBe(true);
+
+      vi.clearAllMocks();
+      vi.mocked(logsApi.getLogs).mockResolvedValueOnce(listResponse(1));
+      vm.goToPage(1);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(
+        vi
+          .mocked(logsApi.getLogs)
+          .mock.calls.some(([filter]) => filter?.page === 1 && filter?.include_count !== false)
+      ).toBe(true);
+
+      vi.clearAllMocks();
+      vi.mocked(logsApi.getLogs).mockResolvedValueOnce(listResponse(1, 50));
+      vm.pageSize = 50;
+      await vi.advanceTimersByTimeAsync(0);
+      const resizedCalls = vi
+        .mocked(logsApi.getLogs)
+        .mock.calls.filter(([filter]) => filter?.page_size === 50);
+      expect(resizedCalls.length).toBeGreaterThanOrEqual(1);
+      expect(resizedCalls.some(([filter]) => filter?.include_count !== false)).toBe(true);
+
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

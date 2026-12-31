@@ -43,10 +43,19 @@ export interface AutoRefreshControls {
  */
 export function useAutoRefresh(options: AutoRefreshOptions = {}): AutoRefreshControls {
   const autoRefresh = ref(true);
+  // Prevent overlapping async ticks when a refresh takes longer than `interval`.
+  let inFlight = false;
 
   const { pause, resume } = useIntervalFn(
     () => {
-      if (!options.shouldPauseRefresh?.()) void options.onRefresh?.();
+      if (inFlight || options.shouldPauseRefresh?.()) return;
+      const result = options.onRefresh?.();
+      if (result && typeof (result as Promise<unknown>).finally === "function") {
+        inFlight = true;
+        void (result as Promise<unknown>).finally(() => {
+          inFlight = false;
+        });
+      }
     },
     options.interval ?? 5000,
     // The interval only starts when the consumer calls startAutoRefresh().

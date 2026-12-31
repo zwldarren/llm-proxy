@@ -81,6 +81,6 @@ async def test_key_spend_summary_is_scoped_to_the_owner() -> None:
     """The grouped summary query applies the same owner scope."""
     session = _StubSession()
 
-    await UsageRepository(session).get_spend_since_by_api_key({"key-1": 0.0}, user_id=7)
+    await UsageRepository(session).get_spend_by_api_key(user_id=7, period_windows={"key-1": 0.0})
 
     assert "usage_records.user_id = 7" in _literal_sql(session)

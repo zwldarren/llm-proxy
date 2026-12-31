@@ -8,8 +8,8 @@ ids live in their own columns and are never handed to clients.
 
 from typing import Any
 
-from sqlalchemy import or_
-from sqlalchemy.sql import select, tuple_, update
+from sqlalchemy import select, tuple_, update
+from sqlalchemy.orm import defer
 
 from llm_proxy.batch.types import TERMINAL_BATCH_STATUSES
 from llm_proxy.database.repositories.base import BaseRepository
@@ -44,10 +44,15 @@ class BatchRepository(BaseRepository):
         await self.session.flush()
         return record
 
-    async def get_file(self, file_id: str, owner: str) -> BatchFileRecord | None:
+    async def get_file(
+        self, file_id: str, owner: str, *, include_content: bool = True
+    ) -> BatchFileRecord | None:
         stmt = select(BatchFileRecord).where(
             BatchFileRecord.id == file_id, BatchFileRecord.owner == owner
         )
+        if not include_content:
+            # Content can be a 16 MiB JSONL blob; metadata reads must not load it.
+            stmt = stmt.options(defer(BatchFileRecord.content))
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -59,7 +64,11 @@ class BatchRepository(BaseRepository):
         after: str | None = None,
         purpose: str | None = None,
     ) -> list[BatchFileRecord]:
-        stmt = select(BatchFileRecord).where(BatchFileRecord.owner == owner)
+        stmt = (
+            select(BatchFileRecord)
+            .options(defer(BatchFileRecord.content))
+            .where(BatchFileRecord.owner == owner)
+        )
         if purpose is not None:
             stmt = stmt.where(BatchFileRecord.purpose == purpose)
         stmt = await self._apply_cursor(
@@ -71,7 +80,7 @@ class BatchRepository(BaseRepository):
         return list(result.scalars().all())
 
     async def delete_file(self, file_id: str, owner: str) -> bool:
-        record = await self.get_file(file_id, owner)
+        record = await self.get_file(file_id, owner, include_content=False)
         if record is None:
             return False
         await self.session.delete(record)
@@ -113,7 +122,12 @@ class BatchRepository(BaseRepository):
     async def list_jobs(
         self, owner: str, *, limit: int, after: str | None = None
     ) -> list[BatchJobRecord]:
-        stmt = select(BatchJobRecord).where(BatchJobRecord.owner == owner)
+        # Listing only renders metadata; skip the large custom_ids/usage JSON blobs.
+        stmt = (
+            select(BatchJobRecord)
+            .options(defer(BatchJobRecord.custom_ids), defer(BatchJobRecord.usage))
+            .where(BatchJobRecord.owner == owner)
+        )
         stmt = await self._apply_cursor(
             stmt, BatchJobRecord, owner, after, BatchJobRecord.created_at, BatchJobRecord.id
         )
@@ -180,20 +194,21 @@ class BatchRepository(BaseRepository):
         the job's wire object pointing at nothing. An upload that was never
         submitted, and the results of a pruned job, are what this collects.
         """
-        referenced = (
-            select(BatchJobRecord.id)
-            .where(
-                or_(
-                    BatchJobRecord.input_file_id == BatchFileRecord.id,
-                    BatchJobRecord.output_file_id == BatchFileRecord.id,
-                    BatchJobRecord.error_file_id == BatchFileRecord.id,
-                )
-            )
-            .exists()
-        )
+
+        # One NOT EXISTS per reference column so each probe uses its own
+        # single-column index instead of scanning batch_jobs once per file row
+        # behind an OR.
+        def referenced(column: Any) -> Any:
+            return select(BatchJobRecord.id).where(column == BatchFileRecord.id).exists()
+
         return await self.delete_in_batches(
             BatchFileRecord,
-            [BatchFileRecord.created_at < older_than_ts, ~referenced],
+            [
+                BatchFileRecord.created_at < older_than_ts,
+                ~referenced(BatchJobRecord.input_file_id),
+                ~referenced(BatchJobRecord.output_file_id),
+                ~referenced(BatchJobRecord.error_file_id),
+            ],
         )
 
     # ── Cursor paging ─────────────────────────────────────────────────────

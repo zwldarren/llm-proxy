@@ -818,10 +818,14 @@ class TestApiKeyBudgetExpiryAndSpend:
         usage_repo.get_spend_by_api_key = AsyncMock(
             return_value=[
                 {"api_key_name": "plain-key", "requests": 10, "cost": 1.5},
-                {"api_key_name": "budgeted-key", "requests": 5, "cost": 30.0},
+                {
+                    "api_key_name": "budgeted-key",
+                    "requests": 5,
+                    "cost": 30.0,
+                    "period_cost": 12.5,
+                },
             ]
         )
-        usage_repo.get_spend_since_by_api_key = AsyncMock(return_value={"budgeted-key": 12.5})
 
         with (
             patch.object(api_keys_module, "get_api_key_repository", return_value=mock_repo),
@@ -837,8 +841,11 @@ class TestApiKeyBudgetExpiryAndSpend:
         assert data["budgeted-key"]["period_spend_usd"] == 12.5
         assert data["budgeted-key"]["period_start"] is not None
         assert data["budgeted-key"]["budget_period"] == "monthly"
-        # Window spend is fetched for all budgeted keys in a single bulk query.
-        usage_repo.get_spend_since_by_api_key.assert_called_once()
+        # Totals and window spend come from one grouped query keyed by window.
+        usage_repo.get_spend_by_api_key.assert_awaited_once()
+        kwargs = usage_repo.get_spend_by_api_key.await_args.kwargs
+        assert kwargs["user_id"] == 1
+        assert set(kwargs["period_windows"]) == {"budgeted-key"}
 
     @pytest.mark.asyncio
     async def test_spend_summary_non_admin_scoped_to_own_keys(self, client, mock_repo):
@@ -862,7 +869,30 @@ class TestApiKeyBudgetExpiryAndSpend:
         assert response.status_code == 200
         assert [row["name"] for row in response.json()] == ["mine"]
         mock_repo.list_api_keys_by_user.assert_called_once_with(2)
-        usage_repo.get_spend_by_api_key.assert_called_once_with(user_id=2)
+        usage_repo.get_spend_by_api_key.assert_awaited_once_with(user_id=2, period_windows=None)
+
+    @pytest.mark.asyncio
+    async def test_spend_summary_budgeted_key_without_rows_reports_zero_period_spend(
+        self, client, mock_repo
+    ):
+        """A budgeted key absent from the grouped result gets 0.0, not null."""
+        keys = [make_api_key("budgeted-key", budget_usd=50.0, budget_period="monthly")]
+        mock_repo.list_api_keys_by_user = AsyncMock(return_value=keys)
+        usage_repo = AsyncMock()
+        usage_repo.get_spend_by_api_key = AsyncMock(return_value=[])
+
+        with (
+            patch.object(api_keys_module, "get_api_key_repository", return_value=mock_repo),
+            patch.object(api_keys_module, "UsageRepository", return_value=usage_repo),
+        ):
+            response = await client.get("/api/api-keys/spend/summary")
+
+        assert response.status_code == 200
+        row = response.json()[0]
+        assert row["total_spend_usd"] == 0.0
+        assert row["total_requests"] == 0
+        assert row["period_spend_usd"] == 0.0
+        assert row["period_start"] is not None
 
     # --- Per-key usage --------------------------------------------------------
 
@@ -1496,3 +1526,88 @@ class TestAdminRateLimitField:
             response = await client.put("/api/api-keys/k", json={"budget_usd": 200.0})
 
         assert response.status_code == 200, response.text
+
+
+class TestApiKeyUsageSessionStrategy:
+    """The three per-key usage reads fan out only on a real shared engine."""
+
+    @pytest.mark.asyncio
+    async def test_factory_is_disabled_for_mocks_and_memory_sqlite(self, tmp_path):
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        assert api_keys_module._usage_session_factory(AsyncMock()) is None
+
+        memory_engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+        memory_maker = async_sessionmaker(memory_engine, expire_on_commit=False)
+        async with memory_maker() as memory_session:
+            assert api_keys_module._usage_session_factory(memory_session) is None
+        await memory_engine.dispose()
+
+        file_engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/usage.db")
+        file_maker = async_sessionmaker(file_engine, expire_on_commit=False)
+        async with file_maker() as file_session:
+            assert api_keys_module._usage_session_factory(file_session) is not None
+        await file_engine.dispose()
+
+    @pytest.mark.asyncio
+    async def test_usage_endpoint_aggregates_on_short_lived_sessions(self, tmp_path):
+        from types import SimpleNamespace
+
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        from llm_proxy.database.tables import UsageRecord
+
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/usage_e2e.db")
+        async with engine.begin() as conn:
+            await conn.run_sync(UsageRecord.__table__.create)
+        maker = async_sessionmaker(engine, expire_on_commit=False)
+        async with maker() as seed_session:
+            seed_session.add_all(
+                [
+                    UsageRecord(
+                        timestamp=1_700_000_000.0,
+                        api_key_name="key1",
+                        log_type="endpoint",
+                        model="gpt-x",
+                        provider="openai",
+                        prompt_tokens=10,
+                        completion_tokens=5,
+                        cost_usd=1.25,
+                        user_id=1,
+                        status_code=200,
+                    ),
+                    UsageRecord(
+                        timestamp=1_700_000_100.0,
+                        api_key_name="other-key",
+                        log_type="endpoint",
+                        model="gpt-x",
+                        provider="openai",
+                        prompt_tokens=100,
+                        completion_tokens=50,
+                        cost_usd=9.0,
+                        user_id=1,
+                        status_code=200,
+                    ),
+                ]
+            )
+            await seed_session.commit()
+
+        with patch.object(
+            api_keys_module,
+            "_check_key_ownership",
+            new=AsyncMock(return_value=SimpleNamespace(user_id=1)),
+        ):
+            async with maker() as session:
+                response = await api_keys_module.get_api_key_usage(
+                    name="key1",
+                    request=MagicMock(),
+                    session=session,
+                    start_date=None,
+                    end_date=None,
+                )
+
+        assert response.summary.total_cost == 1.25
+        assert response.summary.total_requests == 1
+        assert [row.model for row in response.by_model] == ["gpt-x"]
+        assert [row.date for row in response.daily_usage] == ["2023-11-14"]
+        await engine.dispose()

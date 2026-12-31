@@ -28,8 +28,10 @@ curl -s http://localhost:8080/api/health/ready | jq .
 | 按状态码的错误率 | `GET /api/logs?status_code=…` 或 `status_code_from`/`status_code_to` |
 | 重试与回退 | 日志元数据：`retry_count`、`fallback_count`、`fallback_providers` |
 | 熔断器状态 | `GET /api/config/circuit-breaker`（管理员），另有重置端点 |
-| 最新日志时间戳与总条数（轻量，适合轮询） | `GET /api/logs/stats` |
+| 最新日志时间戳、存在性与可选总条数 | `GET /api/logs/stats`（`include_count=false` 时省略 `total`；`exists_only=true` 时仅执行 `LIMIT 1` 探针，返回 `has_logs` 并将 `latest_timestamp` 与 `total` 设为 `null`） |
 | 客户端断开 | 状态为 **499** 的日志；计入 `summary.cancelled_requests`，不计入成功率 |
+
+`GET /api/logs` 支持 `include_count=false`，用于相邻页预取时跳过 `COUNT(*)` 并返回 `total: null`。其 `search` 参数仅匹配元数据列（`model`、`provider`、`endpoint`、`request_id`、`trace_id`、`user_identity`、`api_key_name`、`error_message`），不再扫描 `request_body` 或 `response_body`。
 
 默认情况下，用量桶按 UTC 天和小时切分，与服务器时区无关：不带时区偏移的 `start_date` 按 UTC 当天解析，`daily_usage` 的键也是 UTC 日期。**使用统计** 页面会传入带偏移的本地时间 ISO 起止值并附上 `tz_offset_minutes`，因此页面上的时间预设和图表桶都按浏览器的本地时间对齐。通过 API 查询时，也可以同时传 `tz_offset_minutes`（分钟偏移量，范围 `-840` 到 `840`）和带完整偏移的 ISO `start_date`/`end_date` 来按本地时区切桶；省略该参数或传 `0` 则保持 UTC 切桶。小时桶还会返回 `bucket_start`，即该小时对应的精确 UTC 起点。
 
