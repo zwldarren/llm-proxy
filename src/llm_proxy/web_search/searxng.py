@@ -76,6 +76,14 @@ class SearXNGProvider(HttpWebSearchProvider):
             if "page" in kwargs:
                 params["pageno"] = kwargs["page"]
 
+            if config and config.recency is not None and config.recency > 0:
+                if config.recency <= 1:
+                    params["time_range"] = "day"
+                elif config.recency <= 31:
+                    params["time_range"] = "month"
+                else:
+                    params["time_range"] = "year"
+
             if config and config.user_location:
                 location = config.user_location
                 location_parts = []

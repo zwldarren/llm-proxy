@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from llm_proxy.routing.orchestrator import ConversationSessionCache
     from llm_proxy.routing.pool import StaticPoolCache
     from llm_proxy.routing.signals.embedding_api import EmbeddingSignalCache
+    from llm_proxy.web_search.alpha_search import AlphaSearchSessionCache
     from llm_proxy.web_search.interceptor import WebSearchInterceptor
 
 
@@ -211,6 +212,16 @@ class RuntimeServices:
         config snapshot it was built from.
         """
         return self._read("web_search_interceptor")
+
+    def alpha_search_cache(self) -> AlphaSearchSessionCache:
+        """Per-worker session ref/page cache for Codex ``/v1/alpha/search``."""
+        from llm_proxy.web_search.alpha_search import AlphaSearchSessionCache
+
+        cache = self._read("alpha_search_cache")
+        if not isinstance(cache, AlphaSearchSessionCache):
+            cache = AlphaSearchSessionCache()
+            self._state.alpha_search_cache = cache
+        return cache
 
     def protocol_processor(self, protocol: str) -> UnifiedProcessor | None:
         """The processor installed for one protocol, or ``None``.

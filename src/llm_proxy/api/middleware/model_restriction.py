@@ -18,6 +18,7 @@ from llm_proxy.observability.log_intake import record_rejection
 from llm_proxy.observability.logger import get_logger
 from llm_proxy.observability.types import EventType, ResourceType
 from llm_proxy.protocols.registry import protocol_name_for_path
+from llm_proxy.web_search.alpha_search import ALPHA_SEARCH_PATHS
 
 logger = get_logger(__name__)
 
@@ -107,7 +108,11 @@ async def _dispatch(request: Request, body: BodyReader) -> JSONResponse | None:
     path = request.scope["path"]
     # Alias paths (``/chat/completions``, ``/messages``, ``/v1/v1/...``) carry
     # no ``/v1/`` prefix but are API endpoints and must be restricted too.
-    is_api_path = path.startswith("/v1/") or protocol_name_for_path(path) is not None
+    is_api_path = (
+        path.startswith("/v1/")
+        or path in ALPHA_SEARCH_PATHS
+        or protocol_name_for_path(path) is not None
+    )
     if not is_api_path and not path.startswith("/servers/"):
         return None
 
@@ -176,7 +181,11 @@ class ModelRestrictionMiddleware(CoreASGIMiddleware):
         path = scope.get("path", "")
         if path.startswith("/servers/"):
             return False
-        return path.startswith("/v1/") or protocol_name_for_path(path) is not None
+        return (
+            path.startswith("/v1/")
+            or path in ALPHA_SEARCH_PATHS
+            or protocol_name_for_path(path) is not None
+        )
 
     async def dispatch(self, request: Request, body: BodyReader) -> JSONResponse | None:
         return await _dispatch(request, body)

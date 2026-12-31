@@ -122,6 +122,38 @@ codex
   `model_context_window = 200000` (or the value configured for that model) at the
   top level so auto-compaction triggers at the right point.
 
+### Enable `web.run` web search
+
+Enable a search provider under **Settings → Web Search**
+([Web Search](../admin/settings.md#web-search)) so the proxy can answer
+`POST /v1/alpha/search` (also aliased at `/alpha/search`, `/v1/v1/alpha/search`,
+and `/codex/v1/alpha/search`), including `search_query`, `open`, `find`, and
+`click` commands.
+
+Add `web_search = "live"` at the top level and
+`supports_standalone_web_search = true` inside your provider block:
+
+```toml
+# ~/.codex/config.toml
+model = "your-model-name"
+model_provider = "llm-proxy"
+web_search = "live"
+
+[model_providers.llm-proxy]
+name = "LLM Proxy"
+base_url = "http://localhost:8080/v1"
+env_key = "LLM_PROXY_KEY"
+wire_api = "responses"
+supports_standalone_web_search = true
+```
+
+- `supports_standalone_web_search = true` tells Codex to expose the standalone
+  `web.run` tool for a non-OpenAI provider (verified on `codex-cli 0.180.0`).
+- Your model catalog entry must have `use_responses_lite = true` for Codex to
+  route search through `web.run` (`/v1/alpha/search`). With
+  `use_responses_lite = false`, Codex sends a hosted `web_search` tool on
+  `/v1/responses` instead.
+
 ## OpenCode
 
 OpenCode reads providers from `opencode.json` (project-local or global at

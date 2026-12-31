@@ -37,7 +37,12 @@ from llm_proxy.observability.logger import get_logger
 from llm_proxy.observability.types import WebSearchStatus
 
 from .counter import SearchCounter
-from .provider import WebSearchExecutionResult, WebSearchProvider, WebSearchToolConfig
+from .provider import (
+    WebSearchExecutionResult,
+    WebSearchProvider,
+    WebSearchResponse,
+    WebSearchToolConfig,
+)
 
 logger = get_logger(__name__)
 
@@ -200,6 +205,55 @@ class WebSearchInterceptor:
             return is_web_search_tool_name(block.name)
         return False
 
+    def _error_status(self, error_message: str) -> tuple[WebSearchStatus, int]:
+        if "rate" in error_message.lower() or "limit" in error_message.lower():
+            return WebSearchStatus.RATE_LIMITED, 429
+        return WebSearchStatus.ERROR, 500
+
+    async def run_search(
+        self,
+        query: str,
+        tool_config: WebSearchToolConfig | None = None,
+        *,
+        user: RequestUserContext | None = None,
+    ) -> WebSearchResponse:
+        """Execute a raw search and log it, raising on provider failure.
+
+        Used by standalone search endpoints (e.g. ``/v1/alpha/search``) that
+        format results themselves instead of building Anthropic tool blocks.
+        """
+        start_time = time.time()
+        try:
+            logger.info(f"Executing web search: query='{query}'")
+            response = await self._provider.search(query, tool_config)
+        except Exception as e:
+            error_message = str(e) if str(e) else "Search failed"
+            logger.error(f"Web search failed: query='{query}', error={e}", exc_info=True)
+            status, status_code = self._error_status(error_message)
+            self._log_search(
+                query=query,
+                status=status,
+                start_time=start_time,
+                result_count=0,
+                error_message=error_message,
+                status_code=status_code,
+                max_uses=tool_config.max_uses if tool_config else None,
+                user=user,
+            )
+            raise
+
+        self._log_search(
+            query=query,
+            status=WebSearchStatus.SUCCESS,
+            start_time=start_time,
+            result_count=len(response.results),
+            results=[{"url": r.url, "title": r.title} for r in response.results],
+            status_code=200,
+            max_uses=tool_config.max_uses if tool_config else None,
+            user=user,
+        )
+        return response
+
     async def execute_search(
         self,
         tool_use: ServerToolUseBlock,
@@ -317,11 +371,7 @@ class WebSearchInterceptor:
             error_message = str(e) if str(e) else "Search failed"
             logger.error(f"Web search failed: query='{query}', error={e}", exc_info=True)
 
-            status = WebSearchStatus.ERROR
-            status_code = 500
-            if "rate" in error_message.lower() or "limit" in error_message.lower():
-                status = WebSearchStatus.RATE_LIMITED
-                status_code = 429
+            status, status_code = self._error_status(error_message)
 
             self._log_search(
                 query=query,

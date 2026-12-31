@@ -50,6 +50,8 @@ class WebSearchToolConfig:
     return_token_budget: str | None = None
     search_content_types: list[str] | None = None
     image_settings: dict[str, Any] | None = None
+    #: Optional recency window in days (e.g. Codex ``search_query.recency``).
+    recency: int | None = None
 
 
 class WebSearchProvider(ABC):
@@ -208,15 +210,32 @@ def extract_domain(url: str) -> str:
         return ""
 
 
+def _normalize_domain(value: str) -> str:
+    domain = value.strip().lower().rstrip(".")
+    return domain[4:] if domain.startswith("www.") else domain
+
+
 def domain_filters_from_config(
     config: WebSearchToolConfig | None,
 ) -> tuple[set[str] | None, set[str] | None]:
     """Normalize ``allowed_domains`` and ``blocked_domains`` from tool config."""
     if config is None:
         return None, None
-    allowed = {d.lower() for d in config.allowed_domains} if config.allowed_domains else None
-    blocked = {d.lower() for d in config.blocked_domains} if config.blocked_domains else None
-    return allowed, blocked
+    allowed = (
+        {d for raw in config.allowed_domains if (d := _normalize_domain(raw))}
+        if config.allowed_domains
+        else None
+    )
+    blocked = (
+        {d for raw in config.blocked_domains if (d := _normalize_domain(raw))}
+        if config.blocked_domains
+        else None
+    )
+    return allowed or None, blocked or None
+
+
+def _domain_matches(domain: str, rules: set[str]) -> bool:
+    return any(domain == rule or domain.endswith(f".{rule}") for rule in rules)
 
 
 def is_url_allowed(
@@ -227,10 +246,12 @@ def is_url_allowed(
     """Whether ``url`` passes optional ``allowed_domains`` / ``blocked_domains`` filters."""
     if not url or (not allowed_domains and not blocked_domains):
         return True
-    domain = extract_domain(url)
-    if blocked_domains and domain in blocked_domains:
+    domain = _normalize_domain(extract_domain(url))
+    if not domain:
+        return not allowed_domains
+    if blocked_domains and _domain_matches(domain, blocked_domains):
         return False
-    return not (allowed_domains and domain not in allowed_domains)
+    return not (allowed_domains and not _domain_matches(domain, allowed_domains))
 
 
 def translate_web_search_error(

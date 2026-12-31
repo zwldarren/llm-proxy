@@ -6,6 +6,7 @@ from llm_proxy.api.routers.protocol import (
     import_registered_protocol_modules,
 )
 
+from .alpha_search import router as alpha_search_router
 from .api_keys import router as api_keys_router
 from .auth import router as auth_router
 from .batches import router as batches_router
@@ -38,6 +39,7 @@ __all__ = [
     "create_all_protocol_routers",
     "create_protocol_list_router",
     "import_registered_protocol_modules",
+    "alpha_search_router",
     "api_keys_router",
     "auth_router",
     "batches_router",

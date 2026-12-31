@@ -50,6 +50,7 @@ from llm_proxy.api.middleware.security import (
     rate_limit_exceeded_handler,
 )
 from llm_proxy.api.routers import (
+    alpha_search_router,
     api_keys_router,
     auth_router,
     batches_router,
@@ -216,6 +217,7 @@ def create_app() -> FastAPI:
     app.include_router(mcp_router)
     app.include_router(mcp_public_router)
     app.include_router(openresponses_router)
+    app.include_router(alpha_search_router)
     app.include_router(openresponses_ws_router)
     app.include_router(realtime_ws_router)  # OpenAI Realtime API WebSocket relay
     app.include_router(team_router)

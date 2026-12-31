@@ -23,6 +23,7 @@ from llm_proxy.api.middleware.asgi_utils import (
 from llm_proxy.api.session_cookies import SESSION_API_KEY_COOKIE, csrf_rejection, validate_csrf
 from llm_proxy.protocols.registry import protocol_name_for_path
 from llm_proxy.services import runtime_services
+from llm_proxy.web_search.alpha_search import ALPHA_SEARCH_PATHS
 
 #: The /v1/* transport's gate policy: every check on, strict key extraction.
 V1_GATE_POLICY = GatePolicy(
@@ -50,7 +51,11 @@ async def _dispatch(request: Request, body: BodyReader) -> Response | None:
     # Registered protocol paths include the base_url-tolerant aliases
     # (``/chat/completions``, ``/messages``, ``/v1/v1/...``); they must be authenticated
     # like their ``/v1/`` canonical path.
-    if not path.startswith(("/v1/", "/servers/")) and protocol_name_for_path(path) is None:
+    if (
+        not path.startswith(("/v1/", "/servers/"))
+        and path not in ALPHA_SEARCH_PATHS
+        and protocol_name_for_path(path) is None
+    ):
         return None
 
     # CORS preflight: browsers do not send Authorization on OPTIONS, so the request must
@@ -99,7 +104,11 @@ class ApiKeyAuthMiddleware(CoreASGIMiddleware):
         if scope.get("method") == "OPTIONS":
             return False
         path = scope.get("path", "")
-        return path.startswith(("/v1/", "/servers/")) or protocol_name_for_path(path) is not None
+        return (
+            path.startswith(("/v1/", "/servers/"))
+            or path in ALPHA_SEARCH_PATHS
+            or protocol_name_for_path(path) is not None
+        )
 
     async def dispatch(self, request: Request, body: BodyReader) -> Response | None:
         return await _dispatch(request, body)

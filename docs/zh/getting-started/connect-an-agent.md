@@ -115,6 +115,29 @@ codex
   `model_context_window = 200000`（或该模型实际配置的值），自动压缩才会在正确的
   位置触发。
 
+### 开启 `web.run` 网络搜索
+
+先在控制台的 **设置 → 网络搜索**（[网络搜索](/zh/admin/settings#web-search)）中启用并配置搜索提供商。代理通过 `POST /v1/alpha/search`（同时提供 `/alpha/search`、`/v1/v1/alpha/search`、`/codex/v1/alpha/search` 别名）处理 `search_query`、`open`、`find`、`click` 命令。
+
+然后在 `~/.codex/config.toml` 顶层加上 `web_search = "live"`，并在提供商配置块里加上 `supports_standalone_web_search = true`：
+
+```toml
+# ~/.codex/config.toml
+model = "your-model-name"
+model_provider = "llm-proxy"
+web_search = "live"
+
+[model_providers.llm-proxy]
+name = "LLM Proxy"
+base_url = "http://localhost:8080/v1"
+env_key = "LLM_PROXY_KEY"
+wire_api = "responses"
+supports_standalone_web_search = true
+```
+
+- `supports_standalone_web_search = true` 会让 Codex 为非 OpenAI 提供商暴露独立的 `web.run` 工具（已在 `codex-cli 0.180.0` 验证）。
+- 使用 `web.run`（`/v1/alpha/search`）还要求模型目录条目中的 `use_responses_lite` 为 `true`。如果设为 `false`，Codex 会在 `/v1/responses` 请求中发送 hosted `web_search` 工具。
+
 ## OpenCode {#opencode}
 
 OpenCode 从 `opencode.json` 读取提供商，可以放在项目内，也可以放在全局的

@@ -57,15 +57,26 @@ class BraveSearchProvider(HttpWebSearchProvider):
             )
 
         try:
+            params: dict[str, Any] = {
+                "q": query,
+                "count": self._config.max_results,
+                "result_filter": "web",
+                "text_decorations": False,
+            }
+            if config and config.recency is not None and config.recency > 0:
+                if config.recency <= 1:
+                    params["freshness"] = "pd"
+                elif config.recency <= 7:
+                    params["freshness"] = "pw"
+                elif config.recency <= 31:
+                    params["freshness"] = "pm"
+                else:
+                    params["freshness"] = "py"
+
             client = await self._ensure_client()
             response = await client.get(
                 f"{self._base_url}/web/search",
-                params={
-                    "q": query,
-                    "count": self._config.max_results,
-                    "result_filter": "web",
-                    "text_decorations": False,
-                },
+                params=params,
                 headers={
                     "Accept": "application/json",
                     "X-Subscription-Token": self._config.api_key,
