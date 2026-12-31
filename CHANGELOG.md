@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.9.0](https://github.com/zwldarren/llm-proxy/compare/v0.8.0...v0.9.0) (2026-12-31)
+
+
+### Features
+
+* **frontend:** added chat presets, TTS playback, and image request controls ([a5253ee](https://github.com/zwldarren/llm-proxy/commit/a5253eeeadf2444af2201137d3990d8d7e4fd0d1))
+* **frontend:** expose session judge budget, step effort scaling, and async auditor settings ([bad2931](https://github.com/zwldarren/llm-proxy/commit/bad293131008cc828599a5e0523a12e16b3eac1c))
+* **frontend:** reworked usage dashboard, quota cards, and local brand icons ([8d863b0](https://github.com/zwldarren/llm-proxy/commit/8d863b003a2ba83a2c022aa747f5d7ad882650ee))
+* **models:** ranked sync sources and unified sync review dialog ([ba03285](https://github.com/zwldarren/llm-proxy/commit/ba032853f8e1cecc59566e851c349d50bffca8d0))
+* **providers:** add Ollama Cloud provider and quota monitoring ([65ec79e](https://github.com/zwldarren/llm-proxy/commit/65ec79e373d0061bb7019df6f671fedb4be5fe4d))
+* **providers:** added provider quota and balance monitoring ([be9d27c](https://github.com/zwldarren/llm-proxy/commit/be9d27c9f9f34a79c88c510394df04b6f727c370))
+* **providers:** added usage-derived provider quota estimates ([e6fa29f](https://github.com/zwldarren/llm-proxy/commit/e6fa29f3f6c79810368d0ca74b6cb5cad4f2c56b))
+* **routing:** add session judge budgets, verdict inheritance, and pivotal tool consults ([ab00a9b](https://github.com/zwldarren/llm-proxy/commit/ab00a9b2d669e00183dd9cf7f3c4ed3f18cdd081))
+* **routing:** added graphics_3d and split writing/translation domains ([631d8c9](https://github.com/zwldarren/llm-proxy/commit/631d8c9fa867681ea660540bbed4d0331457e590))
+* **routing:** added routing_benchmark_slug override for benchmark matching ([d1e416e](https://github.com/zwldarren/llm-proxy/commit/d1e416e062313559b597effa4a5c87f6413150d7))
+* **routing:** cache-aware cost economics and tool-loop step effort scaling ([3e0ca68](https://github.com/zwldarren/llm-proxy/commit/3e0ca68f43286640d79a7cb5d874f92b8e10d3b8))
+* **routing:** expanded task domains and added multi-source benchmark sync ([29ed163](https://github.com/zwldarren/llm-proxy/commit/29ed163d2cacb19fe93f62427c70d2c003be763d))
+* **routing:** zero-manual implicit feedback detectors and async System One quality auditor ([8cc85ca](https://github.com/zwldarren/llm-proxy/commit/8cc85ca6e1ec7c74ad3abc8fb7b7c1c869297c25))
+
+
+### Bug Fixes
+
+* **frontend:** keep search icons above blurred inputs ([f96c36e](https://github.com/zwldarren/llm-proxy/commit/f96c36efb1a5b83a978f96c02408811b271f5cbd))
+* **logs:** polish logs page UI/UX across desktop and mobile ([ef5dddf](https://github.com/zwldarren/llm-proxy/commit/ef5dddfc29343ce486482d519ad9ced4c2a58bec))
+* **routing:** avoid unjudged tier ratchet and CJK nudge misclassification ([0bc653e](https://github.com/zwldarren/llm-proxy/commit/0bc653e75672b1ff3e6baa968f15b253a7ea8632))
+* **routing:** handle inline tool results, abort target model, and audit trigger gaps ([087cc21](https://github.com/zwldarren/llm-proxy/commit/087cc21a177f7ff82b6821988f1dcefe937c3599))
+* **web-search:** answer instead of failing at continuation depth cap ([4728377](https://github.com/zwldarren/llm-proxy/commit/472837766f9bed70851fc5f2a7f99c667f37ec4d))
+
 ## [0.8.0](https://github.com/zwldarren/llm-proxy/compare/v0.7.0...v0.8.0) (2026-12-29)
 
 
