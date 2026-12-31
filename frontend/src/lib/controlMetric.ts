@@ -37,7 +37,7 @@
  * specificity.
  */
 export const HEADER_CHIP_CLASS =
-  "h-9 cursor-pointer gap-2.5 whitespace-nowrap rounded-md border border-border/60 bg-transparent px-2.5 text-sm font-normal text-foreground shadow-none backdrop-blur-none transition-colors hover:border-border/80 hover:bg-muted/10 dark:hover:bg-muted/10 focus-visible:ring-1 focus-visible:ring-foreground focus-visible:ring-offset-0";
+  "h-9 cursor-pointer gap-2.5 whitespace-nowrap rounded-md border border-border/60 bg-transparent px-2.5 text-sm font-normal text-foreground shadow-none backdrop-blur-none transition-colors hover:border-border/80 hover:bg-muted/10 dark:bg-transparent dark:hover:bg-muted/10 focus-visible:ring-1 focus-visible:ring-foreground focus-visible:ring-offset-0";
 
 /**
  * The chip's square ghost sibling: an icon-only header action (refresh,

@@ -167,6 +167,9 @@ export const CHAT_ENDPOINTS: ChatEndpointProfile[] = [
 
 export const DEFAULT_CHAT_ENDPOINT = CHAT_ENDPOINTS[0]!.path;
 
+/** Anthropic Messages rejects requests without `max_tokens`. */
+export const DEFAULT_ANTHROPIC_MAX_TOKENS = 4096;
+
 /** Profile for an endpoint, falling back to Chat Completions for unknown paths. */
 export function getEndpointProfile(endpoint: string): ChatEndpointProfile {
   return CHAT_ENDPOINTS.find((profile) => profile.path === endpoint) ?? CHAT_ENDPOINTS[0]!;
@@ -186,7 +189,7 @@ export function isChatEndpoint(endpoint: string): boolean {
 }
 
 /** Body keys the builder owns; custom parameters may not shadow them. */
-const RESERVED_BODY_KEYS = new Set([
+export const RESERVED_BODY_KEYS = new Set([
   "model",
   "messages",
   "input",
@@ -206,6 +209,8 @@ export interface ChatRequestPlanInput {
   webSearch?: WebSearchRequestOptions;
   /** Free-form parameters from the panel. */
   customParams?: Record<string, unknown>;
+  /** false requests a single non-streaming JSON response; defaults to true. */
+  stream?: boolean;
 }
 
 export interface ChatRequestPlan {
@@ -316,6 +321,9 @@ export function planChatRequest(input: ChatRequestPlanInput): ChatRequestPlan {
   const adapter = getAdapterForEndpoint(input.endpoint);
   const systemPrompt = input.settings.systemPrompt?.trim() || undefined;
   const payload: Record<string, unknown> = { model: input.model };
+  // Default streaming is added by the transport so existing plan callers/tests
+  // keep a body without `stream`; non-stream mode is explicit.
+  if (input.stream === false) payload["stream"] = false;
 
   // The Responses API carries the system prompt in `instructions`; the other
   // protocols inline it (Chat Completions) or put it next to `messages`.
@@ -339,6 +347,8 @@ export function planChatRequest(input: ChatRequestPlanInput): ChatRequestPlan {
   }
   if (settings.maxTokens !== undefined) {
     payload[profile.fields.maxTokens ?? "max_tokens"] = settings.maxTokens;
+  } else if (profile.path === "/v1/messages") {
+    payload["max_tokens"] = DEFAULT_ANTHROPIC_MAX_TOKENS;
   }
   if (settings.topP !== undefined) payload["top_p"] = settings.topP;
   if (settings.frequencyPenalty !== undefined && profile.fields.frequencyPenalty) {

@@ -12,9 +12,8 @@ function settings(overrides: Partial<ImageRequestSettings> = {}): ImageRequestSe
     quality: "high",
     background: "transparent",
     moderation: "auto",
-    outputFormat: null,
+    outputFormat: "webp",
     outputCompression: 80,
-    partialImages: 2,
     frameCount: null,
     frameDurationMs: null,
     ...overrides,
@@ -30,54 +29,44 @@ function wire(body: object): Record<string, unknown> {
 }
 
 describe("buildImageGenerationBody", () => {
-  it("keeps the still-image envelope for png/jpeg/webp", () => {
+  it("keeps JPEG/WebP compression and never sends non-streaming partial images", () => {
     const body = wire(buildImageGenerationBody(settings({ outputFormat: "webp" })));
 
     expect(body.n).toBe(3);
     expect(body.output_format).toBe("webp");
     expect(body.output_compression).toBe(80);
-    expect(body.partial_images).toBe(2);
-    expect(body).not.toHaveProperty("frame_count");
-    expect(body).not.toHaveProperty("frame_duration_ms");
-  });
-
-  it("sends the frame controls with animated GIF and drops the envelope fields", () => {
-    const body = wire(
-      buildImageGenerationBody(
-        settings({ outputFormat: "gif", frameCount: 16, frameDurationMs: 120 })
-      )
-    );
-
-    expect(body.output_format).toBe("gif");
-    expect(body.frame_count).toBe(16);
-    expect(body.frame_duration_ms).toBe(120);
-    // GIF cannot stream, so compression and partial images never travel.
-    expect(body).not.toHaveProperty("output_compression");
-    expect(body).not.toHaveProperty("partial_images");
-    expect(body.n).toBe(3);
-  });
-
-  it("pins the count to 1 for SVG and never sends frame controls", () => {
-    const body = wire(
-      buildImageGenerationBody(
-        settings({ outputFormat: "svg", n: 4, frameCount: 9, frameDurationMs: 200 })
-      )
-    );
-
-    expect(body.output_format).toBe("svg");
-    expect(body.n).toBe(1);
-    expect(body).not.toHaveProperty("output_compression");
     expect(body).not.toHaveProperty("partial_images");
     expect(body).not.toHaveProperty("frame_count");
     expect(body).not.toHaveProperty("frame_duration_ms");
   });
 
-  it("omits the format when none is chosen and keeps the still-image envelope", () => {
-    const body = wire(buildImageGenerationBody(settings()));
+  it("drops compression for PNG, unset format, and envelope formats", () => {
+    for (const outputFormat of [null, "png", "gif", "svg"]) {
+      const body = wire(buildImageGenerationBody(settings({ outputFormat })));
+      expect(body).not.toHaveProperty("output_compression");
+    }
+  });
 
-    expect(body).not.toHaveProperty("output_format");
-    expect(body.output_compression).toBe(80);
-    expect(body.partial_images).toBe(2);
+  it("sends frame controls within the backend 2-16 range only with animated GIF", () => {
+    const tooHigh = wire(
+      buildImageGenerationBody(
+        settings({ outputFormat: "gif", frameCount: 64, frameDurationMs: 5 })
+      )
+    );
+    expect(tooHigh.frame_count).toBe(16);
+    expect(tooHigh.frame_duration_ms).toBe(20);
+    expect(tooHigh).not.toHaveProperty("output_compression");
+
+    const png = wire(buildImageGenerationBody(settings({ outputFormat: "png", frameCount: 8 })));
+    expect(png).not.toHaveProperty("frame_count");
+  });
+
+  it("pins the count to 1 for SVG and bounds n to the backend 1-12 range", () => {
+    const svg = wire(buildImageGenerationBody(settings({ outputFormat: "svg", n: 9 })));
+    expect(svg.n).toBe(1);
+
+    expect(wire(buildImageGenerationBody(settings({ n: 40 }))).n).toBe(12);
+    expect(wire(buildImageGenerationBody(settings({ n: 0 }))).n).toBe(1);
   });
 
   it("maps size auto and unset optional fields to undefined", () => {
@@ -98,19 +87,22 @@ describe("buildImageGenerationBody", () => {
 describe("buildImageEditBody", () => {
   it("maps the uploaded images and the mask", () => {
     const body = buildImageEditBody(
-      settings({ outputFormat: "png" }),
+      settings({ outputFormat: "jpeg" }),
       ["data:a", "data:b"],
       "data:m"
     );
 
     expect(body.images).toEqual([{ image_url: "data:a" }, { image_url: "data:b" }]);
     expect(body.mask).toEqual({ image_url: "data:m" });
-    expect(body.output_format).toBe("png");
+    expect(body.output_format).toBe("jpeg");
+    expect(body.output_compression).toBe(80);
     expect(body.n).toBe(3);
   });
 
-  it("omits the mask key when no mask was uploaded", () => {
-    expect(wire(buildImageEditBody(settings(), ["data:a"], null))).not.toHaveProperty("mask");
+  it("omits the mask key when no mask was uploaded and never sends partial_images", () => {
+    const body = wire(buildImageEditBody(settings(), ["data:a"], null));
+    expect(body).not.toHaveProperty("mask");
+    expect(body).not.toHaveProperty("partial_images");
   });
 
   it("never forwards a gif/svg format the endpoint rejects", () => {
@@ -119,6 +111,7 @@ describe("buildImageEditBody", () => {
       expect(body).not.toHaveProperty("output_format");
       expect(body).not.toHaveProperty("frame_count");
       expect(body).not.toHaveProperty("frame_duration_ms");
+      expect(body).not.toHaveProperty("output_compression");
     }
   });
 });

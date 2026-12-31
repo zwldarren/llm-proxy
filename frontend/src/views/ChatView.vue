@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Eraser, Settings2, SquarePen } from "@lucide/vue";
+import { KeyRound, Loader2, Settings2, SquarePen } from "@lucide/vue";
+import { useRouter } from "vue-router";
 import { useThrottleFn, useWindowSize } from "@vueuse/core";
 import { computed, nextTick, onActivated, onMounted, onUnmounted, ref, watch } from "vue";
 
@@ -12,10 +13,15 @@ import ChatMessage from "@/components/chat/ChatMessage.vue";
 import ChatPendingToolCalls from "@/components/chat/ChatPendingToolCalls.vue";
 import ChatSettings from "@/components/chat/ChatSettings.vue";
 import ModelPickerPlaceholder from "@/components/common/ModelPickerPlaceholder.vue";
-import BrandMark from "@/components/common/BrandMark.vue";
+import PlaygroundModelPicker from "@/components/common/PlaygroundModelPicker.vue";
 import type { ToolDefinition } from "@/adapters/types";
 import type { CustomVariable } from "@/adapters/types";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import RunInspector from "@/components/playground/RunInspector.vue";
+import type { RunStatus } from "@/types/runs";
+import { getChatRunPayload } from "@/utils/chatRunPayloads";
 import { getErrorMessage } from "@/utils/error";
 import {
   Select,
@@ -31,6 +37,7 @@ import type { WebSearchConfig } from "@/composables/useChat";
 import { getDefaultWebSearchConfig, loadWebSearchConfig } from "@/composables/useChat";
 import {
   CHAT_ENDPOINTS,
+  DEFAULT_ANTHROPIC_MAX_TOKENS,
   DEFAULT_CHAT_ENDPOINT,
   DEFAULT_GENERATION_VALUES,
   collectSettingEffects,
@@ -40,6 +47,9 @@ import {
   type ReasoningEffort,
 } from "@/adapters/endpointProfiles";
 import { webSearchApi } from "@/services/api/config";
+import { apiKeysApi } from "@/services/api/apiKeys";
+import type { ChatPresetPatch } from "@/utils/chatPresets";
+import { evaluateCustomVariables, isJsonObjectText } from "@/utils/chatCustomParams";
 import { useChatStore } from "@/stores/chat";
 import { useAuthStore } from "@/stores/auth";
 import { STORAGE_KEYS } from "@/constants/storageKeys";
@@ -52,6 +62,7 @@ import {
   HEADER_ACTIVE_CLASS,
   HEADER_CHIP_CLASS,
   HEADER_ICON_BUTTON_CLASS,
+  SELECTED_CLASS,
 } from "@/lib/controlMetric";
 import { useModelStore } from "@/stores/models";
 import { formatContextLength } from "@/utils/format";
@@ -96,6 +107,35 @@ const modelIconFor = (modelId: string | null | undefined) => {
 const attachedFiles = ref<AttachedFile[]>([]);
 
 const { t } = useI18n();
+const router = useRouter();
+const composerRef = ref<InstanceType<typeof ChatComposer> | null>(null);
+
+const showAllModels = ref(false);
+
+/** Embedding/TTS/STT/rerank models cannot hold a text conversation. */
+const isNonChatModel = (m: { id: string }): boolean => {
+  const cfg = modelStore.models.find((cm) => cm.name === m.id);
+  if (
+    cfg &&
+    (cfg.supports_embedding || cfg.supports_rerank || cfg.supports_tts || cfg.supports_stt)
+  ) {
+    return true;
+  }
+  return /embed|rerank|transcribe|lyria|whisper|(?:^|[-_.])tts(?:$|[-_.])/i.test(m.id);
+};
+
+const selectableModels = computed(() =>
+  models.value.filter((m) => m.id && (showAllModels.value || !isNonChatModel(m)))
+);
+
+/** Keep the selected model inside the chat-capable set after catalog loads. */
+const ensureChatModelSelection = () => {
+  const list = selectableModels.value;
+  if (list.length === 0) return;
+  if (!selectedModel.value || !list.some((m) => m.id === selectedModel.value)) {
+    selectedModel.value = list[0].id;
+  }
+};
 
 // Compact pricing/context readout for the selected model. The playground's
 // `/v1/models` entries only carry id/provider, so the numbers come from the
@@ -117,7 +157,6 @@ const selectedModelMeta = computed(() => {
 const messagesContainer = ref<HTMLElement | null>(null);
 const isAutoScroll = ref(true);
 const showSettings = ref(false);
-const showClearConfirmDialog = ref(false);
 
 // Mobile keyboard handling - use visualViewport for reliable keyboard detection
 const { width: windowWidth } = useWindowSize();
@@ -141,8 +180,8 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  // Abort any in-flight streaming request
-  stopGeneration();
+  // Do not abort an in-flight stream here: navigating to Logs/Settings and
+  // returning is a normal operator workflow and the reply continues in the store.
   visualViewportCleanup?.();
   // Clean up blob URLs from attached files to prevent memory leaks
   for (const file of attachedFiles.value) {
@@ -154,53 +193,57 @@ onUnmounted(() => {
 
 // Settings
 const defaultSettings = {
-  temperature: DEFAULT_GENERATION_VALUES.temperature,
+  temperature: DEFAULT_GENERATION_VALUES.temperature as number,
   temperatureEnabled: true,
-  maxTokens: null,
+  maxTokens: DEFAULT_ANTHROPIC_MAX_TOKENS as number | null,
   maxTokensEnabled: false,
-  topP: DEFAULT_GENERATION_VALUES.topP,
+  topP: DEFAULT_GENERATION_VALUES.topP as number,
   topPEnabled: false,
-  frequencyPenalty: DEFAULT_GENERATION_VALUES.frequencyPenalty,
+  frequencyPenalty: DEFAULT_GENERATION_VALUES.frequencyPenalty as number,
   frequencyPenaltyEnabled: false,
-  presencePenalty: DEFAULT_GENERATION_VALUES.presencePenalty,
+  presencePenalty: DEFAULT_GENERATION_VALUES.presencePenalty as number,
   presencePenaltyEnabled: false,
   systemPrompt: "",
   systemPromptEnabled: true,
   reasoningEffort: "" as ReasoningEffort | "",
   reasoningEffortEnabled: false,
+  streamEnabled: true,
 };
+
+type PersistedGenerationState = typeof defaultSettings & {
+  customVariables: CustomVariable[];
+};
+
+const loadPersistedSettings = (): PersistedGenerationState => {
+  const fallback: PersistedGenerationState = {
+    ...defaultSettings,
+    customVariables: [],
+  };
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.CHAT_SETTINGS);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<PersistedGenerationState> | null;
+    if (!parsed || typeof parsed !== "object") return fallback;
+    const merged: PersistedGenerationState = { ...fallback };
+    for (const key of Object.keys(defaultSettings) as (keyof typeof defaultSettings)[]) {
+      const value = parsed[key];
+      if (value !== undefined && typeof value === typeof defaultSettings[key]) {
+        (merged[key] as unknown) = value;
+      }
+    }
+    if (Array.isArray(parsed.customVariables)) {
+      merged.customVariables = parsed.customVariables;
+    }
+    return merged;
+  } catch (e) {
+    console.error("Failed to parse chat settings from localStorage:", e);
+    return fallback;
+  }
+};
+
+const persistedSettings = loadPersistedSettings();
 
 const modelStore = useModelStore();
-
-const parseSpeed = (raw: string | null): number => {
-  const v = parseFloat(raw || "1.0");
-  if (isNaN(v)) return 1.0;
-  return Math.min(4.0, Math.max(0.25, v));
-};
-
-const speechVoice = ref(localStorage.getItem(STORAGE_KEYS.SPEECH_VOICE) || "alloy");
-const speechSpeed = ref(parseSpeed(localStorage.getItem(STORAGE_KEYS.SPEECH_SPEED)));
-const speechModel = ref(localStorage.getItem(STORAGE_KEYS.SPEECH_MODEL) || "tts-1");
-
-const speechVoices = ["alloy", "echo", "fable", "onyx", "nova", "shimmer"];
-
-watch(speechVoice, (val) => {
-  localStorage.setItem(STORAGE_KEYS.SPEECH_VOICE, val);
-});
-
-watch(speechModel, (val) => {
-  localStorage.setItem(STORAGE_KEYS.SPEECH_MODEL, val);
-});
-
-watch(speechSpeed, (val) => {
-  if (isNaN(val)) {
-    speechSpeed.value = 1.0;
-    return;
-  }
-  const clamped = Math.min(4.0, Math.max(0.25, val));
-  if (clamped !== val) speechSpeed.value = clamped;
-  localStorage.setItem(STORAGE_KEYS.SPEECH_SPEED, speechSpeed.value.toString());
-});
 
 const selectedEndpoint = ref(loadSelectedEndpoint());
 
@@ -272,27 +315,114 @@ watch(
   }
 );
 
-const temperature = ref(defaultSettings.temperature);
-const temperatureEnabled = ref(defaultSettings.temperatureEnabled);
-const maxTokens = ref<number | null>(defaultSettings.maxTokens);
-const maxTokensEnabled = ref(defaultSettings.maxTokensEnabled);
-const topP = ref(defaultSettings.topP);
-const topPEnabled = ref(defaultSettings.topPEnabled);
-const frequencyPenalty = ref(defaultSettings.frequencyPenalty);
-const frequencyPenaltyEnabled = ref(defaultSettings.frequencyPenaltyEnabled);
-const presencePenalty = ref(defaultSettings.presencePenalty);
-const presencePenaltyEnabled = ref(defaultSettings.presencePenaltyEnabled);
-const systemPrompt = ref(defaultSettings.systemPrompt);
-const systemPromptEnabled = ref(defaultSettings.systemPromptEnabled);
-const reasoningEffort = ref(defaultSettings.reasoningEffort);
-const reasoningEffortEnabled = ref(defaultSettings.reasoningEffortEnabled);
-const customVariables = ref<CustomVariable[]>([]);
+const temperature = ref(persistedSettings.temperature);
+const temperatureEnabled = ref(persistedSettings.temperatureEnabled);
+const maxTokens = ref<number | null>(persistedSettings.maxTokens);
+const maxTokensEnabled = ref(
+  persistedSettings.maxTokensEnabled || selectedEndpoint.value === "/v1/messages"
+);
+const topP = ref(persistedSettings.topP);
+const topPEnabled = ref(persistedSettings.topPEnabled);
+const frequencyPenalty = ref(persistedSettings.frequencyPenalty);
+const frequencyPenaltyEnabled = ref(persistedSettings.frequencyPenaltyEnabled);
+const presencePenalty = ref(persistedSettings.presencePenalty);
+const presencePenaltyEnabled = ref(persistedSettings.presencePenaltyEnabled);
+const systemPrompt = ref(persistedSettings.systemPrompt);
+const systemPromptEnabled = ref(persistedSettings.systemPromptEnabled);
+const reasoningEffort = ref(persistedSettings.reasoningEffort);
+const reasoningEffortEnabled = ref(persistedSettings.reasoningEffortEnabled);
+const streamEnabled = ref(persistedSettings.streamEnabled);
+const customVariables = ref<CustomVariable[]>(persistedSettings.customVariables);
+
+watch(
+  [
+    temperature,
+    temperatureEnabled,
+    maxTokens,
+    maxTokensEnabled,
+    topP,
+    topPEnabled,
+    frequencyPenalty,
+    frequencyPenaltyEnabled,
+    presencePenalty,
+    presencePenaltyEnabled,
+    systemPrompt,
+    systemPromptEnabled,
+    reasoningEffort,
+    reasoningEffortEnabled,
+    streamEnabled,
+    customVariables,
+  ],
+  () => {
+    try {
+      const payload: PersistedGenerationState = {
+        temperature: temperature.value,
+        temperatureEnabled: temperatureEnabled.value,
+        maxTokens: maxTokens.value,
+        maxTokensEnabled: maxTokensEnabled.value,
+        topP: topP.value,
+        topPEnabled: topPEnabled.value,
+        frequencyPenalty: frequencyPenalty.value,
+        frequencyPenaltyEnabled: frequencyPenaltyEnabled.value,
+        presencePenalty: presencePenalty.value,
+        presencePenaltyEnabled: presencePenaltyEnabled.value,
+        systemPrompt: systemPrompt.value,
+        systemPromptEnabled: systemPromptEnabled.value,
+        reasoningEffort: reasoningEffort.value,
+        reasoningEffortEnabled: reasoningEffortEnabled.value,
+        streamEnabled: streamEnabled.value,
+        customVariables: customVariables.value,
+      };
+      localStorage.setItem(STORAGE_KEYS.CHAT_SETTINGS, JSON.stringify(payload));
+    } catch (e) {
+      console.error("Failed to save chat settings to localStorage:", e);
+    }
+  },
+  { deep: true }
+);
+
+const handleApplyPreset = ({ label, patch }: { label: string; patch: ChatPresetPatch }) => {
+  if (patch.temperature !== undefined) temperature.value = patch.temperature;
+  if (patch.temperatureEnabled !== undefined) temperatureEnabled.value = patch.temperatureEnabled;
+  if (patch.maxTokens !== undefined) maxTokens.value = patch.maxTokens;
+  if (patch.maxTokensEnabled !== undefined) maxTokensEnabled.value = patch.maxTokensEnabled;
+  if (patch.topP !== undefined) topP.value = patch.topP;
+  if (patch.topPEnabled !== undefined) topPEnabled.value = patch.topPEnabled;
+  if (patch.frequencyPenalty !== undefined) frequencyPenalty.value = patch.frequencyPenalty;
+  if (patch.frequencyPenaltyEnabled !== undefined) {
+    frequencyPenaltyEnabled.value = patch.frequencyPenaltyEnabled;
+  }
+  if (patch.presencePenalty !== undefined) presencePenalty.value = patch.presencePenalty;
+  if (patch.presencePenaltyEnabled !== undefined) {
+    presencePenaltyEnabled.value = patch.presencePenaltyEnabled;
+  }
+  if (patch.systemPrompt !== undefined) systemPrompt.value = patch.systemPrompt;
+  if (patch.systemPromptEnabled !== undefined)
+    systemPromptEnabled.value = patch.systemPromptEnabled;
+  if (patch.reasoningEffort !== undefined) reasoningEffort.value = patch.reasoningEffort;
+  if (patch.reasoningEffortEnabled !== undefined) {
+    reasoningEffortEnabled.value = patch.reasoningEffortEnabled;
+  }
+  if (patch.streamEnabled !== undefined) streamEnabled.value = patch.streamEnabled;
+  if (patch.customVariables !== undefined) customVariables.value = patch.customVariables;
+  if (patch.tools !== undefined) tools.value = patch.tools;
+
+  // Anthropic Messages still requires max_tokens even after a preset disables it.
+  if (selectedEndpoint.value === "/v1/messages" && !maxTokensEnabled.value) {
+    maxTokens.value =
+      maxTokens.value && maxTokens.value > 0 ? maxTokens.value : DEFAULT_ANTHROPIC_MAX_TOKENS;
+    maxTokensEnabled.value = true;
+  }
+
+  toast.success(t("chat.presetApplied", { name: label }));
+};
 
 const resetSettings = () => {
   temperature.value = defaultSettings.temperature;
   temperatureEnabled.value = defaultSettings.temperatureEnabled;
   maxTokens.value = defaultSettings.maxTokens;
-  maxTokensEnabled.value = defaultSettings.maxTokensEnabled;
+  maxTokensEnabled.value =
+    defaultSettings.maxTokensEnabled || selectedEndpoint.value === "/v1/messages";
   topP.value = defaultSettings.topP;
   topPEnabled.value = defaultSettings.topPEnabled;
   frequencyPenalty.value = defaultSettings.frequencyPenalty;
@@ -303,9 +433,7 @@ const resetSettings = () => {
   systemPromptEnabled.value = defaultSettings.systemPromptEnabled;
   reasoningEffort.value = defaultSettings.reasoningEffort;
   reasoningEffortEnabled.value = defaultSettings.reasoningEffortEnabled;
-  speechVoice.value = "alloy";
-  speechSpeed.value = 1.0;
-  speechModel.value = "tts-1";
+  streamEnabled.value = defaultSettings.streamEnabled;
   customVariables.value = [];
   tools.value = [];
   webSearch.value = getDefaultWebSearchConfig();
@@ -330,23 +458,15 @@ const collectSettings = (): GenerationSettings => {
   return settings;
 };
 
-const collectCustomParams = (): Record<string, unknown> => {
-  const params: Record<string, unknown> = {};
-  for (const variable of customVariables.value) {
-    if (!variable.enabled || !variable.key.trim()) continue;
-    let value: string | number | boolean = variable.value;
-    if (variable.type === "number") {
-      const num = Number(variable.value);
-      if (!isNaN(num)) value = num;
-    } else if (variable.type === "boolean") {
-      value = variable.value.toLowerCase() === "true" || variable.value === "1";
-    }
-    params[variable.key.trim()] = value;
-  }
-  return params;
-};
+const collectCustomParams = (): Record<string, unknown> =>
+  evaluateCustomVariables(customVariables.value).params;
 
-const activeTools = computed(() => tools.value.filter((tool) => tool.enabled && tool.name.trim()));
+// Half-typed tool schemas never go on the wire; the settings row flags them inline.
+const activeTools = computed(() =>
+  tools.value.filter(
+    (tool) => tool.enabled && tool.name.trim() && isJsonObjectText(tool.parameters)
+  )
+);
 
 /**
  * What the selected endpoint will do with each configured value. Shared with
@@ -390,18 +510,110 @@ const ignoredSettings = computed(() =>
 // field for (e.g. repetition penalties on /v1/messages) — say so out loud
 // instead of quietly dropping them.
 watch(selectedEndpoint, (val, previous) => {
+  // Anthropic Messages requires max_tokens; turn it on rather than letting the
+  // default-off switch guarantee a 400 on the next send.
+  if (val === "/v1/messages" && !maxTokensEnabled.value) {
+    maxTokens.value =
+      maxTokens.value && maxTokens.value > 0 ? maxTokens.value : DEFAULT_ANTHROPIC_MAX_TOKENS;
+    maxTokensEnabled.value = true;
+    toast.info(t("chat.maxTokensAutoEnabled", { value: maxTokens.value }));
+  }
   if (!previous || previous === val || ignoredSettings.value.length === 0) return;
   toast.warning(t("chat.endpointSwitchIgnored", { count: ignoredSettings.value.length }), {
     description: t("chat.endpointSwitchIgnoredHelp", { endpoint: val }),
   });
 });
 
+const isProcessingAttachments = ref(false);
+
+/** null = unknown (non-admin has no model config flags); false = explicitly no vision. */
+const selectedModelSupportsVision = computed<boolean | null>(() => {
+  const cfg = modelStore.models.find((cm) => cm.name === selectedModel.value);
+  if (!cfg) return null;
+  return Boolean(cfg.supports_images);
+});
+
+// F24: credentials pasted or minted for API-key policy testing live in memory
+// only (never localStorage) and override the ambient session cookie per request.
+interface TestAuthCredential {
+  key: string;
+  label: string;
+  managedKeyName?: string;
+}
+
+const testCredential = ref<TestAuthCredential | null>(null);
+const authPopoverOpen = ref(false);
+const testKeyInput = ref("");
+const testKeyLabelInput = ref("");
+const newTestKeyName = ref(`chat-test-${Math.random().toString(36).slice(2, 7)}`);
+const restrictTestKeyModel = ref(false);
+const testKeyRpm = ref<number | null>(null);
+const creatingTestKey = ref(false);
+const deletingTestKey = ref(false);
+
+const applyPastedKey = () => {
+  const key = testKeyInput.value.trim();
+  if (!key) return;
+  testCredential.value = {
+    key,
+    label: testKeyLabelInput.value.trim() || key.slice(-6),
+  };
+  testKeyInput.value = "";
+  testKeyLabelInput.value = "";
+  toast.success(t("chat.authSwitchedToKey", { name: testCredential.value.label }));
+};
+
+const createManagedTestKey = async () => {
+  if (creatingTestKey.value) return;
+  creatingTestKey.value = true;
+  try {
+    const name = newTestKeyName.value.trim() || `chat-test-${Date.now().toString(36).slice(-5)}`;
+    const res = await apiKeysApi.createApiKey({
+      name,
+      allowed_models:
+        restrictTestKeyModel.value && selectedModel.value ? [selectedModel.value] : undefined,
+      rate_limit_rpm: testKeyRpm.value && testKeyRpm.value > 0 ? testKeyRpm.value : undefined,
+    });
+    testCredential.value = { key: res.key, label: res.name, managedKeyName: res.name };
+    newTestKeyName.value = `chat-test-${Math.random().toString(36).slice(2, 7)}`;
+    toast.success(t("chat.testKeyCreated", { name: res.name }));
+  } catch (err) {
+    toast.error(t("chat.testKeyCreateFailed"), { description: getErrorMessage(err) });
+  } finally {
+    creatingTestKey.value = false;
+  }
+};
+
+const revertToSessionAuth = () => {
+  testCredential.value = null;
+};
+
+const stopAndDeleteManagedTestKey = async () => {
+  const managedName = testCredential.value?.managedKeyName;
+  if (!managedName) {
+    revertToSessionAuth();
+    return;
+  }
+  deletingTestKey.value = true;
+  try {
+    await apiKeysApi.deleteApiKey(managedName);
+    testCredential.value = null;
+    toast.success(t("chat.testKeyDeleted", { name: managedName }));
+  } catch (err) {
+    toast.error(t("chat.testKeyDeleteFailed"), { description: getErrorMessage(err) });
+  } finally {
+    deletingTestKey.value = false;
+  }
+};
+
 const canSend = computed(
   () =>
     (input.value.trim().length > 0 || attachedFiles.value.length > 0) &&
     !isLoading.value &&
     !isSubmitting.value &&
-    !!selectedModel.value
+    !!selectedModel.value &&
+    pendingToolCalls.value.length === 0 &&
+    !isProcessingAttachments.value
 );
 
 const isFirstLoad = ref(true);
@@ -417,6 +629,7 @@ onMounted(async () => {
       void loadServerWebSearchStatus();
     }
     await loadModels();
+    ensureChatModelSelection();
     isFirstLoad.value = false;
   }
 });
@@ -439,7 +652,8 @@ onActivated(async () => {
   // network error, rate-limit window) would otherwise leave the selector empty
   // for the rest of the session.
   if (models.value.length === 0 && !isLoadingModels.value) {
-    void loadModels();
+    await loadModels();
+    ensureChatModelSelection();
   }
 });
 
@@ -504,7 +718,7 @@ const liveStatus = computed(() => {
   const last = lastAssistantMessage.value;
   if (!last) return "";
   if (error.value || last.failed) return t("chat.responseFailed");
-  if (stopRequested.value) return t("chat.responseStopped");
+  if (stopRequested.value || last.stopped) return t("chat.responseStopped");
   return t("chat.responseComplete");
 });
 
@@ -521,7 +735,7 @@ watch(isLoading, (loading, wasLoading) => {
   }
   if (!wasLoading) return;
   const last = lastAssistantMessage.value;
-  if (!last || last.failed || stopRequested.value || error.value) return;
+  if (!last || last.failed || last.stopped || stopRequested.value || error.value) return;
   announcedAnswer.value = messageText(last).trim();
 });
 
@@ -531,6 +745,71 @@ const chatStore = useChatStore();
 
 const toggleSettings = () => {
   showSettings.value = !showSettings.value;
+  if (showSettings.value) inspectedMessageId.value = null;
+};
+
+const inspectedMessageId = ref<string | null>(null);
+const inspectedMessage = computed(() =>
+  messages.value.find((m) => m.id === inspectedMessageId.value)
+);
+const inspectedPayload = computed(() => getChatRunPayload(inspectedMessage.value?.id));
+
+const openRunInspector = (msg: ChatMessageType) => {
+  inspectedMessageId.value = msg.id ?? null;
+  showSettings.value = false;
+};
+
+const inspectedRunStatus = computed<RunStatus>(() => {
+  const msg = inspectedMessage.value;
+  if (!msg) return "streaming";
+  if (msg.failed) return "error";
+  if (msg.stopped) return "stopped";
+  return msg.run?.status ?? "ok";
+});
+
+const inspectedRunNumber = computed(() => {
+  const index = messages.value
+    .filter((m) => m.role === "assistant")
+    .findIndex((m) => m.id === inspectedMessageId.value);
+  return index >= 0 ? index + 1 : undefined;
+});
+
+const inspectedExtraRows = computed(() => {
+  const run = inspectedMessage.value?.run;
+  if (!run) return [];
+  const rows: { label: string; value: string }[] = [];
+  if (run.httpStatus !== undefined) {
+    rows.push({ label: "HTTP", value: String(run.httpStatus) });
+  }
+  if (run.provider) rows.push({ label: t("chat.providerLabel"), value: run.provider });
+  if (run.fallbackCount !== undefined) {
+    rows.push({ label: t("chat.fallbackCountLabel"), value: String(run.fallbackCount) });
+  }
+  if (run.ttftMs !== undefined) {
+    rows.push({ label: t("chat.ttftLabel"), value: `${Math.round(run.ttftMs)} ms` });
+  }
+  if (run.promptTokens !== undefined || run.completionTokens !== undefined) {
+    rows.push({
+      label: t("chat.tokensLabel"),
+      value: `${run.promptTokens ?? "?"} / ${run.completionTokens ?? "?"}`,
+    });
+  }
+  if (run.costUsd !== undefined) {
+    rows.push({
+      label: t("chat.costLabel"),
+      value: `$${run.costUsd.toFixed(6).replace(/0+$/, "")}`,
+    });
+  }
+  return rows;
+});
+
+const handleViewLog = (requestId: string) => {
+  void router.push({ path: "/logs", query: { search: requestId } });
+};
+
+const handleEditMessage = (msg: ChatMessageType) => {
+  input.value = messageText(msg);
+  composerRef.value?.focus();
 };
 
 const getBaseChatOptions = (): ChatOptions => {
@@ -540,16 +819,20 @@ const getBaseChatOptions = (): ChatOptions => {
     customParams: collectCustomParams(),
     webSearch: webSearch.value,
   };
-
-  if (selectedEndpoint.value === "/v1/audio/speech") {
-    opts.voice = speechVoice.value;
-    opts.speed = speechSpeed.value;
-  }
-
+  opts.stream = streamEnabled.value;
+  if (testCredential.value) opts.apiKey = testCredential.value.key;
   return opts;
 };
 
 const handleSendMessage = async () => {
+  if (pendingToolCalls.value.length > 0 && !isToolCallFormCancelled.value) {
+    toast.warning(t("chat.resolveToolsFirst"));
+    return;
+  }
+  if (isProcessingAttachments.value) {
+    toast.info(t("chat.attachmentsStillLoading"));
+    return;
+  }
   if (
     (!input.value.trim() && attachedFiles.value.length === 0) ||
     !selectedModel.value ||
@@ -608,7 +891,7 @@ const handleSendMessage = async () => {
       finalContent = rawInput.trim();
     }
 
-    await sendMessage(
+    const ok = await sendMessage(
       finalContent,
       selectedModel.value,
       selectedEndpoint.value,
@@ -620,32 +903,68 @@ const handleSendMessage = async () => {
       getBaseChatOptions()
     );
 
+    if (!ok) {
+      if (!input.value) input.value = rawInput;
+      if (attachedFiles.value.length === 0) attachedFiles.value = filesToSend;
+      toast.error(t("chat.messageFailed"), {
+        description: chatStore.error ?? undefined,
+      });
+    }
     await smartScrollToBottom();
-  } catch (error) {
+  } catch (err) {
     input.value = rawInput;
     attachedFiles.value = filesToSend;
     toast.error(t("chat.messageFailed"), {
-      description: getErrorMessage(error),
+      description: getErrorMessage(err),
     });
   } finally {
     isSubmitting.value = false;
   }
 };
 
+const showRetryConfirmDialog = ref(false);
+const pendingRetryMessage = ref<ChatMessageType | null>(null);
+
+const snapshotMessages = (): ChatMessageType[] => JSON.parse(JSON.stringify(messages.value));
+
+const restoreSnapshot = (snapshot: ChatMessageType[]) => {
+  messages.value = snapshot;
+  chatStore.touchChat();
+};
+
 const handleRetryMessage = async (msg: ChatMessageType) => {
   if (isLoading.value || isSubmitting.value) return;
-
-  const model = selectedModel.value;
-  if (!model) {
+  if (!selectedModel.value) {
     toast.warning(t("chat.selectModel"));
     return;
   }
-
-  // Find the index of the message to retry
   const idx = messages.value.findIndex((m) => m.id === msg.id);
   if (idx === -1) return;
 
-  // Find the preceding user message index
+  // Retrying an earlier turn replaces later turns: confirm first so a stray
+  // click on an old message never wipes a test transcript silently.
+  if (messages.value.length > idx + 1) {
+    pendingRetryMessage.value = msg;
+    showRetryConfirmDialog.value = true;
+    return;
+  }
+  await executeRetry(msg);
+};
+
+const confirmRetryMessage = () => {
+  const msg = pendingRetryMessage.value;
+  pendingRetryMessage.value = null;
+  showRetryConfirmDialog.value = false;
+  if (msg) void executeRetry(msg);
+};
+
+const executeRetry = async (msg: ChatMessageType) => {
+  const model = selectedModel.value;
+  if (!model) return;
+  const snapshot = snapshotMessages();
+  const idx = messages.value.findIndex((m) => m.id === msg.id);
+  if (idx === -1) return;
+
   let userMsgIdx = -1;
   for (let i = idx - 1; i >= 0; i--) {
     if (messages.value[i].role === "user") {
@@ -653,18 +972,13 @@ const handleRetryMessage = async (msg: ChatMessageType) => {
       break;
     }
   }
-
   if (userMsgIdx === -1) {
     toast.error(t("chat.retryFailedUserMsgNotFound"));
     return;
   }
 
   const userMessageContent = messages.value[userMsgIdx].content;
-
-  // Remove the assistant message and all subsequent messages
   messages.value.splice(idx);
-
-  // Remove the user message as well because sendMessage will push a new one
   messages.value.splice(userMsgIdx, 1);
   chatStore.touchChat();
 
@@ -672,7 +986,7 @@ const handleRetryMessage = async (msg: ChatMessageType) => {
   isAutoScroll.value = true;
 
   try {
-    await sendMessage(
+    const ok = await sendMessage(
       userMessageContent,
       model,
       selectedEndpoint.value,
@@ -683,10 +997,17 @@ const handleRetryMessage = async (msg: ChatMessageType) => {
       },
       getBaseChatOptions()
     );
+    if (!ok) {
+      restoreSnapshot(snapshot);
+      toast.error(t("chat.messageFailed"), {
+        description: chatStore.error ?? undefined,
+      });
+    }
     await smartScrollToBottom();
-  } catch (error) {
+  } catch (err) {
+    restoreSnapshot(snapshot);
     toast.error(t("chat.messageFailed"), {
-      description: getErrorMessage(error),
+      description: getErrorMessage(err),
     });
   } finally {
     isSubmitting.value = false;
@@ -720,8 +1041,9 @@ watch(
       isToolCallFormCancelled.value = false;
     }
     for (const tc of newCalls) {
+      // Leave output empty rather than prefilling fake pending JSON.
       if (!(tc.id in toolOutputs.value)) {
-        toolOutputs.value[tc.id] = JSON.stringify({ status: "pending", data: "" }, null, 2);
+        toolOutputs.value[tc.id] = "";
       }
     }
   },
@@ -729,22 +1051,51 @@ watch(
 );
 
 const cancelPendingToolCalls = () => {
+  const snapshot = snapshotMessages();
+  const savedOutputs = { ...toolOutputs.value };
   isToolCallFormCancelled.value = true;
   const calls = [...pendingToolCalls.value];
   for (const tc of calls) {
     const toolMsg: ChatMessageType = {
       role: "tool",
-      content: JSON.stringify({ error: "Tool execution cancelled by user" }, null, 2),
+      content: JSON.stringify({ status: "cancelled" }),
       tool_call_id: tc.id,
       name: tc.function.name,
+      cancelled: true,
     };
     useChatStore().pushMessage(toolMsg);
   }
   toolOutputs.value = {};
+  toast.info(t("chat.toolCallsCancelled"), {
+    duration: 10000,
+    action: {
+      label: t("common.undo"),
+      onClick: () => {
+        restoreSnapshot(snapshot);
+        toolOutputs.value = savedOutputs;
+        isToolCallFormCancelled.value = false;
+      },
+    },
+  });
+};
+
+const isToolOutputJsonValid = (raw: string | undefined): boolean => {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return true;
+  try {
+    JSON.parse(trimmed);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 const submitToolOutputs = async () => {
   if (isLoading.value || isSubmitting.value || !selectedModel.value) return;
+  if (pendingToolCalls.value.some((tc) => !isToolOutputJsonValid(toolOutputs.value[tc.id]))) {
+    toast.warning(t("chat.toolOutputInvalidJson"));
+    return;
+  }
 
   isAutoScroll.value = true;
   isSubmitting.value = true;
@@ -788,17 +1139,59 @@ const submitToolOutputs = async () => {
   }
 };
 
-const handleClearChat = () => {
-  showClearConfirmDialog.value = true;
-};
-
-const confirmClearChat = () => {
+/** Starts a fresh context without pretending a destructive Delete dialog is creation. */
+const handleNewConversation = () => {
+  if (messages.value.length === 0) {
+    composerRef.value?.focus();
+    return;
+  }
+  const snapshot = snapshotMessages();
   clearChat();
-  showClearConfirmDialog.value = false;
+  toast.success(t("chat.newConversationStarted"), {
+    duration: 10000,
+    action: { label: t("common.undo"), onClick: () => restoreSnapshot(snapshot) },
+  });
+  nextTick(() => composerRef.value?.focus());
 };
 
-const setQuickPrompt = (text: string) => {
-  input.value = text;
+const ensureWeatherTool = () => {
+  const preset: ToolDefinition = {
+    name: "get_current_weather",
+    description: t("chat.weatherToolDescription"),
+    enabled: true,
+    parameters: JSON.stringify(
+      {
+        type: "object",
+        properties: {
+          location: { type: "string" },
+          unit: { type: "string", enum: ["celsius", "fahrenheit"] },
+        },
+        required: ["location"],
+      },
+      null,
+      2
+    ),
+  };
+  const idx = tools.value.findIndex((tool) => tool.name === preset.name);
+  if (idx === -1) tools.value = [...tools.value, preset];
+  else tools.value = tools.value.map((tool, i) => (i === idx ? { ...tool, enabled: true } : tool));
+};
+
+const handleSelectTemplate = (templateKey: string) => {
+  if (templateKey === "templateToolCall") {
+    ensureWeatherTool();
+    input.value = t("chat.templatePromptToolCall");
+    toast.info(t("chat.templateToolReady"));
+  } else if (templateKey === "templateVision") {
+    input.value = t("chat.templatePromptVision");
+    nextTick(() => composerRef.value?.openFilePicker());
+    return;
+  } else if (templateKey === "templateMultiTurn") {
+    input.value = t("chat.templatePromptMultiTurn");
+  } else {
+    input.value = t("chat.templatePromptStreaming");
+  }
+  nextTick(() => composerRef.value?.focus());
 };
 
 watch(
@@ -816,60 +1209,35 @@ watch(
 <template>
   <AppLayout layoutMode="full">
     <template #header>
-      <header class="config-header-bar flex items-center justify-between h-14 z-20 shrink-0 gap-2">
-        <div class="flex min-w-0 flex-1 items-center gap-2">
-          <h1 class="brand-heading hidden shrink-0 text-base text-foreground lg:block">
-            {{ t("chat.title") }}
-          </h1>
-          <!-- Model Selector -->
-          <Select v-if="models.length > 0" v-model="selectedModel">
-            <SelectTrigger
-              :aria-label="t('chat.selectModel')"
-              :class="[
-                HEADER_CHIP_CLASS,
-                'flex min-w-0 flex-1 items-center font-mono text-[11px] sm:flex-none sm:max-w-none',
-              ]"
-            >
-              <div class="flex items-center gap-2 min-w-0">
-                <BrandMark
-                  v-if="selectedModel"
-                  size="xs"
-                  :icon="modelIconFor(selectedModel)"
-                  :label="selectedModel"
-                />
-                <span class="min-w-0 truncate font-medium sm:max-w-[200px]" v-if="selectedModel">
-                  {{ selectedModel }}
-                </span>
-                <span v-else class="text-muted-foreground">{{ t("chat.selectModel") }}</span>
-              </div>
-            </SelectTrigger>
-            <SelectContent class="min-w-64">
-              <SelectItem
-                v-for="modelOption in models"
-                :key="modelOption.id"
-                :value="modelOption.id"
-                class="rounded-sm"
+      <header
+        class="config-header-bar grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 h-auto min-h-14 py-1.5 z-20 shrink-0 sm:flex sm:h-14 sm:flex-nowrap sm:justify-between sm:gap-2 sm:py-0"
+      >
+        <div class="contents sm:flex sm:min-w-0 sm:flex-1 sm:items-center sm:gap-2">
+          <h1 class="sr-only">{{ t("chat.title") }}</h1>
+          <PlaygroundModelPicker
+            v-if="models.length > 0"
+            v-model="selectedModel"
+            :models="selectableModels"
+            :icon-for="modelIconFor"
+            :selected-meta="selectedModelMeta"
+            :aria-label="t('chat.selectModel')"
+            trigger-class="col-start-1 row-start-1 w-full min-w-0 max-w-none sm:col-auto sm:row-auto sm:w-auto sm:max-w-[240px] xl:max-w-[280px]"
+          >
+            <template #filters>
+              <label
+                class="flex cursor-pointer items-center gap-2 px-1 text-xs text-muted-foreground"
               >
-                <div class="flex items-center gap-2.5 min-w-0 w-full py-0.5">
-                  <BrandMark
-                    size="xs"
-                    :icon="modelIconFor(modelOption.id)"
-                    :label="modelOption.id"
-                  />
-                  <span
-                    class="min-w-0 truncate max-w-[40vw] sm:max-w-[250px] text-[11px] font-mono text-foreground leading-none"
-                    :title="modelOption.id"
-                    >{{ modelOption.id }}</span
-                  >
-                </div>
-              </SelectItem>
-            </SelectContent>
-          </Select>
+                <input v-model="showAllModels" type="checkbox" class="size-3.5 accent-primary" />
+                <span>{{ t("chat.showAllModels") }}</span>
+              </label>
+            </template>
+          </PlaygroundModelPicker>
 
           <!-- Model Selector placeholder: stays interactive so a failed or
                empty load is retryable in place. -->
           <ModelPickerPlaceholder
             v-else
+            class="col-start-1 row-start-1 min-w-0 max-w-full sm:col-auto sm:row-auto"
             :loading="isLoadingModels"
             :error="modelsError"
             :label="modelsPlaceholderLabel"
@@ -877,32 +1245,26 @@ watch(
             @retry="refreshModels"
           />
 
-          <!-- Selected model pricing/context readout -->
-          <span
-            v-if="selectedModelMeta"
-            data-test="model-meta"
-            class="hidden shrink-0 text-data-xs text-muted-foreground xl:inline"
-          >
-            {{ selectedModelMeta }}
-          </span>
-
           <!-- Hairline divider between the primary model picker and the secondary endpoint -->
           <div class="hidden sm:block h-4 w-px bg-border/60 shrink-0" aria-hidden="true" />
 
           <!-- Endpoint Selector: protocol name first, wire path second -->
           <Select v-model="selectedEndpoint">
             <SelectTrigger
+              size="default"
               :class="[
                 HEADER_CHIP_CLASS,
-                'flex shrink-0 items-center text-[11px] max-w-[30vw] sm:max-w-none',
+                'col-start-1 row-start-2 flex w-full max-w-none min-w-0 items-center font-mono text-xs data-[size=default]:h-9 [&>svg]:size-3.5 sm:col-auto sm:row-auto sm:w-auto sm:max-w-[220px] xl:max-w-none',
               ]"
               :aria-label="t('chat.protocolEndpoint')"
             >
               <div class="flex items-center gap-2 min-w-0">
-                <span class="font-medium text-foreground truncate">
+                <span class="hidden sm:inline font-medium text-foreground truncate">
                   {{ t(activeEndpoint.labelKey) }}
                 </span>
-                <span class="hidden md:inline text-muted-foreground font-mono text-[11px] truncate">
+                <span
+                  class="inline text-foreground/85 font-mono text-xs truncate sm:hidden xl:inline"
+                >
                   {{ activeEndpoint.path }}
                 </span>
               </div>
@@ -918,25 +1280,185 @@ watch(
                   <span class="text-[12px] font-medium text-foreground truncate">
                     {{ t(endpointOption.labelKey) }}
                   </span>
-                  <span class="font-mono text-[11px] text-muted-foreground shrink-0">
+                  <span class="font-mono text-xs text-muted-foreground shrink-0">
                     {{ endpointOption.path }}
                   </span>
                 </div>
               </SelectItem>
             </SelectContent>
           </Select>
+
+          <!-- Test credential identity: console session vs business API key (F24) -->
+          <Popover v-model:open="authPopoverOpen">
+            <PopoverTrigger as-child>
+              <button
+                type="button"
+                data-test="auth-identity-chip"
+                :class="[
+                  HEADER_CHIP_CLASS,
+                  'col-start-2 row-start-2 justify-self-end flex shrink-0 items-center px-2 sm:col-auto sm:row-auto sm:justify-self-auto sm:px-2.5',
+                  testCredential ? SELECTED_CLASS : '',
+                ]"
+                :aria-label="t('chat.testAuthTitle')"
+                :title="
+                  testCredential
+                    ? t('chat.authChipKeyTitle', { name: testCredential.label })
+                    : t('chat.authChipSessionTitle')
+                "
+              >
+                <KeyRound class="size-3.5 shrink-0" aria-hidden="true" />
+                <span class="hidden max-w-[120px] truncate text-xs xl:inline">
+                  {{ testCredential ? testCredential.label : t("chat.authSessionShort") }}
+                </span>
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="end" class="w-84 max-w-[calc(100vw-1.5rem)] space-y-3.5 p-3.5">
+              <div class="space-y-1">
+                <p class="text-sm font-semibold text-foreground">{{ t("chat.testAuthTitle") }}</p>
+                <p class="text-xs text-muted-foreground leading-relaxed">
+                  {{ t("chat.testAuthDescription") }}
+                </p>
+              </div>
+
+              <!-- Current identity -->
+              <div class="rounded-lg border border-border/60 bg-muted/20 p-2.5 space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs text-muted-foreground">{{ t("chat.testAuthCurrent") }}</span>
+                  <span class="text-xs font-medium text-foreground font-mono truncate max-w-36">
+                    {{
+                      testCredential
+                        ? t("chat.testAuthKindKey", { name: testCredential.label })
+                        : t("chat.testAuthKindSession")
+                    }}
+                  </span>
+                </div>
+                <p class="text-xs text-muted-foreground leading-relaxed">
+                  {{
+                    testCredential
+                      ? t("chat.testAuthActiveKeyHelp")
+                      : t("chat.testAuthActiveSessionHelp")
+                  }}
+                </p>
+                <div v-if="testCredential" class="flex flex-wrap gap-2 pt-0.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    class="h-7 text-xs"
+                    @click="revertToSessionAuth"
+                  >
+                    {{ t("chat.useSessionAuth") }}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    class="h-7 text-xs text-muted-foreground hover:text-foreground"
+                    :disabled="deletingTestKey"
+                    @click="stopAndDeleteManagedTestKey"
+                  >
+                    <Loader2 v-if="deletingTestKey" class="w-3 h-3 animate-spin mr-1" />
+                    {{
+                      testCredential.managedKeyName
+                        ? t("chat.deleteManagedKeyAndStop")
+                        : t("common.clear")
+                    }}
+                  </Button>
+                </div>
+              </div>
+
+              <!-- Paste an existing key -->
+              <div class="space-y-2">
+                <p class="text-xs font-semibold text-foreground">
+                  {{ t("chat.pasteExistingKey") }}
+                </p>
+                <Input
+                  v-model="testKeyInput"
+                  type="password"
+                  autocomplete="off"
+                  placeholder="sk-..."
+                  :aria-label="t('chat.apiKeyPlaintextLabel')"
+                  class="h-8 font-mono text-xs"
+                  @keydown.enter="applyPastedKey"
+                />
+                <Input
+                  v-model="testKeyLabelInput"
+                  type="text"
+                  :placeholder="t('chat.keyLabelOptional')"
+                  :aria-label="t('chat.keyLabelOptional')"
+                  class="h-8 text-xs"
+                  @keydown.enter="applyPastedKey"
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  class="h-8 w-full text-xs"
+                  :disabled="!testKeyInput.trim()"
+                  @click="applyPastedKey"
+                >
+                  {{ t("chat.useThisKey") }}
+                </Button>
+              </div>
+
+              <!-- Mint a temporary key (admin only) -->
+              <template v-if="authStore.isAdmin">
+                <div class="border-t border-border/50 pt-3 space-y-2">
+                  <p class="text-xs font-semibold text-foreground">{{ t("chat.createTempKey") }}</p>
+                  <Input
+                    v-model="newTestKeyName"
+                    type="text"
+                    :aria-label="t('chat.keyNameLabel')"
+                    class="h-8 font-mono text-xs"
+                  />
+                  <label
+                    class="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer"
+                  >
+                    <input
+                      v-model="restrictTestKeyModel"
+                      type="checkbox"
+                      class="size-3.5 accent-primary"
+                    />
+                    <span>
+                      {{ t("chat.restrictKeyToModel", { model: selectedModel || "-" }) }}
+                    </span>
+                  </label>
+                  <div class="flex items-center gap-2">
+                    <Input
+                      v-model.number="testKeyRpm"
+                      type="number"
+                      min="1"
+                      :placeholder="t('chat.optionalRpmCap')"
+                      :aria-label="t('chat.optionalRpmCap')"
+                      class="h-8 text-xs font-mono"
+                    />
+                  </div>
+                  <Button
+                    size="sm"
+                    class="h-8 w-full text-xs"
+                    :disabled="creatingTestKey"
+                    @click="createManagedTestKey"
+                  >
+                    <Loader2 v-if="creatingTestKey" class="w-3 h-3 animate-spin mr-1" />
+                    {{ t("chat.createAndTest") }}
+                  </Button>
+                </div>
+              </template>
+
+              <p class="text-xs text-muted-foreground leading-relaxed">
+                {{ t("chat.testAuthMemoryNote") }}
+              </p>
+            </PopoverContent>
+          </Popover>
         </div>
 
-        <div class="flex shrink-0 items-center gap-1">
-          <!-- New conversation: always reachable, even from an empty canvas where
-               the eraser icon used to hide. Goes straight through handleClearChat
-               so the existing confirmation still protects typed/loaded turns. -->
+        <div
+          class="col-start-2 row-start-1 justify-self-end flex shrink-0 items-center gap-1 sm:col-auto sm:row-auto sm:justify-self-auto"
+        >
+          <!-- New conversation clears the context with an undo toast; empty chat just focuses input. -->
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
-            class="h-9 gap-1.5 px-2.5 text-xs"
+            :class="[HEADER_CHIP_CLASS, 'text-xs']"
             :aria-label="t('chat.newConversation')"
-            @click="handleClearChat"
+            @click="handleNewConversation"
           >
             <SquarePen class="w-3.5 h-3.5" />
             <span class="hidden sm:inline">{{ t("chat.newConversation") }}</span>
@@ -963,27 +1485,9 @@ watch(
             </TooltipTrigger>
             <TooltipContent side="bottom">
               <p>{{ t("chat.advancedSettings") }}</p>
-              <p v-if="ignoredSettings.length > 0" class="text-status-warning text-[11px] mt-0.5">
+              <p v-if="ignoredSettings.length > 0" class="text-status-warning text-xs mt-0.5">
                 {{ t("chat.endpointSwitchIgnored", { count: ignoredSettings.length }) }}
               </p>
-            </TooltipContent>
-          </Tooltip>
-
-          <!-- Clear Chat -->
-          <Tooltip v-if="messages.length > 0">
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                @click="handleClearChat"
-                :aria-label="t('chat.clearChatTitle')"
-                class="rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-              >
-                <Eraser class="w-4 h-4" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              <p>{{ t("chat.clearChatTitle") }}</p>
             </TooltipContent>
           </Tooltip>
         </div>
@@ -1026,7 +1530,7 @@ watch(
               :endpoint="selectedEndpoint"
               :model="selectedModel"
               :model-icon="modelIconFor(selectedModel)"
-              @prompt="setQuickPrompt"
+              @select="handleSelectTemplate"
             />
 
             <!-- Message List -->
@@ -1042,7 +1546,11 @@ watch(
                 v-for="msg in messages"
                 :key="msg.id"
                 :message="msg"
+                :is-streaming="isLoading && msg.id === lastAssistantMessage?.id"
                 @retry="handleRetryMessage"
+                @edit="handleEditMessage"
+                @inspect="openRunInspector"
+                @view-log="handleViewLog"
               />
             </transition-group>
 
@@ -1057,19 +1565,21 @@ watch(
         </div>
 
         <ChatComposer
+          ref="composerRef"
           v-model:input="input"
           v-model:attached-files="attachedFiles"
-          v-model:speech-voice="speechVoice"
-          v-model:speech-speed="speechSpeed"
           v-model:web-search-enabled="webSearch.enabled"
           v-model:is-keyboard-visible="isKeyboardVisible"
+          v-model:processing-files="isProcessingAttachments"
           :selected-endpoint="selectedEndpoint"
-          :speech-voices="speechVoices"
+          :supports-vision="selectedModelSupportsVision"
+          :web-search-server-enabled="serverWebSearchEnabled"
           :is-loading="isLoading"
           :is-submitting="isSubmitting"
           :can-send="canSend"
           :show-scroll-to-bottom="!isAutoScroll && messages.length > 0"
           :is-mobile="isMobile"
+          :has-pending-tools="pendingToolCalls.length > 0"
           @send="handleSendMessage"
           @stop="handleStopGeneration"
           @scroll-to-bottom="scrollToBottom(true)"
@@ -1094,26 +1604,41 @@ watch(
         v-model:systemPromptEnabled="systemPromptEnabled"
         v-model:reasoningEffort="reasoningEffort"
         v-model:reasoningEffortEnabled="reasoningEffortEnabled"
+        v-model:streamEnabled="streamEnabled"
         v-model:customVariables="customVariables"
         v-model:tools="tools"
         v-model:webSearch="webSearch"
         :server-web-search-enabled="serverWebSearchEnabled"
-        v-model:speechVoice="speechVoice"
-        v-model:speechSpeed="speechSpeed"
-        v-model:speechModel="speechModel"
         @reset="resetSettings"
+        @apply-preset="handleApplyPreset"
+      />
+
+      <RunInspector
+        :open="!!inspectedMessage"
+        :run-number="inspectedRunNumber"
+        :status="inspectedRunStatus"
+        :endpoint="inspectedMessage?.run?.endpoint || selectedEndpoint"
+        :model="inspectedMessage?.run?.model || selectedModel || ''"
+        :started-at="inspectedMessage?.run?.startedAt || 0"
+        :latency-ms="inspectedMessage?.run?.latencyMs"
+        :response-chars="inspectedMessage ? messageText(inspectedMessage).length : undefined"
+        :error-message="inspectedMessage?.errorInfo?.message"
+        :request-id="
+          inspectedMessage?.run?.requestId || inspectedMessage?.errorInfo?.requestId || null
+        "
+        :payload="inspectedPayload"
+        :extra-rows="inspectedExtraRows"
+        @close="inspectedMessageId = null"
       />
     </div>
 
-    <!-- Clear Chat Confirmation Dialog -->
     <ConfirmDialog
-      v-model:open="showClearConfirmDialog"
-      :title="t('chat.clearChatTitle')"
-      :description="t('chat.clearChatDescription')"
-      :confirm-text="t('common.delete')"
+      v-model:open="showRetryConfirmDialog"
+      :title="t('chat.retryConfirmTitle')"
+      :description="t('chat.retryConfirmDescription')"
+      :confirm-text="t('chat.retry')"
       :cancel-text="t('common.cancel')"
-      :danger="true"
-      @confirm="confirmClearChat"
+      @confirm="confirmRetryMessage"
     />
   </AppLayout>
 </template>

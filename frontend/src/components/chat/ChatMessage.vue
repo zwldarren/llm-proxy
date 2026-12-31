@@ -12,6 +12,10 @@ import {
   X,
   FileText,
   RotateCcw,
+  Pencil,
+  Settings2,
+  Square,
+  PanelRightOpen,
 } from "@lucide/vue";
 import MarkdownIt from "markdown-it";
 import { useClipboard } from "@vueuse/core";
@@ -21,13 +25,25 @@ import { useI18n } from "vue-i18n";
 
 import type { ChatMessage } from "@/types/schemas";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { sanitizeMarkdownHtml } from "@/utils/sanitize";
 import { useChatStore } from "@/stores/chat";
 import { csrfHeaders } from "@/services/csrf";
 import { useModelStore } from "@/stores/models";
 import { toast } from "vue-sonner";
-import { STORAGE_KEYS } from "@/constants/storageKeys";
+import { useTtsSettings } from "@/composables/useTtsSettings";
+import StatusBadge from "@/components/common/StatusBadge.vue";
+import { formatCost, formatDuration, formatTokens } from "@/utils/format";
 
 const previewImageUrl = ref<string | null>(null);
 const openImageModal = (url: string) => {
@@ -37,12 +53,19 @@ const closeImageModal = () => {
   previewImageUrl.value = null;
 };
 
-const props = defineProps<{
-  message: ChatMessage;
-}>();
+const props = withDefaults(
+  defineProps<{
+    message: ChatMessage;
+    isStreaming?: boolean;
+  }>(),
+  { isStreaming: false }
+);
 
 const emit = defineEmits<{
   (e: "retry", message: ChatMessage): void;
+  (e: "edit", message: ChatMessage): void;
+  (e: "inspect", message: ChatMessage): void;
+  (e: "view-log", requestId: string): void;
 }>();
 
 const { t, locale } = useI18n();
@@ -65,6 +88,50 @@ const md = new MarkdownIt({
   linkify: true,
   breaks: true,
 });
+
+// The page's single <h1> is the console title; shift model headings down one
+// level (`#` -> h2, `##` -> h3, ...) so transcripts keep their relative order
+// without minting a competing h1 or duplicating two levels onto the same size.
+const SHIFTED_HEADINGS: Record<string, string> = {
+  h1: "h2",
+  h2: "h3",
+  h3: "h4",
+  h4: "h5",
+  h5: "h6",
+  h6: "h6",
+};
+const defaultHeadingOpen = md.renderer.rules.heading_open;
+const defaultHeadingClose = md.renderer.rules.heading_close;
+
+// Wide tables scroll inside their own frame instead of stretching the column.
+const defaultTableOpen = md.renderer.rules.table_open;
+const defaultTableClose = md.renderer.rules.table_close;
+md.renderer.rules.table_open = (tokens, idx, options, env, self) => {
+  const open = defaultTableOpen
+    ? defaultTableOpen(tokens, idx, options, env, self)
+    : self.renderToken(tokens, idx, options);
+  return `<div class="markdown-table-wrap my-3 w-full overflow-x-auto rounded-lg border border-border/40">${open}`;
+};
+md.renderer.rules.table_close = (tokens, idx, options, env, self) => {
+  const close = defaultTableClose
+    ? defaultTableClose(tokens, idx, options, env, self)
+    : self.renderToken(tokens, idx, options);
+  return `${close}</div>`;
+};
+md.renderer.rules.heading_open = (tokens, idx, options, env, self) => {
+  const token = tokens[idx];
+  if (token && SHIFTED_HEADINGS[token.tag]) token.tag = SHIFTED_HEADINGS[token.tag];
+  return defaultHeadingOpen
+    ? defaultHeadingOpen(tokens, idx, options, env, self)
+    : self.renderToken(tokens, idx, options);
+};
+md.renderer.rules.heading_close = (tokens, idx, options, env, self) => {
+  const token = tokens[idx];
+  if (token && SHIFTED_HEADINGS[token.tag]) token.tag = SHIFTED_HEADINGS[token.tag];
+  return defaultHeadingClose
+    ? defaultHeadingClose(tokens, idx, options, env, self)
+    : self.renderToken(tokens, idx, options);
+};
 
 // The code-block copy buttons live inside v-html and render their own
 // feedback. VueUse owns the feedback window so no per-click timer survives.
@@ -184,14 +251,25 @@ const handleContentClick = (e: MouseEvent) => {
   }
 };
 
-const isThinkingExpanded = ref(false);
+const reasoningUserExpanded = ref<boolean | null>(null);
 const isToolCallsExpanded = ref(false);
+const isWebSearchExpanded = ref(false);
+const isToolUseExpanded = ref(false);
 
-/** Failure detail for the error panel: the message text without its error marker. */
-const failureDetail = computed(() =>
-  getMessageText(props.message)
-    .replace(/\*\*Error:\*\*\s*/g, "")
-    .trim()
+/** Prefer structured error detail; fall back to legacy transcripts' text marker. */
+const failureDetail = computed(
+  () =>
+    props.message.errorInfo?.message ||
+    getMessageText(props.message)
+      .replace(/\*\*Error:\*\*\s*/g, "")
+      .trim() ||
+    t("chat.unknownError")
+);
+
+const hasTokenUsage = computed(
+  () =>
+    props.message.run?.promptTokens !== undefined ||
+    props.message.run?.completionTokens !== undefined
 );
 
 const hasReasoningContent = computed(() => {
@@ -344,6 +422,7 @@ if (typeof speechSynthesis !== "undefined") {
 }
 
 onUnmounted(() => {
+  if (waitTimer) clearInterval(waitTimer);
   ttsAbortController.value?.abort();
   if (typeof speechSynthesis !== "undefined") {
     speechSynthesis.cancel();
@@ -371,21 +450,67 @@ const handleCopy = async () => {
   }
 };
 
-const getTtsModel = () => {
-  const configuredTtsModel = localStorage.getItem(STORAGE_KEYS.SPEECH_MODEL);
-  if (configuredTtsModel) return configuredTtsModel;
+const {
+  speechModel,
+  speechVoice,
+  speechSpeed,
+  availableVoiceNames,
+  isBrowserTts,
+  isGptTts,
+  resolveModel: resolveTtsModel,
+  GPT_TTS_VOICES,
+} = useTtsSettings();
 
-  if (modelStore.models.length === 0) return "browser";
+const ttsCapableModels = computed(() => modelStore.models.filter((m) => m.supports_tts));
+const effectiveSpeechModel = computed({
+  get: () => resolveTtsModel(modelStore.models),
+  set: (val: string) => {
+    speechModel.value = val;
+  },
+});
 
-  const activeModel = localStorage.getItem(STORAGE_KEYS.CHAT_MODEL);
-  if (activeModel?.toLowerCase().includes("tts")) return activeModel;
+const getTtsModel = () => resolveTtsModel(modelStore.models);
 
-  return modelStore.models.find((m) => m.name.toLowerCase().includes("tts"))?.name || "browser";
-};
+const isThinkingStreaming = computed(
+  () => props.isStreaming && hasReasoningContent.value && !getMessageText(props.message)
+);
+const isThinkingExpanded = computed({
+  get: () => reasoningUserExpanded.value ?? isThinkingStreaming.value,
+  set: (val: boolean) => {
+    reasoningUserExpanded.value = val;
+  },
+});
+
+const isWaitingFirstByte = computed(
+  () =>
+    props.isStreaming &&
+    !getMessageText(props.message) &&
+    !hasReasoningContent.value &&
+    !hasToolCalls.value
+);
+const waitingSeconds = ref(0);
+let waitTimer: ReturnType<typeof setInterval> | null = null;
+watch(
+  isWaitingFirstByte,
+  (waiting) => {
+    if (waitTimer) {
+      clearInterval(waitTimer);
+      waitTimer = null;
+    }
+    if (!waiting) return;
+    const startedAt = props.message.run?.startedAt || Date.now();
+    const updateSeconds = () => {
+      waitingSeconds.value = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+    };
+    updateSeconds();
+    waitTimer = setInterval(updateSeconds, 500);
+  },
+  { immediate: true }
+);
 
 const handleBrowserTts = (text: string, voice: string): SpeechSynthesisUtterance => {
   const utterance = new SpeechSynthesisUtterance(text);
-  utterance.rate = parseFloat(localStorage.getItem(STORAGE_KEYS.SPEECH_SPEED) || "1.0");
+  utterance.rate = speechSpeed.value;
 
   const voices = browserVoices.value.length > 0 ? browserVoices.value : speechSynthesis.getVoices();
   const exactMatch = voices.find((v) => v.name === voice);
@@ -435,8 +560,7 @@ const handleReadAloud = async () => {
 
     // Use browser TTS if no model is configured or user chose browser
     if (ttsModel === "browser") {
-      const voice = localStorage.getItem(STORAGE_KEYS.SPEECH_VOICE) || "alloy";
-      const utterance = handleBrowserTts(textToSpeech.trim(), voice);
+      const utterance = handleBrowserTts(textToSpeech.trim(), speechVoice.value);
 
       // Play using browser's speech synthesis
       speechSynthesis.cancel(); // Cancel any ongoing speech
@@ -461,8 +585,8 @@ const handleReadAloud = async () => {
     }
 
     // API-based TTS
-    const voice = localStorage.getItem(STORAGE_KEYS.SPEECH_VOICE) || "alloy";
-    const speed = parseFloat(localStorage.getItem(STORAGE_KEYS.SPEECH_SPEED) || "1.0");
+    const voice = speechVoice.value || "alloy";
+    const speed = speechSpeed.value;
 
     const response = await fetch("/v1/audio/speech", {
       method: "POST",
@@ -530,24 +654,31 @@ const handleReadAloud = async () => {
 
 <template>
   <div
-    class="flex flex-col gap-3 group py-6 border-b border-border/20 last:border-0 relative outline-none focus-visible:ring-1 focus-visible:ring-border/50"
-    tabindex="0"
+    class="flex flex-col gap-3 group py-6 border-b border-border/20 last:border-0 relative outline-none focus-within:ring-1 focus-within:ring-border/50"
     role="group"
     :aria-label="roleLabel"
   >
     <!-- Header: Meta & Actions -->
-    <div class="flex items-center justify-between">
-      <!-- Role Label -->
-      <span
-        class="text-[11px] uppercase tracking-wider font-semibold"
-        :class="{
-          'text-foreground/80': message.role === 'user',
-          'text-foreground': message.role === 'assistant',
-          'text-action-amber': message.role === 'tool',
-        }"
-      >
-        {{ roleLabel }}
-      </span>
+    <div class="flex items-center justify-between gap-2">
+      <div class="flex min-w-0 items-center gap-2">
+        <span
+          class="text-xs uppercase tracking-wider font-semibold"
+          :class="{
+            'text-foreground/80': message.role === 'user',
+            'text-foreground': message.role === 'assistant',
+            'text-action-amber': message.role === 'tool',
+          }"
+        >
+          {{ roleLabel }}
+        </span>
+        <span
+          v-if="message.role === 'assistant' && message.run?.model"
+          class="truncate font-mono text-xs text-muted-foreground"
+          :title="message.run.model"
+        >
+          {{ message.run.model }}
+        </span>
+      </div>
 
       <!-- Actions (Visible on hover; always visible on touch devices) -->
       <div
@@ -613,20 +744,124 @@ const handleReadAloud = async () => {
           </TooltipTrigger>
           <TooltipContent>{{ t("chat.retry") }}</TooltipContent>
         </Tooltip>
+
+        <Popover>
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <PopoverTrigger as-child>
+                <button
+                  type="button"
+                  class="touch-target touch-target-square p-1.5 rounded-md hover:bg-muted/40 text-muted-foreground hover:text-foreground transition-colors flex items-center justify-center focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  :aria-label="t('chat.ttsSettings')"
+                >
+                  <Settings2 class="w-3.5 h-3.5" />
+                </button>
+              </PopoverTrigger>
+            </TooltipTrigger>
+            <TooltipContent>{{ t("chat.ttsSettings") }}</TooltipContent>
+          </Tooltip>
+          <PopoverContent class="w-72 space-y-3 p-3" align="start">
+            <p class="text-xs text-muted-foreground">{{ t("chat.ttsPlaybackOnly") }}</p>
+            <div class="space-y-1.5">
+              <Label class="text-xs text-muted-foreground">{{ t("chat.ttsModel") }}</Label>
+              <Select v-model="effectiveSpeechModel">
+                <SelectTrigger class="h-8 text-xs" :aria-label="t('chat.ttsModel')">
+                  <SelectValue :placeholder="t('chat.selectModel')" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="browser">{{ t("chat.browserTts") }}</SelectItem>
+                  <SelectItem v-for="m in ttsCapableModels" :key="m.name" :value="m.name">
+                    {{ m.name }}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div class="space-y-1.5">
+              <Label class="text-xs text-muted-foreground">{{ t("chat.speechVoice") }}</Label>
+              <Select v-if="isBrowserTts" v-model="speechVoice">
+                <SelectTrigger class="h-8 text-xs" :aria-label="t('chat.speechVoice')">
+                  <SelectValue :placeholder="t('chat.selectVoice')" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem v-for="v in availableVoiceNames" :key="v" :value="v">
+                    {{ v }}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              <Select v-else-if="isGptTts" v-model="speechVoice">
+                <SelectTrigger class="h-8 text-xs" :aria-label="t('chat.speechVoice')">
+                  <SelectValue :placeholder="t('chat.selectVoice')" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem v-for="v in GPT_TTS_VOICES" :key="v" :value="v">
+                    {{ v }}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              <Input
+                v-else
+                v-model="speechVoice"
+                type="text"
+                :aria-label="t('chat.speechVoice')"
+                :placeholder="t('chat.speechVoicePlaceholder')"
+                class="h-8 bg-background text-xs shadow-none"
+              />
+            </div>
+            <div class="space-y-1.5">
+              <Label class="text-xs text-muted-foreground">{{ t("chat.speechSpeed") }}</Label>
+              <div class="flex items-center gap-2">
+                <Input
+                  v-model.number="speechSpeed"
+                  type="number"
+                  :aria-label="t('chat.speechSpeed')"
+                  min="0.25"
+                  max="4.0"
+                  step="0.05"
+                  class="h-8 flex-1 bg-background text-xs shadow-none"
+                />
+                <span class="whitespace-nowrap text-xs text-muted-foreground">x (0.25 - 4.0)</span>
+              </div>
+            </div>
+          </PopoverContent>
+        </Popover>
+      </div>
+
+      <div
+        v-else-if="message.role === 'user'"
+        class="flex items-center gap-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-200"
+      >
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              @click="emit('edit', message)"
+              class="touch-target touch-target-square p-1.5 rounded-md hover:bg-muted/40 text-muted-foreground hover:text-foreground transition-colors flex items-center justify-center focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              :aria-label="t('chat.editMessage')"
+            >
+              <Pencil class="w-3.5 h-3.5" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>{{ t("chat.editMessage") }}</TooltipContent>
+        </Tooltip>
       </div>
     </div>
 
     <!-- Content -->
     <div class="min-w-0 flex flex-col gap-4">
       <!-- Tool Output Block -->
-      <div v-if="message.role === 'tool'" class="w-full">
-        <div
-          class="text-[11px] font-mono font-medium text-action-amber mb-2 flex items-center gap-1.5"
-        >
+      <div v-if="message.role === 'tool'" class="w-full min-w-0">
+        <div class="text-xs font-mono font-medium text-action-amber mb-2 flex items-center gap-1.5">
           <Wrench class="w-3.5 h-3.5" />
           <span>{{ message.name || message.tool_call_id }}()</span>
+          <span
+            v-if="message.cancelled"
+            class="ml-1 rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 font-sans text-xs font-normal text-muted-foreground"
+          >
+            {{ t("chat.toolCancelledBadge") }}
+          </span>
         </div>
         <pre
+          v-if="!message.cancelled"
           class="text-code-xs text-foreground/85 whitespace-pre-wrap overflow-x-auto rounded-lg border border-code-border bg-code-bg p-3"
           >{{
             typeof message.content === "string"
@@ -637,6 +872,16 @@ const handleReadAloud = async () => {
 
       <!-- Assistant / User Content Block -->
       <div v-else class="w-full flex flex-col gap-4">
+        <div
+          v-if="isWaitingFirstByte"
+          class="flex items-center gap-2 text-xs text-muted-foreground"
+          role="status"
+        >
+          <Loader2 class="size-3.5 animate-spin text-primary" aria-hidden="true" />
+          <span>{{ t("chat.waitingFirstByte") }}</span>
+          <span class="font-mono tabular-nums text-muted-foreground/80">{{ waitingSeconds }}s</span>
+        </div>
+
         <!-- System Traces (Reasoning) -->
         <div
           v-if="hasReasoningContent"
@@ -648,9 +893,13 @@ const handleReadAloud = async () => {
             :aria-expanded="isThinkingExpanded"
             class="flex items-center gap-2 rounded-md text-xs font-semibold uppercase tracking-wider transition-colors w-full text-left text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
           >
-            <Brain class="w-3 h-3 text-action-violet animate-pulse" aria-hidden="true" />
+            <Brain
+              class="w-3 h-3 text-action-violet"
+              :class="{ 'animate-pulse': isStreaming }"
+              aria-hidden="true"
+            />
             <span>{{ t("chat.reasoningTrace") }}</span>
-            <span class="opacity-50 lowercase ml-2 font-medium"
+            <span class="opacity-60 lowercase ml-2 font-medium font-mono"
               >({{ t("chat.charCount", { count: message.reasoning_content?.length || 0 }) }})</span
             >
             <ChevronDown
@@ -708,8 +957,8 @@ const handleReadAloud = async () => {
         >
           <button
             type="button"
-            @click="isToolCallsExpanded = !isToolCallsExpanded"
-            :aria-expanded="isToolCallsExpanded"
+            @click="isWebSearchExpanded = !isWebSearchExpanded"
+            :aria-expanded="isWebSearchExpanded"
             class="flex items-center gap-2 rounded-md text-xs font-semibold uppercase tracking-wider transition-colors w-full text-left text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
           >
             <span
@@ -734,11 +983,11 @@ const handleReadAloud = async () => {
             <span>{{ t("chat.webSearch") }}</span>
             <ChevronDown
               class="ml-auto size-3.5 shrink-0 transition-transform"
-              :class="{ 'rotate-180': isToolCallsExpanded }"
+              :class="{ 'rotate-180': isWebSearchExpanded }"
               aria-hidden="true"
             />
           </button>
-          <div v-if="isToolCallsExpanded" class="mt-3 space-y-3 pt-3 border-t border-border/50">
+          <div v-if="isWebSearchExpanded" class="mt-3 space-y-3 pt-3 border-t border-border/50">
             <div
               v-for="(call, index) in (props.message.web_search_calls || []).filter(
                 (c) => c != null
@@ -768,8 +1017,8 @@ const handleReadAloud = async () => {
         >
           <button
             type="button"
-            @click="isToolCallsExpanded = !isToolCallsExpanded"
-            :aria-expanded="isToolCallsExpanded"
+            @click="isToolUseExpanded = !isToolUseExpanded"
+            :aria-expanded="isToolUseExpanded"
             class="flex items-center gap-2 rounded-md text-xs font-semibold uppercase tracking-wider transition-colors w-full text-left text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
           >
             <Wrench class="w-3 h-3 text-action-blue" aria-hidden="true" />
@@ -777,11 +1026,11 @@ const handleReadAloud = async () => {
             <span class="opacity-50 lowercase ml-2 font-medium">({{ toolUseCalls.length }})</span>
             <ChevronDown
               class="ml-auto size-3.5 shrink-0 transition-transform"
-              :class="{ 'rotate-180': isToolCallsExpanded }"
+              :class="{ 'rotate-180': isToolUseExpanded }"
               aria-hidden="true"
             />
           </button>
-          <div v-if="isToolCallsExpanded" class="mt-3 space-y-3 pt-3 border-t border-border/50">
+          <div v-if="isToolUseExpanded" class="mt-3 space-y-3 pt-3 border-t border-border/50">
             <div v-for="(toolUse, index) in toolUseCalls" :key="toolUse.id ?? `tooluse-${index}`">
               <div class="text-[11px] font-mono text-action-blue mb-1">› {{ toolUse.name }}()</div>
               <pre
@@ -850,20 +1099,45 @@ const handleReadAloud = async () => {
              retry — hover-only actions vanish exactly when they are needed. -->
         <div
           v-else-if="message.failed"
-          class="w-full rounded-lg border border-status-error/30 bg-status-error/5 p-3.5 flex items-start gap-3"
+          class="w-full rounded-lg border border-status-error/30 bg-status-error/5 p-3.5 flex flex-wrap items-start gap-3"
           role="alert"
+          data-test="chat-error-card"
         >
           <AlertTriangle class="w-4 h-4 text-status-error shrink-0 mt-0.5" />
-          <div class="flex-1 min-w-0 space-y-1">
-            <p class="text-sm font-medium text-status-error">
-              {{ t("chat.generationFailed") }}
-            </p>
-            <p
-              v-if="failureDetail"
-              class="text-xs text-status-error/90 break-words leading-relaxed whitespace-pre-wrap"
-            >
+          <div class="flex-1 min-w-[200px] space-y-1.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <p class="text-sm font-medium text-status-error">
+                {{ t("chat.generationFailed") }}
+              </p>
+              <StatusBadge
+                v-if="message.errorInfo?.httpStatus"
+                variant="status"
+                status="error"
+                mono
+              >
+                HTTP {{ message.errorInfo.httpStatus }}
+              </StatusBadge>
+            </div>
+            <p class="text-xs text-foreground/90 break-words leading-relaxed whitespace-pre-wrap">
               {{ failureDetail }}
             </p>
+            <div
+              v-if="message.errorInfo?.requestId || message.run?.requestId"
+              class="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 font-mono text-xs text-muted-foreground"
+            >
+              <span class="truncate">
+                {{ t("chat.requestIdLabel") }}:
+                {{ message.errorInfo?.requestId || message.run?.requestId }}
+              </span>
+              <button
+                v-if="message.errorInfo?.requestId || message.run?.requestId"
+                type="button"
+                class="font-sans text-primary-ink hover:underline underline-offset-2 cursor-pointer"
+                @click="emit('view-log', (message.errorInfo?.requestId || message.run?.requestId)!)"
+              >
+                {{ t("chat.viewInLogs") }}
+              </button>
+            </div>
           </div>
           <button
             type="button"
@@ -879,10 +1153,17 @@ const handleReadAloud = async () => {
         <!-- eslint-disable vue/no-v-html -->
         <div
           v-else
-          class="prose prose-sm dark:prose-invert max-w-none break-words font-sans prose-p:leading-[1.7] prose-p:text-[15px] prose-p:text-foreground/90 prose-headings:font-display prose-headings:font-medium prose-headings:tracking-tight prose-a:text-foreground prose-a:underline prose-a:decoration-border/60 hover:prose-a:decoration-foreground prose-code:before:content-none prose-code:after:content-none prose-code:bg-muted/50 prose-code:px-1.5 prose-code:py-0.5 prose-code:font-mono prose-code:text-[13px] prose-code:text-foreground prose-pre:bg-muted/10 prose-pre:border prose-pre:border-border/40 prose-pre:rounded-none prose-pre:p-4"
+          class="prose prose-sm dark:prose-invert max-w-none break-words font-sans prose-p:leading-[1.7] prose-p:text-[15px] prose-p:text-foreground/90 prose-headings:font-display prose-headings:font-semibold prose-headings:tracking-tight prose-h2:text-lg prose-h2:mt-5 prose-h2:mb-2 prose-h3:text-base prose-h3:mt-4 prose-h3:mb-1.5 prose-h4:text-sm prose-h4:mt-3 prose-h4:mb-1 prose-h5:text-sm prose-h6:text-sm prose-a:text-primary-ink prose-a:underline prose-a:decoration-primary/40 prose-a:underline-offset-2 hover:prose-a:decoration-primary prose-table:my-0 prose-code:before:content-none prose-code:after:content-none prose-code:bg-muted/50 prose-code:px-1.5 prose-code:py-0.5 prose-code:font-mono prose-code:text-[13px] prose-code:text-foreground prose-pre:bg-muted/10 prose-pre:border prose-pre:border-border/40 prose-pre:rounded-none prose-pre:p-4"
           v-html="renderedContent"
           @click="handleContentClick"
         ></div>
+
+        <div v-if="message.stopped && !message.failed">
+          <StatusBadge variant="status" status="warning" class="gap-1.5">
+            <Square class="size-2.5 fill-current" aria-hidden="true" />
+            {{ t("chat.responseStopped") }}
+          </StatusBadge>
+        </div>
 
         <!-- Generated Images (for assistant messages with image generation) -->
         <div
@@ -922,6 +1203,56 @@ const handleReadAloud = async () => {
             class="w-full h-8 max-w-md grayscale"
             preload="metadata"
           ></audio>
+        </div>
+
+        <!-- Run telemetry: served provider, fallbacks, timing, tokens, cost -->
+        <div
+          v-if="message.role === 'assistant' && message.run"
+          class="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1 font-mono text-xs text-muted-foreground"
+          data-test="run-telemetry"
+        >
+          <span v-if="message.run.httpStatus" class="tabular-nums">
+            HTTP {{ message.run.httpStatus }}
+          </span>
+          <span
+            v-if="message.run.stream === false"
+            class="rounded border border-border/60 bg-muted/30 px-1.5 py-0.5 font-sans text-xs text-foreground/80"
+          >
+            {{ t("chat.nonStreamBadge") }}
+          </span>
+          <span v-if="message.run.provider" class="font-medium text-foreground/85">
+            {{ message.run.provider }}
+          </span>
+          <span
+            v-if="message.run.fallbackCount"
+            class="inline-flex items-center rounded border border-corridor-magenta/30 bg-corridor-magenta/12 px-1.5 py-0.5 text-xs font-medium text-corridor-magenta"
+          >
+            {{ t("chat.fallbackBadge", { count: message.run.fallbackCount }) }}
+          </span>
+          <span v-if="message.run.ttftMs !== undefined" class="tabular-nums">
+            {{ t("chat.ttftLabel") }} {{ formatDuration(message.run.ttftMs) }}
+          </span>
+          <span v-if="message.run.latencyMs !== undefined" class="tabular-nums">
+            {{ t("chat.totalLatencyLabel") }} {{ formatDuration(message.run.latencyMs) }}
+          </span>
+          <span v-if="hasTokenUsage" class="tabular-nums" :title="t('chat.tokenUsageHint')">
+            ↑{{ formatTokens(message.run.promptTokens) }} ↓{{
+              formatTokens(message.run.completionTokens)
+            }}
+            tok
+          </span>
+          <span v-if="message.run.costUsd !== undefined" class="tabular-nums">
+            {{ formatCost(message.run.costUsd) }}
+          </span>
+          <button
+            type="button"
+            class="ml-auto inline-flex min-h-6 items-center gap-1 font-sans text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 rounded px-1.5 py-0.5 transition-colors cursor-pointer"
+            :aria-label="t('chat.inspectRun')"
+            @click="emit('inspect', message)"
+          >
+            <PanelRightOpen class="size-3.5" aria-hidden="true" />
+            {{ t("chat.inspectRun") }}
+          </button>
         </div>
       </div>
     </div>

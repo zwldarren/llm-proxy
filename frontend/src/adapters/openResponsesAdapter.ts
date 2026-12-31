@@ -190,7 +190,22 @@ function parseStreamChunk(
     if (delta && onToolCall) {
       onToolCall(index, "", "", delta);
     }
-  } else if (type === "response.output_item.done") {
+  } else if ((type === "response.completed" || type === "response.done") && callbacks.onUsage) {
+    const responseObj = parsedData.response as Record<string, unknown> | undefined;
+    const usage = responseObj?.usage as Record<string, unknown> | undefined;
+    if (usage) {
+      const details = usage.input_tokens_details as Record<string, unknown> | undefined;
+      callbacks.onUsage({
+        promptTokens: typeof usage.input_tokens === "number" ? usage.input_tokens : undefined,
+        completionTokens: typeof usage.output_tokens === "number" ? usage.output_tokens : undefined,
+        totalTokens: typeof usage.total_tokens === "number" ? usage.total_tokens : undefined,
+        cachedTokens:
+          typeof details?.cached_tokens === "number" ? details.cached_tokens : undefined,
+      });
+    }
+  }
+
+  if (type === "response.output_item.done") {
     const item = parsedData.item as Record<string, unknown> | undefined;
     if (item?.type === "web_search_call" && onWebSearchCall) {
       const index = numberOrDefault(parsedData.output_index, 0);

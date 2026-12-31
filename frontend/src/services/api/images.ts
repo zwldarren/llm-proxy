@@ -1,4 +1,4 @@
-import { http } from "@/services/http";
+import { http, type HttpResponseMeta } from "@/services/http";
 import type {
   ImageEditRequest,
   ImageGenerationRequest,
@@ -15,14 +15,23 @@ const BASE_URL = "/v1";
  */
 const IMAGE_TIMEOUT_MS = 5 * 60_000;
 
+export interface ImageRequestOptions {
+  signal?: AbortSignal;
+  onHeaders?: (meta: HttpResponseMeta) => void;
+}
+
 export const imagesApi = {
-  generateImage: (data: ImageGenerationRequest) =>
+  generateImage: (data: ImageGenerationRequest, options?: ImageRequestOptions) =>
     http.post<ImageGenerationResponse>(`${BASE_URL}/images/generations`, data, {
       timeoutMs: IMAGE_TIMEOUT_MS,
+      signal: options?.signal,
+      onHeaders: options?.onHeaders,
     }),
 
-  editImage: (data: ImageEditRequest) =>
+  editImage: (data: ImageEditRequest, options?: ImageRequestOptions) =>
     http.post<ImageGenerationResponse>(`${BASE_URL}/images/edits`, data, {
       timeoutMs: IMAGE_TIMEOUT_MS,
+      signal: options?.signal,
+      onHeaders: options?.onHeaders,
     }),
 };

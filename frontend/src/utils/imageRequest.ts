@@ -21,34 +21,51 @@ export interface ImageRequestSettings {
   moderation: string | null;
   outputFormat: string | null;
   outputCompression: number | null;
-  partialImages: number | null;
   frameCount: number | null;
   frameDurationMs: number | null;
+}
+
+function clampInt(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+/** `output_compression` is meaningful to upstream image APIs only for JPEG/WebP. */
+export function supportsOutputCompression(format?: string | null): boolean {
+  return format === "jpeg" || format === "webp";
+}
+
+function outputCompressionFor(format: string | null, value: number | null): number | undefined {
+  if (!supportsOutputCompression(format) || value === null) return undefined;
+  return clampInt(value, 0, 100);
 }
 
 /**
  * Body for `POST /v1/images/generations`.
  *
- * GIF/SVG output drops compression and partial images, SVG pins `n` to 1, and
- * the frame controls only travel with GIF (the proxy rejects them otherwise).
+ * GIF/SVG output drops compression, SVG pins `n` to 1, and the frame controls
+ * only travel with GIF (the proxy rejects them otherwise). `partial_images` is
+ * only sent for streaming image requests, which this non-streaming view does
+ * not issue, so it is intentionally absent from the builder.
  */
 export function buildImageGenerationBody(settings: ImageRequestSettings): ImageGenerationRequest {
-  const envelope = isEnvelopeOutputFormat(settings.outputFormat);
   const gif = isGifOutputFormat(settings.outputFormat);
   return {
     prompt: settings.prompt,
     model: settings.model,
     // SVG is one vector document, so the count is not the user's to choose.
-    n: settings.outputFormat === "svg" ? 1 : settings.n,
+    n: settings.outputFormat === "svg" ? 1 : clampInt(settings.n, 1, 12),
     size: settings.size !== "auto" ? settings.size : undefined,
     quality: settings.quality,
     background: settings.background || undefined,
     moderation: settings.moderation || undefined,
-    output_compression: envelope ? undefined : (settings.outputCompression ?? undefined),
+    output_compression: outputCompressionFor(settings.outputFormat, settings.outputCompression),
     output_format: settings.outputFormat || undefined,
-    frame_count: gif ? (settings.frameCount ?? undefined) : undefined,
-    frame_duration_ms: gif ? (settings.frameDurationMs ?? undefined) : undefined,
-    partial_images: envelope ? undefined : (settings.partialImages ?? undefined),
+    frame_count:
+      gif && settings.frameCount !== null ? clampInt(settings.frameCount, 2, 16) : undefined,
+    frame_duration_ms:
+      gif && settings.frameDurationMs !== null
+        ? Math.max(20, Math.round(settings.frameDurationMs))
+        : undefined,
     response_format: "url",
   };
 }
@@ -67,17 +84,16 @@ export function buildImageEditBody(
   const body: ImageEditRequest = {
     prompt: settings.prompt,
     model: settings.model,
-    images: images.map((imageUrl) => ({ image_url: imageUrl })),
-    n: settings.n,
+    images: images.slice(0, 16).map((imageUrl) => ({ image_url: imageUrl })),
+    n: clampInt(settings.n, 1, 12),
     size: settings.size !== "auto" ? settings.size : undefined,
     quality: settings.quality,
     background: settings.background || undefined,
     moderation: settings.moderation || undefined,
-    output_compression: settings.outputCompression ?? undefined,
+    output_compression: outputCompressionFor(settings.outputFormat, settings.outputCompression),
     output_format: isEnvelopeOutputFormat(settings.outputFormat)
       ? undefined
       : settings.outputFormat || undefined,
-    partial_images: settings.partialImages ?? undefined,
   };
   // The mask key is omitted rather than nulled so the wire shape matches a
   // request that never set one.

@@ -1,5 +1,5 @@
 import { mount } from "@vue/test-utils";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("vue-i18n", () => ({ useI18n: () => ({ t: (k: string) => k }) }));
 
@@ -8,6 +8,7 @@ import ImagesSettings from "./ImagesSettings.vue";
 /** Every v-model the drawer owns, at its default. */
 function render(props: Record<string, unknown> = {}) {
   return mount(ImagesSettings, {
+    attachTo: document.body,
     props: {
       open: true,
       numberOfImages: 3,
@@ -16,8 +17,7 @@ function render(props: Record<string, unknown> = {}) {
       background: null,
       moderation: null,
       outputCompression: 80,
-      outputFormat: "png",
-      partialImages: 2,
+      outputFormat: "webp",
       frameCount: null,
       frameDurationMs: null,
       ...props,
@@ -25,7 +25,26 @@ function render(props: Record<string, unknown> = {}) {
   });
 }
 
-describe("ImagesSettings envelope formats", () => {
+afterEach(() => {
+  document.body.innerHTML = "";
+});
+
+describe("ImagesSettings format constraints", () => {
+  it("uses a modal Sheet dialog that closes on Escape", async () => {
+    const wrapper = render();
+    await new Promise((r) => setTimeout(r, 30));
+
+    const sheet = document.querySelector<HTMLElement>('[data-slot="sheet-content"]');
+    expect(sheet).toBeTruthy();
+    expect(sheet!.getAttribute("role")).toBe("dialog");
+    expect(sheet!.getAttribute("aria-modal")).toBe("true");
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(wrapper.emitted("update:open")?.some((args) => args[0] === false)).toBe(true);
+    wrapper.unmount();
+  });
+
   it("locks the count to 1 for SVG and restores the user's choice afterwards", async () => {
     const wrapper = render({ outputFormat: "png", numberOfImages: 3 });
 
@@ -34,36 +53,26 @@ describe("ImagesSettings envelope formats", () => {
 
     await wrapper.setProps({ outputFormat: "webp" });
     expect(wrapper.emitted("update:numberOfImages")?.at(-1)).toEqual([3]);
+    wrapper.unmount();
   });
 
-  it("does not restore over a count the user changed after unlocking", async () => {
-    const wrapper = render({ outputFormat: "png", numberOfImages: 3 });
-
-    await wrapper.setProps({ outputFormat: "svg" });
-    await wrapper.setProps({ outputFormat: "webp" });
-    // The parent's value wins once the field is editable again.
-    await wrapper.setProps({ numberOfImages: 2, outputFormat: "svg" });
-    expect(wrapper.emitted("update:numberOfImages")?.at(-1)).toEqual([1]);
-    await wrapper.setProps({ outputFormat: "png" });
-    expect(wrapper.emitted("update:numberOfImages")?.at(-1)).toEqual([2]);
-  });
-
-  it("clears compression and partial images for GIF and SVG output", async () => {
-    const wrapper = render({ outputFormat: "png", outputCompression: 80, partialImages: 2 });
-
-    for (const outputFormat of ["gif", "svg"]) {
-      await wrapper.setProps({ outputFormat });
+  it("clears compression when switching away from JPEG/WebP", async () => {
+    for (const format of ["png", "gif", "svg", null]) {
+      const wrapper = render({ outputFormat: "jpeg", outputCompression: 80 });
+      await wrapper.setProps({ outputFormat: format });
       expect(wrapper.emitted("update:outputCompression")?.at(-1)).toEqual([null]);
-      expect(wrapper.emitted("update:partialImages")?.at(-1)).toEqual([null]);
+      wrapper.unmount();
+      document.body.innerHTML = "";
     }
   });
 
-  it("leaves the still-image settings alone when a raster format is chosen", async () => {
-    const wrapper = render({ outputFormat: null, outputCompression: 80, partialImages: 2 });
+  it("does not offer a dead partial-images control on non-streaming runs", async () => {
+    const wrapper = render({ outputFormat: "png" });
+    await new Promise((r) => setTimeout(r, 20));
 
-    await wrapper.setProps({ outputFormat: "webp" });
-
-    expect(wrapper.emitted("update:outputCompression")).toBeUndefined();
-    expect(wrapper.emitted("update:partialImages")).toBeUndefined();
+    const sheet = document.querySelector<HTMLElement>('[data-slot="sheet-content"]');
+    expect(sheet!.textContent).not.toContain("images.partialImages");
+    expect(sheet!.querySelectorAll("input")).toHaveLength(1);
+    wrapper.unmount();
   });
 });

@@ -186,6 +186,7 @@ declare module 'vue' {
     PanelSection: typeof import('./src/components/common/PanelSection.vue')['default']
     ParameterOverridesBuilder: typeof import('./src/components/config/ParameterOverridesBuilder.vue')['default']
     PasswordInput: typeof import('./src/components/common/PasswordInput.vue')['default']
+    PlaygroundModelPicker: typeof import('./src/components/common/PlaygroundModelPicker.vue')['default']
     PlazaModelListItem: typeof import('./src/components/plaza/PlazaModelListItem.vue')['default']
     PlazaModelTableRow: typeof import('./src/components/plaza/PlazaModelTableRow.vue')['default']
     PlazaProviderList: typeof import('./src/components/plaza/PlazaProviderList.vue')['default']

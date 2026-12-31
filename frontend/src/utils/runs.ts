@@ -7,7 +7,7 @@ export function makeRunId(): string {
 
 /** 324 ms under a second, 1.24 s above. */
 export function formatLatency(ms: number | undefined): string {
-  if (ms === undefined) return "…";
+  if (ms === undefined) return "—";
   if (ms < 1000) return `${Math.round(ms)} ms`;
   return `${(ms / 1000).toFixed(2)} s`;
 }

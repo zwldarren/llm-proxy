@@ -15,15 +15,8 @@ import { ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "vue-sonner";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { SELECTED_CLASS } from "@/lib/controlMetric";
 
 export interface AttachedFile {
   id: string;
@@ -35,22 +28,33 @@ export interface AttachedFile {
   text?: string;
 }
 
-const props = defineProps<{
-  selectedEndpoint: string;
-  speechVoices: string[];
-  isLoading: boolean;
-  isSubmitting: boolean;
-  canSend: boolean;
-  showScrollToBottom: boolean;
-  isMobile: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    selectedEndpoint: string;
+    isLoading: boolean;
+    isSubmitting: boolean;
+    canSend: boolean;
+    showScrollToBottom: boolean;
+    isMobile: boolean;
+    hasPendingTools?: boolean;
+    speechVoices?: string[];
+    /** false = selected model explicitly lacks vision; null = unknown. */
+    supportsVision?: boolean | null;
+    webSearchServerEnabled?: boolean | null;
+  }>(),
+  {
+    hasPendingTools: false,
+    speechVoices: () => [],
+    supportsVision: null,
+    webSearchServerEnabled: null,
+  }
+);
 
 const input = defineModel<string>("input", { required: true });
 const attachedFiles = defineModel<AttachedFile[]>("attachedFiles", { required: true });
-const speechVoice = defineModel<string>("speechVoice", { required: true });
-const speechSpeed = defineModel<number>("speechSpeed", { required: true });
 const webSearchEnabled = defineModel<boolean>("webSearchEnabled", { required: true });
 const isKeyboardVisible = defineModel<boolean>("isKeyboardVisible", { default: false });
+const processingFiles = defineModel<boolean>("processingFiles", { default: false });
 
 const emit = defineEmits<{
   send: [];
@@ -113,10 +117,15 @@ const TEXT_FILE_EXTENSIONS = new Set([
   "ps1",
 ]);
 
+const FILE_ACCEPT = ["image/*", ...[...TEXT_FILE_EXTENSIONS].map((ext) => `.${ext}`)].join(",");
+
 const isTextFile = (filename: string): boolean => {
   const ext = filename.split(".").pop()?.toLowerCase();
   return ext ? TEXT_FILE_EXTENSIONS.has(ext) : false;
 };
+
+const isSupportedFile = (file: File): boolean =>
+  file.type.startsWith("image/") || isTextFile(file.name);
 
 const triggerFileInput = () => {
   fileInputRef.value?.click();
@@ -130,41 +139,80 @@ const removeAttachedFile = (id: string) => {
   attachedFiles.value = attachedFiles.value.filter((f) => f.id !== id);
 };
 
-const processFiles = (files: FileList) => {
-  const next = [...attachedFiles.value];
+let activeReads = 0;
+let nonVisionWarnedBatch = false;
+
+const beginRead = () => {
+  activeReads += 1;
+  processingFiles.value = true;
+};
+
+const endRead = () => {
+  activeReads = Math.max(0, activeReads - 1);
+  if (activeReads === 0) processingFiles.value = false;
+};
+
+const processFiles = (files: FileList | File[]) => {
+  nonVisionWarnedBatch = false;
+  let warnedNonVision = false;
+
   Array.from(files).forEach((file) => {
     if (file.size > MAX_FILE_SIZE) {
       toast.warning(t("chat.fileSizeLimit", { size: formatFileSize(MAX_FILE_SIZE) }));
       return;
     }
+    if (!isSupportedFile(file)) {
+      toast.warning(t("chat.unsupportedFileType", { name: file.name }));
+      return;
+    }
+
+    const isImage = file.type.startsWith("image/");
+    if (isImage && props.supportsVision === false && !warnedNonVision && !nonVisionWarnedBatch) {
+      warnedNonVision = true;
+      nonVisionWarnedBatch = true;
+      toast.warning(t("chat.visionUnsupportedWarning"));
+    }
 
     const id = `file_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
     const url = URL.createObjectURL(file);
+    const reader = new FileReader();
+    let settled = false;
 
-    const attached: AttachedFile = {
-      id,
-      name: file.name,
-      size: file.size,
-      type: file.type,
-      url,
+    const finishOnce = () => {
+      if (settled) return false;
+      settled = true;
+      endRead();
+      return true;
     };
 
-    if (isTextFile(file.name)) {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        attached.text = e.target?.result as string;
+    reader.onload = (e) => {
+      if (!finishOnce()) return;
+      const attached: AttachedFile = {
+        id,
+        name: file.name,
+        size: file.size,
+        type: file.type,
+        url,
       };
-      reader.readAsText(file);
-    } else {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        attached.base64 = e.target?.result as string;
-      };
-      reader.readAsDataURL(file);
-    }
-    next.push(attached);
+      // Publish only after the body is read, so no half-read attachment can send.
+      if (isTextFile(file.name)) {
+        attached.text = (e.target?.result as string) ?? "";
+      } else {
+        attached.base64 = (e.target?.result as string) ?? "";
+      }
+      attachedFiles.value = [...attachedFiles.value, attached];
+    };
+
+    reader.onerror = () => {
+      if (!finishOnce()) return;
+      URL.revokeObjectURL(url);
+      toast.error(t("chat.fileReadFailed", { name: file.name }));
+    };
+
+    beginRead();
+    if (isTextFile(file.name)) reader.readAsText(file);
+    else reader.readAsDataURL(file);
   });
-  attachedFiles.value = next;
 };
 
 const handleFileChange = (e: Event) => {
@@ -206,6 +254,15 @@ const handleFocus = () => {
 const handleBlur = () => {
   isKeyboardVisible.value = false;
 };
+
+const focusInput = () => {
+  textareaRef.value?.focus();
+};
+
+defineExpose({
+  focus: focusInput,
+  openFilePicker: triggerFileInput,
+});
 </script>
 
 <template>
@@ -230,41 +287,6 @@ const handleBlur = () => {
           <ChevronDown class="w-4.5 h-4.5" />
         </button>
       </Transition>
-
-      <!-- Speech Settings Bar -->
-      <div
-        v-if="selectedEndpoint === '/v1/audio/speech'"
-        class="flex items-center gap-4 mb-2.5 p-2 px-3 rounded-lg border border-border/50 bg-muted/15 animate-in fade-in slide-in-from-bottom-1 duration-200"
-      >
-        <div class="flex items-center gap-2 text-xs">
-          <span class="text-muted-foreground font-medium">{{ t("chat.speechVoice") }}:</span>
-          <Select v-model="speechVoice">
-            <SelectTrigger
-              class="h-7 w-28 border border-border/50 bg-background/50 text-[11px] shadow-none"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="v in speechVoices" :key="v" :value="v" class="text-[11px]">
-                {{ v }}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div class="flex items-center gap-2 text-xs">
-          <span class="text-muted-foreground font-medium">{{ t("chat.speechSpeed") }}:</span>
-          <Input
-            type="number"
-            v-model.number="speechSpeed"
-            min="0.25"
-            max="4.0"
-            step="0.05"
-            class="h-7 w-16 border border-border/50 bg-background/50 text-[11px] px-2 py-0 shadow-none text-center"
-          />
-          <span class="text-muted-foreground text-[11px]">x (0.25 - 4.0)</span>
-        </div>
-      </div>
 
       <form
         @submit.prevent="emit('send')"
@@ -300,10 +322,16 @@ const handleBlur = () => {
             <File v-else class="w-5 h-5 text-muted-foreground shrink-0 ml-1" />
 
             <div class="min-w-0 max-w-32">
-              <p class="truncate text-[11px] font-semibold font-sans" :title="file.name">
+              <p class="truncate text-xs font-semibold font-sans" :title="file.name">
                 {{ file.name }}
               </p>
-              <p class="text-[11px] text-muted-foreground font-mono leading-none">
+              <p
+                v-if="file.text === undefined && file.base64 === undefined"
+                class="text-xs text-muted-foreground font-mono leading-none"
+              >
+                {{ t("chat.attachmentsReading") }}
+              </p>
+              <p v-else class="text-xs text-muted-foreground font-mono leading-none">
                 {{ formatFileSize(file.size) }}
               </p>
             </div>
@@ -316,6 +344,22 @@ const handleBlur = () => {
               <X class="w-3.5 h-3.5" />
             </button>
           </div>
+          <div
+            v-if="processingFiles"
+            class="flex items-center gap-1.5 text-xs text-muted-foreground w-full"
+            role="status"
+          >
+            <Loader2 class="w-3.5 h-3.5 animate-spin text-primary" aria-hidden="true" />
+            <span>{{ t("chat.attachmentsReading") }}</span>
+          </div>
+          <p
+            v-if="
+              supportsVision === false && attachedFiles.some((f) => f.type.startsWith('image/'))
+            "
+            class="flex items-center gap-1.5 text-xs text-status-warning w-full"
+          >
+            {{ t("chat.visionUnsupportedInline") }}
+          </p>
         </div>
 
         <!-- Textarea Row -->
@@ -331,6 +375,8 @@ const handleBlur = () => {
           @paste="handlePaste"
           @keydown.enter="
             (e) => {
+              // IME composition (pinyin/kana) confirms candidates with Enter.
+              if (e.isComposing || e.keyCode === 229) return;
               if (!e.shiftKey) {
                 e.preventDefault();
                 emit('send');
@@ -374,16 +420,29 @@ const handleBlur = () => {
                 <button
                   type="button"
                   @click="webSearchEnabled = !webSearchEnabled"
-                  class="touch-target touch-target-square h-8.5 w-8.5 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-all duration-150 shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                  :class="{
-                    'text-foreground bg-muted/40 ring-1 ring-border': webSearchEnabled,
-                  }"
+                  class="touch-target touch-target-square h-8.5 w-8.5 flex items-center justify-center rounded-lg border border-transparent text-muted-foreground hover:text-foreground transition-all duration-150 shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  :class="webSearchEnabled ? SELECTED_CLASS : 'hover:bg-muted/60'"
                   :aria-label="t('chat.webSearch')"
+                  :aria-pressed="webSearchEnabled"
                 >
                   <Globe class="w-4 h-4" />
                 </button>
               </TooltipTrigger>
-              <TooltipContent>{{ t("chat.webSearch") }}</TooltipContent>
+              <TooltipContent class="max-w-64">
+                <p>{{ t("chat.webSearch") }}</p>
+                <p
+                  v-if="webSearchEnabled && webSearchServerEnabled === false"
+                  class="mt-1 text-xs opacity-85"
+                >
+                  {{ t("chat.webSearchServerDisabledHelp") }}
+                </p>
+                <p
+                  v-else-if="webSearchEnabled && webSearchServerEnabled == null"
+                  class="mt-1 text-xs opacity-85"
+                >
+                  {{ t("chat.webSearchStatusUnknownHelp") }}
+                </p>
+              </TooltipContent>
             </Tooltip>
 
             <input
@@ -391,13 +450,21 @@ const handleBlur = () => {
               ref="fileInputRef"
               class="hidden"
               multiple
+              :accept="FILE_ACCEPT"
               @change="handleFileChange"
             />
           </div>
 
           <div class="flex items-center gap-3">
             <span
-              class="hidden md:inline text-[11px] text-muted-foreground font-mono select-none uppercase tracking-wider"
+              v-if="hasPendingTools"
+              class="hidden sm:inline text-xs text-status-warning select-none"
+            >
+              {{ t("chat.pendingToolsComposerHint") }}
+            </span>
+            <span
+              v-else
+              class="hidden md:inline text-xs text-muted-foreground font-mono select-none"
             >
               {{ t("chat.composerHint") }}
             </span>

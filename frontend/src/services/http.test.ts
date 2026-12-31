@@ -153,3 +153,60 @@ describe("handleUnauthorized", () => {
     );
   });
 });
+
+describe("response body reading and metadata", () => {
+  it("reads a 2xx body once so non-JSON 200 responses never hit body stream already read", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(
+        new Response("plain text result", {
+          status: 200,
+          headers: { "Content-Type": "text/plain" },
+        })
+      )
+    );
+    const { http } = await import("./http");
+    await expect(http.get<string>("/api/ping")).resolves.toBe("plain text result");
+  });
+
+  it("throws a descriptive error on malformed JSON instead of re-reading the stream", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(
+        new Response("{broken", {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      )
+    );
+    const { http } = await import("./http");
+    await expect(http.get("/api/broken")).rejects.toThrow(
+      /Invalid JSON response from \/api\/broken/
+    );
+  });
+
+  it("reports response headers to onHeaders and strips custom config from fetch init", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({ data: [] }), {
+        status: 202,
+        headers: { "Content-Type": "application/json", "x-request-id": "req-hdr-1" },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { http } = await import("./http");
+    const onHeaders = vi.fn();
+    const controller = new AbortController();
+
+    await http.post(
+      "/v1/images/generations",
+      { prompt: "x" },
+      { onHeaders, signal: controller.signal }
+    );
+
+    expect(onHeaders).toHaveBeenCalledWith({ httpStatus: 202, requestId: "req-hdr-1" });
+    const init = fetchMock.mock.calls[0][1] as RequestInit & Record<string, unknown>;
+    expect(init.onHeaders).toBeUndefined();
+    expect(init.timeoutMs).toBeUndefined();
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+});

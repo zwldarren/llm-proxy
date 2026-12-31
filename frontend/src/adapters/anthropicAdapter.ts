@@ -231,6 +231,22 @@ function parseStreamChunk(
 
   const state = getStreamState(callbacks);
 
+  if (type === "message_start" && callbacks.onUsage) {
+    const message = parsedData.message as Record<string, unknown> | undefined;
+    const usage = message?.usage as Record<string, unknown> | undefined;
+    if (usage) {
+      callbacks.onUsage({
+        promptTokens: typeof usage.input_tokens === "number" ? usage.input_tokens : undefined,
+        completionTokens: typeof usage.output_tokens === "number" ? usage.output_tokens : undefined,
+      });
+    }
+  } else if (type === "message_delta" && callbacks.onUsage) {
+    const usage = parsedData.usage as Record<string, unknown> | undefined;
+    if (usage && typeof usage.output_tokens === "number") {
+      callbacks.onUsage({ completionTokens: usage.output_tokens });
+    }
+  }
+
   if (type === "content_block_start") {
     const index = numberOrDefault(parsedData.index, 0);
     const block = parsedData.content_block as Record<string, unknown> | undefined;

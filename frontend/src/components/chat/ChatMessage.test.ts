@@ -97,4 +97,31 @@ describe("ChatMessage", () => {
     expect(button.get(".copy-text").text()).toBe("common.copy");
     wrapper.unmount();
   });
+
+  it("keeps search trace and tool call expansion state independent", async () => {
+    const wrapper = mount({
+      components: { ChatMessage, TooltipProvider },
+      setup: () => ({
+        msg: {
+          role: "assistant",
+          content: "# Heading inside reply",
+          tool_calls: [{ id: "t1", type: "function", function: { name: "fn", arguments: "{}" } }],
+          web_search_calls: [
+            { id: "s1", type: "web_search_call", query: "proxy routes", status: "completed" },
+          ],
+        },
+      }),
+      template: `<TooltipProvider><ChatMessage :message="msg" /></TooltipProvider>`,
+    });
+
+    const searchBtn = wrapper.findAll("button").find((b) => b.text() === "chat.webSearch")!;
+    const toolBtn = wrapper.findAll("button").find((b) => b.text().startsWith("chat.toolCalls"))!;
+    expect(searchBtn.attributes("aria-expanded")).toBe("false");
+    expect(toolBtn.attributes("aria-expanded")).toBe("false");
+
+    await searchBtn.trigger("click");
+    expect(searchBtn.attributes("aria-expanded")).toBe("true");
+    expect(toolBtn.attributes("aria-expanded")).toBe("false");
+    wrapper.unmount();
+  });
 });

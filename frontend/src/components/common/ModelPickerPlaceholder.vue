@@ -44,11 +44,14 @@ const isLink = computed(() => !props.loading && !props.error && Boolean(props.to
   <RouterLink
     v-if="isLink"
     :to="props.to!"
-    :class="[HEADER_CHIP_CLASS, 'touch-target min-w-0 font-mono text-[11px] text-muted-foreground']"
+    :class="[
+      HEADER_CHIP_CLASS,
+      'touch-target flex min-w-0 items-center font-sans text-xs text-muted-foreground',
+    ]"
   >
     <span class="flex min-w-0 items-center gap-2">
-      <Settings class="w-3 h-3 shrink-0 opacity-70" aria-hidden="true" />
-      <span class="min-w-0 max-w-[200px] truncate">{{ label }}</span>
+      <Settings class="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
+      <span class="min-w-0 max-w-[200px] truncate leading-none">{{ label }}</span>
     </span>
   </RouterLink>
 
@@ -61,16 +64,16 @@ const isLink = computed(() => !props.loading && !props.error && Boolean(props.to
     :title="loading ? t('common.loading') : label"
     :class="[
       HEADER_CHIP_CLASS,
-      'touch-target min-w-0 font-mono text-[11px] font-medium enabled:cursor-pointer disabled:cursor-progress',
+      'touch-target flex min-w-0 items-center font-sans text-xs font-medium enabled:cursor-pointer disabled:cursor-progress',
       error ? 'border-action-amber/50 text-action-amber' : 'text-muted-foreground',
     ]"
     @click="emit('retry')"
   >
     <span class="flex min-w-0 items-center gap-2">
-      <Loader2 v-if="loading" class="w-3 h-3 shrink-0 animate-spin opacity-70" />
-      <AlertCircle v-else-if="error" class="w-3 h-3 shrink-0" />
-      <RefreshCw v-else class="w-3 h-3 shrink-0 opacity-70" />
-      <span class="min-w-0 max-w-[200px] truncate">
+      <Loader2 v-if="loading" class="size-3.5 shrink-0 animate-spin opacity-70" />
+      <AlertCircle v-else-if="error" class="size-3.5 shrink-0" />
+      <RefreshCw v-else class="size-3.5 shrink-0 opacity-70" />
+      <span class="min-w-0 max-w-[200px] truncate leading-none">
         {{ loading ? `${t("common.loading")}…` : label }}
       </span>
     </span>

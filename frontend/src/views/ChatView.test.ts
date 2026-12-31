@@ -165,4 +165,26 @@ describe("ChatView model list", () => {
     expect(chatApi.getModels).toHaveBeenCalledTimes(2);
     expect(wrapper.find("[data-slot='select-trigger']").exists()).toBe(true);
   });
+
+  it("keeps the playground header compact without a duplicate clear action or inline model meta", async () => {
+    vi.mocked(chatApi.getModels).mockResolvedValue(models("gpt-4o"));
+
+    const wrapper = render();
+    await flushPromises();
+
+    const header = wrapper.find("header");
+    expect(header.find("h1").classes()).toContain("sr-only");
+    expect(header.find("[data-test='model-meta']").exists()).toBe(false);
+    expect(header.find("button[aria-label='chat.clearChatTitle']").exists()).toBe(false);
+    expect(header.find("button[aria-label='chat.newConversation']").exists()).toBe(true);
+
+    const triggers = header.findAll("[data-slot='select-trigger']");
+    expect(triggers.length).toBe(2);
+    for (const trigger of triggers) {
+      expect(trigger.classes()).toContain("h-9");
+      expect(trigger.classes()).toContain("dark:bg-transparent");
+      expect(trigger.classes()).toContain("text-xs");
+    }
+    wrapper.unmount();
+  });
 });

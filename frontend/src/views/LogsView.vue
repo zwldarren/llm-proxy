@@ -559,6 +559,12 @@ const applyTraceFromQuery = (value: unknown): boolean => {
   return true;
 };
 
+const applySearchFromQuery = (value: unknown): boolean => {
+  if (typeof value !== "string" || !value.trim()) return false;
+  filters.search = value.trim();
+  return true;
+};
+
 const applyProviderFromQuery = (value: unknown): boolean => {
   if (typeof value !== "string" || !value.trim()) return false;
   filters.provider = value.trim();
@@ -681,6 +687,7 @@ onMounted(() => {
     applyDateRangeFromQuery(route.query);
     applyModelFromQuery(route.query.model);
     applyTraceFromQuery(route.query.trace_id);
+    applySearchFromQuery(route.query.search);
     applyProviderFromQuery(route.query.provider);
     applyFallbackFromQuery(route.query.had_fallback);
     fetchLogs(true);
@@ -735,6 +742,14 @@ watch(
 );
 
 watch(
+  () => route.query.search,
+  (search, prev) => {
+    if (!isComponentActive.value || route.name !== "logs") return;
+    if (!applySearchFromQuery(search) && prev !== undefined) filters.search = "";
+  }
+);
+
+watch(
   () => route.query.trace_id,
   (traceId, prev) => {
     if (traceId !== undefined) applyTraceFromQuery(traceId);
@@ -770,6 +785,9 @@ onActivated(() => {
     if (tabParam !== activeTab.value) activeTab.value = tabParam;
   } else {
     router.replace({ query: { ...route.query, tab: activeTab.value } });
+  }
+  if (typeof route.query.search === "string" && route.query.search !== filters.search) {
+    filters.search = route.query.search;
   }
   fetchLogs(false);
   if (autoRefresh.value) {

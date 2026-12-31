@@ -49,7 +49,7 @@ function parseStreamChunk(
   _currentEvent: string,
   callbacks: StreamChunkCallbacks
 ): void {
-  const { onChunk, onReasoningChunk, onToolCall } = callbacks;
+  const { onChunk, onReasoningChunk, onToolCall, onUsage } = callbacks;
 
   if (parsedData.error) {
     const fullError = `Error: ${
@@ -59,6 +59,19 @@ function parseStreamChunk(
     }`;
     callbacks.onError?.(fullError);
     return;
+  }
+
+  // Usage-only final chunks carry `choices: []`, so read usage before the choice guard.
+  const usage = parsedData.usage as Record<string, unknown> | null | undefined;
+  if (usage && onUsage) {
+    const details = usage.prompt_tokens_details as Record<string, unknown> | undefined;
+    onUsage({
+      promptTokens: typeof usage.prompt_tokens === "number" ? usage.prompt_tokens : undefined,
+      completionTokens:
+        typeof usage.completion_tokens === "number" ? usage.completion_tokens : undefined,
+      totalTokens: typeof usage.total_tokens === "number" ? usage.total_tokens : undefined,
+      cachedTokens: typeof details?.cached_tokens === "number" ? details.cached_tokens : undefined,
+    });
   }
 
   const choices = parsedData.choices as Array<Record<string, unknown>> | undefined;

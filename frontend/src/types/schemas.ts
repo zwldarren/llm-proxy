@@ -982,6 +982,32 @@ export interface WebSearchCall {
   result?: unknown;
 }
 
+export interface ChatMessageErrorInfo {
+  message: string;
+  httpStatus?: number;
+  requestId?: string;
+}
+
+/** Client-observed timing plus optional fields enriched from the request log. */
+export interface ChatRunTelemetry {
+  model: string;
+  endpoint: string;
+  startedAt: number;
+  status: "streaming" | "ok" | "error" | "stopped";
+  /** false when this reply came from a non-streaming JSON request. */
+  stream?: boolean;
+  requestId?: string;
+  httpStatus?: number;
+  ttftMs?: number;
+  latencyMs?: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  cachedTokens?: number;
+  provider?: string;
+  fallbackCount?: number;
+  costUsd?: number;
+}
+
 export interface ChatMessage {
   id?: string; // Client-side stable ID for Vue keys (not sent to API)
   role: "system" | "user" | "assistant" | "tool";
@@ -995,6 +1021,13 @@ export interface ChatMessage {
   explicitAudio?: boolean; // True if generated directly from /v1/audio/speech
   /** Set when the generation failed or ended without any output. */
   failed?: boolean;
+  /** Structured error kept out of `content` so context replay stays clean. */
+  errorInfo?: ChatMessageErrorInfo;
+  /** True when the user aborted the stream; rendered as a badge, not message text. */
+  stopped?: boolean;
+  /** Set on a `tool` message produced by cancelling a pending tool call. */
+  cancelled?: boolean;
+  run?: ChatRunTelemetry;
 }
 
 export interface Token {
@@ -1367,7 +1400,7 @@ interface BaseImageRequest {
 export interface ImageGenerationRequest extends BaseImageRequest {
   /** GPT Image 2.6 planning effort before rendering. */
   complexity?: "low" | "medium" | "high";
-  /** Animated GIF frame count (2-64). */
+  /** Animated GIF frame count (2-16). */
   frame_count?: number;
   /** Animated GIF per-frame duration in milliseconds (20-2000). */
   frame_duration_ms?: number;

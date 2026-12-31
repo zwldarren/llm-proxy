@@ -1,15 +1,17 @@
 <script setup lang="ts">
 /**
- * Images generation settings — right-side drawer sharing the ChatSettings
- * grammar (fixed overlay on mobile, relative lane on desktop).
+ * Images generation settings — modal Sheet sharing ChatSettings' dialog
+ * semantics (Escape, focus trap, focus return) and trigger sizing.
  */
-import { Sliders, Paintbrush, X } from "@lucide/vue";
+import { Sliders, Paintbrush } from "@lucide/vue";
 import { computed, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { NumberInput } from "@/components/ui/number-input";
+import { Sheet, SheetContent, SheetHeader } from "@/components/ui/sheet";
 import { isEnvelopeOutputFormat, isGifOutputFormat } from "@/utils/imageOutputFormat";
+import { supportsOutputCompression } from "@/utils/imageRequest";
 import {
   Select,
   SelectContent,
@@ -26,13 +28,14 @@ const background = defineModel<string | null>("background", { required: true });
 const moderation = defineModel<string | null>("moderation", { required: true });
 const outputCompression = defineModel<number | null>("outputCompression", { required: true });
 const outputFormat = defineModel<string | null>("outputFormat", { required: true });
-const partialImages = defineModel<number | null>("partialImages", { required: true });
 const frameCount = defineModel<number | null>("frameCount", { required: true });
 const frameDurationMs = defineModel<number | null>("frameDurationMs", { required: true });
 
 const props = defineProps<{
   /** GIF/SVG output is generation-only; the edits endpoint rejects both. */
   allowEnvelopeFormats?: boolean;
+  /** The endpoint path the next run will hit, shown for context. */
+  endpoint?: string;
 }>();
 
 const emit = defineEmits<{
@@ -41,15 +44,9 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const close = () => {
-  open.value = false;
-};
-
-// Animated GIF and vector SVG change the response envelope: they cannot
-// stream, return partial images, or compress. SVG also requires exactly one
-// image per request. The shared predicates mirror the backend format sets.
 const isGifOutput = computed(() => isGifOutputFormat(outputFormat.value));
 const isEnvelopeFormat = computed(() => isEnvelopeOutputFormat(outputFormat.value));
+const compressionAllowed = computed(() => supportsOutputCompression(outputFormat.value));
 const countLocked = computed(() => outputFormat.value === "svg");
 
 // SVG locks the count to 1; picking a raster format again restores the user's
@@ -65,9 +62,13 @@ watch(countLocked, (locked) => {
 });
 
 watch(isEnvelopeFormat, (locked) => {
-  if (!locked) return;
-  outputCompression.value = null;
-  partialImages.value = null;
+  if (locked) outputCompression.value = null;
+});
+
+// Compression only applies to JPEG/WebP on the wire; never leave a value
+// editable for PNG/GIF/SVG that the request builder will silently drop.
+watch(compressionAllowed, (allowed) => {
+  if (!allowed) outputCompression.value = null;
 });
 
 const sizeOptions = [
@@ -84,256 +85,211 @@ const sizeOptions = [
 </script>
 
 <template>
-  <!-- Settings overlay (mobile) -->
-  <transition
-    enter-active-class="settings-overlay-enter-active"
-    leave-active-class="settings-overlay-leave-active"
-  >
-    <div
-      v-if="open"
-      class="fixed inset-0 overlay-light backdrop-blur-[2px] z-40 lg:hidden"
-      @click="close"
-    />
-  </transition>
+  <Sheet v-model:open="open">
+    <SheetContent side="right" size="sm" class="images-settings-sheet">
+      <SheetHeader :icon="Sliders" :title="t('images.settings')">
+        <template #description>
+          <span v-if="props.endpoint" class="font-mono text-xs">{{ props.endpoint }}</span>
+          <span v-else class="text-xs">{{ t("images.settingsDescription") }}</span>
+        </template>
+        <template #actions>
+          <Button
+            variant="ghost"
+            size="sm"
+            class="px-2 text-xs text-muted-foreground hover:text-foreground"
+            @click="emit('reset')"
+          >
+            <Paintbrush class="w-3 h-3 mr-1" />
+            {{ t("chat.resetSettings") }}
+          </Button>
+        </template>
+      </SheetHeader>
 
-  <!-- Settings panel -->
-  <transition
-    enter-active-class="settings-panel-enter-active"
-    leave-active-class="settings-panel-leave-active"
-  >
-    <aside
-      v-if="open"
-      class="fixed right-0 top-0 bottom-0 w-80 z-40 lg:relative lg:z-auto shrink-0 border-l border-border/60 bg-card overflow-hidden will-change-transform"
-      :aria-label="t('images.settings')"
-    >
-      <div class="h-full flex flex-col">
-        <!-- Panel header -->
-        <div class="p-4 border-b border-border/50 lg:pt-4 pt-[calc(env(safe-area-inset-top)+1rem)]">
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <div class="icon-container icon-container-sm">
-                <Sliders class="w-4 h-4 text-primary" />
-              </div>
-              <h2 class="font-semibold text-sm">{{ t("images.settings") }}</h2>
-            </div>
-            <div class="flex items-center gap-1">
-              <Button
-                variant="ghost"
-                size="sm"
-                @click="emit('reset')"
-                class="px-2 text-xs text-muted-foreground hover:text-foreground"
-              >
-                <Paintbrush class="w-3 h-3" />
-                {{ t("chat.resetSettings") }}
-              </Button>
-              <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="close">
-                <X class="w-4 h-4" />
-              </Button>
-            </div>
+      <div class="flex-1 overflow-y-auto p-4 sm:px-6 space-y-6">
+        <section class="space-y-3" aria-labelledby="images-canvas-heading">
+          <h3 id="images-canvas-heading" class="text-xs font-semibold text-muted-foreground">
+            {{ t("images.canvasGroup") }}
+          </h3>
+
+          <div class="space-y-2">
+            <Label class="text-xs font-medium text-muted-foreground">{{
+              t("images.numberOfImages")
+            }}</Label>
+            <Select v-model="numberOfImages" :disabled="countLocked">
+              <SelectTrigger class="h-9 w-full" :aria-label="t('images.numberOfImages')">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="n in 12" :key="n" :value="n">{{ n }}</SelectItem>
+              </SelectContent>
+            </Select>
+            <p v-if="countLocked" class="text-xs text-muted-foreground">
+              {{ t("images.svgCountHint") }}
+            </p>
           </div>
-        </div>
 
-        <!-- Settings content. Grouped by what the operator is changing: the
-             canvas the image is drawn on, the file it comes back as, and the
-             safety filter. Eight ungrouped controls made every visit a scan. -->
-        <div class="flex-1 overflow-y-auto p-4 space-y-6">
-          <section class="space-y-3" aria-labelledby="images-canvas-heading">
-            <h3
-              id="images-canvas-heading"
-              class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
-            >
-              {{ t("images.canvasGroup") }}
-            </h3>
+          <div class="space-y-2">
+            <Label class="text-xs font-medium text-muted-foreground">{{ t("images.size") }}</Label>
+            <Select v-model="size">
+              <SelectTrigger class="h-9 w-full" :aria-label="t('images.size')">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="opt in sizeOptions" :key="opt.value" :value="opt.value">
+                  {{ opt.label }}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
 
-            <div class="space-y-2">
-              <Label class="text-xs font-medium text-muted-foreground">{{
-                t("images.numberOfImages")
-              }}</Label>
-              <Select v-model="numberOfImages" :disabled="countLocked">
-                <SelectTrigger class="h-9" :aria-label="t('images.numberOfImages')">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem v-for="n in 4" :key="n" :value="n">{{ n }}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+          <div class="space-y-2">
+            <Label class="text-xs font-medium text-muted-foreground">{{
+              t("images.quality")
+            }}</Label>
+            <Select v-model="quality">
+              <SelectTrigger class="h-9 w-full" :aria-label="t('images.quality')">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="auto">{{ t("images.qualityAuto") }}</SelectItem>
+                <SelectItem value="low">{{ t("images.qualityLow") }}</SelectItem>
+                <SelectItem value="medium">{{ t("images.qualityMedium") }}</SelectItem>
+                <SelectItem value="high">{{ t("images.qualityHigh") }}</SelectItem>
+                <SelectItem value="xhigh">{{ t("images.qualityXhigh") }}</SelectItem>
+                <SelectItem value="max">{{ t("images.qualityMax") }}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
 
-            <div class="space-y-2">
-              <Label class="text-xs font-medium text-muted-foreground">{{
-                t("images.size")
-              }}</Label>
-              <Select v-model="size">
-                <SelectTrigger class="h-9" :aria-label="t('images.size')">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem v-for="opt in sizeOptions" :key="opt.value" :value="opt.value">
-                    {{ opt.label }}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+          <div class="space-y-2">
+            <Label class="text-xs font-medium text-muted-foreground">{{
+              t("images.background")
+            }}</Label>
+            <Select v-model="background">
+              <SelectTrigger class="h-9 w-full" :aria-label="t('images.background')">
+                <SelectValue :placeholder="t('images.backgroundAuto')" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="auto">{{ t("images.backgroundAuto") }}</SelectItem>
+                <SelectItem value="transparent">{{ t("images.backgroundTransparent") }}</SelectItem>
+                <SelectItem value="opaque">{{ t("images.backgroundOpaque") }}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </section>
 
-            <div class="space-y-2">
-              <Label class="text-xs font-medium text-muted-foreground">{{
-                t("images.quality")
-              }}</Label>
-              <Select v-model="quality">
-                <SelectTrigger class="h-9" :aria-label="t('images.quality')">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="auto">{{ t("images.qualityAuto") }}</SelectItem>
-                  <SelectItem value="low">{{ t("images.qualityLow") }}</SelectItem>
-                  <SelectItem value="medium">{{ t("images.qualityMedium") }}</SelectItem>
-                  <SelectItem value="high">{{ t("images.qualityHigh") }}</SelectItem>
-                  <SelectItem value="xhigh">{{ t("images.qualityXhigh") }}</SelectItem>
-                  <SelectItem value="max">{{ t("images.qualityMax") }}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+        <section
+          class="space-y-3 border-t border-border/50 pt-5"
+          aria-labelledby="images-output-heading"
+        >
+          <h3 id="images-output-heading" class="text-xs font-semibold text-muted-foreground">
+            {{ t("images.outputGroup") }}
+          </h3>
 
-            <div class="space-y-2">
-              <Label class="text-xs font-medium text-muted-foreground">{{
-                t("images.background")
-              }}</Label>
-              <Select v-model="background">
-                <SelectTrigger class="h-9" :aria-label="t('images.background')">
-                  <SelectValue :placeholder="t('images.backgroundAuto')" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="auto">{{ t("images.backgroundAuto") }}</SelectItem>
-                  <SelectItem value="transparent">{{
-                    t("images.backgroundTransparent")
-                  }}</SelectItem>
-                  <SelectItem value="opaque">{{ t("images.backgroundOpaque") }}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </section>
+          <div class="space-y-2">
+            <Label class="text-xs font-medium text-muted-foreground">{{
+              t("images.outputFormat")
+            }}</Label>
+            <Select v-model="outputFormat">
+              <SelectTrigger class="h-9 w-full" :aria-label="t('images.outputFormat')">
+                <SelectValue :placeholder="t('images.formatAuto')" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="png">{{ t("images.outputFormatPNG") }}</SelectItem>
+                <SelectItem value="jpeg">{{ t("images.outputFormatJPEG") }}</SelectItem>
+                <SelectItem value="webp">{{ t("images.outputFormatWebP") }}</SelectItem>
+                <SelectItem v-if="props.allowEnvelopeFormats !== false" value="gif">
+                  {{ t("images.outputFormatGIF") }}
+                </SelectItem>
+                <SelectItem v-if="props.allowEnvelopeFormats !== false" value="svg">
+                  {{ t("images.outputFormatSVG") }}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+            <p v-if="isEnvelopeFormat" class="text-xs text-muted-foreground">
+              {{ t("images.envelopeHint") }}
+            </p>
+          </div>
 
-          <section
-            class="space-y-3 border-t border-border/50 pt-5"
-            aria-labelledby="images-output-heading"
-          >
-            <h3
-              id="images-output-heading"
-              class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
-            >
-              {{ t("images.outputGroup") }}
-            </h3>
+          <div v-if="isGifOutput" class="space-y-2">
+            <Label class="text-xs font-medium text-muted-foreground">{{
+              t("images.frameCount")
+            }}</Label>
+            <NumberInput
+              v-model="frameCount"
+              :aria-label="t('images.frameCount')"
+              :aria-describedby="'images-frame-count-hint'"
+              class="h-9"
+              :placeholder="t('common.optional')"
+              min="2"
+              max="16"
+            />
+            <p id="images-frame-count-hint" class="text-xs text-muted-foreground">
+              {{ t("images.frameCountHint") }}
+            </p>
+          </div>
 
-            <div class="space-y-2">
-              <Label class="text-xs font-medium text-muted-foreground">{{
-                t("images.outputFormat")
-              }}</Label>
-              <Select v-model="outputFormat">
-                <SelectTrigger class="h-9" :aria-label="t('images.outputFormat')">
-                  <SelectValue :placeholder="t('common.select')" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="png">{{ t("images.outputFormatPNG") }}</SelectItem>
-                  <SelectItem value="jpeg">{{ t("images.outputFormatJPEG") }}</SelectItem>
-                  <SelectItem value="webp">{{ t("images.outputFormatWebP") }}</SelectItem>
-                  <SelectItem v-if="props.allowEnvelopeFormats !== false" value="gif">
-                    {{ t("images.outputFormatGIF") }}
-                  </SelectItem>
-                  <SelectItem v-if="props.allowEnvelopeFormats !== false" value="svg">
-                    {{ t("images.outputFormatSVG") }}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-              <p v-if="isEnvelopeFormat" class="text-xs text-muted-foreground">
-                {{ t("images.envelopeHint") }}
-              </p>
-            </div>
+          <div v-if="isGifOutput" class="space-y-2">
+            <Label class="text-xs font-medium text-muted-foreground">{{
+              t("images.frameDurationMs")
+            }}</Label>
+            <NumberInput
+              v-model="frameDurationMs"
+              :aria-label="t('images.frameDurationMs')"
+              :aria-describedby="'images-frame-duration-hint'"
+              class="h-9"
+              :placeholder="t('common.optional')"
+              min="20"
+            />
+            <p id="images-frame-duration-hint" class="text-xs text-muted-foreground">
+              {{ t("images.frameDurationHint") }}
+            </p>
+          </div>
 
-            <div v-if="isGifOutput" class="space-y-2">
-              <Label class="text-xs font-medium text-muted-foreground">{{
-                t("images.frameCount")
-              }}</Label>
-              <NumberInput
-                v-model.number="frameCount"
-                :aria-label="t('images.frameCount')"
-                class="h-9"
-                :placeholder="t('common.optional')"
-                min="2"
-                max="64"
-              />
-            </div>
+          <div class="space-y-2">
+            <Label class="text-xs font-medium text-muted-foreground">{{
+              t("images.outputCompression")
+            }}</Label>
+            <NumberInput
+              v-model="outputCompression"
+              :aria-label="t('images.outputCompression')"
+              :aria-describedby="'images-compression-hint'"
+              class="h-9"
+              :placeholder="t('common.optional')"
+              :disabled="!compressionAllowed"
+              min="0"
+              max="100"
+            />
+            <p id="images-compression-hint" class="text-xs text-muted-foreground">
+              {{ t("images.compressionHint") }}
+            </p>
+          </div>
+        </section>
 
-            <div v-if="isGifOutput" class="space-y-2">
-              <Label class="text-xs font-medium text-muted-foreground">{{
-                t("images.frameDurationMs")
-              }}</Label>
-              <NumberInput
-                v-model.number="frameDurationMs"
-                :aria-label="t('images.frameDurationMs')"
-                class="h-9"
-                :placeholder="t('common.optional')"
-                min="20"
-                max="2000"
-              />
-            </div>
+        <section
+          class="space-y-3 border-t border-border/50 pt-5"
+          aria-labelledby="images-moderation-heading"
+        >
+          <h3 id="images-moderation-heading" class="text-xs font-semibold text-muted-foreground">
+            {{ t("images.moderationGroup") }}
+          </h3>
 
-            <div class="space-y-2">
-              <Label class="text-xs font-medium text-muted-foreground">{{
-                t("images.outputCompression")
-              }}</Label>
-              <NumberInput
-                v-model.number="outputCompression"
-                :aria-label="t('images.outputCompression')"
-                class="h-9"
-                :placeholder="t('common.optional')"
-                :disabled="isEnvelopeFormat"
-              />
-            </div>
-
-            <div class="space-y-2">
-              <Label class="text-xs font-medium text-muted-foreground">{{
-                t("images.partialImages")
-              }}</Label>
-              <NumberInput
-                v-model.number="partialImages"
-                :aria-label="t('images.partialImages')"
-                class="h-9"
-                :placeholder="t('common.optional')"
-                :disabled="isEnvelopeFormat"
-                min="0"
-                max="3"
-              />
-            </div>
-          </section>
-
-          <section
-            class="space-y-3 border-t border-border/50 pt-5"
-            aria-labelledby="images-moderation-heading"
-          >
-            <h3
-              id="images-moderation-heading"
-              class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
-            >
-              {{ t("images.moderationGroup") }}
-            </h3>
-
-            <div class="space-y-2">
-              <Label class="text-xs font-medium text-muted-foreground">{{
-                t("images.moderation")
-              }}</Label>
-              <Select v-model="moderation">
-                <SelectTrigger class="h-9" :aria-label="t('images.moderation')">
-                  <SelectValue :placeholder="t('images.moderationAuto')" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="auto">{{ t("images.moderationAuto") }}</SelectItem>
-                  <SelectItem value="low">{{ t("images.moderationLow") }}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </section>
-        </div>
+          <div class="space-y-2">
+            <Label class="text-xs font-medium text-muted-foreground">{{
+              t("images.moderation")
+            }}</Label>
+            <Select v-model="moderation">
+              <SelectTrigger class="h-9 w-full" :aria-label="t('images.moderation')">
+                <SelectValue :placeholder="t('images.moderationAuto')" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="auto">{{ t("images.moderationAuto") }}</SelectItem>
+                <SelectItem value="low">{{ t("images.moderationLow") }}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </section>
       </div>
-    </aside>
-  </transition>
+    </SheetContent>
+  </Sheet>
 </template>

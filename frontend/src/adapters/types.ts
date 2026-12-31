@@ -48,11 +48,19 @@ export interface ProtocolAdapter {
   ): void;
 }
 
+export interface TokenUsageSummary {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  cachedTokens?: number;
+}
+
 export interface StreamChunkCallbacks {
   onChunk: (chunk: string) => void;
   onReasoningChunk?: (chunk: string) => void;
   onToolCall?: (index: number, id: string, name: string, args: string) => void;
   onError?: (error: string) => void;
+  onUsage?: (usage: TokenUsageSummary) => void;
   /** Called when a web_search_call output item is received */
   onWebSearchCall?: (
     index: number,

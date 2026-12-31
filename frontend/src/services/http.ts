@@ -9,11 +9,18 @@ const DEFAULT_TIMEOUT_MS = 30_000;
  * Long-running endpoints (e.g. image generation) pass a larger timeoutMs so
  * the default 30s abort does not fire while the backend is still working.
  */
+export interface HttpResponseMeta {
+  httpStatus: number;
+  requestId: string | null;
+}
+
 export interface RequestConfig extends RequestInit {
   /** Override the default request timeout in milliseconds. */
   timeoutMs?: number;
   /** Internal: this request already retried after a step-up prompt. */
   stepUpAttempted?: boolean;
+  /** Called once response headers arrive, before the status is handled. */
+  onHeaders?: (meta: HttpResponseMeta) => void;
 }
 
 /** Auth endpoints that are genuinely anonymous.
@@ -201,11 +208,16 @@ async function request<T>(url: string, config: RequestConfig = {}): Promise<T> {
   const timeoutSignal = AbortSignal.timeout(config.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const signal = config.signal ? AbortSignal.any([config.signal, timeoutSignal]) : timeoutSignal;
 
+  const fetchInit: Record<string, unknown> = { ...config };
+  delete fetchInit.timeoutMs;
+  delete fetchInit.stepUpAttempted;
+  delete fetchInit.onHeaders;
+
   let response: Response;
   try {
     response = await fetch(url, {
       credentials: "same-origin",
-      ...config,
+      ...(fetchInit as RequestInit),
       headers,
       signal,
     });
@@ -220,6 +232,11 @@ async function request<T>(url: string, config: RequestConfig = {}): Promise<T> {
     }
     throw e;
   }
+
+  config.onHeaders?.({
+    httpStatus: response.status,
+    requestId: response.headers.get("x-request-id"),
+  });
 
   if (!response.ok) {
     let data: unknown;
@@ -264,10 +281,16 @@ async function request<T>(url: string, config: RequestConfig = {}): Promise<T> {
     return {} as T;
   }
 
+  const text = await response.text();
+  if (!text.trim()) return {} as T;
   try {
-    return await response.json();
+    return JSON.parse(text) as T;
   } catch {
-    return (await response.text()) as unknown as T;
+    const contentType = response.headers.get("content-type") ?? "";
+    if (contentType.includes("json")) {
+      throw new Error(`Invalid JSON response from ${url} (HTTP ${response.status})`);
+    }
+    return text as unknown as T;
   }
 }
 

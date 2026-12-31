@@ -21,6 +21,8 @@ export interface ImageRun {
   /** Set when the run settles. */
   latencyMs?: number;
   errorMessage?: string;
+  httpStatus?: number;
+  requestId?: string | null;
   mode: "generations" | "edits";
   prompt: string;
   n: number;

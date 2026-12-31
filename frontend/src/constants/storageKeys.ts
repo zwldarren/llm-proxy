@@ -20,6 +20,8 @@ export const STORAGE_KEYS = {
   CHAT_ENDPOINT: "llm-proxy-chat-endpoint",
   CHAT_TOOLS: "llm-proxy-chat-tools",
   CHAT_WEB_SEARCH: "llm-proxy-chat-web-search",
+  CHAT_SETTINGS: "llm-proxy-chat-settings",
+  CHAT_PRESETS: "llm-proxy-chat-presets",
   SPEECH_VOICE: "speech_voice",
   SPEECH_SPEED: "speech_speed",
   SPEECH_MODEL: "speech_model",
