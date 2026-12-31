@@ -117,9 +117,9 @@ const pick = (id: string) => {
     </PopoverTrigger>
     <PopoverContent align="start" :side-offset="6" class="w-80 max-w-[calc(100vw-2rem)] p-2">
       <div class="space-y-2">
-        <div class="relative">
+        <div class="relative isolate">
           <Search
-            class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+            class="pointer-events-none absolute left-2.5 top-1/2 z-10 size-3.5 -translate-y-1/2 text-muted-foreground"
             aria-hidden="true"
           />
           <Input

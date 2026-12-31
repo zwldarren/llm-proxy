@@ -383,9 +383,10 @@ async function applyAll() {
           </Select>
         </div>
 
-        <div class="relative ml-auto">
+        <div class="relative isolate ml-auto">
           <Search
-            class="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+            class="pointer-events-none absolute left-2.5 top-1/2 z-10 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
           />
           <Input
             v-model="searchQuery"

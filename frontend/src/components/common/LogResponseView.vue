@@ -598,9 +598,9 @@ const isToolResultOversized = (output: string): boolean => output.length > MAX_I
             }})
           </span>
           <div class="ml-auto flex items-center gap-1.5 flex-wrap">
-            <div v-if="showItemFilter" class="relative">
+            <div v-if="showItemFilter" class="relative isolate">
               <Search
-                class="size-3 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground/60 pointer-events-none"
+                class="pointer-events-none absolute left-2 top-1/2 z-10 size-3 -translate-y-1/2 text-muted-foreground/60"
               />
               <Input
                 v-model="itemFilter"
